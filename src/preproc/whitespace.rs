@@ -1995,7 +1995,10 @@ fn join_continued_lines(
                 debug_assert_eq!(removed, Some('\\'));
                 buffer.push('\u{0001}');
             } else if wikidot_compatibility
-                && wikidot_continued_literal_block_opener(&text[index + 1..])
+                && (wikidot_continued_literal_block_opener(&text[index + 1..])
+                    || (buffer.len() > 1
+                        && !buffer.as_bytes()[..buffer.len() - 1].ends_with(b"\\")
+                        && wikidot_continued_math_opener_with_body(&text[index + 1..])))
             {
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));
@@ -2054,6 +2057,31 @@ fn wikidot_continued_literal_block_opener(text: &str) -> bool {
     parts.next().is_some_and(|name| {
         name.eq_ignore_ascii_case("code") || name.eq_ignore_ascii_case("math")
     })
+}
+
+fn wikidot_continued_math_opener_with_body(text: &str) -> bool {
+    let Some((line, after)) = text.split_once('\n') else {
+        return false;
+    };
+    let marker = line.trim_matches([' ', '\t']);
+    let Some(rest) = marker
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_prefix("math"))
+    else {
+        return false;
+    };
+    if !rest.starts_with("]]") && !rest.starts_with([' ', '\t']) {
+        return false;
+    }
+    let Some(head_end) = marker.find("]]") else {
+        return false;
+    };
+    if marker[head_end + 2..].trim().is_empty() {
+        return false;
+    }
+    after
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("[[/math]]"))
 }
 
 fn wikidot_truncate_iframe_url_continuations(text: &mut String) {

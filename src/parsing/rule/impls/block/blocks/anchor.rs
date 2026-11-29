@@ -74,6 +74,12 @@ fn parse_fn<'r, 't>(
     }
 
     let arguments = parser.get_head_map_wikidot(&BLOCK_ANCHOR, in_head)?;
+    let injected_footer = parser.settings().layout.legacy()
+        && parser.full_text().inner()[opener_start..parser.current().span.start]
+            .contains(crate::tree::WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_SENTINEL);
+    if injected_footer {
+        parser.set_footnote_block();
+    }
     if parser.settings().layout.legacy()
         && parser.fused_name_residual().is_some()
         && clear_wikidot_space_only_fused_open(parser, opener_start, name)?
@@ -114,11 +120,17 @@ fn parse_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let attributes = if parser.settings().layout.legacy() {
+    let mut attributes = if parser.settings().layout.legacy() {
         arguments.to_wikidot_anchor_attribute_map(parser.settings())
     } else {
         arguments.to_attribute_map(parser.settings())
     };
+    if injected_footer {
+        attributes.insert_raw(
+            cow!(crate::tree::WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_MARKER),
+            cow!(""),
+        );
+    }
 
     let target = if flag_star {
         Some(AnchorTarget::NewTab)

@@ -99,6 +99,10 @@ pub(crate) const WIKIDOT_EMPTY_QUOTE_MARKER: &str = "data-ftml-empty-quote";
 /// consumes it and writes the live-shaped bare panel div.
 pub(crate) const WIKIDOT_TAB_PANEL_MARKER: &str = "data-ftml-tab-panel";
 pub(crate) const WIKIDOT_TABVIEW_TAIL_MARKER: &str = "data-ftml-tabview-tail";
+pub(crate) const WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_MARKER: &str =
+    "data-ftml-footnote-attribute-injection";
+pub(crate) const WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_SENTINEL: &str =
+    "[!--ftml-footnote-attribute-injection--]]]";
 /// Marks a blockquote whose closed numbered list crosses the quote boundary:
 /// live's libtidy repair leaves a stray unclosed `<ul>` opener after the
 /// quote. On the last body element only; stripped when rendered.

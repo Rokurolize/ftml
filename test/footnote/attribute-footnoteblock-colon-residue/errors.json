@@ -1,0 +1,29 @@
+[
+    {
+        "token": "left-block-end",
+        "rule": "block-footnote-block",
+        "span": [
+            68,
+            71
+        ],
+        "kind": "footnotes-nested"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            51,
+            53
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            66,
+            68
+        ],
+        "kind": "no-rules-match"
+    }
+]

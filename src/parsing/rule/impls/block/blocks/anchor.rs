@@ -158,9 +158,22 @@ fn parse_fn<'r, 't>(
                 attributes.insert(WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE, cow!(""));
             }
         }
+        let source = parser.full_text().inner();
+        let head_start = opener_start + 2;
+        let fused_surplus = parser.fused_name_residual().is_some_and(|position| {
+            position == head_start + name.len() + 3
+                && source.get(head_start..head_start + name.len()) == Some(name)
+                && source.as_bytes().get(head_start + name.len()) == Some(&b']')
+        });
+        if fused_surplus {
+            parser.clear_fused_name_residual();
+        }
         parser.enter_wikidot_anchor_body();
         let anchor =
             Element::Partial(PartialElement::InlineAnchorOpen(attributes, target));
+        if fused_surplus {
+            return ok!(Elements::Multiple(vec![anchor, text!("]")]));
+        }
         if !in_head {
             let source = parser.full_text().inner();
             let leading_separator = source[..parser.current().span.start]

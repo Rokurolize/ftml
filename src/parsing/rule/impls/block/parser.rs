@@ -24,6 +24,7 @@ use crate::layout::Layout;
 use crate::parsing::collect::{
     CommentElidedText, collect_comment_elided_keep, collect_text_keep,
     collect_text_resolved_fused, collect_text_resolved_fused_tracked,
+    collect_text_resolved_fused_tracked_asserted,
     collect_text_resolved_fused_tracked_quoted, consume_iftags_segment,
     consume_iftags_segment_fused, consume_valid_comment, iftags_segment_fused,
 };
@@ -2021,13 +2022,31 @@ where
             ParseCondition::current(Token::RightBlock),
         ];
         let rule = self.rule();
-        let (name, last, segment_consumed) = collect_text_resolved_fused_tracked(
-            self,
-            rule,
-            &end_conditions,
-            &[],
-            Some(kind),
-        )?;
+        let bare_anchor_fused = {
+            let source = self.full_text().inner();
+            let start = self.current().span.start;
+            legacy
+                && source[..start].ends_with("[[")
+                && source[start..].starts_with('a')
+                && source.as_bytes().get(start + 1) == Some(&b']')
+        };
+        let (name, last, segment_consumed) = if bare_anchor_fused {
+            collect_text_resolved_fused_tracked_asserted(
+                self,
+                rule,
+                &end_conditions,
+                &[],
+                Some(kind),
+            )?
+        } else {
+            collect_text_resolved_fused_tracked(
+                self,
+                rule,
+                &end_conditions,
+                &[],
+                Some(kind),
+            )?
+        };
         let legacy = self.settings().layout.legacy();
         fn trim_head_word(name: &str, legacy: bool) -> &str {
             if legacy {

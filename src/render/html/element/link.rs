@@ -23,7 +23,7 @@ use crate::tree::{
     AnchorTarget, AttributeMap, Container, ContainerType, Element, LinkLabel,
     LinkLocation, LinkType,
 };
-use crate::url::{HrefKind, classify_href, normalize_link};
+use crate::url::{HrefKind, classify_href, normalize_link, percent_encode_non_ascii};
 use std::borrow::Cow;
 
 pub fn render_anchor(
@@ -221,7 +221,7 @@ pub fn render_link(
 
     let site = ctx.info().site.as_ref().to_string();
     let normalized_url = match (ltype, link) {
-        (LinkType::Freelink, LinkLocation::Url(url)) => Cow::Borrowed(url.as_ref()),
+        (LinkType::Freelink, LinkLocation::Url(url)) => percent_encode_non_ascii(url),
         _ => normalize_link(link, ctx.handle()),
     };
     let url = match (label, link) {

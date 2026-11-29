@@ -28,6 +28,10 @@ pub struct CodeBlock<'t> {
     pub contents: Cow<'t, str>,
     pub language: Option<Cow<'t, str>>,
     pub name: Option<Cow<'t, str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_lines: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_link: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wikidot_block_open_elements: Vec<Element<'t>>,
     /// Inline span/size scopes that cross this Wikidot code block also
@@ -50,6 +54,8 @@ impl CodeBlock<'_> {
             contents: string_to_owned(&self.contents),
             language: option_string_to_owned(&self.language),
             name: option_string_to_owned(&self.name),
+            show_lines: self.show_lines,
+            show_link: self.show_link,
             wikidot_block_open_elements: elements_to_owned(
                 &self.wikidot_block_open_elements,
             ),

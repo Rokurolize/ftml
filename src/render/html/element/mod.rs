@@ -94,7 +94,7 @@ use self::table::render_table;
 pub(crate) use self::tabs::preregister_wikidot_tabview_navs;
 use self::tabs::render_tabview;
 use self::text::{
-    render_code, render_email, render_email_described, render_form_line,
+    CodeDisplay, render_code, render_email, render_email_described, render_form_line,
     render_wikitext_raw,
 };
 use self::toc::render_table_of_contents;
@@ -488,6 +488,8 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             contents,
             language,
             name: _,
+            show_lines,
+            show_link,
             wikidot_block_open_elements,
             wikidot_label_spans,
             wikidot_code_format_wrappers,
@@ -495,6 +497,10 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             ctx,
             ref_cow!(language),
             contents,
+            CodeDisplay {
+                show_lines: show_lines.unwrap_or(true),
+                show_link: show_link.unwrap_or(true),
+            },
             wikidot_block_open_elements,
             wikidot_label_spans,
             wikidot_code_format_wrappers,

@@ -1,0 +1,21 @@
+[[code type="rust" lines="no"]]
+fn main() {}
+[[/code]]
+
+[[code link="no"]]
+alpha
+beta
+[[/code]]
+
+[[code lines="false" link="false"]]
+gamma
+[[/code]]
+
+[[code lines="0" link="0"]]
+delta
+[[/code]]
+
+[[code lines="yes" link="yes"]]
+epsilon
+zeta
+[[/code]]

@@ -21,6 +21,7 @@
 use super::prelude::*;
 use crate::render::html::escape::escape_wikidot_raw;
 use crate::tree::AttributeMap;
+use crate::url::normalize_href;
 
 pub fn render_form_line(ctx: &mut HtmlContext, text: &str) {
     match ctx.layout() {
@@ -169,10 +170,16 @@ fn escape_wikidot_email(text: &str) -> String {
     escaped
 }
 
+pub struct CodeDisplay {
+    pub show_lines: bool,
+    pub show_link: bool,
+}
+
 pub fn render_code(
     ctx: &mut HtmlContext,
     language: Option<&str>,
     contents: &str,
+    display: CodeDisplay,
     open_elements: &[Element],
     label_spans: &[AttributeMap],
     format_wrappers: &[crate::tree::InlineFormatKind],
@@ -182,7 +189,7 @@ pub fn render_code(
         language.unwrap_or("<none>"),
     );
     let index = ctx.next_code_snippet_index();
-    ctx.handle().post_code(index, contents);
+    let code_url = ctx.handle().post_code(index, contents);
 
     if ctx.layout().legacy() {
         render_wikidot_code(
@@ -195,6 +202,8 @@ pub fn render_code(
         );
         return;
     }
+
+    let code_url = normalize_href(&code_url, None);
 
     let class = {
         let mut class = format!("wj-code wj-language-{}", language.unwrap_or("none"));
@@ -234,9 +243,33 @@ pub fn render_code(
                             "class" => "wj-code-language",
                         ))
                         .contents(language.unwrap_or(""));
+
+                    if display.show_link {
+                        ctx.html()
+                            .a()
+                            .attr(attr!(
+                                "class" => "wj-code-link",
+                                "href" => &code_url,
+                            ))
+                            .contents(&code_url);
+                    }
                 });
 
             ctx.html().pre().inner(|ctx| {
+                if display.show_lines {
+                    let numbers = (1..=contents.lines().count())
+                        .map(|line| line.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    ctx.html()
+                        .element("wj-code-lines")
+                        .attr(attr!(
+                            "class" => "wj-code-lines",
+                            "aria-hidden" => "true",
+                        ))
+                        .contents(numbers);
+                }
+
                 ctx.html().code().contents(contents);
             });
         });

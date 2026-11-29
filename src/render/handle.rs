@@ -353,11 +353,12 @@ impl Handle {
         str!("https://example.com/")
     }
 
-    pub fn post_code(&self, index: NonZeroUsize, code: &str) {
+    pub fn post_code(&self, index: NonZeroUsize, code: &str) -> String {
         debug!("Submitting code snippet (index {})", index.get());
 
-        let _ = index;
         let _ = code;
+
+        format!("/code/{index}")
     }
 }
 
@@ -615,7 +616,10 @@ fn handle_fallbacks_cover_rendering_helpers() {
         handle.post_html(&info, "<p>text</p>"),
         "https://example.com/"
     );
-    handle.post_code(NonZeroUsize::new(7).unwrap(), "code");
+    assert_eq!(
+        handle.post_code(NonZeroUsize::new(7).unwrap(), "code"),
+        "/code/7"
+    );
     assert_eq!(
         BuildSiteUrl::build_url(&handle, "sandbox", "page/edit", Some("/true")),
         "https://sandbox.wikijump.com/page/edit/true",

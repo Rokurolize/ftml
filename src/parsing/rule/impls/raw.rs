@@ -66,6 +66,28 @@ fn wikidot_raw_heading_prefix_only(parser: &Parser<'_, '_>, opener_start: usize)
     rest.trim_matches([' ', '\t']).is_empty()
 }
 
+fn wikidot_linebreak_raw_folds_dash_pair(
+    parser: &Parser<'_, '_>,
+    line_break: &ExtractedToken<'_>,
+    raw: &ExtractedToken<'_>,
+) -> bool {
+    let source = parser.full_text().inner();
+    let before = &source[..line_break.span.start.min(source.len())];
+    let line_start = before.rfind('\n').map_or(0, |index| index + 1);
+    let line = before[line_start..].trim_end_matches([' ', '\t']);
+    let Some(head) = line.strip_suffix("@@") else {
+        return false;
+    };
+    if !head.ends_with("--") {
+        return false;
+    }
+    let mut cursor = raw.span.end.min(source.len());
+    while source.as_bytes().get(cursor) == Some(&b'@') {
+        cursor += 1;
+    }
+    source[cursor..].starts_with("--")
+}
+
 fn wikidot_footnote_claimable<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
@@ -163,6 +185,11 @@ fn try_consume_fn<'r, 't>(
                 }
 
                 (Token::LineBreak, Token::Raw) => {
+                    if parser.settings().layout.legacy()
+                        && wikidot_linebreak_raw_folds_dash_pair(parser, next_1, next_2)
+                    {
+                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    }
                     parser.step_n(3)?;
                     return finish_double_at_raw(parser, text!(" "));
                 }

@@ -1364,6 +1364,32 @@ fn try_consume_fn<'r, 't>(
                 absorbed_unquoted_footnote = true;
             }
         }
+        if parser.settings().layout.legacy()
+            && wikidot_unquoted_quote_footnote_tail(
+                parser,
+                content_start,
+                physical_line_end,
+            )
+        {
+            parser.set_native_blockquote_depth(Some(absolute_depth));
+            let tail = collect_native_blockquote_line(parser, close, None);
+            parser.set_native_blockquote_depth(original_depth);
+            let ParseSuccess {
+                item: tail_line,
+                errors: tail_errors,
+                paragraph_safe: tail_safe,
+                ..
+            } = tail?;
+            errors.extend(tail_errors);
+            paragraph_safe &= tail_safe;
+            if let Some(counts) = &mut paragraph_split
+                && let Some(last) = counts.last_mut()
+            {
+                last.0 += tail_line.elements.len();
+                last.1 &= tail_safe;
+            }
+            elements.extend(tail_line.elements);
+        }
         let consumed_past_line = parser.current().span.start > physical_line_end;
         let escaped_after_deeper_close = parser.settings().layout.legacy()
             && consumed_past_line
@@ -1997,6 +2023,59 @@ where
     'r: 't,
 {
     parser.in_footnote() && wikidot_named_close_ahead(parser, "footnote")
+}
+
+fn wikidot_unquoted_quote_footnote_tail(
+    parser: &Parser<'_, '_>,
+    row_start: usize,
+    row_end: usize,
+) -> bool {
+    let cursor = parser.current().span.start;
+    if cursor <= row_end
+        || matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd | Token::Quote
+        )
+    {
+        return false;
+    }
+
+    let source = parser.full_text().inner();
+    let Some(row) = source.get(row_start..row_end) else {
+        return false;
+    };
+    let Some(opener) = row.to_ascii_lowercase().rfind("[[footnote]]") else {
+        return false;
+    };
+    let opener = row_start + opener;
+    let opener_line_start = source[..opener].rfind('\n').map_or(0, |index| index + 1);
+    let opener_prefix = source[opener_line_start..opener].trim_end_matches([' ', '\t']);
+    if !opener_prefix.starts_with('>') {
+        return false;
+    }
+
+    let Some(closer) = source
+        .get(opener..cursor)
+        .and_then(|region| region.to_ascii_lowercase().rfind("[[/footnote]]"))
+    else {
+        return false;
+    };
+    let closer = opener + closer;
+    let close_line_start = source[..closer].rfind('\n').map_or(0, |index| index + 1);
+    if close_line_start <= opener_line_start
+        || !source[close_line_start..closer]
+            .trim_matches([' ', '\t', '\r'])
+            .is_empty()
+    {
+        return false;
+    }
+
+    let closer_end = closer + "[[/footnote]]".len();
+    let Some(tail) = source.get(closer_end..parser.current().span.end.min(source.len()))
+    else {
+        return false;
+    };
+    !tail.is_empty() && !tail.contains(['\n', '\r'])
 }
 
 fn wikidot_div_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool

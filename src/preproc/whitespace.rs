@@ -829,6 +829,9 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
     join_continued_lines(text, &mut buffer, wikidot_compatibility);
 
     if wikidot_compatibility {
+        if STRIP_DOCUMENT_LEADING_WHITESPACE.get() {
+            preserve_wikidot_document_indentation_barrier(text);
+        }
         normalize_wikidot_code_body_bytes(text);
         expand_wikidot_list_indentation_tabs(text);
         preserve_adjacent_wikidot_tab_link_spacing(text);

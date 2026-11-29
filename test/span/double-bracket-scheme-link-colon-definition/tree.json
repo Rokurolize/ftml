@@ -1,0 +1,16 @@
+{
+    "elements": [
+        {
+            "element": "text",
+            "data": "[["
+        },
+        {
+            "element": "text",
+            "data": "span"
+        },
+        {
+            "element": "text",
+            "data": "]]"
+        }
+    ]
+}

@@ -94,6 +94,34 @@ fn wikidot_extra_bracket_complete_block_open(parser: &Parser<'_, '_>) -> bool {
     get_block_rule_with_name_for_layout(name, parser.settings().layout).is_some()
 }
 
+fn wikidot_label_opens_attributed_block(
+    parser: &Parser<'_, '_>,
+    source: &str,
+    start: usize,
+) -> bool {
+    let Some(rest) = source.get(start..) else {
+        return false;
+    };
+    let Some(close) = rest.find("]]") else {
+        return false;
+    };
+    let head = &rest[..close];
+    if head.contains(['\n', '\r']) {
+        return false;
+    }
+    head.match_indices("[[").any(|(open, _)| {
+        let Some(candidate) = head.get(open + 2..) else {
+            return false;
+        };
+        let Some((name, attributes)) = candidate.split_once(char::is_whitespace) else {
+            return false;
+        };
+        attributes.contains('=')
+            && get_block_rule_with_name_for_layout(name, parser.settings().layout)
+                .is_some()
+    })
+}
+
 pub(crate) fn wikidot_extra_bracket_block_opener(parser: &Parser<'_, '_>) -> bool {
     if parser.current().token != Token::Identifier {
         return false;
@@ -146,6 +174,9 @@ where
     }
     let separator_len = index - whitespace_start;
     let label_start = index;
+    if wikidot_label_opens_attributed_block(parser, inner, label_start) {
+        return None;
+    }
     while index < bytes.len() && !matches!(bytes[index], b']' | b'\n') {
         index += 1;
     }

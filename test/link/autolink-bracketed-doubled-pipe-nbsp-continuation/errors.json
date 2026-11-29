@@ -1,0 +1,20 @@
+[
+    {
+        "token": "table-column",
+        "rule": "page",
+        "span": [
+            10,
+            12
+        ],
+        "kind": "not-start-of-line"
+    },
+    {
+        "token": "table-column",
+        "rule": "fallback",
+        "span": [
+            10,
+            12
+        ],
+        "kind": "no-rules-match"
+    }
+]

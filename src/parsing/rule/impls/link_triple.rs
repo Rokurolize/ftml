@@ -20,6 +20,7 @@
 
 use super::link_triple_transliteration::transliterate_character;
 use super::prelude::*;
+use super::{is_wikidot_only_autolink_url, starts_wikidot_only_scheme_url};
 use crate::data::PageRef;
 use crate::parsing::collect::{
     collect_comment_elided_keep, collect_text_resolved_fused,
@@ -118,10 +119,20 @@ fn try_consume_link<'r, 't>(
     target: Option<AnchorTarget>,
     source_start: usize,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    let url_close = [
+    let legacy_url_close = [
+        ParseCondition::current(Token::Pipe),
+        ParseCondition::current(Token::RightLink),
+        ParseCondition::current(Token::TableColumn),
+    ];
+    let native_url_close = [
         ParseCondition::current(Token::Pipe),
         ParseCondition::current(Token::RightLink),
     ];
+    let url_close = if parser.settings().layout.legacy() {
+        &legacy_url_close[..]
+    } else {
+        &native_url_close[..]
+    };
     let url_invalid = [ParseCondition::current(Token::ParagraphBreak)];
     let native_url_invalid = [
         ParseCondition::current(Token::ParagraphBreak),
@@ -143,7 +154,7 @@ fn try_consume_link<'r, 't>(
             return Err(parser.make_end_of_input_err());
         }
         let (url, last) =
-            collect_comment_elided_keep(parser, &url_close, url_invalid, None, None)?;
+            collect_comment_elided_keep(parser, url_close, url_invalid, None, None)?;
         let prefix = url.prefix_before_first_comment().trim_start();
         let authored = AuthoredUrlFlags {
             is_url: is_url(prefix),
@@ -154,7 +165,7 @@ fn try_consume_link<'r, 't>(
         let (url, last) = collect_text_resolved_fused(
             parser,
             rule,
-            &url_close,
+            url_close,
             url_invalid,
             None,
             false,
@@ -185,8 +196,11 @@ fn try_consume_link<'r, 't>(
                 is_url: false,
                 is_freelink: false,
             },
-            target,
-            source_start,
+            SeparateLinkContext {
+                target,
+                source_start,
+                double_pipe_separator: false,
+            },
         );
     }
     if url.is_empty() {
@@ -217,14 +231,17 @@ fn try_consume_link<'r, 't>(
     let result = match last.token {
         Token::RightLink => build_same(parser, url, leading_space, authored, target),
 
-        Token::Pipe => build_separate(
+        Token::Pipe | Token::TableColumn => build_separate(
             parser,
             rule,
             url,
             leading_space,
             authored,
-            target,
-            source_start,
+            SeparateLinkContext {
+                target,
+                source_start,
+                double_pipe_separator: last.token == Token::TableColumn,
+            },
         ),
 
         _ => unreachable!(),
@@ -249,6 +266,13 @@ fn try_consume_link<'r, 't>(
 struct AuthoredUrlFlags {
     is_url: bool,
     is_freelink: bool,
+}
+
+#[derive(Copy, Clone)]
+struct SeparateLinkContext {
+    target: Option<AnchorTarget>,
+    source_start: usize,
+    double_pipe_separator: bool,
 }
 
 fn is_freelink_target(
@@ -288,6 +312,7 @@ fn build_same<'r, 't>(
     let label = if parser.settings().layout.legacy()
         && target.is_some()
         && !is_url(&url)
+        && !url.starts_with('/')
         && !freelink
     {
         match strip_category(&url) {
@@ -356,8 +381,7 @@ fn build_separate<'r, 't>(
     url: Cow<'t, str>,
     leading_space: bool,
     authored: AuthoredUrlFlags,
-    target: Option<AnchorTarget>,
-    source_start: usize,
+    context: SeparateLinkContext,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let label_close = [ParseCondition::current(Token::RightLink)];
     let legacy = parser.settings().layout.legacy();
@@ -372,7 +396,7 @@ fn build_separate<'r, 't>(
         &native_label_invalid[..]
     };
     let label = if legacy {
-        match collect_wikidot_separate_label(parser, source_start)? {
+        match collect_wikidot_separate_label(parser, context.source_start)? {
             WikidotLabelCandidate::Label(label) => label,
             WikidotLabelCandidate::PreserveSource(source) => {
                 return ok!(Element::Text(source));
@@ -397,6 +421,11 @@ fn build_separate<'r, 't>(
         label
     };
 
+    let label = if context.double_pipe_separator {
+        Cow::Owned(format!("|{label}"))
+    } else {
+        label
+    };
     let label = if legacy {
         trim_wikidot_ascii_cow(discard_wikidot_controls(label))
     } else {
@@ -433,7 +462,7 @@ fn build_separate<'r, 't>(
 
     let element = Element::Link {
         ltype,
-        target: wikidot_target(parser, target, &link),
+        target: wikidot_target(parser, context.target, &link),
         link,
         label,
     };
@@ -1120,6 +1149,15 @@ fn parse_link_location<'r, 't>(
     }
 
     if is_freelink_target(&url, leading_space, authored) {
+        let empty_bracket_host = is_wikidot_only_autolink_url(&url)
+            && url.find("://").is_some_and(|scheme| {
+                let host = scheme + 3;
+                matches!(url[host..].chars().next(), Some('[') | Some(']'))
+                    && !starts_wikidot_only_scheme_url(&url, 0)
+            });
+        if empty_bracket_host {
+            return None;
+        }
         return Some((LinkLocation::Url(url), LinkType::Freelink));
     }
 

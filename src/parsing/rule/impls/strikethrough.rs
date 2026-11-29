@@ -19,8 +19,8 @@
  */
 
 use super::inline_delimiter::{
-    ReachableCloseMode, append_wikidot_line_close_space, assert_unpadded_open,
-    block_name_at, inline_body_padded_through_seams,
+    ReachableCloseMode, TripleRunClose, append_wikidot_line_close_space,
+    assert_unpadded_open, block_name_at, inline_body_padded_through_seams,
     legacy_format_body_code_preceded_by_content, legacy_format_body_contains_table,
     validate_reachable_close,
 };
@@ -82,6 +82,61 @@ fn double_dash_crosses_block(parser: &Parser<'_, '_>) -> bool {
     false
 }
 
+struct VtffDashRunClose {
+    open_end: usize,
+    run_start: usize,
+    close_byte: usize,
+    dash_count: usize,
+}
+
+impl VtffDashRunClose {
+    fn triple(&self) -> TripleRunClose {
+        TripleRunClose {
+            open_end: self.open_end,
+            run_start: self.run_start,
+            close_byte: self.close_byte,
+            odd: self.dash_count % 2 == 1,
+        }
+    }
+}
+
+fn vertical_control_dash_run_close(parser: &Parser<'_, '_>) -> Option<VtffDashRunClose> {
+    let tokens = parser.remaining();
+    let run_index = tokens
+        .iter()
+        .position(|token| token.token == Token::TripleDash)?;
+    let control = tokens.get(run_index.checked_sub(1)?)?;
+    if control.token != Token::DiscardedControl
+        || !matches!(control.slice, "\u{000b}" | "\u{000c}")
+    {
+        return None;
+    }
+    if tokens[..run_index - 1]
+        .iter()
+        .any(|token| match token.token {
+            Token::DiscardedControl => !matches!(token.slice, "\u{000b}" | "\u{000c}"),
+            Token::DoubleDash
+            | Token::ParagraphBreak
+            | Token::InputEnd
+            | Token::LeftBlockEnd
+            | Token::LeftComment => true,
+            _ => false,
+        })
+    {
+        return None;
+    }
+    let run = &tokens[run_index];
+    if run.slice.len() < 5 || !run.slice.bytes().all(|byte| byte == b'-') {
+        return None;
+    }
+    Some(VtffDashRunClose {
+        open_end: parser.current().span.end,
+        run_start: run.span.start,
+        close_byte: run.span.end - 2,
+        dash_count: run.slice.len(),
+    })
+}
+
 fn try_consume_strikethrough<'r, 't>(
     parser: &mut Parser<'r, 't>,
     rule: Rule,
@@ -100,19 +155,38 @@ fn try_consume_strikethrough<'r, 't>(
         return success_elements(Element::Text(std::borrow::Cow::Owned(literal)));
     }
     let in_anchor_body = parser.in_wikidot_anchor_body();
+    let vtff_run = if token == Token::DoubleDash && parser.settings().layout.legacy() {
+        vertical_control_dash_run_close(parser)
+    } else {
+        None
+    };
     if token == Token::DoubleDash
         && parser.settings().layout.legacy()
+        && vtff_run.is_none()
         && double_dash_crosses_block(parser)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    validate_reachable_close(parser, token, None, ReachableCloseMode::Standard, None)?;
+    validate_reachable_close(
+        parser,
+        if vtff_run.is_some() {
+            Token::TripleDash
+        } else {
+            token
+        },
+        None,
+        ReachableCloseMode::Standard,
+        vtff_run.as_ref().map(VtffDashRunClose::triple),
+    )?;
     if token == Token::DoubleDash {
         assert_unpadded_open(parser, token)?;
     } else {
         assert_step(parser, token)?;
     }
-    let close = [ParseCondition::current(token)];
+    let mut close = vec![ParseCondition::current(token)];
+    if vtff_run.is_some() {
+        close.push(ParseCondition::current(Token::DiscardedControl));
+    }
     let invalid = [
         ParseCondition::token_pair(token, Token::Whitespace),
         ParseCondition::token_pair(Token::Whitespace, token),
@@ -120,6 +194,21 @@ fn try_consume_strikethrough<'r, 't>(
     let ctype = ContainerType::Strikethrough;
     let collected = collect_container(parser, rule, ctype, &close, &invalid, None)?;
     let (mut elements, errors, paragraph_safe) = collected.into();
+    if vtff_run.is_some() {
+        if let Elements::Single(Element::Container(container)) = &mut elements {
+            container
+                .elements_mut()
+                .push(Element::Text(std::borrow::Cow::Borrowed("-")));
+        }
+        while parser.current().token == Token::DiscardedControl
+            && matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
+        {
+            parser.step()?;
+        }
+        if parser.current().token == Token::TripleDash {
+            parser.step()?;
+        }
+    }
     if token == Token::DoubleDash
         && parser.settings().layout.legacy()
         && parser.current().token == Token::Other
@@ -158,6 +247,16 @@ fn try_consume_strikethrough<'r, 't>(
         super::bold::mark_format_stop_at_list(parser, in_anchor_body, elements);
     let elements =
         append_wikidot_line_close_space(elements, parser.settings().layout.legacy());
+    let elements = match vtff_run {
+        Some(run) => match elements {
+            Elements::Single(element) => Elements::Multiple(vec![
+                element,
+                Element::Text(std::borrow::Cow::Owned("-".repeat(run.dash_count - 3))),
+            ]),
+            other => other,
+        },
+        None => elements,
+    };
     ok!(paragraph_safe; elements, errors)
 }
 

@@ -1,0 +1,19 @@
+http://a#<
+http://a#<<
+http://a#<<<
+http://a?q=1#<
+[[http://a#<]]
+[[a href="http://a#<"]]
+[[a href="http://a#<"](label)]
+ftp://a#<
+mailto:a@b#<
+http://a#
+http://a<
+http://a#<x
+#<#
+http://a>
+http://a>>
+http://a...
+http://a--
+[[[http://x#]]]
+[[[https://example.com/p#séc]]]

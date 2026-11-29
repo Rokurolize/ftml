@@ -1,0 +1,38 @@
+[
+    {
+        "token": "quote",
+        "rule": "block",
+        "span": [
+            31,
+            32
+        ],
+        "kind": "no-such-block"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            27,
+            29
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "left-block-end",
+        "rule": "block",
+        "span": [
+            102,
+            105
+        ],
+        "kind": "no-such-block"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            98,
+            100
+        ],
+        "kind": "no-rules-match"
+    }
+]

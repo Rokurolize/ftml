@@ -1,0 +1,52 @@
+{
+    "elements": [
+        {
+            "element": "definition-list",
+            "data": [
+                {
+                    "key_string": "x",
+                    "key": [
+                        {
+                            "element": "text",
+                            "data": "x"
+                        }
+                    ],
+                    "value": [
+                        {
+                            "element": "code",
+                            "data": {
+                                "contents": "",
+                                "language": null,
+                                "name": null
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "footnote",
+                        "data": 1
+                    }
+                ]
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "",
+            "language": null,
+            "name": null
+        }
+    ],
+    "footnotes": [
+        []
+    ],
+    "needs-footnote-block": true
+}

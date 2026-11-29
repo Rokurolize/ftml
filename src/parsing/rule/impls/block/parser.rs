@@ -11391,6 +11391,13 @@ where
                             },
                             WikidotHeadScan::QuotedValuesAreLiteral => {
                                 match current.token {
+                                    Token::LineBreak
+                                        if block_rule.name == "block-toc" =>
+                                    {
+                                        return Err(
+                                            self.make_err(ParseErrorKind::RuleFailed)
+                                        );
+                                    }
                                     Token::LeftComment => {
                                         let mut candidate = self.clone();
                                         if let Ok(range) =

@@ -416,11 +416,12 @@ fn wikidot_bare_quote_line_before_footnote(
         .rfind('\n')
         .map_or(0, |index| index + 1);
     let previous = &source[previous_start..previous_end];
-    previous.starts_with('>')
+    (previous.starts_with('>')
         && previous
             .as_bytes()
             .get(1)
-            .is_some_and(|byte| !matches!(byte, b' ' | b'\t'))
+            .is_some_and(|byte| !matches!(byte, b' ' | b'\t')))
+        || crate::preproc::whitespace::wikidot_marked_backslash_head(previous)
 }
 
 fn wikidot_quoted_footnote_inside_quote_div(
@@ -1516,6 +1517,32 @@ mod tests {
 
         assert!(errors.is_empty(), "{errors:?}");
         assert!(tree.elements.is_empty());
+    }
+
+    #[test]
+    fn bare_quote_gate_accepts_sole_backslash_marked_heads() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for head in ["> \\", "* \\", "# \\", ">> \\", "> > \\"] {
+            let source = format!("{head}\n[[footnote]]b[[/footnote]]");
+            let tokenization = crate::tokenize(&source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            let opener = source.find("[[footnote]]").unwrap();
+            assert!(
+                wikidot_bare_quote_line_before_footnote(&parser, opener),
+                "{source:?}",
+            );
+        }
+        for head in ["> x \\", "> \\\\", "> "] {
+            let source = format!("{head}\n[[footnote]]b[[/footnote]]");
+            let tokenization = crate::tokenize(&source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            let opener = source.find("[[footnote]]").unwrap();
+            assert!(
+                !wikidot_bare_quote_line_before_footnote(&parser, opener),
+                "{source:?}",
+            );
+        }
     }
 
     #[test]

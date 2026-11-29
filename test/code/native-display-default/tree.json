@@ -1,0 +1,45 @@
+{
+    "elements": [
+        {
+            "element": "code",
+            "data": {
+                "contents": "import antigravity\nprint(\"hello\")",
+                "language": "python",
+                "name": null
+            }
+        },
+        {
+            "element": "code",
+            "data": {
+                "contents": "first\nsecond\nthird",
+                "language": null,
+                "name": "sample"
+            }
+        },
+        {
+            "element": "code",
+            "data": {
+                "contents": "only",
+                "language": null,
+                "name": null
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "import antigravity\nprint(\"hello\")",
+            "language": "python",
+            "name": null
+        },
+        {
+            "contents": "first\nsecond\nthird",
+            "language": null,
+            "name": "sample"
+        },
+        {
+            "contents": "only",
+            "language": null,
+            "name": null
+        }
+    ]
+}

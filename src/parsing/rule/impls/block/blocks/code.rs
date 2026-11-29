@@ -90,6 +90,9 @@ fn parse_fn<'r, 't>(
         normalize(name.to_mut());
     }
 
+    let show_lines = arguments.get_bool(parser, "lines")?;
+    let show_link = arguments.get_bool(parser, "link")?;
+
     let has_delayed_input = wikidot_candidate.as_ref().map_or_else(
         || {
             parser.has_runtime_literal_in_range(opener_start..parser.current().span.start)
@@ -157,6 +160,8 @@ fn parse_fn<'r, 't>(
         contents: code,
         language,
         name,
+        show_lines,
+        show_link,
         wikidot_block_open_elements: Vec::new(),
         wikidot_label_spans: Vec::new(),
         wikidot_code_format_wrappers: Vec::new(),

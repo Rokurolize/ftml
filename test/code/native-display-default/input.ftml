@@ -1,0 +1,14 @@
+[[code type="python"]]
+import antigravity
+print("hello")
+[[/code]]
+
+[[code name="sample"]]
+first
+second
+third
+[[/code]]
+
+[[code]]
+only
+[[/code]]

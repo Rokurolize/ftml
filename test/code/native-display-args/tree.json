@@ -1,0 +1,87 @@
+{
+    "elements": [
+        {
+            "element": "code",
+            "data": {
+                "contents": "fn main() {}",
+                "language": "rust",
+                "name": null,
+                "show_lines": false
+            }
+        },
+        {
+            "element": "code",
+            "data": {
+                "contents": "alpha\nbeta",
+                "language": null,
+                "name": null,
+                "show_link": false
+            }
+        },
+        {
+            "element": "code",
+            "data": {
+                "contents": "gamma",
+                "language": null,
+                "name": null,
+                "show_lines": false,
+                "show_link": false
+            }
+        },
+        {
+            "element": "code",
+            "data": {
+                "contents": "delta",
+                "language": null,
+                "name": null,
+                "show_lines": false,
+                "show_link": false
+            }
+        },
+        {
+            "element": "code",
+            "data": {
+                "contents": "epsilon\nzeta",
+                "language": null,
+                "name": null,
+                "show_lines": true,
+                "show_link": true
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "fn main() {}",
+            "language": "rust",
+            "name": null,
+            "show_lines": false
+        },
+        {
+            "contents": "alpha\nbeta",
+            "language": null,
+            "name": null,
+            "show_link": false
+        },
+        {
+            "contents": "gamma",
+            "language": null,
+            "name": null,
+            "show_lines": false,
+            "show_link": false
+        },
+        {
+            "contents": "delta",
+            "language": null,
+            "name": null,
+            "show_lines": false,
+            "show_link": false
+        },
+        {
+            "contents": "epsilon\nzeta",
+            "language": null,
+            "name": null,
+            "show_lines": true,
+            "show_link": true
+        }
+    ]
+}

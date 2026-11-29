@@ -1,0 +1,16 @@
+http://a<
+http://a<<
+http://a<<<
+http://a<<<<
+http://a<<x
+http://a<<b>>
+https://a<<
+ftp://a<<
+mailto:a@b<<
+http://a/b<<
+http://a/?x=1<<
+[[http://a<<]]
+[[a href="http://a<<"]]
+[[a href="http://a<<"](label)]
+[http://a <<]
+<<A>>

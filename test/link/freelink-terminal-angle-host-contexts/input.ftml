@@ -1,0 +1,10 @@
+= http://a<< =
+* http://a<<[[x
+> http://a#<
+[[div]]
+http://a<<
+[[/div]]
+[[collapsible]]
+http://a<<[[x
+[[/collapsible]]
+[[footnote]]http://a#<[[/footnote]]

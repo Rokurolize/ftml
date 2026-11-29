@@ -505,6 +505,7 @@ where
         parser.step()?;
     }
 
+    let angle_run_absorbed = wikidot_angle_run_absorbed(parser, source, end);
     let mut adjacent_residue = None;
     if !bracket_fallback && source[end..].starts_with("[[") {
         let inner_start = end + 2;
@@ -568,31 +569,7 @@ where
         url = without_last_character(url);
     }
     if at_sentence_boundary {
-        while let Some(last) = url.chars().next_back() {
-            if !matches!(
-                last,
-                ',' | '*'
-                    | '-'
-                    | '}'
-                    | '{'
-                    | '.'
-                    | ';'
-                    | ':'
-                    | '!'
-                    | ')'
-                    | ']'
-                    | '>'
-                    | '^'
-                    | '`'
-                    | '|'
-                    | '#'
-            ) && (last.is_ascii() || last.is_whitespace())
-            {
-                break;
-            }
-            trailing.push(last);
-            url = without_last_character(url);
-        }
+        strip_wikidot_url_punctuation(&mut url, &mut trailing);
     }
     let mut pipe_backslash_cut = None;
     let mut position = url.len();
@@ -618,12 +595,23 @@ where
             url = without_last_character(url);
         }
     }
+    let mut peeled_terminal = String::new();
     while let Some(last) = url.chars().next_back() {
-        if !WIKIDOT_URL_TERMINAL_CLASS.contains(&last) {
+        if !WIKIDOT_URL_TERMINAL_CLASS.contains(&last)
+            || (last == '<' && angle_run_absorbed)
+        {
             break;
         }
-        trailing.push(last);
+        peeled_terminal.push(last);
         url = without_last_character(url);
+    }
+    if peeled_terminal.contains('<') {
+        let forward: String = peeled_terminal.chars().rev().collect();
+        let substituted = substitute_left_angle_pairs(&forward);
+        trailing.extend(substituted.chars().rev());
+        strip_wikidot_url_punctuation(&mut url, &mut trailing);
+    } else {
+        trailing.extend(peeled_terminal.chars());
     }
     let href_tail = &source[url_start..end];
     if source[..url_start].ends_with("href=\"")
@@ -695,6 +683,85 @@ fn without_last_character(value: Cow<'_, str>) -> Cow<'_, str> {
             Cow::Owned(value)
         }
     }
+}
+
+fn strip_wikidot_url_punctuation(url: &mut Cow<'_, str>, trailing: &mut Vec<char>) {
+    while let Some(last) = url.chars().next_back() {
+        if !matches!(
+            last,
+            ',' | '*'
+                | '-'
+                | '}'
+                | '{'
+                | '.'
+                | ';'
+                | ':'
+                | '!'
+                | ')'
+                | ']'
+                | '>'
+                | '^'
+                | '`'
+                | '|'
+                | '#'
+        ) && (last.is_ascii() || last.is_whitespace())
+        {
+            break;
+        }
+        trailing.push(last);
+        let current = std::mem::take(url);
+        *url = without_last_character(current);
+    }
+}
+
+fn substitute_left_angle_pairs(value: &str) -> Cow<'_, str> {
+    if !value.contains("<<") {
+        return Cow::Borrowed(value);
+    }
+    let mut output = String::with_capacity(value.len());
+    let mut characters = value.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '<' && characters.peek() == Some(&'<') {
+            characters.next();
+            output.push('\u{00ab}');
+        } else {
+            output.push(character);
+        }
+    }
+    Cow::Owned(output)
+}
+
+fn wikidot_angle_run_absorbed<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    source: &str,
+    end: usize,
+) -> bool
+where
+    'r: 't,
+{
+    if !source[end..].starts_with("[[")
+        || !source[end + 2..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphanumeric)
+    {
+        return false;
+    }
+    parser.current().token == Token::LeftBlock
+        && parser.current().span.start == end
+        && !wikidot_following_block_opens(parser)
+}
+
+fn wikidot_following_block_opens<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    let state = parser.get_mutable_state();
+    let mut probe = parser.clone();
+    let opens = super::block::RULE_BLOCK.try_consume(&mut probe).is_ok();
+    drop(probe);
+    parser.reset_mutable_state(state);
+    opens
 }
 
 fn url_with_leading_host_control<'t>(raw: Cow<'t, str>) -> Cow<'t, str> {

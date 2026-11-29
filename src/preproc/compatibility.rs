@@ -649,6 +649,137 @@ pub(super) fn inject_wikidot_footnote_block_lines(text: &mut String) {
     *text = output;
 }
 
+pub(super) fn split_wikidot_bibliography_footnoteblock(text: &mut String) {
+    const FOOTNOTEBLOCK: &str = "[[footnoteblock]]";
+    const BIB_CLOSE: &str = "[[/bibliography]]";
+
+    let lower = text.to_ascii_lowercase();
+    let literal_ranges = super::whitespace::wikidot_literal_body_ranges(text);
+    let mut cursor = 0usize;
+
+    while let Some(relative) = lower[cursor..].find(FOOTNOTEBLOCK) {
+        let start = cursor + relative;
+        let end = start + FOOTNOTEBLOCK.len();
+        cursor = end;
+
+        if literal_ranges
+            .iter()
+            .any(|range| range.contains(&start) || range.contains(&end))
+        {
+            continue;
+        }
+
+        let line_start = lower[..start].rfind('\n').map_or(0, |index| index + 1);
+        let line_end = lower[end..]
+            .find('\n')
+            .map_or(lower.len(), |index| end + index);
+        let line = &lower[line_start..line_end];
+        if line.matches("[[footnoteblock").count() != 1 {
+            continue;
+        }
+
+        let after = &lower[end..line_end];
+        let separator = usize::from(after.starts_with(' '));
+        let successor = &after[separator..];
+
+        let bibliography_ends_line =
+            bibliography_open_end(successor, 0).and_then(|open_end| {
+                let relative = successor[open_end..].find(BIB_CLOSE)?;
+                let close_end = open_end + relative + BIB_CLOSE.len();
+                Some(
+                    successor[close_end..]
+                        .chars()
+                        .all(|character| matches!(character, ' ' | '\t' | '\r')),
+                )
+            }) == Some(true);
+        let opener_start = end + separator;
+        if bibliography_ends_line
+            && lower[line_start..start]
+                .chars()
+                .all(|character| matches!(character, ' ' | '\t'))
+            && !inside_wikidot_footnote(&lower, opener_start)
+        {
+            text.replace_range(end..end + separator, "\n");
+            return;
+        }
+
+        if !after
+            .chars()
+            .all(|character| matches!(character, ' ' | '\t' | '\r'))
+        {
+            continue;
+        }
+
+        let before = &lower[line_start..start];
+        let separator = usize::from(before.ends_with(' '));
+        let closer_end = before.len() - separator;
+        if !before[closer_end.saturating_sub(BIB_CLOSE.len())..closer_end]
+            .ends_with(BIB_CLOSE)
+        {
+            continue;
+        }
+        let closer_start = line_start + closer_end - BIB_CLOSE.len();
+        let Some(open_start) = matching_bibliography_opener(&lower, closer_start) else {
+            continue;
+        };
+        if inside_wikidot_footnote(&lower, open_start) {
+            continue;
+        }
+
+        text.replace_range(start - separator..start, "\n");
+        return;
+    }
+}
+
+fn bibliography_open_end(lower: &str, pos: usize) -> Option<usize> {
+    const PREFIX: &str = "[[bibliography";
+    let rest = lower.get(pos..)?;
+    let after = rest.strip_prefix(PREFIX)?;
+    if !matches!(
+        after.as_bytes().first(),
+        Some(b']' | b' ' | b'\t' | b'_' | b'*')
+    ) {
+        return None;
+    }
+    let close = after.find("]]")?;
+    Some(pos + PREFIX.len() + close + 2)
+}
+
+fn inside_wikidot_footnote(lower: &str, position: usize) -> bool {
+    let prefix = &lower[..position];
+    let opens =
+        prefix.matches("[[footnote]]").count() + prefix.matches("[[footnote ").count();
+    let closes = prefix.matches("[[/footnote]]").count();
+    opens > closes
+}
+
+fn matching_bibliography_opener(lower: &str, closer_start: usize) -> Option<usize> {
+    const PREFIX: &str = "[[bibliography";
+    const CLOSE: &str = "[[/bibliography]]";
+    let prefix = lower.get(..closer_start)?;
+    let mut cursor = 0usize;
+    let mut found = None;
+    while let Some(relative) = prefix[cursor..].find(PREFIX) {
+        let pos = cursor + relative;
+        cursor = pos + 1;
+        let line_start = prefix[..pos].rfind('\n').map_or(0, |index| index + 1);
+        if !prefix[line_start..pos]
+            .chars()
+            .all(|character| matches!(character, ' ' | '\t'))
+        {
+            continue;
+        }
+        let Some(open_end) = bibliography_open_end(prefix, pos) else {
+            continue;
+        };
+        if prefix[open_end..].contains(CLOSE) {
+            continue;
+        }
+        found = Some(pos);
+    }
+    found
+}
+
 /// Whether the line starts with a `[[li]]` or `[[li args]]` opener.
 fn is_wikidot_list_item_line(trimmed: &str) -> bool {
     let lowercase = trimmed.to_ascii_lowercase();

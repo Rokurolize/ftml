@@ -54,15 +54,14 @@ fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
     let source_start = parser.current().span.start;
     assert_step(parser, Token::LeftLink)?;
     if parser.settings().layout.legacy()
-        && parser.current().token == Token::Identifier
-        && parser.current().slice.eq_ignore_ascii_case("span")
+        && super::block::wikidot_extra_bracket_block_opener(parser)
     {
-        let mut span = parser.clone();
-        if let Ok(mut parsed) = super::block::RULE_BLOCK.try_consume(&mut span) {
+        let mut attempt = parser.clone();
+        if let Ok(mut parsed) = super::block::RULE_BLOCK.try_consume(&mut attempt) {
             let mut elements = vec![text!("[")];
             elements.extend(parsed.item);
             parsed.item = Elements::Multiple(elements);
-            parser.update(&span);
+            parser.update(&attempt);
             return Ok(parsed);
         }
     }

@@ -515,7 +515,7 @@ fn typography_owner_ranges(text: &str) -> Vec<Range<usize>> {
     ranges.extend(wikidot_block_attribute_ranges(text));
     ranges.extend(wikidot_local_link_separator_ranges(text));
     let tokenization = crate::tokenize(text);
-    collect_link_ranges(tokenization.tokens(), &mut ranges);
+    collect_link_ranges(tokenization.tokens(), &mut ranges, false);
     merge_ranges(ranges)
 }
 
@@ -1396,7 +1396,7 @@ fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<
         }
     }
 
-    collect_link_ranges(tokens, &mut ranges);
+    collect_link_ranges(tokens, &mut ranges, wikidot);
     ranges = merge_ranges(ranges);
     let literal_ranges = ranges.clone();
     collect_math_ranges(tokens, text, &literal_ranges, &mut ranges, wikidot);
@@ -1421,9 +1421,11 @@ fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 fn collect_link_ranges(
     tokens: &[crate::parsing::ExtractedToken<'_>],
     ranges: &mut Vec<Range<usize>>,
+    wikidot: bool,
 ) {
     let mut triple_start = None;
     let mut single_start = None;
+    let mut bracketed_scheme_start = None;
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
             Token::LeftLink | Token::LeftLinkStar if triple_start.is_none() => {
@@ -1431,6 +1433,20 @@ fn collect_link_ranges(
             }
             Token::RightLink => {
                 if let Some(start) = triple_start.take() {
+                    ranges.push(start..token.span.end);
+                }
+            }
+            Token::LeftBlock
+                if wikidot
+                    && bracketed_scheme_start.is_none()
+                    && tokens.get(index + 1).is_some_and(|next| {
+                        next.token == Token::Url && next.span.start == token.span.end
+                    }) =>
+            {
+                bracketed_scheme_start = Some(token.span.start);
+            }
+            Token::RightBlock => {
+                if let Some(start) = bracketed_scheme_start.take() {
                     ranges.push(start..token.span.end);
                 }
             }
@@ -1450,6 +1466,7 @@ fn collect_link_ranges(
             }
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
                 single_start = None;
+                bracketed_scheme_start = None;
             }
             _ => {}
         }

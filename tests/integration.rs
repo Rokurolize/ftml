@@ -1,3 +1,6 @@
+#[path = "proptest_fixed_bugs.rs"]
+mod proptest_fixed_bugs;
+
 #[path = "wikidot_2568_crossed_closers.rs"]
 mod wikidot_2568_crossed_closers;
 

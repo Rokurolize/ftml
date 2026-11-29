@@ -56,6 +56,15 @@ fn parse_fn<'r, 't>(
     if parser.wikidot_footnote_zone_blocks(opener_start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if parser.settings().layout.legacy() {
+        let source = parser.full_text().inner();
+        if source[opener_start..parser.current().span.start]
+            .bytes()
+            .any(|byte| matches!(byte, b'\n' | b'\r'))
+        {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+    }
     assert!(!flag_star, "Table of Contents doesn't allow star flag");
     assert!(!flag_score, "Table of Contents doesn't allow score flag");
     assert_block_name(&BLOCK_TABLE_OF_CONTENTS, name);

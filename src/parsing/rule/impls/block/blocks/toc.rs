@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::BLOCK_FOOTNOTE;
 use super::prelude::*;
 use crate::parsing::rule::impls::block::BlockBodyStart;
 use crate::tree::{ClearFloat, FloatAlignment};
@@ -41,6 +42,18 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
             && prefix
                 .bytes()
                 .all(|byte| matches!(byte, b'>' | b' ' | b'\t')))
+}
+
+fn wikidot_toc_tail_begins_bare_footnote<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+    if parser.current().token != Token::LeftBlock {
+        return false;
+    }
+    let mut probe = parser.clone();
+    let Ok((name, in_head, _)) = probe.get_block_name(false) else {
+        return false;
+    };
+    name.eq_ignore_ascii_case("footnote")
+        && probe.get_head_none(&BLOCK_FOOTNOTE, in_head).is_ok()
 }
 
 fn parse_fn<'r, 't>(
@@ -86,7 +99,8 @@ fn parse_fn<'r, 't>(
         while !matches!(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        ) {
+        ) && !wikidot_toc_tail_begins_bare_footnote(parser)
+        {
             parser.step()?;
         }
     }

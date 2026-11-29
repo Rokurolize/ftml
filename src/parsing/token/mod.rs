@@ -22,6 +22,7 @@ mod scanner;
 
 pub(crate) use self::scanner::{
     is_url_terminal_backslash, scan_url_body_with_leading_host,
+    wikidot_scan_url_body_with_bracket_run,
 };
 
 #[cfg(test)]

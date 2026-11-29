@@ -29,8 +29,8 @@ use super::rule::{
     get_rules_for_token,
     impls::{
         RULE_FALLBACK, RULE_RAWOLD, backtick_starts_rawold, glued_scheme_url_start,
-        starts_own_line_rule, starts_wikidot_only_scheme_url,
-        try_consume_wikidot_end_block_link, url_elements,
+        legacy_anchor_body_closer_is_owned, starts_own_line_rule,
+        starts_wikidot_only_scheme_url, try_consume_wikidot_end_block_link, url_elements,
     },
 };
 use crate::tree::{
@@ -303,6 +303,10 @@ where
     }
     if let Some(elements) = try_consume_wikidot_divprefilter_join(parser)? {
         return Ok(Some(elements));
+    }
+
+    if legacy_anchor_body_closer_is_owned(parser) {
+        return Ok(None);
     }
 
     if parser.in_wikidot_span_body() || parser.in_wikidot_size_body() {
@@ -1485,6 +1489,10 @@ where
     }
     if let Some(elements) = try_consume_wikidot_divprefilter_join(parser)? {
         return Ok(Some(elements));
+    }
+
+    if legacy_anchor_body_closer_is_owned(parser) {
+        return Ok(None);
     }
 
     if parser.in_wikidot_span_body() {

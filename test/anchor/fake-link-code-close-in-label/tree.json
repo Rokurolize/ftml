@@ -1,0 +1,32 @@
+{
+    "elements": [
+        {
+            "element": "anchor",
+            "data": {
+                "target": null,
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "code",
+                        "data": {
+                            "contents": "x",
+                            "language": null,
+                            "name": null
+                        }
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    }
+                ]
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "x",
+            "language": null,
+            "name": null
+        }
+    ]
+}

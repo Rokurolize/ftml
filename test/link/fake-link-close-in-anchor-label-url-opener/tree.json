@@ -1,0 +1,28 @@
+{
+    "elements": [
+        {
+            "element": "anchor",
+            "data": {
+                "target": null,
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "math",
+                        "data": {
+                            "name": null,
+                            "latex-source": "x"
+                        }
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    }
+                ]
+            }
+        }
+    ]
+}

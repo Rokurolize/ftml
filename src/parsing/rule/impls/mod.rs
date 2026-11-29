@@ -120,6 +120,7 @@ pub(crate) use self::line_break::{
     try_fuse_own_line_consume,
 };
 pub use self::link_anchor::RULE_LINK_ANCHOR;
+pub(crate) use self::link_single::legacy_anchor_body_closer_is_owned;
 pub use self::link_single::{
     RULE_LINK_SINGLE, RULE_LINK_SINGLE_NEW_TAB, try_consume_wikidot_end_block_link,
 };

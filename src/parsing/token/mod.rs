@@ -22,8 +22,8 @@ mod scanner;
 
 pub(crate) use self::scanner::{
     is_url_terminal_backslash, scan_url_body_with_leading_host,
-    wikidot_dash_split_bold_pair_end, wikidot_scan_url_body_with_bracket_run,
-    wikidot_trailing_format_pair,
+    wikidot_dash_split_bold_pair_end, wikidot_scan_url_body_past_bold_dash_tail,
+    wikidot_scan_url_body_with_bracket_run, wikidot_trailing_format_pair,
 };
 
 #[cfg(test)]

@@ -1040,7 +1040,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "candidate regression; REPORT.md pins the minimal DEL-in-div-id input, observed as u-ab instead of preserving DEL"]
     fn measured_block_attribute_control_and_unicode_values_are_preserved_candidate(
         shape in 0..3usize,
         position in 0..3usize,

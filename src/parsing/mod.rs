@@ -1425,6 +1425,98 @@ fn bracket_run_segment_prefix<'t>(
     after.is_empty() || after.starts_with(']') || after.starts_with(char::is_whitespace)
 }
 
+fn find_ascii_case_insensitive_from(
+    haystack: &str,
+    needle: &str,
+    from: usize,
+) -> Option<usize> {
+    let hay = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() || from + needle.len() > hay.len() {
+        return None;
+    }
+    hay[from..]
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+        .map(|offset| from + offset)
+}
+
+fn wikidot_later_line_fires(line: &str) -> bool {
+    if line.trim().is_empty() {
+        return false;
+    }
+    const UNPROBED: [&str; 3] = ["[[code]]", "[[span]]", "[[footnote]]"];
+    !UNPROBED
+        .iter()
+        .any(|token| find_ascii_case_insensitive_from(line, token, 0).is_some())
+}
+
+fn wikidot_div_footnote_first_footer_only(source: &str) -> bool {
+    const OPENER: &str = "[[div ";
+    const FOOTNOTE: &str = "[[footnote]]";
+    const FOOTNOTE_CLOSE: &str = "[[/footnote]]";
+    const DIV_CLOSE: &str = "[[/div]]";
+
+    let mut cursor = 0;
+    while let Some(start) = find_ascii_case_insensitive_from(source, OPENER, cursor) {
+        cursor = start + OPENER.len();
+        let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
+        if !source[line_start..start].chars().all(char::is_whitespace) {
+            continue;
+        }
+        let Some(head_close) = find_ascii_case_insensitive_from(source, "]]", start + 5)
+        else {
+            continue;
+        };
+        let head = source[start + 5..head_close].trim();
+        if !head
+            .get(..6)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("class="))
+        {
+            continue;
+        }
+        let first = source[head_close + 2..]
+            .char_indices()
+            .find_map(|(offset, ch)| {
+                (!ch.is_whitespace()).then_some(head_close + 2 + offset)
+            })
+            .unwrap_or(source.len());
+        if !source[first..]
+            .get(..FOOTNOTE.len())
+            .is_some_and(|text| text.eq_ignore_ascii_case(FOOTNOTE))
+        {
+            continue;
+        }
+        let Some(footnote_close) = find_ascii_case_insensitive_from(
+            source,
+            FOOTNOTE_CLOSE,
+            first + FOOTNOTE.len(),
+        ) else {
+            continue;
+        };
+        let after_footnote = footnote_close + FOOTNOTE_CLOSE.len();
+        let mut last_div_close = None;
+        let mut probe = after_footnote;
+        while let Some(at) = find_ascii_case_insensitive_from(source, DIV_CLOSE, probe) {
+            let line_start = source[..at].rfind('\n').map_or(0, |index| index + 1);
+            if source[line_start..at].chars().all(char::is_whitespace) {
+                last_div_close = Some(at);
+            }
+            probe = at + DIV_CLOSE.len();
+        }
+        let Some(last_div_close) = last_div_close else {
+            continue;
+        };
+        if source[after_footnote..last_div_close]
+            .lines()
+            .any(wikidot_later_line_fires)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Runs the parser, but returns the raw internal results prior to conversion.
 pub fn parse_internal<'r, 't>(
     page_info: &'r PageInfo<'t>,
@@ -1478,6 +1570,19 @@ where
             }
             error => error,
         }
+    };
+    let result = if settings.layout.legacy()
+        && wikidot_div_footnote_first_footer_only(tokenization.full_text().inner())
+    {
+        match result {
+            Ok(mut success) => {
+                success.item.clear();
+                Ok(success)
+            }
+            error => error,
+        }
+    } else {
+        result
     };
 
     let html_blocks = parser.remove_html_blocks();

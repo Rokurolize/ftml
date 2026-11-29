@@ -32,6 +32,7 @@ use std::convert::TryInto;
 enum WikidotHeadingContent {
     Empty,
     FootnoteFirst,
+    WrappedFootnoteFirst,
     Other,
 }
 
@@ -609,6 +610,13 @@ fn wikidot_literal_heading<'t>(
 }
 
 fn wikidot_heading_content(elements: &[Element<'_>]) -> WikidotHeadingContent {
+    wikidot_heading_content_inner(elements, 0)
+}
+
+fn wikidot_heading_content_inner(
+    elements: &[Element<'_>],
+    mut wrapper_depth: usize,
+) -> WikidotHeadingContent {
     for element in elements {
         let content = match element {
             Element::Text(text) | Element::Raw(text)
@@ -617,13 +625,35 @@ fn wikidot_heading_content(elements: &[Element<'_>]) -> WikidotHeadingContent {
                 WikidotHeadingContent::Empty
             }
             Element::Container(container) => {
-                wikidot_heading_content(container.elements())
+                let depth = wrapper_depth
+                    + usize::from(super::footnote_first::closed_inline_wrapper(
+                        container.ctype(),
+                    ));
+                wikidot_heading_content_inner(container.elements(), depth)
             }
             Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
-                wikidot_heading_content(elements)
+                wikidot_heading_content_inner(elements, wrapper_depth)
             }
-            Element::Footnote(_) => WikidotHeadingContent::FootnoteFirst,
+            Element::Footnote(_) => {
+                if wrapper_depth > 0 {
+                    WikidotHeadingContent::WrappedFootnoteFirst
+                } else {
+                    WikidotHeadingContent::FootnoteFirst
+                }
+            }
             Element::LineBreak => WikidotHeadingContent::Empty,
+            Element::Partial(partial)
+                if super::footnote_first::closed_inline_wrapper_open(partial) =>
+            {
+                wrapper_depth += 1;
+                WikidotHeadingContent::Empty
+            }
+            Element::Partial(partial)
+                if super::footnote_first::closed_inline_wrapper_close(partial) =>
+            {
+                wrapper_depth = wrapper_depth.saturating_sub(1);
+                WikidotHeadingContent::Empty
+            }
             Element::Partial(partial) if partial.is_inline_format_control() => {
                 WikidotHeadingContent::Empty
             }

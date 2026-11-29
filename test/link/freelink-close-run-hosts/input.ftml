@@ -1,0 +1,17 @@
+[[div]]
+http://x]]]tail
+[[/div]]
+
++ http://x]]]tail
+
+* http://x]]]tail
+
+> http://x]]]tail
+
+a[[footnote]]http://x]]]tail[[/footnote]]
+
+[[bibliography]]
+: key : def
+[[/bibliography]]
+
+((bibcite key))

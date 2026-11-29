@@ -474,6 +474,26 @@ fn is_leading_host_whitespace(character: char) -> bool {
 }
 
 fn scan_url_body(bytes: &[u8], start: usize) -> Option<usize> {
+    scan_url_body_impl(bytes, start, false)
+}
+
+pub(crate) fn wikidot_scan_url_body_with_bracket_run(
+    bytes: &[u8],
+    start: usize,
+) -> Option<usize> {
+    let mut end = scan_url_body_impl(bytes, start, true)?;
+    while end > start && !is_wikidot_url_terminal_byte(bytes[end - 1]) {
+        end -= 1;
+    }
+    (end > start).then_some(end)
+}
+
+fn is_wikidot_url_terminal_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(byte, b'%' | b'/' | b'?' | b'=' | b'&' | b'~' | b'_')
+}
+
+fn scan_url_body_impl(bytes: &[u8], start: usize, bracket_run: bool) -> Option<usize> {
     let mut end = start;
     let mut raw_alt_checked = false;
     while end < bytes.len() {
@@ -508,10 +528,14 @@ fn scan_url_body(bytes: &[u8], start: usize) -> Option<usize> {
                 break;
             }
         }
-        if matches!(
+        let delimiter = matches!(
             bytes[end],
-            b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'' | b'|' | b'[' | b']'
-        ) || character.is_whitespace()
+            b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'' | b'|'
+        ) || (bytes[end] == b'['
+            && (!bracket_run || has(bytes, end, b"[[")))
+            || (bytes[end] == b']' && !bracket_run);
+        if delimiter
+            || character.is_whitespace()
             || is_discarded_control(bytes[end])
             || matches!(bytes[end], 0x1b | 0x7f)
             || is_url_terminal_backslash(bytes, end)

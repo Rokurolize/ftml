@@ -590,6 +590,48 @@ pub(crate) fn wikidot_dash_split_bold_pair_end(
     None
 }
 
+pub(crate) fn wikidot_trailing_format_pair(bytes: &[u8], start: usize) -> bool {
+    wikidot_trailing_format_pair_end(bytes, start).is_some()
+}
+
+pub(crate) fn wikidot_trailing_format_pair_end(
+    bytes: &[u8],
+    start: usize,
+) -> Option<usize> {
+    let close: &[u8] = match bytes.get(start..start + 2) {
+        Some(b"**") => b"**",
+        Some(b"^^") => b"^^",
+        Some(b",,") => b",,",
+        Some(b"{{") => b"}}",
+        _ => return None,
+    };
+    let relative_close = bytes[start + 2..]
+        .windows(2)
+        .position(|window| window == close)?;
+    let close_end = start + 2 + relative_close + 2;
+    let mut probe = start;
+    while let Some(byte) = bytes.get(probe).copied() {
+        if is_wikidot_url_terminal_byte(byte) {
+            return None;
+        }
+        if matches!(byte, b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'' | b'|') {
+            break;
+        }
+        if has(bytes, probe, b"[[")
+            || has(bytes, probe, b"]]")
+            || has(bytes, probe, b"@@")
+            || has(bytes, probe, b">@")
+        {
+            break;
+        }
+        if !byte.is_ascii() && char_at(bytes, probe).is_some_and(char::is_whitespace) {
+            break;
+        }
+        probe += 1;
+    }
+    (close_end <= probe).then_some(close_end)
+}
+
 fn scan_url_body_impl(bytes: &[u8], start: usize, bracket_run: bool) -> Option<usize> {
     let mut end = start;
     let mut raw_alt_checked = false;
@@ -625,7 +667,9 @@ fn scan_url_body_impl(bytes: &[u8], start: usize, bracket_run: bool) -> Option<u
                 break;
             }
         }
-        if wikidot_dash_split_bold_pair_end(bytes, end).is_some() {
+        if wikidot_dash_split_bold_pair_end(bytes, end).is_some()
+            || wikidot_trailing_format_pair(bytes, end)
+        {
             break;
         }
         let delimiter = matches!(

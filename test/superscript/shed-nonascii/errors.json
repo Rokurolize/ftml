@@ -36,11 +36,11 @@
         "kind": "no-rules-match"
     },
     {
-        "token": "superscript",
+        "token": "paragraph-break",
         "rule": "superscript",
         "span": [
-            80,
-            82
+            114,
+            116
         ],
         "kind": "rule-failed"
     },

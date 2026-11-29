@@ -101,7 +101,9 @@ where
     if let Some(extended) = crate::parsing::token::wikidot_dash_split_bold_pair_end(
         source.as_bytes(),
         url_end,
-    ) {
+    )
+    .or_else(|| native_trailing_format_pair_end(source, url_end))
+    {
         let mut probe = parser.clone();
         while probe.current().span.start < extended
             && probe.current().token != Token::InputEnd
@@ -142,6 +144,40 @@ where
         return Ok(Elements::Multiple(vec![text!("*"), link]));
     }
     Ok(Elements::Single(link))
+}
+
+fn native_trailing_format_pair_end(source: &str, start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    if source[start..].starts_with("**")
+        && bytes[start + 2..]
+            .windows(2)
+            .position(|window| window == b"**")
+            .is_some_and(|relative_close| {
+                let inner = &bytes[start + 2..start + 2 + relative_close];
+                inner.windows(2).any(|window| window == b"--")
+                    || inner.windows(3).any(|window| window == b"...")
+            })
+    {
+        return None;
+    }
+    if !crate::parsing::token::wikidot_trailing_format_pair(bytes, start) {
+        return None;
+    }
+    let mut end = start;
+    while let Some(character) = source[end..].chars().next() {
+        if matches!(
+            character,
+            '\n' | '\r' | ' ' | '\t' | '"' | '\'' | '|' | '[' | ']'
+        ) || source[end..].starts_with("[[")
+            || source[end..].starts_with("]]")
+            || source[end..].starts_with("@@")
+            || source[end..].starts_with(">@")
+        {
+            break;
+        }
+        end += character.len_utf8();
+    }
+    Some(end)
 }
 
 fn strict_url_past_comments<'r, 't>(
@@ -494,6 +530,11 @@ where
         {
             break;
         }
+        if !source[url_start..end].contains('|')
+            && crate::parsing::token::wikidot_trailing_format_pair(source.as_bytes(), end)
+        {
+            break;
+        }
 
         let token = parser.current();
         let token_text = &source[token.span.clone()];
@@ -599,7 +640,8 @@ where
     ) || suffix.is_some()
         || declined_triple_link
         || wikidot_wrapper_final_body_close(parser, source, end)
-        || non_ascii_space_boundary;
+        || non_ascii_space_boundary
+        || crate::parsing::token::wikidot_trailing_format_pair(source.as_bytes(), end);
     let mut trailing = Vec::new();
     let quote_follows = matches!(source[end..].chars().next(), Some('\'') | Some('"'));
     if url.ends_with('|') && quote_follows {

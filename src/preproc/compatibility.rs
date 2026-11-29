@@ -604,6 +604,9 @@ pub(super) fn inject_wikidot_footnote_block_lines(text: &mut String) {
     let Some((start, end)) = first_footnoteblock_range(text) else {
         return;
     };
+    if footnoteblock_in_single_bracket_url(text, start) {
+        return;
+    }
     let literal_ranges = super::whitespace::wikidot_literal_body_ranges(text);
     if literal_ranges
         .iter()
@@ -806,6 +809,24 @@ fn is_wikidot_list_item_line(trimmed: &str) -> bool {
         return false;
     };
     matches!(rest.as_bytes().first(), Some(b']' | b' ' | b'\t'))
+}
+
+fn footnoteblock_in_single_bracket_url(text: &str, start: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut cursor = start;
+    while cursor > 0 {
+        let index = cursor - 1;
+        match bytes[index] {
+            b'[' => {
+                let single = bytes.get(index.wrapping_sub(1)) != Some(&b'[')
+                    && bytes.get(cursor) != Some(&b'[');
+                return single;
+            }
+            b' ' | b'\t' | b'\n' | b'\r' | b']' | b'"' | b'|' => return false,
+            _ => cursor = index,
+        }
+    }
+    false
 }
 
 /// Byte range of the first `[[footnoteblock]]` or `[[footnoteblock args]]`.

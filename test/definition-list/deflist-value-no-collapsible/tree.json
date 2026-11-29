@@ -1,0 +1,32 @@
+{
+    "elements": [
+        {
+            "element": "definition-list",
+            "data": [
+                {
+                    "key_string": "x",
+                    "key": [
+                        {
+                            "element": "text",
+                            "data": "x"
+                        }
+                    ],
+                    "value": [
+                        {
+                            "element": "text",
+                            "data": "plain"
+                        },
+                        {
+                            "element": "text",
+                            "data": " "
+                        },
+                        {
+                            "element": "text",
+                            "data": "value"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

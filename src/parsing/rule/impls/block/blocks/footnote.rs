@@ -303,7 +303,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
     if parser.settings().layout.legacy() {
         restore_wikidot_footnote_continuation_break(&mut elements);
         bare_wikidot_footnote_spent_quote_tail(&mut elements);
-        merge_wikidot_footnote_empty_div_tail(&mut elements);
+        merge_wikidot_footnote_literal_div_tail(&mut elements);
         repair_wikidot_footnote_bibliography_marker_line(parser, &mut elements);
         restore_wikidot_literal_block_line_break(&mut elements);
     }
@@ -892,11 +892,22 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
     None
 }
 
-fn merge_wikidot_footnote_empty_div_tail(elements: &mut Vec<Element<'_>>) {
+fn wikidot_footnote_literal_div_pair_tail(text: &str) -> bool {
+    let Some(open) = text.rfind("[[div]]") else {
+        return false;
+    };
+    let inner = &text[open + "[[div]]".len()..];
+    let Some(body) = inner.strip_suffix("[[/div]]") else {
+        return false;
+    };
+    !body.contains(['[', ']'])
+}
+
+fn merge_wikidot_footnote_literal_div_tail(elements: &mut Vec<Element<'_>>) {
     for index in 0..elements.len().saturating_sub(1) {
         let matches_shape = match (&elements[index], &elements[index + 1]) {
             (Element::Text(before), Element::Container(container)) => {
-                before.ends_with("[[div]][[/div]]")
+                wikidot_footnote_literal_div_pair_tail(before)
                     && container.ctype() == ContainerType::Paragraph
                     && matches!(container.elements().first(), Some(Element::Text(_)))
             }

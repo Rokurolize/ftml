@@ -1820,6 +1820,15 @@ where
         position
     }
 
+    fn head_starts_with_discarded_control(&self) -> bool {
+        if self.current().token != Token::DiscardedControl {
+            return false;
+        }
+        let bytes = self.full_text().inner().as_bytes();
+        let start = self.current().span.start;
+        start >= 2 && bytes[start - 2] == b'[' && bytes[start - 1] == b'['
+    }
+
     /// Consume discarded control tokens (and the spaces around them) before a
     /// Wikidot head word. Live treats formfeed-like controls as separators when
     /// reading block names and head fields.
@@ -2002,7 +2011,7 @@ where
             }
         }
         let legacy = self.settings().layout.legacy();
-        if legacy {
+        if legacy && !self.head_starts_with_discarded_control() {
             self.skip_head_discarded_controls()?;
         }
         let end_conditions = [

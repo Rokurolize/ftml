@@ -1,4 +1,5 @@
 use super::prelude::*;
+use crate::tree::PartialElement;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum WikidotContent {
@@ -12,6 +13,34 @@ pub(super) fn starts_footnote(parser: &Parser<'_, '_>) -> bool {
         && parser
             .look_ahead(0)
             .is_some_and(|token| token.slice.eq_ignore_ascii_case("footnote"))
+}
+
+pub(super) fn closed_inline_wrapper(ctype: ContainerType) -> bool {
+    matches!(
+        ctype,
+        ContainerType::Bold
+            | ContainerType::Italics
+            | ContainerType::Underline
+            | ContainerType::Superscript
+            | ContainerType::Subscript
+            | ContainerType::Strikethrough
+            | ContainerType::Monospace
+            | ContainerType::Span
+    )
+}
+
+pub(super) fn closed_inline_wrapper_open(partial: &PartialElement<'_>) -> bool {
+    matches!(
+        partial,
+        PartialElement::InlineSpanOpen(..) | PartialElement::InlineFormatOpen(_)
+    )
+}
+
+pub(super) fn closed_inline_wrapper_close(partial: &PartialElement<'_>) -> bool {
+    matches!(
+        partial,
+        PartialElement::InlineSpanClose(_) | PartialElement::InlineFormatClose(_)
+    )
 }
 
 pub(super) fn unowned_footnote_first(

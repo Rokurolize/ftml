@@ -513,6 +513,12 @@ fn collect_split_wikidot_heading<'r, 't>(
         let label_empty = label.iter().all(
             |element| matches!(element, Element::Text(text) if text.trim().is_empty()),
         );
+        if label_empty
+            && let Some(closer) = parser.wikidot_heading_pair_same_line_closer(head)
+        {
+            toc.clear();
+            toc.push(Element::Text(Cow::Borrowed(&source[head..closer])));
+        }
         let id = heading
             .has_toc
             .then(|| Cow::Owned(format!("toc{}", parser.table_of_contents_len())));

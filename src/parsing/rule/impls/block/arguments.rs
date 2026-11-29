@@ -212,6 +212,7 @@ fn isolate_ids_preserving_interior_c0(id_string: &str) -> String {
             continue;
         }
         if is_stripped_attribute_control(ch)
+            && ch != '\u{007F}'
             && !is_interior_c0_control(id_string, index, ch)
         {
             continue;
@@ -1084,7 +1085,9 @@ mod tests {
             isolate("a\u{2003}\u{0000}\u{2003}b"),
             "u-a\u{2003}\u{0000}\u{2003}b"
         );
-        assert_eq!(isolate("a\u{007f}b"), "u-ab");
+        assert_eq!(isolate("a\u{007f}b"), "u-a\u{007f}b");
+        assert_eq!(isolate("\u{007f}ab"), "u-\u{007f}ab");
+        assert_eq!(isolate("ab\u{007f}"), "u-ab\u{007f}");
         assert_eq!(isolate("\u{0000}b"), "u-b");
     }
 

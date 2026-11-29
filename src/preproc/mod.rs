@@ -214,6 +214,7 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
     if wikidot_compatibility {
         compatibility::substitute_wikidot(text);
         compatibility::inject_wikidot_footnote_block_lines(text);
+        compatibility::split_wikidot_bibliography_footnoteblock(text);
         typography::substitute_wikidot_deferring_conditionals(text);
         whitespace::filter_characters(text, true);
     } else {

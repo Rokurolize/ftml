@@ -496,6 +496,9 @@ where
     let tokens = parser.remaining();
     let region_end =
         parser.cached_end_block_link_region(parser.full_text().inner(), start);
+    if legacy_anchor_body_closer_is_owned(parser) {
+        return Ok(None);
+    }
     // The head probe speculates later blocks on a clone that shares the
     // footnote list; a footnote registered by a probe block that does not own
     // this closer must not survive into the real parse.
@@ -616,6 +619,83 @@ where
     let tail = &source[probe.current().span.start..];
     let line = tail.split(['\r', '\n']).next().unwrap_or(tail);
     !line.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+}
+
+pub(crate) fn legacy_anchor_body_closer_is_owned(parser: &Parser<'_, '_>) -> bool {
+    if !parser.settings().layout.legacy()
+        || !parser.in_wikidot_anchor_body()
+        || parser.current().token != Token::LeftBlockEnd
+    {
+        return false;
+    }
+    let start = parser.current().span.start;
+    let tokens = parser.remaining();
+    let name = end_block_name_at(tokens, 0).unwrap_or_default();
+    if legacy_anchor_body_has_literalized_opener(parser, start, &name) {
+        return true;
+    }
+    tokens
+        .iter()
+        .enumerate()
+        .take_while(|(_, token)| {
+            !matches!(
+                token.token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            )
+        })
+        .any(|(index, token)| {
+            token.span.start > start
+                && token.token == Token::LeftBlockEnd
+                && end_block_name_at(tokens, index).is_some_and(|later| {
+                    later.eq_ignore_ascii_case("a")
+                        || later.eq_ignore_ascii_case("anchor")
+                })
+        })
+}
+
+fn legacy_anchor_body_has_literalized_opener(
+    parser: &Parser<'_, '_>,
+    start: usize,
+    name: &str,
+) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let Some(prefix) = source.get(..start) else {
+        return false;
+    };
+    let mut cursor = 0;
+    let mut in_anchor = false;
+    while let Some(rel) = prefix.get(cursor..).and_then(|rest| rest.find("[[")) {
+        let head_start = cursor + rel;
+        let Some(rest) = prefix.get(head_start + 2..) else {
+            break;
+        };
+        let Some(head_len) = rest.find("]]") else {
+            break;
+        };
+        let head = &rest[..head_len];
+        cursor = head_start + 2 + head_len + 2;
+        let first = head
+            .split(|ch: char| ch.is_whitespace() || ch == ']')
+            .next()
+            .unwrap_or("");
+        if let Some(close_name) = first.strip_prefix('/') {
+            if close_name.eq_ignore_ascii_case("a")
+                || close_name.eq_ignore_ascii_case("anchor")
+            {
+                in_anchor = false;
+            }
+            continue;
+        }
+        if first.eq_ignore_ascii_case("a") || first.eq_ignore_ascii_case("anchor") {
+            in_anchor = true;
+        } else if in_anchor && first.eq_ignore_ascii_case(name) {
+            return true;
+        }
+    }
+    false
 }
 
 fn end_block_scope_blocked(parser: &Parser<'_, '_>, name: &str) -> bool {

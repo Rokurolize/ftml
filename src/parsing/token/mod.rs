@@ -294,6 +294,8 @@ impl Token {
             | Rule::comment_interior
             | Rule::comment_close
             | Rule::url_char
+            | Rule::url_body_char
+            | Rule::leading_at_span
             | Rule::url_dash_body
             | Rule::leading_host_char
             | Rule::empty_host_delimiter

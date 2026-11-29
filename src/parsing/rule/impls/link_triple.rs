@@ -270,12 +270,12 @@ fn build_same<'r, 't>(
         && is_freelink_target(&url, leading_space, authored);
     let label = match url.clone() {
         Cow::Borrowed(url) => Cow::Borrowed(if freelink {
-            url
+            strip_fragment(url)
         } else {
             same_link_label(parser, url)
         }),
         Cow::Owned(url) => Cow::Owned(if freelink {
-            url.to_owned()
+            strip_fragment(&url).to_owned()
         } else {
             same_link_label(parser, &url).to_owned()
         }),

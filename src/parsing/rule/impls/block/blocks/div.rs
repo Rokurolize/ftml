@@ -246,6 +246,46 @@ fn wikidot_line_head_resolves_to_div(line: &str) -> bool {
         .all(|ch| matches!(ch, ' ' | '\t'))
 }
 
+fn wikidot_div_head_fuses_later_closed_footnote(
+    source: &str,
+    opener_start: usize,
+    head_end: usize,
+) -> bool {
+    const OPEN: &str = "[[footnote]]";
+    const CLOSE: &str = "[[/footnote]]";
+    let Some(head_close) = source
+        .get(opener_start + 5..)
+        .and_then(|rest| rest.find("]]"))
+    else {
+        return false;
+    };
+    let head_close_at = opener_start + 5 + head_close;
+    if source[opener_start + 5..head_close_at].trim().is_empty() {
+        return false;
+    }
+    let after_head = head_close_at + 2;
+    let Some(tail) = source.get(after_head..head_end) else {
+        return false;
+    };
+    if !tail
+        .trim_matches([' ', '\t', '\r', '\n'])
+        .eq_ignore_ascii_case(OPEN)
+    {
+        return false;
+    }
+    let Some(closer) = find_ascii_case_insensitive(&source[head_end..], CLOSE)
+        .map(|offset| head_end + offset)
+    else {
+        return false;
+    };
+    let head_line_start = source[..opener_start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let closer_line_start = source[..closer].rfind('\n').map_or(0, |index| index + 1);
+    closer_line_start > head_line_start
+        && source[closer_line_start..closer].trim().is_empty()
+}
+
 fn wikidot_div_same_line_swallow_end(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -1588,6 +1628,17 @@ fn parse_fn<'r, 't>(
     }
     if parser.settings().layout.legacy() && body_start == BlockBodyStart::Inline {
         body_start = skip_trailing_head_space(parser, body_start)?;
+    }
+    if parser.settings().layout.legacy()
+        && !flag_score
+        && body_start == BlockBodyStart::NextPhysicalLine
+        && wikidot_div_head_fuses_later_closed_footnote(
+            source,
+            opener_start,
+            parser.current().span.start,
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     // Scored aliases need a compatible (unscored) closer on both the flat
     // and legacy paths; check before diverting.

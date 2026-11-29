@@ -211,3 +211,5 @@ corpus-test/bracket-run-block-opener/div-escaped-minimal/input.ftml	Div@2..20 de
 corpus-test/bracket-run-block-opener/div-doubled-escape/input.ftml	Div@3..21 descent-only
 corpus-test/bracket-run-block-opener/div-literal-minimal/input.ftml	Div@1..19 descent-only
 corpus-test/div/footnote-first-quoted-class/input.ftml	Div@0..52 scan-only
+corpus-test/div/attributed-div-footnote-first-footer-only-control-unterminated/input.ftml	Div@0..54 descent-only
+corpus-test/div/attributed-div-footnote-first-footer-only-control-quoted-class/input.ftml	Div@0..58 scan-only

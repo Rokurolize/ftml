@@ -222,6 +222,19 @@ where
                     max_recursion_depth,
                 );
             }
+            if settings.layout.legacy()
+                && let Some((start, end)) =
+                    single_bracket_url_footnoteblock_range(tokenization)
+            {
+                return parse_with_stripped_single_bracket_footnoteblock(
+                    tokenization,
+                    start,
+                    end,
+                    page_info,
+                    settings,
+                    max_recursion_depth,
+                );
+            }
             parse_and_convert(tokenization, page_info, settings, max_recursion_depth)
         }
     }
@@ -336,6 +349,73 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
         })
         .collect();
     let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
+    owned.set_footnote_block_consumed();
+    let (tree, errors) =
+        parse_and_convert(&owned, page_info, settings, max_recursion_depth).into();
+    ParseOutcome::new(tree.to_owned(), errors)
+}
+
+fn single_bracket_url_footnoteblock_range(
+    tokenization: &Tokenization<'_>,
+) -> Option<(usize, usize)> {
+    let tokens = tokenization.tokens();
+    if tokenization.has_generated() {
+        return None;
+    }
+    for (index, token) in tokens.iter().enumerate() {
+        if token.token != Token::LeftBlock
+            || !tokens.get(index + 1).is_some_and(|next| {
+                next.token == Token::Identifier
+                    && next.slice.eq_ignore_ascii_case("footnoteblock")
+            })
+        {
+            continue;
+        }
+        let Some(closer) = tokens.get(index + 2) else {
+            continue;
+        };
+        if !closer.slice.starts_with("]]") {
+            continue;
+        }
+        let mut in_url = false;
+        for prior in tokens[..index].iter().rev() {
+            match prior.token {
+                Token::LeftBracket => {
+                    in_url = true;
+                    break;
+                }
+                Token::Whitespace
+                | Token::LineBreak
+                | Token::ParagraphBreak
+                | Token::InputStart
+                | Token::RightBracket
+                | Token::RightLink
+                | Token::LeftBlock
+                | Token::LeftBlockEnd
+                | Token::LeftBlockAnchor
+                | Token::DoubleQuote
+                | Token::Pipe => break,
+                _ => {}
+            }
+        }
+        if in_url {
+            return Some((token.span.start, closer.span.start + 2));
+        }
+    }
+    None
+}
+
+fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    start: usize,
+    end: usize,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    max_recursion_depth: usize,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let source = tokenization.full_text().inner();
+    let stripped = format!("{}{}", &source[..start], &source[end..]);
+    let mut owned = crate::tokenize(&stripped);
     owned.set_footnote_block_consumed();
     let (tree, errors) =
         parse_and_convert(&owned, page_info, settings, max_recursion_depth).into();

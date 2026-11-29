@@ -150,10 +150,19 @@ leading_host_char = _{
     discarded_control
 }
 
+empty_host_delimiter = _{ "#" | "<" | "@" | ":" | "!" | "+" }
+url_continuation_start = _{ ASCII_ALPHANUMERIC | "%" | "/" | "?" | "=" | "&" | "~" | "_" }
+empty_host_without_continuation = _{
+    empty_host_delimiter ~
+    (!(" " | "\t" | NEWLINE | "\"" | "'" | url_continuation_start) ~ ANY)* ~
+    !url_continuation_start
+}
+
 url_format_pair = _{ "**" ~ (!("--" | "..." | "**") ~ ANY)* ~ ("--" | "...") ~ (!"**" ~ ANY)* ~ "**" }
 
 url = @{
     (((("http" ~ "s"?) | "ftp") ~ "://") | "mailto:") ~
+    !empty_host_without_continuation ~
     leading_host_char? ~
     (!(NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | url_format_pair | ("@" ~ "<" ~ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@") | discarded_control | WHITE_SPACE | "\u{001b}" | "\u{007f}" | ("\\" ~ EOI)) ~ ANY)+
 }

@@ -542,6 +542,11 @@ where
         url = without_last_character(url);
     }
 
+    let declined_triple_link = source
+        .get(..start)
+        .is_some_and(|before| before.ends_with("[[[]"))
+        && parser.current().token == Token::RightLink
+        && parser.current().span.start == end;
     let at_sentence_boundary = matches!(
         parser.current().token,
         Token::Whitespace
@@ -550,7 +555,8 @@ where
             | Token::ParagraphBreak
             | Token::RightBlock
             | Token::RightLink
-    ) || suffix.is_some();
+    ) || suffix.is_some()
+        || declined_triple_link;
     let mut trailing = Vec::new();
     let quote_follows = matches!(source[end..].chars().next(), Some('\'') | Some('"'));
     if url.ends_with('|') && quote_follows {

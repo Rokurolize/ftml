@@ -162,9 +162,18 @@ url_format_pair = _{ "**" ~ (!("--" | "..." | "**") ~ ANY)* ~ ("--" | "...") ~ (
 
 url = @{
     (((("http" ~ "s"?) | "ftp") ~ "://") | "mailto:") ~
-    !empty_host_without_continuation ~
-    leading_host_char? ~
-    (!(NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | url_format_pair | ("@" ~ "<" ~ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@") | discarded_control | WHITE_SPACE | "\u{001b}" | "\u{007f}" | ("\\" ~ EOI)) ~ ANY)+
+    (
+        "@"{2,3} ~ !"@" ~ &url_continuation_start ~ !leading_at_span ~ url_body_char+ |
+        !empty_host_without_continuation ~
+        leading_host_char? ~
+        url_body_char+
+    )
+}
+
+leading_at_span = _{ ASCII_ALPHANUMERIC+ ~ "@@" }
+
+url_body_char = _{
+    !(NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | url_format_pair | ("@" ~ "<" ~ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@") | discarded_control | WHITE_SPACE | "\u{001b}" | "\u{007f}" | ("\\" ~ EOI)) ~ ANY
 }
 
 url_star = @{ "*" ~ url }

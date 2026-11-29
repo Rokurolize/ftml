@@ -455,6 +455,14 @@ pub(crate) fn scan_url_body_with_leading_host(
         return scan_url_body(bytes, body_start);
     };
 
+    let at_run = leading_at_run_len(bytes, body_start);
+    if (2..=3).contains(&at_run)
+        && empty_host_has_continuation(bytes, body_start + at_run)
+        && !leading_at_run_closes_span(bytes, body_start + at_run)
+    {
+        return scan_url_body(bytes, body_start + at_run);
+    }
+
     if is_empty_host_delimiter(first)
         && !empty_host_has_continuation(bytes, body_start + first.len_utf8())
     {
@@ -473,6 +481,22 @@ pub(crate) fn scan_url_body_with_leading_host(
 
 fn is_empty_host_delimiter(character: char) -> bool {
     matches!(character, '#' | '<' | '@' | ':' | '!' | '+')
+}
+
+fn leading_at_run_len(bytes: &[u8], start: usize) -> usize {
+    let mut end = start;
+    while bytes.get(end) == Some(&b'@') {
+        end += 1;
+    }
+    end - start
+}
+
+fn leading_at_run_closes_span(bytes: &[u8], start: usize) -> bool {
+    let mut end = start;
+    while bytes.get(end).is_some_and(u8::is_ascii_alphanumeric) {
+        end += 1;
+    }
+    end > start && has(bytes, end, b"@@")
 }
 
 fn empty_host_has_continuation(bytes: &[u8], start: usize) -> bool {

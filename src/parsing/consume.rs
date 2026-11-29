@@ -1901,8 +1901,19 @@ where
         && (super::paragraph::wikidot_scored_alias_open_after_break(parser)
             || (!parser.in_wikidot_single_line_content()
                 && wikidot_trailing_space_after_scored_alias_close(parser)));
+    let dash_opener_break = trailing_whitespace && parser.settings().layout.legacy() && {
+        let source = parser.full_text().inner();
+        let start = parser.current().span.start.min(source.len());
+        source[..start]
+            .trim_end_matches([' ', '\t', '\r', '\n'])
+            .ends_with("--")
+    };
     parser.step()?;
-    if trailing_whitespace && !keep_trailing_space {
+    if dash_opener_break {
+        Ok(Some(
+            text!(crate::parsing::inline_format::FORCED_BREAK_SPACE).into(),
+        ))
+    } else if trailing_whitespace && !keep_trailing_space {
         Ok(Some(Elements::None))
     } else if token == Token::Whitespace {
         Ok(Some(text!(" ").into()))

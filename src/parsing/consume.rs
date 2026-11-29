@@ -948,6 +948,38 @@ fn wikidot_a2_crossed_direct_after_list(source: &str, close_pos: usize) -> bool 
     prev.eq_ignore_ascii_case("[[/ul]]") || prev.eq_ignore_ascii_case("[[/ol]]")
 }
 
+fn wikidot_dangling_span_close_feeds_labelled_token(
+    source: &str,
+    close_start: usize,
+) -> bool {
+    if line_has_unmatched_wikidot_owner_opener(source, close_start, "span") {
+        return false;
+    }
+    let marker_end = close_start + "[[/span]]".len();
+    if !source
+        .get(close_start..marker_end)
+        .is_some_and(|close| close.eq_ignore_ascii_case("[[/span]]"))
+    {
+        return false;
+    }
+    let Some(rest) = source.get(marker_end..) else {
+        return false;
+    };
+    if !rest.starts_with("[[") {
+        return false;
+    }
+    let line_end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+    let Some(token_close) = rest[..line_end].find("]]") else {
+        return false;
+    };
+    let token = &rest[2..token_close];
+    let Some(separator) = token.find([' ', '\t']) else {
+        return false;
+    };
+    !token[..separator].is_empty()
+        && !token[separator + 1..].trim_matches([' ', '\t']).is_empty()
+}
+
 fn try_consume_structural_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<Elements<'t>>, ParseError>
@@ -1208,6 +1240,18 @@ where
             },
             text!("]"),
         ])));
+    }
+    if !resolved_close
+        && !scored_close
+        && normalized.eq_ignore_ascii_case("span")
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_literal_alias_body()
+        && wikidot_dangling_span_close_feeds_labelled_token(
+            parser.full_text().inner(),
+            start,
+        )
+    {
+        return Ok(None);
     }
     let element = if scored_close && normalized.eq_ignore_ascii_case("span") {
         Element::Text(close_source_cow.clone())

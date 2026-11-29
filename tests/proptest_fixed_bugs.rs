@@ -764,7 +764,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "candidate regression; REPORT.md pins minimal input [[[HTTP://x—]]] with observed href HTTP://x<space> instead of HTTP://x%E2%80%94"]
     fn mixed_case_triple_bracket_scheme_links_percent_encode_unicode_targets_candidate(
         shape in 0..3usize,
         unicode in prop_oneof![

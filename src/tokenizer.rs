@@ -30,6 +30,7 @@ pub struct Tokenization<'t> {
     tokens: Vec<ExtractedToken<'t>>,
     full_text: FullText<'t>,
     delayed_markers: BTreeMap<usize, DelayedMarker>,
+    footnote_block_consumed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -74,7 +75,18 @@ impl<'t> Tokenization<'t> {
             tokens,
             full_text: self.full_text,
             delayed_markers: self.delayed_markers.clone(),
+            footnote_block_consumed: self.footnote_block_consumed,
         }
+    }
+
+    #[inline]
+    pub(crate) fn footnote_block_consumed(&self) -> bool {
+        self.footnote_block_consumed
+    }
+
+    #[inline]
+    pub(crate) fn set_footnote_block_consumed(&mut self) {
+        self.footnote_block_consumed = true;
     }
 
     #[inline]
@@ -103,6 +115,8 @@ impl<'t> Tokenization<'t> { pub fn tokens<'r>(&'r self) -> &'r [ExtractedToken<'
     pub(crate) fn full_text(&self) -> FullText<'t> { self.full_text }
     pub(crate) fn delayed_markers(&self) -> &BTreeMap<usize, DelayedMarker> { &self.delayed_markers }
     pub(crate) fn has_generated(&self) -> bool { self.delayed_markers.values().any(|marker| marker.generated().is_some()) }
+    pub(crate) fn footnote_block_consumed(&self) -> bool { self.footnote_block_consumed }
+    pub(crate) fn set_footnote_block_consumed(&mut self) { self.footnote_block_consumed = true; }
 }
 
 impl<'t> From<Tokenization<'t>> for Vec<ExtractedToken<'t>> {
@@ -130,6 +144,7 @@ pub fn tokenize(text: &str) -> Tokenization<'_> {
         tokens,
         full_text,
         delayed_markers: BTreeMap::new(),
+        footnote_block_consumed: false,
     }
 }
 
@@ -232,6 +247,7 @@ pub(crate) fn tokenize_delayed_segments<'t>(
         tokens,
         full_text: FullText::new(text),
         delayed_markers,
+        footnote_block_consumed: false,
     }
 }
 

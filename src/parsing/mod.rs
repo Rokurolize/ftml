@@ -209,8 +209,137 @@ where
             settings,
             max_recursion_depth,
         ),
-        None => parse_and_convert(tokenization, page_info, settings, max_recursion_depth),
+        None => {
+            if settings.layout.legacy()
+                && let Some((start, end)) = inline_footnoteblock_strip_range(tokenization)
+            {
+                return parse_with_stripped_footnoteblock(
+                    tokenization,
+                    start,
+                    end,
+                    page_info,
+                    settings,
+                    max_recursion_depth,
+                );
+            }
+            parse_and_convert(tokenization, page_info, settings, max_recursion_depth)
+        }
     }
+}
+
+fn inline_footnoteblock_strip_range(
+    tokenization: &Tokenization<'_>,
+) -> Option<(usize, usize)> {
+    let tokens = tokenization.tokens();
+    if tokenization.has_generated() {
+        return None;
+    }
+    for window in tokens.windows(2) {
+        if window[0].token == Token::LeftBlock
+            && window[1].token == Token::Identifier
+            && (window[1].slice.eq_ignore_ascii_case("footnote")
+                || window[1].slice.eq_ignore_ascii_case("include"))
+        {
+            return None;
+        }
+    }
+
+    let mut close_heads: Vec<Token> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match token.token {
+            Token::LeftBlock => {
+                let Some(head_end) = footnoteblock_head_end(tokens, index) else {
+                    close_heads.push(Token::LeftBlock);
+                    continue;
+                };
+                let following = tokens.get(head_end + 1);
+                let url_slot = index > 0
+                    && tokens[index - 1].token == Token::Url
+                    && following.is_some_and(|next| {
+                        !matches!(
+                            next.token,
+                            Token::Whitespace
+                                | Token::LineBreak
+                                | Token::ParagraphBreak
+                                | Token::InputEnd
+                                | Token::RightBlock
+                                | Token::RightBracket
+                        )
+                    });
+                let close_head_slot = close_heads.last().is_some_and(|name| {
+                    matches!(name, Token::LeftBlockEnd | Token::LeftBlockAnchor)
+                }) && following
+                    .is_some_and(|next| next.token == Token::Whitespace);
+                if url_slot || close_head_slot {
+                    return Some((token.span.start, tokens[head_end].span.end));
+                }
+                close_heads.push(Token::LeftBlock);
+            }
+            Token::LeftBlockEnd | Token::LeftBlockAnchor => close_heads.push(token.token),
+            Token::RightBlock => {
+                close_heads.pop();
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn footnoteblock_head_end(tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
+    if tokens.get(index)?.token != Token::LeftBlock
+        || !tokens
+            .get(index + 1)?
+            .slice
+            .eq_ignore_ascii_case("footnoteblock")
+        || tokens[index + 1].token != Token::Identifier
+    {
+        return None;
+    }
+    for (offset, token) in tokens[index + 2..].iter().enumerate() {
+        match token.token {
+            Token::RightBlock => return Some(index + 2 + offset),
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_with_stripped_footnoteblock<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    start: usize,
+    end: usize,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    max_recursion_depth: usize,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let source = tokenization.full_text().inner();
+    let stripped = format!("{}{}", &source[..start], &source[end..]);
+    let shift = end - start;
+    let remapped: Vec<ExtractedToken<'_>> = tokenization
+        .tokens()
+        .iter()
+        .filter_map(|token| {
+            if token.span.start >= start && token.span.end <= end {
+                return None;
+            }
+            let span = if token.span.start >= end {
+                token.span.start - shift..token.span.end - shift
+            } else {
+                token.span.start..token.span.end
+            };
+            Some(ExtractedToken {
+                token: token.token,
+                slice: &stripped[span.clone()],
+                span,
+            })
+        })
+        .collect();
+    let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
+    owned.set_footnote_block_consumed();
+    let (tree, errors) =
+        parse_and_convert(&owned, page_info, settings, max_recursion_depth).into();
+    ParseOutcome::new(tree.to_owned(), errors)
 }
 
 /// Parses with a tokenization whose bracket runs were re-split. The

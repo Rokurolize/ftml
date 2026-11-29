@@ -907,7 +907,7 @@ impl<'r, 't> Parser<'r, 't> {
             in_footnote: false,
             in_note: false,
             in_color: false,
-            has_footnote_block: false,
+            has_footnote_block: tokenization.footnote_block_consumed(),
             start_of_line: true,
             native_blockquote_depth: NATIVE_BLOCKQUOTE_DEPTH_NONE,
             quote_body_cursor: None,

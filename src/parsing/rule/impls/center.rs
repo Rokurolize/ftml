@@ -48,6 +48,33 @@ fn wikidot_self_removing_run_body(parser: &Parser<'_, '_>, from: usize) -> bool 
     matches!(&body_source[..end], "****" | "@@@@" | "____")
 }
 
+fn wikidot_footnote_close_on_center_text_line(parser: &Parser<'_, '_>) -> bool {
+    const CLOSE: &str = "[[/footnote]]";
+
+    let source = parser.full_text().inner();
+    let Some(rest) = source.get(parser.current().span.start..) else {
+        return false;
+    };
+    let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+    let line = &rest[..end];
+    let Some(after_marker) = line.strip_prefix('=') else {
+        return false;
+    };
+    let Some(text) = after_marker
+        .strip_prefix(' ')
+        .or_else(|| after_marker.strip_prefix('\t'))
+    else {
+        return false;
+    };
+    let Some(close) = text.find(CLOSE) else {
+        return false;
+    };
+    text[..close].chars().any(|ch| !ch.is_ascii_whitespace())
+        && text[close + CLOSE.len()..]
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t'))
+}
+
 fn wikidot_vertical_whitespace_before_unlabeled_footnote(
     parser: &Parser<'_, '_>,
 ) -> bool {
@@ -68,6 +95,13 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create centered container");
+
+    if parser.settings().layout.legacy()
+        && parser.in_footnote()
+        && wikidot_footnote_close_on_center_text_line(parser)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
 
     step_expected(parser, Token::Equals)?;
     step_expected(parser, Token::Whitespace)?;

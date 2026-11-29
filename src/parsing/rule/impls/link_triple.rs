@@ -221,6 +221,12 @@ fn try_consume_link<'r, 't>(
     };
 
     if parser.settings().layout.legacy()
+        && url.bytes().any(|byte| byte == b'[' || byte == b']')
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if parser.settings().layout.legacy()
         && target.is_none()
         && !leading_space
         && url.starts_with('#')

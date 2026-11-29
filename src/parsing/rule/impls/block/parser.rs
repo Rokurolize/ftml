@@ -1052,6 +1052,18 @@ fn wikidot_head_terminator_ends_line(parser: &Parser<'_, '_>) -> bool {
     }
 }
 
+fn wikidot_head_rejects_triple_close(parser: &Parser<'_, '_>, head_start: usize) -> bool {
+    if parser.current().slice != "]]]" {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let Some(head) = source.get(head_start..parser.current().span.start) else {
+        return false;
+    };
+    head.rfind("[[[")
+        .is_some_and(|open| head.as_bytes().get(open + 3) == Some(&b']'))
+}
+
 /// Whether live's line-end-greedy div opener can close on this line before any
 /// `[[/` closer: live pairs the block first, so a head that would swallow its
 /// own closer instead falls back to the plain first-`]]` scan.
@@ -11433,7 +11445,15 @@ where
                                 }
                                 Token::DoubleQuote => in_quote = !in_quote,
                                 Token::RightBlock => break,
-                                Token::RightLink if !in_quote => break,
+                                Token::RightLink
+                                    if !in_quote
+                                        || wikidot_head_rejects_triple_close(
+                                            self,
+                                            start.span.start,
+                                        ) =>
+                                {
+                                    break;
+                                }
                                 _ => {}
                             },
                         }

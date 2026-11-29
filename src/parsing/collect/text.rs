@@ -188,6 +188,47 @@ pub fn collect_text_resolved_fused_tracked<'p, 'r, 't>(
 where
     'r: 't,
 {
+    collect_text_resolved_fused_tracked_with_mode(
+        parser,
+        rule,
+        closes,
+        invalids,
+        kind,
+        FusedNameClose::OnSegment,
+    )
+}
+
+pub fn collect_text_resolved_fused_tracked_asserted<'p, 'r, 't>(
+    parser: &'p mut Parser<'r, 't>,
+    rule: Rule,
+    closes: &[ParseCondition],
+    invalids: &[ParseCondition],
+    kind: Option<ParseErrorKind>,
+) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>, bool), ParseError>
+where
+    'r: 't,
+{
+    collect_text_resolved_fused_tracked_with_mode(
+        parser,
+        rule,
+        closes,
+        invalids,
+        kind,
+        FusedNameClose::Asserted,
+    )
+}
+
+fn collect_text_resolved_fused_tracked_with_mode<'p, 'r, 't>(
+    parser: &'p mut Parser<'r, 't>,
+    rule: Rule,
+    closes: &[ParseCondition],
+    invalids: &[ParseCondition],
+    kind: Option<ParseErrorKind>,
+    fused_name_close: FusedNameClose,
+) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>, bool), ParseError>
+where
+    'r: 't,
+{
     collect_text_resolved_impl(
         parser,
         rule,
@@ -196,7 +237,7 @@ where
         kind,
         ResolvedCollect {
             allow_fused_closer: true,
-            fused_name_close: FusedNameClose::OnSegment,
+            fused_name_close,
             quote_terminator: false,
         },
     )

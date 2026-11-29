@@ -567,7 +567,8 @@ where
             | Token::RightBlock
             | Token::RightLink
     ) || suffix.is_some()
-        || declined_triple_link;
+        || declined_triple_link
+        || wikidot_wrapper_final_body_close(parser, source, end);
     let mut trailing = Vec::new();
     let quote_follows = matches!(source[end..].chars().next(), Some('\'') | Some('"'));
     if url.ends_with('|') && quote_follows {
@@ -823,6 +824,25 @@ fn bracketed_unlabeled_terminates_before_close(source: &str, start: usize) -> bo
         end += character.len_utf8();
     }
     end > start && source[end..].starts_with(']') && !source[end..].starts_with("]]")
+}
+
+fn wikidot_wrapper_final_body_close(
+    parser: &Parser<'_, '_>,
+    source: &str,
+    end: usize,
+) -> bool {
+    if !parser.settings().layout.legacy()
+        || !(parser.in_wikidot_span_body() || parser.in_wikidot_anchor_body())
+        || parser.current().token != Token::LeftBlockEnd
+        || parser.current().span.start != end
+    {
+        return false;
+    }
+    let Some(name) = source[end..].strip_prefix("[[/") else {
+        return false;
+    };
+    let name = name.split(']').next().unwrap_or("").trim();
+    name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("a")
 }
 
 fn wikidot_automatic_url_end(

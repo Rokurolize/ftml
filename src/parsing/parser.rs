@@ -643,11 +643,24 @@ fn wikidot_closer_ends_line(source: &str, byte: usize) -> bool {
     source[start..end].trim_end().ends_with("]]")
 }
 
+fn wikidot_split_close_after_end_marker(rest: &str) -> bool {
+    let Some(first) = rest.find(']') else {
+        return false;
+    };
+    if rest.as_bytes().get(first + 1) == Some(&b']') {
+        return false;
+    }
+    let after = &rest[first + 1..];
+    let trimmed = after.trim_start_matches([' ', '\t']);
+    trimmed.len() != after.len() && trimmed.starts_with(']') && !trimmed.starts_with("]]")
+}
+
 /// Count `[[/a]]` and `[[/anchor]]` closers from `from_byte` to EOF in source
 /// text (best-effort; matches the common Wikidot closer shape).
 pub(crate) fn wikidot_remaining_anchor_closer_markers(
     source: &str,
     from_byte: usize,
+    legacy: bool,
 ) -> usize {
     let mut count = 0usize;
     let mut pos = from_byte.min(source.len());
@@ -656,6 +669,10 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
         let Some(rest) = source.get(start..) else {
             break;
         };
+        if legacy && wikidot_split_close_after_end_marker(rest) {
+            pos = start;
+            continue;
+        }
         let Some(close_rel) = rest.find("]]") else {
             break;
         };

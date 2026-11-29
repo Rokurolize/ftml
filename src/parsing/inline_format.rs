@@ -207,12 +207,19 @@ fn normalize_sequence_scoped<'t>(
     if !elements.iter().any(is_format_event) {
         normalize_sequence_passes(elements, inside_monospace);
     }
+    remove_forced_break_markers(elements);
     hoist_kept_leading_space_pass(elements);
     normalize_sequence_children(elements);
     unwrap_frame_cut_marker_paragraphs(elements);
     lower_dash_runs(elements);
     substitute_number_unit_spaces(elements);
     substitute_ellipses(elements);
+}
+
+pub(crate) const FORCED_BREAK_SPACE: &str = " \u{1f}";
+
+fn remove_forced_break_markers<'t>(elements: &mut Vec<Element<'t>>) {
+    elements.retain(|element| text(element) != Some(FORCED_BREAK_SPACE));
 }
 
 fn is_format_event(element: &Element<'_>) -> bool {
@@ -4033,6 +4040,7 @@ enum DashUnit {
 
 fn dash_unit(element: &Element<'_>, admit_link: bool) -> DashUnit {
     match element {
+        Element::Text(value) if *value == FORCED_BREAK_SPACE => DashUnit::Barrier,
         Element::Text(_) => DashUnit::Text,
         Element::LineBreak => DashUnit::Atom('\n'),
         Element::Partial(partial) => match partial {

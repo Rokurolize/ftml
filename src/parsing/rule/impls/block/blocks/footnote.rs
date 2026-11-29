@@ -219,25 +219,39 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                     )));
                 }
             }
-            Some(WikidotFootnoteCloserLine::Literal(marker)) => {
-                if matches!(elements.as_slice(), [Element::LineBreak]) {
-                    elements.clear();
+            Some(WikidotFootnoteCloserLine::Literal { marker, separated }) => {
+                let body_ends_with_marker = matches!(
+                    elements.last(),
+                    Some(Element::Text(text)) if text.as_ref() == marker
+                );
+                if separated || !body_ends_with_marker {
+                    if matches!(elements.as_slice(), [Element::LineBreak]) {
+                        elements.clear();
+                    }
+                    if !elements.is_empty()
+                        && !matches!(elements.last(), Some(Element::LineBreak))
+                    {
+                        elements.push(Element::LineBreak);
+                    }
+                    elements.push(Element::Text(marker));
                 }
-                if !elements.is_empty()
-                    && !matches!(elements.last(), Some(Element::LineBreak))
-                {
-                    elements.push(Element::LineBreak);
-                }
-                elements.push(Element::Text(marker));
             }
             Some(WikidotFootnoteCloserLine::HorizontalRule) => {
                 elements.push(Element::HorizontalRule);
             }
-            Some(WikidotFootnoteCloserLine::ContentSeparator) => {
-                elements.push(Element::ContentSeparator);
+            Some(WikidotFootnoteCloserLine::ContentSeparator(marker)) => {
+                if elements.is_empty() {
+                    elements.push(Element::Text(marker));
+                } else {
+                    elements.push(Element::ContentSeparator);
+                }
             }
-            Some(WikidotFootnoteCloserLine::ClearFloat(kind)) => {
-                elements.push(Element::ClearFloat(kind));
+            Some(WikidotFootnoteCloserLine::ClearFloat { kind, marker }) => {
+                if elements.is_empty() {
+                    elements.push(Element::Text(marker));
+                } else {
+                    elements.push(Element::ClearFloat(kind));
+                }
             }
             Some(WikidotFootnoteCloserLine::DefinitionTerm(text)) => {
                 if matches!(elements.as_slice(), [Element::LineBreak]) {
@@ -778,10 +792,16 @@ where
 enum WikidotFootnoteCloserLine<'t> {
     List(&'static str),
     QuotedList(&'static str),
-    Literal(Cow<'t, str>),
+    Literal {
+        marker: Cow<'t, str>,
+        separated: bool,
+    },
     HorizontalRule,
-    ContentSeparator,
-    ClearFloat(ClearFloat),
+    ContentSeparator(Cow<'t, str>),
+    ClearFloat {
+        kind: ClearFloat,
+        marker: Cow<'t, str>,
+    },
     DefinitionTerm(Cow<'t, str>),
     Suppressed,
 }
@@ -804,17 +824,25 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
     let prefix = raw_prefix.trim_end_matches([' ', '\t']);
     let marker_count =
         |marker: char| !prefix.is_empty() && prefix.chars().all(|ch| ch == marker);
+    let separated = raw_prefix.len() != prefix.len();
     match prefix {
         "*" => return Some(WikidotFootnoteCloserLine::List("*")),
         "#" => return Some(WikidotFootnoteCloserLine::List("#")),
-        "=" => return Some(WikidotFootnoteCloserLine::Literal(Cow::Borrowed(prefix))),
+        "=" => {
+            return Some(WikidotFootnoteCloserLine::Literal {
+                marker: Cow::Borrowed(prefix),
+                separated,
+            });
+        }
         _ => {}
     }
     if prefix.len() >= 4 && marker_count('-') {
         return Some(WikidotFootnoteCloserLine::HorizontalRule);
     }
     if prefix.len() >= 4 && marker_count('=') {
-        return Some(WikidotFootnoteCloserLine::ContentSeparator);
+        return Some(WikidotFootnoteCloserLine::ContentSeparator(Cow::Borrowed(
+            prefix,
+        )));
     }
     let clear_marker = prefix.trim_end_matches(['<', '>']);
     if clear_marker.len() >= 4 && clear_marker.chars().all(|ch| ch == '~') {
@@ -825,10 +853,16 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
         } else {
             ClearFloat::Both
         };
-        return Some(WikidotFootnoteCloserLine::ClearFloat(kind));
+        return Some(WikidotFootnoteCloserLine::ClearFloat {
+            kind,
+            marker: Cow::Borrowed(prefix),
+        });
     }
     if prefix.len() <= 6 && marker_count('+') {
-        return Some(WikidotFootnoteCloserLine::Literal(Cow::Borrowed(prefix)));
+        return Some(WikidotFootnoteCloserLine::Literal {
+            marker: Cow::Borrowed(prefix),
+            separated,
+        });
     }
     if (prefix.starts_with(": ") || prefix.starts_with(":\t"))
         && !prefix[2..].contains(':')

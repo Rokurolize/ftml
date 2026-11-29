@@ -1,0 +1,46 @@
+{
+    "elements": [
+        {
+            "element": "definition-list",
+            "data": [
+                {
+                    "key_string": "x",
+                    "key": [
+                        {
+                            "element": "text",
+                            "data": "x"
+                        }
+                    ],
+                    "value": [
+                        {
+                            "element": "collapsible",
+                            "data": {
+                                "elements": [
+                                    {
+                                        "element": "container",
+                                        "data": {
+                                            "type": "paragraph",
+                                            "attributes": {},
+                                            "elements": [
+                                                {
+                                                    "element": "text",
+                                                    "data": "y"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ],
+                                "attributes": {},
+                                "start-open": false,
+                                "show-text": null,
+                                "hide-text": null,
+                                "show-top": true,
+                                "show-bottom": false
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

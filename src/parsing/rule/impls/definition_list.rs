@@ -180,7 +180,23 @@ fn parse_definition_list<'r, 't>(
         result.paragraph_split = Some(full);
         Ok(result)
     } else {
-        ok!(Element::DefinitionList(items))
+        let mut flushed = Vec::new();
+        if parser.settings().layout.legacy() {
+            for item in &mut items {
+                if let Some(mut body) =
+                    take_definition_collapsible_body(&mut item.value_elements)
+                {
+                    flushed.append(&mut body);
+                }
+            }
+        }
+        if flushed.is_empty() {
+            ok!(Element::DefinitionList(items))
+        } else {
+            let mut elements = vec![Element::DefinitionList(items)];
+            elements.append(&mut flushed);
+            ok!(Elements::Multiple(elements), errors)
+        }
     }
 }
 
@@ -888,6 +904,26 @@ fn take_swallowed_span_close<'t>(elements: &[Element<'t>]) -> Option<Element<'t>
         }
     }
     None
+}
+
+fn take_definition_collapsible_body<'t>(
+    value_elements: &mut Vec<Element<'t>>,
+) -> Option<Vec<Element<'t>>> {
+    let [
+        Element::Collapsible {
+            elements,
+            unfolded_tail_start,
+            ..
+        },
+    ] = value_elements.as_mut_slice()
+    else {
+        return None;
+    };
+    if elements.is_empty() {
+        return None;
+    }
+    *unfolded_tail_start = None;
+    Some(std::mem::take(elements))
 }
 
 fn take_swallowed_collapsible_body<'t>(

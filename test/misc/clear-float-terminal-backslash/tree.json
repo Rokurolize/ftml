@@ -1,0 +1,24 @@
+{
+    "elements": [
+        {
+            "element": "clear-float",
+            "data": "both"
+        },
+        {
+            "element": "clear-float",
+            "data": "both"
+        },
+        {
+            "element": "clear-float",
+            "data": "left"
+        },
+        {
+            "element": "clear-float",
+            "data": "right"
+        },
+        {
+            "element": "clear-float",
+            "data": "both"
+        }
+    ]
+}

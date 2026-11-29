@@ -205,3 +205,8 @@ corpus-test/blockquote/collapsible-tail-inline-body/input.ftml	Collapsible@2..35
 corpus-test/comment/attribute-plain-close-control/input.ftml	Div@0..33 scan-only
 corpus-test/footnote/collapsible-cross-close-footnote/input.ftml	Collapsible@0..43 descent-only
 corpus-test/footnote/attributed-footnote-collapsible-cross-close/input.ftml	Collapsible@22..66 descent-only
+corpus-test/bracket-run-block-opener/collapsible-escaped/input.ftml	Collapsible@2..34 descent-only
+corpus-test/bracket-run-block-opener/div-attributed/input.ftml	Div@2..30 descent-only
+corpus-test/bracket-run-block-opener/div-escaped-minimal/input.ftml	Div@2..20 descent-only
+corpus-test/bracket-run-block-opener/div-doubled-escape/input.ftml	Div@3..21 descent-only
+corpus-test/bracket-run-block-opener/div-literal-minimal/input.ftml	Div@1..19 descent-only

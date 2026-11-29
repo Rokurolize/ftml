@@ -94,6 +94,15 @@ fn wikidot_extra_bracket_complete_block_open(parser: &Parser<'_, '_>) -> bool {
     get_block_rule_with_name_for_layout(name, parser.settings().layout).is_some()
 }
 
+pub(crate) fn wikidot_extra_bracket_block_opener(parser: &Parser<'_, '_>) -> bool {
+    if parser.current().token != Token::Identifier {
+        return false;
+    }
+    ["span", "div", "collapsible", "footnote"]
+        .iter()
+        .any(|name| parser.current().slice.eq_ignore_ascii_case(name))
+}
+
 pub(crate) fn wikidot_extra_bracket_single_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Option<Elements<'t>>

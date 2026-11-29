@@ -1441,29 +1441,14 @@ fn find_ascii_case_insensitive_from(
         .map(|offset| from + offset)
 }
 
-fn wikidot_closed_token_fires(line: &str) -> bool {
-    let mut rest = line;
-    loop {
-        let Some(at) = rest.find("[[") else {
-            return false;
-        };
-        let after = &rest[at + 2..];
-        if after.starts_with('[') {
-            rest = after;
-            continue;
-        }
-        let Some(end) = after.find("]]") else {
-            return false;
-        };
-        let inner = after[..end].trim();
-        if !matches!(
-            inner.to_ascii_lowercase().as_str(),
-            "code" | "span" | "footnote"
-        ) {
-            return true;
-        }
-        rest = &after[end + 2..];
+fn wikidot_later_line_fires(line: &str) -> bool {
+    if line.trim().is_empty() {
+        return false;
     }
+    const UNPROBED: [&str; 3] = ["[[code]]", "[[span]]", "[[footnote]]"];
+    !UNPROBED
+        .iter()
+        .any(|token| find_ascii_case_insensitive_from(line, token, 0).is_some())
 }
 
 fn wikidot_div_footnote_first_footer_only(source: &str) -> bool {
@@ -1484,14 +1469,10 @@ fn wikidot_div_footnote_first_footer_only(source: &str) -> bool {
             continue;
         };
         let head = source[start + 5..head_close].trim();
-        let Some(class) = head
+        if !head
             .get(..6)
-            .filter(|prefix| prefix.eq_ignore_ascii_case("class="))
-            .map(|_| &head[6..])
-        else {
-            continue;
-        };
-        if class.contains(['"', '\'']) {
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("class="))
+        {
             continue;
         }
         let first = source[head_close + 2..]
@@ -1528,7 +1509,7 @@ fn wikidot_div_footnote_first_footer_only(source: &str) -> bool {
         };
         if source[after_footnote..last_div_close]
             .lines()
-            .any(wikidot_closed_token_fires)
+            .any(wikidot_later_line_fires)
         {
             return true;
         }

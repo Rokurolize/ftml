@@ -210,3 +210,4 @@ corpus-test/bracket-run-block-opener/div-attributed/input.ftml	Div@2..30 descent
 corpus-test/bracket-run-block-opener/div-escaped-minimal/input.ftml	Div@2..20 descent-only
 corpus-test/bracket-run-block-opener/div-doubled-escape/input.ftml	Div@3..21 descent-only
 corpus-test/bracket-run-block-opener/div-literal-minimal/input.ftml	Div@1..19 descent-only
+corpus-test/div/footnote-first-quoted-class/input.ftml	Div@0..52 scan-only

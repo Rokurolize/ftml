@@ -286,6 +286,47 @@ fn wikidot_div_head_fuses_later_closed_footnote(
         && source[closer_line_start..closer].trim().is_empty()
 }
 
+fn wikidot_div_head_then_closed_footnote(source: &str, opener_start: usize) -> bool {
+    const OPEN: &str = "[[footnote]]";
+    const FOOTNOTE_CLOSE: &str = "[[/footnote]]";
+    const DIV_CLOSE: &str = "[[/div]]";
+    let Some(head_size) = source
+        .get(opener_start + 5..)
+        .and_then(|rest| rest.find("]]"))
+    else {
+        return false;
+    };
+    let head = &source[opener_start + 5..opener_start + 5 + head_size];
+    if !head.contains("=\"") {
+        return false;
+    }
+    let after_head = opener_start + 5 + head_size + 2;
+    let first = source[after_head..]
+        .char_indices()
+        .find_map(|(offset, ch)| (!ch.is_whitespace()).then_some(after_head + offset))
+        .unwrap_or(source.len());
+    if !source[first..].starts_with(OPEN) {
+        return false;
+    }
+    let Some(footnote_close) = source[first + OPEN.len()..]
+        .find(FOOTNOTE_CLOSE)
+        .map(|offset| first + OPEN.len() + offset)
+    else {
+        return false;
+    };
+    let Some(div_close) = find_ascii_case_insensitive(
+        &source[footnote_close + FOOTNOTE_CLOSE.len()..],
+        DIV_CLOSE,
+    )
+    .map(|offset| footnote_close + FOOTNOTE_CLOSE.len() + offset) else {
+        return false;
+    };
+    let footnote_line_start = source[..first].rfind('\n').map_or(0, |index| index + 1);
+    let div_close_line_start =
+        source[..div_close].rfind('\n').map_or(0, |index| index + 1);
+    div_close_line_start > footnote_line_start
+}
+
 fn wikidot_div_same_line_swallow_end(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -1628,6 +1669,12 @@ fn parse_fn<'r, 't>(
     }
     if parser.settings().layout.legacy() && body_start == BlockBodyStart::Inline {
         body_start = skip_trailing_head_space(parser, body_start)?;
+    }
+    if parser.settings().layout.legacy()
+        && !flag_score
+        && wikidot_div_head_then_closed_footnote(source, opener_start)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
         && !flag_score

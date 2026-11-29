@@ -1216,10 +1216,17 @@ fn parse_wikidot_attribute_field<'t>(field: &CommentElidedText<'t>) -> Arguments
         let absolute_range = span.start + value_range.start..span.start + value_range.end;
         let value = field.elide_range(absolute_range.clone());
         let raw_elided = wikidot_attribute_value_raw_elides(&value);
+        let href_encoded = if key.eq_ignore_ascii_case("href") {
+            wikidot_encoded_href_atrun_value(field, absolute_range.clone())
+        } else {
+            None
+        };
         if key.is_empty() {
             arguments.mark_empty_key_present();
         } else {
-            let value = if raw_elided {
+            let value = if let Some(value) = href_encoded {
+                Cow::Owned(value)
+            } else if raw_elided {
                 wikidot_encoded_attribute_value(field, absolute_range)
                     .map_or(Cow::Borrowed(""), Cow::Owned)
             } else {
@@ -1307,13 +1314,151 @@ fn wikidot_encoded_attribute_value(
     let mut cursor = range.start;
     for escape in contained {
         push_wikidot_attribute_plain(&mut output, full, cursor..escape.start, &elisions);
-        output.push(PLACEHOLDER_OPEN);
-        output.push_str(&escape.ordinal.to_string());
-        output.push(PLACEHOLDER_CLOSE);
+        push_wikidot_attribute_placeholder(&mut output, escape.ordinal);
         cursor = escape.end;
     }
     push_wikidot_attribute_plain(&mut output, full, cursor..range.end, &elisions);
     Some(output)
+}
+
+enum WikidotHrefAtrunPlacement {
+    BodyFirst,
+    PlaceholderFirst,
+    PlaceholderOnly,
+}
+
+struct WikidotHrefAtrunEvent<'t> {
+    start: usize,
+    end: usize,
+    ordinal: usize,
+    body: Option<&'t str>,
+    placement: WikidotHrefAtrunPlacement,
+}
+
+fn wikidot_encoded_href_atrun_value(
+    field: &CommentElidedText<'_>,
+    range: std::ops::Range<usize>,
+) -> Option<String> {
+    let full = field.full_source();
+    let numbered = numbered_escapes(full);
+    let code_ranges = crate::wikidot_code::active_ranges(full);
+    let contained: Vec<&crate::wikidot_raw_escape::NumberedEscape> = numbered
+        .iter()
+        .filter(|escape| escape.start >= range.start && escape.end <= range.end)
+        .collect();
+    let bytes = full.as_bytes();
+    let mut events: Vec<WikidotHrefAtrunEvent<'_>> = Vec::new();
+
+    for escape in contained {
+        let body = (full.get(escape.start..escape.start + 2) == Some("@@")
+            && full.get(escape.end - 2..escape.end) == Some("@@"))
+        .then(|| full.get(escape.start + 2..escape.end - 2))
+        .flatten()
+        .filter(|body| !body.is_empty());
+        let after_run = escape.end < range.end
+            && matches!(bytes[escape.end], b'@' | b'<' | b'>')
+            && !numbered.iter().any(|other| other.start == escape.end);
+        let before_run = escape.start > range.start
+            && bytes[escape.start - 1] == b'@'
+            && !numbered.iter().any(|other| other.end == escape.start);
+        let placement = if body.is_some() && after_run {
+            WikidotHrefAtrunPlacement::BodyFirst
+        } else if body.is_some() && before_run {
+            WikidotHrefAtrunPlacement::PlaceholderFirst
+        } else {
+            WikidotHrefAtrunPlacement::PlaceholderOnly
+        };
+        events.push(WikidotHrefAtrunEvent {
+            start: escape.start,
+            end: escape.end,
+            ordinal: escape.ordinal,
+            body,
+            placement,
+        });
+    }
+
+    let mut index = range.start;
+    while index + 3 < range.end {
+        if bytes[index] != b'@' {
+            index += 1;
+            continue;
+        }
+        let run_end = (index..range.end)
+            .find(|&position| bytes[position] != b'@')
+            .unwrap_or(range.end);
+        if run_end - index >= 4
+            && !numbered.iter().any(|escape| {
+                escape.start < run_end && run_end < escape.end
+                    || escape.start < index && index < escape.end
+            })
+            && let Some(body_len) = full
+                .get(run_end..range.end)
+                .and_then(|tail| tail.find("@@"))
+                .filter(|&len| len > 0)
+            && !full
+                .get(run_end..run_end + body_len)
+                .is_some_and(|body| body.contains('\n') || body.contains('\r'))
+        {
+            let body_start = run_end;
+            let body_end = run_end + body_len;
+            let ordinal = 1
+                + numbered
+                    .iter()
+                    .filter(|escape| escape.start < index)
+                    .count()
+                + code_ranges.iter().filter(|code| code.start < index).count();
+            events.push(WikidotHrefAtrunEvent {
+                start: index,
+                end: body_end + 2,
+                ordinal,
+                body: full.get(body_start..body_end),
+                placement: WikidotHrefAtrunPlacement::PlaceholderFirst,
+            });
+            index = body_end + 2;
+            continue;
+        }
+        index = run_end;
+    }
+
+    if !events.iter().any(|event| {
+        !matches!(event.placement, WikidotHrefAtrunPlacement::PlaceholderOnly)
+    }) {
+        return None;
+    }
+    events.sort_by_key(|event| event.start);
+
+    let mut elisions: Vec<std::ops::Range<usize>> = Vec::new();
+    elisions.extend(field.comment_ranges().iter().cloned());
+    elisions.extend(field.segment_ranges().iter().cloned());
+    elisions.sort_by_key(|elision| elision.start);
+
+    let mut output = String::with_capacity(range.len());
+    let mut cursor = range.start;
+    for event in events {
+        push_wikidot_attribute_plain(&mut output, full, cursor..event.start, &elisions);
+        match event.placement {
+            WikidotHrefAtrunPlacement::BodyFirst => {
+                output.push_str(event.body.unwrap_or(""));
+                push_wikidot_attribute_placeholder(&mut output, event.ordinal);
+            }
+            WikidotHrefAtrunPlacement::PlaceholderFirst => {
+                push_wikidot_attribute_placeholder(&mut output, event.ordinal);
+                output.push_str(event.body.unwrap_or(""));
+            }
+            WikidotHrefAtrunPlacement::PlaceholderOnly => {
+                push_wikidot_attribute_placeholder(&mut output, event.ordinal);
+            }
+        }
+        cursor = event.end;
+    }
+    push_wikidot_attribute_plain(&mut output, full, cursor..range.end, &elisions);
+    Some(output)
+}
+
+fn push_wikidot_attribute_placeholder(output: &mut String, ordinal: usize) {
+    output.push(PLACEHOLDER_OPEN);
+    output.push_str(&ordinal.to_string());
+    output.push(PLACEHOLDER_CLOSE);
 }
 
 fn push_wikidot_attribute_plain(

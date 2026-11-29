@@ -1,0 +1,20 @@
+[
+    {
+        "token": "italics",
+        "rule": "italics",
+        "span": [
+            98,
+            100
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "italics",
+        "rule": "fallback",
+        "span": [
+            98,
+            100
+        ],
+        "kind": "no-rules-match"
+    }
+]

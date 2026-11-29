@@ -68,8 +68,13 @@ pub(crate) fn starts_wikidot_only_scheme_url(source: &str, start: usize) -> bool
             .is_some_and(is_discarded_control)
         {
             let scan_from = host + 1;
-            return wikidot_automatic_url_end(source, scan_from, source.len(), false)
-                > scan_from;
+            return wikidot_automatic_url_end(
+                source,
+                scan_from,
+                source.len(),
+                false,
+                false,
+            ) > scan_from;
         }
         crate::parsing::token::scan_url_body_with_leading_host(source.as_bytes(), host)
             .is_some()
@@ -466,24 +471,11 @@ where
                 break;
             }
         }
-        if parser.current().token == Token::Bold && !source[url_start..end].contains('|')
+        if parser.current().token == Token::Bold
+            && !source[url_start..end].contains('|')
+            && wikidot_url_bold_pair_closes(parser)
         {
-            let mut probe = parser.clone();
-            let mut closes = false;
-            while probe.step().is_ok()
-                && !matches!(
-                    probe.current().token,
-                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-                )
-            {
-                if probe.current().token == Token::Bold {
-                    closes = true;
-                    break;
-                }
-            }
-            if closes {
-                break;
-            }
+            break;
         }
 
         let token = parser.current();
@@ -501,8 +493,13 @@ where
                 break;
             };
             let next_end = next_start + next_character.len_utf8();
-            if wikidot_automatic_url_end(source, next_start, next_end, bracket_fallback)
-                == next_start
+            if wikidot_automatic_url_end(
+                source,
+                next_start,
+                next_end,
+                bracket_fallback,
+                false,
+            ) == next_start
             {
                 break;
             }
@@ -510,11 +507,15 @@ where
             parser.step()?;
             continue;
         }
+        let bracket_pair_follows = !preceded_by_left_bracket
+            && parser.current().span.start == end
+            && wikidot_url_bracket_bold_pair_follows(parser);
         let fragment_end = wikidot_automatic_url_end(
             source,
             token.span.start,
             token.span.end,
             bracket_fallback,
+            bracket_pair_follows,
         );
         if fragment_end != token.span.end {
             break;
@@ -853,11 +854,37 @@ fn wikidot_wrapper_final_body_close(
     name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("a")
 }
 
+fn wikidot_url_bold_pair_closes(parser: &Parser<'_, '_>) -> bool {
+    let mut probe = parser.clone();
+    while probe.step().is_ok()
+        && !matches!(
+            probe.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+        )
+    {
+        if probe.current().token == Token::Bold {
+            return true;
+        }
+    }
+    false
+}
+
+fn wikidot_url_bracket_bold_pair_follows(parser: &Parser<'_, '_>) -> bool {
+    if parser.current().token != Token::RightBracket {
+        return false;
+    }
+    let mut probe = parser.clone();
+    probe.step().is_ok()
+        && probe.current().token == Token::Bold
+        && wikidot_url_bold_pair_closes(&probe)
+}
+
 fn wikidot_automatic_url_end(
     source: &str,
     mut end: usize,
     limit: usize,
     bracket_fallback: bool,
+    bracket_pair_follows: bool,
 ) -> usize {
     let bytes = source.as_bytes();
     while end < limit {
@@ -873,6 +900,9 @@ fn wikidot_automatic_url_end(
                     || source[end..].starts_with("]]")
                     || (source[end..].starts_with("||")
                         && !wikidot_pipe_run_continues(source, end))))
+            || (bracket_pair_follows
+                && source[end..].starts_with(']')
+                && !source[end..].starts_with("]]"))
         {
             break;
         }

@@ -442,6 +442,16 @@ where
         {
             bracket_fallback = true;
         }
+        if preceded_by_left_bracket
+            && parser.current().span.start == end
+            && source[end..].starts_with(']')
+            && !source[end..].starts_with("]]")
+            && source
+                .get(end + 1..)
+                .is_some_and(|tail| tail.starts_with("**"))
+        {
+            break;
+        }
         if matches!(parser.current().token, Token::Raw | Token::LeftRaw) {
             let mut raw_probe = parser.clone();
             if super::raw::RULE_RAW.try_consume(&mut raw_probe).is_ok() {

@@ -1,0 +1,11 @@
+[
+    {
+        "token": "left-block-end",
+        "rule": "fallback",
+        "span": [
+            8,
+            11
+        ],
+        "kind": "no-rules-match"
+    }
+]

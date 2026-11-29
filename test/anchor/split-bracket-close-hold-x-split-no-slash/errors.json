@@ -1,0 +1,20 @@
+[
+    {
+        "token": "right-bracket",
+        "rule": "block",
+        "span": [
+            10,
+            11
+        ],
+        "kind": "no-such-block"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            5,
+            7
+        ],
+        "kind": "no-rules-match"
+    }
+]

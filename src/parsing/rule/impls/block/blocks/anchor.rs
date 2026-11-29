@@ -96,6 +96,7 @@ fn parse_fn<'r, 't>(
         let remaining = crate::parsing::parser::wikidot_remaining_anchor_closer_markers(
             full,
             opener_start,
+            parser.settings().layout.legacy(),
         );
         let depth_before = crate::parsing::parser::wikidot_anchor_block_open_depth_before(
             full,

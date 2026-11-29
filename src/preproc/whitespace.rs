@@ -491,6 +491,9 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
         {
             continue;
         }
+        if wikidot_space_after_marked_backslash_head(text, space_start..start) {
+            continue;
+        }
         if wikidot_line_end_required_closer(&text[..space_start])
             && !wikidot_definition_term_line(&text[..space_start])
         {
@@ -522,6 +525,39 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
     }
     output.push_str(&text[last_copied..]);
     *text = output;
+}
+
+pub(crate) fn wikidot_marked_backslash_head(line: &str) -> bool {
+    let Some(head) = line.strip_suffix('\\') else {
+        return false;
+    };
+    let mut rest = head.trim_end_matches([' ', '\t']).as_bytes();
+    let mut marker = None;
+    let mut depth = 0usize;
+    while let Some(&byte) = rest.first() {
+        if !matches!(byte, b'>' | b'*' | b'#')
+            || marker.is_some_and(|value| value != byte)
+        {
+            return false;
+        }
+        marker = Some(byte);
+        depth += 1;
+        rest = &rest[1..];
+        if matches!(rest.first(), Some(b' ' | b'\t')) {
+            rest = &rest[1..];
+        }
+    }
+    depth > 0 && rest.is_empty()
+}
+
+fn wikidot_space_after_marked_backslash_head(text: &str, range: Range<usize>) -> bool {
+    let Some(offset) = text[range.clone()].rfind('\n') else {
+        return false;
+    };
+    let newline = range.start + offset;
+    let line_start = text[..newline].rfind('\n').map_or(0, |index| index + 1);
+    let line = &text[line_start..newline];
+    wikidot_marked_backslash_head(line.strip_suffix('\r').unwrap_or(line))
 }
 
 fn wikidot_space_before_footnote_in_link_label(text: &str, space_start: usize) -> bool {
@@ -2022,6 +2058,13 @@ fn join_continued_lines(
                 debug_assert_eq!(removed, Some('\\'));
                 buffer.push('\u{0001}');
                 buffer.push(character);
+            } else if wikidot_compatibility
+                && wikidot_marked_backslash_head(buffer)
+                && wikidot_continued_block_at_column_zero(&text[index + 1..])
+                && wikidot_continued_literal_block_opener(&text[index + 1..])
+            {
+                let removed = buffer.pop();
+                debug_assert_eq!(removed, Some('\\'));
             } else if wikidot_compatibility && in_date_head && !in_html_body {
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));

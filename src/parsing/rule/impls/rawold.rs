@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::tree::PartialElement;
 use std::borrow::Cow;
 
 pub const RULE_RAWOLD: Rule = Rule {
@@ -122,6 +123,9 @@ fn try_consume_fn<'r, 't>(
         cursor = escape.end;
     }
     literal.push_str(&body[cursor..]);
+    if literal.is_empty() {
+        return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
+    }
     let text = Cow::Owned(literal);
     ok!(if opaque_body {
         Element::LiteralText(text)

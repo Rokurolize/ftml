@@ -380,6 +380,7 @@ where
         .and_then(|index| source.as_bytes().get(index).copied())
         == Some(b'[');
     let mut bracket_fallback = false;
+    let mut non_ascii_space_boundary = false;
     loop {
         if parser.current().token == Token::Pipe
             && parser.look_ahead(0).is_some_and(|token| {
@@ -480,9 +481,11 @@ where
 
         let token = parser.current();
         let token_text = &source[token.span.clone()];
-        if token_text.chars().next().is_some_and(|character| {
+        let first_character = token_text.chars().next();
+        if first_character.is_some_and(|character| {
             character.is_whitespace() && !character.is_ascii_whitespace()
         }) {
+            let zs_boundary = first_character.is_some_and(is_wikidot_zs_url_boundary);
             if preceded_by_left_bracket
                 && bracketed_unlabeled_terminates_before_close(source, token.span.start)
             {
@@ -490,6 +493,7 @@ where
             }
             let next_start = token.span.end;
             let Some(next_character) = source[next_start..].chars().next() else {
+                non_ascii_space_boundary = zs_boundary;
                 break;
             };
             let next_end = next_start + next_character.len_utf8();
@@ -501,6 +505,7 @@ where
                 false,
             ) == next_start
             {
+                non_ascii_space_boundary = zs_boundary;
                 break;
             }
             end = token.span.end;
@@ -577,7 +582,8 @@ where
             | Token::RightLink
     ) || suffix.is_some()
         || declined_triple_link
-        || wikidot_wrapper_final_body_close(parser, source, end);
+        || wikidot_wrapper_final_body_close(parser, source, end)
+        || non_ascii_space_boundary;
     let mut trailing = Vec::new();
     let quote_follows = matches!(source[end..].chars().next(), Some('\'') | Some('"'));
     if url.ends_with('|') && quote_follows {
@@ -703,6 +709,13 @@ fn without_last_character(value: Cow<'_, str>) -> Cow<'_, str> {
             Cow::Owned(value)
         }
     }
+}
+
+fn is_wikidot_zs_url_boundary(character: char) -> bool {
+    matches!(
+        character,
+        '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
 }
 
 fn strip_wikidot_url_punctuation(url: &mut Cow<'_, str>, trailing: &mut Vec<char>) {

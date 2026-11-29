@@ -144,6 +144,7 @@ where
     if index == whitespace_start {
         return None;
     }
+    let separator_len = index - whitespace_start;
     let label_start = index;
     while index < bytes.len() && !matches!(bytes[index], b']' | b'\n') {
         index += 1;
@@ -154,7 +155,7 @@ where
         index += 1;
     }
     let close_len = index - close_start;
-    if close_len == 0 || label.is_empty() {
+    if close_len == 0 {
         return None;
     }
     let end = start + 1 + index;
@@ -171,15 +172,34 @@ where
                 if !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
         )
     };
-    if triple_open && (!is_scheme || close_len != 1) {
+    let hash_triple_fallback = triple_open
+        && is_scheme
+        && target.matches('#').count() >= 2
+        && close_len == 3
+        && !label.is_empty();
+    let empty_double_fallback = !triple_open
+        && is_scheme
+        && label.is_empty()
+        && separator_len >= 2
+        && close_len == 2;
+    if triple_open && (!is_scheme || close_len != 1) && !hash_triple_fallback {
         return None;
     }
+    if label.is_empty() && !empty_double_fallback {
+        return None;
+    }
+
+    let element_label = if empty_double_fallback {
+        Cow::Borrowed(" ")
+    } else {
+        Cow::Borrowed(label)
+    };
 
     let element = if is_scheme || target.starts_with('/') {
         Element::Link {
             ltype: crate::tree::LinkType::Direct,
             link: crate::tree::LinkLocation::Url(Cow::Borrowed(target)),
-            label: crate::tree::LinkLabel::Text(Cow::Borrowed(label)),
+            label: crate::tree::LinkLabel::Text(element_label),
             target: None,
         }
     } else if is_email {

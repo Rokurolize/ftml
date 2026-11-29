@@ -1,0 +1,97 @@
+{
+    "elements": [
+        {
+            "element": "clear-float",
+            "data": "both"
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "\\"
+                    },
+                    {
+                        "element": "text",
+                        "data": "z"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "clear-float",
+            "data": "both"
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "~~"
+                    },
+                    {
+                        "element": "text",
+                        "data": "~"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "~~~~"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "clear-float",
+            "data": "both"
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "next"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "clear-float",
+            "data": "both"
+        },
+        {
+            "element": "clear-float",
+            "data": "both"
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "\\\\"
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -2006,13 +2006,15 @@ where
             }
             Token::ClearFloatLeft | Token::ClearFloatRight | Token::ClearFloatBoth => {
                 !leading_space_keeps_break
-                    && (!parser.settings().layout.legacy() || {
-                        let source = parser.full_text().inner();
-                        let line_end = source[token.span.end..]
-                            .find(['\r', '\n'])
-                            .map_or(source.len(), |offset| token.span.end + offset);
-                        token.span.end == line_end
-                    })
+                    && (!parser.settings().layout.legacy()
+                        || matches!(
+                            parser.look_ahead(next_offset + 1).map(|next| next.token),
+                            Some(
+                                Token::LineBreak
+                                    | Token::ParagraphBreak
+                                    | Token::InputEnd
+                            )
+                        ))
             }
             _ => true,
         };

@@ -37,11 +37,12 @@ fn try_consume_fn<'r, 't>(
         let source = parser.full_text().inner();
         let starts_line = current.span.start == 0
             || source.as_bytes().get(current.span.start - 1) == Some(&b'\n');
-        let line_end = source[current.span.end..]
-            .find(['\r', '\n'])
-            .map_or(source.len(), |offset| current.span.end + offset);
+        let boundary = parser.look_ahead(0).map(|token| token.token);
         if !(starts_line || parser.in_native_blockquote_line())
-            || current.span.end != line_end
+            || !matches!(
+                boundary,
+                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
+            )
         {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }

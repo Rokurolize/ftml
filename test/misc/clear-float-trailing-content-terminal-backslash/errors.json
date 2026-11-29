@@ -1,0 +1,20 @@
+[
+    {
+        "token": "double-tilde",
+        "rule": "strikethrough-tilde",
+        "span": [
+            15,
+            17
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "double-tilde",
+        "rule": "fallback",
+        "span": [
+            15,
+            17
+        ],
+        "kind": "no-rules-match"
+    }
+]

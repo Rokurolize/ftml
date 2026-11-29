@@ -560,7 +560,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 
     #[test]
-    #[ignore = "candidate regression; REPORT.md pins the Unicode footnoteblock witness that panics in compatibility preprocessing"]
     fn token_soup_never_panics_across_the_public_pipeline(source in token_soup_strategy()) {
         exercise_pipeline(COMPATIBILITY_PANIC_WITNESS, Layout::Wikidot);
         exercise_pipeline(COMPATIBILITY_PANIC_WITNESS, Layout::Wikijump);
@@ -577,7 +576,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "candidate regression; REPORT.md pins the Unicode footnoteblock witness that panics in compatibility preprocessing"]
     fn rendering_is_deterministic_across_repeated_parses_and_renders(
         source in token_soup_strategy(),
     ) {
@@ -939,19 +937,26 @@ proptest! {
         prop_assert_eq!(text, body, "opaque body changed for {:?}", source);
     }
 
+    // The original statement asserted that the `@@` body stays visible as opaque
+    // text inside a double-backtick code span. The reference does not have that
+    // behavior: it renders an empty paragraph shell, and PR #1679 made FTML match.
+    // Excluded shapes with different measured reference output: a space-only code
+    // span (`<p> </p>`), `` ``@<x>@`` ``, `` ``@@x@@@@y@@`` ``, and raw bodies
+    // padded with spaces inside the code span.
     #[test]
-    #[ignore = "candidate regression; REPORT.md pins minimal input ``@@x@@`` rendering an empty document instead of preserving @@x@@ opaquely"]
-    fn balanced_literal_delimiters_inside_code_spans_stay_opaque_candidate(
+    fn code_span_holding_only_a_raw_block_keeps_the_empty_paragraph_shell(
         left in "[a-z]{0,4}",
         right in "[a-z]{0,4}",
     ) {
-        let minimal = "``@@x@@``";
-        let (_, _, minimal_text) = render_parts(minimal, Layout::Wikidot);
-        prop_assert_eq!(minimal_text, "@@x@@");
+        let (_, minimal_html, minimal_text) = render_parts("``@@x@@``", Layout::Wikidot);
+        prop_assert_eq!(minimal_html, "<p></p>");
+        prop_assert!(!minimal_text.contains("@@x@@"));
+
         let body = format!("@@{left}x{right}@@");
         let source = format!("``{body}``");
-        let (_, _, text) = render_parts(&source, Layout::Wikidot);
-        prop_assert_eq!(text, body, "balanced literal delimiters changed inside {:?}", source);
+        let (_, html, text) = render_parts(&source, Layout::Wikidot);
+        prop_assert_eq!(html, "<p></p>", "raw-only code span lost its shell for {:?}", source);
+        prop_assert!(!text.contains(&body), "raw body became visible text for {:?}: {:?}", source, text);
     }
 
     #[test]

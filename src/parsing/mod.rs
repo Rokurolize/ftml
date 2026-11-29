@@ -43,6 +43,7 @@ mod result;
 mod rule;
 mod string;
 mod strip;
+mod toc_labels;
 mod token;
 mod unmatched_close_scan;
 mod wikidot_collapsible_placement;
@@ -467,7 +468,13 @@ where
     let result = parsed.result;
     let html_blocks = parsed.html_blocks;
     let code_blocks = parsed.code_blocks;
-    let table_of_contents_depths = parsed.table_of_contents_depths;
+    let mut table_of_contents_depths = parsed.table_of_contents_depths;
+    toc_labels::derive_labels(
+        parsed.toc_label_elements,
+        &mut table_of_contents_depths,
+        page_info,
+        settings,
+    );
     let mut footnotes = parsed.footnotes;
     let mut has_footnote_block = parsed.has_footnote_block;
     let mut bibliographies = parsed.bibliographies;
@@ -1588,6 +1595,7 @@ where
     let html_blocks = parser.remove_html_blocks();
     let code_blocks = parser.remove_code_blocks();
     let table_of_contents_depths = parser.remove_table_of_contents();
+    let toc_label_elements = parser.remove_toc_label_elements();
     let footnotes = parser.remove_footnotes();
     let has_footnote_block = parser.has_footnote_block();
     let bibliographies = parser.remove_bibliographies();
@@ -1598,6 +1606,7 @@ where
         html_blocks,
         code_blocks,
         table_of_contents_depths,
+        toc_label_elements,
         footnotes,
         has_footnote_block,
         bibliographies,
@@ -1833,6 +1842,8 @@ pub struct UnstructuredParseResult<'r, 't> {
     ///
     /// Each value is a zero-indexed depth of how
     pub table_of_contents_depths: Vec<(usize, String)>,
+
+    pub(crate) toc_label_elements: Vec<toc_labels::RawTocEntry<'t>>,
 
     /// The list of footnotes.
     ///

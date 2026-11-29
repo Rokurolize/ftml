@@ -470,24 +470,30 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
 
         let start = at;
         let mut space_start = start;
-        while space_start > 0
-            && matches!(
-                text.as_bytes()[space_start - 1],
-                b' ' | b'\t' | b'\r' | b'\n'
-            )
-        {
-            space_start -= 1;
+        loop {
+            while space_start > 0
+                && matches!(
+                    text.as_bytes()[space_start - 1],
+                    b' ' | b'\t' | b'\r' | b'\n'
+                )
+            {
+                space_start -= 1;
+            }
+            let Some(comment_start) =
+                wikidot_definition_term_comment(text, space_start, &literal)
+            else {
+                break;
+            };
+            space_start = comment_start;
         }
         if space_start == start
             || wikidot_space_before_footnote_in_link_label(text, space_start)
         {
             continue;
         }
-        if wikidot_line_end_required_closer(&text[..space_start]) {
-            // Live keeps a code or math closer's own line ending: joining it
-            // to the footnote would turn the whole block into literal text.
-            // Only the blank whitespace after that line ending is dropped, so
-            // the reference renders bare like live instead of paragraph-wrapped.
+        if wikidot_line_end_required_closer(&text[..space_start])
+            && !wikidot_definition_term_line(&text[..space_start])
+        {
             if let Some(newline) = text[space_start..start].find('\n') {
                 let removal_start = space_start + newline + 1;
                 if removal_start < start {
@@ -543,6 +549,32 @@ fn wikidot_space_before_footnote_in_link_label(text: &str, space_start: usize) -
         }
     }
     false
+}
+
+fn wikidot_definition_term_comment(
+    text: &str,
+    end: usize,
+    literal: &LiteralRegionIndex,
+) -> Option<usize> {
+    let open = text[..end].rfind("[!--")?;
+    if !text[open..end].ends_with("--]") || literal.contains(open) {
+        return None;
+    }
+    let body = &text[open + "[!--".len()..end - "--]".len()];
+    if body.contains('[') || body.contains('@') || body.contains("--]") {
+        return None;
+    }
+    let before = &text[..open];
+    let line_start = before.rfind('\n').map_or(0, |index| index + 1);
+    let term = before[line_start..].strip_prefix(':')?;
+    (!term.is_empty() && term.bytes().all(|byte| matches!(byte, b' ' | b'\t')))
+        .then_some(open)
+}
+
+fn wikidot_definition_term_line(prefix: &str) -> bool {
+    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let line = &prefix[line_start..];
+    line.starts_with(": ") || line.starts_with(":\t")
 }
 
 fn wikidot_line_end_required_closer(text: &str) -> bool {

@@ -455,6 +455,12 @@ pub(crate) fn scan_url_body_with_leading_host(
         return scan_url_body(bytes, body_start);
     };
 
+    if is_empty_host_delimiter(first)
+        && !empty_host_has_continuation(bytes, body_start + first.len_utf8())
+    {
+        return None;
+    }
+
     if matches!(first, '|' | '[' | ']')
         || is_leading_host_whitespace(first)
         || is_discarded_control(bytes[body_start])
@@ -463,6 +469,24 @@ pub(crate) fn scan_url_body_with_leading_host(
     }
 
     scan_url_body(bytes, body_start)
+}
+
+fn is_empty_host_delimiter(character: char) -> bool {
+    matches!(character, '#' | '<' | '@' | ':' | '!' | '+')
+}
+
+fn empty_host_has_continuation(bytes: &[u8], start: usize) -> bool {
+    let mut index = start;
+    while let Some(&byte) = bytes.get(index) {
+        if matches!(byte, b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'') {
+            return false;
+        }
+        if is_wikidot_url_terminal_byte(byte) {
+            return true;
+        }
+        index += 1;
+    }
+    false
 }
 
 fn is_leading_host_whitespace(character: char) -> bool {

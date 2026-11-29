@@ -295,7 +295,10 @@ impl Token {
             | Rule::comment_close
             | Rule::url_char
             | Rule::url_dash_body
-            | Rule::leading_host_char => {
+            | Rule::leading_host_char
+            | Rule::empty_host_delimiter
+            | Rule::url_continuation_start
+            | Rule::empty_host_without_continuation => {
                 panic!("Received invalid pest rule: {rule:?}")
             }
         }

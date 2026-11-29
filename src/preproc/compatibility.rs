@@ -732,9 +732,9 @@ pub(super) fn split_wikidot_bibliography_footnoteblock(text: &mut String) {
         let before = &lower[line_start..start];
         let separator = usize::from(before.ends_with(' '));
         let closer_end = before.len() - separator;
-        if !before[closer_end.saturating_sub(BIB_CLOSE.len())..closer_end]
-            .ends_with(BIB_CLOSE)
-        {
+        let window_start =
+            before.ceil_char_boundary(closer_end.saturating_sub(BIB_CLOSE.len()));
+        if !before[window_start..closer_end].ends_with(BIB_CLOSE) {
             continue;
         }
         let closer_start = line_start + closer_end - BIB_CLOSE.len();
@@ -4912,5 +4912,23 @@ mod tests {
                 "[[/div]]\n",
             ),
         );
+    }
+
+    #[test]
+    fn footnoteblock_split_multibyte_window_start() {
+        for source in [
+            "éaaaaaaa[[/code]][[footnoteblock]]",
+            "é漢🦀\u{200b}\u{00a0}[[/code]][[footnoteblock]]",
+        ] {
+            let mut text = source.to_owned();
+            let before = &text[..text.find("[[footnoteblock]]").unwrap()];
+            let window_start = before.len() - "[[/bibliography]]".len();
+            assert!(
+                !before.is_char_boundary(window_start),
+                "witness must split a multibyte character at the window edge"
+            );
+            split_wikidot_bibliography_footnoteblock(&mut text);
+            assert_eq!(text, source);
+        }
     }
 }

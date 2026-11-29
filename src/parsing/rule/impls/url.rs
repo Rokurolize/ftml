@@ -619,6 +619,32 @@ where
         trailing.push(last);
         url = without_last_character(url);
     }
+    let href_tail = &source[url_start..end];
+    if source[..url_start].ends_with("href=\"")
+        && source[end..].starts_with('"')
+        && (href_tail.ends_with("...") || href_tail.ends_with("--"))
+    {
+        let tail_len = if url.ends_with("...") {
+            3
+        } else if url.ends_with("--") {
+            2
+        } else {
+            0
+        };
+        let split = url.len() - tail_len;
+        if tail_len > 0
+            && url[..split]
+                .chars()
+                .next_back()
+                .is_some_and(|character| character.is_ascii_alphanumeric())
+        {
+            let tail: Vec<char> = url[split..].chars().rev().collect();
+            trailing.splice(0..0, tail);
+            for _ in 0..tail_len {
+                url = without_last_character(url);
+            }
+        }
+    }
     let mut trailing: String = trailing.iter().rev().collect();
     if let Some(residue) = adjacent_residue {
         trailing.push_str(residue);

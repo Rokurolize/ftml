@@ -1,0 +1,7 @@
+[[a href="http://a..."]]
+
+[[a href="http://a!"]]
+
+[[a href="http://a|a...b"]label]
+
+[[a href="http://a"]]

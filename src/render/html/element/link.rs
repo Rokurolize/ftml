@@ -131,6 +131,12 @@ fn render_wikidot_anchor(
     let mut tag = ctx.html().a();
     write_wikidot_anchor_attributes(&mut tag, attributes, target);
     tag.inner(|ctx| {
+        if attributes
+            .get()
+            .contains_key(crate::tree::WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_MARKER)
+        {
+            ctx.push_raw_str("</div></div><br />\n");
+        }
         super::container::render_contents_dropping_final_break_newline(ctx, elements);
     });
 }

@@ -612,6 +612,25 @@ pub(super) fn inject_wikidot_footnote_block_lines(text: &mut String) {
         return;
     }
 
+    if let Some(name) = inline_head_attribute_holds(text, start, end) {
+        if !has_wikidot_footnote_reference(text, &literal_ranges) {
+            text.replace_range(start..end, "");
+            return;
+        }
+        if matches!(name.as_str(), "a" | "anchor") {
+            let second_marker = first_footnoteblock_range(&text[end..]).is_some();
+            let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
+            text.replace_range(
+                start..end,
+                crate::tree::WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_SENTINEL,
+            );
+            if second_marker && text[line_start..].starts_with(": ") {
+                text.replace_range(line_start..line_start + 2, "");
+            }
+            return;
+        }
+    }
+
     let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
     let line_end = text[end..]
         .find('\n')
@@ -813,6 +832,71 @@ fn first_footnoteblock_range(text: &str) -> Option<(usize, usize)> {
         return Some((start, after_name + relative_close + 2));
     }
     None
+}
+
+fn inline_head_attribute_holds(text: &str, start: usize, end: usize) -> Option<String> {
+    let opener = text[..start].rfind("[[")?;
+    let head = &text[opener..start];
+    if head.contains("]]") {
+        return None;
+    }
+    let name = text[opener + 2..]
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric())
+        .collect::<Vec<_>>();
+    let name = String::from_utf8(name)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(name.as_str(), "a" | "anchor" | "span") {
+        return None;
+    }
+    let quote = if head.contains("=\"") {
+        b'"'
+    } else if head.contains("='") {
+        b'\''
+    } else {
+        return None;
+    };
+    if head
+        .as_bytes()
+        .iter()
+        .filter(|byte| **byte == quote)
+        .count()
+        % 2
+        == 0
+    {
+        return None;
+    }
+    let tail = &text[end..];
+    let quote_end = tail.find(char::from(quote))?;
+    tail[quote_end + 1..].starts_with("]]").then_some(name)
+}
+
+fn has_wikidot_footnote_reference(
+    text: &str,
+    literal_ranges: &[std::ops::Range<usize>],
+) -> bool {
+    const NEEDLE: &[u8] = b"[[footnote";
+    let bytes = text.as_bytes();
+    let mut cursor = 0usize;
+    while cursor + NEEDLE.len() <= bytes.len() {
+        let Some(relative) = bytes[cursor..]
+            .windows(NEEDLE.len())
+            .position(|window| window.eq_ignore_ascii_case(NEEDLE))
+        else {
+            return false;
+        };
+        let start = cursor + relative;
+        if matches!(
+            bytes.get(start + NEEDLE.len()),
+            Some(b']' | b' ' | b'\t' | b'\r' | b'\n')
+        ) && !literal_ranges.iter().any(|range| range.contains(&start))
+        {
+            return true;
+        }
+        cursor = start + NEEDLE.len();
+    }
+    false
 }
 
 fn canonicalize_extra_block_head_closers(lines: &mut [String], literal_lines: &[bool]) {

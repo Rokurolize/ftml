@@ -1,0 +1,29 @@
+[
+    {
+        "token": "input-end",
+        "rule": "link-single-new-tab",
+        "span": [
+            14,
+            14
+        ],
+        "kind": "end-of-input"
+    },
+    {
+        "token": "left-bracket-star",
+        "rule": "fallback",
+        "span": [
+            0,
+            2
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-link",
+        "rule": "fallback",
+        "span": [
+            11,
+            14
+        ],
+        "kind": "no-rules-match"
+    }
+]

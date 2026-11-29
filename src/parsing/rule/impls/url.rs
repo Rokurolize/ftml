@@ -528,6 +528,7 @@ where
             | Token::LineBreak
             | Token::ParagraphBreak
             | Token::RightBlock
+            | Token::RightLink
     ) || suffix.is_some();
     let mut trailing = Vec::new();
     let quote_follows = matches!(source[end..].chars().next(), Some('\'') | Some('"'));
@@ -728,12 +729,21 @@ fn wikidot_pipe_run_continues(source: &str, start: usize) -> bool {
     while bytes.get(end) == Some(&b'|') {
         end += 1;
     }
-    source[end..].chars().next().is_some_and(|character| {
-        matches!(
-            character,
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '%' | '/' | '?' | '=' | '&' | '~' | '_'
-        )
-    })
+    let mut rest = source[end..].chars();
+    let Some(character) = rest.next() else {
+        return false;
+    };
+    if matches!(
+        character,
+        'A'..='Z' | 'a'..='z' | '0'..='9' | '%' | '/' | '?' | '=' | '&' | '~' | '_'
+    ) || (character.is_whitespace() && !character.is_ascii_whitespace())
+    {
+        return true;
+    }
+    character == '-'
+        && rest
+            .next()
+            .is_some_and(|next| next.is_whitespace() && !next.is_ascii_whitespace())
 }
 
 fn try_consume_fn<'r, 't>(

@@ -90,18 +90,14 @@ fn try_consume_strikethrough<'r, 't>(
     debug!("Trying to create a strikethrough (token {})", token.name());
     if token == Token::DoubleDash
         && parser.settings().layout.legacy()
-        && parser.look_ahead(0).is_some_and(|next| {
-            next.token == Token::DiscardedControl
-                && matches!(next.slice, "\u{000b}" | "\u{000c}")
-        })
-        && parser
-            .look_ahead(1)
-            .is_some_and(|next| next.token == Token::DoubleDash)
+        && let Some((close_index, literal)) =
+            crate::parsing::consume::vertical_control_literal_span(
+                parser,
+                Token::DoubleDash,
+            )
     {
-        parser.step()?;
-        parser.step()?;
-        parser.step()?;
-        return success_elements(text!("----"));
+        parser.step_n(close_index + 2)?;
+        return success_elements(Element::Text(std::borrow::Cow::Owned(literal)));
     }
     let in_anchor_body = parser.in_wikidot_anchor_body();
     if token == Token::DoubleDash

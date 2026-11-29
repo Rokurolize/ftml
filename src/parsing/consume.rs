@@ -39,6 +39,54 @@ use crate::tree::{
 };
 use std::{borrow::Cow, mem};
 
+pub(crate) fn vertical_control_literal_span(
+    parser: &Parser<'_, '_>,
+    token: Token,
+) -> Option<(usize, String)> {
+    let tokens = parser.remaining();
+    let close_index = tokens.iter().position(|next| next.token == token)?;
+    if close_index == 0 {
+        return None;
+    }
+    if tokens[..close_index].iter().any(|body| {
+        matches!(
+            body.token,
+            Token::ParagraphBreak
+                | Token::LineBreak
+                | Token::InputEnd
+                | Token::LeftBlock
+                | Token::LeftBlockStar
+                | Token::LeftBlockEnd
+                | Token::LeftComment
+        )
+    }) {
+        return None;
+    }
+    let is_vertical_control = |body: &ExtractedToken<'_>| {
+        body.token == Token::DiscardedControl
+            && matches!(body.slice, "\u{000b}" | "\u{000c}")
+    };
+    if !tokens.first().is_some_and(is_vertical_control)
+        && !tokens.get(close_index - 1).is_some_and(is_vertical_control)
+    {
+        return None;
+    }
+    let source = parser.full_text().inner();
+    let bytes = source.as_bytes();
+    let open = &parser.current().span;
+    let close = &tokens[close_index].span;
+    let delimiter = *bytes.get(open.start)?;
+    if bytes.get(open.end) == Some(&delimiter) || bytes.get(close.end) == Some(&delimiter)
+    {
+        return None;
+    }
+    let literal = source[open.start..close.end]
+        .chars()
+        .filter(|ch| *ch != '\u{000b}' && *ch != '\u{000c}')
+        .collect();
+    Some((close_index, literal))
+}
+
 fn try_consume_wikidot_parser_function_anchor_fallback<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<Elements<'t>>, ParseError>
@@ -3284,6 +3332,20 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
         }
     }
 
+    let vertical_literal = if parser.settings().layout.legacy()
+        && matches!(
+            current.token,
+            Token::Bold
+                | Token::Italics
+                | Token::Underline
+                | Token::Superscript
+                | Token::Subscript
+        ) {
+        vertical_control_literal_span(parser, current.token)
+            .filter(|(index, _)| *index >= 2)
+    } else {
+        None
+    };
     let element = if parser.settings().layout.legacy()
         && current.token == Token::LeftBlock
         && current.span.start == 0
@@ -3294,6 +3356,9 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[ bibliography]]"))
     {
         Element::Text(Cow::Owned(format!("\n\n{}", current.slice)))
+    } else if let Some((close_index, literal)) = vertical_literal {
+        parser.step_n(close_index + 1)?;
+        Element::Text(Cow::Owned(literal))
     } else {
         text!(current.slice)
     };

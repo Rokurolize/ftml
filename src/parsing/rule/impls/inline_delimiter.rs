@@ -406,16 +406,30 @@ fn opener_on_wikidot_center_line(parser: &Parser<'_, '_>, byte: usize) -> bool {
         .starts_with("= ")
 }
 
-fn lone_vertical_control_body(token: Token, body: &ExtractedToken<'_>) -> bool {
-    matches!(
+fn vertical_control_at_body_edge(
+    token: Token,
+    tokens: &[ExtractedToken<'_>],
+    close_index: usize,
+) -> bool {
+    if !matches!(
         token,
         Token::Bold
             | Token::Italics
             | Token::Underline
             | Token::Superscript
             | Token::Subscript
-    ) && body.token == Token::DiscardedControl
-        && matches!(body.slice, "\u{000b}" | "\u{000c}")
+    ) {
+        return false;
+    }
+    let is_vertical_control = |body: &ExtractedToken<'_>| {
+        body.token == Token::DiscardedControl
+            && matches!(body.slice, "\u{000b}" | "\u{000c}")
+    };
+    tokens.first().is_some_and(is_vertical_control)
+        || close_index
+            .checked_sub(1)
+            .and_then(|index| tokens.get(index))
+            .is_some_and(is_vertical_control)
 }
 
 fn unicode_space_body_at_anchor_close(
@@ -789,9 +803,8 @@ pub(super) fn validate_reachable_close(
                 {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
-                if index == 1
-                    && parser.settings().layout.legacy()
-                    && lone_vertical_control_body(token, &tokens[0])
+                if parser.settings().layout.legacy()
+                    && vertical_control_at_body_edge(token, tokens, index)
                 {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }

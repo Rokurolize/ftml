@@ -243,7 +243,12 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                 if matches!(elements.as_slice(), [Element::LineBreak]) {
                     elements.clear();
                 }
-                if elements.is_empty() {
+                if elements.is_empty()
+                    && !wikidot_joined_definition_term_swallows_footnote(
+                        parser.full_text().inner(),
+                        opener_start,
+                    )
+                {
                     elements.push(Element::Text(text));
                 }
             }
@@ -635,6 +640,22 @@ fn wikidot_footnote_trailing_empty_definition_term(
         return false;
     }
     line.len() > 1 && line[1..].chars().all(|ch| matches!(ch, ' ' | '\t'))
+}
+
+fn wikidot_joined_definition_term_swallows_footnote(
+    source: &str,
+    opener_start: usize,
+) -> bool {
+    let line_start = source[..opener_start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let Some(term) = source.get(line_start..opener_start) else {
+        return false;
+    };
+    (term.starts_with(": ") || term.starts_with(":\t"))
+        && term[2..]
+            .chars()
+            .any(|character| !character.is_ascii_whitespace())
 }
 
 fn wikidot_fused_close_swallowed_token(source: &str, opener_start: usize) -> bool {

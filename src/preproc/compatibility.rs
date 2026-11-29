@@ -725,6 +725,17 @@ pub(super) fn split_wikidot_bibliography_footnoteblock(text: &mut String) {
             return;
         }
 
+        if separator == 0
+            && lower[line_start..start]
+                .chars()
+                .all(|character| matches!(character, ' ' | '\t'))
+            && !inside_wikidot_footnote(&lower, end)
+            && wikidot_footnoteblock_line_follower(after)
+        {
+            text.replace_range(end..end, "\n");
+            return;
+        }
+
         if !after
             .chars()
             .all(|character| matches!(character, ' ' | '\t' | '\r'))
@@ -751,6 +762,15 @@ pub(super) fn split_wikidot_bibliography_footnoteblock(text: &mut String) {
         text.replace_range(start - separator..start, "\n");
         return;
     }
+}
+
+fn wikidot_footnoteblock_line_follower(after: &str) -> bool {
+    let rule = after.trim_end_matches([' ', '\t', '\r']);
+    let bytes = rule.as_bytes();
+    if bytes.len() >= 4 && bytes.iter().all(|&byte| byte == b'-') {
+        return true;
+    }
+    matches!(bytes, [b'=' | b'+' | b'*' | b'>', b' ' | b'\t', ..])
 }
 
 fn bibliography_open_end(lower: &str, pos: usize) -> Option<usize> {

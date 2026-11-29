@@ -428,7 +428,8 @@ where
                 break;
             }
         }
-        if parser.current().token == Token::Bold {
+        if parser.current().token == Token::Bold && !source[url_start..end].contains('|')
+        {
             let mut probe = parser.clone();
             let mut closes = false;
             while probe.step().is_ok()

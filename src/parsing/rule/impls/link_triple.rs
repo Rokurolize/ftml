@@ -1089,7 +1089,10 @@ fn parse_link_location<'r, 't>(
 
     if !url.is_ascii() {
         let trimmed = url.trim_start();
-        if !is_url(trimmed) && !trimmed.starts_with('/') {
+        if !is_url(trimmed)
+            && !trimmed.starts_with('/')
+            && !is_freelink_target(&url, leading_space, authored)
+        {
             let (page_part, anchor_part) = match url.split_once('#') {
                 Some((page, anchor)) => (page.to_owned(), Some(anchor.to_owned())),
                 None => (url.as_ref().to_owned(), None),

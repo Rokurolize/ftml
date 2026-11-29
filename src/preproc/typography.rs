@@ -104,6 +104,36 @@ static HORIZONTAL_ELLIPSIS: LazyLock<Replacer> =
         replacement: "\u{2026}",
     });
 
+fn wikidot_quote_boundary_lines(text: &str) -> Vec<Range<usize>> {
+    let mut lines = Vec::new();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let content = line.strip_suffix('\n').unwrap_or(line);
+        let content = content.strip_suffix('\r').unwrap_or(content);
+        let mut body = content;
+        while let Some(rest) = body.strip_prefix('>') {
+            body = rest.trim_start_matches([' ', '\t']);
+        }
+        let plus_count = body.bytes().take_while(|byte| *byte == b'+').count();
+        let heading = (1..=6).contains(&plus_count)
+            && matches!(body.as_bytes().get(plus_count), Some(b' ' | b'\t'));
+        let centered = matches!(body.as_bytes(), [b'=', b' ' | b'\t', ..]);
+        if heading || centered {
+            lines.push(offset..offset + content.len());
+        }
+        offset += line.len();
+    }
+    lines
+}
+
+fn wikidot_quote_boundary_line(lines: &[Range<usize>], offset: usize) -> Option<usize> {
+    let index = lines.partition_point(|line| line.end <= offset);
+    lines
+        .get(index)
+        .filter(|line| line.start <= offset)
+        .map(|_| index)
+}
+
 fn replace_within_paragraphs(
     replacer: &Replacer,
     text: &mut String,
@@ -194,6 +224,7 @@ fn replace_surround_outside_closed_iftags(
         unreachable!("Wikidot quote replacement requires a surround replacer");
     };
     let mut last_copied = 0;
+    let quote_boundary_lines = wikidot_quote_boundary_lines(text);
     buffer.clear();
     buffer.reserve(text.len());
     for captures in regex.captures_iter(text.as_str()) {
@@ -202,6 +233,12 @@ fn replace_surround_outside_closed_iftags(
             || ranges_contain(protected_ranges, source_offset + full.start())
             || ranges_contain(owner_ranges, source_offset + full.end() - 1)
         {
+            continue;
+        }
+        let open_line = wikidot_quote_boundary_line(&quote_boundary_lines, full.start());
+        let close_line =
+            wikidot_quote_boundary_line(&quote_boundary_lines, full.end() - 1);
+        if open_line != close_line && (open_line.is_some() || close_line.is_some()) {
             continue;
         }
         if contains_closed_conditional(

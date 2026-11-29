@@ -408,6 +408,14 @@ where
         if parser.current().token == Token::DiscardedControl
             && parser.current().span.start == end
         {
+            if parser.settings().layout.legacy()
+                && matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
+                && source[parser.current().span.end..]
+                    .strip_prefix("-----")
+                    .is_some()
+            {
+                break;
+            }
             end = parser.current().span.end;
             parser.step()?;
             continue;

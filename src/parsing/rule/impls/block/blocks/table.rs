@@ -1028,6 +1028,18 @@ fn table_head_completes(source: &str, opener: usize, closer: usize) -> bool {
 /// still can. With no reaching closer, the row pattern fails and the markers
 /// stay literal.
 fn legacy_some_cell_closer_reaches_row(parser: &Parser<'_, '_>, from: usize) -> bool {
+    if let Some(reaches) = parser.wikidot_cell_closer_reaches_row(from) {
+        return reaches;
+    }
+    let reaches = legacy_some_cell_closer_reaches_row_uncached(parser, from);
+    parser.cache_wikidot_cell_closer_reaches_row(from, reaches);
+    reaches
+}
+
+fn legacy_some_cell_closer_reaches_row_uncached(
+    parser: &Parser<'_, '_>,
+    from: usize,
+) -> bool {
     let source = parser.full_text().inner();
     let region_end = legacy_table_region_end(parser, from);
     let mut search = from;

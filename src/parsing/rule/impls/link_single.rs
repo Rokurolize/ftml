@@ -749,6 +749,14 @@ fn link_end_block<'r, 't>(
         .inner()
         .get(target_end..)
         .is_some_and(|rest| rest.chars().take(2).filter(|c| *c == ' ').count() == 2);
+    if parser.in_wikidot_bibliography_body()
+        && !parser.in_wikidot_div_body()
+        && wikidot_bibliography_local_close_target(&url)
+        && wikidot_bibliography_code_follower(parser.full_text().inner(), target_end)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     let parsed = wikidot_link_from_target(
         parser,
         None,
@@ -774,6 +782,85 @@ fn link_end_block<'r, 't>(
         }),
         target_end,
     ))
+}
+
+fn wikidot_bibliography_local_close_target(url: &str) -> bool {
+    let Some(target) = url.strip_prefix('/') else {
+        return false;
+    };
+    if target.starts_with('#') {
+        return false;
+    }
+    let lower = target.to_ascii_lowercase();
+    ![
+        "http://",
+        "https://",
+        "ftp://",
+        "mailto:",
+        "gopher://",
+        "news://",
+        "mms://",
+        "ssh://",
+        "git://",
+        "sftp://",
+        "svn://",
+        "telnet://",
+        "cvs://",
+    ]
+    .into_iter()
+    .any(|scheme| lower.starts_with(scheme))
+}
+
+fn find_wikidot_code_close(source: &str) -> Option<usize> {
+    source
+        .as_bytes()
+        .windows("[[/code]]".len())
+        .position(|window| window.eq_ignore_ascii_case(b"[[/code]]"))
+}
+
+fn wikidot_bibliography_code_follower(source: &str, target_end: usize) -> bool {
+    let Some(rest) = source.get(target_end..) else {
+        return false;
+    };
+    let Some(rest) = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let Some(head) = rest.strip_prefix("[[") else {
+        return false;
+    };
+    let Some(head_len) = head.find("]]") else {
+        return false;
+    };
+    let name = head[..head_len]
+        .split(|character: char| character.is_whitespace())
+        .next()
+        .unwrap_or("");
+    if !name.eq_ignore_ascii_case("code") {
+        return false;
+    }
+    let body_start = 2 + head_len + 2;
+    let Some(close) = find_wikidot_code_close(&rest[body_start..]) else {
+        return false;
+    };
+    let after_close = &rest[body_start + close + "[[/code]]".len()..];
+    let Some(follower) = after_close
+        .strip_prefix("\r\n")
+        .or_else(|| after_close.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let line = follower.split(['\r', '\n']).next().unwrap_or(follower);
+    if line.trim_matches([' ', '\t']).is_empty() {
+        return false;
+    }
+    const BIBLIOGRAPHY_CLOSER: &str = "[[/bibliography]]";
+    !line.get(..BIBLIOGRAPHY_CLOSER.len()).is_some_and(|prefix| {
+        prefix.eq_ignore_ascii_case(BIBLIOGRAPHY_CLOSER)
+            && line[prefix.len()..].trim_matches([' ', '\t']).is_empty()
+    })
 }
 
 fn wikidot_link_from_target<'r, 't>(

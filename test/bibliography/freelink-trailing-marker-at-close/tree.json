@@ -1,0 +1,30 @@
+{
+    "elements": [
+        {
+            "element": "bibliography-block",
+            "data": {
+                "index": 0,
+                "title": null,
+                "hide": false
+            }
+        }
+    ],
+    "bibliographies": [
+        [
+            [
+                "\u0000",
+                [
+                    {
+                        "element": "link",
+                        "data": {
+                            "type": "direct",
+                            "link": "http://example.com**",
+                            "label": "url",
+                            "target": null
+                        }
+                    }
+                ]
+            ]
+        ]
+    ]
+}

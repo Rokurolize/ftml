@@ -185,6 +185,7 @@ pub(super) struct BlockScanCache<'t> {
     raw_escapes_cache: Option<Vec<crate::wikidot_raw_escape::RawEscape>>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
+    wikidot_cell_closer_reaches_row: RefCell<HashMap<usize, bool>>,
     wikidot_div_stream_marks: BTreeMap<usize, (u32, u32, u32, u32, u32)>,
     wikidot_block_pairs: block_pairs::WikidotBlockPairs,
     wikidot_line_runs: block_pairs::WikidotLineRuns,
@@ -1483,6 +1484,27 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow()
             .wikidot_line_runs
             .on_list_item_line(byte)
+    }
+
+    pub(crate) fn wikidot_cell_closer_reaches_row(&self, from: usize) -> Option<bool> {
+        self.block_end_scan_cache
+            .borrow()
+            .wikidot_cell_closer_reaches_row
+            .borrow()
+            .get(&from)
+            .copied()
+    }
+
+    pub(crate) fn cache_wikidot_cell_closer_reaches_row(
+        &self,
+        from: usize,
+        reaches: bool,
+    ) {
+        self.block_end_scan_cache
+            .borrow_mut()
+            .wikidot_cell_closer_reaches_row
+            .borrow_mut()
+            .insert(from, reaches);
     }
 
     /// A `[[/row]]` or `[[/table]]` on a bullet line is item text. The list

@@ -1914,6 +1914,7 @@ struct Measure {
     end: usize,
     pairs: Vec<WikidotBlockPair>,
     children: Vec<(usize, usize)>,
+    degraded: bool,
 }
 
 const MAX_SCAN_DEPTH: usize = 256;
@@ -3087,7 +3088,9 @@ impl<'t> Scanner<'t> {
         events: &mut Vec<Event>,
         transparent: bool,
     ) {
-        self.pairs.extend(measure.pairs);
+        if !measure.degraded {
+            self.pairs.extend(measure.pairs);
+        }
         for (child_start, child_end) in measure.children {
             if transparent {
                 self.walk_range(child_start, child_end, depth + 1, events);
@@ -3934,6 +3937,7 @@ impl<'t> Scanner<'t> {
             end: 0,
             pairs: Vec::new(),
             children: Vec::new(),
+            degraded: false,
         };
         let mut rows = 0_usize;
         let mut pos = head.head_end;
@@ -3980,6 +3984,12 @@ impl<'t> Scanner<'t> {
                     }
                     surplus = true;
                     rpos = close.head_end;
+                    continue;
+                }
+                if let Some(extra_head) = self.read_kind_head(rpos, WikidotBlockKind::Row)
+                {
+                    measure.degraded = true;
+                    rpos = extra_head.head_end;
                     continue;
                 }
                 if surplus {
@@ -4428,6 +4438,7 @@ impl<'t> Scanner<'t> {
             end: 0,
             pairs: Vec::new(),
             children: Vec::new(),
+            degraded: false,
         };
         let head_depth = self.line_quote_depth(head_index);
         let mut tabs = 0_usize;

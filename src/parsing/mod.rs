@@ -1448,16 +1448,6 @@ fn find_ascii_case_insensitive_from(
         .map(|offset| from + offset)
 }
 
-fn wikidot_later_line_fires(line: &str) -> bool {
-    if line.trim().is_empty() {
-        return false;
-    }
-    const UNPROBED: [&str; 3] = ["[[code]]", "[[span]]", "[[footnote]]"];
-    !UNPROBED
-        .iter()
-        .any(|token| find_ascii_case_insensitive_from(line, token, 0).is_some())
-}
-
 fn wikidot_div_footnote_first_footer_only(source: &str) -> bool {
     const OPENER: &str = "[[div ";
     const FOOTNOTE: &str = "[[footnote]]";
@@ -1516,7 +1506,7 @@ fn wikidot_div_footnote_first_footer_only(source: &str) -> bool {
         };
         if source[after_footnote..last_div_close]
             .lines()
-            .any(wikidot_later_line_fires)
+            .any(|line| !line.trim().is_empty())
         {
             return true;
         }

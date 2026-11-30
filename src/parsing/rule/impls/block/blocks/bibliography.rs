@@ -80,13 +80,6 @@ fn crossing_format(
     }
 }
 
-fn append_span_seam<'t>(elements: &mut Vec<Element<'t>>, value: &'static str) {
-    match elements.last_mut() {
-        Some(Element::Text(text)) => text.to_mut().push_str(value),
-        _ => elements.push(text!(value)),
-    }
-}
-
 fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
     let mut output = Vec::with_capacity(elements.len());
     let mut index = 0;
@@ -106,15 +99,18 @@ fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
         let mut cursor = index + 1;
         let mut lead = Vec::new();
         let mut tail = Vec::new();
+        let mut current = Vec::new();
         let mut codes = Vec::new();
-        let mut closer = None;
+        let mut between = Vec::new();
         while cursor < elements.len() {
             match &elements[cursor] {
                 Element::Code(code) => {
                     if codes.is_empty() {
-                        lead = std::mem::take(&mut tail);
+                        lead = std::mem::take(&mut current);
+                    } else {
+                        between.push(std::mem::take(&mut current));
                     }
-                    tail.clear();
+                    current.clear();
                     let mut code = code.clone();
                     if !code.wikidot_code_format_wrappers.contains(&kind) {
                         code.wikidot_code_format_wrappers.push(kind);
@@ -123,42 +119,62 @@ fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
                     cursor += 1;
                 }
                 Element::Text(value) if *value == marker => {
-                    closer = Some(cursor);
+                    tail = current;
                     break;
                 }
                 Element::Text(_) | Element::LineBreak => {
-                    tail.push(elements[cursor].clone());
+                    current.push(elements[cursor].clone());
                     cursor += 1;
                 }
                 _ => break,
             }
         }
-        let Some(closer) = closer.filter(|_| !codes.is_empty()) else {
+        if codes.is_empty() || cursor == elements.len() {
             output.push(elements[index].clone());
             index += 1;
             continue;
-        };
-        let mut children = lead;
-        append_span_seam(&mut children, " \n");
-        for (position, code) in codes.into_iter().enumerate() {
-            if position > 0 {
-                children.push(text!("\n"));
-            }
-            children.push(code);
         }
-        children.push(text!("\n\n "));
-        for element in tail {
-            if matches!(element, Element::LineBreak) {
-                continue;
+        let mut preceding = Vec::new();
+        for element in lead {
+            if !matches!(element, Element::LineBreak)
+                && !matches!(&element, Element::Text(text) if text.trim().is_empty())
+            {
+                preceding.push(element);
             }
-            children.push(element);
         }
         output.push(Element::Container(Container::new(
             ctype,
-            children,
+            preceding,
             AttributeMap::new(),
         )));
-        index = closer + 1;
+        for (position, code) in codes.into_iter().enumerate() {
+            output.push(text!("\n"));
+            output.push(code);
+            if let Some(more) = between.get(position) {
+                for element in more {
+                    if !matches!(element, Element::LineBreak)
+                        && !matches!(&element, Element::Text(text) if text.trim().is_empty())
+                    {
+                        output.push(element.clone());
+                    }
+                }
+            }
+        }
+        output.push(text!("\n"));
+        let mut following = Vec::new();
+        for element in tail {
+            if !matches!(element, Element::LineBreak)
+                && !matches!(&element, Element::Text(text) if text.trim().is_empty())
+            {
+                following.push(element);
+            }
+        }
+        output.push(Element::Container(Container::new(
+            ctype,
+            following,
+            AttributeMap::new(),
+        )));
+        index = cursor + 1;
     }
     *elements = output;
 }

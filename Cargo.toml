@@ -79,7 +79,6 @@ getrandom3 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 self_cell = "1.0"
 serde-wasm-bindgen = "0.6"
 wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
-web-sys = { version = "0.3", features = ["console"] }
 
 # Warnings and Errors
 

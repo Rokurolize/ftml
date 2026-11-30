@@ -1433,7 +1433,7 @@ fn repair_strike_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         let (shell, mut children) =
             FormatShell::into_parts(element).expect("formatter index has a shell");
         match strike_split_close(&children, preceded_by_link) {
-            Some((child_index, prefix, suffix)) => {
+            Some((child_index, prefix, suffix, emit_close_marker)) => {
                 let mut tail: Vec<Element<'t>> =
                     children.drain(child_index + 1..).collect();
                 children.truncate(child_index);
@@ -1448,7 +1448,9 @@ fn repair_strike_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
                 output.push(shell.build(children));
                 push_dash_split_text(&mut output, &suffix);
                 output.append(&mut tail);
-                output.push(Element::Text(FormatKind::Strike.close_marker().into()));
+                if emit_close_marker {
+                    output.push(Element::Text(FormatKind::Strike.close_marker().into()));
+                }
                 changed = true;
             }
             None => output.push(shell.build(children)),
@@ -1459,10 +1461,46 @@ fn repair_strike_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     changed
 }
 
+fn unicode_whitespace_opener_tail(children: &[Element<'_>]) -> bool {
+    matches!(
+        children.first(),
+        Some(Element::Text(value))
+            if value.chars().next_back().is_some_and(|ch| {
+                ch.is_whitespace() && !ch.is_ascii_whitespace()
+            })
+    )
+}
+
+fn trailing_dash_residual_start(children: &[Element<'_>]) -> Option<usize> {
+    let mut index = children.len();
+    while index > 0
+        && matches!(&children[index - 1], Element::Text(value)
+            if !value.is_empty() && value.bytes().all(|byte| byte == b'-'))
+    {
+        index -= 1;
+    }
+    let total: usize = children[index..]
+        .iter()
+        .map(|element| match element {
+            Element::Text(value) => value.len(),
+            _ => 0,
+        })
+        .sum();
+    (index > 0 && total >= 2).then_some(index)
+}
+
 fn strike_split_close(
     children: &[Element<'_>],
     preceded_by_link: bool,
-) -> Option<(usize, String, String)> {
+) -> Option<(usize, String, String, bool)> {
+    if unicode_whitespace_opener_tail(children)
+        && let Some(child_index) = trailing_dash_residual_start(children)
+    {
+        let Element::Text(value) = &children[child_index] else {
+            return None;
+        };
+        return Some((child_index, String::new(), value.to_string(), false));
+    }
     if children.len() == 2
         && matches!(&children[0], Element::LineBreak)
         && let Element::Text(value) = &children[1]
@@ -1470,7 +1508,7 @@ fn strike_split_close(
     {
         let run_len = rest.bytes().take_while(|byte| *byte == b'-').count();
         if run_len >= 4 || (preceded_by_link && run_len >= 2) {
-            return Some((1, "\n".to_string(), rest[2..].to_string()));
+            return Some((1, "\n".to_string(), rest[2..].to_string(), true));
         }
     }
     if children.len() >= 2 {
@@ -1480,7 +1518,7 @@ fn strike_split_close(
             let newline_before = matches!(&children[last - 1], Element::LineBreak)
                 || matches!(&children[last - 1], Element::Text(text) if text.ends_with('\n'));
             if newline_before && (run_len >= 4 || (preceded_by_link && run_len >= 2)) {
-                return Some((last, String::new(), value[2..].to_string()));
+                return Some((last, String::new(), value[2..].to_string(), true));
             }
         }
     }
@@ -1496,7 +1534,7 @@ fn strike_split_close(
             && matches!(&children[child_index - 1], Element::LineBreak)
             && (run_len >= 4 || (preceded_by_link && run_len >= 2))
         {
-            return Some((child_index, String::new(), value[2..].to_string()));
+            return Some((child_index, String::new(), value[2..].to_string(), true));
         }
     }
     let links = link_prefix_counts(children);
@@ -1514,7 +1552,7 @@ fn strike_split_close(
         if links[child_index] == links[0] {
             continue;
         }
-        return Some((child_index, prefix.to_string(), suffix.to_string()));
+        return Some((child_index, prefix.to_string(), suffix.to_string(), true));
     }
     None
 }

@@ -132,8 +132,6 @@ pub mod parsing;
 pub mod preproc;
 pub mod render;
 pub mod settings;
-#[cfg(feature = "test-source-recorder")]
-mod source_recorder;
 pub mod tokenizer;
 pub mod tree;
 

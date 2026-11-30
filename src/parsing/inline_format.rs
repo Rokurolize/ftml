@@ -2002,9 +2002,15 @@ fn script_pair_close(
         close = next_candidates.get(close + 1).copied().flatten()?;
         pieces = shed_text_pair_at(input.get(close)?.as_ref()?, marker)?;
     }
-    if pieces.0.is_empty()
-        && close == index + 2
-        && matches!(input[index + 1].as_ref(), Some(Element::LineBreak))
+    if close >= index + 2
+        && matches!(
+            input.get(index + 1).and_then(|element| element.as_ref()),
+            Some(Element::LineBreak)
+        )
+        && !input[index + 2..close]
+            .iter()
+            .flatten()
+            .any(|element| matches!(element, Element::LineBreak))
     {
         return None;
     }
@@ -3784,10 +3790,13 @@ fn pair_symmetric_markers<'t>(
                             | InlineFormatKind::Superscript
                             | InlineFormatKind::Subscript
                     )
-                    && matches!(
-                        &projection[open_index + 1..index],
-                        [ProjItem::LineBreak]
-                    );
+                    && match &projection[open_index + 1..index] {
+                        [ProjItem::LineBreak] => true,
+                        [ProjItem::LineBreak, ProjItem::Text(value)] => {
+                            !value.trim().is_empty()
+                        }
+                        _ => false,
+                    };
                 if index == open_index + 1
                     && literal_pair
                     && scopes.segments.crosses_segment(index)

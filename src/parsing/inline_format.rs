@@ -1757,6 +1757,28 @@ fn is_shed_text(value: &str) -> bool {
     !value.is_empty() && value.chars().all(is_shed_char)
 }
 
+fn is_invisible_format_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00ad}'
+                | '\u{034f}'
+                | '\u{061c}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206f}'
+                | '\u{fe0f}'
+                | '\u{feff}'
+        )
+}
+
+fn has_shed_body_with_invisible_tail(value: &str) -> bool {
+    let body = value.trim_end_matches(is_invisible_format_char);
+    body.len() != value.len() && is_shed_text(body)
+}
+
 fn is_script_shed_text(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -5384,12 +5406,16 @@ fn lower_dash_runs(elements: &mut Vec<Element<'_>>) {
             output.push(element);
             continue;
         };
-        if !is_shed_text(value) || !value.contains("--") {
+        let invisible_tail = has_shed_body_with_invisible_tail(value);
+        if (!is_shed_text(value) && !invisible_tail) || !value.contains("--") {
             output.push(element);
             continue;
         }
         for piece in dash_split_pieces(value) {
-            if piece.len() >= 2 && piece.bytes().all(|byte| byte == b'-') {
+            if piece.len() >= 2
+                && piece.bytes().all(|byte| byte == b'-')
+                && (!invisible_tail || piece.len() <= 4)
+            {
                 output.extend(wikidot_dash_run_elements(piece.len()));
             } else {
                 output.push(Element::Text(Cow::Owned(piece)));

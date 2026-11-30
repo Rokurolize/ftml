@@ -255,7 +255,10 @@ fn wikidot_block_attribute_control_preservation(
     }
 }
 
-pub(crate) fn wikidot_attribute_control_only_is_preserved(key: &str, value: &str) -> bool {
+pub(crate) fn wikidot_attribute_control_only_is_preserved(
+    key: &str,
+    value: &str,
+) -> bool {
     if value.is_empty() || !value.chars().all(is_stripped_attribute_control) {
         return false;
     }

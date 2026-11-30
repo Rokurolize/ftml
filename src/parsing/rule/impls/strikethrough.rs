@@ -194,7 +194,8 @@ fn try_consume_strikethrough<'r, 't>(
     ];
     let ctype = ContainerType::Strikethrough;
     let collected = collect_container(parser, rule, ctype, &close, &invalid, None)?;
-    let body_has_control = super::inline_delimiter::format_body_is_control_only(parser, opener_end);
+    let body_has_control =
+        super::inline_delimiter::format_body_is_control_only(parser, opener_end);
     let (mut elements, errors, paragraph_safe) = collected.into();
     if vtff_run.is_some() {
         if let Elements::Single(Element::Container(container)) = &mut elements {

@@ -406,7 +406,10 @@ fn opener_on_wikidot_center_line(parser: &Parser<'_, '_>, byte: usize) -> bool {
         .starts_with("= ")
 }
 
-pub(super) fn retain_control_only_format(elements: &mut Elements<'_>, body_has_control: bool) {
+pub(super) fn retain_control_only_format(
+    elements: &mut Elements<'_>,
+    body_has_control: bool,
+) {
     if !body_has_control {
         return;
     }
@@ -419,7 +422,10 @@ pub(super) fn retain_control_only_format(elements: &mut Elements<'_>, body_has_c
     }
 }
 
-pub(super) fn format_body_is_control_only(parser: &Parser<'_, '_>, opener_end: usize) -> bool {
+pub(super) fn format_body_is_control_only(
+    parser: &Parser<'_, '_>,
+    opener_end: usize,
+) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
@@ -427,13 +433,15 @@ pub(super) fn format_body_is_control_only(parser: &Parser<'_, '_>, opener_end: u
     let Some(span) = source.get(opener_end..parser.current().span.start) else {
         return false;
     };
-    let Some(delimiter) = source.as_bytes().get(opener_end.saturating_sub(1)).copied() else {
+    let Some(delimiter) = source.as_bytes().get(opener_end.saturating_sub(1)).copied()
+    else {
         return false;
     };
     let body = span.trim_end_matches(delimiter as char);
     !body.is_empty()
         && body.chars().all(|ch| {
-            crate::parsing::is_discarded_control(ch) && !matches!(ch, '\u{000b}' | '\u{000c}')
+            crate::parsing::is_discarded_control(ch)
+                && !matches!(ch, '\u{000b}' | '\u{000c}')
         })
 }
 

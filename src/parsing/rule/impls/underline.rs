@@ -65,7 +65,8 @@ fn try_consume_fn<'r, 't>(
         || parser.wikidot_note_pair_encloses(parser.current().span.start);
     let mut collected =
         collect_container(parser, RULE_UNDERLINE, ctype, &close, &invalid, None)?;
-    let body_has_control = super::inline_delimiter::format_body_is_control_only(parser, opener_end);
+    let body_has_control =
+        super::inline_delimiter::format_body_is_control_only(parser, opener_end);
     if let Some(close) = triple {
         complete_triple_run_close(parser, &mut collected, close, '_')?;
     }

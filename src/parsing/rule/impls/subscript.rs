@@ -59,7 +59,8 @@ fn try_consume_fn<'r, 't>(
     let ctype = ContainerType::Subscript;
     let collected =
         collect_container(parser, RULE_SUBSCRIPT, ctype, &close, &invalid, None)?;
-    let body_has_control = super::inline_delimiter::format_body_is_control_only(parser, opener_end);
+    let body_has_control =
+        super::inline_delimiter::format_body_is_control_only(parser, opener_end);
     let (mut elements, errors, paragraph_safe) = collected.into();
     if parser.settings().layout.legacy()
         && matches!(

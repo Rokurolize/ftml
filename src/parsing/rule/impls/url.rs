@@ -97,19 +97,35 @@ where
     let starred = token.token == Token::UrlStar;
     let url_start = start + usize::from(starred);
     let mut advanced = false;
-    let url = if parser.look_ahead(0).is_some_and(|next| {
-        next.token == Token::LeftComment && next.span.start == token.span.end
-    }) {
+    let mut url_end = token.span.end;
+    if let Some(extended) = crate::parsing::token::wikidot_dash_split_bold_pair_end(
+        source.as_bytes(),
+        url_end,
+    ) {
+        let mut probe = parser.clone();
+        while probe.current().span.start < extended
+            && probe.current().token != Token::InputEnd
+        {
+            probe.step()?;
+        }
+        url_end = extended;
+        parser.update(&probe);
+        advanced = true;
+    }
+    let url = if !advanced
+        && parser.look_ahead(0).is_some_and(|next| {
+            next.token == Token::LeftComment && next.span.start == token.span.end
+        }) {
         match strict_url_past_comments(parser, source, url_start, token.span.end) {
             Some((url, probe)) => {
                 parser.update(&probe);
                 advanced = true;
                 url
             }
-            None => Cow::Borrowed(&source[url_start..token.span.end]),
+            None => Cow::Borrowed(&source[url_start..url_end]),
         }
     } else {
-        Cow::Borrowed(&source[url_start..token.span.end])
+        Cow::Borrowed(&source[url_start..url_end])
     };
 
     let link = Element::Link {

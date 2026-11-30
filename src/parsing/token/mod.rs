@@ -22,7 +22,7 @@ mod scanner;
 
 pub(crate) use self::scanner::{
     is_url_terminal_backslash, scan_url_body_with_leading_host,
-    wikidot_scan_url_body_with_bracket_run,
+    wikidot_dash_split_bold_pair_end, wikidot_scan_url_body_with_bracket_run,
 };
 
 #[cfg(test)]
@@ -295,6 +295,9 @@ impl Token {
             | Rule::comment_close
             | Rule::url_char
             | Rule::url_body_char
+            | Rule::url_bold_pair_body_byte
+            | Rule::url_dash_split_tail
+            | Rule::url_dash_split_bold_pair
             | Rule::leading_at_span
             | Rule::url_dash_body
             | Rule::leading_host_char

@@ -541,6 +541,55 @@ fn is_wikidot_url_terminal_byte(byte: u8) -> bool {
         || matches!(byte, b'%' | b'/' | b'?' | b'=' | b'&' | b'~' | b'_')
 }
 
+pub(crate) fn wikidot_dash_split_bold_pair_end(
+    bytes: &[u8],
+    start: usize,
+) -> Option<usize> {
+    if bytes.get(start..start + 2) != Some(&b"**"[..]) {
+        return None;
+    }
+    let mut cursor = start + 2;
+    let mut close = None;
+    while cursor < bytes.len() {
+        if has(bytes, cursor, b"**") {
+            close = Some(cursor);
+            break;
+        }
+        let byte = bytes[cursor];
+        if byte.is_ascii_whitespace()
+            || matches!(byte, b'"' | b'\'' | b'|' | b'[' | b']' | 0x1b | 0x7f)
+            || has(bytes, cursor, b">@")
+            || has(bytes, cursor, b"@@")
+            || is_discarded_control(byte)
+            || char_at(bytes, cursor).is_some_and(char::is_whitespace)
+        {
+            return None;
+        }
+        cursor += 1;
+    }
+    let close = close?;
+    if close == start + 2 {
+        return None;
+    }
+    let inner = &bytes[start + 2..close];
+    if inner.windows(2).any(|window| window == b"--")
+        || inner.windows(3).any(|window| window == b"...")
+    {
+        return None;
+    }
+    let mut probe = close + 2;
+    while probe < bytes.len() && !matches!(bytes[probe], b'\n' | b'\r') {
+        if has(bytes, probe, b"**") {
+            let after = &bytes[close + 2..probe];
+            return (after.windows(2).any(|window| window == b"--")
+                || after.windows(3).any(|window| window == b"..."))
+            .then_some(close);
+        }
+        probe += 1;
+    }
+    None
+}
+
 fn scan_url_body_impl(bytes: &[u8], start: usize, bracket_run: bool) -> Option<usize> {
     let mut end = start;
     let mut raw_alt_checked = false;
@@ -575,6 +624,9 @@ fn scan_url_body_impl(bytes: &[u8], start: usize, bracket_run: bool) -> Option<u
             {
                 break;
             }
+        }
+        if wikidot_dash_split_bold_pair_end(bytes, end).is_some() {
+            break;
         }
         let delimiter = matches!(
             bytes[end],

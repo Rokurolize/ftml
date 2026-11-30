@@ -80,6 +80,69 @@ fn crossing_format(
     }
 }
 
+fn wikidot_joined_marker_literal(container: &Container<'_>) -> Option<String> {
+    let (opener, closer) = match container.ctype() {
+        ContainerType::Bold => ("**", "**"),
+        ContainerType::Italics => ("//", "//"),
+        ContainerType::Underline => ("__", "__"),
+        ContainerType::Superscript => ("^^", "^^"),
+        ContainerType::Subscript => (",,", ",,"),
+        ContainerType::Strikethrough => ("\u{2014}", "\u{2014}"),
+        _ => return None,
+    };
+    let [Element::LineBreak, Element::Text(content)] = container.elements() else {
+        return None;
+    };
+    if content.is_empty() || content.contains(['\n', '\r']) {
+        return None;
+    }
+    Some(format!("{opener} {content}{closer}"))
+}
+
+fn literalize_wikidot_joined_marker_lines(elements: &mut Vec<Element<'_>>) {
+    for element in elements.iter_mut() {
+        crate::parsing::inline_scope::visit_children_mut(element, &mut |children| {
+            literalize_wikidot_joined_marker_lines(children);
+        });
+        let replacement = match element {
+            Element::Container(container) => wikidot_joined_marker_literal(container),
+            _ => None,
+        };
+        if let Some(replacement) = replacement {
+            *element = Element::Text(Cow::Owned(replacement));
+        }
+    }
+}
+
+fn wikidot_close_shaped_text_before(elements: &[Element<'_>], index: usize) -> bool {
+    let mut cursor = index;
+    let mut text = String::new();
+    while cursor > 0 {
+        let Element::Text(part) = &elements[cursor - 1] else {
+            break;
+        };
+        text.insert_str(0, part);
+        cursor -= 1;
+    }
+    text.contains("[[/") && text.ends_with("]]")
+}
+
+fn repair_wikidot_close_code_spacing(elements: &mut Vec<Element<'_>>) {
+    let mut index = 0;
+    while index < elements.len() {
+        if !matches!(elements[index], Element::Code(_))
+            || !wikidot_close_shaped_text_before(elements, index)
+        {
+            index += 1;
+            continue;
+        }
+        elements.insert(index, Element::Text(Cow::Borrowed(" \n")));
+        index += 2;
+        elements.insert(index, Element::Text(Cow::Borrowed("\n\n")));
+        index += 1;
+    }
+}
+
 fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
     let mut output = Vec::with_capacity(elements.len());
     let mut index = 0;
@@ -380,7 +443,9 @@ fn parse_fn<'r, 't>(
     let (elements, errors, _) = body.into();
     let mut elements = elements;
     if wikidot_candidate {
+        literalize_wikidot_joined_marker_lines(&mut elements);
         pair_formats_across_code(&mut elements);
+        repair_wikidot_close_code_spacing(&mut elements);
     }
     let crossed_residual = wikidot_candidate
         .then(|| {

@@ -716,6 +716,17 @@ where
     } else {
         trailing.extend(peeled_terminal.chars());
     }
+    if parser.in_wikidot_bibliography_body()
+        && wikidot_bibliography_close_at(source, end)
+        && let Some(marker) = wikidot_bibliography_marker_suffix(&url)
+    {
+        for character in marker.chars() {
+            trailing.push(character);
+        }
+        for _ in marker.chars() {
+            url = without_last_character(url);
+        }
+    }
     let href_tail = &source[url_start..end];
     if source[..url_start].ends_with("href=\"")
         && source[end..].starts_with('"')
@@ -793,6 +804,19 @@ fn is_wikidot_zs_url_boundary(character: char) -> bool {
         character,
         '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
     )
+}
+
+fn wikidot_bibliography_close_at(source: &str, start: usize) -> bool {
+    const CLOSER: &str = "[[/bibliography]]";
+    source
+        .get(start..start + CLOSER.len())
+        .is_some_and(|slice| slice.eq_ignore_ascii_case(CLOSER))
+}
+
+fn wikidot_bibliography_marker_suffix(url: &str) -> Option<&'static str> {
+    ["...", "**", "--", "..", ",,", "{{", "*", "^"]
+        .into_iter()
+        .find(|marker| url.ends_with(marker))
 }
 
 fn strip_wikidot_url_punctuation(url: &mut Cow<'_, str>, trailing: &mut Vec<char>) {

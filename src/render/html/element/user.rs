@@ -148,11 +148,7 @@ fn render_user_wikijump(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
             Some(info) => {
                 let user_profile_url = normalize_href(&info.user_profile_url, None);
                 let user_avatar_src = normalize_user_avatar_src(&info.user_avatar_data);
-                trace!(
-                    "Got user information (user id {}, name {})",
-                    info.user_id,
-                    info.user_name.as_ref(),
-                );
+                trace!("Got user information (name {})", info.user_name.as_ref());
 
                 ctx.html()
                     .a()

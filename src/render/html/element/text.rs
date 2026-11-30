@@ -75,7 +75,7 @@ pub fn render_wikitext_raw(ctx: &mut HtmlContext, text: &str) {
 }
 
 pub fn render_email(ctx: &mut HtmlContext, email: &str) {
-    debug!("Rendering email address '{email}'");
+    debug!("Rendering email address");
 
     match ctx.layout() {
         Layout::Wikidot => {
@@ -100,7 +100,7 @@ pub fn render_email_described(
     label: &str,
     claimed_placeholder: Option<usize>,
 ) {
-    debug!("Rendering described email address '{email}' with label '{label}'");
+    debug!("Rendering described email address");
 
     match ctx.layout() {
         Layout::Wikidot => {

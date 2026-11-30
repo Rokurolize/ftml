@@ -26,7 +26,7 @@ use crate::delayed::{DelayedElement, GeneratedKind};
 use crate::parsing::collect::{
     collect_comment_elided_keep, collect_comment_elided_keep_from,
     collect_text_resolved_fused, consume_iftags_segment_fused, consume_valid_comment,
-    iftags_segment_fused,
+    iftags_segment_fused, is_table_column_token,
 };
 use crate::parsing::consume::try_consume_wikidot_divprefilter_join;
 use crate::parsing::unmatched_close_scan::{LinkLabelScanMemo, LinkTargetScanMemo};
@@ -1218,16 +1218,6 @@ where
             }
         }
     }
-}
-
-fn is_table_column_token(token: Token) -> bool {
-    matches!(
-        token,
-        Token::TableColumn
-            | Token::TableColumnTitle
-            | Token::TableColumnCenter
-            | Token::TableColumnRight
-    )
 }
 
 fn wikidot_label_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool

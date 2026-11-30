@@ -23,6 +23,7 @@ use super::inline_delimiter::{
 };
 use super::prelude::*;
 use crate::parsing::ParseSuccess;
+use crate::parsing::collect::is_table_column_token;
 use crate::tree::{Container, PartialElement, WikidotBlockShell};
 use std::borrow::Cow;
 
@@ -410,16 +411,6 @@ fn trailing_break_space_survives(
         return false;
     }
     true
-}
-
-fn is_table_column_token(token: Token) -> bool {
-    matches!(
-        token,
-        Token::TableColumn
-            | Token::TableColumnTitle
-            | Token::TableColumnCenter
-            | Token::TableColumnRight
-    )
 }
 
 fn split_swallowed_mono_close<'t>(

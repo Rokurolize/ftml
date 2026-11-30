@@ -27,7 +27,9 @@ use crate::parsing::collect::{
     complete_fused_bracket_close, consume_iftags_segment_fused, consume_valid_comment,
     iftags_segment_fused,
 };
-use crate::parsing::{discard_wikidot_controls, trim_cow, trim_wikidot_ascii_cow};
+use crate::parsing::{
+    discard_wikidot_controls, is_discarded_control, trim_cow, trim_wikidot_ascii_cow,
+};
 use crate::tree::{AnchorTarget, LinkLabel, LinkLocation, LinkType};
 use crate::url::{is_freelink_url, is_url};
 use std::borrow::Cow;
@@ -159,7 +161,11 @@ fn try_consume_link<'r, 't>(
             is_url: is_url(prefix),
             is_freelink: is_freelink_url(prefix),
         };
-        (discard_wikidot_controls(url.into_cow()), last, authored)
+        (
+            fold_slug_characters(url.into_cow(), authored),
+            last,
+            authored,
+        )
     } else {
         let (url, last) = collect_text_resolved_fused(
             parser,
@@ -824,6 +830,37 @@ fn transliterate_triple_target(url: &str) -> String {
     }
 
     transliterated
+}
+
+fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> Cow<'_, str> {
+    if !url
+        .chars()
+        .any(|character| is_discarded_control(character) || character == '\u{2019}')
+    {
+        return url;
+    }
+
+    if authored.is_url || authored.is_freelink || url.starts_with('/') {
+        return discard_wikidot_controls(url);
+    }
+
+    let mut folded = String::with_capacity(url.len());
+    let mut in_fragment = false;
+    for character in url.chars() {
+        if character == '#' {
+            in_fragment = true;
+        }
+        if in_fragment {
+            if !is_discarded_control(character) {
+                folded.push(character);
+            }
+        } else if is_discarded_control(character) {
+            folded.push('-');
+        } else if character != '\u{2019}' {
+            folded.push(character);
+        }
+    }
+    Cow::Owned(folded)
 }
 
 /// Normalizes a transliterated triple-link slug the way live does. With at

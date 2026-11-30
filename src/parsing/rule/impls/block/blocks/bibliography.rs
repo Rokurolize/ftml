@@ -112,9 +112,9 @@ fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
             match &elements[cursor] {
                 Element::Code(code) => {
                     if codes.is_empty() {
-                        lead = tail;
+                        lead = std::mem::take(&mut tail);
                     }
-                    tail = Vec::new();
+                    tail.clear();
                     let mut code = code.clone();
                     if !code.wikidot_code_format_wrappers.contains(&kind) {
                         code.wikidot_code_format_wrappers.push(kind);

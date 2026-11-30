@@ -38,6 +38,27 @@ pub const BLOCK_NOTE: BlockRule = BlockRule {
     parse_fn: parse_note_block,
 };
 
+fn wikidot_bare_note_head_trailing_break(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let Some(rest) = parser.full_text().inner().get(opener_start..) else {
+        return false;
+    };
+    let Some(head) = rest.get(.."[[note]]".len()) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case("[[note]]") {
+        return false;
+    }
+    let after_head = &rest["[[note]]".len()..];
+    let trailing = after_head
+        .bytes()
+        .take_while(|byte| byte.is_ascii_whitespace() && !matches!(byte, b'\n' | b'\r'))
+        .count();
+    trailing > 0 && matches!(after_head.as_bytes().get(trailing), Some(b'\n' | b'\r'))
+}
+
 fn parse_note_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -53,6 +74,13 @@ fn parse_note_block<'r, 't>(
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
         && parser.wikidot_byte_on_heading_line(opener_start)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if parser.settings().layout.legacy()
+        && !parser.discarding_hidden_body()
+        && wikidot_bare_note_head_trailing_break(parser, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

@@ -129,8 +129,10 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                 ctx.push_str(label);
             }
         }
-        Element::Delayed(_) => {
-            panic!("unbound delayed element reached the text renderer")
+        Element::Delayed(delayed) => {
+            if !delayed.is_typography_boundary() {
+                panic!("unbound delayed element reached the text renderer")
+            }
         }
         Element::ContentSeparator => {}
         Element::Variable(name) => {

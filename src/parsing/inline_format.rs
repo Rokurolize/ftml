@@ -4111,6 +4111,11 @@ enum DashUnit {
 fn dash_unit(element: &Element<'_>, admit_link: bool) -> DashUnit {
     match element {
         Element::Text(value) if *value == FORCED_BREAK_SPACE => DashUnit::Barrier,
+        Element::Text(value)
+            if value.chars().any(crate::parsing::is_discarded_control) =>
+        {
+            DashUnit::Barrier
+        }
         Element::Text(_) => DashUnit::Text,
         Element::LineBreak => DashUnit::Atom('\n'),
         Element::Partial(partial) => match partial {

@@ -128,6 +128,31 @@ fn try_consume_link<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start.saturating_sub(1);
+    let rest = &source[parser.current().span.start..];
+    let target_raw: String = rest
+        .chars()
+        .take_while(|&ch| {
+            ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != ']'
+        })
+        .collect();
+    if wikidot_target_has_discarded_control_inside_scheme_prefix(&target_raw)
+        && let Some(end_rel) = rest.find(']')
+    {
+        let end = parser.current().span.start + end_rel + 1;
+        let mut attempt = parser.clone();
+        while attempt.current().span.start < end {
+            if attempt.current().token == Token::InputEnd {
+                return Err(parser.make_err(ParseErrorKind::EndOfInput));
+            }
+            attempt.step()?;
+        }
+        parser.update(&attempt);
+        let literal = discard_wikidot_controls(Cow::Borrowed(&source[start..end]));
+        return success_elements(Element::Text(literal));
+    }
+
     let url_close = [ParseCondition::current(Token::Whitespace)];
     let url_invalid = [
         ParseCondition::current(Token::RightBracket),
@@ -229,6 +254,31 @@ where
 
     if let Some(elements) = wikidot_unlabeled_interwiki(parser, target) {
         return success_elements(elements);
+    }
+
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start.saturating_sub(1);
+    let rest = &source[parser.current().span.start..];
+    let target_raw: String = rest
+        .chars()
+        .take_while(|&ch| {
+            ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != ']'
+        })
+        .collect();
+    if wikidot_target_has_discarded_control_inside_scheme_prefix(&target_raw)
+        && let Some(end_rel) = rest.find(']')
+    {
+        let end = parser.current().span.start + end_rel + 1;
+        let mut attempt = parser.clone();
+        while attempt.current().span.start < end {
+            if attempt.current().token == Token::InputEnd {
+                return Err(parser.make_err(ParseErrorKind::EndOfInput));
+            }
+            attempt.step()?;
+        }
+        parser.update(&attempt);
+        let literal = discard_wikidot_controls(Cow::Borrowed(&source[start..end]));
+        return success_elements(Element::Text(literal));
     }
 
     let (url, authored_prefix_has_link_authority, target_end) =
@@ -446,7 +496,11 @@ where
         return None;
     }
 
-    let url = discard_wikidot_controls(field.into_cow());
+    let raw_url = field.into_cow();
+    if wikidot_target_has_discarded_control_in_scheme_prefix(raw_url.as_ref()) {
+        return None;
+    }
+    let url = discard_wikidot_controls(raw_url);
     if url.is_empty()
         || url.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES
         || wikidot_link_disposition(&url) != WikidotLinkDisposition::LabelOnly
@@ -1060,7 +1114,11 @@ where
     let authored_prefix_has_link_authority = target.comment_ranges().is_empty()
         || wikidot_link_disposition(target.prefix_before_first_comment())
             == WikidotLinkDisposition::Link;
-    let target = discard_wikidot_controls(target.into_cow());
+    let raw_target = target.into_cow();
+    if wikidot_target_has_discarded_control_in_scheme_prefix(raw_target.as_ref()) {
+        return Err(parser.make_err(ParseErrorKind::InvalidUrl));
+    }
+    let target = discard_wikidot_controls(raw_target);
     if target.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES {
         return Err(parser.make_err(ParseErrorKind::InvalidUrl));
     }
@@ -1776,6 +1834,83 @@ where
             }
         }
     }
+}
+
+fn wikidot_scheme_prefix_len(url: &str) -> Option<usize> {
+    for scheme in [
+        "http://",
+        "https://",
+        "ftp://",
+        "gopher://",
+        "news://",
+        "mms://",
+        "ssh://",
+        "git://",
+        "sftp://",
+        "svn://",
+        "telnet://",
+        "cvs://",
+        "mailto:",
+    ] {
+        if url.starts_with(scheme) {
+            return Some(scheme.len());
+        }
+    }
+    let (scheme, rest) = url.split_once(':')?;
+    if !valid_bounded_scheme(scheme) || rest.is_empty() {
+        return None;
+    }
+    Some(scheme.len() + 1)
+}
+
+pub(crate) fn wikidot_target_has_discarded_control_in_scheme_prefix(raw: &str) -> bool {
+    let clean: String = raw
+        .chars()
+        .filter(|&ch| !is_discarded_control(ch))
+        .collect();
+    let Some(prefix_len) = wikidot_scheme_prefix_len(&clean) else {
+        return false;
+    };
+    let mut clean_len = 0usize;
+    for ch in raw.chars() {
+        if is_discarded_control(ch) {
+            if clean_len < prefix_len {
+                return true;
+            }
+        } else {
+            clean_len += ch.len_utf8();
+            if clean_len >= prefix_len {
+                return false;
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn wikidot_target_has_discarded_control_inside_scheme_prefix(
+    raw: &str,
+) -> bool {
+    let clean: String = raw
+        .chars()
+        .filter(|&ch| !is_discarded_control(ch))
+        .collect();
+    let Some(prefix_len) = wikidot_scheme_prefix_len(&clean) else {
+        return false;
+    };
+    let mut clean_len = 0usize;
+    for ch in raw.chars() {
+        if is_discarded_control(ch) {
+            if clean_len > 0 && clean_len < prefix_len {
+                return true;
+            }
+        } else {
+            clean_len += ch.len_utf8();
+            if clean_len >= prefix_len {
+                return false;
+            }
+        }
+    }
+    false
 }
 
 fn wikidot_link_disposition(url: &str) -> WikidotLinkDisposition {

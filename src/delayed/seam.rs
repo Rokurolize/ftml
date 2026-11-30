@@ -68,7 +68,15 @@ where
             Element::Delayed(delayed) => classify(delayed)?,
             _ => false,
         };
-        if is_text || is_suppression {
+        let is_typography_barrier = matches!(
+            &element,
+            Element::Delayed(delayed)
+                if matches!(delayed.node, DelayedNode::TypographyBoundary)
+        );
+        if is_typography_barrier {
+            flush_group(&mut group, &mut output, apply_typography);
+            output.push(element);
+        } else if is_text || is_suppression {
             group.push((element, is_suppression));
         } else {
             let suppression_only = flush_group(&mut group, &mut output, apply_typography);
@@ -206,6 +214,7 @@ fn flush_group<'t>(
         return false;
     }
     let has_suppression = group.iter().any(|(_, suppression)| *suppression);
+
     if !has_suppression {
         output.extend(group.drain(..).map(|(element, _)| element));
         return false;
@@ -213,10 +222,19 @@ fn flush_group<'t>(
 
     let mut pieces = Vec::new();
     let mut seams = Vec::new();
+    let mut barrier_seams = Vec::new();
     let mut source = String::new();
     for (element, suppression) in group.drain(..) {
         if suppression {
-            seams.push(source.len());
+            let pos = source.len();
+            seams.push(pos);
+            if matches!(
+                &element,
+                Element::Delayed(delayed)
+                    if matches!(delayed.node, DelayedNode::TypographyBoundary)
+            ) {
+                barrier_seams.push(pos);
+            }
             continue;
         }
         let Element::Text(text) = element else {
@@ -231,6 +249,8 @@ fn flush_group<'t>(
     }
     seams.sort_unstable();
     seams.dedup();
+    barrier_seams.sort_unstable();
+    barrier_seams.dedup();
 
     if pieces.is_empty() {
         output.extend(pieces.into_iter().map(|piece| Element::Text(piece.text)));
@@ -246,7 +266,7 @@ fn flush_group<'t>(
         .into_iter()
         .map(SeamEdit::Text)
         .collect::<Vec<_>>();
-    collect_dash_edits(&source, &seams, &mut edits, preceded_by_url);
+    collect_dash_edits(&source, &seams, &barrier_seams, &mut edits, preceded_by_url);
     collect_space_edits(&source, &seams, &mut edits);
     edits.sort_unstable_by_key(|edit| {
         let range = edit.range();
@@ -331,6 +351,7 @@ fn dash_run_is_url_owned(source: &str, run_start: usize) -> bool {
 fn collect_dash_edits(
     source: &str,
     seams: &[usize],
+    barrier_seams: &[usize],
     edits: &mut Vec<SeamEdit>,
     preceded_by_url: bool,
 ) {
@@ -348,6 +369,7 @@ fn collect_dash_edits(
         let range = start..index;
         if range.len() >= 2
             && range_crosses_seam(&range, seams)
+            && !range_crosses_seam(&range, barrier_seams)
             && !dash_run_is_url_owned(source, range.start)
             && !(range.start == 0 && preceded_by_url)
         {

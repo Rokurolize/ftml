@@ -1874,8 +1874,15 @@ where
         return Ok(Some(Elements::None));
     }
     if parser.current().token == Token::DiscardedControl {
+        let is_vtff = matches!(parser.current().slice, "\u{000b}" | "\u{000c}");
         parser.step()?;
-        return Ok(Some(Elements::None));
+        if is_vtff {
+            return Ok(Some(Elements::None));
+        }
+        return Ok(Some(
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary())
+                .into(),
+        ));
     }
     if parser.settings().layout.legacy() && parser.current().token == Token::Underline {
         #[cfg(test)]

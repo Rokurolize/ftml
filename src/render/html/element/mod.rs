@@ -330,8 +330,10 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             label,
             claimed_placeholder,
         } => render_email_described(ctx, email, label, *claimed_placeholder),
-        Element::Delayed(_) => {
-            panic!("unbound delayed element reached the HTML renderer")
+        Element::Delayed(delayed) => {
+            if !delayed.is_typography_boundary() {
+                panic!("unbound delayed element reached the HTML renderer")
+            }
         }
         Element::ContentSeparator => {
             if ctx.layout().legacy() {

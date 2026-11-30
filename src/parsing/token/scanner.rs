@@ -522,14 +522,14 @@ fn is_leading_host_whitespace(character: char) -> bool {
 }
 
 fn scan_url_body(bytes: &[u8], start: usize) -> Option<usize> {
-    scan_url_body_impl(bytes, start, false)
+    scan_url_body_impl(bytes, start, false, false).map(|(end, _)| end)
 }
 
 pub(crate) fn wikidot_scan_url_body_with_bracket_run(
     bytes: &[u8],
     start: usize,
 ) -> Option<usize> {
-    let mut end = scan_url_body_impl(bytes, start, true)?;
+    let (mut end, _) = scan_url_body_impl(bytes, start, true, false)?;
     while end > start && !is_wikidot_url_terminal_byte(bytes[end - 1]) {
         end -= 1;
     }
@@ -632,8 +632,22 @@ pub(crate) fn wikidot_trailing_format_pair_end(
     (close_end <= probe).then_some(close_end)
 }
 
-fn scan_url_body_impl(bytes: &[u8], start: usize, bracket_run: bool) -> Option<usize> {
+pub(crate) fn wikidot_scan_url_body_past_bold_dash_tail(
+    bytes: &[u8],
+    start: usize,
+) -> Option<usize> {
+    scan_url_body_impl(bytes, start, false, true)
+        .and_then(|(end, extended)| extended.then_some(end))
+}
+
+fn scan_url_body_impl(
+    bytes: &[u8],
+    start: usize,
+    bracket_run: bool,
+    extend_bold_dash_tail: bool,
+) -> Option<(usize, bool)> {
     let mut end = start;
+    let mut extended_bold_dash_tail = false;
     let mut raw_alt_checked = false;
     while end < bytes.len() {
         let character = char_at(bytes, end)?;
@@ -661,9 +675,20 @@ fn scan_url_body_impl(bytes: &[u8], start: usize, bracket_run: bool) -> Option<u
                 .position(|window| window == b"**")
         {
             let inner = &bytes[end + 2..end + 2 + relative_close];
-            if inner.windows(2).any(|window| window == b"--")
-                || inner.windows(3).any(|window| window == b"...")
-            {
+            let dash_tail = inner.windows(2).position(|window| window == b"--");
+            if let Some(offset) = dash_tail.filter(|offset| {
+                extend_bold_dash_tail
+                    && *offset > 0
+                    && inner
+                        .first()
+                        .is_some_and(|byte| is_wikidot_url_terminal_byte(*byte))
+                    && inner[*offset..].iter().all(|byte| *byte == b'-')
+            }) {
+                end += 2 + offset;
+                extended_bold_dash_tail = true;
+                break;
+            }
+            if dash_tail.is_some() || inner.windows(3).any(|window| window == b"...") {
                 break;
             }
         }
@@ -691,7 +716,7 @@ fn scan_url_body_impl(bytes: &[u8], start: usize, bracket_run: bool) -> Option<u
         end += character.len_utf8();
     }
 
-    (end > start).then_some(end)
+    (end > start).then_some((end, extended_bold_dash_tail))
 }
 
 pub(crate) fn is_url_terminal_backslash(bytes: &[u8], index: usize) -> bool {

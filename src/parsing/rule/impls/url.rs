@@ -481,6 +481,25 @@ where
         if parser.current().token == Token::InputEnd {
             break;
         }
+        if parser.current().token == Token::Bold
+            && parser.current().span.start == end
+            && let Some(extended) =
+                crate::parsing::token::wikidot_scan_url_body_past_bold_dash_tail(
+                    source.as_bytes(),
+                    end,
+                )
+            && extended > end
+        {
+            let mut probe = parser.clone();
+            while probe.current().span.start < extended
+                && probe.current().token != Token::InputEnd
+            {
+                probe.step()?;
+            }
+            parser.update(&probe);
+            end = extended;
+            break;
+        }
         if !preceded_by_left_bracket
             && parser.current().span.start == end
             && source[end..].starts_with("]]")

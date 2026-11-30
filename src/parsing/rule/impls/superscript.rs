@@ -36,6 +36,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create superscript container");
+    let opener_end = parser.current().span.end;
     let in_anchor_body = parser.in_wikidot_anchor_body();
     let triple = triple_run_close(parser, Token::Superscript, b'^');
     validate_reachable_close(
@@ -67,10 +68,12 @@ fn try_consume_fn<'r, 't>(
     let ctype = ContainerType::Superscript;
     let mut collected =
         collect_container(parser, RULE_SUPERSCRIPT, ctype, &close, &invalid, None)?;
+    let body_has_control =
+        super::inline_delimiter::format_body_is_control_only(parser, opener_end);
     if let Some(close) = triple {
         complete_triple_run_close(parser, &mut collected, close, '^')?;
     }
-    let (elements, errors, paragraph_safe) = collected.into();
+    let (mut elements, errors, paragraph_safe) = collected.into();
     if parser.settings().layout.legacy()
         && matches!(
             &elements,
@@ -88,7 +91,9 @@ fn try_consume_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    super::inline_delimiter::retain_control_only_format(&mut elements, body_has_control);
     if parser.settings().layout.legacy()
+        && !body_has_control
         && matches!(
             &elements,
             Elements::Single(Element::Container(container)) if container.elements().is_empty()

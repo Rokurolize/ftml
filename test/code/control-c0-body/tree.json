@@ -1,0 +1,32 @@
+{
+    "elements": [
+        {
+            "element": "code",
+            "data": {
+                "contents": "L\u0001X",
+                "language": null,
+                "name": null
+            }
+        },
+        {
+            "element": "code",
+            "data": {
+                "contents": "L\u001bX",
+                "language": null,
+                "name": null
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "L\u0001X",
+            "language": null,
+            "name": null
+        },
+        {
+            "contents": "L\u001bX",
+            "language": null,
+            "name": null
+        }
+    ]
+}

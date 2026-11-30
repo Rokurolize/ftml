@@ -918,7 +918,8 @@ fn normalize_wikidot_code_body_bytes(text: &mut String) {
             character
                 if (in_code || in_raw)
                     && character != '\u{001f}'
-                    && is_wikidot_discarded_control(character) => {}
+                    && is_wikidot_discarded_control(character)
+                    && !(in_code && character != '\0') => {}
             _ => output.push(character),
         }
     }

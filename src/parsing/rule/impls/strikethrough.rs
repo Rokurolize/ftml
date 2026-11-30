@@ -143,6 +143,7 @@ fn try_consume_strikethrough<'r, 't>(
     token: Token,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create a strikethrough (token {})", token.name());
+    let opener_end = parser.current().span.end;
     if token == Token::DoubleDash
         && parser.settings().layout.legacy()
         && let Some((close_index, literal)) =
@@ -193,6 +194,8 @@ fn try_consume_strikethrough<'r, 't>(
     ];
     let ctype = ContainerType::Strikethrough;
     let collected = collect_container(parser, rule, ctype, &close, &invalid, None)?;
+    let body_has_control =
+        super::inline_delimiter::format_body_is_control_only(parser, opener_end);
     let (mut elements, errors, paragraph_safe) = collected.into();
     if vtff_run.is_some() {
         if let Elements::Single(Element::Container(container)) = &mut elements {
@@ -242,6 +245,17 @@ fn try_consume_strikethrough<'r, 't>(
         && legacy_format_body_code_preceded_by_content(&elements)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    super::inline_delimiter::retain_control_only_format(&mut elements, body_has_control);
+    if parser.settings().layout.legacy()
+        && !body_has_control
+        && matches!(
+            &elements,
+            Elements::Single(Element::Container(container)) if container.elements().is_empty()
+        )
+    {
+        super::inline_delimiter::note_vanished_empty_pair(parser);
+        return ok!(paragraph_safe; Elements::None, errors);
     }
     let elements =
         super::bold::mark_format_stop_at_list(parser, in_anchor_body, elements);

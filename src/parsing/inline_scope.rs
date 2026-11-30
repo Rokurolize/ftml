@@ -7630,6 +7630,10 @@ fn empty_inline_scope_vanishes(element: &Element<'_>) -> bool {
                             .attributes()
                             .get()
                             .contains_key(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER)))
+                && !container
+                    .attributes()
+                    .get()
+                    .contains_key("data-ftml-retain-control-format")
         }
         Element::Color { elements, .. } => elements_render_empty(elements),
         _ => false,
@@ -7854,6 +7858,9 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
             container
                 .attributes_mut()
                 .remove(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER);
+            container
+                .attributes_mut()
+                .remove("data-ftml-retain-control-format");
         }
     }
 }

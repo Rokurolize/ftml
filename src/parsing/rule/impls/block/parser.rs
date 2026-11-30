@@ -19,7 +19,7 @@
  */
 
 use super::BlockRule;
-use super::arguments::Arguments;
+use super::arguments::{Arguments, wikidot_attribute_control_only_is_preserved};
 use crate::layout::Layout;
 use crate::parsing::collect::{
     CommentElidedText, collect_comment_elided_keep, collect_text_keep,
@@ -1236,7 +1236,8 @@ fn parse_wikidot_attribute_field<'t>(field: &CommentElidedText<'t>) -> Arguments
                 && value.chars().all(|character| {
                     character.is_whitespace()
                         || matches!(character, '\u{0000}'..='\u{001F}' | '\u{007F}')
-                });
+                })
+                && !wikidot_attribute_control_only_is_preserved(&key, &value);
             arguments.insert_cow(key.clone(), value);
             if raw_elided {
                 arguments.mark_explicit_empty(key);

@@ -1090,6 +1090,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
         &mut trim_next_break,
         &mut bib,
     );
+    suppress_wikidot_colon_definition_empty_span_retains(elements);
     drop_empty_inline_scopes(elements);
     drop_vanished_paragraphs(elements);
     wrap_post_module_span_size_runs(elements);
@@ -7637,6 +7638,84 @@ fn empty_inline_scope_vanishes(element: &Element<'_>) -> bool {
         }
         Element::Color { elements, .. } => elements_render_empty(elements),
         _ => false,
+    }
+}
+
+fn wikidot_break_only_span(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    container.ctype() == ContainerType::Span
+        && !container.elements().is_empty()
+        && container
+            .elements()
+            .iter()
+            .all(|child| matches!(child, Element::LineBreak | Element::LineBreaks(_)))
+}
+
+fn wikidot_class_style_only_retain_span(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Span || !container.elements().is_empty() {
+        return false;
+    }
+    let attributes = container.attributes().get();
+    attributes.contains_key(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER)
+        && attributes
+            .keys()
+            .any(|key| key.as_ref() == "class" || key.as_ref() == "style")
+        && attributes.keys().all(|key| {
+            matches!(key.as_ref(), "class" | "style")
+                || key.as_ref() == WIKIDOT_RETAIN_EMPTY_SPAN_MARKER
+        })
+}
+
+fn wikidot_colon_definition_shell_before(
+    elements: &[Element],
+    target: usize,
+) -> Option<usize> {
+    let mut cursor = target;
+    if cursor > 0 && matches!(elements[cursor - 1], Element::LineBreak) {
+        cursor -= 1;
+    }
+    (cursor >= 3
+        && wikidot_break_only_span(&elements[cursor - 1])
+        && matches!(elements[cursor - 2], Element::DefinitionList(_))
+        && wikidot_break_only_span(&elements[cursor - 3]))
+    .then(|| cursor - 1)
+}
+
+fn suppress_wikidot_colon_definition_empty_span_retains(elements: &mut Vec<Element>) {
+    for element in elements.iter_mut() {
+        visit_children_mut(element, &mut |children| {
+            suppress_wikidot_colon_definition_empty_span_retains(children);
+        });
+    }
+    let mut index = 0;
+    while index < elements.len() {
+        if !wikidot_class_style_only_retain_span(&elements[index]) {
+            index += 1;
+            continue;
+        }
+        let Some(shell_index) = wikidot_colon_definition_shell_before(elements, index)
+        else {
+            index += 1;
+            continue;
+        };
+
+        let mut end = index + 1;
+        while end < elements.len() && wikidot_class_style_only_retain_span(&elements[end])
+        {
+            end += 1;
+        }
+        let replacement = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::LineBreak],
+            AttributeMap::new(),
+        ));
+        elements.splice(shell_index..end, [replacement]);
+        index = shell_index + 1;
     }
 }
 

@@ -1,0 +1,52 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "span",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "definition-list",
+                        "data": [
+                            {
+                                "key_string": "z",
+                                "key": [
+                                    {
+                                        "element": "text",
+                                        "data": "z"
+                                    }
+                                ],
+                                "value": [
+                                    {
+                                        "element": "text",
+                                        "data": "y"
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "span",
+                            "attributes": {
+                                "class": "x"
+                            },
+                            "elements": []
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

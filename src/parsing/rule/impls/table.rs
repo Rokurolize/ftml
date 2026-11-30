@@ -20,7 +20,9 @@
 
 use super::block::blocks::BLOCK_TABLE;
 use super::prelude::*;
-use crate::parsing::collect::{SegmentCtx, TokenWindow, split_delimiter_end};
+use crate::parsing::collect::{
+    SegmentCtx, TokenWindow, is_table_column_token, split_delimiter_end,
+};
 use crate::parsing::parser::RowSuffixCut;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::tree::{
@@ -492,16 +494,6 @@ fn simple_table<'t>(rows: Vec<TableRow<'t>>) -> Element<'t> {
         table_type,
     };
     Element::Table(table)
-}
-
-fn is_table_column_token(token: Token) -> bool {
-    matches!(
-        token,
-        Token::TableColumn
-            | Token::TableColumnTitle
-            | Token::TableColumnCenter
-            | Token::TableColumnRight
-    )
 }
 
 enum CellBoundary {

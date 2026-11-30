@@ -187,13 +187,6 @@ pub fn preprocess_for_layout(text: &mut String, layout: Layout) {
 }
 
 fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
-    #[cfg(feature = "test-source-recorder")]
-    crate::source_recorder::record(
-        "preprocess-input",
-        text,
-        std::panic::Location::caller(),
-    );
-
     debug!("Beginning preprocessing of text ({} bytes)", text.len());
     if wikidot_compatibility {
         modulepre::rewrite(text);
@@ -220,12 +213,6 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
     } else {
         typography::substitute(text);
     }
-    #[cfg(feature = "test-source-recorder")]
-    crate::source_recorder::record(
-        "preprocess-output",
-        text,
-        std::panic::Location::caller(),
-    );
     debug!("Finished preprocessing of text ({} bytes)", text.len());
 }
 

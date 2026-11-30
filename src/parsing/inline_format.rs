@@ -1,3 +1,4 @@
+use crate::parsing::inline_scope::visit_children_mut;
 use crate::parsing::rule::impls::{
     is_wikidot_only_autolink_url, normalize_wikidot_color,
 };
@@ -186,7 +187,7 @@ pub(crate) fn lower_wikidot_code_span_text(elements: &mut Vec<Element<'_>>) {
             let value = mem::take(text);
             *element = Element::Text(value);
         }
-        visit_children_mut(element, lower_wikidot_code_span_text);
+        visit_children_mut(element, &mut lower_wikidot_code_span_text);
     }
 }
 
@@ -533,9 +534,9 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
             Element::Container(container)
                 if container.ctype() == ContainerType::Monospace
         ) {
-            visit_children_mut(&mut element, normalize_sequence_inside_monospace);
+            visit_children_mut(&mut element, &mut normalize_sequence_inside_monospace);
         } else {
-            visit_children_mut(&mut element, normalize_sequence);
+            visit_children_mut(&mut element, &mut normalize_sequence);
         }
         if let Element::Container(container) = &mut element
             && container.ctype() == ContainerType::Blockquote
@@ -2320,7 +2321,7 @@ fn normalize_segment_container_with_foster<'t>(
         // paired first; with no pairing material anywhere, normalize
         // them exactly as the standalone visit would have.
         for element in &mut fosters_split {
-            visit_children_mut(element, normalize_sequence);
+            visit_children_mut(element, &mut normalize_sequence);
         }
         preceding.append(&mut fosters_split);
         normalize_segment_container(container);
@@ -5667,77 +5668,6 @@ fn element_starts_with_ascii_space(element: &Element<'_>) -> bool {
 
 fn element_ends_with_ascii_space(element: &Element<'_>) -> bool {
     text(element).is_some_and(|value| value.ends_with(' '))
-}
-
-fn visit_children_mut<'t>(element: &mut Element<'t>, visit: fn(&mut Vec<Element<'t>>)) {
-    match element {
-        Element::Container(container) => visit(container.elements_mut()),
-        Element::Table(table) => {
-            for row in &mut table.rows {
-                for cell in &mut row.cells {
-                    visit(&mut cell.elements);
-                }
-            }
-        }
-        Element::TabView(tabs) => {
-            for item in tabs {
-                visit(item.elements_mut());
-            }
-        }
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => visit(elements),
-        Element::WikidotBlockFrame { children, .. } => visit(children),
-        Element::List { items, .. } => {
-            for item in items {
-                match item {
-                    ListItem::Elements { elements, .. } => visit(elements),
-                    ListItem::SubList { element } => visit_children_mut(element, visit),
-                }
-            }
-        }
-        Element::DefinitionList(items) => {
-            for item in items {
-                visit(&mut item.key_elements);
-                visit(&mut item.value_elements);
-            }
-        }
-        Element::Partial(partial) => match partial {
-            PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
-                visit(elements)
-            }
-            PartialElement::ListItem(ListItem::SubList { element }) => {
-                visit_children_mut(element, visit)
-            }
-            PartialElement::TableRow(row) => {
-                for cell in &mut row.cells {
-                    visit(&mut cell.elements);
-                }
-            }
-            PartialElement::TableCell(cell) => visit(&mut cell.elements),
-            PartialElement::WikidotFoster(elements) => visit(elements),
-            PartialElement::WikidotCollapsibleTail(elements) => visit(elements),
-            PartialElement::WikidotCollapsibleHeadingEnd => {}
-            PartialElement::Tab(tab) => visit(&mut tab.elements),
-            PartialElement::RubyText(ruby_text) => visit(&mut ruby_text.elements),
-            PartialElement::WikidotEmptyInlineOwner
-            | PartialElement::WikidotBlockOpen(_)
-            | PartialElement::WikidotBlockClose(_)
-            | PartialElement::InlineSizeOpen(..)
-            | PartialElement::InlineSizeClose(_)
-            | PartialElement::InlineSpanOpen(..)
-            | PartialElement::InlineSpanClose(_)
-            | PartialElement::InlineFormatOpen(_)
-            | PartialElement::InlineFormatClose(_)
-            | PartialElement::InlineColorOpen(..)
-            | PartialElement::InlineColorClose
-            | PartialElement::InlineAnchorOpen(..)
-            | PartialElement::InlineAnchorClose(_)
-            | PartialElement::WikidotEquationNumber(..) => {}
-        },
-        _ => {}
-    }
 }
 
 #[cfg(test)]

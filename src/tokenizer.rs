@@ -129,9 +129,6 @@ impl<'t> From<Tokenization<'t>> for Vec<ExtractedToken<'t>> {
 /// Take an input string and produce a list of tokens for consumption by the parser.
 #[track_caller]
 pub fn tokenize(text: &str) -> Tokenization<'_> {
-    #[cfg(feature = "test-source-recorder")]
-    crate::source_recorder::record("tokenize", text, std::panic::Location::caller());
-
     debug!(
         "Running lexer on text ({} bytes) to produce tokens",
         text.len(),

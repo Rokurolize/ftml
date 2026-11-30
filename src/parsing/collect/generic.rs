@@ -237,7 +237,7 @@ where
     }
 }
 
-fn is_table_column_token(token: Token) -> bool {
+pub(crate) fn is_table_column_token(token: Token) -> bool {
     matches!(
         token,
         Token::TableColumn

@@ -48,6 +48,7 @@ pub use self::consume::{
 pub(crate) use self::container::QuoteBodyCursorInstallation;
 pub use self::container::collect_container;
 pub use self::generic::collect;
+pub(crate) use self::generic::is_table_column_token;
 pub(crate) use self::iftags::{
     SegmentCtx, TokenWindow, complete_fused_bracket_close, consume_iftags_segment,
     consume_iftags_segment_fused, iftags_segment_fused, split_delimiter_end,

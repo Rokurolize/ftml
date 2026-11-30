@@ -56,49 +56,33 @@ impl Random {
         format!("bibcite-{index}-{suffix}a")
     }
 
-    pub fn generate_wikidot_tabview_id(&mut self) -> String {
-        let mut id = String::from("wiki-tabview-");
+    fn generate_hex_id(&mut self, prefix: &str) -> String {
+        let mut id = String::from(prefix);
         for _ in 0..32 {
             let digit = self.rng.random_range(0..16);
             id.push(char::from_digit(digit, 16).expect("hex digit is in range"));
         }
         id
+    }
+
+    pub fn generate_wikidot_tabview_id(&mut self) -> String {
+        self.generate_hex_id("wiki-tabview-")
     }
 
     pub fn generate_standalone_button_id(&mut self) -> String {
-        let mut id = String::from("wj-button-");
-        for _ in 0..32 {
-            let digit = self.rng.random_range(0..16);
-            id.push(char::from_digit(digit, 16).expect("hex digit is in range"));
-        }
-        id
+        self.generate_hex_id("wj-button-")
     }
 
     pub fn generate_embed_video_id(&mut self) -> String {
-        let mut id = String::from("wj-embed-video-");
-        for _ in 0..32 {
-            let digit = self.rng.random_range(0..16);
-            id.push(char::from_digit(digit, 16).expect("hex digit is in range"));
-        }
-        id
+        self.generate_hex_id("wj-embed-video-")
     }
 
     pub fn generate_gallery_id(&mut self) -> String {
-        let mut id = String::from("wj-gallery-");
-        for _ in 0..32 {
-            let digit = self.rng.random_range(0..16);
-            id.push(char::from_digit(digit, 16).expect("hex digit is in range"));
-        }
-        id
+        self.generate_hex_id("wj-gallery-")
     }
 
     pub fn generate_social_id(&mut self) -> String {
-        let mut id = String::from("wj-social-");
-        for _ in 0..32 {
-            let digit = self.rng.random_range(0..16);
-            id.push(char::from_digit(digit, 16).expect("hex digit is in range"));
-        }
-        id
+        self.generate_hex_id("wj-social-")
     }
 }
 

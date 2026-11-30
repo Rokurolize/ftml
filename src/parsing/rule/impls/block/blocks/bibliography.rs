@@ -65,6 +65,104 @@ fn find_bibliography_closer(source: &str, start: usize) -> Option<usize> {
     None
 }
 
+fn crossing_format(
+    marker: &str,
+) -> Option<(ContainerType, crate::tree::InlineFormatKind)> {
+    use crate::tree::InlineFormatKind as Kind;
+    match marker {
+        "--" => Some((ContainerType::Strikethrough, Kind::Strikethrough)),
+        ",," => Some((ContainerType::Subscript, Kind::Subscript)),
+        "**" => Some((ContainerType::Bold, Kind::Bold)),
+        "//" => Some((ContainerType::Italics, Kind::Italics)),
+        "__" => Some((ContainerType::Underline, Kind::Underline)),
+        "^^" => Some((ContainerType::Superscript, Kind::Superscript)),
+        _ => None,
+    }
+}
+
+fn append_span_seam<'t>(elements: &mut Vec<Element<'t>>, value: &'static str) {
+    match elements.last_mut() {
+        Some(Element::Text(text)) => text.to_mut().push_str(value),
+        _ => elements.push(text!(value)),
+    }
+}
+
+fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut output = Vec::with_capacity(elements.len());
+    let mut index = 0;
+    while index < elements.len() {
+        let Some((ctype, kind)) = (match &elements[index] {
+            Element::Text(value) => crossing_format(value),
+            _ => None,
+        }) else {
+            output.push(elements[index].clone());
+            index += 1;
+            continue;
+        };
+        let marker = match &elements[index] {
+            Element::Text(value) => value.clone(),
+            _ => unreachable!(),
+        };
+        let mut cursor = index + 1;
+        let mut lead = Vec::new();
+        let mut tail = Vec::new();
+        let mut codes = Vec::new();
+        let mut closer = None;
+        while cursor < elements.len() {
+            match &elements[cursor] {
+                Element::Code(code) => {
+                    if codes.is_empty() {
+                        lead = tail;
+                    }
+                    tail = Vec::new();
+                    let mut code = code.clone();
+                    if !code.wikidot_code_format_wrappers.contains(&kind) {
+                        code.wikidot_code_format_wrappers.push(kind);
+                    }
+                    codes.push(Element::Code(code));
+                    cursor += 1;
+                }
+                Element::Text(value) if *value == marker => {
+                    closer = Some(cursor);
+                    break;
+                }
+                Element::Text(_) | Element::LineBreak => {
+                    tail.push(elements[cursor].clone());
+                    cursor += 1;
+                }
+                _ => break,
+            }
+        }
+        let Some(closer) = closer.filter(|_| !codes.is_empty()) else {
+            output.push(elements[index].clone());
+            index += 1;
+            continue;
+        };
+        let mut children = lead;
+        append_span_seam(&mut children, " \n");
+        for (position, code) in codes.into_iter().enumerate() {
+            if position > 0 {
+                children.push(text!("\n"));
+            }
+            children.push(code);
+        }
+        children.push(text!("\n\n "));
+        for element in tail {
+            if matches!(element, Element::LineBreak) {
+                continue;
+            }
+            children.push(element);
+        }
+        output.push(Element::Container(Container::new(
+            ctype,
+            children,
+            AttributeMap::new(),
+        )));
+        index = closer + 1;
+    }
+    *elements = output;
+}
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -264,6 +362,10 @@ fn parse_fn<'r, 't>(
         None
     };
     let (elements, errors, _) = body.into();
+    let mut elements = elements;
+    if wikidot_candidate {
+        pair_formats_across_code(&mut elements);
+    }
     let crossed_residual = wikidot_candidate
         .then(|| {
             wikidot_crossed_bibliography_residual(

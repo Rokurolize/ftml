@@ -1130,6 +1130,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
         false,
         &mut None,
         false,
+        false,
     );
     eject_segment_trailing_space(elements);
     drop_empty_inline_scopes(elements);
@@ -1171,6 +1172,7 @@ pub(crate) fn lower_wikidot_bibliography_scopes<'t>(bibliography: &mut Bibliogra
             false,
             &mut None,
             false,
+            true,
         );
         eject_segment_trailing_space(elements);
         drop_empty_inline_scopes(elements);
@@ -4773,6 +4775,7 @@ fn lower_root_sequence<'t>(
                 true,
                 bib,
                 false,
+                false,
             );
             if !effects.scored_span_opened_unwrapped_at_start {
                 active.pend_all();
@@ -4878,6 +4881,7 @@ fn lower_root_sequence<'t>(
             true,
             bib,
             true,
+            false,
         );
         if is_explicit_block_list {
             fold_scope_break_unit(&mut output, &mut sequence);
@@ -5287,6 +5291,7 @@ fn flush_root_pending<'t>(
         true,
         bib,
         !table_foster_precedes,
+        false,
     );
     drop_segment_trailing_space(&mut sequence);
     if crossed_close_abuts_list
@@ -6024,8 +6029,11 @@ fn lower_sequence<'t>(
     // The sequence will be appended raw at block root (live renders no
     // inline seam space there); all other call sites stay `false`.
     bare_root: bool,
+    bibliography_body: bool,
 ) -> SequenceEffects {
-    split_code_children_of_format_containers(elements);
+    if !bibliography_body {
+        split_code_children_of_format_containers(elements);
+    }
     let mut output = Vec::with_capacity(elements.len());
     let mut run = Vec::new();
     let mut run_has_content = false;
@@ -7301,6 +7309,7 @@ fn lower_bibliography_block<'t>(
             false,
             &mut None,
             false,
+            true,
         );
         eject_segment_trailing_space(elements);
         drop_empty_inline_scopes(elements);
@@ -9135,6 +9144,7 @@ fn lower_cell_like_inner<'t>(
         false,
         bib,
         false,
+        false,
     );
     if preserve_foster_residual_newline {
         strip_trailing_space_from_vec_preserving_residual_newline(elements);
@@ -9192,6 +9202,7 @@ fn lower_wikidot_heading_barrier<'t>(
         segment,
         bib,
         false,
+        false,
     );
     active.pend_all();
     for position in active.active_positions() {
@@ -9216,6 +9227,7 @@ fn lower_wikidot_heading_barrier<'t>(
         false,
         segment,
         bib,
+        false,
         false,
     );
     active.suppress_scope_wrap = outer_suppress;
@@ -9427,6 +9439,7 @@ fn lower_children<'t>(
                 segment,
                 bib,
                 false,
+                false,
             );
             active.suppress_scope_wrap = suppress;
             return true;
@@ -9458,6 +9471,7 @@ fn lower_children<'t>(
             false,
             segment,
             bib,
+            false,
             false,
         );
         if segment {
@@ -9577,6 +9591,7 @@ fn lower_children<'t>(
                 false,
                 segment,
                 bib,
+                false,
                 false,
             );
             saw_empty_inline_owner = effects.saw_empty_inline_owner;

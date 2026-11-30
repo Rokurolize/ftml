@@ -1904,7 +1904,7 @@ fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
                                 let mut v = vec![*element.clone()];
                                 strip_typography_boundaries(&mut v);
                                 if let Some(e) = v.into_iter().next() {
-                                    *element = Box::new(e);
+                                    **element = e;
                                 }
                             }
                         }

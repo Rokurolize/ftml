@@ -32,7 +32,7 @@ fn try_consume_fn<'r, 't>(
     debug!("Consuming token as plain text element");
     let ExtractedToken { token, slice, .. } = parser.current();
     if *token == Token::DiscardedControl {
-        if matches!(slice.as_ref(), "\u{000b}" | "\u{000c}") {
+        if matches!(*slice, "\u{000b}" | "\u{000c}") {
             return ok!(Elements::None);
         }
         return ok!(Element::Delayed(

@@ -137,20 +137,20 @@ fn try_consume_link<'r, 't>(
             ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != ']'
         })
         .collect();
-    if wikidot_target_has_discarded_control_inside_scheme_prefix(&target_raw) {
-        if let Some(end_rel) = rest.find(']') {
-            let end = parser.current().span.start + end_rel + 1;
-            let mut attempt = parser.clone();
-            while attempt.current().span.start < end {
-                if attempt.current().token == Token::InputEnd {
-                    return Err(parser.make_err(ParseErrorKind::EndOfInput));
-                }
-                attempt.step()?;
+    if wikidot_target_has_discarded_control_inside_scheme_prefix(&target_raw)
+        && let Some(end_rel) = rest.find(']')
+    {
+        let end = parser.current().span.start + end_rel + 1;
+        let mut attempt = parser.clone();
+        while attempt.current().span.start < end {
+            if attempt.current().token == Token::InputEnd {
+                return Err(parser.make_err(ParseErrorKind::EndOfInput));
             }
-            parser.update(&attempt);
-            let literal = discard_wikidot_controls(Cow::Borrowed(&source[start..end]));
-            return success_elements(Element::Text(literal));
+            attempt.step()?;
         }
+        parser.update(&attempt);
+        let literal = discard_wikidot_controls(Cow::Borrowed(&source[start..end]));
+        return success_elements(Element::Text(literal));
     }
 
     let url_close = [ParseCondition::current(Token::Whitespace)];
@@ -265,20 +265,20 @@ where
             ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != ']'
         })
         .collect();
-    if wikidot_target_has_discarded_control_inside_scheme_prefix(&target_raw) {
-        if let Some(end_rel) = rest.find(']') {
-            let end = parser.current().span.start + end_rel + 1;
-            let mut attempt = parser.clone();
-            while attempt.current().span.start < end {
-                if attempt.current().token == Token::InputEnd {
-                    return Err(parser.make_err(ParseErrorKind::EndOfInput));
-                }
-                attempt.step()?;
+    if wikidot_target_has_discarded_control_inside_scheme_prefix(&target_raw)
+        && let Some(end_rel) = rest.find(']')
+    {
+        let end = parser.current().span.start + end_rel + 1;
+        let mut attempt = parser.clone();
+        while attempt.current().span.start < end {
+            if attempt.current().token == Token::InputEnd {
+                return Err(parser.make_err(ParseErrorKind::EndOfInput));
             }
-            parser.update(&attempt);
-            let literal = discard_wikidot_controls(Cow::Borrowed(&source[start..end]));
-            return success_elements(Element::Text(literal));
+            attempt.step()?;
         }
+        parser.update(&attempt);
+        let literal = discard_wikidot_controls(Cow::Borrowed(&source[start..end]));
+        return success_elements(Element::Text(literal));
     }
 
     let (url, authored_prefix_has_link_authority, target_end) =

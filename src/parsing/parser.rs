@@ -568,7 +568,7 @@ pub struct Parser<'r, 't> {
     pub(super) module_line_start_closer: bool,
     pub(super) hidden_body_boundaries: Vec<HiddenBodyBoundary>,
 
-    table_of_contents: Rc<RefCell<Vec<(usize, String)>>>,
+    table_of_contents: Rc<RefCell<crate::parsing::toc_labels::TocRegistry<'t>>>,
 
     html_blocks: Rc<RefCell<Vec<Cow<'t, str>>>>,
 
@@ -842,7 +842,7 @@ impl<'r, 't> Parser<'r, 't> {
             max_recursion_depth,
             discarding_hidden_body: false,
             hidden_body_boundaries: Vec::new(),
-            table_of_contents: make_shared_vec(),
+            table_of_contents: Rc::new(RefCell::new(Default::default())),
             html_blocks: make_shared_vec(),
             code_blocks: make_shared_vec(),
             footnotes: make_shared_vec(),
@@ -1112,7 +1112,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn table_of_contents_len(&self) -> usize {
-        self.table_of_contents.borrow().len()
+        self.table_of_contents.borrow().entries.len()
     }
 
     /// While a Wikidot heading line is being split at a flat block closer,
@@ -4543,7 +4543,7 @@ impl<'r, 't> Parser<'r, 't> {
             footnote_index: self.footnotes.borrow().len(),
             html_block_index: self.html_blocks.borrow().len(),
             code_block_index: self.code_blocks.borrow().len(),
-            table_of_contents_index: self.table_of_contents.borrow().len(),
+            table_of_contents_index: self.table_of_contents.borrow().entries.len(),
             bibliography_index: self.bibliographies.borrow().next_index(),
             has_footnote_block: self.has_footnote_block,
         }
@@ -4567,7 +4567,8 @@ impl<'r, 't> Parser<'r, 't> {
         self.html_blocks.borrow_mut().truncate(html_block_index);
         self.code_blocks.borrow_mut().truncate(code_block_index);
         let mut table_of_contents = self.table_of_contents.borrow_mut();
-        table_of_contents.truncate(table_of_contents_index);
+        table_of_contents.entries.truncate(table_of_contents_index);
+        table_of_contents.raw.truncate(table_of_contents_index);
         let mut bibliographies = self.bibliographies.borrow_mut();
         bibliographies.truncate(bibliography_index);
         self.has_footnote_block = has_footnote_block;
@@ -4579,7 +4580,8 @@ impl<'r, 't> Parser<'r, 't> {
             footnote_row_tails: self.footnote_row_tails.borrow().clone(),
             html_blocks: self.html_blocks.borrow().clone(),
             code_blocks: self.code_blocks.borrow().clone(),
-            table_of_contents: self.table_of_contents.borrow().clone(),
+            table_of_contents: self.table_of_contents.borrow().entries.clone(),
+            toc_label_elements: self.table_of_contents.borrow().raw.clone(),
             bibliographies: self.bibliographies.borrow().clone(),
         }
     }
@@ -4589,7 +4591,9 @@ impl<'r, 't> Parser<'r, 't> {
         *self.footnote_row_tails.borrow_mut() = snapshot.footnote_row_tails;
         *self.html_blocks.borrow_mut() = snapshot.html_blocks;
         *self.code_blocks.borrow_mut() = snapshot.code_blocks;
-        *self.table_of_contents.borrow_mut() = snapshot.table_of_contents;
+        let mut table_of_contents = self.table_of_contents.borrow_mut();
+        table_of_contents.entries = snapshot.table_of_contents;
+        table_of_contents.raw = snapshot.toc_label_elements;
         *self.bibliographies.borrow_mut() = snapshot.bibliographies;
     }
 
@@ -4601,7 +4605,8 @@ impl<'r, 't> Parser<'r, 't> {
             || *self.footnote_row_tails.borrow() != snapshot.footnote_row_tails
             || *self.html_blocks.borrow() != snapshot.html_blocks
             || *self.code_blocks.borrow() != snapshot.code_blocks
-            || *self.table_of_contents.borrow() != snapshot.table_of_contents
+            || self.table_of_contents.borrow().entries != snapshot.table_of_contents
+            || self.table_of_contents.borrow().raw != snapshot.toc_label_elements
             || *self.bibliographies.borrow() != snapshot.bibliographies
     }
 
@@ -4616,24 +4621,34 @@ impl<'r, 't> Parser<'r, 't> {
     pub fn push_table_of_contents_entry(
         &mut self,
         heading: HeadingLevel,
-        name_elements: &[Element],
+        name_elements: &[Element<'t>],
     ) {
         let level = usize::from(heading.value()) - 1;
 
         let mut resolved = name_elements.to_vec();
         resolve_static_suppressions(&mut resolved, self.settings.layout.legacy());
+        let mut raw = Vec::new();
         if self.settings.layout.legacy() {
+            raw = resolved.clone();
             crate::parsing::inline_format::normalize_wikidot_inline_formats(
                 &mut resolved,
             );
         }
-        let name = if elements_contain_delayed(&resolved) {
+        let delayed = elements_contain_delayed(&resolved);
+        let name = if delayed {
             String::new()
         } else {
             TextRender.render_partial_title(&resolved, self.page_info, self.settings, 0)
         };
 
-        self.table_of_contents.borrow_mut().push((level, name));
+        let mut registry = self.table_of_contents.borrow_mut();
+        if self.settings.layout.legacy() {
+            registry.raw.push(crate::parsing::toc_labels::RawTocEntry {
+                elements: raw,
+                delayed,
+            });
+        }
+        registry.entries.push((level, name));
     }
 
     #[cold]
@@ -4648,7 +4663,14 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[cold]
     pub fn remove_table_of_contents(&mut self) -> Vec<(usize, String)> {
-        mem::take(&mut self.table_of_contents.borrow_mut())
+        mem::take(&mut self.table_of_contents.borrow_mut().entries)
+    }
+
+    #[cold]
+    pub(crate) fn remove_toc_label_elements(
+        &mut self,
+    ) -> Vec<crate::parsing::toc_labels::RawTocEntry<'t>> {
+        mem::take(&mut self.table_of_contents.borrow_mut().raw)
     }
 
     pub fn push_footnote(&mut self, contents: Vec<Element<'t>>) -> usize {
@@ -4734,8 +4756,16 @@ impl<'r, 't> Parser<'r, 't> {
 
         self.code_blocks.borrow_mut().append(code_blocks);
 
-        let mut table_of_contents_guard = self.table_of_contents.borrow_mut();
-        table_of_contents_guard.append(table_of_contents);
+        let mut registry = self.table_of_contents.borrow_mut();
+        let added_toc = table_of_contents.len();
+        registry.entries.append(table_of_contents);
+        registry.raw.extend(
+            std::iter::repeat_with(|| crate::parsing::toc_labels::RawTocEntry {
+                elements: Vec::new(),
+                delayed: false,
+            })
+            .take(added_toc),
+        );
 
         let added = footnotes.len();
         self.footnotes.borrow_mut().append(footnotes);
@@ -5263,6 +5293,7 @@ pub(crate) struct SharedRegistries<'t> {
     html_blocks: Vec<Cow<'t, str>>,
     code_blocks: Vec<CodeBlock<'t>>,
     table_of_contents: Vec<(usize, String)>,
+    toc_label_elements: Vec<crate::parsing::toc_labels::RawTocEntry<'t>>,
     bibliographies: BibliographyList<'t>,
 }
 

@@ -1,0 +1,55 @@
+use crate::data::PageInfo;
+use crate::render::text::TextRender;
+use crate::settings::WikitextSettings;
+use crate::tree::Element;
+use std::borrow::Cow;
+
+const LABEL_BOUNDARY: char = '\u{ffff}';
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawTocEntry<'t> {
+    pub elements: Vec<Element<'t>>,
+    pub delayed: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct TocRegistry<'t> {
+    pub entries: Vec<(usize, String)>,
+    pub raw: Vec<RawTocEntry<'t>>,
+}
+
+pub(crate) fn derive_labels<'t>(
+    raw: Vec<RawTocEntry<'t>>,
+    depths: &mut [(usize, String)],
+    page_info: &PageInfo,
+    settings: &WikitextSettings,
+) {
+    if !settings.layout.legacy() || raw.is_empty() || raw.len() != depths.len() {
+        return;
+    }
+
+    let mut combined = Vec::new();
+    for (index, entry) in raw.iter().enumerate() {
+        if index > 0 {
+            combined.push(Element::Text(Cow::Borrowed("\u{ffff}")));
+        }
+        if entry.delayed {
+            combined.push(Element::Text(Cow::Borrowed("")));
+        } else {
+            combined.extend(entry.elements.iter().cloned());
+        }
+    }
+
+    crate::parsing::inline_format::normalize_wikidot_inline_formats(&mut combined);
+    let rendered = TextRender.render_partial_title(&combined, page_info, settings, 0);
+    let pieces = rendered.split(LABEL_BOUNDARY).collect::<Vec<_>>();
+    if pieces.len() != raw.len() {
+        return;
+    }
+
+    for (((_, name), piece), entry) in depths.iter_mut().zip(pieces).zip(&raw) {
+        if !entry.delayed && !entry.elements.is_empty() {
+            *name = piece.trim().to_owned();
+        }
+    }
+}

@@ -126,6 +126,7 @@ fn include_page<'r, 't>(
         html_blocks: Vec::new(),
         code_blocks: Vec::new(),
         table_of_contents_depths: Vec::new(),
+        toc_label_elements: Vec::new(),
         footnotes: Vec::new(),
         has_footnote_block: std::convert::identity(has_footnote_block),
         wikidot_row_suffix: false,

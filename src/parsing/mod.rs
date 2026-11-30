@@ -523,11 +523,16 @@ where
                     );
                 }
                 inline_format::normalize_wikidot_inline_formats(&mut elements);
+                strip_typography_boundaries(&mut elements);
                 for footnote in &mut footnotes {
                     inline_format::normalize_wikidot_inline_formats(footnote);
+                    strip_typography_boundaries(footnote);
                 }
                 for bibliography in bibliographies.slice_mut() {
                     inline_format::normalize_wikidot_bibliography(bibliography);
+                    for (_, elements) in bibliography.slice_mut() {
+                        strip_typography_boundaries(elements);
+                    }
                 }
                 mark_wikidot_quote_list_repairs(
                     &mut elements,
@@ -595,6 +600,15 @@ where
                     for (_, items) in bibliography.slice_mut() {
                         inline_format::lower_wikidot_code_span_text(items);
                     }
+                }
+            }
+            strip_typography_boundaries(&mut elements);
+            for footnote in &mut footnotes {
+                strip_typography_boundaries(footnote);
+            }
+            for bibliography in bibliographies.slice_mut() {
+                for (_, items) in bibliography.slice_mut() {
+                    strip_typography_boundaries(items);
                 }
             }
             debug!(
@@ -1861,4 +1875,70 @@ pub struct UnstructuredParseResult<'r, 't> {
     ///
     /// See `src/tree/bibliography.rs`.
     pub bibliographies: BibliographyList<'t>,
+}
+
+fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
+    elements.retain(|el| !matches!(el, crate::tree::Element::Delayed(d) if d.is_typography_boundary()));
+    for el in elements.iter_mut() {
+        match el {
+            crate::tree::Element::Container(c) => {
+                strip_typography_boundaries(c.elements_mut())
+            }
+            crate::tree::Element::Module(_)
+            | crate::tree::Element::Text(_)
+            | crate::tree::Element::LiteralText(_)
+            | crate::tree::Element::Raw(_)
+            | crate::tree::Element::Email(_)
+            | crate::tree::Element::EmailDescribed { .. }
+            | crate::tree::Element::LineBreak
+            | crate::tree::Element::LineBreaks(_)
+            | crate::tree::Element::HorizontalRule
+            | crate::tree::Element::List { .. } => {
+                if let crate::tree::Element::List { items, .. } = el {
+                    for item in items {
+                        match item {
+                            crate::tree::ListItem::Elements { elements, .. } => {
+                                strip_typography_boundaries(elements)
+                            }
+                            crate::tree::ListItem::SubList { element } => {
+                                let mut v = vec![*element.clone()];
+                                strip_typography_boundaries(&mut v);
+                                if let Some(e) = v.into_iter().next() {
+                                    *element = Box::new(e);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            crate::tree::Element::Table(t) => {
+                for row in &mut t.rows {
+                    for cell in &mut row.cells {
+                        strip_typography_boundaries(&mut cell.elements);
+                    }
+                }
+            }
+            crate::tree::Element::TabView(tabs) => {
+                for tab in tabs {
+                    strip_typography_boundaries(tab.elements_mut());
+                }
+            }
+            crate::tree::Element::Anchor { elements, .. }
+            | crate::tree::Element::Collapsible { elements, .. }
+            | crate::tree::Element::Color { elements, .. }
+            | crate::tree::Element::Include { elements, .. } => {
+                strip_typography_boundaries(elements)
+            }
+            crate::tree::Element::WikidotBlockFrame { children, .. } => {
+                strip_typography_boundaries(children)
+            }
+            crate::tree::Element::DefinitionList(items) => {
+                for item in items {
+                    strip_typography_boundaries(&mut item.key_elements);
+                    strip_typography_boundaries(&mut item.value_elements);
+                }
+            }
+            _ => {}
+        }
+    }
 }

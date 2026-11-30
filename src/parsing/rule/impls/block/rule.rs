@@ -191,6 +191,24 @@ where
     }
     let end = start + 1 + index;
 
+    if crate::parsing::rule::impls::link_single::wikidot_target_has_discarded_control_inside_scheme_prefix(
+        target,
+    ) {
+        let mut attempt = parser.clone();
+        attempt.step().ok()?;
+        while attempt.current().span.start < end {
+            if attempt.current().token == Token::InputEnd {
+                return None;
+            }
+            attempt.step().ok()?;
+        }
+        parser.update(&attempt);
+        let literal = crate::parsing::discard_wikidot_controls(Cow::Borrowed(
+            &source[start..end],
+        ));
+        return Some(Elements::Single(Element::Text(literal)));
+    }
+
     let is_scheme = is_wikidot_only_autolink_url(target)
         || ["http://", "https://", "ftp://", "mailto:"]
             .iter()

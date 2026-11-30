@@ -31,6 +31,14 @@ fn try_consume_fn<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Consuming token as plain text element");
     let ExtractedToken { token, slice, .. } = parser.current();
+    if *token == Token::DiscardedControl {
+        if matches!(slice.as_ref(), "\u{000b}" | "\u{000c}") {
+            return ok!(Elements::None);
+        }
+        return ok!(Element::Delayed(
+            crate::delayed::DelayedElement::typography_boundary(),
+        ));
+    }
     if *token == Token::RuntimeText {
         return ok!(Element::Delayed(
             crate::delayed::DelayedElement::runtime_text(slice),

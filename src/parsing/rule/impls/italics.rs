@@ -41,6 +41,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create italics (emphasis) container");
+    let opener_end = parser.current().span.end;
     let in_anchor_body = parser.in_wikidot_anchor_body();
 
     if parser.current().token != Token::Italics {
@@ -93,10 +94,11 @@ fn try_consume_fn<'r, 't>(
         || parser.wikidot_note_pair_encloses(parser.current().span.start);
     let mut collected =
         collect_container(parser, RULE_ITALICS, ctype, &close, &invalid, None)?;
+    let body_has_control = super::inline_delimiter::format_body_is_control_only(parser, opener_end);
     if let Some(close) = triple {
         complete_triple_run_close(parser, &mut collected, close, '/')?;
     }
-    finish_collected(parser, in_anchor_body, collected, inside_note)
+    finish_collected(parser, in_anchor_body, collected, inside_note, body_has_control)
 }
 
 /// The two `/`s of an italics opener can be split by elided source
@@ -159,7 +161,7 @@ fn try_consume_split_delimiter<'r, 't>(
         }
         None => collected,
     };
-    finish_collected(parser, in_anchor_body, collected, inside_note)
+    finish_collected(parser, in_anchor_body, collected, inside_note, false)
 }
 
 fn finish_collected<'r, 't>(
@@ -167,9 +169,10 @@ fn finish_collected<'r, 't>(
     in_anchor_body: bool,
     collected: ParseSuccess<Elements<'t>>,
     inside_note: bool,
+    body_has_control: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let leftover = collected.split_close_leftover.clone();
-    let (elements, errors, paragraph_safe) = collected.into();
+    let (mut elements, errors, paragraph_safe) = collected.into();
     if parser.settings().layout.legacy()
         && matches!(
             &elements,
@@ -198,7 +201,9 @@ fn finish_collected<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    super::inline_delimiter::retain_control_only_format(&mut elements, body_has_control);
     if parser.settings().layout.legacy()
+        && !body_has_control
         && matches!(
             &elements,
             Elements::Single(Element::Container(container)) if container.elements().is_empty()

@@ -143,11 +143,16 @@ fn is_visible_attribute_character(character: char) -> bool {
 }
 
 fn is_interior_c0_control(input: &str, index: usize, character: char) -> bool {
-    is_c0_control(character)
-        && input[..index].chars().any(is_visible_attribute_character)
-        && input[index + character.len_utf8()..]
-            .chars()
-            .any(is_visible_attribute_character)
+    if !is_c0_control(character) {
+        return false;
+    }
+    let before = input[..index].chars().any(is_visible_attribute_character);
+    let after = input[index + character.len_utf8()..]
+        .chars()
+        .any(is_visible_attribute_character);
+    (before && after)
+        || (!input.chars().any(is_visible_attribute_character)
+            && matches!(character, '\u{001B}' | '\u{007F}'))
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -247,6 +252,20 @@ fn wikidot_block_attribute_control_preservation(
         WikidotAttributeControlPreservation::PreserveEscapeDelete
     } else {
         WikidotAttributeControlPreservation::Strip
+    }
+}
+
+pub(crate) fn wikidot_attribute_control_only_is_preserved(key: &str, value: &str) -> bool {
+    if value.is_empty() || !value.chars().all(is_stripped_attribute_control) {
+        return false;
+    }
+    match wikidot_block_attribute_control_preservation(key) {
+        WikidotAttributeControlPreservation::PreserveEscapeDelete => value
+            .chars()
+            .any(|ch| matches!(ch, '\u{001B}' | '\u{007F}')),
+        WikidotAttributeControlPreservation::Strip => {
+            key.eq_ignore_ascii_case("id") && value.contains('\u{001B}')
+        }
     }
 }
 

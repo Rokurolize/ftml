@@ -19,6 +19,7 @@
  */
 
 use super::Parser;
+use super::is_discarded_control;
 use super::parser::QuoteBodyLineStatus;
 use super::parser::RowSuffixCut;
 use super::parser::block_pairs::WikidotBlockKind;
@@ -80,9 +81,20 @@ pub(crate) fn vertical_control_literal_span(
     {
         return None;
     }
+    let has_non_vertical_control = source[open.start..close.end]
+        .chars()
+        .any(|ch| is_discarded_control(ch) && !matches!(ch, '\u{000b}' | '\u{000c}'));
     let literal = source[open.start..close.end]
         .chars()
-        .filter(|ch| *ch != '\u{000b}' && *ch != '\u{000c}')
+        .filter(|ch| {
+            if matches!(ch, '\u{000b}' | '\u{000c}') {
+                false
+            } else if is_discarded_control(*ch) {
+                !has_non_vertical_control
+            } else {
+                true
+            }
+        })
         .collect();
     Some((close_index, literal))
 }

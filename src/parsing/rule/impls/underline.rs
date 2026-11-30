@@ -36,6 +36,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create underline container");
+    let opener_end = parser.current().span.end;
     let in_anchor_body = parser.in_wikidot_anchor_body();
     let triple = triple_run_close(parser, Token::Underline, b'_');
     validate_reachable_close(
@@ -64,10 +65,11 @@ fn try_consume_fn<'r, 't>(
         || parser.wikidot_note_pair_encloses(parser.current().span.start);
     let mut collected =
         collect_container(parser, RULE_UNDERLINE, ctype, &close, &invalid, None)?;
+    let body_has_control = super::inline_delimiter::format_body_is_control_only(parser, opener_end);
     if let Some(close) = triple {
         complete_triple_run_close(parser, &mut collected, close, '_')?;
     }
-    let (elements, errors, paragraph_safe) = collected.into();
+    let (mut elements, errors, paragraph_safe) = collected.into();
     if parser.settings().layout.legacy()
         && matches!(
             &elements,
@@ -96,7 +98,9 @@ fn try_consume_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    super::inline_delimiter::retain_control_only_format(&mut elements, body_has_control);
     if parser.settings().layout.legacy()
+        && !body_has_control
         && matches!(
             &elements,
             Elements::Single(Element::Container(container)) if container.elements().is_empty()

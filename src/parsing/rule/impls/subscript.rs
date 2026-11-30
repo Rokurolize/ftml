@@ -36,6 +36,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create subscript container");
+    let opener_end = parser.current().span.end;
     let in_anchor_body = parser.in_wikidot_anchor_body();
     validate_reachable_close(
         parser,
@@ -58,7 +59,8 @@ fn try_consume_fn<'r, 't>(
     let ctype = ContainerType::Subscript;
     let collected =
         collect_container(parser, RULE_SUBSCRIPT, ctype, &close, &invalid, None)?;
-    let (elements, errors, paragraph_safe) = collected.into();
+    let body_has_control = super::inline_delimiter::format_body_is_control_only(parser, opener_end);
+    let (mut elements, errors, paragraph_safe) = collected.into();
     if parser.settings().layout.legacy()
         && matches!(
             &elements,
@@ -76,7 +78,9 @@ fn try_consume_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    super::inline_delimiter::retain_control_only_format(&mut elements, body_has_control);
     if parser.settings().layout.legacy()
+        && !body_has_control
         && matches!(
             &elements,
             Elements::Single(Element::Container(container)) if container.elements().is_empty()

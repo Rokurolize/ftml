@@ -10001,9 +10001,9 @@ struct WikidotReopenState {
     head: usize,
 }
 
-fn wrap_reopen_heading<'t>(
-    element: Element<'t>,
-    heading: HeadingReopen<'t>,
+fn reopen_heading_container<'t>(
+    elements: Vec<Element<'t>>,
+    heading: &HeadingReopen<'t>,
 ) -> Element<'t> {
     let mut attributes = AttributeMap::new();
     attributes.insert(WIKIDOT_HEADING_REOPEN_MARKER, Cow::Borrowed(""));
@@ -10015,9 +10015,31 @@ fn wrap_reopen_heading<'t>(
             level: heading.level,
             has_toc: false,
         }),
-        vec![element],
+        elements,
         attributes,
     ))
+}
+
+fn attach_reopen_heading_to_links<'t>(
+    elements: &mut [Element<'t>],
+    heading: &HeadingReopen<'t>,
+) {
+    for element in elements {
+        if let Element::WikidotBlockFrame {
+            collapsible_link: Some(link),
+            ..
+        } = element
+        {
+            link.heading = Some(heading.clone());
+        }
+    }
+}
+
+fn wrap_reopen_heading<'t>(
+    element: Element<'t>,
+    heading: HeadingReopen<'t>,
+) -> Element<'t> {
+    reopen_heading_container(vec![element], &heading)
 }
 
 fn unwrap_scored_frame_edges<'t>(children: &mut Vec<Element<'t>>) {
@@ -10135,10 +10157,41 @@ impl<'t> WikidotFrameAssembly<'t> {
         let Some(state) = self.reopen.take() else {
             return;
         };
+        self.distribute_empty_heading_reopen(state.start_depth);
         while self.stack.len() > state.start_depth {
             self.pop_frame();
         }
         self.forced_collapsible_closes.insert(state.head);
+    }
+
+    fn distribute_empty_heading_reopen(&mut self, start_depth: usize) {
+        let Some(heading) = self
+            .stack
+            .get(start_depth)
+            .and_then(|frame| frame.heading.clone())
+        else {
+            return;
+        };
+        if !heading.label_empty {
+            return;
+        }
+        let Some(content_frame) = self.stack.get_mut(start_depth + 2) else {
+            return;
+        };
+        if content_frame.children.is_empty() {
+            return;
+        }
+        let children = mem::take(&mut content_frame.children);
+        content_frame
+            .children
+            .push(reopen_heading_container(children, &heading));
+        if let Some(frame) = self.stack.get_mut(start_depth) {
+            attach_reopen_heading_to_links(&mut frame.children, &heading);
+            frame.heading = None;
+        }
+        if let Some(frame) = self.stack.get_mut(start_depth + 1) {
+            attach_reopen_heading_to_links(&mut frame.children, &heading);
+        }
     }
 
     fn open_shell(&mut self, shell: WikidotBlockShell<'t>) {

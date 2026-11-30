@@ -23,6 +23,7 @@ mod scanner;
 pub(crate) use self::scanner::{
     is_url_terminal_backslash, scan_url_body_with_leading_host,
     wikidot_dash_split_bold_pair_end, wikidot_scan_url_body_with_bracket_run,
+    wikidot_trailing_format_pair,
 };
 
 #[cfg(test)]
@@ -298,6 +299,12 @@ impl Token {
             | Rule::url_bold_pair_body_byte
             | Rule::url_dash_split_tail
             | Rule::url_dash_split_bold_pair
+            | Rule::url_terminal_byte
+            | Rule::url_scan_delimiter
+            | Rule::url_pair_delimiter
+            | Rule::url_pair_inner_byte
+            | Rule::url_pair_post_byte
+            | Rule::url_trailing_format_pair
             | Rule::leading_at_span
             | Rule::url_dash_body
             | Rule::leading_host_char

@@ -117,14 +117,10 @@
                         "element": "link",
                         "data": {
                             "type": "direct",
-                            "link": "http://a**!",
+                            "link": "http://a**!**",
                             "label": "url",
                             "target": null
                         }
-                    },
-                    {
-                        "element": "text",
-                        "data": "**"
                     },
                     {
                         "element": "text",

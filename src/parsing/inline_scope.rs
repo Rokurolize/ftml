@@ -12530,4 +12530,18 @@ mod tests {
             .max()
             .unwrap_or(0)
     }
+
+    #[test]
+    fn list_item_blank_line_markers_are_stripped_from_returned_tree() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[span]][[ul]][[li]]a\n\nb[[/li]][[/ul]]c[[/span]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let json = serde_json::to_string(&tree).expect("tree should serialize");
+        assert!(
+            !json.contains(crate::tree::WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER),
+            "{json}",
+        );
+    }
 }

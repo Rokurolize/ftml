@@ -2717,4 +2717,29 @@ mod tests {
         assert!(!errors.is_empty());
         assert!(html.contains("[[tabview]]"), "{html}");
     }
+
+    #[test]
+    fn tab_title_head_block_name_matches_token_scan() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[div]]",
+            "[[ div]]",
+            "[[span_]]",
+            "[[notablock]]",
+            "[[a\nb]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().expect("token should follow input start");
+            let tokens: Vec<_> = std::iter::once(parser.current())
+                .chain(parser.remaining())
+                .collect();
+            assert_eq!(
+                tab_title_head_block_name(&parser, Layout::Wikidot),
+                tab_title_token_block_name(&tokens, 0, Layout::Wikidot),
+                "mismatch for {source:?}",
+            );
+        }
+    }
 }

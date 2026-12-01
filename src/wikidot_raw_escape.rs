@@ -89,6 +89,10 @@ fn scan_raw_html_escapes(source: &str) -> Vec<RawEscape> {
 /// construct: live does not start a new construct at the junction of two
 /// doubled-at runs.
 fn scan_raw_at_escapes(source: &str, html: &[RawEscape]) -> Vec<RawEscape> {
+    debug_assert!(
+        html.windows(2).all(|pair| pair[0].end <= pair[1].start),
+        "html ranges must be sorted and disjoint",
+    );
     let bytes = source.as_bytes();
     let mut escapes = Vec::new();
     let mut index = 0;

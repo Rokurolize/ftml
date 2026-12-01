@@ -502,3 +502,28 @@ where
     }
     collect_wikidot_math_source(&mut scan).is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn unclosed_math_in_discarded_iftags_does_not_poison_outer_math() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[$ a\n[[iftags +none]]\n[[$ b\n[[/iftags]]\n[[$ c";
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(!errors.is_empty());
+        assert!(html.contains("[[$ a"), "{html}");
+        assert!(!html.contains("[[$ b"), "{html}");
+        assert!(!html.contains("[[/iftags]]"), "{html}");
+        assert!(html.contains("[[$ c"), "{html}");
+    }
+}

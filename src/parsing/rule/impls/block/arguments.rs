@@ -217,7 +217,7 @@ fn isolate_ids_preserving_interior_c0(id_string: &str) -> String {
             continue;
         }
         if is_stripped_attribute_control(ch)
-            && ch != '\u{007F}'
+            && !matches!(ch, '\u{001B}' | '\u{007F}')
             && !is_interior_c0_control(id_string, index, ch)
         {
             continue;

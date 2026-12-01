@@ -68,15 +68,7 @@ where
             Element::Delayed(delayed) => classify(delayed)?,
             _ => false,
         };
-        let is_typography_barrier = matches!(
-            &element,
-            Element::Delayed(delayed)
-                if matches!(delayed.node, DelayedNode::TypographyBoundary)
-        );
-        if is_typography_barrier {
-            flush_group(&mut group, &mut output, apply_typography);
-            output.push(element);
-        } else if is_text || is_suppression {
+        if is_text || is_suppression {
             group.push((element, is_suppression));
         } else {
             let suppression_only = flush_group(&mut group, &mut output, apply_typography);

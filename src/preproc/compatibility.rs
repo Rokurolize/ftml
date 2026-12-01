@@ -3199,34 +3199,27 @@ fn protect_wikidot_interrupted_quoted_div_open(text: &mut String) {
     }
 
     let mut insertions = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
+    let mut close_ahead = false;
+    let mut interrupted_before_close = false;
+    for (index, line) in lines.iter().enumerate().rev() {
         let line = line.trim_end_matches('\n');
-        let Some(content_start) = quoted_line_content_start(line) else {
-            continue;
-        };
-        if !line[content_start..].starts_with("[[div]]") {
+        if quoted_spaced_div_close(line) {
+            close_ahead = true;
+            interrupted_before_close = false;
             continue;
         }
-        let mut interrupted = false;
-        let mut spaced_close = false;
-        for following in &lines[index + 1..] {
-            let following = following.trim_end_matches('\n');
-            if quoted_spaced_div_close(following) {
-                spaced_close = true;
-                break;
+        if let Some(content_start) = quoted_line_content_start(line) {
+            if line[content_start..].starts_with("[[div]]")
+                && close_ahead
+                && interrupted_before_close
+            {
+                insertions.push(offsets[index] + content_start);
             }
-            if following.trim().is_empty() {
-                continue;
-            }
-            if quoted_line_content_start(following).is_none() {
-                interrupted = true;
-            }
-        }
-        if interrupted && spaced_close {
-            insertions.push(offsets[index] + content_start);
+        } else if close_ahead && !line.trim().is_empty() {
+            interrupted_before_close = true;
         }
     }
-    for insertion in insertions.into_iter().rev() {
+    for insertion in insertions {
         text.insert(insertion, '\u{0001}');
     }
 }

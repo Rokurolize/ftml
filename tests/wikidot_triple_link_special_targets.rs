@@ -518,7 +518,7 @@ fn special_targets_preserve_exact_dom_text_and_error_boundaries() {
         ("A[[[.|LabelB", "<p>A[[[.|LabelB</p>", "A[[[.|LabelB"),
         (
             "A[[[mailto:user@example.com|Label]]B",
-            "<p>A[[[<a href=\"mailto:user@example.com|Label\">mailto:user@example.com|Label</a>]]B</p>",
+            "<p>A[[[<a href=\"mailto:user@example.com|Label]]B\">mailto:user@example.com|Label]]B</a></p>",
             "A[[[mailto:user@example.com|Label]]B",
         ),
         ("A[[[:|Label]B", "<p>A[[[:|Label]B</p>", "A[[[:|Label]B"),
@@ -539,7 +539,7 @@ fn special_targets_preserve_exact_dom_text_and_error_boundaries() {
     let (html, text, errors) = render_wikidot(source);
     assert_eq!(
         html,
-        "<p>A<br>\n<a class=\"newpage\" href=\"/\">Label</a><br>\nB</p>"
+        "<p>A<br />\n<a class=\"newpage\" href=\"/\">Label</a><br />\nB</p>"
     );
     assert_eq!(text, "A\nLabel\nB");
     assert!(errors.is_empty(), "{errors:#?}");

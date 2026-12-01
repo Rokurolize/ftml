@@ -1,0 +1,23 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "span",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "html",
+                        "data": {
+                            "contents": "x",
+                            "attributes": {}
+                        }
+                    }
+                ]
+            }
+        }
+    ],
+    "html-blocks": [
+        "x"
+    ]
+}

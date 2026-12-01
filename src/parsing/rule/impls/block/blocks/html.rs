@@ -136,27 +136,113 @@ fn parse_fn<'r, 't>(
     } else {
         html.clone()
     };
+    let mut attributes = arguments.to_attribute_map(parser.settings());
+    let source = parser.full_text().inner();
+    let legacy_own_line = parser.settings().layout.legacy()
+        && opener_start > 0
+        && source[..opener_start].ends_with('\n');
+    let inline_boundary = legacy_own_line
+        && !html.is_empty()
+        && (html.contains("[[/")
+            || wikidot_preceding_line_opens_inline_scope(source, opener_start));
+    if inline_boundary {
+        attributes.insert_raw(
+            Cow::Borrowed(crate::tree::WIKIDOT_HTML_LINE_BOUNDARY_MARKER),
+            Cow::Borrowed(""),
+        );
+    }
     let element = Element::Html {
         contents: html,
-        attributes: arguments.to_attribute_map(parser.settings()),
+        attributes,
     };
     parser.push_html_block(stored_html);
-    if parser.settings().layout.legacy()
-        && element_contents_empty(&element)
-        && opener_start > 0
-    {
-        if parser.full_text().inner()[..opener_start].ends_with('\n') {
+    if parser.settings().layout.legacy() && opener_start > 0 {
+        if parser.full_text().inner()[..opener_start].ends_with('\n')
+            && (element_contents_empty(&element) || inline_boundary)
+        {
             return success_elements_with_paragraph_safety(
                 true,
                 vec![Element::LineBreak, element],
                 Vec::new(),
             );
         }
-        if after_footnote_close {
+        if element_contents_empty(&element) && after_footnote_close {
             return success_elements_with_paragraph_safety(true, element, Vec::new());
         }
     }
     ok!(parser.settings().layout.legacy(); element)
+}
+
+fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) -> bool {
+    let prefix = &source[..opener_start];
+    let chunk_start = prefix.rfind("\n\n").map_or(0, |index| index + 2);
+    let lower = prefix[chunk_start..].to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut index = 0usize;
+    let mut bold = false;
+    let mut italics = false;
+    let mut underline = false;
+    let mut strikethrough = false;
+    let mut superscript = false;
+    let mut subscript = false;
+    let mut span = false;
+    let mut anchor = false;
+
+    fn inline_block_open(rest: &str, name: &str) -> Option<usize> {
+        let opener = ["[[", name].concat();
+        if !rest.starts_with(&opener) {
+            return None;
+        }
+        let head_end = rest.find("]]")? + 2;
+        let head = &rest[2..head_end - 2];
+        let first = head.split_ascii_whitespace().next()?;
+        (first == name).then_some(head_end)
+    }
+
+    while index < bytes.len() {
+        let rest = &lower[index..];
+        if rest.starts_with("[[/span]]") {
+            span = false;
+            index += "[[/span]]".len();
+        } else if rest.starts_with("[[/a]]") {
+            anchor = false;
+            index += "[[/a]]".len();
+        } else if let Some(length) = inline_block_open(rest, "span") {
+            span = true;
+            index += length;
+        } else if let Some(length) = inline_block_open(rest, "a") {
+            anchor = true;
+            index += length;
+        } else if rest.starts_with("**") {
+            bold = !bold;
+            index += 2;
+        } else if rest.starts_with("//") {
+            italics = !italics;
+            index += 2;
+        } else if rest.starts_with("__") {
+            underline = !underline;
+            index += 2;
+        } else if rest.starts_with("--") {
+            strikethrough = !strikethrough;
+            index += 2;
+        } else if rest.starts_with("^^") {
+            superscript = !superscript;
+            index += 2;
+        } else if rest.starts_with(",,") {
+            subscript = !subscript;
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+
+    bold || italics
+        || underline
+        || strikethrough
+        || superscript
+        || subscript
+        || span
+        || anchor
 }
 
 fn element_contents_empty(element: &Element<'_>) -> bool {

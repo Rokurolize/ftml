@@ -1,0 +1,34 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "bold",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "html",
+                        "data": {
+                            "contents": "x",
+                            "attributes": {}
+                        }
+                    },
+                    {
+                        "element": "html",
+                        "data": {
+                            "contents": "y",
+                            "attributes": {}
+                        }
+                    },
+                    {
+                        "element": "line-break"
+                    }
+                ]
+            }
+        }
+    ],
+    "html-blocks": [
+        "x",
+        "y"
+    ]
+}

@@ -548,7 +548,7 @@ fn non_opaque_literal_start(text: &str) -> bool {
         .find(|c: char| !c.is_ascii_alphanumeric())
         .unwrap_or(rest.len());
     let name = &rest[..name_end];
-    name.eq_ignore_ascii_case("raw") || name.eq_ignore_ascii_case("html")
+    name.eq_ignore_ascii_case("raw")
 }
 
 fn segment_head_name(

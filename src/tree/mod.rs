@@ -139,6 +139,9 @@ pub(crate) const WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER: &str =
 /// raw inline markup (which live renders as an empty label, unlike an authored
 /// empty value that falls back to the default label). Never reaches output.
 pub(crate) const WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER: &str = "\u{E002}";
+
+pub(crate) const WIKIDOT_HTML_SCOPE_ARTIFACT_MARKER: &str = "\u{E003}";
+pub(crate) const WIKIDOT_HTML_LINE_BOUNDARY_MARKER: &str = "data-ftml-html-line-boundary";
 pub(crate) const WIKIDOT_WS_MONO_VANISH_MARKER: &str = "data-ftml-ws-mono-vanish";
 /// Marks a Wikidot heading whose line carries a dropped block closer (or an
 /// ended collapsible head). The implicit label span is then produced by the

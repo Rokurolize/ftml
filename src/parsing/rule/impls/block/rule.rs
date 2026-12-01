@@ -1037,8 +1037,7 @@ where
 
     if parser.settings().layout.legacy()
         && parser.in_wikidot_bibliography_body()
-        && (bibliography_order::block_rule_cannot_form_in_bibliography_body(block.name)
-            || block.name == "block-html")
+        && bibliography_order::block_rule_cannot_form_in_bibliography_body(block.name)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

@@ -426,6 +426,7 @@ pub(super) struct BlockScanCache<'t> {
     /// `Parser::raw_forbids_link_reaches_input_end`.
     link_target_stop: [Option<(usize, Option<usize>)>; 2],
     raw_forbids_stop: Option<(usize, Option<usize>)>,
+    close_target_whitespace_stop: Option<(usize, Option<usize>)>,
     last_virtual_gate_end: Cell<Option<usize>>,
     /// The most recently closed explicit list consumed a marker-line
     /// closer (`*`/`#` before it) or stashed a numbered lost-owner anchor
@@ -5285,6 +5286,19 @@ impl<'r, 't> Parser<'r, 't> {
             start,
         )
         .is_none()
+    }
+
+    pub(crate) fn wikidot_close_target_whitespace_stop(
+        &self,
+        start: usize,
+    ) -> Option<usize> {
+        let mut cache = self.block_end_scan_cache.borrow_mut();
+        find_stop_byte_forward(
+            self.full_text().inner(),
+            &mut cache.close_target_whitespace_stop,
+            b" \t\n\r\x0b\x0c",
+            start,
+        )
     }
 }
 

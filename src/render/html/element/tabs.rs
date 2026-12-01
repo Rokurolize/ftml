@@ -403,7 +403,6 @@ fn collect_tabview_items<'t>(
     true
 }
 
-#[allow(clippy::collapsible_match)]
 fn collect_elements<'t>(
     ctx: &HtmlContext<'_, '_, '_, 't>,
     elements: &[Element<'t>],
@@ -578,58 +577,41 @@ fn collect_elements<'t>(
                     return false;
                 }
             }
-            Element::Partial(partial) => match partial {
-                PartialElement::Tab(tab) => {
-                    if !collect_elements(
-                        ctx,
-                        &tab.elements,
-                        views,
-                        labels,
-                        events,
-                        footnote_stack,
-                    ) {
-                        return false;
-                    }
+            Element::Partial(PartialElement::Tab(tab)) => {
+                if !collect_elements(
+                    ctx,
+                    &tab.elements,
+                    views,
+                    labels,
+                    events,
+                    footnote_stack,
+                ) {
+                    return false;
                 }
-                PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
-                    if !collect_elements(
-                        ctx,
-                        elements,
-                        views,
-                        labels,
-                        events,
-                        footnote_stack,
-                    ) {
-                        return false;
-                    }
+            }
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements,
+                ..
+            })) => {
+                if !collect_elements(ctx, elements, views, labels, events, footnote_stack)
+                {
+                    return false;
                 }
-                PartialElement::ListItem(ListItem::SubList { element }) => {
-                    if !collect_elements(
-                        ctx,
-                        std::slice::from_ref(&**element),
-                        views,
-                        labels,
-                        events,
-                        footnote_stack,
-                    ) {
-                        return false;
-                    }
+            }
+            Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
+                if !collect_elements(
+                    ctx,
+                    std::slice::from_ref(&**element),
+                    views,
+                    labels,
+                    events,
+                    footnote_stack,
+                ) {
+                    return false;
                 }
-                PartialElement::TableRow(row) => {
-                    for cell in &row.cells {
-                        if !collect_elements(
-                            ctx,
-                            &cell.elements,
-                            views,
-                            labels,
-                            events,
-                            footnote_stack,
-                        ) {
-                            return false;
-                        }
-                    }
-                }
-                PartialElement::TableCell(cell) => {
+            }
+            Element::Partial(PartialElement::TableRow(row)) => {
+                for cell in &row.cells {
                     if !collect_elements(
                         ctx,
                         &cell.elements,
@@ -641,33 +623,41 @@ fn collect_elements<'t>(
                         return false;
                     }
                 }
+            }
+            Element::Partial(PartialElement::TableCell(cell)) => {
+                if !collect_elements(
+                    ctx,
+                    &cell.elements,
+                    views,
+                    labels,
+                    events,
+                    footnote_stack,
+                ) {
+                    return false;
+                }
+            }
+            Element::Partial(
                 PartialElement::WikidotFoster(elements)
-                | PartialElement::WikidotCollapsibleTail(elements) => {
-                    if !collect_elements(
-                        ctx,
-                        elements,
-                        views,
-                        labels,
-                        events,
-                        footnote_stack,
-                    ) {
-                        return false;
-                    }
+                | PartialElement::WikidotCollapsibleTail(elements),
+            ) => {
+                if !collect_elements(ctx, elements, views, labels, events, footnote_stack)
+                {
+                    return false;
                 }
-                PartialElement::RubyText(ruby) => {
-                    if !collect_elements(
-                        ctx,
-                        &ruby.elements,
-                        views,
-                        labels,
-                        events,
-                        footnote_stack,
-                    ) {
-                        return false;
-                    }
+            }
+            Element::Partial(PartialElement::RubyText(ruby)) => {
+                if !collect_elements(
+                    ctx,
+                    &ruby.elements,
+                    views,
+                    labels,
+                    events,
+                    footnote_stack,
+                ) {
+                    return false;
                 }
-                _ => {}
-            },
+            }
+            Element::Partial(_) => {}
             _ => {}
         }
     }

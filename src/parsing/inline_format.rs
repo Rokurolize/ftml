@@ -346,10 +346,9 @@ fn list_has_tail_lead_space(element: &mut Element<'_>) -> bool {
 /// so join the list (and any further explicit list / paragraph-safe run chain)
 /// into one normalization group.
 fn join_explicit_list_with_following_run<'t>(elements: &mut Vec<Element<'t>>) {
-    #[allow(clippy::large_enum_variant)]
     enum GroupPart<'t> {
         Run(Vec<Element<'t>>),
-        List(Element<'t>),
+        List(Box<Element<'t>>),
     }
 
     let mut index = 0usize;
@@ -401,7 +400,7 @@ fn join_explicit_list_with_following_run<'t>(elements: &mut Vec<Element<'t>>) {
                 } else {
                     list_has_tail_lead_space(&mut element)
                 };
-                parts.push(GroupPart::List(element));
+                parts.push(GroupPart::List(Box::new(element)));
                 if marked {
                     pad_after_part = Some(parts.len());
                 }
@@ -436,7 +435,7 @@ fn join_explicit_list_with_following_run<'t>(elements: &mut Vec<Element<'t>>) {
         for part in parts {
             match part {
                 GroupPart::Run(run) => rebuilt.extend(run),
-                GroupPart::List(list) => rebuilt.push(list),
+                GroupPart::List(list) => rebuilt.push(*list),
             }
         }
         let count = rebuilt.len();

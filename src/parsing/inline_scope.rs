@@ -1347,10 +1347,12 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
         &mut ordinal,
         &mut active,
         &mut trim_next_break,
-        false,
-        false,
         &mut None,
-        false,
+        LowerSeqFlags {
+            root_structural_boundary: false,
+            segment: false,
+            bare_root: false,
+        },
     );
     eject_segment_trailing_space(elements);
     drop_empty_inline_scopes(elements);
@@ -1388,10 +1390,12 @@ pub(crate) fn lower_wikidot_bibliography_scopes<'t>(bibliography: &mut Bibliogra
             &mut ordinal,
             &mut active,
             &mut trim_next_break,
-            false,
-            false,
             &mut None,
-            false,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+            },
         );
         eject_segment_trailing_space(elements);
         drop_empty_inline_scopes(elements);
@@ -3294,18 +3298,29 @@ fn keep_single_leading_break(run: &mut Vec<Element<'_>>) {
 /// boundary (emitted as a format segment); otherwise it becomes a format
 /// segment (formed), tagged for the stopped-pair family and the own-line
 /// opener family when applicable.
-#[allow(clippy::too_many_arguments)]
-fn seal_format_segment<'t>(
-    output: &mut Vec<Element<'t>>,
-    run: &mut Vec<Element<'t>>,
+struct FormatSegmentFlags {
     ctype: ContainerType,
-    formed: &mut bool,
     stop_at_list: bool,
     boundary_seen: bool,
     keep_leading_breaks: bool,
     wrap_lead: bool,
     keep_one_leading_break: bool,
+}
+
+fn seal_format_segment<'t>(
+    output: &mut Vec<Element<'t>>,
+    run: &mut Vec<Element<'t>>,
+    formed: &mut bool,
+    flags: FormatSegmentFlags,
 ) {
+    let FormatSegmentFlags {
+        ctype,
+        stop_at_list,
+        boundary_seen,
+        keep_leading_breaks,
+        wrap_lead,
+        keep_one_leading_break,
+    } = flags;
     let first_list = !boundary_seen;
     // Only runs after a boundary lose their leading breaks. The first
     // (pre-list) segment is styled — crossing or stopped — and live keeps the
@@ -3412,16 +3427,21 @@ fn segment_format_run<'t>(
             seal_format_segment(
                 &mut output,
                 &mut run,
-                ctype,
                 formed,
-                stop_at_list,
-                seen_list,
-                keep_all || prev_list_post_blank,
-                !seen_list
-                    && !stop_at_list
-                    && formed_chunk_wraps(&element)
-                    && !format_close_inside_list(&element, ctype),
-                mem::replace(&mut run_follows_blank_gap, false),
+                FormatSegmentFlags {
+                    ctype,
+                    stop_at_list,
+                    boundary_seen: seen_list,
+                    keep_leading_breaks: keep_all || prev_list_post_blank,
+                    wrap_lead: !seen_list
+                        && !stop_at_list
+                        && formed_chunk_wraps(&element)
+                        && !format_close_inside_list(&element, ctype),
+                    keep_one_leading_break: mem::replace(
+                        &mut run_follows_blank_gap,
+                        false,
+                    ),
+                },
             );
             let mut list = element;
             if let Element::List { attributes, .. } = &mut list
@@ -3449,13 +3469,18 @@ fn segment_format_run<'t>(
             seal_format_segment(
                 &mut output,
                 &mut run,
-                ctype,
                 formed,
-                stop_at_list,
-                seen_list,
-                mem::replace(&mut run_starts_after_code, false),
-                true,
-                mem::replace(&mut run_follows_blank_gap, false),
+                FormatSegmentFlags {
+                    ctype,
+                    stop_at_list,
+                    boundary_seen: seen_list,
+                    keep_leading_breaks: mem::replace(&mut run_starts_after_code, false),
+                    wrap_lead: true,
+                    keep_one_leading_break: mem::replace(
+                        &mut run_follows_blank_gap,
+                        false,
+                    ),
+                },
             );
             if let Some(kind) = format_kind_of(ctype) {
                 code.wikidot_code_format_wrappers.push(kind);
@@ -4579,11 +4604,13 @@ fn lower_root_sequence<'t>(
             &mut output,
             &mut paragraph_group,
             &mut pending,
-            valid,
-            ordinal,
-            active,
-            trim_next_break,
-            bib,
+            RootFlushState {
+                valid,
+                ordinal,
+                active,
+                trim_next_break,
+                bib,
+            },
             Some(&element),
             scope_closed_in_last_list,
         ) {
@@ -4859,10 +4886,12 @@ fn lower_root_sequence<'t>(
                 ordinal,
                 active,
                 trim_next_break,
-                false,
-                true,
                 bib,
-                false,
+                LowerSeqFlags {
+                    root_structural_boundary: false,
+                    segment: true,
+                    bare_root: false,
+                },
             );
             if !effects.scored_span_opened_unwrapped_at_start {
                 active.pend_all();
@@ -4958,10 +4987,12 @@ fn lower_root_sequence<'t>(
             ordinal,
             active,
             trim_next_break,
-            true,
-            true,
             bib,
-            true,
+            LowerSeqFlags {
+                root_structural_boundary: true,
+                segment: true,
+                bare_root: true,
+            },
         );
         if is_explicit_block_list {
             fold_scope_break_unit(&mut output, &mut sequence);
@@ -4977,11 +5008,13 @@ fn lower_root_sequence<'t>(
         &mut output,
         &mut paragraph_group,
         &mut pending,
-        valid,
-        ordinal,
-        active,
-        trim_next_break,
-        bib,
+        RootFlushState {
+            valid,
+            ordinal,
+            active,
+            trim_next_break,
+            bib,
+        },
         None,
         scope_closed_in_last_list,
     );
@@ -5205,21 +5238,31 @@ fn fold_scope_break_unit<'t>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct RootFlushState<'a, 'b, 't> {
+    valid: &'a BTreeSet<usize>,
+    ordinal: &'a mut usize,
+    active: &'a mut ActiveScopes<'t>,
+    trim_next_break: &'a mut bool,
+    bib: &'a mut Option<BibliographyLowering<'b, 't>>,
+}
+
 fn flush_root_pending<'t>(
     output: &mut Vec<Element<'t>>,
     paragraph_group: &mut Option<ParagraphGroup<'t>>,
     pending: &mut Vec<Element<'t>>,
-    valid: &BTreeSet<usize>,
-    ordinal: &mut usize,
-    active: &mut ActiveScopes<'t>,
-    trim_next_break: &mut bool,
-    bib: &mut Option<BibliographyLowering<'_, 't>>,
+    state: RootFlushState<'_, '_, 't>,
     next: Option<&Element<'t>>,
     // The block just appended to `output` closed an inline span/size scope
     // inside an explicit list's items (item 84(e)).
     scope_closed_in_last_list: bool,
 ) -> bool {
+    let RootFlushState {
+        valid,
+        ordinal,
+        active,
+        trim_next_break,
+        bib,
+    } = state;
     if pending.is_empty() {
         return false;
     }
@@ -5349,10 +5392,12 @@ fn flush_root_pending<'t>(
         ordinal,
         active,
         trim_next_break,
-        false,
-        true,
         bib,
-        !table_foster_precedes,
+        LowerSeqFlags {
+            root_structural_boundary: false,
+            segment: true,
+            bare_root: !table_foster_precedes,
+        },
     );
     drop_segment_trailing_space(&mut sequence);
     if crossed_close_abuts_list
@@ -6066,20 +6111,26 @@ fn collect_valid_pairs(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct LowerSeqFlags {
+    root_structural_boundary: bool,
+    segment: bool,
+    bare_root: bool,
+}
+
 fn lower_sequence<'t>(
     elements: &mut Vec<Element<'t>>,
     valid: &BTreeSet<usize>,
     ordinal: &mut usize,
     active: &mut ActiveScopes<'t>,
     trim_next_break: &mut bool,
-    root_structural_boundary: bool,
-    segment: bool,
     bib: &mut Option<BibliographyLowering<'_, 't>>,
-    // The sequence will be appended raw at block root (live renders no
-    // inline seam space there); all other call sites stay `false`.
-    bare_root: bool,
+    flags: LowerSeqFlags,
 ) -> SequenceEffects {
+    let LowerSeqFlags {
+        root_structural_boundary,
+        segment,
+        bare_root,
+    } = flags;
     split_code_children_of_format_containers(elements);
     let mut output = Vec::with_capacity(elements.len());
     let mut run = Vec::new();
@@ -6747,10 +6798,12 @@ fn lower_sequence<'t>(
                     active,
                     &mut last_run_outer_scope,
                     &mut run_has_content,
-                    inline_tag_for_ctype(kind.container_type()),
-                    ScopeKind::Format(kind),
-                    current,
-                    source.peek(),
+                    FlattenedScopeClose {
+                        tag: inline_tag_for_ctype(kind.container_type()),
+                        close_kind: ScopeKind::Format(kind),
+                        close_ordinal: current,
+                        next: source.peek(),
+                    },
                 );
             } else {
                 run.push(Element::Text(Cow::Borrowed(kind.close_marker())));
@@ -6783,10 +6836,12 @@ fn lower_sequence<'t>(
                     active,
                     &mut last_run_outer_scope,
                     &mut run_has_content,
-                    InlineTag::Span,
-                    ScopeKind::Color,
-                    current,
-                    source.peek(),
+                    FlattenedScopeClose {
+                        tag: InlineTag::Span,
+                        close_kind: ScopeKind::Color,
+                        close_ordinal: current,
+                        next: source.peek(),
+                    },
                 );
             } else {
                 run.push(text!("##"));
@@ -7378,10 +7433,12 @@ fn lower_bibliography_block<'t>(
             ordinal,
             active,
             trim_next_break,
-            false,
-            false,
             &mut None,
-            false,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+            },
         );
         eject_segment_trailing_space(elements);
         drop_empty_inline_scopes(elements);
@@ -8401,18 +8458,27 @@ fn parent_is_block_segment(element: &Element<'_>) -> bool {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct FlattenedScopeClose<'a, 't> {
+    tag: InlineTag,
+    close_kind: ScopeKind,
+    close_ordinal: usize,
+    next: Option<&'a Element<'t>>,
+}
+
 fn close_flattened_scope<'t>(
     output: &mut Vec<Element<'t>>,
     run: &mut Vec<Element<'t>>,
     active: &mut ActiveScopes<'t>,
     last_run_outer_scope: &mut RunMergeState,
     run_has_content: &mut bool,
-    tag: InlineTag,
-    close_kind: ScopeKind,
-    close_ordinal: usize,
-    next: Option<&Element<'t>>,
+    close: FlattenedScopeClose<'_, 't>,
 ) {
+    let FlattenedScopeClose {
+        tag,
+        close_kind,
+        close_ordinal,
+        next,
+    } = close;
     let next_starts_with_space =
         matches!(next, Some(Element::Text(text)) if text.starts_with(' '));
     let has_next = next.is_some();
@@ -9358,10 +9424,12 @@ fn lower_cell_like_inner<'t>(
         ordinal,
         &mut cell_active,
         &mut cell_trim,
-        false,
-        false,
         bib,
-        false,
+        LowerSeqFlags {
+            root_structural_boundary: false,
+            segment: false,
+            bare_root: false,
+        },
     );
     if preserve_foster_residual_newline {
         strip_trailing_space_from_vec_preserving_residual_newline(elements);
@@ -9415,10 +9483,12 @@ fn lower_wikidot_heading_barrier<'t>(
         ordinal,
         active,
         trim_next_break,
-        false,
-        segment,
         bib,
-        false,
+        LowerSeqFlags {
+            root_structural_boundary: false,
+            segment,
+            bare_root: false,
+        },
     );
     active.pend_all();
     for position in active.active_positions() {
@@ -9440,10 +9510,12 @@ fn lower_wikidot_heading_barrier<'t>(
         ordinal,
         active,
         trim_next_break,
-        false,
-        segment,
         bib,
-        false,
+        LowerSeqFlags {
+            root_structural_boundary: false,
+            segment,
+            bare_root: false,
+        },
     );
     active.suppress_scope_wrap = outer_suppress;
     active.suppress_scope_wrap_watermark = outer_watermark;
@@ -9650,10 +9722,12 @@ fn lower_children<'t>(
                 ordinal,
                 active,
                 trim_next_break,
-                false,
-                segment,
                 bib,
-                false,
+                LowerSeqFlags {
+                    root_structural_boundary: false,
+                    segment,
+                    bare_root: false,
+                },
             );
             active.suppress_scope_wrap = suppress;
             return true;
@@ -9682,10 +9756,12 @@ fn lower_children<'t>(
             ordinal,
             active,
             trim_next_break,
-            false,
-            segment,
             bib,
-            false,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment,
+                bare_root: false,
+            },
         );
         if segment {
             active.pend_all();
@@ -9801,10 +9877,12 @@ fn lower_children<'t>(
                 ordinal,
                 active,
                 trim_next_break,
-                false,
-                segment,
                 bib,
-                false,
+                LowerSeqFlags {
+                    root_structural_boundary: false,
+                    segment,
+                    bare_root: false,
+                },
             );
             saw_empty_inline_owner = effects.saw_empty_inline_owner;
         }

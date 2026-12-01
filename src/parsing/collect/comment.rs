@@ -184,12 +184,15 @@ where
     'r: 't,
 {
     let mut traversed = Vec::new();
-    let result = collect_comment_elided_keep_from_inner(
-        parser,
-        start,
+    let spec = CommentKeepSpec {
         closes,
         invalids,
         kind,
+    };
+    let result = collect_comment_elided_keep_from_inner(
+        parser,
+        start,
+        &spec,
         link_memo,
         &mut traversed,
     );
@@ -203,19 +206,27 @@ where
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+struct CommentKeepSpec<'a> {
+    closes: &'a [ParseCondition],
+    invalids: &'a [ParseCondition],
+    kind: Option<ParseErrorKind>,
+}
+
 fn collect_comment_elided_keep_from_inner<'r, 't>(
     parser: &mut Parser<'r, 't>,
     start: usize,
-    closes: &[ParseCondition],
-    invalids: &[ParseCondition],
-    kind: Option<ParseErrorKind>,
+    spec: &CommentKeepSpec<'_>,
     link_memo: Option<LinkTargetScanMemo>,
     traversed: &mut Vec<usize>,
 ) -> Result<(CommentElidedText<'t>, &'r ExtractedToken<'t>), ParseError>
 where
     'r: 't,
 {
+    let CommentKeepSpec {
+        closes,
+        invalids,
+        kind,
+    } = *spec;
     let mut comments = Vec::new();
 
     loop {

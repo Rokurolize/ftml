@@ -1325,15 +1325,14 @@ fn seal_hoisted_bare<'t>(
     }
 }
 
-#[allow(clippy::large_enum_variant)]
 enum HoistedSeq<'t> {
-    List(Element<'t>),
+    List(Box<Element<'t>>),
     Rest(Vec<Element<'t>>),
 }
 
 fn push_hoisted_seq<'t>(out: &mut Vec<HoistedSeq<'t>>, element: Element<'t>) {
     match element {
-        Element::List { .. } => out.push(HoistedSeq::List(element)),
+        Element::List { .. } => out.push(HoistedSeq::List(Box::new(element))),
         Element::Partial(PartialElement::ListItem(ListItem::Elements {
             elements,
             ..
@@ -1344,7 +1343,7 @@ fn push_hoisted_seq<'t>(out: &mut Vec<HoistedSeq<'t>>, element: Element<'t>) {
         }
         Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
             if matches!(*element, Element::List { .. }) {
-                out.push(HoistedSeq::List(*element));
+                out.push(HoistedSeq::List(element));
             }
         }
         other => match out.last_mut() {
@@ -1420,7 +1419,7 @@ fn collect_hoisted_chunk_item<'t>(
                 match part {
                     HoistedSeq::List(list) => {
                         seal_hoisted_bare(parts, current, &mut rest_run);
-                        match list {
+                        match *list {
                             Element::List {
                                 items,
                                 wikidot_explicit_block: false,

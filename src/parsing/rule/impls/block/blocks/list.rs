@@ -1492,13 +1492,12 @@ fn wikidot_blank_line_before(source: &str, content_start: usize) -> bool {
 /// MIDBLANK: one blank-delimited piece of pending mid literals. A run
 /// records whether a blank gap precedes it; anything not paragraph-safe
 /// (e.g. a formed div) is its own segment.
-#[allow(clippy::large_enum_variant)]
 enum WikidotBlankSegment<'t> {
     Run {
         elements: Vec<Element<'t>>,
         blank_before: bool,
     },
-    Other(Element<'t>),
+    Other(Box<Element<'t>>),
 }
 
 /// MIDBLANK: splits pending mid literals at source-anchored blank lines
@@ -1510,12 +1509,11 @@ enum WikidotBlankSegment<'t> {
 /// after a blank line. Elements store no spans, so the next content
 /// element's start comes from its borrowed text address, like the other
 /// source-anchored list scans.
-#[allow(clippy::disallowed_methods)]
 fn wikidot_split_blank_runs<'t>(
     source: &str,
     pending: Vec<Element<'t>>,
 ) -> Vec<WikidotBlankSegment<'t>> {
-    let source_ptr = source.as_ptr() as usize;
+    let source_ptr = super::source_base_ptr(source);
     let mut pending = pending;
     while pending.first().is_some_and(|element| {
         element.is_whitespace() || matches!(element, Element::LineBreaks(_))
@@ -1550,7 +1548,7 @@ fn wikidot_split_blank_runs<'t>(
         if !element.paragraph_safe() {
             flush_run(&mut segments, &mut run, &mut run_blank_before);
             cluster.clear();
-            segments.push(WikidotBlankSegment::Other(element));
+            segments.push(WikidotBlankSegment::Other(Box::new(element)));
             continue;
         }
         if !cluster.is_empty() {
@@ -1609,7 +1607,7 @@ fn wikidot_assemble_blank_runs(
     for segment in wikidot_split_blank_runs(source, std::mem::take(pending)) {
         match segment {
             WikidotBlankSegment::Run { elements, .. } => runs.push(elements),
-            WikidotBlankSegment::Other(element) => runs.push(vec![element]),
+            WikidotBlankSegment::Other(element) => runs.push(vec![*element]),
         }
     }
     if runs.len() <= 1 {
@@ -1645,7 +1643,7 @@ fn join_wikidot_mid_list_literals<'t>(
     for segment in segments {
         match segment {
             WikidotBlankSegment::Other(element) => {
-                item_elements.push(element);
+                item_elements.push(*element);
                 bare_after_other = true;
             }
             WikidotBlankSegment::Run {

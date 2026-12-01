@@ -41,7 +41,6 @@ impl WikidotInlineMarkers {
     }
 }
 
-/// Keeps the head scan constant per `##`, which keeps the whole pass linear.
 const MAX_COLOR_HEAD_TOKENS: usize = 32;
 
 pub(crate) fn is_marker(token: Token) -> bool {
@@ -274,8 +273,6 @@ fn list_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
     })
 }
 
-/// The [[span]] and [[size]] heads are inline scopes, not block pairs: the
-/// recursive rules reach the color markers inside their bodies.
 fn inline_scope_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
     block_name(tokens, index).is_some_and(|name| {
         name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("size")
@@ -368,9 +365,6 @@ pub(crate) fn compute_wikidot_inline_markers(
     let mut after_image = false;
     let mut prev_list_clean = false;
     let mut index = 0;
-    // (chunk start token, clean explicit-list barrier head token) pairs; the
-    // cross-list padded-opener rescue runs over them after the chunk scans so
-    // it cannot be overwritten by a later chunk's role assignments.
     let mut list_barriers: Vec<(usize, usize)> = Vec::new();
     while index < tokens.len() {
         let line_start = index == start || tokens[index - 1].token == Token::LineBreak;
@@ -571,8 +565,6 @@ fn rescue_padded_opener_across_list(
         if positions.len() < 2 {
             continue;
         }
-        // A role already assigned by the chunk scan (an interleaved or
-        // unpaired-marker emission) means the normal path owns this kind.
         if positions
             .iter()
             .any(|&index| markers.roles.contains_key(&tokens[index].span.start))
@@ -672,8 +664,6 @@ fn rescue_padded_opener_across_list(
     }
 }
 
-/// Whether the normal in-chunk first-fit would pair (or consume an empty pair
-/// of) this kind, in which case the rescue must not touch the chunk.
 fn chunk_scan_pairs(
     tokens: &[ExtractedToken<'_>],
     chunk_start: usize,
@@ -783,8 +773,6 @@ fn scan_chunk(
                 return;
             }
         }
-        // `****` is an empty strong pair. Wikidot deletes it on either side of
-        // a block. A single `**` has no partner, so it stays literal text.
         if marker_positions.len() == 2
             && marker_positions[1] == marker_positions[0] + 1
             && tokens[marker_positions[0]].token == Token::Bold
@@ -914,7 +902,6 @@ fn removed_bold_kept_for_footnote_rule(
     })
 }
 
-/// `M(|[^\s](?:.*[^\s])?)M` ungreedy, except that a strike has no empty form.
 fn pair_symmetric(scan: &mut ChunkScan<'_, '_>, token: Token, kind: InlineFormatKind) {
     let positions: Vec<usize> = scan
         .range
@@ -960,9 +947,6 @@ fn pair_symmetric(scan: &mut ChunkScan<'_, '_>, token: Token, kind: InlineFormat
     }
 }
 
-/// `{{({*?.*}*?)}}` with the U flag: the body runs to the first `}}`, and an
-/// adjacent `}}` extends it. Returns false for a stray `}` next to the close,
-/// which splits a token, so the chunk keeps its normal parse.
 fn pair_monospace(scan: &mut ChunkScan<'_, '_>) -> bool {
     let mut index = scan.range.start;
     while index < scan.range.end {

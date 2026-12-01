@@ -107,19 +107,12 @@ pub(crate) const WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_SENTINEL: &str =
 /// live's libtidy repair leaves a stray unclosed `<ul>` opener after the
 /// quote. On the last body element only; stripped when rendered.
 pub(crate) const WIKIDOT_QUOTE_LIST_REPAIR_MARKER: &str = "data-ftml-quote-list-repair";
-/// Marks the explicit list a blank quoted line reopened an anchor before, so
-/// the inline lowering repeats the empty anchor paragraph; stripped when
-/// rendered.
 pub(crate) const WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER: &str = "data-ftml-quote-blank-anchor";
 /// Lists the attributes whose Wikidot head value evaluated to empty, so the
 /// renderer emits `key=""` for them the way live does; stripped when rendered.
 pub(crate) const WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER: &str = "data-ftml-empty-value";
-/// Marks the empty centered paragraph left inside a div whose close tag sat
-/// alone on that centered line; stripped once inline-scope lowering has kept it.
 pub(crate) const WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER: &str =
     "data-ftml-centered-div-close-paragraph";
-/// Marks the empty centered paragraph whose whole source line was one of the
-/// self-removing four-character runs; stripped once inline-scope lowering has kept it.
 pub(crate) const WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER: &str =
     "data-ftml-centered-run-paragraph";
 pub(crate) const WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER: &str =
@@ -153,9 +146,6 @@ pub(crate) const WIKIDOT_WS_MONO_VANISH_MARKER: &str = "data-ftml-ws-mono-vanish
 /// ended collapsible head). The implicit label span is then produced by the
 /// inline-scope lowering instead of the heading renderer. Stripped when rendered.
 pub(crate) const WIKIDOT_HEADING_BARRIER_MARKER: &str = "data-ftml-heading-barrier";
-/// Marks a heading reopened inside a collapsible shell on its line. The
-/// renderer then emits the bare heading element instead of an implicit label
-/// span. Stripped when rendered.
 pub(crate) const WIKIDOT_HEADING_REOPEN_MARKER: &str = "data-ftml-heading-reopen";
 pub(crate) const WIKIDOT_HEADING_EMPTIED_MARKER: &str = "data-ftml-heading-emptied";
 /// Marks the first body paragraph after a collapsible head that ended a
@@ -176,10 +166,6 @@ pub(crate) const WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER: &str =
 /// `data-ftml-*` keys are omitted by the HTML builder).
 pub(crate) const WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER: &str =
     "data-ftml-span-list-close-tail-break";
-/// Sibling mark for the same close when the following span-content text is
-/// adjacent (no newline): the after-list paragraph appends bare and carries
-/// no inserted leading break. Consumed by inline-scope lowering; never
-/// rendered.
 pub(crate) const WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER: &str =
     "data-ftml-span-list-close-tail-bare";
 /// Sibling mark for the same close when the following span-content text
@@ -199,12 +185,6 @@ pub(crate) const WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER: &str =
 /// post-list continuation break when it fires. Never rendered.
 pub(crate) const WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER: &str =
     "data-ftml-span-list-close-tail-fold";
-/// Sibling mark for the same close when a blank gap then an explicit list
-/// follows it. Break-only tails are dropped entirely (no break, no
-/// paragraph): the rewrite pass removes the trapped break-only run.
-/// Content-bearing post-list tails keep the blank break inside the scope
-/// (`<span><strong>b</strong><br><br></span>`); the root-pass arms consume
-/// those and the rewrite pass only strips the leftover mark. Never rendered.
 pub(crate) const WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER: &str =
     "data-ftml-span-list-close-tail-blank";
 /// Marks an underline or strikethrough pair that closed beyond an explicit
@@ -242,10 +222,6 @@ pub(crate) const WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER: &str =
 /// bare segment). Consumed by inline-scope lowering; never rendered (all
 /// `data-ftml-*` keys are omitted by the HTML builder).
 pub(crate) const WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER: &str = "data-ftml-block-chunk-prefix";
-/// Sibling marks for that stopped pair's post-list tail: a single newline
-/// then the scope close (materialises a bare `<br>` after the list) or
-/// adjacent content text (the after-list paragraph appends bare, with no
-/// scope tags). Consumed by inline-scope lowering; never rendered.
 pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER: &str =
     "data-ftml-understrike-list-close-tail-break";
 pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER: &str =

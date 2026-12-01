@@ -24,15 +24,6 @@ impl WikidotCompatibilityFallbackOutput {
     }
 }
 
-/// Where a compatibility render's `[[html]]` blocks are served from, and
-/// what its SCPnet interwiki frames report.
-///
-/// Hosted blocks are looked up under the slug of the page whose saved
-/// render registered them. A page's own blocks register under the page
-/// itself, but a navigation bar renders in the viewed page's context while
-/// its blocks stay registered under the navigation page, so a navigation
-/// render names that page as the owner. The interwiki frames always
-/// report the page being viewed, as they do on Wikidot.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct WikidotHtmlBlockEmission<'a> {
     pub owner_page_slug: Option<&'a str>,
@@ -64,9 +55,6 @@ impl CompatCodeBlock {
     }
 }
 
-/// Locates complete Wikidot code blocks without consuming ambiguous input.
-///
-/// This is a compatibility boundary rather than a second wikitext parser. If a code-looking marker is malformed, nested, unmatched, or exceeds the bounded representation below, the entire scan fails closed. The caller must then render the original source literally so no text can disappear. FTML should eventually expose this as a delayed structure; Deepwell only retains the metadata here because hosted `/local--code/` resources require runtime persistence today.
 pub(crate) fn scan_compat_code_blocks(
     wikitext: &str,
 ) -> Result<Vec<CompatCodeBlock>, CompatCodeScanError> {

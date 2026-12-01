@@ -110,8 +110,6 @@ pub(crate) struct WikidotBlockPairs {
 }
 
 impl WikidotBlockPairs {
-    /// The byte range of the heading line containing the byte, if that byte is
-    /// on one. The range excludes the terminating break.
     pub(crate) fn heading_line_range(&self, byte: usize) -> Option<(usize, usize)> {
         let index = self
             .heading_ranges
@@ -127,7 +125,6 @@ impl WikidotBlockPairs {
         self.closer_end_bytes.get(&closer_byte).copied()
     }
 
-    /// Pairs whose head sits in the given byte range.
     pub(crate) fn heads_between(
         &self,
         from: usize,
@@ -142,11 +139,6 @@ impl WikidotBlockPairs {
         &self.pairs
     }
 
-    /// Whether a non-exhibited div pair whose recorded body is
-    /// whitespace-only covers `byte` (the byte lies between the pair's
-    /// body start and its closer). Only the midline pair surgery
-    /// records a body start on a non-exhibited pair, so this identifies
-    /// exactly those pairs.
     pub(crate) fn ws_body_pair_covers(&self, source: &str, byte: usize) -> bool {
         self.pairs.iter().any(|pair| {
             pair.kind == WikidotBlockKind::Div
@@ -203,7 +195,6 @@ impl WikidotBlockPairs {
             .any(|&(start, _)| from <= start && start < to)
     }
 
-    /// The greedy iframe URL tail that covers the byte, if any.
     pub(crate) fn greedy_range_covering(&self, byte: usize) -> Option<(usize, usize)> {
         let index = self
             .greedy_ranges
@@ -256,8 +247,6 @@ impl WikidotLiCrossKind {
             WikidotLiCrossKind::Div => "div",
             WikidotLiCrossKind::Collapsible => "collapsible",
             WikidotLiCrossKind::Note => "note",
-            // Align blocks accept =, >, <, ==; callers needing ancestor
-            // boundary acceptance must check all align names.
             WikidotLiCrossKind::Align => "=",
         }
     }
@@ -269,14 +258,10 @@ impl WikidotLiCrossKind {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WikidotLiCrossScan {
-    /// div/collapsible closer byte -> (paired kind, crossed through list
-    /// structure). Breached-outer pairs are always crossed.
     pub(crate) divcoll_pairs: BTreeMap<usize, (WikidotLiCrossKind, bool)>,
     /// `li`/`ul`/`ol` closer bytes live drops as redundant.
     pub(crate) redundant: BTreeSet<usize>,
-    /// `[[li]]` open bytes needing an implicit nested list.
     pub(crate) implicit_li: BTreeSet<usize>,
-    /// Scanned region (after the outer head through its closer or input end).
     pub(crate) region_start: usize,
     pub(crate) region_end: usize,
     /// g10: the FIRST `[[/ul]]`/`[[/ol]]` of the same literal tail, the
@@ -296,11 +281,6 @@ pub(crate) struct WikidotLiCrossScan {
     /// `<ul><li style="list-style: none">` (gtr3-ol family); a vanished
     /// `[[/ul]]` leaves the remainder bare. Subset of `tail_list_close`.
     pub(crate) tail_ol_close: Option<usize>,
-    /// g10res: byte at which the line of the vanished tail `[[/li]]` starts,
-    /// when that closer ends a run of 3+ consecutive own-line `[[/li]]`s
-    /// (q-three-li, four-li probes). The vanished closer then also eats the
-    /// break before it (after the last literal `[[/li]]`); shorter runs and
-    /// non-adjacent closers keep it (g10i, three-li-spread probes).
     pub(crate) tail_li_pre_join: Option<usize>,
     /// g10res: `ParagraphBreak` positions stepped over in the literal tail
     /// AFTER `tail_list_close` was set (t-blank-in-tail probe). Live keeps
@@ -480,9 +460,6 @@ struct Event {
     body_start_byte: usize,
 }
 
-/// Whether the byte range `start..end` lies inside a `{{...}}` span on the
-/// given source line. Spans pair sequentially: a `{{` opens a span and the
-/// next `}}` closes it (monospace does not nest).
 fn brace_span_covers(
     source: &str,
     line_start: usize,
@@ -603,18 +580,9 @@ struct Scanner<'t> {
     heading_line_end_bytes: Vec<usize>,
     heading_ranges: Vec<(usize, usize)>,
     head_dropped: Vec<bool>,
-    /// Div heads the scan read but rejected on position (mid-line or
-    /// heading-line). Exhibited-opener surgery in `scan_segment` re-judges
-    /// the ones sitting inside a `{{...}}` span.
     rejected_div_heads: Vec<(usize, usize)>,
-    /// Div heads a surplus of later closers activates even though the head
-    /// does not end its line. Their own-line closers are consumed with the
-    /// head and must not pair.
     surplus_div_heads: BTreeSet<usize>,
     vanishing_div_closers: BTreeSet<usize>,
-    /// Div pairings forced by the exhibited-opener surgery for the
-    /// segment currently being paired: (head token, closer token).
-    /// Drained by `pair_events` for the same segment.
     forced_div_pairs: Vec<(usize, usize)>,
     module_closers: Vec<usize>,
     iftags_closers: Vec<usize>,
@@ -626,9 +594,6 @@ struct Scanner<'t> {
     >,
     measure_guard: std::cell::Cell<usize>,
     measure_guard_trips: std::cell::Cell<usize>,
-    /// Number of enclosing `find_tab_end` scans. Greater than zero means the
-    /// measure in progress runs inside a tab body, so a view's closer scan
-    /// must not steal the enclosing (earlier) view's closer."""
     tab_body_scan_depth: std::cell::Cell<u32>,
     tabview_banned_lines: Vec<bool>,
     footnote_body_depth: usize,
@@ -1025,7 +990,6 @@ impl<'t> Scanner<'t> {
                         segment_head_name(self.tokens, index, false)
                         && self.source[name].eq_ignore_ascii_case("footnote")
                     {
-                        // Nested footnote heads cannot close this body.
                         index = name_end + 1;
                         continue;
                     }
@@ -2036,7 +2000,6 @@ impl<'t> Scanner<'t> {
         // bit; every other pipe-head pair renders its interior.
         let mut dropped_heads = Vec::new();
         self.pairs.retain(|pair| {
-            // closer_byte is populated below; read the span directly.
             let closer_byte = self.tokens[pair.closer].span.start;
             let head_end_byte = self.tokens[pair.head_end - 1].span.end;
             let head_line_end = self.source[head_end_byte..]
@@ -2459,9 +2422,6 @@ impl<'t> Scanner<'t> {
         let div_events: Vec<&Event> =
             div_positions.iter().map(|&index| &events[index]).collect();
         let simple_pairs = pair_nest(&div_events);
-        // Owned copy of the plain div pairings (head token -> closer token)
-        // so the promoted terminator search can consult them after `events`
-        // is rewritten without re-borrowing `div_events`.
         let simple_pair_tokens: Vec<(usize, usize)> = simple_pairs
             .iter()
             .map(|&(h, c)| (div_events[h].head, div_events[c].closer))
@@ -2489,8 +2449,6 @@ impl<'t> Scanner<'t> {
             }
         };
         for (ox_token, ox_end_token) in candidates {
-            // A head the midline pair surgery already paired forms a
-            // real pair; it is not an exhibited opener to promote.
             if events
                 .iter()
                 .any(|event| !event.is_close && event.head == ox_token)
@@ -2537,9 +2495,6 @@ impl<'t> Scanner<'t> {
                         )
                 })
                 .map(|(_, event)| event.closer);
-            // Count closers from the exhibited opener when there is no
-            // same-line closer: the "at least a second closer" test below
-            // is relative to whichever anchor starts the promotion.
             let ref_token = cx_token.unwrap_or(ox_token);
             // A complete div pair lying strictly between the exhibited
             // head and an exhibited closer is real structure, not
@@ -2665,9 +2620,6 @@ impl<'t> Scanner<'t> {
                     }
                 }
             }
-            // Find the head terminator: the first block head or div
-            // closer after the exhibited opener. Its end byte is where
-            // the promoted body starts.
             let mut spent_closer: Option<usize> = None;
             let mut body_start_byte: Option<usize> = None;
             let mut terminator_index: Option<usize> = None;
@@ -2714,7 +2666,6 @@ impl<'t> Scanner<'t> {
             };
             let promoted_closer_token = modified[promoted_closer].closer;
             modified[insert_at].body_start_byte = body_start_byte;
-            // Drop the inner pair events consumed with the promoted head.
             let mut flattened_tokens: std::collections::HashSet<usize> =
                 std::collections::HashSet::new();
             if m2_path {
@@ -2748,10 +2699,6 @@ impl<'t> Scanner<'t> {
                         .then_some(event.closer)
                 })
             });
-            // Drop the spent closer and the div heads inside the
-            // promoted range: the spent closer is consumed with the
-            // head, and interior div heads are flattened, so neither
-            // may pair.
             let mut rewritten: Vec<Event> = Vec::with_capacity(modified.len());
             for (index, event) in modified.into_iter().enumerate() {
                 if Some(index) == spent_closer {
@@ -2782,11 +2729,6 @@ impl<'t> Scanner<'t> {
                 }
                 rewritten.push(event);
             }
-            // The promoted pairing cannot be left to pair_nest: with
-            // the spent closer dropped, the segment has more div heads
-            // than closers, and pair_nest discards the rightmost
-            // surplus head, which is the promoted opener itself. Force
-            // the pairing in pair_events instead.
             self.forced_div_pairs
                 .push((ox_token, promoted_closer_token));
             *events = rewritten;
@@ -2976,8 +2918,6 @@ impl<'t> Scanner<'t> {
                         body_start_byte: 0,
                     });
                 } else {
-                    // Read but rejected (heading-line, mid-line): the scan
-                    // saw this head, so descent may still judge it stolen.
                     self.head_event_bytes.insert(self.tokens[i].span.start);
                     if kind == WikidotBlockKind::Div {
                         self.rejected_div_heads.push((i, head.head_end));
@@ -2987,13 +2927,6 @@ impl<'t> Scanner<'t> {
                 head.head_end
             }
             _ => {
-                // A module head only skips its body when it can actually
-                // form, i.e. it starts its line (modulo quote markers). A
-                // `[[module ...]]` exhibited mid-line (inside a paragraph,
-                // a monospace span or a color span) never forms, so the
-                // text up to the next `[[/module]]` token is ordinary
-                // content: skipping it would swallow real block heads and
-                // closers in between and mis-pair the enclosing blocks.
                 if rule_name == "block-module"
                     && self.line_prefix_clean(i)
                     && let Some(next) = self.module_skip(i, &head, end)
@@ -3265,9 +3198,6 @@ impl<'t> Scanner<'t> {
     }
 }
 
-/// Pair div events, honoring the exhibited-opener surgery's forced
-/// pairs: each forced (head token, closer token) pair is emitted
-/// directly, and the remaining events pair by the usual stack rule.
 fn pair_div_with_forced(
     evs: &[&Event],
     forced: &mut Vec<(usize, usize)>,
@@ -3296,8 +3226,6 @@ fn pair_div_with_forced(
     out
 }
 
-/// The (head token, closer token) pairs one kind receives from a
-/// segment's events, mirroring pair_events' per-kind pairing rule.
 fn segment_kind_pairs(events: &[Event], kind: WikidotBlockKind) -> Vec<(usize, usize)> {
     let evs: Vec<&Event> = events.iter().filter(|event| event.kind == kind).collect();
     if evs.is_empty() {
@@ -3314,8 +3242,6 @@ fn segment_kind_pairs(events: &[Event], kind: WikidotBlockKind) -> Vec<(usize, u
         .collect()
 }
 
-/// Insert an event keeping the segment's events in token order (the
-/// order pair_events' per-kind filters expect).
 fn insert_event_in_token_order(events: &mut Vec<Event>, new_event: Event) {
     let key = |event: &Event| {
         if event.is_close {
@@ -3795,8 +3721,6 @@ impl<'t> Scanner<'t> {
                     && skip_module_bodies
                     && self.line_prefix_clean(j)
                 {
-                    // Same line-start gate as the top-level scan: a
-                    // mid-line module exhibit has no body to skip.
                     self.module_skip(j, &head, limit)
                 } else {
                     Some(head.head_end)
@@ -4233,10 +4157,6 @@ impl<'t> Scanner<'t> {
                     match self.classify(&close).and_then(Self::kind_of) {
                         Some(WikidotBlockKind::TabView) => return false,
                         Some(WikidotBlockKind::Tab) => {
-                            // The enclosing tab's own close: an attached
-                            // view closer right after it is the enclosing
-                            // view's closer (no surviving tab section is
-                            // needed in addition to it).
                             let Some(after) =
                                 self.skip_structure_space(close.head_end, limit)
                             else {
@@ -4296,11 +4216,6 @@ impl<'t> Scanner<'t> {
         result
     }
 
-    /// T1: mirror of the consumer's single-separator tab-title failure
-    /// (`WikidotHeadSpaceRegion::SingleSeparator` in `parse_tab`). A tab head
-    /// whose argument region (comments stripped) is exactly one space or one
-    /// newline fails; the tree keeps it as failed content, never a Tab, so
-    /// the scan predicts no pair for it while still scanning its body.
     fn tab_head_failed_title(&self, head: &HeadRead) -> bool {
         let Some(name_token) = self.tokens.get(head.name_end) else {
             return false;
@@ -4438,13 +4353,6 @@ impl<'t> Scanner<'t> {
             .is_some_and(|name| name.eq_ignore_ascii_case("footnoteblock"))
     }
 
-    /// T1: scan a failed tab head's body for nested real tabs. A failed
-    /// outer tab containing a good inner tab still forms the inner (T2),
-    /// so unlike `find_tab_end` (which skips nested heads) this pairs good
-    /// inner heads into the measure and recurses into failed ones. End
-    /// detection mirrors `find_tab_end`: the first tab closer ends the
-    /// body, a tabview closer or the limit bails. Returns
-    /// (body_end, closer, closer_end) like `find_tab_end`.
     fn scan_failed_tab_body(
         &self,
         start: usize,
@@ -4580,8 +4488,6 @@ impl<'t> Scanner<'t> {
                     continue;
                 }
                 if !last_tab_close {
-                    // Not attached: the closer stays literal body content and
-                    // the scan continues toward a later attached closer.
                     pos = close.head_end;
                     continue;
                 }
@@ -4613,10 +4519,6 @@ impl<'t> Scanner<'t> {
             if self.line_head_indented(pos) || self.quote_depth_outside(pos, head_depth) {
                 return None;
             }
-            // T1: stray tab closers are failed content, not heads. The
-            // consumer skips them without failing the view; mirror that
-            // instead of bailing the whole view prediction. A stray closer
-            // anchors a following view closer, but cannot open the body.
             let tab_head = match self.read_kind_head(pos, WikidotBlockKind::Tab) {
                 Some(tab_head) => tab_head,
                 None => {
@@ -4691,10 +4593,6 @@ impl<'t> Scanner<'t> {
         }
     }
 
-    /// Skip one significant view-body content construct while searching for
-    /// the attached closer of a recovering tabview. Regular block heads stay
-    /// literal (the consumer's tab view body only forms tabs as structure), so
-    /// only their head tokens are skipped; opaque constructs are skipped whole.
     fn skip_tabview_content(&self, pos: usize, limit: usize) -> Option<usize> {
         if let Some(zone_end) = self.zone_end(pos) {
             return Some(zone_end.min(limit));
@@ -5035,8 +4933,6 @@ mod tests {
                                 if let Some(items) =
                                     map.get("data").and_then(|d| d.as_array())
                                 {
-                                    // T1: count real tabs only. Failed heads
-                                    // form content runs, never Tab pairs.
                                     let tabs = items
                                         .iter()
                                         .filter(|item| item.get("label").is_some())

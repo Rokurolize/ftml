@@ -245,8 +245,6 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
         Element::TableOfContents { .. } => {}
         Element::Footnote(index) => {
             if ctx.title_mode() {
-                // The rendered heading joins the reference number to the
-                // preceding text, so drop any whitespace between them.
                 if ctx.settings().layout.legacy() {
                     let trimmed =
                         ctx.buffer().trim_end_matches([' ', '\t', '\n', '\r']).len();
@@ -268,8 +266,6 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
         Element::Date { value, format, .. } => {
             let formatted = if ctx.settings().layout.legacy() {
                 if ctx.title_mode() {
-                    // Table-of-contents entries show the rendered heading,
-                    // whose static date text always uses the default format.
                     value.format_or_default_wikidot(
                         Some(crate::tree::WIKIDOT_DEFAULT_DATE_FORMAT),
                         "en",
@@ -290,14 +286,11 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
         }
         Element::Math { .. } => {}
         Element::MathInline { latex_source } => {
-            // Table-of-contents entries show the rendered heading text,
-            // where inline math reads as its dollar-delimited source.
             if ctx.title_mode() && ctx.settings().layout.legacy() {
                 str_write!(ctx, "${latex_source}$");
             }
         }
         Element::EquationReference(name) => {
-            // The rendered anchor carries no text, so neither does the entry.
             if !(ctx.title_mode() && ctx.settings().layout.legacy()) {
                 str_write!(ctx, "[{name}]");
             }
@@ -330,9 +323,6 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
     }
 }
 
-/// Render a user reference as table-of-contents entry text, mirroring the
-/// rendered heading: the anonymous name reads as "Anonymous", a missing user
-/// reads as the full error sentence, and any other name reads as authored.
 fn render_user_title(ctx: &mut TextContext, name: &str) {
     use crate::render::UserInfoResolver as _;
 

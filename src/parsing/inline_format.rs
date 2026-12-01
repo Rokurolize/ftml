@@ -203,8 +203,6 @@ fn normalize_sequence_scoped<'t>(
     elements: &mut Vec<Element<'t>>,
     inside_monospace: bool,
 ) {
-    // Parser-emitted events mean the pairing scan already resolved this sequence,
-    // so a marker left as text here has no partner for a repair pass to find.
     if !elements.iter().any(is_format_event) {
         normalize_sequence_passes(elements, inside_monospace);
     }
@@ -332,9 +330,6 @@ fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t
     }
 }
 
-/// Take the list's source-pad marker: the close token was followed by
-/// whitespace on the first tail content's line (see
-/// WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER).
 fn list_has_tail_lead_space(element: &mut Element<'_>) -> bool {
     let Element::List { attributes, .. } = element else {
         return false;
@@ -369,8 +364,6 @@ fn join_explicit_list_with_following_run<'t>(elements: &mut Vec<Element<'t>>) {
             index += 1;
             continue;
         }
-        // The marker is tooling for this join only: take it even when no run
-        // follows so it can never reach the tree.
         let head_tail_lead_space = list_has_tail_lead_space(&mut elements[index]);
         let mut end = index + 1;
         while end < elements.len() {
@@ -388,10 +381,6 @@ fn join_explicit_list_with_following_run<'t>(elements: &mut Vec<Element<'t>>) {
             index += 1;
             continue;
         }
-        // Only join when the following run can carry a marker pair: grouping a
-        // list with a marker-free tail would run the segment normalization
-        // passes on the items early (dash conversion before the pre-list run
-        // could pair), and cannot create a tail pair anyway.
         if !stream_has_pairing_material(&elements[index + 1..end]) {
             index += 1;
             continue;
@@ -516,8 +505,6 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
     let mut normalized = Vec::with_capacity(elements.len());
     let mut index = 0;
     for mut element in mem::take(elements) {
-        // Held raw; the advanced table's foster join (or its gate-fail
-        // path, which normalizes them like the visit would) owns them.
         if defer[index] {
             normalized.push(element);
             index += 1;
@@ -549,11 +536,6 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
     *elements = normalized;
 }
 
-/// Indices of `WikidotFoster` partials that form the contiguous run an
-/// advanced table's foster join consumes (its backward scan only matches
-/// fosters and line breaks). Those tails must reach the join
-/// un-normalized: their own `--` is claimed by pairing first, and a
-/// standalone visit would dash-convert it before the join runs.
 fn foster_deferral_indices<'t>(elements: &[Element<'t>]) -> Vec<bool> {
     let mut defer = vec![false; elements.len()];
     for index in 0..elements.len() {
@@ -752,10 +734,6 @@ fn normalize_sequence_passes<'t>(
             | repair_strike_shed_pairs_pass(elements)
             | repair_script_split_close_pass(elements)
             | repair_script_pairs_pass(elements);
-        // A monospace container's children are already owned content:
-        // literal brace text there is content, never an unclosed opener
-        // waiting for a link close, so the link-close repair must not
-        // re-pair braces inside it.
         if !inside_monospace {
             changed |= repair_trapped_opener_pass(elements);
             changed |= repair_monospace_split_close_pass(elements);
@@ -1561,7 +1539,6 @@ fn strike_split_close(
 
 fn repair_strike_shed_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let mut input = take_elements(elements);
-    // Both repeated forward searches are answered from one suffix sweep each.
     let next_close = strike_shed_close_candidates(&input);
     let next_link =
         next_matching_indices(&input, |_, element| element_contains_link(element));
@@ -1623,7 +1600,6 @@ fn strike_shed_opener(
     Some((1, run_len - 2))
 }
 
-/// Suffix array of positions whose text can close a shed strike.
 fn strike_shed_close_candidates(input: &[Option<Element<'_>>]) -> Vec<Option<usize>> {
     next_matching_indices(input, |index, element| {
         if index == 0 || dash_marker_occupies_its_line_at(input, index) {
@@ -1650,10 +1626,6 @@ fn strike_shed_close(
     next_link: &[Option<usize>],
 ) -> Option<(usize, String, String)> {
     let first = opener + opener_len;
-    // The single forward scan the original performed is now two suffix
-    // lookups: the first candidate close, then the first link at or after the
-    // opener. Only that first close is considered: when no link precedes it
-    // the original gives up instead of looking further.
     let mut close = next_close.get(first).copied().flatten()?;
     let mut pieces = strike_shed_close_at(input, close)?;
     if close == first && pieces.0.is_empty() {
@@ -1683,11 +1655,6 @@ pub(crate) fn element_contains_link(element: &Element<'_>) -> bool {
             .is_some_and(|children| children.iter().any(element_contains_link))
 }
 
-/// Prefix counts of "element contains a link", so a range query
-/// elements[start..end].iter().any(element_contains_link) costs O(1)
-/// instead of rescanning the range for every candidate the repair passes
-/// consider. Without this, a container holding many marker candidates but
-/// no link walks its whole child list once per candidate.
 fn link_prefix_counts(elements: &[Element<'_>]) -> Vec<usize> {
     let mut counts = Vec::with_capacity(elements.len() + 1);
     counts.push(0);
@@ -1699,7 +1666,6 @@ fn link_prefix_counts(elements: &[Element<'_>]) -> Vec<usize> {
     counts
 }
 
-/// link_prefix_counts over an input whose slots are taken as repairs run.
 fn taken_link_prefix_counts(elements: &[Option<Element<'_>>]) -> Vec<usize> {
     let mut counts = Vec::with_capacity(elements.len() + 1);
     counts.push(0);
@@ -1713,9 +1679,6 @@ fn taken_link_prefix_counts(elements: &[Option<Element<'_>>]) -> Vec<usize> {
     counts
 }
 
-/// For every position, the next index at or after it whose element matches
-/// the predicate. One O(n) sweep replaces the per-opener forward scans that
-/// repeated repair passes would otherwise replay over the same suffix.
 fn next_matching_indices<'t>(
     elements: &[Option<Element<'t>>],
     matches: impl Fn(usize, &Element<'t>) -> bool,
@@ -1906,8 +1869,6 @@ fn script_split_close(
 
 fn repair_script_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let mut input = take_elements(elements);
-    // Every opener would otherwise rescan the same suffix for a closer; one
-    // suffix sweep per script marker answers all of them.
     let next_superscript = script_pair_candidates(&input, FormatKind::Superscript);
     let next_subscript = script_pair_candidates(&input, FormatKind::Subscript);
     let mut output = Vec::with_capacity(input.len());
@@ -1953,7 +1914,6 @@ fn repair_script_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     changed
 }
 
-/// Suffix array of positions whose text can close a script span for `kind`.
 fn script_pair_candidates(
     input: &[Option<Element<'_>>],
     kind: FormatKind,
@@ -2083,9 +2043,6 @@ fn monospace_split_close(children: &[Element<'_>]) -> Option<(usize, String, Str
 
 fn repair_monospace_link_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let mut input = take_elements(elements);
-    // Both repeated searches of this pass are answered from one sweep each:
-    // the next child that can close a monospace span, and link presence in
-    // the span between an opener and that close.
     let links = taken_link_prefix_counts(&input);
     let next_close = next_matching_indices(&input, |_, element| {
         text(element).is_some_and(|value| monospace_close_split(value).is_some())
@@ -2101,12 +2058,7 @@ fn repair_monospace_link_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool
         let close = is_opener
             .then(|| monospace_link_close(&input, index, &next_close))
             .flatten()
-            .filter(|(close, _, _)| {
-                // This repair exists to close a monospace span that the
-                // base parser left open over a URL (issue #833). Brace
-                // text around anything else is already owned content.
-                links[*close] != links[index + 1]
-            });
+            .filter(|(close, _, _)| links[*close] != links[index + 1]);
         let Some((close, prefix, suffix)) = close else {
             output.push(take_element(&mut input, index));
             index += 1;
@@ -2233,11 +2185,6 @@ enum Expansion {
     Color,
 }
 
-/// Format kinds whose parsed containers are re-paired as marker edges.
-/// Bold, italics and underline are the symmetric literal markers that always
-/// participate; strikethrough joins them because the parser can steal its
-/// open or close marker into a nested container, leaving the real partner as
-/// literal dash text.
 const EDGE_MARKERS: [InlineFormatKind; 4] = [
     InlineFormatKind::Bold,
     InlineFormatKind::Italics,
@@ -2324,9 +2271,6 @@ fn normalize_segment_container_with_foster<'t>(
         .iter()
         .any(|segment| stream_has_pairing_material(segment))
     {
-        // Deferred fosters were held raw so the tail markers could be
-        // paired first; with no pairing material anywhere, normalize
-        // them exactly as the standalone visit would have.
         for element in &mut fosters_split {
             visit_children_mut(element, &mut normalize_sequence);
         }
@@ -2343,10 +2287,6 @@ fn normalize_segments<'t>(segments: &mut [&mut Vec<Element<'t>>], seed_scope: us
     normalize_segments_inner(segments, None, seed_scope, None);
 }
 
-/// Normalize a segment group whose segment at `tail_pad_segment` starts right
-/// after an explicit list whose close token was followed by source whitespace
-/// (see WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER). The pad decides whether a
-/// marker that opens that segment may close a pair.
 fn normalize_segments_with_tail_pad<'t>(
     segments: &mut [&mut Vec<Element<'t>>],
     seed_scope: usize,
@@ -2459,8 +2399,6 @@ fn table_cell_segment<'a, 't>(
 #[derive(Clone, Copy, Default)]
 struct ProjFlagCtx {
     in_native_list: bool,
-    /// Whether the current position sits inside an explicit-list item, and
-    /// whether that (nearest) item contains a native list.
     explicit_item_has_native: Option<bool>,
     /// Identity of the native-list chunk (0 = outside every native list).
     /// A native list's chunk is its whole nesting family: nested lists
@@ -2471,9 +2409,6 @@ struct ProjFlagCtx {
     /// native list do not pair with markers inside it. Explicit lists are
     /// transparent to the chunk.
     list_scope: usize,
-    /// Allocator for native-list chunk identities, threaded across the
-    /// segments of one segment group so distinct native lists get
-    /// distinct identities.
     next_list_scope: usize,
 }
 
@@ -2636,10 +2571,6 @@ fn stream_has_pairing_material(elements: &[Element<'_>]) -> bool {
     })
 }
 
-/// Whether a single stream element counts as segment pairing material:
-/// the usual sequence material, plus the raw `--`/`^^`/`,,` markers,
-/// which the segment (not sequence) pairing must see to claim them
-/// across items before dash conversion or the script-level passes.
 fn stream_marker_text_family(element: &Element<'_>) -> bool {
     if sequence_has_pairing_material(std::slice::from_ref(element)) {
         return true;
@@ -2919,8 +2850,6 @@ fn repair_literal_marker_pairs_segments<'t>(
     }
     let segment_starts: Vec<usize> =
         ranges.iter().skip(1).map(|(start, _)| *start).collect();
-    // The pad belongs to the segment's first real content, not to leading
-    // whitespace/break text the tail may still carry ("]]\n __ d").
     let padded_start = tail_pad_segment
         .and_then(|segment| ranges.get(segment))
         .and_then(|(start, end)| {
@@ -3120,16 +3049,6 @@ fn repair_literal_marker_pairs_segments_with_foster<'t>(
         // opener has no explicit context and stays literal.
         let opener_in_cell_list_context = flag.explicit_item_has_native.is_some()
             && (flag.in_native_list || flag.explicit_item_has_native == Some(false));
-        // The fostered scope only flows when the opener's native list
-        // reaches the splice: any real content outside a native list
-        // between the opener and the end of the cell (a plain non-list
-        // line such as `zzz` after the nested list) ends the native
-        // list's chunk, and its fostered closer never joins it. This
-        // barrier governs openers that sit inside a native-list chunk:
-        // an opener outside every native list (an explicit item with
-        // no native list at all) has no native chunk to end, so text
-        // after it inside its own item (the `x` of splicenolist) flows
-        // with it and never breaks.
         let flow_broken = flag.list_scope != 0
             && projection[*open + 1..foster_start].iter().enumerate().any(
                 |(offset, item)| {
@@ -3645,8 +3564,6 @@ impl PairSegmentCtx<'_> {
     }
 }
 
-/// The projection context a symmetric pair scan needs: the native-list chunk
-/// flags plus the segment boundaries/pad position.
 #[derive(Clone, Copy, Default)]
 struct PairScopes<'a> {
     flags: Option<&'a [ProjFlags]>,
@@ -3747,9 +3664,6 @@ fn pair_symmetric_markers<'t>(
                 }
             }
             Some(open_index) => {
-                // The native-list scope barrier: a closer in another
-                // chunk than the opener was left for cannot close it,
-                // exactly as when an explicit barrier intervenes.
                 if !same_scope(open_index, index) && !is_foster_cross(open_index, index) {
                     open = None;
                     continue;
@@ -3909,7 +3823,6 @@ fn pair_monospace_markers<'t>(
                 }
             }
             Some(open_index) => {
-                // Same native-list scope barrier as `pair_symmetric_markers`.
                 if scopes.is_some_and(|flags| {
                     flags[open_index].list_scope != flags[index].list_scope
                 }) && !foster_start
@@ -3972,8 +3885,6 @@ fn pair_color_markers<'t>(
     roles: &mut [Option<PairRole<'t>>],
     segments: PairSegmentCtx<'_>,
 ) -> bool {
-    // Container edge siblings: a color container whose open edge is a head
-    // knows the position of its parsed close marker.
     let mut color_edges: Vec<Option<usize>> = vec![None; projection.len()];
     let mut stack: Vec<usize> = Vec::new();
     for (index, item) in projection.iter().enumerate() {
@@ -4259,10 +4170,6 @@ fn dash_unit(element: &Element<'_>, admit_link: bool) -> DashUnit {
             let Some(shell) = FormatShell::from_element(element) else {
                 return DashUnit::Barrier;
             };
-            // Triage2: mirrors the dash_flatten_shell material clause. Bold,
-            // Italics, and Underline shells holding a sole nested
-            // strikethrough are Barriers (flatten candidates), not
-            // transparent Atoms, so `--a **--b--**` pairs across the shell.
             if shell.kind() == FormatKind::Strike
                 || subtree_has_dash_pair(element)
                 || (matches!(

@@ -43,11 +43,8 @@ pub(crate) const WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL: &str =
 /// crossed owner close (BRIEF-RM83 shapes 2/3, BRIEF-RMRES u2r-ol).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WikidotCrossedCloseSentinel {
-    /// Keep the crossed frame's post-close break.
     Break,
-    /// Emit the closed bullet anchor item before a keep-class block follower.
     OlTail,
-    /// Emit the unclosed bullet anchor list that absorbs the remaining tail.
     OlOpen,
 }
 
@@ -215,9 +212,6 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
         before += rel;
         let skipped = skip_past_literal(literal, before, head_line_start);
         if skipped != before {
-            // The `[[` found lies inside a literal region, so it is not
-            // markup: resume the search from the region's end rather than
-            // classifying (and stepping over) whatever follows the region.
             before = skipped;
             if before >= head_line_start {
                 break;
@@ -273,9 +267,6 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
         pos += rel;
         let skipped = skip_past_literal(literal, pos, limit);
         if skipped != pos {
-            // The `[[` found lies inside a literal region, so it is not
-            // markup: resume the search from the region's end rather than
-            // classifying (and stepping over) whatever follows the region.
             pos = skipped;
             if pos >= limit {
                 break;
@@ -370,10 +361,6 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
             pos += rel;
             let skipped = skip_past_literal(literal, pos, tail_limit);
             if skipped != pos {
-                // The `[[` found lies inside a literal region, so it is
-                // not markup: resume the search from the region's end
-                // rather than classifying (and stepping over) whatever
-                // follows the region.
                 pos = skipped;
                 if pos >= tail_limit {
                     break;
@@ -383,11 +370,9 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
 
             if marker_extent_ignore_case(source, pos, b"[[/div]]") {
                 if depth == div_depth {
-                    // Settles one of the span's own openers.
                     crossing = true;
                     break;
                 }
-                // Settles a tail opener; div_depth itself never does this.
                 depth -= 1;
                 pos += "[[/div]]".len();
                 continue;
@@ -822,7 +807,6 @@ fn matching_bibliography_opener(lower: &str, closer_start: usize) -> Option<usiz
     found
 }
 
-/// Whether the line starts with a `[[li]]` or `[[li args]]` opener.
 fn is_wikidot_list_item_line(trimmed: &str) -> bool {
     let lowercase = trimmed.to_ascii_lowercase();
     let Some(rest) = lowercase.strip_prefix("[[li") else {
@@ -849,7 +833,6 @@ fn footnoteblock_in_single_bracket_url(text: &str, start: usize) -> bool {
     false
 }
 
-/// Byte range of the first `[[footnoteblock]]` or `[[footnoteblock args]]`.
 fn first_footnoteblock_range(text: &str) -> Option<(usize, usize)> {
     const NEEDLE: &[u8] = b"[[footnoteblock";
     let bytes = text.as_bytes();
@@ -1493,9 +1476,6 @@ fn canonicalize_collapsible_closers_sharing_lines(lines: &mut Vec<String>) {
             continue;
         }
         let (quote_depth, _) = quote_depth_and_body(body);
-        // L8.5: pipe-headed openers pair with their quoted closers
-        // directly (render-interior flat); stripping the quote would
-        // forge a drop-shape pair, so they never unquote here.
         let pipe_headed = body.trim_start_matches([' ', '\t']).starts_with("||");
         match marker_line(line) {
             Some((_, Marker::CollapsibleOpen)) => {
@@ -1840,9 +1820,6 @@ fn remove_tight_quote_lines(lines: &mut [String], literal_lines: &[bool]) {
     }
 }
 
-/// A footnote reference head that opens a tight quote line. The whitespace
-/// before a reference is removed before this pass runs, so a quote marker
-/// directly followed by the reference no longer forms a valid quote depth.
 const FOOTNOTE_HEAD: &str = "[[footnote]]";
 
 fn valid_quote_depth(body: &str) -> usize {
@@ -2178,8 +2155,6 @@ fn crossed_tail_keeps_break(line: &str) -> bool {
     if trimmed.len() >= 4 && trimmed.bytes().all(|byte| byte == b'-') {
         return true;
     }
-    // Block heads (other than a list head) keep the break; joining one onto
-    // the frame's line would literalize it.
     if let Some(inner) = trimmed.strip_prefix("[[")
         && !inner.starts_with('/')
     {
@@ -2240,7 +2215,6 @@ fn blank_separated_follower_drops_break(line: &str) -> bool {
     false
 }
 
-/// Whether the line is an explicit list opener (a list-head follower).
 fn crossed_tail_list_head(line: &str, prefix: &str) -> bool {
     standalone_named_block_marker(line, prefix, "ul") == Some(true)
         || standalone_named_block_marker(line, prefix, "ol") == Some(true)
@@ -2524,9 +2498,6 @@ fn canonicalize_crossed_outer_owner_closers(
                                 {
                                     line.clear();
                                 }
-                                // A blank after a UL list closer is absorbed
-                                // into the kept break; an OL tail keeps it so
-                                // the open anchor item sees the break.
                                 if inner == "ul"
                                     && let Some(follower_at) = follower_at
                                 {
@@ -3370,11 +3341,6 @@ mod tests {
 
     #[test]
     fn wikidot_div_prefilter_joins_every_sibling_in_a_series() {
-        // Theme-squares shape: a scored container and group holding a series
-        // of scored sibling swatches. Every sibling boundary joins, because
-        // each closer pops its own opener's entry; before the joined opener
-        // was recorded on the stack, the fourth sibling's closer found the
-        // stack drained by the earlier joins and skipped its join.
         let mut source = concat!(
             "[[div_ class=\"colors-container\"]]\n",
             "[[div_ class=\"colors\"]]\n",
@@ -3422,10 +3388,6 @@ mod tests {
 
     #[test]
     fn wikidot_div_prefilter_nonstandalone_closer_does_not_borrow_an_ancestor() {
-        // The middle sibling's head does not end its line, so its closer must
-        // not join the next sibling. Before the joined opener was recorded on
-        // the stack, this closer popped the standalone parent's entry and
-        // joined anyway.
         let mut source = concat!(
             "[[div_]]\n",
             "[[div_]]\n",
@@ -4728,10 +4690,6 @@ mod tests {
 
     #[test]
     fn unclosed_div_closed_before_collapsible_close() {
-        // Crossings (content between, or no re-close at all) are not rescued:
-        // live pairs the div across the collapsible (or leaves it literal),
-        // and synthesizing a closer would defeat that pairing. Live evidence:
-        // q2-cd-own, q2-d-unclosed-in-c.
         let mut source = concat!(
             "[[collapsible show=\"Breach\"]]\n",
             "[[div class=\"blockquote\"]]\n",
@@ -4752,8 +4710,6 @@ mod tests {
             ),
         );
 
-        // Tight nesting tails (a div re-close on the very next line) still
-        // rescue the div before the collapsible close.
         let mut tight = vec![
             "[[collapsible show=\"Breach\"]]\n".to_owned(),
             "[[div class=\"blockquote\"]]\n".to_owned(),
@@ -4774,8 +4730,6 @@ mod tests {
             ],
         );
 
-        // Content between the collapsible close and the div re-close is a
-        // crossing: no rescue, the flat path pairs across.
         let mut crossed = vec![
             "[[collapsible]]\n".to_owned(),
             "A\n".to_owned(),

@@ -18,19 +18,12 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Keeps the rule registries and `conf/*.toml` agreeing on which names each
-//! block and module accepts.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 fn normalize(name: &str) -> String {
     name.replace('-', "").to_lowercase()
 }
 
-/// Reads `conf/<file>` as a flat map of entry key to accepted names.
-///
-/// Only top-level `[entry]` tables and their single-line `aliases = [...]` and
-/// `exclude-name = true` keys are read, which is all the conf files use for names.
 fn conf_names(
     file: &str,
     always_include_key: bool,
@@ -71,8 +64,6 @@ fn conf_names(
         .collect()
 }
 
-/// Asserts that `rules` (rule name, accepted names) matches the conf entries,
-/// except for `known_missing` rules that are deliberately absent from the conf.
 pub(crate) fn assert_rules_match_conf(
     file: &str,
     name_prefix: &str,

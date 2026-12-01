@@ -67,8 +67,6 @@ fn evaporation_aftermath_shell<'t>(
     }
 }
 
-/// Whether the row at the cursor (depth 0, no quote prefix) is plain
-/// text: no block markers before the line end, and non-empty content.
 fn wikidot_plain_text_row(parser: &Parser<'_, '_>) -> bool {
     let mut scan = parser.clone();
     let mut has_text = false;
@@ -346,9 +344,6 @@ where
                 ) {
                     parser.get_end_block()?;
                     parser.get_optional_space()?;
-                    // A `ParagraphBreak` here is the blank line after
-                    // the closer (the tokenizer folds it into the
-                    // closer line's terminator); it counts as crossed.
                     let mut crossed_blank =
                         parser.current().token == Token::ParagraphBreak;
                     if matches!(
@@ -358,7 +353,6 @@ where
                         parser.step()?;
                     }
                     parser.take_wikidot_pending_unquoted_evaporation_close();
-                    // Follower classification (peek only).
                     let mut peek = parser.clone();
                     loop {
                         match peek.current().token {
@@ -468,9 +462,6 @@ where
                     continue;
                 }
             }
-            // A different closer line (or trailing content on the
-            // closer line): the aftermath does not apply; disarm and
-            // fall through to the ordinary rendering.
             parser.take_wikidot_pending_unquoted_evaporation_close();
         }
         // BRIEF-MF65b: escaped-region stray closers render nothing in
@@ -582,9 +573,6 @@ where
             div_opener && wikidot_div_closes_on_current_line(parser);
         let embed_opener = wikidot_embed_opener(parser);
         let inline_div_opener = div_opener && !parser.start_of_line();
-        // A promoted (exhibited) div is a real block even when its head
-        // sits inside span source text: it keeps its paragraph
-        // separators. Only a plain pair flows inline there.
         let div_opener_exhibited = div_opener
             && parser
                 .wikidot_block_pair_at_head_byte(parser.current().span.start)
@@ -909,21 +897,13 @@ where
                     && stack.current_empty()
                     && !stack.wikidot_line_break_follows_block()
                 {
-                    // The gap break would be skipped as a paragraph-start
-                    // break; push it directly so the list keeps it.
                     stack.push_element(Element::LineBreak, paragraph_safe);
                     elements = Elements::None;
                 }
             }
-            // Any produced element other than the absorbed stray itself
-            // ends the absorb neighborhood's paragraph-merge window.
             if parser.settings().layout.legacy() && !matches!(elements, Elements::None) {
                 parser.take_wikidot_row_absorb_div_close_seen();
             }
-            // With no preceding break token reaching this gather (e.g. the
-            // list's own gather ate it), the absorbed stray still closes
-            // any open paragraph, keeps the following line unwrapped and
-            // renders the `<br>` its line stands for.
             if parser.settings().layout.legacy()
                 && matches!(elements, Elements::None)
                 && parser.wikidot_row_absorb_div_close_seen()
@@ -1360,9 +1340,6 @@ where
     wikidot_scored_alias_open_in_run(parser, true)
 }
 
-/// Whether a line opening with a paired scored `[[span_]]`/`[[a_]]` opener
-/// follows the pending break run (the current token is the whitespace before
-/// that break).
 pub(crate) fn wikidot_scored_alias_open_after_break<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> bool
@@ -1377,8 +1354,6 @@ where
         && wikidot_scored_alias_open_in_run(parser, false).is_some()
 }
 
-/// Whether the parser is positioned at a scored `[[span_]]`/`[[a_]]` opener
-/// whose rule really pairs (an unpaired opener stays literal text).
 pub(crate) fn wikidot_scored_alias_open_here<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,

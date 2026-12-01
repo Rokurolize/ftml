@@ -272,8 +272,6 @@ fn preregister_one_tabview<'t>(
     ctx: &mut HtmlContext<'_, '_, '_, 't>,
     tabs: &[TabViewItem<'t>],
 ) {
-    // Only nested subtrees need a permutation; a view with no descendant
-    // TabView has identical flat and hierarchical navs.
     if !tabview_subtree_has_nested_tabview(tabs) {
         return;
     }
@@ -820,23 +818,13 @@ fn tabview_wrapper_tail<'a, 't>(
 /// `simple-row-suffix-tabview-tail` shape).
 #[derive(Debug, Clone, Copy)]
 struct WikidotTabviewRowTail<'a, 't> {
-    /// Index of the tail's item in `items`; `items.len()` when the tail is
-    /// the marked wrapper div that `tabview_wrapper_tail` extracted (its
-    /// elements are then in `elements`).
     index: usize,
     elements: &'a [Element<'t>],
-    /// Whether the tail is that marked wrapper div (rather than a raw
-    /// Content run between tabs).
     wrapper: bool,
-    /// Whether the tab above the tail held a top-level cut table (direct)
-    /// rather than one nested in a vehicle element.
     direct: bool,
     cut: Option<WikidotRowCut>,
 }
 
-/// Whether `elements` is the run produced by a table row-suffix ejection:
-/// its first element carries the leftover `||`, possibly wrapped in the
-/// inline scope that straddled the cut table.
 fn wikidot_tabview_row_suffix_run(elements: &[Element<'_>]) -> bool {
     let mut elements = elements;
     loop {
@@ -870,9 +858,6 @@ fn wikidot_tabview_row_tail_context(
         .unwrap_or((false, None))
 }
 
-/// Find the row-suffix tail that ends `yui-content`, if any: a raw Content
-/// run between tabs with the `||` head, or the marked wrapper tail at the
-/// end — in both cases only when the tab above it held a top-level table.
 fn wikidot_tabview_row_tail_like<'a, 't>(
     items: &'a [TabViewItem<'t>],
     wrapper_tail: Option<&'a [Element<'t>]>,
@@ -1609,10 +1594,6 @@ struct WikidotTabviewBreak {
     run_split: Option<(usize, usize)>,
 }
 
-/// Find the first stray escaped `[[/tab]]` in document order and, when it is
-/// in this view's own Content run, queue its lift to the outermost view.
-/// When the stray is in a descendant view, this view only breaks after the
-/// item containing it; the descendant queues the lift when it renders.
 fn find_wikidot_tabview_break(
     ctx: &mut HtmlContext,
     items: &[TabViewItem],
@@ -1675,9 +1656,6 @@ fn wikidot_tabview_stray_split(elements: &[Element]) -> Option<(usize, usize)> {
     None
 }
 
-/// Whether any descendant tabview in these elements has a stray escaped
-/// `[[/tab]]` in one of its Content runs (so an enclosing view's content
-/// breaks after the item holding it).
 fn elements_contain_stray_tab_close(elements: &[Element]) -> bool {
     elements.iter().any(|element| match element {
         Element::TabView(items) => items.iter().any(|item| match item {
@@ -1755,9 +1733,6 @@ fn elements_contain_stray_tab_close(elements: &[Element]) -> bool {
     })
 }
 
-/// Render one tabview item into `yui-content` (or the spill region after it).
-/// `content_run`, when set, renders that slice of a Content run instead of
-/// the whole run (the stray-break prefix/post parts).
 fn render_wikidot_tabview_yui_item(
     ctx: &mut HtmlContext,
     item: &TabViewItem,
@@ -1809,8 +1784,6 @@ fn render_wikidot_tabview_yui_item(
                     .contents(&tab.elements);
             }
         }
-        // The panel is rendered as a bare div in a later
-        // quote segment; only the nav entry lives here.
         TabViewItem::Remote(_) => {
             *tab_index += 1;
         }

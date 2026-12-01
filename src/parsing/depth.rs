@@ -173,14 +173,8 @@ fn depth() {
         };
     }
 
-    test!(
-        vec![(0, 'a')], //
-        vec![item!('a')],
-    );
-    test!(
-        vec![(0, 'a'), (0, 'b')], //
-        vec![item!('a'), item!('b')],
-    );
+    test!(vec![(0, 'a')], vec![item!('a')],);
+    test!(vec![(0, 'a'), (0, 'b')], vec![item!('a'), item!('b')],);
     test!(
         vec![(0, 'a'), (0, 'b'), (1, 'c')],
         vec![item!('a'), item!('b'), list![item!('c')]]
@@ -249,16 +243,13 @@ fn depth_types() {
     }
 
     test!(vec![], vec![]);
+    test!(vec![(0, '*', 'a')], vec![('*', vec![item!('a')])],);
     test!(
-        vec![(0, '*', 'a')], //
-        vec![('*', vec![item!('a')])],
-    );
-    test!(
-        vec![(0, '*', 'a'), (0, '*', 'b')], //
+        vec![(0, '*', 'a'), (0, '*', 'b')],
         vec![('*', vec![item!('a'), item!('b')])],
     );
     test!(
-        vec![(0, '*', 'a'), (0, '#', 'b')], //
+        vec![(0, '*', 'a'), (0, '#', 'b')],
         vec![('*', vec![item!('a')]), ('#', vec![item!('b')])],
     );
     test!(

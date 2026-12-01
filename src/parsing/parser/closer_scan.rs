@@ -58,33 +58,21 @@
 
 use crate::parsing::Token;
 
-/// One proved "no closer at or after this index" walk.
 #[derive(Debug, Clone, Copy)]
 struct AbsenceProof {
-    /// Smallest scan start index covered by this proof.
     start: usize,
-    /// Absolute index of the last `ParagraphBreak` at or after `start`, if
-    /// any: such scans return `RuleFailed` instead of `EndOfInput`.
     last_paragraph_break: Option<usize>,
 }
 
-/// The last scans for one inline delimiter closer that reached `InputEnd`
-/// without finding it.
 #[derive(Debug, Clone, Copy)]
 struct DelimiterAbsence {
     closer: Token,
-    /// Walk that evaluated block ends and saw none. Any later start may read it.
     plain: Option<AbsenceProof>,
-    /// Walk that skipped block ends because they cannot change the result in
-    /// the context that recorded it. Only that kind of context may read it.
     context_free: Option<AbsenceProof>,
 }
 
-/// Per-parse memo of "no closer of this class at or after this token index".
 #[derive(Debug, Default)]
 pub(crate) struct CloserScanCache {
-    /// Number of tokens in the parse's tokenization, used to turn a
-    /// `remaining()` length into an absolute token index.
     token_count: usize,
     delimiter_absences: Vec<DelimiterAbsence>,
     /// Smallest index from which the Wikidot math scan reaches `InputEnd`.
@@ -100,26 +88,18 @@ impl CloserScanCache {
         }
     }
 
-    /// Absolute token index of the parser's current token.
     pub(crate) fn index_of_current(&self, remaining_len: usize) -> usize {
         self.token_count - remaining_len - 1
     }
 
-    /// Absolute token index of the first token after the current one, which is
-    /// where a forward closer scan starts.
     pub(crate) fn index_ahead(&self, remaining_len: usize) -> usize {
         self.token_count - remaining_len
     }
 
-    /// `Some(has_paragraph_break)` when a split-free scan for `closer`
-    /// starting at `start` provably walks to `InputEnd`, and that walk
-    /// evaluated block ends.
     pub(crate) fn delimiter_absence(&self, closer: Token, start: usize) -> Option<bool> {
         self.absence_answer(closer, start, false)
     }
 
-    /// Same answer for a walk that skipped block ends. The caller must already
-    /// know block ends cannot change the result in its context.
     pub(crate) fn delimiter_absence_context_free(
         &self,
         closer: Token,
@@ -223,11 +203,6 @@ impl CloserScanCache {
     }
 }
 
-/// Count one token visited by a forward closer-scan walk.
-///
-/// Test builds count the work these scans do so a regression test can assert it
-/// stays linear in the token count instead of relying on wall-clock timing;
-/// release builds have no counter to update.
 #[cfg(test)]
 pub(crate) fn count_scan_token_visit() {
     SCAN_TOKEN_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -285,10 +260,8 @@ mod tests {
             Some(false)
         );
         assert_eq!(cache.delimiter_absence(Token::RightMonospace, 9), None);
-        // A different closer class is a different fact.
         assert_eq!(cache.delimiter_absence(Token::Bold, 10), None);
 
-        // An earlier proven start subsumes the recorded one.
         cache.record_delimiter_absence(Token::RightMonospace, 5, None);
         assert_eq!(
             cache.delimiter_absence(Token::RightMonospace, 6),
@@ -354,9 +327,6 @@ mod tests {
         (scan_token_visits(), tokenization.tokens().len())
     }
 
-    /// Every unmatched opener used to walk the remaining tokens to `InputEnd`,
-    /// once per opener: quadratic. The memo answers every opener after the
-    /// first in `O(1)`, so the total walk stays linear in the token count.
     #[test]
     fn unmatched_inline_openers_scan_the_document_once() {
         for (name, unit) in [("monospace", "{"), ("inline math", "[[$ a ")] {
@@ -371,9 +341,6 @@ mod tests {
         }
     }
 
-    /// `[[` tokens used to disable the absence memo, so each unmatched `{{`
-    /// walked the rest of the document and named every block. Skipping block
-    /// ends that cannot change the result keeps the walk linear.
     #[test]
     fn unmatched_monospace_beside_blocks_scans_once() {
         for count in [128usize, 256] {
@@ -386,8 +353,6 @@ mod tests {
         }
     }
 
-    /// A closed form must still take the real walk and must not be memoized as
-    /// "absent" for later openers.
     #[test]
     fn closed_openers_still_scan_their_closer() {
         for input in ["{{x}}", "[[$ x $]]", "a {{b}} c {{d}} e"] {

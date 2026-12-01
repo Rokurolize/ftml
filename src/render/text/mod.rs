@@ -121,7 +121,6 @@ impl TextRender {
     }
 }
 
-/// Collapse whitespace runs to a single space and trim both ends.
 fn collapse_title_whitespace(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut pending_space = false;

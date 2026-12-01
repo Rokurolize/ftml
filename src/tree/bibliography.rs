@@ -68,9 +68,6 @@ impl BibliographyScopeWrapper<'_> {
 pub struct Bibliography<'t> {
     entries: Vec<(Cow<'t, str>, Vec<Element<'t>>)>,
     label_index: HashMap<String, IndexedReference>,
-    /// Per-entry citation number, parallel to `entries` (residual entries
-    /// hold 0). Derived from the labels, so it is rebuilt whenever entries
-    /// are created.
     citations: Vec<usize>,
     reopened_wrappers: Vec<Vec<BibliographyScopeWrapper<'t>>>,
     title_wrappers: Vec<BibliographyScopeWrapper<'t>>,

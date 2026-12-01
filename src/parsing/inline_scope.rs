@@ -115,11 +115,6 @@ struct PendingScope {
     accepted: bool,
 }
 
-/// Whether the trailing inline flow of the current sequence already carries a
-/// block-closer literal ([[/div]], [[/note]], [[/collapsible]]). Used by the B2
-/// anchor-close-inside signal: a close after the literal is the
-/// crossing-anchor shape (wrapper kept), a close before it is inside the frame
-/// (wrapper dissolved).
 fn pending_block_closer_literal(output: &[Element<'_>], run: &[Element<'_>]) -> bool {
     let mut tail = String::new();
     let mut recent: Vec<&Element<'_>> = output.iter().rev().take(10).collect();
@@ -148,9 +143,6 @@ struct ActiveScope<'t> {
     kind: ScopeKind,
     scored: bool,
     has_content: bool,
-    /// An element closed empty as this scope's first child. Tidy prunes empty
-    /// elements only after parsing, so until then it blocks a leading space from
-    /// moving out of this scope.
     empty_first_child: bool,
     had_leading_space: bool,
     pending: bool,
@@ -212,15 +204,7 @@ struct ActiveScopes<'t> {
     /// residual): an anchor close whose scope ordinal precedes this is a close
     /// of a scope that crossed the list.
     last_list_ordinal: usize,
-    /// Set when an anchor close of a list-crossing scope lands in the same
-    /// sequence after a list but before the frame's own closer line (B2). The
-    /// enclosing outer_close_eof frame consumes it and dissolves the post-list
-    /// wrapper span (fix_outer_close_eof_breaks).
     post_list_crossed_close: bool,
-    /// A heading barrier pended the crossing scopes ((`pend_all` after the
-    /// label) and none of them has been closed since: the item end must
-    /// materialise the reopened empty copy in its own paragraph
-    /// (aw-anchor-close-on-heading: `<p><a></a></p>` after the h1).
     heading_barrier_pended: bool,
     /// Positions of the span/size scopes that were active when a frame
     /// element's children lowering began (d8-44). While set, a tabview
@@ -363,10 +347,6 @@ impl<'t> ActiveScopes<'t> {
         });
     }
 
-    /// A paragraph or block boundary closes every open inline element but
-    /// leaves the inline stack alone, and the content after it reopens exactly
-    /// what the stack holds. A close that popped another element's entry can
-    /// therefore leave an element open here that does not reopen there.
     fn sync_chain_to_istack(&mut self) {
         let mut seen: Vec<InlineTag> = Vec::with_capacity(self.istack.len());
         for position in self.active_positions() {
@@ -1440,14 +1420,9 @@ fn splice_wikidot_foster<'t>(elements: &mut Vec<Element<'t>>) {
     *elements = spliced;
 }
 
-/// Chunk position for a marked pre-list segment: whether enclosing final
-/// elements define a paragraph chunk already (so the marker only strips) or
-/// not (so the chunk needs its own paragraph wrapper).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BlockChunkCtx {
-    /// A list item body: the leading chunk renders bare.
     Item,
-    /// Already inside a paragraph chunk: keep it as-is (bare).
     Paragraph,
     /// Anywhere else: materialise the paragraph wrapper live emits.
     Block,
@@ -1548,8 +1523,6 @@ fn rewrite_block_chunk_prefix<'t>(
         };
         match in_list_item {
             BlockChunkCtx::Item | BlockChunkCtx::Paragraph => {
-                // A list item body renders the leading chunk bare; a chunk
-                // already inside a paragraph is that paragraph's content.
                 *element = inner;
             }
             BlockChunkCtx::Block => {
@@ -1671,9 +1644,6 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
             && !tail_paragraph_is_break_only(&replacement)
             && !matches!(replacement.first(), Some(Element::LineBreak))
         {
-            // The gap break may already sit at the head of the tail
-            // paragraph (pushed directly so a following list keeps it);
-            // inserting again would render a doubled `<br><br>`.
             replacement.insert(0, Element::LineBreak);
         }
         let replacement_len = replacement.len();
@@ -2138,11 +2108,7 @@ pub(crate) fn is_wikidot_flow_block(element: &Element<'_>) -> bool {
 /// family): which tail shape the following span-content paragraph yields.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpanListCloseTail {
-    /// Single newline then `[[/span]]`: materialise a trailing bare
-    /// break-only span segment after the list.
     Break,
-    /// Span-content text directly adjacent to the close: the after-list
-    /// paragraph appends bare with no inserted leading break.
     Bare,
     /// Span-content text on the line after the close (exactly one
     /// intervening line break, whitespace aside): the after-list paragraph
@@ -2237,7 +2203,6 @@ fn understrike_tail_blank_of(attributes: &AttributeMap<'_>) -> bool {
         .contains_key(WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER)
 }
 
-/// Whether the element is a span/size scope close partial.
 fn is_scope_close_partial(element: &Element<'_>) -> bool {
     matches!(
         element,
@@ -2255,7 +2220,6 @@ fn paragraph_has_scope_close(container: &Container<'_>) -> bool {
     container.elements().iter().any(is_scope_close_partial)
 }
 
-/// Whether an explicit list sits at the tail of the lowered output.
 fn output_ends_with_explicit_list(output: &[Element<'_>]) -> bool {
     matches!(
         output.last(),
@@ -2386,10 +2350,6 @@ fn clear_stop_marker(element: &mut Element<'_>) {
     }
 }
 
-/// Whether `element` is a reopened format wrapper stamped at segmentation
-/// time because a span/size scope opened inside the format pair and closes
-/// beyond the list it wraps (see `label_scope_straddles_list`). Lowering
-/// must apply that continuing scope inside the wrapper.
 fn format_label_inside_segment(element: &Element<'_>) -> bool {
     let Element::Container(container) = element else {
         return false;
@@ -2409,11 +2369,6 @@ fn clear_format_label_inside_marker(element: &mut Element<'_>) {
     }
 }
 
-/// An explicit list eats the newlines inside it before inline pairing, so the
-/// markers pair across the list. A block start then closes that inline and the
-/// next item text reopens it. The paired container is that pre-tidy shape.
-/// Returns the replacement elements when the foster applies (a marked prefix
-/// chunk for the own-line opener, then the fostered list).
 fn crossed_list_is_poisoned(element: &Element<'_>) -> bool {
     if subtree_contains_native_list(element) {
         return true;
@@ -2761,11 +2716,6 @@ pub(crate) fn subtree_contains_quoted_native_list(element: &Element<'_>) -> bool
     found
 }
 
-/// Whether the subtree contains an explicit list (`[[ul]]`/`[[ol]]`/…) at
-/// any depth. A format pair nested inside another format pair (e.g.
-/// `__**[[ul]]...**__`) reaches its rule exit with the list nested inside
-/// the inner pair's container, so the stopped-pair check must look past
-/// direct children.
 pub(crate) fn subtree_contains_explicit_list(element: &Element<'_>) -> bool {
     if matches!(
         element,
@@ -2787,13 +2737,6 @@ pub(crate) fn subtree_contains_explicit_list(element: &Element<'_>) -> bool {
     found
 }
 
-/// Whether the subtree holds content after an explicit list, at any
-/// nesting depth. An underline/strike pair whose closest enclosing list is
-/// nested inside an inner format pair reaches its rule exit with the list
-/// out of direct-children reach; the stopped-pair tail classification only
-/// needs to know whether anything sits between the last list's end and the
-/// pair's closer. Elements before the last list, line breaks, and empty
-/// text do not count.
 pub(crate) fn post_list_subtree_has_content(elements: &[Element<'_>]) -> bool {
     fn subtree_has_content(element: &Element<'_>) -> bool {
         match element {
@@ -2901,8 +2844,6 @@ pub(crate) fn subtree_contains_flow_block(element: &Element<'_>) -> bool {
     found
 }
 
-/// How a flow block was classified while scanning an explicit-list item in
-/// source order for the head-wrap decision.
 enum PreListFlowBlock {
     /// An align block: live p-wraps the pre-list run unconditionally.
     Align,
@@ -2918,8 +2859,6 @@ enum PreListFlowBlock {
 }
 
 impl PreListFlowBlock {
-    /// The verdict for the pre-list run given visible inline content seen
-    /// before this block in the same item.
     fn verdict(&self, seen_inline: bool) -> bool {
         match self {
             PreListFlowBlock::Align => true,
@@ -2930,7 +2869,6 @@ impl PreListFlowBlock {
     }
 }
 
-/// Classify a flow block element by the head-wrap verdict it forces.
 fn pre_list_flow_block(element: &Element<'_>) -> Option<PreListFlowBlock> {
     match element {
         Element::Table(_) | Element::TabView(_) => Some(PreListFlowBlock::Table),
@@ -2960,9 +2898,6 @@ fn pre_list_flow_block(element: &Element<'_>) -> Option<PreListFlowBlock> {
     }
 }
 
-/// The block contributes visible content if it shows something of its own:
-/// non-blank text, or any non-break element with visible content of its
-/// own. An empty blockquote (only empty containers and breaks) is invisible.
 fn element_has_visible_content(element: &Element<'_>) -> bool {
     match element {
         Element::LineBreak | Element::LineBreaks(_) => false,
@@ -2996,9 +2931,6 @@ fn container_subtree_has_visible_content(elements: &[Element<'_>]) -> bool {
     elements.iter().any(element_has_visible_content)
 }
 
-/// Scan for the first flow block in source order, tracking visible inline
-/// content. Returns the verdict for the pre-list run, or `None` when the
-/// subtree holds no flow block at all.
 fn first_flow_block_verdict(
     element: &Element<'_>,
     seen_inline: &mut bool,
@@ -3078,7 +3010,6 @@ fn crossed_pre_list_head_should_wrap(list: &Element<'_>) -> bool {
     })
 }
 
-/// Whether the element run opens with visible inline text (breaks aside).
 fn items_opens_with_visible_text(elements: &[Element<'_>]) -> bool {
     elements
         .iter()
@@ -3089,16 +3020,10 @@ fn items_opens_with_visible_text(elements: &[Element<'_>]) -> bool {
 }
 
 pub(crate) fn format_open_marker(text: &str) -> bool {
-    // `—` is the typographed strikethrough opener a rejected pair emits.
     matches!(text, "**" | "//" | "__" | "^^" | ",," | "--" | "{{" | "—")
-        // A literalised color opener carries its spec: `##red|` / `###fff|`.
         || (text.len() >= 4 && text.starts_with("##") && text.ends_with('|'))
 }
 
-/// Whether a pending pre-list run is the head of a rejected crossed format
-/// pair: it starts with a bare format open marker and contains no format
-/// container of its own. The formed path's pending opens with the still-
-/// unlowered format container instead, so it is never matched here.
 fn pending_starts_with_format_marker(pending: &[Element<'_>]) -> bool {
     matches!(
         pending.first(),
@@ -3216,8 +3141,6 @@ fn pending_is_attached_bold_tail(sequence: &[Element<'_>]) -> bool {
     }
 }
 
-/// Whether an element is a close-only anchor-close paragraph (`[[/a]]`
-/// alone on its line after the anchor scope died, e.g. behind a list).
 fn is_close_only_anchor_close_paragraph(element: &Element<'_>) -> bool {
     matches!(
         element,
@@ -3331,9 +3254,6 @@ fn formed_chunk_wraps(list: &Element<'_>) -> bool {
     true
 }
 
-/// Drop leading line breaks from a collected run (shared by the Color
-/// segmentation below; the Container path trims inline in
-/// `seal_format_segment` / `segment_format_run`).
 fn strip_leading_breaks<'t>(run: &mut Vec<Element<'t>>) {
     while matches!(
         run.first(),
@@ -3411,9 +3331,6 @@ fn seal_format_segment<'t>(
         *formed = true;
         let mut attributes = AttributeMap::new();
         if stop_at_list {
-            // Tag the styled pre-list segment so lowering leaves the
-            // enclosing scope's stack entry in place (see
-            // `stopped_pre_segment`).
             attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
         }
         if first_list && !stop_at_list && wrap_lead {
@@ -3574,8 +3491,6 @@ fn segment_format_run<'t>(
         }
     }
     if stop_at_list && seen_list {
-        // Stopped pair (underline/strike in an inline scope): the segment
-        // after the list keeps its content but no styling.
         output.extend(run);
     } else if format_segment_has_content(&run)
         || (run_starts_after_code && !run.is_empty())
@@ -3608,9 +3523,6 @@ fn segment_format_list_items<'t>(
                     let inner = mem::take(elements);
                     *elements = segment_format_run(inner, ctype, formed, stop_at_list);
                     if label_inside {
-                        // Tag the reopened format wrapper(s) so lowering
-                        // applies the continuing span/size scope inside
-                        // them instead of wrapping them.
                         for element in elements.iter_mut() {
                             if let Element::Container(container) = element
                                 && container.ctype() == ctype
@@ -3623,7 +3535,6 @@ fn segment_format_list_items<'t>(
                         }
                     }
                 }
-                // For a stopped pair the item content is left unstyled.
             }
             ListItem::SubList { element } => {
                 if !stop_at_list {
@@ -3668,10 +3579,6 @@ fn segment_color_list_items<'t>(
     }
 }
 
-/// Split one item body around the explicit lists nested inside it, wrapping
-/// every run in the crossing color (mirrors `segment_format_run` without the
-/// container-specific own-line/code handling). Leading breaks on post-list
-/// runs are trimmed like `seal_format_segment`.
 fn segment_color_run<'t>(
     elements: Vec<Element<'t>>,
     color: &Cow<'t, str>,
@@ -3745,8 +3652,6 @@ fn format_close_inside_list(list: &Element<'_>, ctype: ContainerType) -> bool {
     found
 }
 
-/// Whether an explicit list in a crossing color body carries the pair's close
-/// marker inside one of its items (the shape the lowering already styles).
 fn color_close_inside_list(list: &Element<'_>) -> bool {
     let Element::List { items, .. } = list else {
         return false;
@@ -3763,12 +3668,6 @@ fn color_close_inside_list(list: &Element<'_>) -> bool {
     })
 }
 
-/// Whether an inline format container will be re-emitted as literal markers
-/// around the explicit list it crosses: a format container with a direct
-/// explicit-list child, no flow block of its own, and a native list nested
-/// somewhere inside it (the poisoned path of `format_explicit_list_segments`)
-/// or a flow block inside the explicit list's subtree (the unquoted-div
-/// rejection path — same literalised output, same bare flanking runs).
 pub(crate) fn literalises_around_explicit_list(element: &Element<'_>) -> bool {
     let Element::Container(container) = element else {
         return false;
@@ -3820,9 +3719,6 @@ fn trim_post_list_leading_breaks<'t>(children: Vec<Element<'t>>) -> Vec<Element<
                 ..
             }
         );
-        // A list whose item carries an align/div block has its tail break
-        // ownership decided by the rejected-bold attach machinery after
-        // lowering; leave that run untouched.
         if is_list && !list_tail_attaches(&element) {
             while matches!(
                 iter.peek(),
@@ -3862,7 +3758,6 @@ fn split_trailing_breaks_after_anchor_close<'t>(
     }
 }
 
-/// Re-emit a rejected crossing color pair as its literal marker bytes.
 fn literalised_color<'t>(
     color: &Cow<'t, str>,
     background: bool,
@@ -3966,7 +3861,6 @@ fn anchor_straddles_explicit_list(children: &[Element<'_>]) -> bool {
 fn format_explicit_list_segments<'t>(
     element: &mut Element<'t>,
 ) -> Option<Vec<Element<'t>>> {
-    // Handle Color elements
     if matches!(element, Element::Color { .. }) {
         let crosses_list = match element {
             Element::Color { elements, .. } => elements.iter().any(|child| {
@@ -4011,7 +3905,6 @@ fn format_explicit_list_segments<'t>(
             }),
             _ => false,
         };
-        // Extract needed data
         let (
             color_clone,
             bg_clone,
@@ -4120,7 +4013,6 @@ fn format_explicit_list_segments<'t>(
                                 );
                             }
                             if stops_at_list && seen_list {
-                                // Post-list segment in stopped case - don't re-wrap in color
                                 segmented.append(&mut current_run);
                             } else {
                                 let mut segment_children =
@@ -4161,9 +4053,6 @@ fn format_explicit_list_segments<'t>(
                     }
                 }
             }
-            // Mirror `segment_format_run`'s final-run trim: the post-list
-            // run (appended bare when stopped, re-wrapped in color when
-            // crossing) loses leading breaks.
             if seen_list {
                 strip_leading_breaks(&mut current_run);
             }
@@ -4351,10 +4240,6 @@ fn format_explicit_list_segments<'t>(
         // segmented handling; poisoned shapes literalise above.)
         let mut flattened = Vec::with_capacity(children.len() + 2);
         flattened.push(Element::Partial(PartialElement::InlineFormatOpen(kind)));
-        // Mirror `seal_format_segment`'s post-boundary strip: a newline
-        // between the list and the pair's continuation is intra-pair
-        // spacing, not a gap break (the gap break, if any, sits after the
-        // pair's closer and is owned by the tail path).
         let tail_marker = tail_mark.map(|tail_mark| match tail_mark {
             SpanListCloseTail::Break => WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
             SpanListCloseTail::Bare => WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
@@ -4383,8 +4268,6 @@ fn format_explicit_list_segments<'t>(
     }
     let mut formed = false;
     let mut segmented = segment_format_run(children, ctype, &mut formed, stops_at_list);
-    // A stopped pair (underline/strike in an inline scope) is formed by the
-    // list alone; its segments carry no styling at or beyond the list.
     let formed = formed || stops_at_list;
     if let Some(tail_mark) = tail_mark
         && formed
@@ -4506,15 +4389,9 @@ struct SequenceEffects {
     scored_span_opened_at_start: bool,
     scored_span_opened_unwrapped_at_start: bool,
     scored_span_closed: bool,
-    /// A scored span has closed in this sequence.
     scored_span_closed_anywhere: bool,
-    /// Content (anything but a break or an enclosing scope's closer) was
-    /// lowered after the most recent scored span close.
     scored_span_content_after: bool,
-    /// The sequence ends with a scored span: one closed here and nothing
-    /// followed it.
     scored_span_at_end: bool,
-    /// The sequence consumed a `WikidotEmptyInlineOwner` partial.
     saw_empty_inline_owner: bool,
 }
 
@@ -4757,8 +4634,6 @@ fn lower_root_sequence<'t>(
                 && tail_scope_open
                 && post_list_position
             {
-                // Plain span/size blank tail followed by a second list:
-                // same extra break, same continuing scope.
                 push_post_list_blank_break(&mut output);
             }
         }
@@ -4813,11 +4688,6 @@ fn lower_root_sequence<'t>(
             // a format pair of the span content closed beyond carries the
             // pair's tail shape from the list element's marker.
             let span_tail = list_close_tail.take();
-            // A Break tail consumes the gap break sitting ahead of the
-            // scope close (the break is the break tail's single newline,
-            // not content): drop leading breaks first so a pushed gap
-            // break cannot defeat the close-only gate below or render
-            // an extra break.
             if matches!(span_tail, Some(SpanListCloseTail::Break)) {
                 while matches!(container.elements().first(), Some(Element::LineBreak)) {
                     container.elements_mut().remove(0);
@@ -4912,10 +4782,6 @@ fn lower_root_sequence<'t>(
             // scope reopened; a lone scope close only needs the extra break.
             // Single-shot like the tail marks: consumed every paragraph.
             let span_blank = mem::replace(&mut span_blank_armed, false);
-            // The unmarked (plain span/size) shape additionally requires
-            // the blank's newline-text remnant at the pending tail:
-            // a segmented pair closer drops its own break, so an ownline
-            // marked tail must not take this path.
             let blank_tail_split = paragraph_has_scope_close(container)
                 && post_list_position
                 && tail_scope_open
@@ -4929,8 +4795,6 @@ fn lower_root_sequence<'t>(
             if blank_tail_split {
                 push_post_list_blank_break(&mut output);
             }
-            // Recomputed after any tail retirement above: the group/wrap
-            // decisions below must see the post-retirement scope state.
             let starts_in_scored_span = active.has_scored_scope();
             let starts_in_inline_scope = active.has_active_scope();
             let previous_is_own_chunk_block = collapsible_heading_body
@@ -4964,25 +4828,10 @@ fn lower_root_sequence<'t>(
                         | Element::List { .. }
                 )
             );
-            if (empty_footnote_tail_bare || label_break)
+            if (empty_footnote_tail_bare || label_break || tail_lead)
                 && !output.is_empty()
                 && paragraph_group.is_none()
             {
-                // The gap break may already lead the paragraph (pushed
-                // directly so a following list keeps it); inserting again
-                // would render a doubled `<br><br>`.
-                if !matches!(container.elements().first(), Some(Element::LineBreak)) {
-                    container.elements_mut().insert(0, Element::LineBreak);
-                }
-            } else if tail_lead && !output.is_empty() && paragraph_group.is_none() {
-                // Scopeless leads (crossing pairs outside any inline scope)
-                // keep the gap break inside the paragraph itself, so only
-                // insert when no break leads yet: otherwise the pushed
-                // gap break and the insert render a doubled `<br><br>`.
-                // Content paragraph continuing the scope's inline run after
-                // a line break: it stays bare inside the scope and carries
-                // the break verbatim (the insert renders as `<br>` ahead
-                // of the content's own newline).
                 if !matches!(container.elements().first(), Some(Element::LineBreak)) {
                     container.elements_mut().insert(0, Element::LineBreak);
                 }
@@ -5089,12 +4938,6 @@ fn lower_root_sequence<'t>(
                 list_close_tail = span_list_close_tail_of(attributes);
                 understrike_list_close_tail = understrike_list_close_tail_of(attributes);
                 label_list_close_tail = format_label_list_close_tail_of(attributes);
-                // Tail markers stay on the list: the rewrite pass consumes
-                // tails the root loop never sees (a second list's leading
-                // chunk, frame bodies) and strips every leftover there, so
-                // none reaches the tree. The blank-tail flags are still
-                // recorded for the content-gated arms above (break-only
-                // tails skip them and fall through to the rewrite drop).
                 stopped_tail_blank = understrike_tail_blank_of(attributes);
                 span_blank_armed = span_blank_tail_of(attributes);
                 scope_closed_in_last_list = list_items_close_inline_scope(&element);
@@ -5282,9 +5125,6 @@ fn amend_scope_tail<'t>(
         }) {
             return false;
         }
-        // The amended tail already ends with a break when the last element
-        // is itself a scope container ending in one (l2: a reopened
-        // strong segment already carries the newline that follows it).
         if !scope_tail_ends_with_break(elements) {
             elements.push(Element::LineBreak);
         }
@@ -5297,12 +5137,6 @@ fn amend_scope_tail<'t>(
         {
             amend_scope_tail(container.elements_mut(), &chain[1..])
         }
-        // An anchor (or color) tail wraps the scope pre segment: descend
-        // without consuming the chain, exactly like
-        // `scope_tail_ends_with_break` and `deep_tail_is_break_unit` do.
-        // Without this, a span/size break unit whose pre segment sits
-        // inside the anchor's first paragraph never folds and leaks as a
-        // break-only sibling between </p> and <ul> (R2).
         Some(Element::Anchor { elements, .. } | Element::Color { elements, .. }) => {
             amend_scope_tail(elements, chain)
         }
@@ -5381,12 +5215,6 @@ fn flush_root_pending<'t>(
     active: &mut ActiveScopes<'t>,
     trim_next_break: &mut bool,
     bib: &mut Option<BibliographyLowering<'_, 't>>,
-    // The element that ended the pending run (an explicit list boundary,
-    // or another root boundary; `None` at the end of the document). The
-    // stopped-segment family re-wraps into a paragraph only at an
-    // explicit-list boundary with no inline scope open (AP60 (B)); the
-    // crossed rejected pair family decides on the item shapes instead
-    // (62(b), `crossed_pre_list_head_should_wrap`).
     next: Option<&Element<'t>>,
     // The block just appended to `output` closed an inline span/size scope
     // inside an explicit list's items (item 84(e)).
@@ -5446,9 +5274,6 @@ fn flush_root_pending<'t>(
             && !subtree_contains_quoted_native_list(next)
     });
     let wrap_crossed_head = crossed_head_warrants && pending_is_marker_run;
-    // Content-led rejected head with no table foster: pending ends with the
-    // pair's bare closer marker after visible content. The table branch below
-    // already wraps these shapes; this covers the bare-boundary remainder.
     let content_led_marker_head = crossed_head_warrants
         && !pending_is_marker_run
         && pending_ends_with_bare_marker(pending);
@@ -5607,7 +5432,6 @@ fn flush_root_pending<'t>(
                     sequence,
                     AttributeMap::new(),
                 ))];
-                // Same anchor rule as the crossed-head arm above.
                 if pending_is_marker_run {
                     strip_anchor_containers(&mut sequence);
                 }
@@ -5703,10 +5527,6 @@ fn strip_leading_line_break(elements: &mut Vec<Element<'_>>) -> bool {
     }
 }
 
-/// Whether the lowered run holds a formed (non-stopped) format segment: a
-/// format-kind container without the stops-at-list marker, at any depth
-/// (scope and anchor wrappers aside). Rejected marker runs and stopped
-/// pre-segments never match.
 fn sequence_has_formed_format(elements: &[Element<'_>]) -> bool {
     elements.iter().any(|element| match element {
         Element::Container(container) => {
@@ -5784,9 +5604,6 @@ fn sequence_contains_format_container(elements: &[Element<'_>]) -> bool {
     })
 }
 
-/// Whether the pending sequence carries renderable inline content: anything but a
-/// break or a bare partial (inline partials alone are sequencing artefacts,
-/// not content an appended or merged chunk would render).
 fn sequence_has_chunk_prefix_marker(elements: &[Element<'_>]) -> bool {
     elements.iter().any(|element| match element {
         Element::Container(container) => {
@@ -6154,9 +5971,6 @@ fn flush_paragraph_group<'t>(
             .first()
             .is_some_and(|first| same_scope_wrapper(previous, first))
     }) {
-        // The open span continued past a structural flush without its own
-        // paragraph: the closing break-only segment belongs inside the
-        // preceding segment of the same wrapper (l2 tail facet).
         let first = elements.remove(0);
         let previous = output.last_mut().expect("merge checked above");
         scope_sibling_merge(previous, first);
@@ -6810,8 +6624,6 @@ fn lower_sequence<'t>(
                     Some(position) => {
                         active.scopes[position].origin < active.last_list_ordinal
                     }
-                    // The scope was already ended at the explicit list; the
-                    // continuation anchor ahead of the list is its residue.
                     None => true,
                 };
                 if crosses_list {
@@ -8738,8 +8550,6 @@ fn wikidot_close_anchor_scope<'t>(
     run: &mut Vec<Element<'t>>,
     active: &mut ActiveScopes<'t>,
     last_run_outer_scope: &mut RunMergeState,
-    // Set by the crossed-anchor close (a second anchor open): the caller has
-    // already flushed the pending run into the closed copy.
     hoist_flushed_break: bool,
 ) -> bool {
     let Some(position) = active.anchor_position() else {
@@ -8884,10 +8694,6 @@ fn emit_heading_inline_closure<'t>(
     let Some(&innermost) = crossing.last() else {
         return;
     };
-    // A scope that was already active when a frame's children began has
-    // crossed that frame's block boundary; the frame entry machinery owns its
-    // closure, so a heading inside the frame does not close it again (a
-    // blockquote > collapsible > div > heading body keeps no copy).
     if let Some(entry) = active.frame_entry.as_deref()
         && entry.contains(&innermost)
     {
@@ -8967,7 +8773,6 @@ fn emit_item_end_reopened_copy<'t>(
     )));
 }
 
-/// The inline tag of a scope-wrapper element, if it is one.
 fn element_wrapper_tag(element: &Element<'_>) -> Option<InlineTag> {
     match element {
         Element::Anchor { .. } => Some(InlineTag::Anchor),
@@ -10136,8 +9941,6 @@ fn mark_retained_empty_list_items<'t>(
     }
 }
 
-/// Whether `element`'s subtree holds the row-suffix `||` left behind by a
-/// cut table row (the suffix the `keep_wikidot_row_suffix` split names).
 fn subtree_contains_row_suffix(element: &Element<'_>) -> bool {
     let mut found = matches!(element, Element::Text(text) if text.as_ref() == "||");
     if !found {
@@ -10155,10 +9958,6 @@ fn subtree_contains_row_suffix(element: &Element<'_>) -> bool {
     found
 }
 
-/// The lowered index at which a cut table's row-suffix tail starts: the
-/// first element after the last table whose subtree carries the suffix
-/// (either the text itself, or the scroll scope the straddling span's
-/// post-foster tail lowered into).
 fn lowered_row_suffix_split(elements: &[Element<'_>]) -> Option<usize> {
     let table_pos = elements
         .iter()
@@ -10362,8 +10161,6 @@ pub(crate) fn strip_post_list_blank_gap_markers<'t>(elements: &mut Vec<Element<'
     }
 }
 
-/// Remove the internal blank-line item marks after lowering has consumed
-/// them, so they never reach the returned syntax tree.
 pub(crate) fn strip_list_item_blank_line_markers<'t>(elements: &mut Vec<Element<'t>>) {
     for element in elements.iter_mut() {
         if let Element::List { items, .. } = element {
@@ -10402,12 +10199,7 @@ struct WikidotFrameBuild<'t> {
     scored_div: bool,
     link: Option<WikidotFrameLink<'t>>,
     heading: Option<HeadingReopen<'t>>,
-    /// Head byte of a note frame, so a crossed close that pops the
-    /// frame early retires that head from `note_opens`.
     note_head: Option<usize>,
-    /// The shell's scan closer was on a heading line (the heading barrier
-    /// consumed it): at the root flush this frame must close, not flush
-    /// unclosed.
     outer_close_eof: bool,
 }
 
@@ -10504,8 +10296,6 @@ struct WikidotFrameAssembly<'t> {
     forced_collapsible_closes: BTreeSet<usize>,
     swallow_orphan_div_break: bool,
     swallow_orphan_note_break: bool,
-    /// g10res: the next popped frame keeps its trailing break (set by a
-    /// crossed-tail-terminator div close, consumed by `pop_frame`).
     keep_popped_frame_break: bool,
     at_root: bool,
     row_suffix: bool,
@@ -10930,10 +10720,6 @@ impl<'t> WikidotFrameAssembly<'t> {
             Some(Element::Container(container))
                 if matches!(container.elements(), [Element::LineBreak])
         );
-        // An unclassified lone-break paragraph keeps its wrapper: only
-        // a classified raw pair or single unwraps here (the pair's
-        // exposed break is kept by the frame pop, the single's pops as
-        // the closer line's separator).
         if lone_break && trailing_raw == WikidotTrailingRawShape::Other {
             return false;
         }
@@ -11054,8 +10840,6 @@ impl<'t> WikidotFrameAssembly<'t> {
         frame.children.split_off(index)
     }
 
-    /// Each shell closer tag closes the innermost open div if one exists (B2,
-    /// B1 for the rest).
     fn force_close_stray_divs(&mut self, count: usize) {
         for _ in 0..count {
             if self.stack.is_empty() {
@@ -11189,26 +10973,18 @@ fn fix_outer_close_eof_breaks<'t>(
         dissolve_post_heading_wrapper_spans(children);
         return;
     }
-    // Find the closer-literal span: a plain Span container whose leading text
-    // forms `[[/div]]`, `[[/note]]`, or `[[/collapsible]]`. Prefer the one
-    // that is the heading wrapper's post-list emission (after a list, in this
-    // frame). A split case puts the closer span before a following List.
     let closer_idx = children
         .iter()
         .rposition(|el| is_closer_literal_segment(el));
     let Some(idx) = closer_idx else {
         return;
     };
-    // Split by a second list: the closer span is followed by a List element
-    // somewhere after it in the frame — the split structure is already
-    // correct (second-list case). Leave it.
     if children[idx + 1..]
         .iter()
         .any(|el| matches!(el, Element::List { .. }))
     {
         return;
     }
-    // Terminal closer span (possibly followed by a Paragraph, e.g. blank-text).
     let followed_by_paragraph = matches!(children.get(idx + 1), Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph);
     let Some(elements) = post_list_segment_elements_mut(&mut children[idx]) else {
         return;
@@ -11217,18 +10993,13 @@ fn fix_outer_close_eof_breaks<'t>(
     if literal_end == 0 {
         return;
     }
-    // Partition: [literal..literal_end] = closer text, rest = breaks/space/text
     let rest: Vec<Element<'t>> = elements.drain(literal_end..).collect();
     if followed_by_paragraph {
-        // blank-text: replace any trailing space/break in the span with
-        // `<br><br>` (closer line + block end). The following paragraph is
-        // unchanged.
         elements.push(Element::LineBreak);
         elements.push(Element::LineBreak);
-        let _ = rest; // space discarded
+        let _ = rest;
         return;
     }
-    // Count structure of rest.
     let mut breaks = 0usize;
     let mut has_text = false;
     for el in &rest {
@@ -11240,25 +11011,19 @@ fn fix_outer_close_eof_breaks<'t>(
         }
     }
     if !has_text {
-        // Simple terminal: base-div family (0 breaks) or span-wrap absorption
-        // (1 break) or already correct (2+). Target 2 breaks unless 1 break
-        // is already present (absorption).
         if breaks == 0 {
             elements.push(Element::LineBreak);
             elements.push(Element::LineBreak);
         } else {
-            // 1 break = absorption case (span-wrap/size-wrap) — keep.
-            // 2+ = keep.
             elements.extend(rest);
         }
     } else {
         // trail-text: closer line break after literal, then content, then
         // block-end breaks. Live: `[[/div]]<br>t<br><br>`.
         // Current rest: `[line-break, text(t)]`. Produce: closer br, t, br, br.
-        elements.push(Element::LineBreak); // closer line
+        elements.push(Element::LineBreak);
         let mut content: Vec<Element<'t>> = Vec::new();
         for el in rest {
-            // skip leading breaks (we added the closer-line break)
             if matches!(el, Element::LineBreak | Element::LineBreaks(_))
                 && content.is_empty()
             {
@@ -11274,8 +11039,6 @@ fn fix_outer_close_eof_breaks<'t>(
             content.pop();
         }
         elements.extend(content);
-        // Block-end breaks: 2 without an outer scope, 1 absorbed when an
-        // outer scope boundary is open (span-wrap/size-wrap trail shapes).
         let block_end_breaks = if signals.outer_scope { 1 } else { 2 };
         for _ in 0..block_end_breaks {
             elements.push(Element::LineBreak);
@@ -11299,9 +11062,6 @@ fn outer_close_eof_signals<'t>(children: &[Element<'t>]) -> R3HeadingSignals<'t>
     let Some(heading) = find_barrier_heading(children) else {
         return R3HeadingSignals::default();
     };
-    // Descend through single-child Span/Size chains: every entry but the
-    // innermost is an outer scope; the innermost container's children are
-    // the heading wrapper's content.
     let mut chain: Vec<(ContainerType, Option<AttributeMap<'t>>)> = Vec::new();
     let mut level = heading.elements();
     // The heading wrapper span is the label's first child; a post-closer tail
@@ -11360,8 +11120,6 @@ fn outer_close_eof_signals<'t>(children: &[Element<'t>]) -> R3HeadingSignals<'t>
     }
 }
 
-/// The first barrier heading in DFS order, skipping nested block frames'
-/// subtrees (their headings belong to their own shells, not this frame's).
 fn find_barrier_heading<'a, 't>(
     elements: &'a [Element<'t>],
 ) -> Option<&'a Container<'t>> {
@@ -11405,8 +11163,6 @@ fn find_barrier_heading<'a, 't>(
     None
 }
 
-/// Does this run of plain content contain a `Color` element (the only
-/// span-rendered close that cannot cross a block closer)?
 fn subtree_has_color<'t>(elements: &[Element<'t>]) -> bool {
     for element in elements {
         if matches!(element, Element::Color { .. }) {
@@ -11421,9 +11177,6 @@ fn subtree_has_color<'t>(elements: &[Element<'t>]) -> bool {
     false
 }
 
-/// Does this run of plain content contain a completed span-rendered scope
-/// close (a `Color` element or a Span/Size container)? Formatted containers
-/// (bold/italic), anchors, and plain text do not count.
 fn subtree_has_span_rendered<'t>(elements: &[Element<'t>]) -> bool {
     for element in elements {
         match element {
@@ -11445,9 +11198,6 @@ fn subtree_has_span_rendered<'t>(elements: &[Element<'t>]) -> bool {
     false
 }
 
-/// Restyle the post-list segment spans (every span emitted after the frame's
-/// first list: the closer span, blank-follower paragraph spans, second-list
-/// item spans) as `Size` containers carrying the outer size scope's style.
 fn restyle_post_list_segments<'t>(
     children: &mut [Element<'t>],
     anchor: usize,
@@ -11607,9 +11357,6 @@ fn fix_crossing_anchor_breaks<'t>(
     if outer_scope {
         return false;
     }
-    // The anchor scope crossed into the barriered frame before the list: its
-    // continuation is materialised ahead of the list (directly, or inside the
-    // frame's leading paragraph).
     let crossing_anchor = children[..anchor].iter().any(tree_contains_anchor_element);
     if !crossing_anchor {
         return false;
@@ -11639,7 +11386,6 @@ fn fix_crossing_anchor_breaks<'t>(
             Element::LineBreak => breaks += 1,
             Element::LineBreaks(count) => breaks += count.get() as usize,
             Element::Text(text) if text.trim().is_empty() => {}
-            // Content after the literal or other structure: leave as lowered.
             _ => return false,
         }
     }
@@ -11656,7 +11402,6 @@ fn fix_crossing_anchor_breaks<'t>(
     true
 }
 
-/// Whether an inline anchor element occurs anywhere in this subtree.
 fn tree_contains_anchor_element(element: &Element<'_>) -> bool {
     if matches!(element, Element::Anchor { .. }) {
         return true;
@@ -11670,10 +11415,6 @@ fn tree_contains_anchor_element(element: &Element<'_>) -> bool {
     found
 }
 
-/// The element index just past any complete block-closer literal
-/// (`[[/div]]`, `[[/note]]`, `[[/collapsible]]`) formed by a run of direct
-/// Text children starting anywhere in `elements`; trail content can come
-/// before the literal, unlike `closer_literal_text_len`'s leading check.
 fn closer_literal_end_index(elements: &[Element<'_>]) -> Option<usize> {
     for (start, element) in elements.iter().enumerate() {
         if !matches!(element, Element::Text(_)) {
@@ -11727,7 +11468,6 @@ fn fix_post_list_wrapper_tail<'t>(children: &mut [Element<'t>], anchor: usize) -
         return false;
     };
     if closer_literal_text_len(elements) > 0 {
-        // Literal-leading: R2 owns this shape.
         return false;
     }
     if let Some(literal_end) = closer_literal_end_index(elements) {
@@ -11736,15 +11476,12 @@ fn fix_post_list_wrapper_tail<'t>(children: &mut [Element<'t>], anchor: usize) -
                 || matches!(element, Element::Text(text) if text.trim().is_empty())
         });
         if !tail_is_breaks {
-            // Content after the literal is R2's trail-text shape or unprobed.
             return false;
         }
         elements.truncate(literal_end);
         push_wrapper_tail_breaks(elements);
         return true;
     }
-    // No literal at wrapper level: a straddling anchor may hold it, or the
-    // literal may be the next paragraph's (blank follower).
     let last_is_anchor = elements
         .iter()
         .rev()
@@ -11894,9 +11631,6 @@ fn dissolve_list_items(items: &mut Vec<ListItem<'_>>) {
                 dissolve_span_children(elements);
             }
             ListItem::SubList { element } => {
-                // The sub-list lives in a single-element slot; wrap it so the
-                // vec-based dissolve can splice spans inside it, then put
-                // the single result back.
                 let mut single = vec![mem::replace(
                     &mut **element,
                     Element::Text(Cow::Borrowed("")),
@@ -11963,16 +11697,11 @@ fn post_list_segment_elements_mut<'a, 't>(
     }
 }
 
-/// A post-list wrapper segment whose text content starts with a block closer
-/// literal, including the anchor-carried wrapper.
 fn is_closer_literal_segment(el: &Element<'_>) -> bool {
     post_list_segment_elements(el)
         .is_some_and(|elements| closer_literal_text_len(elements) > 0)
 }
 
-/// Is this a Span (or, after R3 restyling, Size) container whose text content
-/// starts with a block closer literal `[[/div]]`, `[[/note]]`, or
-/// `[[/collapsible]]`?
 fn is_closer_literal_span(el: &Element<'_>) -> bool {
     let Element::Container(c) = el else {
         return false;
@@ -11983,8 +11712,6 @@ fn is_closer_literal_span(el: &Element<'_>) -> bool {
     closer_literal_text_len(c.elements()) > 0
 }
 
-/// Returns the number of leading elements that form `[[/div]]`, `[[/note]]`,
-/// or `[[/collapsible]]` by concatenating direct Text children, or 0.
 fn closer_literal_text_len(elements: &[Element<'_>]) -> usize {
     let mut s = String::new();
     let mut end;
@@ -11995,7 +11722,6 @@ fn closer_literal_text_len(elements: &[Element<'_>]) -> usize {
             if s == "[[/div]]" || s == "[[/note]]" || s == "[[/collapsible]]" {
                 return end;
             }
-            // Still a prefix of a closer?
             if "[[/div]]".starts_with(&s)
                 || "[[/note]]".starts_with(&s)
                 || "[[/collapsible]]".starts_with(&s)
@@ -12449,7 +12175,6 @@ mod tests {
             ),
             "<div><p>newlines</p></div>\n[[div]][[/div]]\n<div><p>apple<br />\nbanana</p></div>"
         );
-        // Companion shapes: finding 713 (sole-line empty div) and finding 735 (span-emptied div).
         assert_eq!(render_wikidot(": \n[[div]]\n[[/div]]"), "");
         assert_eq!(
             render_wikidot("[[div]]\n[[span]]\n= [[/span]]\n[[/div]]"),
@@ -12475,8 +12200,6 @@ mod tests {
             ),
             ("6_list_empty_interp", "* {{ }}", "<ul>\n<li></li>\n</ul>"),
             ("7_quote_empty_list", "> * ", "<blockquote></blockquote>"),
-            // Quote-context leak non-regression: retention must stay inside the
-            // owning blockquote and never leak out as an unquoted empty <p>.
             ("quote_raw", "> @@@@", "<blockquote><p></p></blockquote>"),
             (
                 "quote_commas_then_text",
@@ -12493,7 +12216,6 @@ mod tests {
                 "> * \n\nafter",
                 "<blockquote></blockquote><p>after</p>",
             ),
-            // Negative controls: truly empty constructs must still vanish.
             ("bare_comment", "[!-- --]", ""),
             ("bare_list_marker", "* ", ""),
             ("bare_backslash", "\\", ""),

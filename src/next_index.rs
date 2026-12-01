@@ -18,25 +18,12 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-/// Trait to represent an incrementing index.
-///
-/// This allows us to generically represent "we need the next index, conditionally"
-/// without tying that function to a particular implementation of its context or state.
 pub trait NextIndex<Kind> {
-    /// Yield the next index in the series.
-    ///
-    /// This should always return `None` if indexes are disabled.
-    /// Otherwise, it should return only `Some(_)` values with
-    /// unique values after each invocation.
     fn next(&mut self) -> Option<usize>;
 }
 
-// Indexer kinds
-
 #[derive(Debug)]
 pub struct TableOfContentsIndex;
-
-// Basic implementation
 
 #[derive(Debug)]
 pub struct Incrementer(Option<usize>);

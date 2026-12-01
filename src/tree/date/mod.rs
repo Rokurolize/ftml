@@ -83,7 +83,6 @@ impl DateItem {
     }
 
     pub fn time_since(self) -> i64 {
-        // Out-of-range timestamps can sit past the i64 difference bounds.
         self.timestamp().saturating_sub(now().timestamp())
     }
 
@@ -93,8 +92,6 @@ impl DateItem {
             DateItem::DateTime(datetime) => datetime.assume_utc(),
             DateItem::DateTimeTz(datetime_tz) => datetime_tz,
             DateItem::Timestamp(_) => {
-                // Out-of-range timestamps have no calendar representation;
-                // the formatting entry points render them directly.
                 unreachable!("Timestamp cannot convert to OffsetDateTime");
             }
         }
@@ -555,9 +552,6 @@ fn append_relative_time(
     })
 }
 
-/// Helper to create a `RelativeTimeFormatterOptions`.
-/// Because the struct is non-exhaustive, we cannot use the struct syntax to
-/// create new instances here.
 fn relative_time_fmt_options(
     numeric: cache::RelativeTimeNumeric,
 ) -> RelativeTimeFormatterOptions {

@@ -39,7 +39,6 @@ use std::cell::Cell;
 #[derive(Debug, Clone, Copy)]
 struct LinkHeadScan {
     scanned_from: usize,
-    /// `None` when the scan saw no head at all, which holds in every context.
     context: Option<RuleAttemptKey>,
     claimed_head: Option<usize>,
 }
@@ -79,17 +78,12 @@ pub(super) struct UnmatchedCloseScanCache {
     visits: Cell<usize>,
 }
 
-/// Entry flags for the link-target failure memo. The collect walk never
-/// mutates these, so a recorded failure replays exactly for a later walk
-/// that reaches the same token with the same flags.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LinkTargetScanMemo {
     pub line_break_separator: bool,
     pub in_iftags_span: bool,
 }
 
-/// Entry flags for the link-label failure memo, used only when no body-end
-/// boundary is in force (the label walk then never consults boundaries).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LinkLabelScanMemo {
     pub in_table_cell: bool,
@@ -193,9 +187,6 @@ fn find_forward(
     (found, scanned)
 }
 
-/// ASCII-case-insensitive variant of [`find_forward`]: returns the first
-/// occurrence of `needle` at or after `start`, reusing the slot when the
-/// previous search already covers `start`.
 fn find_forward_ignore_ascii_case(
     source: &str,
     slot: &mut Option<(usize, Option<usize>)>,
@@ -217,8 +208,6 @@ fn find_forward_ignore_ascii_case(
     (found, scanned)
 }
 
-/// First `\r` or `\n` at or after `start`, with the same reuse rules as
-/// [`find_forward`].
 fn find_forward_line_break(
     source: &str,
     slot: &mut Option<(usize, Option<usize>)>,
@@ -357,15 +346,6 @@ impl<'r, 't> Parser<'r, 't> {
         Some(outcome)
     }
 
-    /// Whether a `[[/div]]` closer (ASCII-case-insensitive) starts on the
-    /// physical line that begins at `start`.
-    ///
-    /// `paragraph::wikidot_div_closes_on_current_line` asks this once per
-    /// `[[div]]` opener, and a document with no newlines makes every ask
-    /// scan to the end of the input: input consisting of repeated `[[div]]`
-    /// openers grew quadratically. Both searches are monotone while the
-    /// parser advances, so the shared slots keep the total work linear; the
-    /// answer is identical to scanning the line slice directly.
     pub(crate) fn wikidot_div_closes_on_physical_line(&self, start: usize) -> bool {
         let source = self.full_text().inner();
         let mut cache = self.block_end_scan_cache.borrow_mut();
@@ -415,9 +395,6 @@ impl<'r, 't> Parser<'r, 't> {
         self.rule_attempt_context()
     }
 
-    /// A closer asks whether any later head on its line is claimed, so one scan
-    /// answers every later closer in the region: no claim holds for all of them,
-    /// and a claimed head answers each closer before it.
     pub(crate) fn end_block_link_head_outcome(
         &self,
         remaining: &[ExtractedToken<'t>],
@@ -660,14 +637,6 @@ mod tests {
 
     #[test]
     fn div_line_close_scans_scale_linearly() {
-        // This helper parses straight through gather_paragraphs on the calling
-        // thread. Repeated unclosed [[div]] openers nest one body parse per
-        // opener, and the unoptimized test profile spends about 20 KiB of
-        // stack per level, so the default 2 MiB test-harness stack overflows
-        // before the visit counts are measured. The recursion guard that keeps
-        // those counts bounded is what the assertion checks, so run the same
-        // shapes on an explicit large stack instead of shrinking them below
-        // the depth this regression needs to exercise.
         std::thread::Builder::new()
             .name("div-line-close-scan".to_owned())
             .stack_size(32 * 1024 * 1024)

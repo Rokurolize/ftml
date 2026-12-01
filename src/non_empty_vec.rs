@@ -18,8 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! A `Vec<T>` which always has at least one element.
-
 #[derive(Debug, Clone, Hash, Default, PartialEq, Eq)]
 pub struct NonEmptyVec<T> {
     first: T,
@@ -43,7 +41,6 @@ impl<T> NonEmptyVec<T> {
         }
     }
 
-    // Read-only getters
     #[inline]
     pub fn first(&self) -> &T {
         &self.first
@@ -59,21 +56,16 @@ impl<T> NonEmptyVec<T> {
         &self.others
     }
 
-    /// Returns the total number of elements, including the one required element.
     #[inline]
     pub fn len(&self) -> usize {
         self.others.len() + 1
     }
 
-    /// Returns if this list has only one element, or has more.
-    ///
-    /// Compare to `Vec::is_empty()`.
     #[inline]
     pub fn is_single(&self) -> bool {
         self.others.is_empty()
     }
 
-    // Mutable getters
     #[inline]
     pub fn first_mut(&mut self) -> &mut T {
         &mut self.first
@@ -88,7 +80,6 @@ impl<T> NonEmptyVec<T> {
         std::convert::identity(&mut self.others)
     }
 
-    // Mutation methods
     #[inline]
     pub fn push(&mut self, item: T) {
         self.others.push(item);

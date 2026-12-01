@@ -294,9 +294,6 @@ mod tests {
 
     #[test]
     fn wikidot_table_of_contents_localizes_fold_labels() {
-        // theme:512-onwards shape: a [[toc]] on a JP-language wiki renders the
-        // TOC action-bar fold/unfold links with the localized catalog labels,
-        // matching live Wikidot (折り畳む / 表示), while EN keeps Fold / Unfold.
         let attributes = AttributeMap::new();
 
         let ja = wikidot_toc_body_with_language(None, &attributes, "ja");

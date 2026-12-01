@@ -606,8 +606,6 @@ mod tests {
         assert!(!index.contains(markers[0]));
         assert!(index.contains(source.find("inside").unwrap()));
         assert!(!index.contains(markers[1]));
-        // The trailing <textarea> is unterminated, so it starts no literal
-        // region and its would-be body stays ordinary text (live rule).
         assert!(!index.contains(source.find("body").unwrap()));
     }
 

@@ -200,9 +200,6 @@ fn next_token(
     (Token::Other, next_char_end(text, start))
 }
 
-/// `$]]` closes math. `$]]]` is instead the tail of a triple link (`[[[$ x $]]]`)
-/// unless a `[[$` math opener is still open, as in `[[$x$]]]`. A `$]]` inside
-/// a comment does not close that opener.
 fn math_dollar_closes(bytes: &[u8], start: usize) -> bool {
     if !(has(bytes, start, b"$]]]") && bytes.get(start + 4) != Some(&b']')) {
         return true;

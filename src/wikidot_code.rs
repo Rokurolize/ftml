@@ -143,9 +143,6 @@ pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> 
                     parent.fallback_closer = Some((marker_start, marker_end));
                 }
             }
-            // A `[[/code]]` not followed by whitespace or the end of the
-            // source is body text; scanning resumes after it and later
-            // openers still nest.
             cursor = marker_end;
             continue;
         }
@@ -162,9 +159,6 @@ pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> 
                 nested_closes: 0,
                 fallback_closer: None,
             });
-            // The opener head is one lexical owner. Do not rescan `[[`
-            // lookalikes inside it as independent block markers; otherwise
-            // a malformed head can observe a closer before its body starts.
             cursor = body_start;
             continue;
         }
@@ -228,14 +222,6 @@ pub(crate) fn active_body_ranges(source: &str) -> Vec<Range<usize>> {
     ranges
 }
 
-/// Monotone memo for "the next `]]` at or after this byte".
-///
-/// Every candidate head and closer head in a source asks for the first close
-/// marker ahead of it. Answering each ask with `str::find` rescans the whole
-/// tail, so a page full of `[[` fragments without any `]]` (for example
-/// `[[/ a ` or `[[/math` repeated) cost O(n²) in preprocessing and again in
-/// the parse. The asks in each pass only move forward, so one shared cursor
-/// answers them in linear total work while recomputing the identical answer.
 #[derive(Debug)]
 struct CloseBracketCursor<'a> {
     source: &'a str,
@@ -252,17 +238,8 @@ impl<'a> CloseBracketCursor<'a> {
         }
     }
 
-    /// The first `]]` at or after `position`, or `None`.
-    ///
-    /// `found` is the first close marker at or after `scanned_from`,
-    /// and a scanned tail with no close marker stays empty for every later
-    /// position, so both a found answer and an empty one are reusable forward.
-    /// Rescanning the empty answer is what made a page of `[[/name`
-    /// fragments quadratic in preprocessing and again in the parse.
     fn next_at(&mut self, position: usize) -> Option<usize> {
         if position < self.scanned_from {
-            // A backwards ask cannot reuse the forward cursor; answer it
-            // directly and leave the cursor untouched.
             return self
                 .source
                 .get(position..)?
@@ -274,8 +251,6 @@ impl<'a> CloseBracketCursor<'a> {
                 return Some(found);
             }
         } else if self.scanned_from != 0 {
-            // The scanned tail had no close marker at all, so neither does
-            // a later position in it.
             return None;
         }
         let found = self
@@ -520,9 +495,6 @@ mod tests {
 
     #[test]
     fn candidate_accepts_trailing_line_whitespace_after_closer() {
-        // scp-9844's real shape: both closers carry one trailing space, and
-        // the second opener also carries one. Live Wikidot renders both
-        // blocks and hosts their contents.
         let source =
             "[[code]]\nfn one() {}\n[[/code]] \n[[code]] \nfn two() {}\n[[/code]]\t\n";
         let candidates = candidates(source);
@@ -540,8 +512,6 @@ mod tests {
 
     #[test]
     fn candidate_closes_at_a_closer_followed_by_whitespace_and_text() {
-        // The closer terminates the block; the text after the whitespace
-        // is outer content, not part of the body.
         let source = "[[code]]\nbody\n[[/code]] x\n";
         let candidate = candidate_at(source, 0).expect("code candidate");
 
@@ -551,8 +521,6 @@ mod tests {
 
     #[test]
     fn candidate_rejects_closer_followed_directly_by_text() {
-        // A closer followed immediately by a non-whitespace byte is body
-        // text, so the block never closes.
         for source in [
             "[[code]]\nbody\n[[/code]]x\n",
             "[[code]]\nbody\n[[/code]], x\n",

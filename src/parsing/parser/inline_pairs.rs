@@ -163,12 +163,17 @@ fn classify_block(
     if name.eq_ignore_ascii_case("footnote") && empty_footnote_pair_at(tokens, index) {
         return TokenClass::Opaque;
     }
-    let unpaired_code = match tokens[index].token {
+    let unpaired = match tokens[index].token {
         Token::LeftBlock => pairs.pair_at_head_byte(byte).is_none(),
         Token::LeftBlockEnd => pairs.pair_at_closer_byte(byte).is_none(),
         _ => false,
     };
-    if name.eq_ignore_ascii_case("code") && unpaired_code {
+    if unpaired
+        && (name.eq_ignore_ascii_case("code")
+            || name.eq_ignore_ascii_case("footnote")
+            || name.eq_ignore_ascii_case("note")
+            || name.eq_ignore_ascii_case("tab"))
+    {
         return TokenClass::Inert;
     }
     if tokens[index].token == Token::LeftBlock {

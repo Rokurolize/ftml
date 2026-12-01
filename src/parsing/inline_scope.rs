@@ -1160,6 +1160,130 @@ fn repair_wikidot_crossed_div_collapsible_whitespace<'t>(
     }
 }
 
+fn repair_wikidot_crossed_newline_scope_tail<'t>(elements: &mut Vec<Element<'t>>) {
+    for element in elements.iter_mut() {
+        visit_children_mut(element, &mut |children| {
+            repair_wikidot_crossed_newline_scope_tail(children);
+        });
+    }
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        let Some(inner_ctype) = crossed_tail_inner_ctype(&elements[index]) else {
+            index += 1;
+            continue;
+        };
+        let copy_index = index + 1;
+        let remove_space = matches!(
+            elements.get(copy_index),
+            Some(Element::Text(text)) if text.as_ref() == " "
+        ) && matches!(
+            elements.get(copy_index + 1),
+            Some(Element::Container(container))
+                if format_kind_of(container.ctype()) == Some(inner_ctype)
+        );
+        if remove_space {
+            elements.remove(copy_index);
+        }
+        let copy_matches = matches!(
+            elements.get(copy_index),
+            Some(Element::Container(container))
+                if format_kind_of(container.ctype()) == Some(inner_ctype)
+                    && matches!(
+                        container.ctype(),
+                        ContainerType::Underline | ContainerType::Strikethrough
+                    )
+        );
+        if copy_matches {
+            let Some(Element::Container(container)) = elements.get(copy_index) else {
+                unreachable!();
+            };
+            let copied_children = container.elements().to_vec();
+            elements.splice(copy_index..copy_index + 1, copied_children);
+        }
+        index = copy_index;
+    }
+}
+
+fn repair_wikidot_blockquote_crossed_malformed_block<'t>(
+    elements: &mut Vec<Element<'t>>,
+    in_blockquote: bool,
+) {
+    for element in elements.iter_mut() {
+        let nested = in_blockquote
+            || matches!(
+                element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Blockquote
+            );
+        visit_children_mut(element, &mut |children| {
+            repair_wikidot_blockquote_crossed_malformed_block(children, nested);
+        });
+    }
+    if !in_blockquote {
+        return;
+    }
+    let mut index = 0;
+    while index + 5 < elements.len() {
+        let valid_outer = matches!(
+            elements.get(index),
+            Some(Element::Container(container))
+                if format_kind_of(container.ctype()).is_some()
+                    && container.elements().len() == 2
+                    && container
+                        .elements()
+                        .iter()
+                        .all(|element| matches!(element, Element::LineBreak))
+        );
+        if !valid_outer {
+            index += 1;
+            continue;
+        }
+        let mut open = index + 1;
+        let leading_space = matches!(
+            elements.get(open),
+            Some(Element::Text(text)) if text.as_ref() == " "
+        );
+        if leading_space {
+            open += 1;
+        }
+        let crosses = open + 4 < elements.len()
+            && matches!(elements.get(open), Some(Element::Text(text)) if text.as_ref() == "[[")
+            && matches!(elements.get(open + 1), Some(Element::Text(text)) if text.as_ref() == " ")
+            && matches!(elements.get(open + 2), Some(Element::Text(text)) if !text.trim().is_empty())
+            && matches!(elements.get(open + 3), Some(Element::Text(text)) if text.as_ref() == " ")
+            && matches!(elements.get(open + 4), Some(Element::Text(text)) if text.as_ref() == "]]");
+        if !crosses {
+            index += 1;
+            continue;
+        }
+        if let Some(Element::Container(container)) = elements.get_mut(index) {
+            container.elements_mut().pop();
+        }
+        elements.remove(open + 3);
+        elements.remove(open + 1);
+        if leading_space {
+            elements.remove(index + 1);
+        }
+        index += 1;
+    }
+}
+
+fn crossed_tail_inner_ctype(element: &Element<'_>) -> Option<InlineFormatKind> {
+    let Element::Container(outer) = element else {
+        return None;
+    };
+    format_kind_of(outer.ctype())?;
+    let Element::Container(inner) = outer.elements().last()? else {
+        return None;
+    };
+    let kind = format_kind_of(inner.ctype())?;
+    (inner.ctype() != outer.ctype()
+        && inner.elements().iter().all(|element| {
+            matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        }))
+    .then_some(kind)
+}
+
 pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     elements: &mut Vec<Element<'t>>,
     mut bibliographies: Option<&mut BibliographyList<'t>>,
@@ -1211,6 +1335,8 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     splice_wikidot_foster(elements);
     rewrite_block_chunk_prefix(elements, BlockChunkCtx::Block);
     repair_wikidot_crossed_div_collapsible_whitespace(elements);
+    repair_wikidot_crossed_newline_scope_tail(elements);
+    repair_wikidot_blockquote_crossed_malformed_block(elements, false);
     lowered
 }
 

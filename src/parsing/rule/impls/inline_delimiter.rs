@@ -401,9 +401,28 @@ fn opener_on_wikidot_center_line(parser: &Parser<'_, '_>, byte: usize) -> bool {
     let source = parser.full_text().inner();
     let end = byte.min(source.len());
     let line_start = source[..end].rfind('\n').map_or(0, |offset| offset + 1);
-    source[line_start..end]
-        .trim_start_matches([' ', '\t'])
-        .starts_with("= ")
+    let mut line = source[line_start..end].trim_start_matches([' ', '\t']);
+    while let Some(rest) = line.strip_prefix('>') {
+        line = rest.trim_start_matches([' ', '\t']);
+    }
+    line.starts_with("= ") || line.starts_with("=\t")
+}
+
+fn wikidot_extraction_block_boundary(
+    parser: &Parser<'_, '_>,
+    tokens: &[ExtractedToken<'_>],
+    index: usize,
+) -> bool {
+    if !parser.settings().layout.legacy()
+        || tokens[index].token != Token::LeftBlock
+        || !matches!(
+            block_name_at(tokens, index).as_str(),
+            "bibliography" | "toc"
+        )
+    {
+        return false;
+    }
+    block_start_at_line_start(parser.full_text().inner(), tokens[index].span.start)
 }
 
 pub(super) fn retain_control_only_format(
@@ -642,6 +661,7 @@ pub(super) fn validate_reachable_close(
     let mut open_blocks: Vec<(String, bool)> = Vec::new();
     let mut pb_stack: Vec<String> = Vec::new();
     let mut saw_break = false;
+    let opener_on_center_line = opener_on_wikidot_center_line(parser, opener_start);
     // Both are only needed to decide whether this walk may be memoized.
     let mut saw_block_pairing = false;
     let mut last_paragraph_break = None;
@@ -709,6 +729,14 @@ pub(super) fn validate_reachable_close(
             _ => {}
         }
         match tokens[index].token {
+            Token::LineBreak if opener_on_center_line => {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            Token::LeftBlock
+                if wikidot_extraction_block_boundary(parser, tokens, index) =>
+            {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
             Token::InputEnd => {
                 if split.is_none() && triple.is_none() && !saw_block_pairing {
                     if blocks_can_reject {

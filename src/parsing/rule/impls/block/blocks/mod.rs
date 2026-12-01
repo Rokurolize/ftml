@@ -569,7 +569,6 @@ fn wikidot_flatten_element_text_runs<'t>(elements: &[Element<'t>]) -> Vec<Elemen
 /// the body; elements decide by the source position of the text they
 /// carry. Anything without carried text keeps the body's side until the
 /// first carried position past the boundary.
-#[allow(clippy::disallowed_methods)]
 pub(crate) fn wikidot_eject_after_lost_owner_collapsible<'t>(
     parser: &Parser<'_, '_>,
     elements: &mut Vec<Element<'t>>,
@@ -591,7 +590,7 @@ pub(crate) fn wikidot_eject_after_lost_owner_collapsible<'t>(
             }
         })
         .min()?;
-    let source_ptr = source.as_ptr() as usize;
+    let source_ptr = source_base_ptr(source);
     let mut item_ejected: Vec<Element<'t>> = Vec::new();
     for element in elements.iter_mut() {
         if matches!(
@@ -658,7 +657,6 @@ fn body_eject_starts_paragraph_or_block(element: &Element<'_>) -> bool {
     }
 }
 
-#[allow(clippy::disallowed_methods)]
 fn wikidot_eject_list_items_after_closer<'t>(
     source_ptr: usize,
     closer_byte: usize,
@@ -749,14 +747,13 @@ fn wikidot_list_item_source_offset<'t>(
 /// This is the item-level analogue of the whole-tail closer escape in
 /// `list.rs`: live ends a run formation at the completing pair's closer and
 /// the items after it belong to the enclosing list.
-#[allow(clippy::disallowed_methods)]
 pub(crate) fn wikidot_straddle_split_at_explicit_list_end<'t>(
     parser: &Parser<'_, '_>,
     items: &[ListItem<'t>],
     body_start_byte: usize,
     body_end_byte: usize,
 ) -> Option<usize> {
-    let source_ptr = parser.full_text().inner().as_ptr() as usize;
+    let source_ptr = source_base_ptr(parser.full_text().inner());
     let offsets: Vec<usize> = items
         .iter()
         .map(|item| wikidot_list_item_source_offset(source_ptr, item))
@@ -768,6 +765,13 @@ pub(crate) fn wikidot_straddle_split_at_explicit_list_end<'t>(
             let split = offsets.iter().position(|offset| *offset > end)?;
             (split > 0).then_some(split)
         })
+}
+
+pub(crate) fn source_base_ptr(source: &str) -> usize {
+    #[allow(clippy::disallowed_methods)]
+    {
+        source.as_ptr() as usize
+    }
 }
 
 fn consider_source_ptr(source_ptr: usize, result: &mut Option<usize>, ptr: usize) {

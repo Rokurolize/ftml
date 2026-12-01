@@ -36,18 +36,28 @@ cfg_if! {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn render_math_block(
-    ctx: &mut HtmlContext,
-    assigned_index: Option<NonZeroUsize>,
-    name: Option<&str>,
-    latex_source: &str,
-    environment: Option<&str>,
-    open_elements: &[Element],
-    label_spans: &[AttributeMap],
-    suppress_number: bool,
-    capture_eq: bool,
-) {
+pub(crate) struct MathBlockRender<'a, 't> {
+    pub(crate) assigned_index: Option<NonZeroUsize>,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) latex_source: &'a str,
+    pub(crate) environment: Option<&'a str>,
+    pub(crate) open_elements: &'a [Element<'t>],
+    pub(crate) label_spans: &'a [AttributeMap<'t>],
+    pub(crate) suppress_number: bool,
+    pub(crate) capture_eq: bool,
+}
+
+pub fn render_math_block(ctx: &mut HtmlContext, block: MathBlockRender<'_, '_>) {
+    let MathBlockRender {
+        assigned_index,
+        name,
+        latex_source,
+        environment,
+        open_elements,
+        label_spans,
+        suppress_number,
+        capture_eq,
+    } = block;
     debug!(
         "Rendering math block (name '{}', source '{}')",
         name.unwrap_or("<none>"),
@@ -901,7 +911,7 @@ mod tests {
 
 #[cfg(test)]
 mod error_quote_tests {
-    use super::render_math_block;
+    use super::{MathBlockRender, render_math_block};
     use crate::data::PageInfo;
     use crate::layout::Layout;
     use crate::render::Handle;
@@ -927,14 +937,16 @@ mod error_quote_tests {
 
         render_math_block(
             &mut ctx,
-            None,
-            None,
-            "x",
-            Some("bad\"'env"),
-            &[],
-            &[],
-            false,
-            false,
+            MathBlockRender {
+                assigned_index: None,
+                name: None,
+                latex_source: "x",
+                environment: Some("bad\"'env"),
+                open_elements: &[],
+                label_spans: &[],
+                suppress_number: false,
+                capture_eq: false,
+            },
         );
         let html = ctx.buffer().clone();
 

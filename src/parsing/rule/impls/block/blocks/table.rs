@@ -1707,10 +1707,12 @@ fn parse_cell_regular<'r, 't>(
         cell_elements,
         parsed.attributes,
         parsed.errors,
-        header,
-        legacy,
-        preserve_single_paragraph,
-        legacy,
+        CellParseConfig {
+            header,
+            wikidot_paragraphs: legacy,
+            preserve_single_paragraph,
+            legacy,
+        },
         foster,
     )
 }
@@ -1789,10 +1791,12 @@ fn parse_cell_header<'r, 't>(
         cell_elements,
         parsed.attributes,
         parsed.errors,
-        header,
-        legacy,
-        preserve_single_paragraph,
-        legacy,
+        CellParseConfig {
+            header,
+            wikidot_paragraphs: legacy,
+            preserve_single_paragraph,
+            legacy,
+        },
         foster,
     )
 }
@@ -1801,17 +1805,26 @@ fn cell_closer_is_header<'r: 't, 't>(probe: &Parser<'r, 't>, end: usize) -> bool
     explicit_closer_name(probe, end).as_deref() == Some("hcell")
 }
 
-#[allow(clippy::too_many_arguments)]
-fn parse_cell<'r, 't>(
-    mut elements: Vec<Element<'t>>,
-    mut attributes: AttributeMap<'t>,
-    errors: Vec<ParseError>,
+struct CellParseConfig {
     header: bool,
     wikidot_paragraphs: bool,
     preserve_single_paragraph: bool,
     legacy: bool,
+}
+
+fn parse_cell<'r, 't>(
+    mut elements: Vec<Element<'t>>,
+    mut attributes: AttributeMap<'t>,
+    errors: Vec<ParseError>,
+    config: CellParseConfig,
     foster: Vec<Element<'t>>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    let CellParseConfig {
+        header,
+        wikidot_paragraphs,
+        preserve_single_paragraph,
+        legacy,
+    } = config;
     let dissolved_pre =
         wikidot_paragraphs && legacy && cell_starts_with_dissolved_pre(&elements);
     let dissolved_leading =
@@ -2390,10 +2403,12 @@ mod tests {
             elements,
             attributes,
             Vec::new(),
-            false,
-            false,
-            false,
-            true,
+            CellParseConfig {
+                header: false,
+                wikidot_paragraphs: false,
+                preserve_single_paragraph: false,
+                legacy: true,
+            },
             Vec::new(),
         )
         .unwrap();

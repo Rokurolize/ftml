@@ -82,14 +82,16 @@ fn render_scope_math_pair(
     render_container(ctx, &merged);
     render_math_block(
         ctx,
-        Some(assigned),
-        name.as_deref(),
-        latex_source,
-        environment.as_deref(),
-        wikidot_block_open_elements,
-        wikidot_label_spans,
-        number_will_render,
-        false,
+        super::math::MathBlockRender {
+            assigned_index: Some(assigned),
+            name: name.as_deref(),
+            latex_source,
+            environment: environment.as_deref(),
+            open_elements: wikidot_block_open_elements,
+            label_spans: wikidot_label_spans,
+            suppress_number: number_will_render,
+            capture_eq: false,
+        },
     );
     true
 }

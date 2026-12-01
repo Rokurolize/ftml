@@ -21,7 +21,6 @@
 use super::{Parser, Token};
 use crate::parsing::parser::block_pairs::{WikidotBlockKind, WikidotBlockPair};
 
-/// What an absorb-armed stray line looks like after a leading break run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WikidotRowAbsorbStrayRun {
     /// The stray line carries trailing inline content (`[[/div]] y`): live
@@ -73,9 +72,6 @@ impl<'r, 't> Parser<'r, 't> {
             .pop();
     }
 
-    /// Identifies what can end a body walk here: the innermost boundary, plus
-    /// the set of its ancestors. The ancestors' order and repeats do not change
-    /// any boundary check, so walks at different nesting depths share it.
     pub(crate) fn body_end_boundary_fingerprint(&self) -> u64 {
         let cache = self.block_end_scan_cache.borrow();
         let mix = |boundary: &BodyEndBoundary| -> u64 {
@@ -243,9 +239,6 @@ impl<'r, 't> Parser<'r, 't> {
             .any(|boundary| accepts(boundary, "div") || accepts(boundary, "collapsible"))
     }
 
-    /// Whether the end block at the current position names a table cell
-    /// whose boundary sits on an ancestor body, so a collected inner body
-    /// (an explicit list item inside the cell) must yield to the cell.
     pub(crate) fn wikidot_ancestor_boundary_accepts_table_cell_end(&self) -> bool
     where
         'r: 't,
@@ -629,9 +622,6 @@ impl BodyEndBoundary {
 }
 
 impl<'r, 't> Parser<'r, 't> {
-    /// Whether the current token is a bare `[[/div]]` closer that the
-    /// row-close absorb flag will silently consume: exact `div` name,
-    /// exact non-fused `]]` terminator.
     pub(crate) fn at_wikidot_row_absorb_div_close(&self) -> bool
     where
         'r: 't,
@@ -663,9 +653,6 @@ impl<'r, 't> Parser<'r, 't> {
         name.eq_ignore_ascii_case("div")
     }
 
-    /// Whether the break run at the current token leads to the next
-    /// absorbable bare `[[/div]]` closer, and which shape the stray line
-    /// takes. The caller must be positioned on a break token.
     pub(crate) fn wikidot_row_absorb_stray_break_run(
         &self,
     ) -> Option<WikidotRowAbsorbStrayRun>
@@ -693,7 +680,6 @@ impl<'r, 't> Parser<'r, 't> {
         if !probe.at_wikidot_row_absorb_div_close() {
             return None;
         }
-        // Step past the absorbed closer.
         probe.step().ok();
         loop {
             match probe.current().token {
@@ -716,8 +702,6 @@ impl<'r, 't> Parser<'r, 't> {
                 return None;
             }
         }
-        // Nothing follows the stray line at end of input: the absorb
-        // neighborhood produces no visible break at all there.
         if probe.current().token == Token::InputEnd {
             return None;
         }
@@ -751,7 +735,6 @@ impl<'r, 't> Parser<'r, 't> {
         if !probe.at_wikidot_row_absorb_div_close() {
             return false;
         }
-        // Step past the absorbed closer.
         probe.step().ok();
         loop {
             match probe.current().token {
@@ -769,7 +752,6 @@ impl<'r, 't> Parser<'r, 't> {
                 }
             }
         }
-        // Step past the absorbed line's break, if any.
         while probe.current().token == Token::LineBreak {
             if probe.step().is_err() {
                 return false;

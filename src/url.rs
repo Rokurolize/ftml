@@ -156,20 +156,10 @@ pub(crate) fn classify_href(url: &str) -> HrefKind {
     }
 }
 
-/// Returns true if the scheme for this URL is `javascript:` or `data:`.
-/// This function works case-insensitively (for ASCII).
-///
-/// Additionally, there is a check to make sure that there isn't any
-/// funny business going on with the scheme, such as insertion of
-/// whitespace. In such cases, the URL is rejected.
-///
-/// This function does not check anything starting with `/`, since
-/// this would be a relative link.
 pub fn dangerous_scheme(url: &str) -> bool {
     static SCHEME_REGEX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[\w\-]+$").unwrap());
 
-    // Ignore relative links
     if url.starts_with('/') {
         return false;
     }
@@ -177,12 +167,9 @@ pub fn dangerous_scheme(url: &str) -> bool {
     url.split_once(':')
         .map(|(scheme, _)| {
             if !SCHEME_REGEX.is_match(scheme) {
-                // Weird scheme like "java\nscript", reject.
                 return true;
             }
 
-            // Now that we've confirmed it's normal,
-            // check for these specific dangerous schemes.
             scheme.eq_ignore_ascii_case("javascript")
                 || scheme.eq_ignore_ascii_case("data")
         })
@@ -217,15 +204,6 @@ fn normalize_page_href<'a>(page: &'a str, extra: Option<&'a str>) -> Cow<'a, str
     Cow::Owned(percent_encode_non_ascii(&href).into_owned())
 }
 
-/// Normalize a URL string.
-///
-/// This performs a few operations:
-/// * Blocking dangerous URLs (e.g. `javascript:alert(1)`)
-/// * For relative links, normalizing the page portion (e.g. `/SCP-001/edit`)
-/// * Adds a leading `/` if it is missing.
-///
-/// The `extra` argument corresponds to `PageRef.extra`.
-/// It shouldn't be `Some(_)` for other kinds of links.
 pub fn normalize_href<'a>(url: &'a str, extra: Option<&'a str>) -> Cow<'a, str> {
     match classify_href(url) {
         HrefKind::NoOp => {
@@ -421,13 +399,11 @@ fn test_normalize_href() {
             );
         }};
 
-        // For when the input is the same as the output
         ($input:expr) => {
             test!($input => $input)
         };
     }
 
-    // Basic targets
     test!("#");
     test!("#target");
     test!("#edit-area");
@@ -445,13 +421,11 @@ fn test_normalize_href() {
     test!("irc://irc.scpwiki.com");
     test!("sftp://ftp.example.com/upload");
 
-    // Dangerous
     test!("javascript:alert(1)" => "#invalid-url");
     test!(
         "data:text/html,<script>alert('XSS')</script>" => "#invalid-url",
     );
 
-    // Preserve page links
     test!("/page");
     test!("/page", "#target" => "/page#target");
     test!("/page", "/edit" => "/page/edit");
@@ -465,7 +439,6 @@ fn test_normalize_href() {
             => "/system:page-tags/tag/%ED%8C%8C%EB%AC%B4%EC%99%81",
     );
 
-    // Missing / prefix
     test!("some-page" => "/some-page");
     test!("some-page#target" => "/some-page#target");
     test!("system:some-page" => "/system:some-page");

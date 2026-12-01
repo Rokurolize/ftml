@@ -117,8 +117,6 @@ pub(crate) enum WikidotBibliographyResidualCrossing {
     OuterList,
 }
 
-/// Trailing paragraph after the bibliography block that must be merged with the
-/// bibliography render so it is not emitted twice from the root element list.
 #[derive(Copy, Clone)]
 pub(crate) enum WikidotBibliographyTrailing<'a> {
     InsideBibitems(&'a Element<'a>),

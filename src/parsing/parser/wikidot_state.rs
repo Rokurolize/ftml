@@ -22,17 +22,14 @@ const ADVANCED_TABLE_CELL_BODY: u16 = 1 << 13;
 const BIBLIOGRAPHY_SPLIT_TAIL: u16 = 1 << 14;
 const MODULE_LINE_VANISHED: u16 = 1 << 15;
 
-/// Sentinel for "no scored div direct body" in the packed field.
 const SCORED_DIV_DIRECT_INACTIVE: u32 = u32::MAX;
 
-/// Sentinel for "no list depth recorded at a footnote" in the packed field.
 const LIST_DEPTH_AT_FOOTNOTE_NONE: u32 = u32::MAX;
 
 const FOOTNOTE_BODY_HEAD_NONE: u32 = u32::MAX;
 
 const YIELDED_FOOTNOTE_CLOSER: u16 = 1 << 15;
 
-/// Sentinel for "no row suffix recorded" in the packed field.
 const ROW_SUFFIX_INACTIVE: u32 = u32::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,7 +41,6 @@ pub(crate) enum RowSuffixCut {
     Align,
 }
 
-/// Bits 0..=4 of `crossed_closes` are the per-kind closer slots.
 const CROSSED_CLOSE_SLOTS: u16 = 0b1_1111;
 const CROSSED_COLLAPSIBLE_TAIL: u16 = 1 << 5;
 const PENDING_NOTE_LIST_CLOSER: u16 = 1 << 6;
@@ -73,8 +69,6 @@ const WIKIDOT_EMPTY_LIST_MARKER_BOUNDARY: u16 = 1 << 15;
 /// trailing-break pushes are suppressed (g8/s2/s3, and g1 with bit 12).
 const CROSS_LIST_TERMINATED_BODY: u16 = 1 << 13;
 
-/// Div keeps a 2-bit count (max 3). The other three kinds are one bit each.
-/// Slots stay inside `crossed_closes` and do not overlap.
 fn crossed_close_slot(name: &str) -> Option<(u16, u16)> {
     let name = name.strip_prefix("block-").unwrap_or(name);
     if name.eq_ignore_ascii_case("div") {
@@ -1201,12 +1195,6 @@ pub(super) fn compute_wikidot_div_stream_marks(
             .is_some_and(|name| name.eq_ignore_ascii_case("div"))
     }
 
-    // Div heads and closers that only appear as literal text must not move
-    // the balance: exhibits inside @@...@@ raw spans, [[code]] / [[html]] /
-    // [[raw]] bodies, @<...>@ spans and HTML literal regions are covered by
-    // the literal-region index; [!-- ... --] comments and ##color|...##
-    // span bodies are skipped by the token walk below. Counting them made
-    // later, real divs look "excess" and rendered them as literal text.
     let literal = LiteralRegionIndex::new(source);
 
     let mut resolved: Vec<(usize, u32, u32)> = Vec::new();
@@ -1259,8 +1247,6 @@ pub(super) fn compute_wikidot_div_stream_marks(
             continue;
         }
         if token.token == Token::LeftComment {
-            // Mirror block_pairs::skip_comment: the comment runs to a
-            // token ending in "--" immediately followed by a "]" token.
             let mut scan = index + 1;
             let mut closed = false;
             while scan < tokens.len() {

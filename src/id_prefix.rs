@@ -18,14 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Utility to prefix HTML IDs for isolation.
-//!
-//! This adds `u-` to the ID value (if non-empty)
-//! to ensure non-collision with generated elements.
-//!
-//! However it is intelligent, and doesn't add the `u-` if
-//! it's already prefixed with that.
-
 pub(crate) fn is_id_whitespace(character: char) -> bool {
     character.is_ascii() && character.is_whitespace()
 }

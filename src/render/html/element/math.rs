@@ -121,7 +121,6 @@ fn resolve_wikidot_math_environment(
     if let Some(explicit) = explicit {
         let canonical = explicit.replace('*', "");
         if canonical == "equation" {
-            // fall through to auto-detection below
         } else if WIKIDOT_MATH_ENVIRONMENTS.contains(&canonical.as_str()) {
             return Ok((canonical, source.to_owned()));
         } else {
@@ -135,11 +134,6 @@ fn resolve_wikidot_math_environment(
     }
 }
 
-/// The environment and inner body of a source that is exactly one
-/// `\begin{X}...\end{X}` span, or `None` when the body does not have that
-/// shape. `X` must be a bare alphanumeric-or-star name; anything else
-/// falls back to the explicit type or auto-detection. The match is greedy:
-/// with two same-name spans the inner body keeps the middle markers.
 fn whole_body_math_environment(source: &str) -> Option<(&str, &str)> {
     let rest = source.strip_prefix(r"\begin{")?;
     let brace = rest.find('}')?;
@@ -198,7 +192,6 @@ fn render_wikidot_math_block(ctx: &mut HtmlContext, block: WikidotMathBlock<'_, 
     let source = join_wikidot_math_source(latex_source);
     match resolve_wikidot_math_environment(environment, &source) {
         Err(bad) => {
-            // Live leaves both quote characters verbatim in the rejected name; the raw pushes are deliberate.
             ctx.html()
                 .div()
                 .attr(attr!("class" => "error-block"))
@@ -401,9 +394,6 @@ fn render_latex(
                         Ok(mathml) => {
                             debug!("Processed LaTeX -> MathML");
 
-                            // `latex2mathml` returns markup, but some text nodes are
-                            // formatted without escaping. Keep the generated MathML
-                            // structure while escaping text and rejecting unknown tags.
                             let mathml = sanitize_mathml(&mathml);
 
                             ctx.html()

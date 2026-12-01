@@ -18,21 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Exhaustive closer-variant check for paired blocks (code, math, footnote,
-//! collapsible) in the Wikidot layout.
-//!
-//! Properties, for a block whose closer is followed only by spaces and tabs
-//! to the end of its line (Wikidot accepts that closer exactly like a bare one):
-//!
-//! * P0 recognition: the block is parsed as a block, as it is with a bare closer.
-//! * P1 termination: text after the closer is never inside the block.
-//! * P2 closer equivalence: the parse summary equals the bare-closer summary.
-//!
-//! Every combination of block type, enclosing context, body, trailing blanks
-//! and line ending below is parsed on the real parser. Run through
-//! `verification/block-end/run.sh`; see the `verify-block-end` skill. The test is
-//! `#[ignore]` so ordinary `cargo test` does not run it.
-
 use crate::data::PageInfo;
 use crate::layout::Layout;
 use crate::settings::{WikitextMode, WikitextSettings};
@@ -46,8 +31,6 @@ struct Block {
     name: &'static str,
     opener: &'static str,
     closer: &'static str,
-    /// The `element` tag of the block in the serialized tree (None for footnotes,
-    /// which live in `SyntaxTree::footnotes`).
     tag: Option<&'static str>,
 }
 
@@ -84,7 +67,6 @@ const BLOCKS: &[Block] = &[
     },
 ];
 
-/// Wrapping contexts: text before, text after (the tail goes inside the context).
 const CONTEXTS: &[(&str, &str, &str)] = &[
     ("top", "", ""),
     ("div", "[[div]]\n", "\n[[/div]]"),
@@ -96,7 +78,6 @@ const CONTEXTS: &[(&str, &str, &str)] = &[
     ("footnote", "[[footnote]]\n", "\n[[/footnote]]"),
 ];
 
-/// Bodies for bibliographies, whose items are `: label : text` lines.
 const BIBLIOGRAPHY_BODIES: &[&str] = &[": a : text", ": a : x\n: b : y", ": a : **b**"];
 
 const BODIES: &[&str] = &["", "x", "x\ny", "[[/cod", "**b**", "a ]] b", "x\n\ny"];
@@ -147,16 +128,11 @@ fn count_tag(value: &Value, tag: &str) -> usize {
     }
 }
 
-/// What the parser did with a source, reduced to what the properties compare.
 #[derive(Debug, PartialEq, Eq, Clone)]
 struct Summary {
-    /// How many blocks of the target type were recognized.
     recognized: usize,
-    /// Registered code block bodies (code only).
     code_bodies: Vec<String>,
-    /// Whether the tail sentinel sits inside a block of the target type.
     tail_inside_target: bool,
-    /// Distinct element-tag chains above the sentinel.
     sentinel_chains: Vec<Vec<String>>,
 }
 
@@ -164,10 +140,6 @@ fn summarize(block: &Block, source: &str) -> Result<Summary, String> {
     summarize_text(block, source)
 }
 
-/// Same summary, but the source first goes through the preprocessing
-/// pipeline Deepwell applies (`preprocess_for_layout` with the Wikidot
-/// layout: parser functions, comment elision, the whitespace passes, and
-/// the compatibility rules).
 fn summarize_preprocessed(block: &Block, source: &str) -> Result<Summary, String> {
     let mut text = source.to_owned();
     crate::preprocess_for_layout(&mut text, Layout::Wikidot);
@@ -217,8 +189,6 @@ fn summarize_text(block: &Block, source: &str) -> Result<Summary, String> {
 
 fn build(block: &Block, context: usize, body: &str, blanks: &str, eol: &str) -> String {
     let (before, after) = (CONTEXTS[context].1, CONTEXTS[context].2);
-    // The closer owns its line, so that code (which requires line ownership)
-    // is a valid candidate in every enumerated shape.
     format!(
         "{before}{opener}\n{body}\n{closer}{blanks}{eol}{SENTINEL}{after}",
         opener = block.opener,
@@ -229,13 +199,12 @@ fn build(block: &Block, context: usize, body: &str, blanks: &str, eol: &str) -> 
 #[test]
 #[ignore = "exhaustive check; run through verification/block-end/run.sh"]
 fn closer_blanks_recognize_terminate_and_match_bare() {
-    // message -> (shortest source, count)
     let mut findings: BTreeMap<String, (String, usize)> = BTreeMap::new();
     let mut parses = 0usize;
     for block in BLOCKS {
         for (context, (context_name, _, _)) in CONTEXTS.iter().enumerate() {
             if *context_name == block.name {
-                continue; // a footnote or collapsible cannot be tested inside itself
+                continue;
             }
             let bodies = if block.name == "bibliography" {
                 BIBLIOGRAPHY_BODIES
@@ -300,20 +269,8 @@ fn closer_blanks_recognize_terminate_and_match_bare() {
     }
 }
 
-/// Bodies that only mean something once preprocessing runs: comment
-/// markers inside and around the block body.
 const PREPROC_BODIES: &[&str] = &["A[!--kept--]B", "x\n[!-- line --]\ny", "[!--gone--]"];
 
-/// Preprocessing pass over the same enumeration: every source goes through
-/// `preprocess_for_layout(.., Layout::Wikidot)` — the pipeline Deepwell
-/// applies (parser functions, comment elision in `preproc/comments.rs`,
-/// the whitespace passes, and the compatibility rules in
-/// `preproc/compatibility.rs`) — before tokenizing. The properties are the
-/// same P0/P1/P2, against the preprocessed bare closer: no preprocessing
-/// stage may change what a trailing-blank closer does. Findings print in
-/// the same MINIMAL-FAILURE format with a `preproc:` message prefix, so
-/// `verification/block-end/run.sh` gates them against known-findings.txt
-/// together with the unpreprocessed check.
 #[test]
 #[ignore = "exhaustive check; run through verification/block-end/run.sh"]
 fn preproc_closers_survive_preprocessing() {
@@ -322,7 +279,7 @@ fn preproc_closers_survive_preprocessing() {
     for block in BLOCKS {
         for (context, (context_name, _, _)) in CONTEXTS.iter().enumerate() {
             if *context_name == block.name {
-                continue; // a footnote or collapsible cannot be tested inside itself
+                continue;
             }
             let bodies: Vec<&str> = if block.name == "bibliography" {
                 BIBLIOGRAPHY_BODIES.to_vec()
@@ -382,9 +339,6 @@ fn preproc_closers_survive_preprocessing() {
             }
         }
     }
-    // A comment marker inside a code body is literal text: comment elision
-    // protects canonical literal owners, so it must survive preprocessing
-    // in the bare and the trailing-blank shape alike.
     let code = &BLOCKS[0];
     debug_assert_eq!(code.name, "code");
     for blanks in ["", " "] {
@@ -414,7 +368,6 @@ fn preproc_closers_survive_preprocessing() {
     }
 }
 
-/// Element-tag chain above each of the single-letter sentinels A..D.
 fn sentinel_chain(
     value: &Value,
     letter: &str,
@@ -449,17 +402,10 @@ fn sentinel_chain(
     }
 }
 
-/// P3 pairing: `OPEN A OPEN B CLOSE C CLOSE D`. Wikidot's first-opener ->
-/// first-closer counting would close the outer block at the first closer,
-/// leaving B inside it as literal text and C, D outside. A stack pairing nests
-/// the inner block, so B is two deep and C is still inside the outer block.
-/// For each block type this prints how many target ancestors each letter has.
 #[test]
 #[ignore = "exhaustive check; run through verification/block-end/run.sh"]
 fn nested_same_name_pairing_depths() {
     for block in BLOCKS {
-        // Footnotes live outside the element tree and bibliography bodies are item
-        // lists, so neither can carry the letters.
         let Some(tag) = block.tag.filter(|_| block.name != "bibliography") else {
             continue;
         };

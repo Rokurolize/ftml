@@ -207,8 +207,6 @@ impl<'t> ParagraphStack<'t> {
                     .is_some_and(Self::finished_tail_keeps_break))
     }
 
-    /// Whether the finished tail is a block that keeps its following line
-    /// break (the finished-side class used by the leading-break rule).
     fn finished_tail_keeps_break(element: &Element<'_>) -> bool {
         matches!(
             element,
@@ -758,8 +756,6 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    /// Whether the current run would end with a paired scored span or anchor
-    /// close once trailing ASCII spaces are trimmed.
     fn wikidot_trailing_space_after_scored_alias(&self) -> bool {
         let mut index = self.current.len();
         let mut saw_space = false;
@@ -1004,9 +1000,6 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    /// The continued-block boundary for a div that vanishes (empty and
-    /// attributeless): the surrounding text runs merge with no
-    /// separator, so only the unwrapped flag is set.
     #[inline]
     pub(crate) fn mark_wikidot_vanished_div_boundary(&mut self) {
         if self.wikidot && !self.current.is_empty() {
@@ -1049,9 +1042,6 @@ impl<'t> ParagraphStack<'t> {
         depth > 0
     }
 
-    /// The same-line residual mark for a div that vanishes: like
-    /// `mark_wikidot_vanished_div_boundary`, the following run stays
-    /// unwrapped but no separator text is emitted.
     #[inline]
     pub(crate) fn mark_wikidot_vanished_div_residual(&mut self) {
         if self.wikidot {
@@ -1504,8 +1494,6 @@ impl<'t> ParagraphStack<'t> {
                         self.wikidot_stash_br = 0;
                     }
                 }
-                // A seam renders nothing; keep the armed state for the
-                // real content element.
                 Element::Delayed(_) => {}
                 _ => {
                     self.wikidot_stash_br = 0;
@@ -1817,10 +1805,6 @@ impl<'t> ParagraphStack<'t> {
             self.current.push(element);
             self.current_unwrapped = true;
         } else if paragraph_safe {
-            // Content starting a fresh chunk right after a flat block closer
-            // on the same line is a residual and stays bare (line-start
-            // content is already covered by the break-after-block mark, and
-            // blank lines must start wrapped paragraphs).
             if self.wikidot
                 && self.current.is_empty()
                 && !self.next_element_started_line
@@ -1832,7 +1816,6 @@ impl<'t> ParagraphStack<'t> {
             {
                 self.mark_next_unwrapped_after_block();
             }
-            // A chunk-leading single space is indentation at a line start and
             let mid_line_format_container = !self.next_element_started_line
                 && self.wikidot_finished_ends_with_inline_container();
             let chunk_leading_line_start =
@@ -2034,9 +2017,6 @@ impl<'t> ParagraphStack<'t> {
                 && matches!(element, Element::Text(_))
             {
                 carried_stash_break = self.current.pop();
-                // Drop the literal slice's leading newline, mirroring
-                // `close_wikidot_div_literal_run`, so the joined run holds
-                // the same bytes as the inline-literal followers.
                 if let Element::Text(text) = &mut element
                     && let Some(stripped) = text.strip_prefix('\n')
                 {
@@ -2884,7 +2864,6 @@ impl<'t> ParagraphStack<'t> {
         self.wikidot_seam_wrap_paragraph = wrap;
     }
 
-    /// Consume the "seam dropped the post-list break" signal.
     pub(crate) fn take_wikidot_seam_dropped_post_list_break(&mut self) -> bool {
         std::mem::take(&mut self.wikidot_seam_dropped_post_list_break)
     }

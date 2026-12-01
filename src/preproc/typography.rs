@@ -303,21 +303,12 @@ fn contains_closed_conditional(
 }
 
 fn wikidot_local_link_separator_ranges(text: &str) -> Vec<Range<usize>> {
-    // A range is only emitted for a target that starts with `/`, which means
-    // the source must hold a `[/` at the opener. Without one the scan cannot
-    // produce anything, so skip it instead of walking the document.
     if !text.contains("[/") {
         return Vec::new();
     }
 
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
-    // Each candidate needs the end of its physical line. Candidate body
-    // starts advance monotonically, so carry the last located newline forward
-    // rather than rescanning the document tail for every candidate; the tail
-    // rescan was quadratic on a long line with many `[` openers.
-    // `Some(text.len())` is the sentinel for "no newline at or after the last
-    // candidate".
     let mut line_end_hint = Some(0usize);
     while let Some(relative_open) = text[cursor..].find('[') {
         let open = cursor + relative_open;
@@ -413,12 +404,6 @@ fn wikidot_nested_head_end(text: &str, open: usize) -> Option<usize> {
     None
 }
 
-/// First index at or after `from` whose character satisfies `predicate`, or
-/// `text.len()` when there is none.
-///
-/// Callers pass monotonically increasing `from` positions, so a found index
-/// stays valid until the scan moves past it and a "nothing left" answer stays
-/// valid forever. That turns repeated tail scans into one forward pass.
 fn next_index_at_or_after(
     text: &str,
     from: usize,
@@ -473,11 +458,6 @@ fn wikidot_head_value_ranges(text: &str) -> Vec<Range<usize>> {
     }
 
     let mut cursor = 0usize;
-    // Both head-value lookups below start at `name_start`, which only moves
-    // forward (`cursor = name_end.max(open + 2)`). Carry each answer forward
-    // instead of rescanning the tail per candidate; on a document with no `]`
-    // the closing-bracket lookup fell back to end-of-document every time.
-    // `Some(text.len())` is the sentinel for "no such character left".
     let mut name_delimiter_hint: Option<usize> = None;
     let mut close_bracket_hint: Option<usize> = None;
     while let Some(relative_open) = text[cursor..].find("[#") {
@@ -1005,9 +985,6 @@ fn replace_wikidot_angle_quotes_deferring(text: &mut String, buffer: &mut String
         replace_angle_quotes_in_segment_deferring(
             &source[cursor..range.start],
             cursor,
-            // A segment inherits a real line start only when it opens the
-            // text or follows a newline; a protected run (such as an
-            // angle-raw) ends mid-line, so a `>>` after it still converts.
             cursor == 0 || source.as_bytes()[cursor - 1] == b'\n',
             &left_deferred,
             &right_deferred,
@@ -1067,9 +1044,6 @@ fn replace_angle_quotes_in_segment_deferring(
         output.push_str(&converted);
         return;
     }
-    // A part inherits the segment's line start only at offset zero;
-    // otherwise its first run follows converted text, so only a newline
-    // directly before it keeps the blockquote gate.
     let part_zero_is_line_start = |converted: &str, offset: usize| {
         if offset == 0 {
             zero_is_line_start
@@ -1394,9 +1368,6 @@ fn replace_right_angle_quotes(
             cursor += 1;
         }
         let count = cursor - start;
-        // A run opens a blockquote only at a real line start. Position
-        // zero counts as one unless the caller places the segment mid-line
-        // (after a protected run such as an angle-raw).
         let eligible = if start > 0 {
             bytes[start - 1] != b'\n'
         } else {

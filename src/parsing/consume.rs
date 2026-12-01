@@ -710,8 +710,6 @@ where
     if !parser.wikidot_pair_goes_flat(&pair) {
         return None;
     }
-    // A scored head rejected by the alias check stays literal, so its closer
-    // must stay literal too (memoized by the head-side check).
     if pair.kind == WikidotBlockKind::Div
         && pair.scored
         && !super::rule::impls::wikidot_scored_div_close_compatible(
@@ -866,7 +864,6 @@ fn render_interior_next_token<'a>(
     parser: &'a Parser<'_, '_>,
     index: usize,
 ) -> Option<&'a crate::parsing::ExtractedToken<'a>> {
-    // look_ahead(0) is the token after current, so index 0 is current.
     if index == 0 {
         Some(parser.current())
     } else {
@@ -2658,10 +2655,6 @@ fn try_consume_wikidot_row_absorb_div_close<'r, 't>(
         }
         parser.step().ok()?;
     }
-    // Only a bare stray on its own line carries the absorb-neighborhood
-    // break/wrapper mechanics; mid-line or content-bearing strays leave
-    // the surrounding breaks and wrapping alone, as does one with no
-    // line following it at all.
     if at_line_start && matches!(probe_break, Token::LineBreak | Token::ParagraphBreak) {
         parser.mark_wikidot_row_absorb_div_close_seen();
     }
@@ -2769,14 +2762,6 @@ fn wikidot_crossed_ol_tail_shell<'t>(
     }
 }
 
-/// g10res: collect the remainder of a crossed `ol` tail after its vanished
-/// `[[/ol]]` (the caller consumed the closer and its following break).
-/// Mirrors the scan's tail-branch termination: `[[li]]` heads and
-/// `[[/li]]`/`[[/ul]]`/`[[/ol]]` closers consume normally (redundant ones
-/// still vanish), blanks become breaks, block heads and headings/tables/
-/// quotes/bullets end the remainder unconsumed, a paired other-closer ends
-/// it unconsumed (a real frame close, u shape), and an orphan other-closer
-/// is consumed once as literal text (the gtr3-ol `[[/div]]`).
 fn wikidot_crossed_ol_tail_remainder<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<(Vec<Element<'t>>, Vec<ParseError>), ParseError>
@@ -2830,10 +2815,6 @@ where
                     if parser.wikidot_block_pair_at_closer_byte(byte).is_some() {
                         break;
                     }
-                    // An orphan closer arrives split across tokens (`[[/`,
-                    // `div`, `]]`); consume it plus the rest of its own
-                    // line into the item, then end the remainder there
-                    // (the scan ends the tail at this closer).
                     let before = parser.current().span.start;
                     let consumed = consume(parser)?;
                     errors.extend(consumed.errors);
@@ -2909,8 +2890,6 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
     if !parser.wikidot_li_cross_redundant_at(position) {
         return None;
     }
-    // g10res: only the ordered tail wraps its remainder; the unordered
-    // tail stays bare (gtr3-ol vs g10a probes).
     let is_tail_ol = parser.wikidot_li_cross_tail_ol_at(position);
     let is_tail_li = parser.wikidot_li_cross_tail_li_at(position);
     let mut close = parser.clone();
@@ -3137,9 +3116,6 @@ fn comma_run_break_padded_body(body: &[Element<'_>]) -> bool {
     })
 }
 
-/// `,,,a,,,` is a subscript of `,a` plus a leftover comma.
-/// `a,,,b` has no second run, so it stays one literal token.
-/// A lone `,,,,` run is an empty subscript.
 fn try_consume_comma_run_subscript<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Option<(Elements<'t>, bool)>> {

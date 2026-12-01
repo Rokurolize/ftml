@@ -715,10 +715,6 @@ mod tests {
 
     #[test]
     fn comment_prefix_inside_a_block_head_is_not_a_double_bracket_comment() {
-        // `[[[!--x--]div]]` carries the comment inside the block head,
-        // before the name: the char after the comment closer is a name
-        // byte, not `]`, so the outer-bracket span must not apply and
-        // the established elision (comment removed, name intact) runs.
         let mut source = "[[[!--x--]div]]\nx\n[[/div]]\n".to_owned();
 
         substitute_wikidot(&mut source);

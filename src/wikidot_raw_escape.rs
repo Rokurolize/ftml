@@ -96,9 +96,6 @@ fn scan_raw_at_escapes(source: &str, html: &[RawEscape]) -> Vec<RawEscape> {
     let bytes = source.as_bytes();
     let mut escapes = Vec::new();
     let mut index = 0;
-    // The html ranges are sorted and disjoint, and both scans only move
-    // forward, so a cursor answers "is this position inside an html range"
-    // without walking the whole list at every byte.
     let mut html_at = 0;
 
     while index + 1 < bytes.len() {
@@ -366,8 +363,6 @@ mod tests {
 
     #[test]
     fn html_and_at_escapes_do_not_overlap() {
-        // The cursor-based scan has to agree with a scan that tests every
-        // html range at every byte.
         fn reference(source: &str) -> Vec<RawEscape> {
             let bytes = source.as_bytes();
             let html = scan_raw_html_escapes(source);

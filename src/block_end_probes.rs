@@ -18,21 +18,12 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Corpus-dependent probes for the block-end machinery. None of these run in
-//! `verification/block-end/run.sh`: they read the shared Wikidot corpus and are
-//! driven by environment variables. See the `verify-block-end` skill for the
-//! procedures that use them.
-//!
-//! Always preprocess with `preprocess_for_layout(.., Layout::Wikidot)`; plain
-//! `preprocess` is the native layout and skips every Wikidot compatibility rule.
-
 use crate::data::PageInfo;
 use crate::layout::Layout;
 use crate::settings::{WikitextMode, WikitextSettings};
 use serde_json::Value;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// Probe: render the file named by `BLOCK_END_PROBE` and print math/bibliography markers.
 #[test]
 #[ignore = "probe"]
 fn probe_render_file() {
@@ -73,8 +64,6 @@ fn probe_render_file() {
     );
 }
 
-/// Differential: Deepwell's raw `[[code]]` scan against the blocks FTML recognizes,
-/// over the page list named by `BLOCK_END_PAGES` (one source path per line).
 #[test]
 #[ignore = "probe"]
 fn raw_scan_vs_ftml_code_blocks() {
@@ -137,8 +126,6 @@ fn raw_scan_vs_ftml_code_blocks() {
     );
 }
 
-/// Probe: for the file named by `BLOCK_END_PROBE`, find the nearest preceding line whose
-/// presence makes FTML recognize fewer code blocks than the suffix starting after it.
 #[test]
 #[ignore = "probe"]
 fn probe_code_suffix_bisect() {
@@ -183,8 +170,6 @@ fn probe_code_suffix_bisect() {
     );
 }
 
-/// Probe: greedily delete lines of `BLOCK_END_PROBE` while FTML still recognizes fewer code
-/// blocks than the number of `[[code` line-start openers remaining.
 #[test]
 #[ignore = "probe"]
 fn probe_code_minimize() {
@@ -258,9 +243,6 @@ fn probe_code_minimize() {
     println!("MINIMIZE-BEGIN\n{}\nMINIMIZE-END", lines.join("\n"));
 }
 
-/// Differential against retained Wikidot html: for each page path in `BLOCK_END_PAGES`
-/// (`<lang>/pages/<slug>/source.wikidot.txt`) with an `html.xmlrpc.html` sibling, print the
-/// Wikidot count and FTML count of code blocks and collapsibles.
 #[test]
 #[ignore = "probe"]
 fn wikidot_html_counts() {
@@ -318,8 +300,6 @@ fn wikidot_html_counts() {
     }
 }
 
-/// Expected collapsible count under Wikidot's pure-nesting rule: the first closer closes the
-/// open block and openers seen while one is open stay literal. Line-start markers only.
 fn expected_collapsibles(lines: &[String]) -> Option<usize> {
     let (mut open, mut count) = (false, 0usize);
     for line in lines {
@@ -335,8 +315,6 @@ fn expected_collapsibles(lines: &[String]) -> Option<usize> {
     (!open).then_some(count)
 }
 
-/// Probe: delta-minimize `BLOCK_END_PROBE` while FTML renders fewer collapsibles than the
-/// pure-nesting rule expects. A reduction that only differs by nesting is not a defect.
 #[test]
 #[ignore = "probe"]
 fn probe_collapsible_minimize() {

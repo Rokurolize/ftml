@@ -117,8 +117,6 @@ fn trim_end(text: &str) -> &str {
     let bytes = text.as_bytes();
     let mut end = bytes.len();
     while end > 0 {
-        // Matches PHP `rtrim` without arguments: space, tab, newline,
-        // carriage return, NUL, and vertical tab.
         match bytes[end - 1] {
             b' ' | b'\t' | b'\n' | b'\r' | b'\0' | 0x0B => end -= 1,
             _ => break,
@@ -161,9 +159,6 @@ struct CompiledState {
     regex: Option<Regex>,
 }
 
-/// A region-end pattern, compiled once per language instead of once per
-/// region entry (highlighting a string-heavy block otherwise rebuilds the
-/// same small regex for every quoted string).
 enum CompiledEnd {
     Pattern(Regex),
     Custom(HlCustomEnd),
@@ -261,10 +256,6 @@ fn compile_lang(lang: &'static HlLang) -> CompiledLang {
     }
 }
 
-// ---------- custom (non-regex) matchers ----------
-
-/// A match produced by a [`HlCustom`] rule: byte range plus capture-group
-/// ranges (group 0 is the whole match) for remember-substitution and parts.
 struct CustomHit {
     start: usize,
     end: usize,
@@ -400,10 +391,6 @@ fn find_css_selector(text: &str, pos: usize) -> Option<CustomHit> {
     loop {
         let found = re.find_at(text.as_bytes(), search)?;
         let end = found.end();
-        // Guard 1 (from `(?![a-z\d\-])`): the base match is already minimal
-        // in the regex sense, so verify the next byte directly.
-        // (?![a-z\d\-]) is attached to the selector-name branch only; the
-        // "*" alternative has no such guard (so "*html" is one identifier).
         let star = end - found.start() == 1 && bytes[found.start()] == b'*';
         let guard1 = star || end >= bytes.len() || !is_css_name_continue(bytes[end]);
         // Guard 2 (from `(?!\s*:\s*[\s\{])`): after skipping whitespace, a
@@ -486,7 +473,6 @@ fn find_perl_qquote(text: &str, pos: usize, two_letter: bool) -> Option<CustomHi
         if ws_end >= bytes.len() {
             return None;
         }
-        // Greedy delimiter first, then backtrack one whitespace byte at a time.
         for delim_pos in (op_end..=ws_end).rev() {
             let delim = bytes[delim_pos];
             let opener_end = delim_pos + 1;
@@ -501,9 +487,7 @@ fn find_perl_qquote(text: &str, pos: usize, two_letter: bool) -> Option<CustomHi
                 _ => None,
             };
             match bracket_close {
-                // Vacuous lookahead for named brackets in the deployed engine.
                 Some(_) => {}
-                // Arbitrary delimiters still need a closing occurrence.
                 None if bytes[opener_end..].contains(&delim) => {}
                 None => continue,
             }
@@ -576,8 +560,6 @@ fn find_cpp_line_end(text: &str, pos: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// Finds the end of a PHP code region: the first line end or `?>`,
-/// whichever comes first. The match is always empty.
 fn find_php_code_end(text: &str, pos: usize) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
     let line_end = bytes[pos..]
@@ -601,16 +583,12 @@ fn find_php_code_end(text: &str, pos: usize) -> Option<(usize, usize)> {
     Some((end, end))
 }
 
-/// Finds the next normal-diff hunk header line (`a...`/`d...`); the end of
-/// the `normNew` region. The match is always empty.
 fn find_diff_norm_end(text: &str, pos: usize) -> Option<(usize, usize)> {
     diff_norm_re()
         .find_at(text.as_bytes(), pos)
         .map(|m| (m.start(), m.start()))
 }
 
-/// Finds the end of a CSS property value: the next `;` or `}`.
-/// The match is always empty.
 fn find_css_prop_end(text: &str, pos: usize) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut cursor = pos;
@@ -631,8 +609,6 @@ fn find_custom_end(id: HlCustomEnd, text: &str, pos: usize) -> Option<(usize, us
         HlCustomEnd::CssProp => find_css_prop_end(text, pos),
     }
 }
-
-// ---------- engine ----------
 
 fn preg_quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -680,7 +656,6 @@ enum EndState {
 struct RuleHit {
     start: usize,
     end: usize,
-    /// Capture groups 0..=count (absolute byte ranges); missing groups are `None`.
     groups: Vec<Option<(usize, usize)>>,
 }
 
@@ -798,7 +773,6 @@ fn find_end(end: &EndState, text: &str, pos: usize) -> Option<(usize, usize)> {
     })
 }
 
-/// Raw emitted token: class plus source byte range.
 #[derive(Debug)]
 struct RawToken {
     class: &'static str,
@@ -904,7 +878,6 @@ fn tokenize(compiled: &CompiledLang, table: &HlLang, text: &str) -> Vec<RawToken
                 last_delim = rule.delim;
                 pos = hit.end;
             } else {
-                // Block rule: resolve the token class.
                 if let Some(parts) = rule.parts {
                     // Upstream parts index the rule's INNER groups (1-based);
                     // a group without a part entry advances the cursor but

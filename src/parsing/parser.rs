@@ -219,8 +219,6 @@ struct RecursionDepthFailureKey {
     depth: usize,
 }
 
-/// A body walk at one position: the rule whose closer it looks for, the parser
-/// context, and what can end it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct BodyWalkKey {
     attempt: RuleAttemptKey,
@@ -316,9 +314,6 @@ pub(super) struct BlockScanCache<'t> {
     /// and restored alongside the shallower flags in
     /// `get_body_elements_with_context_policy`.
     wikidot_quote_boundary_blank_in_li_body: Cell<bool>,
-    /// The blank-in-li-body `[[/li]]` close was at the required depth
-    /// (quoted) rather than shallower: the fresh run's first content row
-    /// after the paired close renders as a paragraph (ulclose-y).
     wikidot_quote_boundary_blank_in_li_body_quoted_close: Cell<bool>,
     /// Surplus quote markers on the blank-tolerated `[[/li]]` close line
     /// (BRIEF-BL69b): a deeper close pairs on live but its extra leading
@@ -392,9 +387,6 @@ pub(super) struct BlockScanCache<'t> {
     /// `parse_lost_owner_list_block` candidate parse; set and restored
     /// around it.
     wikidot_li_cross_list_close: Cell<bool>,
-    /// The byte of an `[[/li]]` closer deleted from a heading line inside
-    /// this item body (h14/v1): the item already ends conceptually there,
-    /// so a following `[[li]]` opens a sibling item (j6/t1 probes).
     consumed_li_close_at: Option<usize>,
     wikidot_explicit_list_ends: std::collections::BTreeSet<usize>,
     wikidot_preserve_empty_lists: Cell<bool>,
@@ -405,8 +397,6 @@ pub(super) struct BlockScanCache<'t> {
     wikidot_footnote_zone_until: Cell<Option<usize>>,
     fused_name_residual: Cell<Option<usize>>,
     head_had_segment: Cell<bool>,
-    /// Sorted entries `(close_start, name_end)` for every `[[/` in the
-    /// preprocessed source; the end name is `source[close_start+3..name_end]`.
     pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
     pub(super) block_close_named_scans:
@@ -423,22 +413,10 @@ pub(super) struct BlockScanCache<'t> {
     wikidot_list_cut_by_cell_end: Cell<bool>,
     wikidot_li_tail_transfer: Option<Element<'t>>,
     wikidot_explicit_list_yield_tail: Cell<bool>,
-    /// First explicit `[[li]]` head byte in the current cell whose body
-    /// carries a `[[div]]` close partial. Records the cell-scoped trigger
-    /// for the cross-li splice transfer (first-wins).
     wikidot_cell_div_li_opener: Option<usize>,
-    /// Count of depth-1 explicit lists opened in the current cell, and
-    /// the ordinal of the list owning the first div item. Lets cell
-    /// extraction relocate the div-item trailing break without byte
-    /// information in the assembled elements.
     wikidot_cell_list_count: Cell<usize>,
     wikidot_div_list_ordinal: Option<usize>,
-    /// Foster-prefix elements produced when a cross-li transfer fires
-    /// (relocated div-item trailing break, then ejected intermediate
-    /// content in stream order). Consumed in table cell extraction.
     wikidot_cross_li_eject: Vec<Element<'t>>,
-    /// Ejected outer list of a separate-list cross-li yield, used to
-    /// re-wrap the merged inner cut list in extraction.
     wikidot_cross_li_outer: Option<Element<'t>>,
     wikidot_cross_li_fired: Cell<bool>,
     /// Anchor lists stashed when a numbered lost-owner list's flipped,
@@ -456,20 +434,10 @@ pub(super) struct BlockScanCache<'t> {
     /// list's anchor chrome stays in `wikidot_pending_tail_chromes` until
     /// the region has rendered (input end).
     wikidot_tail_mode_start: Option<usize>,
-    /// Keeps the closing list's anchor chrome until the escaped region has
-    /// rendered (emitted at input end).
     wikidot_pending_tail_chromes: Vec<Element<'t>>,
-    /// Enclosing-list numbered-ness stack for the escape decision.
     wikidot_enclosing_list_numbered: Vec<bool>,
-    /// Log of sibling-hoisted list formations parsed at each depth, in
-    /// source order: (depth, numbered_head). The escape applies only when
-    /// the first formation at the list's depth is a numbered lost-owner
-    /// formation.
     wikidot_run_formations: Vec<(usize, bool)>,
-    /// Ordinal of the next tab parsed inside the current quoted tabview.
     wikidot_tabview_tab_ordinal: Cell<usize>,
-    /// Ordinals of tabs whose panels render outside the navset (bare panel in
-    /// a later quote segment).
     wikidot_tabview_remote_ordinals: Vec<usize>,
     wikidot_literal_list_close_bytes: BTreeSet<usize>,
     colon_line_vanished: Cell<bool>,
@@ -480,11 +448,6 @@ pub(super) struct BlockScanCache<'t> {
     comma_run_body: Cell<bool>,
     inline_container_body_names: Vec<&'static str>,
     pub(super) body_end_boundaries: Vec<BodyEndBoundary>,
-    /// `span_body_depth` snapshot taken at each advanced-table-cell body
-    /// entry. A span opened after the innermost cell entry is inside the
-    /// cell; one already open there predates the cell (align head-break
-    /// absorption depends on this, rescued from lost mutable state into
-    /// the shared cache like `pending_iftags_end_swallows`).
     advanced_cell_span_depths: Vec<u16>,
     advanced_cell_size_depths: Vec<u16>,
 
@@ -498,9 +461,6 @@ pub(super) struct BlockScanCache<'t> {
     /// Monotone scan slot for the Wikidot anchor-label walk's termination
     /// bytes; see `Parser::anchor_label_reaches_input_end`.
     anchor_label_stop: Option<(usize, Option<usize>)>,
-    /// Monotone scan slots for the link-walk end-of-input fast paths; see
-    /// `Parser::link_target_reaches_input_end` and
-    /// `Parser::raw_forbids_link_reaches_input_end`.
     link_target_stop: [Option<(usize, Option<usize>)>; 2],
     raw_forbids_stop: Option<(usize, Option<usize>)>,
     close_target_whitespace_stop: Option<(usize, Option<usize>)>,
@@ -527,8 +487,6 @@ pub(super) struct BlockScanCache<'t> {
     /// second list) instead of the L85 lone-break pop. Cleared by any
     /// content/blank/block between the stamp and that list.
     wikidot_crossed_pair_tail_pending: Cell<bool>,
-    /// Monotone "no closer ahead" memos for forward closer scans in parser
-    /// rules; see `parser/closer_scan.rs`.
     closer_scan: CloserScanCache,
 }
 
@@ -551,9 +509,6 @@ pub(crate) fn wikidot_first_block_close_after_from_heads(
 }
 
 impl BlockScanCache<'_> {
-    /// The next `[[/` at or after `start`. Reuses `wikidot_end_head_scan` so
-    /// repeated queries with non-decreasing `start` stay linear in the number
-    /// of `[[/` heads, not source length.
     pub(super) fn wikidot_first_block_close_after(
         &mut self,
         start: usize,
@@ -689,8 +644,6 @@ pub(crate) fn wikidot_own_line_prefix(source: &str, byte: usize) -> bool {
     source[start..end].trim_matches([' ', '\t']).is_empty()
 }
 
-/// Own line inside a quote run: only quote markers and spacing precede the
-/// byte (`> [[/div]]` counts, `> text [[/div]]` does not).
 pub(crate) fn wikidot_quoted_own_line_prefix(source: &str, byte: usize) -> bool {
     let end = byte.min(source.len());
     let start = source[..end].rfind('\n').map_or(0, |offset| offset + 1);
@@ -764,8 +717,6 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
     count
 }
 
-/// How many `[[a]]` / `[[anchor]]` block heads are still open immediately before
-/// `from_byte` (opens seen in the prefix minus `[[/a]]` / `[[/anchor]]` closers).
 pub(crate) fn wikidot_anchor_block_open_depth_before(
     source: &str,
     from_byte: usize,
@@ -1158,9 +1109,6 @@ impl<'r, 't> Parser<'r, 't> {
         true
     }
 
-    // INLINE-L86-HEADING-METHODS-START
-    /// The reopen state a heading line leaves for a collapsible head that ends
-    /// it: the head byte and the heading to reopen inside the shell frames.
     pub(crate) fn set_wikidot_heading_reopen(
         &self,
         value: Option<(usize, crate::tree::HeadingReopen<'t>)>,
@@ -1206,7 +1154,6 @@ impl<'r, 't> Parser<'r, 't> {
         self.block_end_scan_cache.borrow().wikidot_heading_barrier
     }
 
-    /// The byte range of the heading line containing the byte, if any.
     pub(crate) fn wikidot_heading_line_range(
         &self,
         byte: usize,
@@ -1217,15 +1164,10 @@ impl<'r, 't> Parser<'r, 't> {
             .heading_line_range(byte)
     }
 
-    /// Whether the byte is on a heading line (the scan's definition).
     pub(crate) fn wikidot_byte_on_heading_line(&self, byte: usize) -> bool {
         self.wikidot_heading_line_range(byte).is_some()
     }
 
-    /// Whether the scan places the byte inside an explicit list item:
-    /// after an `[[li]]` head whose paired `[[/li]]` (if any) lies at or
-    /// after the byte. (The runtime boundary stack is not reliable here
-    /// — list-item speculation can run a trial parse outside the body.)
     pub(crate) fn wikidot_byte_inside_list_item(&self, byte: usize) -> bool {
         if !self.settings().layout.legacy() {
             return false;
@@ -1239,8 +1181,6 @@ impl<'r, 't> Parser<'r, 't> {
         else {
             return false;
         };
-        // A close before the byte (paired to this or a previous head)
-        // means the item ended before the byte.
         cache
             .wikidot_li_closes
             .iter()
@@ -1299,8 +1239,6 @@ impl<'r, 't> Parser<'r, 't> {
         closers
     }
 
-    /// Flat closers at or after the byte on the same heading line, as
-    /// (closer start, closer end, kind), in source order.
     pub(crate) fn wikidot_heading_flat_closers(
         &self,
         from_byte: usize,
@@ -1323,9 +1261,6 @@ impl<'r, 't> Parser<'r, 't> {
         closers
     }
 
-    /// The closer byte of the pair whose head is at the byte, when that pair's
-    /// closer sits on the same heading line as its head (a collapsible opener
-    /// and closer both inside a heading line).
     pub(crate) fn wikidot_heading_pair_same_line_closer(
         &self,
         head_byte: usize,
@@ -1338,7 +1273,6 @@ impl<'r, 't> Parser<'r, 't> {
             .then_some(pair.closer_byte)
     }
 
-    /// The leftmost collapsible head on the heading line at or after the byte.
     pub(crate) fn wikidot_heading_collapsible_head(
         &self,
         from_byte: usize,
@@ -1393,10 +1327,6 @@ impl<'r, 't> Parser<'r, 't> {
             .push(position);
     }
 
-    /// Whether an iftags end swallow is pending at `position`, without
-    /// consuming it. The pending list is empty for pages without iftags, and
-    /// the caller scans the rest of the line on a clone before it would learn
-    /// that, which is quadratic for repeated unmatched closers on one line.
     pub(crate) fn has_pending_iftags_end_swallow(&self, position: usize) -> bool {
         self.block_end_scan_cache
             .borrow()
@@ -1648,9 +1578,6 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
-    /// A `[[/row]]` or `[[/table]]` on a bullet line is item text. The list
-    /// wraps that line before Tableadv runs, so the closer cannot see a later
-    /// `[[/row]]`. A cell closer earlier on the same line still reaches it.
     pub(crate) fn wikidot_list_line_table_closer_is_item_text(
         &self,
         byte: usize,
@@ -2080,8 +2007,6 @@ impl<'r, 't> Parser<'r, 't> {
             })
     }
 
-    /// Whether the pair's closer sits on a heading line (the flat
-    /// marking's heading-line-closer predicate).
     pub(crate) fn wikidot_pair_closer_on_heading_line(
         &self,
         pair: &block_pairs::WikidotBlockPair,
@@ -2183,8 +2108,6 @@ impl<'r, 't> Parser<'r, 't> {
             .map(|index| cache.wikidot_li_closes[index])
     }
 
-    /// The byte position of the closer the li pairing scan allocated to the
-    /// `[[li]]` head at `li_head` (the head's body end), if any.
     pub(crate) fn wikidot_li_body_end_by_head(&self, li_head: usize) -> Option<usize> {
         self.block_end_scan_cache
             .borrow()
@@ -2256,8 +2179,6 @@ impl<'r, 't> Parser<'r, 't> {
             .pop();
     }
 
-    /// Whether any enclosing explicit [[li]] body is still being
-    /// collected (the list-level entries are None, item entries Some).
     pub(crate) fn wikidot_li_collect_inside_item(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
@@ -2274,12 +2195,6 @@ impl<'r, 't> Parser<'r, 't> {
             .copied()
     }
 
-    /// Record that a bare div block was swallowed as a lost-owner block
-    /// inside an explicit `[[li]]` body and produced nothing (its matched
-    /// closer sits on a later native list line). The swallow's head byte
-    /// identifies the owning body; `parse_list_item` takes the flag only
-    /// when that byte lies inside the body's range, so sibling or nested
-    /// items are unaffected.
     pub(crate) fn note_wikidot_li_swallowed_block(&self, head_byte: usize) {
         let cache = self.block_end_scan_cache.borrow();
         if cache.wikidot_li_swallowed_block.get().is_none() {
@@ -2287,8 +2202,6 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
-    /// True when a swallowed bare div block head byte lands inside
-    /// `[start, end)`; consumes the flag in that case.
     pub(crate) fn take_wikidot_li_swallowed_block_at(
         &self,
         start: usize,
@@ -2337,8 +2250,6 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
-    /// True when an unowned dissolve head byte lands inside
-    /// `[start, end)`; consumes the flag in that case.
     pub(crate) fn take_wikidot_li_unowned_dissolve_at(
         &self,
         start: usize,
@@ -2363,7 +2274,6 @@ impl<'r, 't> Parser<'r, 't> {
             .get()
     }
 
-    /// Set cross-type list close acceptance; returns the previous value.
     pub(crate) fn set_wikidot_li_cross_list_close(&self, value: bool) -> bool {
         let cache = self.block_end_scan_cache.borrow();
         let prev = cache.wikidot_li_cross_list_close.get();
@@ -2371,7 +2281,6 @@ impl<'r, 't> Parser<'r, 't> {
         prev
     }
 
-    /// The innermost enclosing `[[li]]` head on the collect stack, if any.
     pub(crate) fn wikidot_li_collect_head(&self) -> Option<usize> {
         self.block_end_scan_cache
             .borrow()
@@ -2894,8 +2803,6 @@ impl<'r, 't> Parser<'r, 't> {
         self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::NeedPrefix, literal_residual_quotes: false });
     }
 
-    /// The parent is sitting on a line break it still has to emit. `NeedPrefix`
-    /// on that break is a body boundary and kills the enclosing block.
     pub(crate) fn hold_quote_body_through_parent_break(&mut self) {
         if let Some(cursor) = self.quote_body_cursor.as_mut() {
             cursor.line_state = QuoteBodyLineState::PreparedContent {
@@ -3237,18 +3144,11 @@ impl<'r, 't> Parser<'r, 't> {
             .take()
     }
 
-    /// Records that the just-closed explicit list carried a marker-line
-    /// closer or stashed a numbered lost-owner anchor chrome. Only the
-    /// outermost (`!nested`) list records, so this flag always describes
-    /// the just-closed top-level list.
     pub(crate) fn record_wikidot_post_list_follower_wrap(&self, stash: bool) {
         let mut cache = self.block_end_scan_cache.borrow_mut();
         cache.wikidot_post_list_follower_wrap = if stash { 2 } else { 1 };
     }
 
-    /// Takes the post-list follower-wrap signal, resetting it (0 = none,
-    /// 1 = marker-only, 2 = stash). Consumers reset unconditionally so a
-    /// stale signal can never leak into a later list's decision.
     pub(crate) fn take_wikidot_post_list_follower_wrap(&self) -> u8 {
         std::mem::take(
             &mut self
@@ -3307,11 +3207,6 @@ impl<'r, 't> Parser<'r, 't> {
             .get()
     }
 
-    /// Takes every anchor stamped for `depth`, dropping deeper strays
-    /// (which can only be left by lists whose returns never ran) and
-    /// keeping shallower stamps for outer lists. The take site at an
-    /// explicit list's return decides whether the payload renders: raw
-    /// chrome when the enclosing list is numbered, nothing otherwise.
     pub(crate) fn take_wikidot_list_anchor_chromes_at(
         &self,
         depth: usize,
@@ -3333,9 +3228,6 @@ impl<'r, 't> Parser<'r, 't> {
         taken
     }
 
-    /// Drops anchors stamped for deeper (or equal) lists before the
-    /// owning list's gather runs; entries of still-open outer lists are
-    /// shallower and survive.
     pub(crate) fn set_wikidot_tail_mode(&self, start: usize) {
         self.block_end_scan_cache
             .borrow_mut()
@@ -3349,7 +3241,6 @@ impl<'r, 't> Parser<'r, 't> {
             .is_some()
     }
 
-    /// Number of anchor chromes stashed at `depth`.
     pub(crate) fn wikidot_list_anchor_chromes_len_at(&self, depth: usize) -> usize {
         self.block_end_scan_cache
             .borrow()
@@ -3389,7 +3280,6 @@ impl<'r, 't> Parser<'r, 't> {
             .pop();
     }
 
-    /// Whether the innermost enclosing list is numbered.
     pub(crate) fn wikidot_enclosing_list_numbered(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
@@ -3413,8 +3303,6 @@ impl<'r, 't> Parser<'r, 't> {
             .retain(|(entry_depth, _)| *entry_depth != depth);
     }
 
-    /// The kind (numbered/bullet head) of the first sibling-hoisted list
-    /// formation at `depth`, if any.
     pub(crate) fn wikidot_first_formation_numbered_at(
         &self,
         depth: usize,
@@ -3526,9 +3414,6 @@ impl<'r, 't> Parser<'r, 't> {
         self.block_end_scan_cache.borrow().quote_escaped_units.len()
     }
 
-    /// Whether a late tab's opener segment can receive a bare panel: the
-    /// escaped unit recorded at `anchor` ends in the trailing blockquote chain
-    /// the ejection scan leaves behind.
     pub(crate) fn quote_split_segment_available(&self, anchor: usize) -> bool {
         let cache = self.block_end_scan_cache.borrow();
         let Some(index) = anchor.checked_sub(1) else {
@@ -3838,8 +3723,6 @@ impl<'r, 't> Parser<'r, 't> {
             );
     }
 
-    /// The context part of a rule attempt key, with depth pinned, for an outcome
-    /// shared across positions in one flat sequence.
     pub(crate) fn rule_attempt_context(&self) -> Option<RuleAttemptKey> {
         let mut key = self.rule_attempt_key("")?;
         key.remaining = 0;
@@ -3907,9 +3790,6 @@ impl<'r, 't> Parser<'r, 't> {
         })
     }
 
-    /// Whether a body walk that reached this position before, in the same
-    /// context, ran to `InputEnd` without meeting its closer. The walk from here
-    /// on is the same computation, so it ends the same way.
     pub(crate) fn body_walk_reaches_input_end(&self, key: BodyWalkKey) -> bool {
         let cache = self.block_end_scan_cache.borrow();
         if !cache
@@ -3937,7 +3817,6 @@ impl<'r, 't> Parser<'r, 't> {
         true
     }
 
-    /// Records the positions a body walk passed before it ran to `InputEnd`.
     pub(crate) fn cache_body_walk_failure(&self, visited: &[(usize, BodyWalkKey)]) {
         let mut cache = self.block_end_scan_cache.borrow_mut();
         let height = cache.peak_depth.get().saturating_sub(self.depth);
@@ -5055,7 +4934,6 @@ impl<'r, 't> Parser<'r, 't> {
         ptr::eq(self.remaining, old_remaining)
     }
 
-    /// Moves to `remaining[index]`, with the same result as `index + 1` steps.
     pub(crate) fn step_to_remaining(&mut self, index: usize) {
         let previous = index
             .checked_sub(1)
@@ -5250,14 +5128,6 @@ impl<'r, 't> Parser<'r, 't> {
         stop.is_none()
     }
 
-    /// Position this parser at the trailing `InputEnd` token without
-    /// stepping through the tokens in between.
-    ///
-    /// Callers must have proven that a step-by-step walk would end here (see
-    /// `Parser::anchor_label_reaches_input_end`), which also means no line
-    /// break is skipped, so the quote-body cursor needs no update. Only the
-    /// current token is observed after the walk fails: the error is built
-    /// from it and the discarded sub-parser position is not committed.
     pub(crate) fn jump_to_input_end(&mut self) {
         let Some(input_end) = self.remaining.last() else {
             debug_assert_eq!(self.current.token, Token::InputEnd);
@@ -5275,10 +5145,6 @@ impl<'r, 't> Parser<'r, 't> {
         self.remaining = &self.remaining[self.remaining.len()..];
     }
 
-    /// Absolute index of this parser's current token in the tokenization.
-    ///
-    /// Closer-scan memos key on these indices because the token stream is
-    /// immutable for the whole parse.
     pub(crate) fn current_token_index(&self) -> usize {
         self.block_end_scan_cache
             .borrow()
@@ -5286,8 +5152,6 @@ impl<'r, 't> Parser<'r, 't> {
             .index_of_current(self.remaining().len())
     }
 
-    /// Absolute index of the first token after the current one, which is where
-    /// a forward closer scan starting "ahead" of the current token begins.
     pub(crate) fn ahead_token_index(&self) -> usize {
         self.block_end_scan_cache
             .borrow()
@@ -5295,10 +5159,6 @@ impl<'r, 't> Parser<'r, 't> {
             .index_ahead(self.remaining().len())
     }
 
-    /// For a split-free `validate_reachable_close` scan for `closer` that
-    /// starts at absolute token index `start`: `Some(has_paragraph_break)`
-    /// when the walk provably only reaches `InputEnd` (and therefore returns
-    /// exactly the recorded error kind), `None` when the scan must run.
     pub(crate) fn delimiter_close_absent(
         &self,
         closer: Token,
@@ -5310,9 +5170,6 @@ impl<'r, 't> Parser<'r, 't> {
             .delimiter_absence(closer, start)
     }
 
-    /// `Some(has_paragraph_break)` when a walk that skipped block ends proved
-    /// there is no closer at or after `start`. The caller must know a block
-    /// end cannot change the result in the current context.
     pub(crate) fn delimiter_close_absent_context_free(
         &self,
         closer: Token,
@@ -5324,8 +5181,6 @@ impl<'r, 't> Parser<'r, 't> {
             .delimiter_absence_context_free(closer, start)
     }
 
-    /// Record that a split-free scan for `closer` from `start` reached
-    /// `InputEnd` without touching block bookkeeping.
     pub(crate) fn record_delimiter_close_absent(
         &self,
         closer: Token,
@@ -5338,7 +5193,6 @@ impl<'r, 't> Parser<'r, 't> {
             .record_delimiter_absence(closer, start, last_paragraph_break);
     }
 
-    /// Record a walk that reached `InputEnd` while skipping block ends.
     pub(crate) fn record_delimiter_close_absent_context_free(
         &self,
         closer: Token,
@@ -5442,8 +5296,6 @@ impl<'r, 't> Parser<'r, 't> {
     }
 }
 
-/// First byte from `stop` at or after `start`, reusing a monotone scan
-/// slot when the previous search already covers `start`.
 fn find_stop_byte_forward(
     source: &str,
     slot: &mut Option<(usize, Option<usize>)>,

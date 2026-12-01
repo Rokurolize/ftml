@@ -50,9 +50,6 @@ pub fn canonical_include_site(raw: &str) -> Cow<'_, str> {
         return Cow::Borrowed(raw);
     };
 
-    // The suffix is ASCII, so a segment that ends with it splits at a
-    // character boundary; one that does not is not a host form and must
-    // not be split at all.
     let Some(prefix) = trimmed.get(..index) else {
         return Cow::Borrowed(raw);
     };
@@ -425,8 +422,6 @@ fn canonical_include_site_strips_host_form_before_normalization() {
 fn canonical_include_site_leaves_non_ascii_segments_alone() {
     use std::borrow::Cow;
 
-    // A multibyte segment whose byte length reaches the suffix length
-    // must not be split inside a character.
     for input in [
         "ああああx",
         "ああああx.wikidot.com",
@@ -440,16 +435,11 @@ fn canonical_include_site_leaves_non_ascii_segments_alone() {
         );
     }
 
-    // A host form whose prefix is not ASCII-alphanumeric is still not
-    // a host form.
     assert_eq!(
         canonical_include_site("ああああx.wikidot.com"),
         Cow::Borrowed("ああああx.wikidot.com"),
     );
 
-    // The public include path reaches the same code: a non-ASCII site
-    // segment fails the site gate and the whole run fails the page
-    // character set, so the pair does not resolve.
     assert!(PageRef::parse_include(":ああああx:page").is_err());
 }
 

@@ -90,8 +90,6 @@ where
     /// Escaped `[[/tab]]` literals lifted out of nested tabviews, queued for
     /// emission by the outermost tabview's content (BRIEF-TE54).
     wikidot_tabview_pending_lifts: usize,
-    /// Whether the next nested stray `[[/tab]]` may lift (first per outermost
-    /// tabview item; later strays stay literal).
     wikidot_tabview_lift_armed: bool,
     bibliography_render_stack: Vec<String>,
     footnote_render_stack: Vec<usize>,
@@ -420,8 +418,6 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         index
     }
 
-    /// Queue one escaped `[[/tab]]` literal for emission by the outermost
-    /// tabview's content, and disarm further lifts in this outermost item.
     pub(crate) fn queue_wikidot_tabview_lift(&mut self) {
         self.wikidot_tabview_pending_lifts += 1;
         self.wikidot_tabview_lift_armed = false;

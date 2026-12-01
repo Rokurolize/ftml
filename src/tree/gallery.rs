@@ -467,9 +467,6 @@ pub(crate) fn parse_raw_explicit_entry(line: &str) -> Option<GalleryEntry<'_>> {
     if parse_gallery_entry_strict(line).is_some() {
         return Some(entry);
     }
-    // A seamed image source needs token-aware resolution, which only the
-    // resolved path performs. The raw path must not claim it: the strict
-    // shape above is what the resolved path expects to see.
     let seamed =
         entry.image().source().contains("[[") || entry.image().source().contains("[!--");
     (!seamed).then_some(entry)

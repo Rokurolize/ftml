@@ -499,8 +499,6 @@ fn explicit_empty_names<'a>(
         .unwrap_or_default()
 }
 
-/// Internal `data-ftml-*` markers ride along in attribute maps to keep tree
-/// state; they are never authored output in any layout.
 fn omit_internal_attribute_marker(key: &str) -> bool {
     key.starts_with("data-ftml-")
 }

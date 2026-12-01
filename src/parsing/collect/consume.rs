@@ -401,12 +401,6 @@ fn wikidot_format_body_post_list_blank<'r, 't>(
     Ok(ParseSuccess::new((), Vec::new(), true))
 }
 
-/// A crossed explicit list emits the post-list trailing break when the line
-/// after it has no same-paragraph content (the list rule's `!content_after_list`
-/// branch), the paragraph stack pops that break when content arrives, and the
-/// stack also drops the source newline into the same empty run. A format collect
-/// has no stack, so the emitted break and the source newline survive as
-/// adjacent breaks; the span-close rule then re-spaces them before the literal
 fn collapse_post_list_break_pair(elements: &mut Vec<Element<'_>>) {
     let mut index = 0;
     while index + 2 < elements.len() {

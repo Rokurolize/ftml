@@ -267,20 +267,10 @@ where
     )
 }
 
-/// Whether a fused `]]]` may terminate a resolved collect as the
-/// head's close, its leftover bracket becoming a residual.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FusedNameClose {
-    /// The fused token is ordinary text to this collect.
     Never,
-    /// Only when this collect itself consumed a segment or spliced
-    /// text: the block-name collect's own witness that the name it
-    /// read was seamed.
     OnSegment,
-    /// The caller has already established that the head contained a
-    /// segment (the head channels, gated on the name collect's
-    /// segment), so a plain field or value still ends at the fused
-    /// token.
     Asserted,
 }
 
@@ -440,19 +430,12 @@ where
             }
             copied_until = segment.range.end;
             if segment.fused_closer {
-                // A block-head value closes with a single `]]`: the
-                // fused token's leftover bracket plus a directly
-                // following `]` complete it (checked at loop top).
                 let head_close = closes.iter().any(|close| {
                     matches!(close, ParseCondition::CurrentToken(Token::RightBlock))
                 });
                 if head_close {
                     fused_close = Some((segment.range.end + 1, segment.range.end));
                 } else if let Some(straddle) = straddle {
-                    // Other fields (link targets and labels): the
-                    // leftover bracket begins the field's own
-                    // closing run; complete it from the bracket
-                    // tokens that follow.
                     let fused = closes.iter().find_map(|close| match close {
                         ParseCondition::CurrentToken(token) => {
                             let close_text = bracket_close_text(*token)?;
@@ -482,10 +465,6 @@ where
                         ));
                     }
 
-                    // The run overshoots the close (extra authored
-                    // brackets) but nothing but brackets remains:
-                    // the field ends at the fused token, and the
-                    // leftover brackets render as following text.
                     let only_brackets_left = std::iter::once(parser.current())
                         .chain(parser.remaining())
                         .all(|token| {

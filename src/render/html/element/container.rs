@@ -77,8 +77,6 @@ fn render_wikidot_split_tab_panel(ctx: &mut HtmlContext, container: &Container) 
         return false;
     };
     if !ctx.layout().legacy() {
-        // The native layout never produces this marker; keep it invisible
-        // rather than leaking it into attributes.
         ctx.html().div().contents(container.elements());
         return true;
     }
@@ -147,8 +145,6 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         .attributes()
         .get()
         .contains_key(WIKIDOT_EMPTY_QUOTE_MARKER);
-    // The quote/list repair marker only drives the raw suffix in
-    // `render_container`; it never reaches the emitted attributes.
     let strip_quote_list_repair_marker = container
         .attributes()
         .get()
@@ -176,8 +172,6 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
     let preserve_explicit_empty_values = explicit_empty_value_names
         .as_ref()
         .is_some_and(|names| !names.is_empty());
-    // The collapsible-heading body marker only drives paragraph chunking in
-    // inline-scope lowering; it never reaches the emitted attributes.
     let bytes = container.attributes().get();
     let strip_heading_collapsible_body = bytes
         .get(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER)

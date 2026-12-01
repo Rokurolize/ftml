@@ -423,11 +423,6 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
-/// Parses with a tokenization whose bracket runs were re-split. The
-/// re-split tokens borrow the caller's text, but the parse machinery
-/// requires the tokenization borrow to outlive the text lifetime, so
-/// the parse runs over an owned copy of the text and the resulting
-/// tree is converted to owned data before it leaves this scope.
 fn parse_repaired_tokenization<'t>(
     repaired: Tokenization<'t>,
     page_info: &PageInfo<'t>,
@@ -572,8 +567,6 @@ where
                         inline_scope::lower_wikidot_bibliography_scopes(bibliography);
                     }
                 }
-                // Internal parse marks the lowering consumed never reach the
-                // returned tree.
                 inline_scope::strip_list_item_blank_line_markers(&mut elements);
                 inline_format::unwrap_frame_cut_marker_paragraphs(&mut elements);
                 inline_scope::strip_post_list_blank_gap_markers(&mut elements);
@@ -686,9 +679,6 @@ fn repair_bracket_run_tokenization<'t>(
     let mut tokens: Vec<ExtractedToken<'t>> = tokenization.tokens().to_vec();
     let mut repaired = false;
     let mut index = 0;
-    // Monotone forward scan backing the cheap pre-gate for the probes
-    // below: a candidate that has nothing left which could end a block
-    // head cannot form a block, so it never needs a parser built for it.
     let mut head_gate = BracketRunHeadGate::default();
     let mut name_gate = BracketRunNameGate::default();
     while index + 1 < tokens.len() {

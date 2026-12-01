@@ -214,7 +214,7 @@ fn is_suppression_seam(element: &Element) -> bool {
 }
 
 fn is_hidden_gate(element: &Element) -> bool {
-    matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam() && !delayed.is_typography_boundary())
+    matches!(element, Element::Delayed(delayed) if delayed.is_generated_suppression())
 }
 
 fn is_space_text(element: &Element) -> bool {
@@ -434,7 +434,7 @@ pub(super) fn retain_control_only_format(
     }
     if let Elements::Single(Element::Container(container)) = elements
         && container.elements().iter().all(|element| {
-            matches!(element, Element::Delayed(delayed) if delayed.is_typography_boundary())
+            matches!(element, Element::Delayed(delayed) if delayed.is_invisible_boundary())
         })
     {
         container

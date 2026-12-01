@@ -1851,7 +1851,18 @@ impl<'t> ParagraphStack<'t> {
                         self.current.last(),
                         Some(Element::Text(text)) if text == " "
                     )
-                    || matches!(self.current.last(), Some(Element::LineBreak))
+                    || self
+                        .current
+                        .iter()
+                        .rev()
+                        .find(|element| {
+                            !matches!(
+                                element,
+                                Element::Delayed(delayed)
+                                    if delayed.is_discarded_control_boundary()
+                            )
+                        })
+                        .is_some_and(|element| matches!(element, Element::LineBreak))
                     || (self.wikidot_embed_error_residual && self.current.len() == 1))
             {
                 return;
@@ -2560,10 +2571,15 @@ impl<'t> ParagraphStack<'t> {
         if !self.wikidot_keep_chunk_trailing_space {
             self.trim_trailing_ascii_space();
         }
-        let control_only_paragraph = self.wikidot
-            && self.current.is_empty()
-            && self.current_has_empty_line_control;
-        if self.current.is_empty() && !control_only_paragraph {
+        let has_visible_content = self.current.iter().any(|element| {
+            !matches!(
+                element,
+                Element::Delayed(delayed) if delayed.is_discarded_control_boundary()
+            )
+        });
+        let control_only_paragraph =
+            self.wikidot && !has_visible_content && self.current_has_empty_line_control;
+        if !has_visible_content && !control_only_paragraph {
             return None;
         }
 

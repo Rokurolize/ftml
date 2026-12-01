@@ -97,6 +97,43 @@ fn wikidot_control_only_marker_line(source: &str, marker_start: usize) -> bool {
         })
 }
 
+fn mark_wikidot_control_only_list_items(elements: &mut [Element<'_>]) {
+    for element in elements {
+        let Element::List { items, .. } = element else {
+            continue;
+        };
+        for item in items {
+            let ListItem::Elements {
+                attributes,
+                elements,
+            } = item
+            else {
+                continue;
+            };
+            let has_control = elements.iter().any(|element| {
+                matches!(
+                    element,
+                    Element::Delayed(delayed) if delayed.is_discarded_control_boundary()
+                )
+            });
+            let invisible_only = elements.iter().all(|element| {
+                matches!(
+                    element,
+                    Element::Delayed(delayed) if delayed.is_discarded_control_boundary()
+                ) || matches!(element, Element::LineBreak)
+                    || matches!(element, Element::Text(text) if text.trim().is_empty())
+            });
+            if has_control && invisible_only {
+                elements.clear();
+                attributes.insert(
+                    crate::tree::WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER,
+                    std::borrow::Cow::Borrowed(""),
+                );
+            }
+        }
+    }
+}
+
 fn wikidot_empty_marker_line(source: &str, marker_start: usize) -> bool {
     let line_end = source[marker_start..]
         .find('\n')
@@ -379,6 +416,9 @@ fn try_consume_fn<'r, 't>(
                 vec![element]
             })
             .collect();
+    }
+    if control_only_marker_line {
+        mark_wikidot_control_only_list_items(&mut elements);
     }
     if elements.is_empty() && control_only_marker_line {
         let ltype =

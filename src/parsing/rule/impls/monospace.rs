@@ -352,7 +352,7 @@ fn strip_seam_edge_spaces(elements: &mut Vec<Element<'_>>, leading: bool) -> boo
             if matches!(&elements[index], Element::Delayed(delayed) if delayed.is_suppression_seam())
             {
                 saw_hidden = saw_hidden
-                    || matches!(&elements[index], Element::Delayed(delayed) if !delayed.is_typography_boundary());
+                    || matches!(&elements[index], Element::Delayed(delayed) if delayed.is_generated_suppression());
                 index += 1;
             } else if matches!(&elements[index], Element::Text(text) if !text.is_empty() && text.bytes().all(|byte| byte == b' ' || byte == b'\t'))
             {
@@ -377,7 +377,7 @@ fn strip_seam_edge_spaces(elements: &mut Vec<Element<'_>>, leading: bool) -> boo
         if matches!(&elements[index - 1], Element::Delayed(delayed) if delayed.is_suppression_seam())
         {
             saw_hidden = saw_hidden
-                || matches!(&elements[index - 1], Element::Delayed(delayed) if !delayed.is_typography_boundary());
+                || matches!(&elements[index - 1], Element::Delayed(delayed) if delayed.is_generated_suppression());
             index -= 1;
         } else if matches!(&elements[index - 1], Element::Text(text) if !text.is_empty() && text.bytes().all(|byte| byte == b' ' || byte == b'\t'))
         {

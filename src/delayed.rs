@@ -227,6 +227,7 @@ enum DelayedNode<'t> {
         slots: Vec<(SlotId, GeneratedKind)>,
     },
     TypographyBoundary,
+    DiscardedControlBoundary,
     WikidotDiscardedControlBeforeFootnote,
     RuntimeText(Cow<'t, str>),
     Raw {
@@ -299,6 +300,12 @@ impl<'t> DelayedElement<'t> {
         }
     }
 
+    pub(crate) fn discarded_control_boundary() -> Self {
+        Self {
+            node: DelayedNode::DiscardedControlBoundary,
+        }
+    }
+
     pub(crate) fn wikidot_discarded_control_before_footnote() -> Self {
         Self {
             node: DelayedNode::WikidotDiscardedControlBeforeFootnote,
@@ -307,6 +314,17 @@ impl<'t> DelayedElement<'t> {
 
     pub(crate) fn is_typography_boundary(&self) -> bool {
         matches!(&self.node, DelayedNode::TypographyBoundary)
+    }
+
+    pub(crate) fn is_discarded_control_boundary(&self) -> bool {
+        matches!(&self.node, DelayedNode::DiscardedControlBoundary)
+    }
+
+    pub(crate) fn is_invisible_boundary(&self) -> bool {
+        matches!(
+            &self.node,
+            DelayedNode::TypographyBoundary | DelayedNode::DiscardedControlBoundary
+        )
     }
 
     pub(crate) fn is_wikidot_discarded_control_before_footnote(&self) -> bool {
@@ -319,8 +337,14 @@ impl<'t> DelayedElement<'t> {
     pub(crate) fn is_suppression_seam(&self) -> bool {
         matches!(
             &self.node,
-            DelayedNode::Suppressed { .. } | DelayedNode::TypographyBoundary
+            DelayedNode::Suppressed { .. }
+                | DelayedNode::TypographyBoundary
+                | DelayedNode::DiscardedControlBoundary
         )
+    }
+
+    pub(crate) fn is_generated_suppression(&self) -> bool {
+        matches!(&self.node, DelayedNode::Suppressed { .. })
     }
 
     pub(crate) fn is_empty_suppression(&self) -> bool {
@@ -417,6 +441,7 @@ impl<'t> DelayedElement<'t> {
             | DelayedNode::TagImage(_) => 1,
             DelayedNode::Suppressed { slots } => slots.len(),
             DelayedNode::TypographyBoundary
+            | DelayedNode::DiscardedControlBoundary
             | DelayedNode::WikidotDiscardedControlBeforeFootnote
             | DelayedNode::RuntimeText(_) => 0,
             DelayedNode::Raw { atoms } | DelayedNode::Shell { atoms } => atoms
@@ -458,6 +483,9 @@ impl<'t> DelayedElement<'t> {
                 slots: slots.clone(),
             },
             DelayedNode::TypographyBoundary => DelayedNode::TypographyBoundary,
+            DelayedNode::DiscardedControlBoundary => {
+                DelayedNode::DiscardedControlBoundary
+            }
             DelayedNode::WikidotDiscardedControlBeforeFootnote => {
                 DelayedNode::WikidotDiscardedControlBeforeFootnote
             }
@@ -1056,6 +1084,7 @@ fn resolve_delayed(
         DelayedNode::Active { id, kind } => resolve_active(*id, *kind, bindings),
         DelayedNode::Suppressed { .. } => Err(DelayedError::UnresolvedGeneratedOwner),
         DelayedNode::TypographyBoundary
+        | DelayedNode::DiscardedControlBoundary
         | DelayedNode::WikidotDiscardedControlBeforeFootnote => {
             Err(DelayedError::UnresolvedGeneratedOwner)
         }

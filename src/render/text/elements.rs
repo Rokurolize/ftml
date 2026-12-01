@@ -130,7 +130,7 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             }
         }
         Element::Delayed(delayed) => {
-            if !delayed.is_typography_boundary() {
+            if !delayed.is_invisible_boundary() {
                 panic!("unbound delayed element reached the text renderer")
             }
         }

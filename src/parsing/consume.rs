@@ -2020,13 +2020,17 @@ where
     if parser.current().token == Token::DiscardedControl {
         let is_vtff = matches!(parser.current().slice, "\u{000b}" | "\u{000c}");
         parser.step()?;
-        if is_vtff {
+        if is_vtff || !parser.settings().layout.legacy() {
             return Ok(Some(Elements::None));
         }
-        return Ok(Some(
-            Element::Delayed(crate::delayed::DelayedElement::typography_boundary())
+        return Ok(
+            Some(
+                Element::Delayed(
+                    crate::delayed::DelayedElement::discarded_control_boundary(),
+                )
                 .into(),
-        ));
+            ),
+        );
     }
     if parser.settings().layout.legacy() && parser.current().token == Token::Underline {
         #[cfg(test)]

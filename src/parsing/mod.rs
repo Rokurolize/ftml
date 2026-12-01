@@ -1869,7 +1869,9 @@ pub struct UnstructuredParseResult<'r, 't> {
 }
 
 fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
-    elements.retain(|el| !matches!(el, crate::tree::Element::Delayed(d) if d.is_typography_boundary()));
+    elements.retain(
+        |el| !matches!(el, crate::tree::Element::Delayed(d) if d.is_invisible_boundary()),
+    );
     for el in elements.iter_mut() {
         match el {
             crate::tree::Element::Container(c) => {

@@ -742,7 +742,8 @@ fn normalize_sequence_passes<'t>(
     }
     let mut any_changed = false;
     for _ in 0..MAX_NORMALIZATION_PASSES {
-        let mut changed = repair_literal_marker_pairs_pass(elements, inside_monospace)
+        let mut changed = repair_crossed_dash_shell_boundary_pass(elements)
+            | repair_literal_marker_pairs_pass(elements, inside_monospace)
             | repair_fifo_triples_pass(elements)
             | repair_same_family_pass(elements)
             | repair_crossed_pass(elements)
@@ -4109,6 +4110,115 @@ fn repair_dash_runs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     truncate_dash_run_containers(elements) | pair_dash_run_stream(elements)
 }
 
+fn repair_crossed_dash_shell_boundary_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    fn boundary_shell(element: &Element<'_>) -> bool {
+        matches!(
+            FormatShell::from_element(element),
+            Some(FormatShell::Container { kind, .. }) if kind != FormatKind::Strike
+        )
+    }
+
+    let mut changed = false;
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        let crosses =
+            boundary_shell(&elements[index]) && boundary_shell(&elements[index + 1]);
+        if !crosses {
+            index += 1;
+            continue;
+        }
+
+        let second = elements.remove(index + 1);
+        let first = elements.remove(index);
+        let (first_shell, mut first_children) =
+            FormatShell::into_parts(first).expect("boundary first has a shell");
+        let (mut second_shell, mut second_children) =
+            FormatShell::into_parts(second).expect("boundary second has a shell");
+        if !strip_cross_boundary_dash_open(&mut first_children)
+            || !strip_cross_boundary_dash_close(&mut second_children)
+        {
+            elements.insert(index, second_shell.build(second_children));
+            elements.insert(index, first_shell.build(first_children));
+            index += 1;
+            continue;
+        }
+
+        let mut strike = strike_shell();
+        if let FormatShell::Container { attributes, .. } = &mut strike {
+            attributes.insert("data-ftml-retain-control-format", Cow::Borrowed(""));
+        }
+        first_children.push(strike.build(Vec::new()));
+        if second_children.is_empty()
+            && let FormatShell::Container { attributes, .. } = &mut second_shell
+        {
+            attributes.insert("data-ftml-retain-control-format", Cow::Borrowed(""));
+        }
+
+        elements.insert(index, second_shell.build(second_children));
+        elements.insert(index, first_shell.build(first_children));
+        changed = true;
+        index += 1;
+    }
+    changed
+}
+
+fn strip_cross_boundary_dash_open(elements: &mut Vec<Element<'_>>) -> bool {
+    let Some(Element::Text(value)) = elements.last() else {
+        return false;
+    };
+    if !value.ends_with("--") || value.ends_with("---") {
+        return false;
+    }
+    let mut before = String::new();
+    for element in &elements[..elements.len() - 1] {
+        let Element::Text(value) = element else {
+            return false;
+        };
+        before.push_str(value);
+    }
+    before.push_str(&value[..value.len() - 2]);
+    if before.contains("---") || before.matches("--").count() % 2 == 1 {
+        return false;
+    }
+    strip_trailing_dash_marker(elements);
+    true
+}
+
+fn strip_cross_boundary_dash_close(elements: &mut Vec<Element<'_>>) -> bool {
+    let Some(Element::Text(value)) = elements.first() else {
+        return false;
+    };
+    if !value.starts_with("--") || value.starts_with("---") {
+        return false;
+    }
+    strip_leading_dash_marker(elements);
+    true
+}
+
+fn strip_trailing_dash_marker(elements: &mut Vec<Element<'_>>) {
+    let Some(Element::Text(value)) = elements.last_mut() else {
+        unreachable!("checked by caller");
+    };
+    let rest = value[..value.len() - 2].to_owned();
+    if rest.is_empty() {
+        elements.pop();
+    } else {
+        *value = Cow::Owned(rest);
+    }
+}
+
+fn strip_leading_dash_marker(elements: &mut Vec<Element<'_>>) {
+    let Some(Element::Text(value)) = elements.first_mut() else {
+        unreachable!("checked by caller");
+    };
+    let rest = value[2..].to_owned();
+    if rest.is_empty() {
+        elements.remove(0);
+    } else {
+        *value = Cow::Owned(rest);
+    }
+}
+
 const DASH_ATOM_CHAR: char = '\u{1}';
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -4883,10 +4993,15 @@ fn pair_dash_run_stream<'t>(elements: &mut Vec<Element<'t>>) -> bool {
             index += 1;
             continue;
         }
-        if !scan
+        let has_newline_only_pair = scan
             .stream
-            .windows(3)
-            .any(|window| window == ['-', '-', '-'])
+            .windows(5)
+            .any(|window| window == ['-', '-', '\n', '-', '-']);
+        if !has_newline_only_pair
+            && !scan
+                .stream
+                .windows(3)
+                .any(|window| window == ['-', '-', '-'])
         {
             for element_index in index..scan.end {
                 output.push(take_element(&mut input, element_index));

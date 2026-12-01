@@ -433,7 +433,9 @@ pub(super) fn retain_control_only_format(
         return;
     }
     if let Elements::Single(Element::Container(container)) = elements
-        && container.elements().is_empty()
+        && container.elements().iter().all(|element| {
+            matches!(element, Element::Delayed(delayed) if delayed.is_typography_boundary())
+        })
     {
         container
             .attributes_mut()

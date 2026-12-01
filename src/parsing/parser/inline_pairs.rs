@@ -96,6 +96,8 @@ fn inline_pairing_splits_at_paired_block(name: &str) -> bool {
         || name.eq_ignore_ascii_case("div")
         || name.eq_ignore_ascii_case("code")
         || name.eq_ignore_ascii_case("math")
+        || name.eq_ignore_ascii_case("bibliography")
+        || name.eq_ignore_ascii_case("toc")
         || name == "="
         || name == "<"
         || name == ">"

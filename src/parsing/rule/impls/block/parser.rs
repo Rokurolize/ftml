@@ -2296,7 +2296,13 @@ where
 
     pub fn get_end_block(&mut self) -> Result<Cow<'t, str>, ParseError> {
         self.get_token(Token::LeftBlockEnd, ParseErrorKind::BlockExpectedEnd)?;
-        self.get_optional_space()?;
+        if self.settings().layout.legacy() {
+            if self.current().token == Token::Whitespace {
+                return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
+            }
+        } else {
+            self.get_optional_space()?;
+        }
 
         let (name, in_head, segment) = self.get_block_name_after_end_marker()?;
         if matches!(name, Cow::Owned(_))

@@ -303,6 +303,150 @@ fn wikidot_owner_opener_at(source: &str, start: usize) -> bool {
     )
 }
 
+fn try_consume_wikidot_first_close_fake_link<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<Option<Elements<'t>>, ParseError>
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy()
+        || parser.current().token != Token::LeftBlockEnd
+        || parser.at_body_end_boundary()
+        || legacy_anchor_body_closer_is_owned(parser)
+    {
+        return Ok(None);
+    }
+
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start;
+    let bytes = source.as_bytes();
+    if !bytes
+        .get(start..start + 3)
+        .is_some_and(|head| head == b"[[/")
+    {
+        return Ok(None);
+    }
+    let target_start = start + 2;
+    let target_end = parser
+        .wikidot_close_target_whitespace_stop(target_start)
+        .unwrap_or(bytes.len());
+    if target_end == target_start
+        || !bytes
+            .get(target_end)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        return Ok(None);
+    }
+    let mut label_start = target_end;
+    while bytes
+        .get(label_start)
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        label_start += 1;
+    }
+    let target = &source[target_start..target_end];
+    let malformed_spaced_close = target == "/" && {
+        let mut cursor = target_start + 1;
+        while bytes
+            .get(cursor)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+        {
+            cursor += 1;
+        }
+        bytes
+            .get(cursor..cursor + 5)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"div]]"))
+    };
+    let label_head = &source[label_start..];
+    let scheme_follower = [
+        "[[http://",
+        "[[https://",
+        "[[ftp://",
+        "[[mailto:",
+        "[[gopher://",
+        "[[news://",
+        "[[mms://",
+        "[[ssh://",
+        "[[git://",
+        "[[sftp://",
+        "[[svn://",
+        "[[telnet://",
+        "[[cvs://",
+    ]
+    .iter()
+    .any(|prefix| {
+        label_head
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    });
+    let adjacent_close_chain =
+        target.contains("]][[/") && (target.ends_with("[[/") || scheme_follower);
+    let span_scheme_follower = parser.in_wikidot_span_body() && scheme_follower;
+    if !(malformed_spaced_close || adjacent_close_chain || span_scheme_follower) {
+        return Ok(None);
+    }
+
+    let mut close = None;
+    for (offset, byte) in bytes[label_start..].iter().enumerate() {
+        if matches!(*byte, b'\r' | b'\n') {
+            break;
+        }
+        if *byte == b']' {
+            close = Some(label_start + offset);
+            break;
+        }
+    }
+    let Some(close) = close else {
+        return Ok(None);
+    };
+    let raw_label = &source[label_start..close];
+    let label = raw_label.trim_matches([' ', '\t']);
+    if label.is_empty() {
+        return Ok(None);
+    }
+    if std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .take_while(|token| token.span.start <= close)
+        .any(|token| {
+            matches!(
+                token.token,
+                Token::RuntimeText | Token::GeneratedPageLink | Token::GeneratedTagLinks
+            )
+        })
+    {
+        return Ok(None);
+    }
+
+    while parser.current().span.end <= close {
+        parser.step()?;
+    }
+    let closer = parser.current();
+    if closer.span.start != close || !closer.slice.starts_with(']') {
+        return Ok(None);
+    }
+    let residual_closer = &closer.slice[1..];
+    parser.step()?;
+
+    let trailing_start = raw_label.trim_end_matches([' ', '\t']).len();
+    let trailing = &raw_label[trailing_start..];
+    let mut elements = vec![
+        text!("["),
+        Element::Link {
+            ltype: LinkType::Direct,
+            link: LinkLocation::Url(Cow::Borrowed(target)),
+            label: LinkLabel::Text(Cow::Borrowed(label)),
+            target: None,
+        },
+    ];
+    if !trailing.is_empty() {
+        elements.push(text!(trailing));
+    }
+    if !residual_closer.is_empty() {
+        elements.push(text!(residual_closer));
+    }
+    Ok(Some(Elements::Multiple(elements)))
+}
+
 fn try_consume_wikidot_unmatched_inline_close_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<Elements<'t>>, ParseError>
@@ -3240,6 +3384,10 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     let pending_unquoted_collapsible_close = parser.settings().layout.legacy()
         && parser.pending_wikidot_collapsible_closer()
         && parser.native_blockquote_depth().is_none();
+    if let Some(elements) = try_consume_wikidot_first_close_fake_link(parser)? {
+        parser.depth_decrement();
+        return ok!(elements);
+    }
     if let Some(elements) = try_consume_wikidot_unmatched_inline_close_link(parser)? {
         parser.depth_decrement();
         return ok!(elements);

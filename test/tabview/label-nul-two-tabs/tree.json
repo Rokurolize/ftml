@@ -1,0 +1,17 @@
+{
+    "elements": [
+        {
+            "element": "tab-view",
+            "data": [
+                {
+                    "label": "x ",
+                    "elements": []
+                },
+                {
+                    "label": "y ",
+                    "elements": []
+                }
+            ]
+        }
+    ]
+}

@@ -781,7 +781,9 @@ fn render_wikidot_tab_anchor(
                     // empty <em> wrapper, when the title
                     // resolves to nothing.
                     if !label.is_empty() {
-                        ctx.html().em().contents(label);
+                        ctx.html()
+                            .em()
+                            .inner(|ctx| ctx.push_escaped_preserving_nul(label));
                     }
                 });
             return;

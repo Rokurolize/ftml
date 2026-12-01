@@ -22,10 +22,10 @@ use super::iframe::render_wikidot_inline_html_run;
 use super::prelude::*;
 use crate::tree::{
     Container, ContainerType, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
-    WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER, WIKIDOT_GENERATED_EMPTY_CLASS_MARKER,
-    WIKIDOT_HEADING_BARRIER_MARKER, WIKIDOT_HEADING_EMPTIED_MARKER,
-    WIKIDOT_HEADING_REOPEN_MARKER, WIKIDOT_QUOTE_LIST_REPAIR_MARKER,
-    WIKIDOT_TAB_PANEL_MARKER,
+    WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER, WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
+    WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, WIKIDOT_HEADING_BARRIER_MARKER,
+    WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
+    WIKIDOT_QUOTE_LIST_REPAIR_MARKER, WIKIDOT_TAB_PANEL_MARKER,
 };
 
 pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
@@ -188,6 +188,10 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         || bytes
             .get(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER)
             .is_some();
+    let footnote_literal_div_format = layout.legacy()
+        && bytes
+            .get(WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER)
+            .is_some();
     let heading_barrier = layout.legacy()
         && matches!(container.ctype(), ContainerType::Header(_))
         && (container
@@ -228,6 +232,10 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         attributes.remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER);
         attributes.remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER);
         attributes.remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER);
+        empty_quote_attributes.insert(attributes)
+    } else if footnote_literal_div_format {
+        let mut attributes = container.attributes().clone();
+        attributes.remove(WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER);
         empty_quote_attributes.insert(attributes)
     } else if preserve_explicit_empty_values {
         let mut attributes = container.attributes().clone();
@@ -293,7 +301,9 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         )
     {
         tag.contents(elements);
-    } else if layout.legacy() && container_trailing_break_drops_newline(container.ctype())
+    } else if layout.legacy()
+        && container_trailing_break_drops_newline(container.ctype())
+        && !footnote_literal_div_format
     {
         tag.inner(|ctx| {
             render_contents_dropping_final_break_newline(ctx, container.elements());

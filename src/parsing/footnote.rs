@@ -12,6 +12,7 @@
 
 use crate::tree::{
     AttributeMap, Container, ContainerType, Element, ListItem, ListType, PartialElement,
+    WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
 };
 use std::borrow::Cow;
 use std::vec::IntoIter;
@@ -207,6 +208,90 @@ fn merge_trailing_one_item_list<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         elements.push(element);
     }
     changed
+}
+
+pub(crate) fn restore_wikidot_literal_div_line_breaks<'t>(
+    elements: &mut Vec<Element<'t>>,
+) {
+    let mut index = 0;
+    while index < elements.len() {
+        crate::parsing::inline_scope::visit_children_mut(
+            &mut elements[index],
+            &mut restore_wikidot_literal_div_line_breaks,
+        );
+        let split = match &elements[index] {
+            Element::Text(text) => text
+                .find("\n[[div]][[/div]]\n")
+                .map(|start| (text.clone(), start)),
+            _ => None,
+        };
+        if let Some((text, start)) = split {
+            let literal = "[[div]][[/div]]";
+            let prefix = &text[..start];
+            let suffix = &text[start + 1 + literal.len() + 1..];
+            let previous_break =
+                index > 0 && matches!(elements.get(index - 1), Some(Element::LineBreak));
+            let next_break = matches!(elements.get(index + 1), Some(Element::LineBreak));
+            let mut replacement = Vec::new();
+            if !prefix.is_empty() {
+                replacement.push(Element::Text(Cow::Owned(prefix.to_owned())));
+            }
+            if !prefix.is_empty() || !previous_break {
+                replacement.push(Element::LineBreak);
+            }
+            replacement.push(Element::Text(Cow::Borrowed(literal)));
+            if !suffix.is_empty() || !next_break {
+                replacement.push(Element::LineBreak);
+            }
+            if !suffix.is_empty() {
+                replacement.push(Element::Text(Cow::Owned(suffix.to_owned())));
+            }
+            let replacement_len = replacement.len();
+            elements.splice(index..=index, replacement);
+            index += replacement_len;
+        } else {
+            index += 1;
+        }
+    }
+    for element in elements.iter_mut() {
+        let Element::Container(container) = element else {
+            continue;
+        };
+        if !matches!(
+            container.ctype(),
+            ContainerType::Strikethrough | ContainerType::Subscript
+        ) {
+            continue;
+        }
+        let literal_div_tail = matches!(
+            container.elements(),
+            [.., Element::LineBreak, Element::Text(text), Element::LineBreak]
+                if text.as_ref() == "[[div]][[/div]]"
+        );
+        if literal_div_tail {
+            container.attributes_mut().insert(
+                WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
+                Cow::Borrowed(""),
+            );
+        }
+    }
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        let marked = matches!(
+            &elements[index],
+            Element::Container(container)
+                if container
+                    .attributes()
+                    .get()
+                    .contains_key(WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER)
+        );
+        if marked
+            && matches!(&elements[index + 1], Element::Text(text) if text.as_ref() == " ")
+        {
+            elements.remove(index + 1);
+        }
+        index += 1;
+    }
 }
 
 pub(crate) fn drop_wikidot_quote_tail_footnote_refs(elements: &mut Vec<Element<'_>>) {

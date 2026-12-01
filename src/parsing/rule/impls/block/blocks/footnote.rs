@@ -897,10 +897,45 @@ fn wikidot_footnote_literal_div_pair_tail(text: &str) -> bool {
         return false;
     };
     let inner = &text[open + "[[div]]".len()..];
+    let inner = inner.strip_suffix('\n').unwrap_or(inner);
     let Some(body) = inner.strip_suffix("[[/div]]") else {
         return false;
     };
     !body.contains(['[', ']'])
+}
+
+fn literal_div_format_close<'t>(
+    tail: &str,
+    children: &[Element<'t>],
+    marker: &str,
+) -> Option<(String, bool)> {
+    if tail == marker {
+        return Some((String::new(), false));
+    }
+    if matches!(children.first(), Some(Element::Text(text)) if text.as_ref() == marker) {
+        return Some((tail.to_owned(), true));
+    }
+    if let Some(body) = tail.strip_suffix(marker) {
+        return Some((body.to_owned(), false));
+    }
+    None
+}
+
+fn literal_div_format_opener(
+    elements: &[Element<'_>],
+    index: usize,
+    marker: &str,
+) -> Option<usize> {
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        match &elements[cursor] {
+            Element::Text(text) if text.as_ref() == marker => return Some(cursor),
+            Element::Text(_) => {}
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn merge_wikidot_footnote_literal_div_tail(elements: &mut Vec<Element<'_>>) {
@@ -929,10 +964,41 @@ fn merge_wikidot_footnote_literal_div_tail(elements: &mut Vec<Element<'_>>) {
         if index == 0 && before.starts_with('\n') {
             before.to_mut().remove(0);
         }
-        before.to_mut().push_str(&tail);
-        elements.insert(index, Element::Text(before));
-        for (offset, child) in children.into_iter().enumerate() {
-            elements.insert(index + 1 + offset, child);
+        let marker_pair = [
+            ("--", ContainerType::Strikethrough),
+            (",,", ContainerType::Subscript),
+        ]
+        .into_iter()
+        .find_map(|(marker, ctype)| {
+            let (tail_body, close_child) =
+                literal_div_format_close(&tail, &children, marker)?;
+            let opener = literal_div_format_opener(elements, index, marker)?;
+            Some((ctype, opener, tail_body, close_child))
+        });
+        if let Some((ctype, opener_index, tail_body, close_child)) = marker_pair {
+            if close_child {
+                children.remove(0);
+            }
+            let mut contents: Vec<Element> =
+                elements.drain(opener_index + 1..index).collect();
+            elements.remove(opener_index);
+            contents.push(Element::Text(before));
+            if !tail_body.is_empty() {
+                contents.push(Element::Text(Cow::Owned(tail_body)));
+            }
+            elements.insert(
+                opener_index,
+                Element::Container(Container::new(ctype, contents, AttributeMap::new())),
+            );
+            for (offset, child) in children.into_iter().enumerate() {
+                elements.insert(opener_index + 1 + offset, child);
+            }
+        } else {
+            before.to_mut().push_str(&tail);
+            elements.insert(index, Element::Text(before));
+            for (offset, child) in children.into_iter().enumerate() {
+                elements.insert(index + 1 + offset, child);
+            }
         }
         break;
     }

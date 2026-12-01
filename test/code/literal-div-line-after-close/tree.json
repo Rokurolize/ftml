@@ -1,0 +1,27 @@
+{
+    "elements": [
+        {
+            "element": "code",
+            "data": {
+                "contents": "",
+                "language": null,
+                "name": null
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": []
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "",
+            "language": null,
+            "name": null
+        }
+    ]
+}

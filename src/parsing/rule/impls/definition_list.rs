@@ -474,7 +474,9 @@ where
         }
         Ok(KeyScan::Residue(mut residue)) => {
             errors.truncate(error_len);
-            if span_open_at_line_start {
+            if residue.swallowed_inline_open.is_some() {
+                *residue_span_close = residue.swallowed_inline_open.take();
+            } else if span_open_at_line_start {
                 *residue_span_close = residue.swallowed_span_close.take();
             }
             if parser.settings().layout.legacy() && residue.collapsible_body.is_some() {
@@ -776,6 +778,7 @@ fn has_definition_separator<'r, 't>(parser: &Parser<'r, 't>) -> bool {
 
 struct ResidueElements<'t> {
     swallowed_span_close: Option<Element<'t>>,
+    swallowed_inline_open: Option<Element<'t>>,
     collapsible_body: Option<Vec<Element<'t>>>,
 }
 
@@ -867,6 +870,7 @@ where
                     }
                     return Ok(KeyScan::Residue(Box::new(ResidueElements {
                         swallowed_span_close: take_swallowed_span_close(&key_elements),
+                        swallowed_inline_open: take_swallowed_inline_open(&key_elements),
                         collapsible_body: take_swallowed_collapsible_body(&key_elements),
                     })));
                 }
@@ -885,12 +889,28 @@ where
             Token::InputEnd => {
                 return Ok(KeyScan::Residue(Box::new(ResidueElements {
                     swallowed_span_close: take_swallowed_span_close(&key_elements),
+                    swallowed_inline_open: take_swallowed_inline_open(&key_elements),
                     collapsible_body: take_swallowed_collapsible_body(&key_elements),
                 })));
             }
             _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
         }
     }
+}
+
+fn take_swallowed_inline_open<'t>(elements: &[Element<'t>]) -> Option<Element<'t>> {
+    let mut open = None;
+    for element in elements {
+        match element {
+            Element::Partial(
+                PartialElement::InlineSpanOpen(..) | PartialElement::InlineAnchorOpen(..),
+            ) if open.is_none() => open = Some(element.clone()),
+            Element::Text(text) if text.trim().is_empty() => {}
+            Element::LineBreak => {}
+            _ => return None,
+        }
+    }
+    open
 }
 
 fn take_swallowed_span_close<'t>(elements: &[Element<'t>]) -> Option<Element<'t>> {

@@ -2,6 +2,7 @@ use crate::tree::{
     AnchorTarget, AttributeMap, Bibliography, BibliographyList, BibliographyScopeWrapper,
     Container, ContainerType, Element, Heading, HeadingReopen, InlineFormatKind,
     ListItem, PartialElement, TabViewItem, TableType, WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER,
+    WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER,
     WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER, WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER,
     WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, WIKIDOT_EMPTY_FOOTNOTE_TAIL_BARE_MARKER,
     WIKIDOT_FORMAT_LABEL_INSIDE_LIST_MARKER,
@@ -7855,7 +7856,13 @@ fn strip_leading_run_for_block_parent(element: &mut Element) {
         Element::Container(container)
             if container.ctype() == ContainerType::Paragraph =>
         {
-            strip_leading_separators(container.elements_mut());
+            if !container
+                .attributes()
+                .get()
+                .contains_key(WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER)
+            {
+                strip_leading_separators(container.elements_mut());
+            }
         }
         Element::Table(table) => {
             for row in &mut table.rows {
@@ -7921,6 +7928,9 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
             container
                 .attributes_mut()
                 .remove(WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER);
+            container
+                .attributes_mut()
+                .remove(WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER);
         }
         visit_children_mut(element, &mut |children| drop_vanished_paragraphs(children));
         if let Element::List { items, .. } = element {

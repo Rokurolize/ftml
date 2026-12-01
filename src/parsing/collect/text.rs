@@ -621,4 +621,26 @@ mod tests {
         .expect_err("missing close token should reach end of input");
         assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
     }
+
+    #[test]
+    fn collect_text_resolved_fused_overshoot_leaves_trailing_brackets() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec!["a".into()];
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("alpha[[iftags +a]]beta[[/iftags]]]]]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier should follow input start");
+        let (text, last) = collect_text_resolved_fused(
+            &mut parser,
+            RULE_TEXT,
+            &[ParseCondition::current(Token::RightLink)],
+            &[],
+            None,
+            true,
+        )
+        .expect("fused overshoot with only brackets left should resolve at fused token");
+
+        assert_eq!(text, "alphabeta");
+        assert_eq!(last.token, Token::RightLink);
+    }
 }

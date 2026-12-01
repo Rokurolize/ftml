@@ -1578,4 +1578,27 @@ mod wikidot_tests {
             "{html}"
         );
     }
+
+    #[test]
+    fn unclosed_triple_links_keep_the_end_of_input_failure() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[[ x ".repeat(8);
+        let tokenization = crate::tokenize(&source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(html.contains("[[[ x "), "{html}");
+        let triple_errors: Vec<_> = errors
+            .iter()
+            .filter(|error| {
+                error.kind() == crate::parsing::ParseErrorKind::EndOfInput
+                    && error.rule() == "link-triple"
+            })
+            .collect();
+        assert_eq!(triple_errors.len(), 8, "{errors:#?}");
+        for error in triple_errors {
+            assert_eq!(error.span(), source.len()..source.len(), "{error:#?}");
+        }
+    }
 }

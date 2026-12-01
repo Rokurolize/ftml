@@ -838,4 +838,16 @@ mod tests {
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert!(html.contains("color: red"));
     }
+
+    #[test]
+    fn abandoned_color_does_not_leak_no_nesting_flag() {
+        let (html, errors) = render_wikidot("##red|unclosed\n\n##blue|ok##");
+
+        assert!(!errors.is_empty());
+        assert!(html.contains("##red|unclosed"), "{html}");
+        assert!(
+            html.contains(r#"<span style="color: blue">ok</span>"#),
+            "{html}"
+        );
+    }
 }

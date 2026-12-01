@@ -908,3 +908,47 @@ mod tests {
 
     include!("../../../../verification/render/emission/mathml.rs");
 }
+
+#[cfg(test)]
+mod error_quote_tests {
+    use super::render_math_block;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Handle;
+    use crate::render::html::HtmlContext;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::BibliographyList;
+
+    #[test]
+    fn rejected_math_environment_preserves_quote_characters_verbatim() {
+        let page_info = PageInfo::dummy();
+        let handle = Handle;
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let bibliographies = BibliographyList::new();
+        let mut ctx = HtmlContext::new(
+            &page_info,
+            &handle,
+            &settings,
+            &[],
+            &[],
+            &bibliographies,
+            0,
+        );
+
+        render_math_block(
+            &mut ctx,
+            None,
+            None,
+            "x",
+            Some("bad\"'env"),
+            &[],
+            &[],
+            false,
+            false,
+        );
+        let html = ctx.buffer().clone();
+
+        assert!(html.contains(r#"class="error-block""#), "{html}");
+        assert!(html.contains("bad\"'env"), "{html}");
+    }
+}

@@ -661,3 +661,47 @@ fn choose_id_generates_random_ids_only_when_true_ids_are_disabled() {
     assert_eq!(choose_id(&mut true_id_ctx, &tag_with_id), None);
     assert_eq!(choose_id(&mut true_id_ctx, &HtmlTag::new("h2")), None);
 }
+
+#[test]
+fn internal_ftml_markers_never_emit_as_html_attributes() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, BibliographyList, Container, ContainerType, Element, SyntaxTree,
+        WIKIDOT_EMPTY_QUOTE_MARKER, WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER,
+        WIKIDOT_QUOTE_LIST_REPAIR_MARKER, WIKIDOT_TAB_PANEL_MARKER,
+    };
+
+    let page_info = PageInfo::dummy();
+    for layout in [Layout::Wikijump, Layout::Wikidot] {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        for marker in [
+            WIKIDOT_TAB_PANEL_MARKER,
+            WIKIDOT_EMPTY_QUOTE_MARKER,
+            WIKIDOT_QUOTE_LIST_REPAIR_MARKER,
+            WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER,
+        ] {
+            let mut attrs = AttributeMap::new();
+            attrs.insert(marker, "1".into());
+            let (tree, _) = SyntaxTree::from_element_result(
+                vec![Element::Container(Container::new(
+                    ContainerType::Div,
+                    vec![Element::Text("x".into())],
+                    attrs,
+                ))],
+                vec![],
+                (vec![], vec![]),
+                vec![],
+                (vec![], false),
+                BibliographyList::new(),
+                0,
+            )
+            .into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(!html.contains(marker), "{layout:?} leaked {marker}: {html}");
+        }
+    }
+}

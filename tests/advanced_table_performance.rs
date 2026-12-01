@@ -39,6 +39,30 @@ fn repeated_wikidot_header_cell_closers_stay_bounded() {
 }
 
 #[test]
+fn repeated_rows_in_one_wikidot_table_stay_bounded() {
+    const ROW_COUNT: usize = 256;
+
+    let row = "[[row]]\n[[cell]]\n[[/cell]]\n[[/row]]\n";
+    let input = format!("[[table]]\n{}[[/table]]", row.repeat(ROW_COUNT));
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let started = Instant::now();
+
+    let tokenization = ftml::tokenize(&input);
+    let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "repeated rows in one table took {:?}",
+        started.elapsed(),
+    );
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert_eq!(html.matches("<tr>").count(), ROW_COUNT);
+    assert_eq!(html.matches("<td>").count(), ROW_COUNT);
+}
+
+#[test]
 fn quoted_advanced_tables_stay_bounded() {
     const TABLE_COUNT: usize = 16;
 

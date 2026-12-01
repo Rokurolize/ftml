@@ -1754,6 +1754,27 @@ impl<'t> Scanner<'t> {
         })
     }
 
+    fn bare_note_head_trailing_break(&self, head_index: usize) -> bool {
+        let start = self.tokens[head_index].span.start;
+        let Some(rest) = self.source.get(start..) else {
+            return false;
+        };
+        let Some(head) = rest.get(.."[[note]]".len()) else {
+            return false;
+        };
+        if !head.eq_ignore_ascii_case("[[note]]") {
+            return false;
+        }
+        let after_head = &rest["[[note]]".len()..];
+        let trailing = after_head
+            .bytes()
+            .take_while(|byte| {
+                byte.is_ascii_whitespace() && !matches!(byte, b'\n' | b'\r')
+            })
+            .count();
+        trailing > 0 && matches!(after_head.as_bytes().get(trailing), Some(b'\n' | b'\r'))
+    }
+
     fn head_valid(
         &self,
         kind: WikidotBlockKind,
@@ -1766,6 +1787,8 @@ impl<'t> Scanner<'t> {
         match kind {
             WikidotBlockKind::Div | WikidotBlockKind::Note => {
                 !self.on_heading_line(head_index)
+                    && !(kind == WikidotBlockKind::Note
+                        && self.bare_note_head_trailing_break(head_index))
                     && (self.followed_by_break(head.head_end)
                         || (kind == WikidotBlockKind::Div
                             && self.surplus_div_heads.contains(&head_index)))

@@ -880,11 +880,24 @@ where
                 run_leaf: None,
             });
         }
-        let escaped = elements.split_off(boundary + 1);
+        let flat_collapsible_open = matches!(
+            elements.get(boundary),
+            Some(Element::Partial(PartialElement::WikidotBlockOpen(
+                crate::tree::WikidotBlockShell::Collapsible { .. },
+            )))
+        );
+        let mut escaped = elements.split_off(boundary + 1);
         let open = elements.pop();
         trim_wikidot_flat_close_space(&mut elements);
         if let Some(open) = open {
             elements.push(open);
+        }
+        if flat_collapsible_open
+            && ends_at_break
+            && next_line_is_plain_continuation(&sub_parser)
+            && !matches!(escaped.last(), Some(Element::LineBreak))
+        {
+            escaped.push(Element::LineBreak);
         }
         if escaped.is_empty() {
             return Ok(ListItemStep::Item((depth, list_type, elements), true));
@@ -1027,6 +1040,13 @@ where
     let (mut elements, mut ends_run, mut item_paragraph_safe) =
         (elements, ends_run, item_paragraph_safe);
     if parser.settings().layout.legacy()
+        && ends_at_break
+        && item_has_unclosed_span_open(&elements)
+        && absorb_empty_span_close_line(&mut sub_parser, &mut elements)?
+    {
+        ends_run = false;
+    }
+    if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
         && ends_at_break
     {
@@ -1090,6 +1110,106 @@ fn next_line_opens_list(parser: &Parser) -> bool {
     matches!(
         probe.current().token,
         Token::BulletItem | Token::NumberedItem
+    )
+}
+
+fn item_has_unclosed_span_open(elements: &[Element]) -> bool {
+    let mut open = false;
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::InlineSpanOpen(..)) => open = true,
+            Element::Partial(PartialElement::InlineSpanClose(_)) => open = false,
+            _ => {}
+        }
+    }
+    open
+}
+
+fn absorb_empty_span_close_line<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    elements: &mut Vec<Element<'t>>,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    if matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) && probe.step().is_err()
+    {
+        return Ok(false);
+    }
+    loop {
+        while probe.current().token == Token::Whitespace {
+            if probe.step().is_err() {
+                return Ok(false);
+            }
+        }
+        if !matches!(
+            probe.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            break;
+        }
+        if probe.step().is_err() {
+            return Ok(false);
+        }
+    }
+    if probe.current().token != Token::LeftBlockEnd {
+        return Ok(false);
+    }
+    let close_start = probe.current().span.start;
+    let mut close = probe.clone();
+    let Ok(name) = close.get_end_block() else {
+        return Ok(false);
+    };
+    if !name.eq_ignore_ascii_case("span") {
+        return Ok(false);
+    }
+    let close_end = close.current().span.start;
+    while close.current().token == Token::Whitespace {
+        close.step()?;
+    }
+    if !matches!(
+        close.current().token,
+        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+    ) {
+        return Ok(false);
+    }
+    if close.current().token == Token::LineBreak {
+        close.step()?;
+    }
+    let source = parser.full_text().inner();
+    elements.push(Element::Partial(PartialElement::InlineSpanClose(
+        source[close_start..close_end].into(),
+    )));
+    parser.update(&close);
+    Ok(true)
+}
+
+fn next_line_is_plain_continuation(parser: &Parser) -> bool {
+    let mut probe = parser.clone();
+    if probe.current().token == Token::LineBreak && probe.step().is_err() {
+        return false;
+    }
+    while probe.current().token == Token::Whitespace {
+        if probe.step().is_err() {
+            return false;
+        }
+    }
+    !matches!(
+        probe.current().token,
+        Token::LineBreak
+            | Token::ParagraphBreak
+            | Token::InputEnd
+            | Token::Quote
+            | Token::BulletItem
+            | Token::NumberedItem
+            | Token::LeftBlock
+            | Token::LeftBlockStar
+            | Token::LeftBlockEnd
+            | Token::LeftComment
     )
 }
 

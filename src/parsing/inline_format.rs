@@ -3556,8 +3556,7 @@ fn subtree_has_barrier(element: &Element<'_>) -> bool {
 fn pairing_barrier(element: &Element<'_>) -> bool {
     match element {
         Element::Container(container) => kind_from_container(container.ctype()).is_none(),
-        Element::Raw(_)
-        | Element::Anchor { .. }
+        Element::Anchor { .. }
         | Element::Code(_)
         | Element::Collapsible { .. }
         | Element::Table(_)
@@ -3852,6 +3851,18 @@ fn pair_symmetric_markers<'t>(
                         }
                         found = true;
                     }
+                    open = None;
+                } else if literal_pair
+                    && !has_content
+                    && roles[open_index].is_none()
+                    && roles[index].is_none()
+                    && projection[open_index + 1..index].iter().any(|item| {
+                        matches!(item, ProjItem::PartialLike | ProjItem::ScopeClose)
+                    })
+                {
+                    roles[open_index] = Some(PairRole::Drop);
+                    roles[index] = Some(PairRole::Drop);
+                    found = true;
                     open = None;
                 }
             }

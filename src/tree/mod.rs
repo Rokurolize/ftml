@@ -122,6 +122,8 @@ pub(crate) const WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER: &str =
 /// self-removing four-character runs; stripped once inline-scope lowering has kept it.
 pub(crate) const WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER: &str =
     "data-ftml-centered-run-paragraph";
+pub(crate) const WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER: &str =
+    "data-ftml-center-mono-leading-space";
 /// Marks an empty paragraph whose source line held only discarded C0 controls;
 /// live still builds the block. Stripped once inline-scope lowering has kept it.
 pub(crate) const WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER: &str =

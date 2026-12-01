@@ -48,6 +48,20 @@ fn wikidot_self_removing_run_body(parser: &Parser<'_, '_>, from: usize) -> bool 
     matches!(&body_source[..end], "****" | "@@@@" | "____")
 }
 
+fn wikidot_leading_padding_only_monospace(parser: &Parser<'_, '_>, start: usize) -> bool {
+    let Some(rest) = parser.full_text().inner().get(start..) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_prefix("{{") else {
+        return false;
+    };
+    let padding_len = rest
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    padding_len != 0 && rest[padding_len..].starts_with("}}")
+}
+
 fn wikidot_footnote_close_on_center_text_line(parser: &Parser<'_, '_>) -> bool {
     const CLOSE: &str = "[[/footnote]]";
 
@@ -162,6 +176,12 @@ fn try_consume_fn<'r, 't>(
         {
             let body = paragraph.elements().to_vec();
             return ok!(false; Elements::Multiple(body), errors);
+        }
+        if wikidot_leading_padding_only_monospace(parser, body_start) {
+            paragraph.attributes_mut().insert(
+                crate::tree::WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER,
+                cow!(""),
+            );
         }
         assert!(
             paragraph

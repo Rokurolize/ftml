@@ -2205,18 +2205,26 @@ fn wikidot_tab_head_label(text: &str) -> String {
         return "untitled".to_owned();
     }
 
-    let mut joined = String::new();
+    let mut raw_joined = String::new();
     for token in rest {
-        if !joined.is_empty() {
-            joined.push(' ');
+        if !raw_joined.is_empty() {
+            raw_joined.push(' ');
         }
-        joined.push_str(token.raw);
+        raw_joined.push_str(token.raw);
     }
-    let joined = wikidot_tab_head_normalize(&joined);
-    if wikidot_tab_head_has_raw_construct(&joined) {
+    let joined = wikidot_tab_head_normalize(&raw_joined);
+    let joined = joined.trim_matches(|character| matches!(character, '\0' | '\u{000b}'));
+    if joined.is_empty()
+        || joined
+            .chars()
+            .all(|character| matches!(character, ' ' | '\t' | '\r' | '\n'))
+    {
+        return "untitled".to_owned();
+    }
+    if wikidot_tab_head_has_raw_construct(joined) {
         return String::new();
     }
-    joined
+    joined.to_owned()
 }
 
 /// The label of a tab head that held an inline construct: live keeps only the

@@ -23,7 +23,9 @@ use crate::parsing::ParseSuccess;
 use crate::parsing::collect::{SegmentCtx, TokenWindow, split_delimiter_end};
 use crate::parsing::inline_scope::visit_children;
 use crate::parsing::parser::closer_scan::count_scan_token_visit;
-use crate::parsing::parser::closer_whitespace_is_quote_row_prefix;
+use crate::parsing::parser::{
+    closer_whitespace_is_quote_row_prefix, wikidot_quoted_own_line_prefix,
+};
 use crate::tree::{AcceptsPartial, Container, Element, ListItem};
 use std::borrow::Cow;
 
@@ -417,12 +419,15 @@ fn wikidot_extraction_block_boundary(
         || tokens[index].token != Token::LeftBlock
         || !matches!(
             block_name_at(tokens, index).as_str(),
-            "bibliography" | "toc"
+            "bibliography" | "collapsible" | "toc"
         )
     {
         return false;
     }
-    block_start_at_line_start(parser.full_text().inner(), tokens[index].span.start)
+    let source = parser.full_text().inner();
+    let byte = tokens[index].span.start;
+    block_start_at_line_start(source, byte)
+        || wikidot_quoted_own_line_prefix(source, byte)
 }
 
 pub(super) fn retain_control_only_format(

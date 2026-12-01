@@ -1,0 +1,39 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": {
+                    "align": "center"
+                },
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "italics",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "collapsible",
+                                    "data": {
+                                        "elements": [],
+                                        "attributes": {},
+                                        "start-open": false,
+                                        "show-text": null,
+                                        "hide-text": null,
+                                        "show-top": true,
+                                        "show-bottom": false
+                                    }
+                                },
+                                {
+                                    "element": "line-break"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -1203,6 +1203,13 @@ fn parse_link_location<'r, 't>(
         return Some((LinkLocation::Url(url), LinkType::Freelink));
     }
 
+    if url.starts_with("svn://") {
+        return Some((
+            LinkLocation::Page(triple_page_ref(&replace_page_slashes(&url))),
+            LinkType::Page,
+        ));
+    }
+
     if url.contains('/') && !url.starts_with('/') && (!is_url(&url) || !authored.is_url) {
         return Some((
             LinkLocation::Page(triple_page_ref(&replace_page_slashes(&url))),
@@ -1235,7 +1242,7 @@ fn parse_link_location<'r, 't>(
 }
 
 fn strip_category(url: &str) -> Option<&str> {
-    if is_url(url) {
+    if is_url(url) && !url.starts_with("svn://") {
         return None;
     }
     let page = strip_fragment(url);

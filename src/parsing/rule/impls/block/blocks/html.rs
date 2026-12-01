@@ -48,6 +48,8 @@ fn parse_fn<'r, 't>(
     assert_block_name(&BLOCK_HTML, name);
 
     let mut after_footnote_close = false;
+    let crossed_html_pair = parser.settings().layout.legacy()
+        && wikidot_crossed_html_pair(parser.full_text().inner(), opener_start);
     if parser.settings().layout.legacy() && !parser.discarding_hidden_body() {
         let source = parser.full_text().inner();
         if opener_start > 0 && !source[..opener_start].ends_with('\n') {
@@ -58,7 +60,7 @@ fn parse_fn<'r, 't>(
                     && token.starts_with("[[/footnote")
                     && token.ends_with("]]")
             });
-            if !after_footnote_close {
+            if !after_footnote_close && !crossed_html_pair {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
         }
@@ -148,6 +150,12 @@ fn parse_fn<'r, 't>(
     if inline_boundary {
         attributes.insert_raw(
             Cow::Borrowed(crate::tree::WIKIDOT_HTML_LINE_BOUNDARY_MARKER),
+            Cow::Borrowed(""),
+        );
+    }
+    if crossed_html_pair {
+        attributes.insert_raw(
+            Cow::Borrowed(crate::tree::WIKIDOT_HTML_CROSSED_INLINE_MARKER),
             Cow::Borrowed(""),
         );
     }
@@ -243,6 +251,31 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
         || subscript
         || span
         || anchor
+}
+
+fn wikidot_crossed_html_pair(source: &str, opener_start: usize) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let Some(head_end) = lower[opener_start..]
+        .find("]]")
+        .map(|offset| opener_start + offset + 2)
+    else {
+        return false;
+    };
+    let Some(html_close) = lower[head_end..]
+        .find("[[/html]]")
+        .map(|offset| head_end + offset)
+    else {
+        return false;
+    };
+    let before = &lower[..opener_start];
+    let host_close = if before.ends_with("[[collapsible]]") {
+        "[[/collapsible]]"
+    } else if before.ends_with("[[span]]") {
+        "[[/span]]"
+    } else {
+        return false;
+    };
+    lower[head_end..html_close].starts_with(host_close)
 }
 
 fn element_contents_empty(element: &Element<'_>) -> bool {

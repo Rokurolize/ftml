@@ -9,11 +9,12 @@ use crate::tree::{
     WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK_MARKER,
     WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
-    WIKIDOT_HTML_LINE_BOUNDARY_MARKER, WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER,
-    WIKIDOT_LIST_POST_BLANK_GAP_MARKER, WIKIDOT_POST_LIST_BLANK_GAP_MARKER,
-    WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
+    WIKIDOT_HTML_CROSSED_INLINE_MARKER, WIKIDOT_HTML_LINE_BOUNDARY_MARKER,
+    WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, WIKIDOT_LIST_POST_BLANK_GAP_MARKER,
+    WIKIDOT_POST_LIST_BLANK_GAP_MARKER, WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
@@ -1052,11 +1053,119 @@ fn lower_wikidot_inline_size_scopes<'t>(elements: &mut Vec<Element<'t>>) {
     lower_wikidot_inline_size_scopes_with_bibliographies(elements, None, false);
 }
 
+fn merge_wikidot_crossed_html_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        let should_merge = match (&elements[index], &elements[index + 1]) {
+            (Element::Container(first), Element::Container(second))
+                if first.ctype() == ContainerType::Paragraph
+                    && second.ctype() == ContainerType::Paragraph =>
+            {
+                second.elements().iter().any(|element| match element {
+                    Element::Html {
+                        contents,
+                        attributes,
+                    } if attributes
+                        .get()
+                        .contains_key(WIKIDOT_HTML_CROSSED_INLINE_MARKER) =>
+                    {
+                        paragraph_has_crossed_html_opener(first, contents)
+                    }
+                    _ => false,
+                })
+            }
+            _ => false,
+        };
+        if should_merge {
+            let second = elements.remove(index + 1);
+            let Element::Container(second) = second else {
+                unreachable!();
+            };
+            let Element::Container(first) = &mut elements[index] else {
+                unreachable!();
+            };
+            first.elements_mut().extend(Vec::from(second));
+        } else {
+            index += 1;
+        }
+    }
+}
+
+fn paragraph_has_crossed_html_opener(first: &Container<'_>, contents: &str) -> bool {
+    let mut text = String::new();
+    for element in first.elements() {
+        match element {
+            Element::Text(value) | Element::LiteralText(value) => text.push_str(value),
+            Element::Partial(PartialElement::InlineSpanOpen(..))
+                if contents.to_ascii_lowercase().contains("[[/span]]") =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    let text = text.to_ascii_lowercase();
+    let contents = contents.to_ascii_lowercase();
+    for name in ["span", "collapsible"] {
+        let close = format!("[[/{name}]]");
+        if !contents.contains(&close) {
+            continue;
+        }
+        let opener = format!("[[{name}");
+        let Some(open) = text.rfind(&opener) else {
+            continue;
+        };
+        let after_name = open + opener.len();
+        if !matches!(
+            text.as_bytes().get(after_name),
+            Some(b']' | b' ' | b'\t' | b'\r' | b'\n')
+        ) {
+            continue;
+        }
+        let Some(head_end) = text[after_name..]
+            .find("]]")
+            .map(|offset| after_name + offset + 2)
+        else {
+            continue;
+        };
+        if !text[head_end..].contains(&close) {
+            return true;
+        }
+    }
+    false
+}
+
+fn repair_wikidot_crossed_div_collapsible_whitespace<'t>(
+    elements: &mut Vec<Element<'t>>,
+) {
+    for element in elements.iter_mut() {
+        match element {
+            Element::Collapsible {
+                elements: children,
+                attributes,
+                ..
+            } => {
+                repair_wikidot_crossed_div_collapsible_whitespace(children);
+                if attributes
+                    .remove(crate::tree::WIKIDOT_COLLAPSIBLE_CROSSED_DIV_MARKER)
+                    .is_some()
+                {
+                    children.push(Element::Text(Cow::Borrowed("\n\n")));
+                }
+            }
+            _ => visit_children_mut(element, &mut |children| {
+                repair_wikidot_crossed_div_collapsible_whitespace(children);
+            }),
+        }
+    }
+}
+
 pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     elements: &mut Vec<Element<'t>>,
     mut bibliographies: Option<&mut BibliographyList<'t>>,
     row_suffix: bool,
 ) -> Vec<bool> {
+    merge_wikidot_crossed_html_paragraphs(elements);
     flatten_crossing_inline_containers(elements);
     flatten_anchor_crossing_inline_containers(elements);
     build_wikidot_block_frames(elements, true, row_suffix);
@@ -1101,6 +1210,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     split_lists_out_of_paragraphs(elements);
     splice_wikidot_foster(elements);
     rewrite_block_chunk_prefix(elements, BlockChunkCtx::Block);
+    repair_wikidot_crossed_div_collapsible_whitespace(elements);
     lowered
 }
 
@@ -6049,9 +6159,12 @@ fn lower_sequence<'t>(
     let mut source = mem::take(elements).into_iter().peekable();
     while let Some(mut element) = source.next() {
         let html_line_boundary = match &mut element {
-            Element::Html { attributes, .. } => attributes
-                .remove(WIKIDOT_HTML_LINE_BOUNDARY_MARKER)
-                .is_some(),
+            Element::Html { attributes, .. } => {
+                attributes.remove(WIKIDOT_HTML_CROSSED_INLINE_MARKER);
+                attributes
+                    .remove(WIKIDOT_HTML_LINE_BOUNDARY_MARKER)
+                    .is_some()
+            }
             _ => false,
         };
         if matches!(element, Element::List { .. }) {
@@ -7797,6 +7910,13 @@ fn drop_empty_inline_scopes(elements: &mut Vec<Element>) {
             elements[index] = Element::Text(Cow::Borrowed(" "));
         } else {
             index += 1;
+        }
+    }
+    for element in elements.iter_mut() {
+        if let Element::Container(container) = element {
+            container
+                .attributes_mut()
+                .remove(crate::tree::WIKIDOT_DIV_CROSSED_NOTE_EMPTY_MARKER);
         }
     }
 }

@@ -1946,7 +1946,85 @@ struct Measure {
 const MAX_SCAN_DEPTH: usize = 256;
 
 impl<'t> Scanner<'t> {
+    fn crossed_empty_note_pairs(&self) -> Vec<WikidotBlockPair> {
+        let mut pairs = Vec::new();
+        for head in 0..self.tokens.len() {
+            if self.tokens[head].token != Token::LeftBlock {
+                continue;
+            }
+            let head_byte = self.tokens[head].span.start;
+            if !self.source[head_byte..]
+                .get(.."[[note]]".len())
+                .is_some_and(|text| text.eq_ignore_ascii_case("[[note]]"))
+            {
+                continue;
+            }
+            let prefix = &self.source[..head_byte];
+            let Some(collapsible_end) = prefix.rfind("]]").map(|index| index + 2) else {
+                continue;
+            };
+            if collapsible_end != head_byte {
+                continue;
+            }
+            let Some(collapsible_start) = prefix[..collapsible_end - 2].rfind("[[")
+            else {
+                continue;
+            };
+            let collapsible =
+                prefix[collapsible_start..collapsible_end].to_ascii_lowercase();
+            if !collapsible.starts_with("[[collapsible")
+                || !matches!(
+                    collapsible.as_bytes().get("[[collapsible".len()),
+                    Some(b']' | b' ' | b'\t' | b'\r' | b'\n')
+                )
+            {
+                continue;
+            }
+            let Some(head_read) = self.read_head(head, false) else {
+                continue;
+            };
+            let body_byte = self.tokens[head_read.head_end - 1].span.end;
+            if !self.source[body_byte..]
+                .get(.."[[/collapsible]]".len())
+                .is_some_and(|text| text.eq_ignore_ascii_case("[[/collapsible]]"))
+            {
+                continue;
+            }
+            let closer_byte = body_byte + "[[/collapsible]]".len();
+            if !self.source[closer_byte..]
+                .get(.."[[/note]]".len())
+                .is_some_and(|text| text.eq_ignore_ascii_case("[[/note]]"))
+            {
+                continue;
+            }
+            let Some(closer) = (head..self.tokens.len())
+                .find(|&index| self.tokens[index].span.start == closer_byte)
+            else {
+                continue;
+            };
+            let Some(close_read) = self.read_head(closer, true) else {
+                continue;
+            };
+            pairs.push(WikidotBlockPair {
+                kind: WikidotBlockKind::Note,
+                scored: false,
+                head,
+                head_end: head_read.head_end,
+                head_byte,
+                closer,
+                closer_end: close_read.head_end,
+                flat: false,
+                exhibited: false,
+                closer_byte: 0,
+                body_start_byte: 0,
+            });
+        }
+        pairs
+    }
+
     fn finish(mut self) -> WikidotBlockPairs {
+        let synthetic_notes = self.crossed_empty_note_pairs();
+        self.pairs.extend(synthetic_notes);
         self.pairs
             .sort_by_key(|pair| (pair.head, pair.kind, pair.closer));
         self.pairs.dedup_by(|a, b| {

@@ -179,7 +179,9 @@ fn try_consume_strikethrough<'r, 't>(
         return success_elements(Element::Text(std::borrow::Cow::Owned(literal)));
     }
     if token == Token::DoubleDash
-        && parser.look_ahead(0).is_some_and(|next| next.token == Token::Whitespace)
+        && parser
+            .look_ahead(0)
+            .is_some_and(|next| next.token == Token::Whitespace)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

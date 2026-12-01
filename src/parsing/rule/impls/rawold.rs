@@ -105,28 +105,12 @@ fn try_consume_fn<'r, 't>(
         }
         parser.step()?;
     }
-    let escapes = crate::wikidot_raw_escape::raw_escapes(body);
-    let opaque_body = matches!(body, "**" | "//" | "__" | "^^" | ",," | "{{")
-        || (!body.is_empty() && body.bytes().all(|byte| byte == b'-'));
-    if escapes.is_empty() {
-        let text = Cow::Owned(body.to_owned());
-        return ok!(if opaque_body {
-            Element::LiteralText(text)
-        } else {
-            Element::Text(text)
-        });
-    }
-    let mut literal = String::with_capacity(body.len());
-    let mut cursor = 0;
-    for escape in escapes {
-        literal.push_str(&body[cursor..escape.start]);
-        cursor = escape.end;
-    }
-    literal.push_str(&body[cursor..]);
-    if literal.is_empty() {
+    if !crate::wikidot_raw_escape::raw_escapes(body).is_empty() {
         return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
     }
-    let text = Cow::Owned(literal);
+    let opaque_body = matches!(body, "**" | "//" | "__" | "^^" | ",," | "{{")
+        || (!body.is_empty() && body.bytes().all(|byte| byte == b'-'));
+    let text = Cow::Owned(body.to_owned());
     ok!(if opaque_body {
         Element::LiteralText(text)
     } else {

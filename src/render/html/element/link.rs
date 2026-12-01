@@ -231,7 +231,9 @@ pub fn render_link(
         _ => normalize_link(link, ctx.handle()),
     };
     let url = match (label, link) {
-        (LinkLabel::Url, LinkLocation::Url(_)) if normalized_url.contains('\\') => {
+        (LinkLabel::Url, LinkLocation::Url(_))
+            if layout == Layout::Wikijump && normalized_url.contains('\\') =>
+        {
             Cow::Owned(normalized_url.replace('\\', "/"))
         }
         _ => normalized_url,

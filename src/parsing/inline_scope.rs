@@ -9,11 +9,11 @@ use crate::tree::{
     WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK_MARKER,
     WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
-    WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, WIKIDOT_LIST_POST_BLANK_GAP_MARKER,
-    WIKIDOT_POST_LIST_BLANK_GAP_MARKER, WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
+    WIKIDOT_HTML_LINE_BOUNDARY_MARKER, WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER,
+    WIKIDOT_LIST_POST_BLANK_GAP_MARKER, WIKIDOT_POST_LIST_BLANK_GAP_MARKER,
+    WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
@@ -154,6 +154,7 @@ struct ActiveScope<'t> {
     had_leading_space: bool,
     pending: bool,
     materialized: bool,
+    ever_materialized: bool,
     origin: usize,
     afterlife: bool,
     previous_active: Option<usize>,
@@ -268,6 +269,7 @@ impl<'t> ActiveScopes<'t> {
             had_leading_space: false,
             pending: false,
             materialized: false,
+            ever_materialized: false,
             origin,
             afterlife: false,
             previous_active,
@@ -678,6 +680,7 @@ impl<'t> ActiveScopes<'t> {
         while let Some(current) = position {
             self.scopes[current].has_content = true;
             self.scopes[current].materialized = true;
+            self.scopes[current].ever_materialized = true;
             self.scopes[current].pending = false;
             position = self.scopes[current].previous_active;
         }
@@ -6045,6 +6048,12 @@ fn lower_sequence<'t>(
 
     let mut source = mem::take(elements).into_iter().peekable();
     while let Some(mut element) = source.next() {
+        let html_line_boundary = match &mut element {
+            Element::Html { attributes, .. } => attributes
+                .remove(WIKIDOT_HTML_LINE_BOUNDARY_MARKER)
+                .is_some(),
+            _ => false,
+        };
         if matches!(element, Element::List { .. }) {
             active.last_list_ordinal = *ordinal;
         }
@@ -7248,9 +7257,28 @@ fn lower_sequence<'t>(
             run.push(element);
             run_has_content = true;
         } else if html_joins_open_inline_scope(&element, active) {
+            let artifact = wikidot_html_structural_scope_artifact(active);
+            if html_line_boundary
+                && artifact.is_some()
+                && matches!(run.last(), Some(Element::LineBreak))
+            {
+                run.pop();
+            }
             run.push(element);
+            if let Some(artifact) = artifact {
+                run.push(Element::Text(Cow::Owned(artifact)));
+            }
             run_has_content = true;
         } else {
+            if html_line_boundary
+                && matches!(
+                    &element,
+                    Element::Html { contents, .. } if !contents.contains("[[/")
+                )
+                && matches!(run.last(), Some(Element::LineBreak))
+            {
+                run.pop();
+            }
             flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             saw_block = true;
             if !is_vanished_empty_div(&element) {
@@ -8187,14 +8215,65 @@ fn eject_segment_trailing_space(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+fn wikidot_html_structural_scope_artifact(active: &ActiveScopes<'_>) -> Option<String> {
+    for scope in active.iter_active_rev() {
+        if !matches!(scope.kind, ScopeKind::Span | ScopeKind::Size)
+            || !scope.ever_materialized
+        {
+            continue;
+        }
+        let ScopeWrapper::Container { attributes, .. } = &scope.wrapper else {
+            continue;
+        };
+        let mut serialized = String::new();
+        if attributes
+            .get()
+            .get("id")
+            .is_some_and(|value| !value.is_empty())
+        {
+            serialized.push_str("<span");
+            for (key, value) in attributes.ordered_entries_wikidot() {
+                if key.starts_with("data-ftml-") {
+                    continue;
+                }
+                serialized.push(' ');
+                serialized.push_str(key);
+                serialized.push_str("=\"");
+                for character in value.chars() {
+                    match character {
+                        '&' => serialized.push_str("&amp;"),
+                        '"' => serialized.push_str("&quot;"),
+                        '<' => serialized.push_str("&lt;"),
+                        '>' => serialized.push_str("&gt;"),
+                        _ => serialized.push(character),
+                    }
+                }
+                serialized.push('\"');
+            }
+            serialized.push_str("></span>");
+        }
+        return Some(format!(
+            "{}{serialized}",
+            crate::tree::WIKIDOT_HTML_SCOPE_ARTIFACT_MARKER
+        ));
+    }
+    None
+}
+
 fn html_joins_open_inline_scope(
     element: &Element<'_>,
     active: &ActiveScopes<'_>,
 ) -> bool {
     matches!(element, Element::Html { .. })
-        && active
-            .iter_active_rev()
-            .any(|scope| matches!(scope.kind, ScopeKind::Size | ScopeKind::Span))
+        && active.iter_active_rev().any(|scope| {
+            matches!(
+                scope.kind,
+                ScopeKind::Size
+                    | ScopeKind::Span
+                    | ScopeKind::Anchor
+                    | ScopeKind::Format(_)
+            )
+        })
 }
 
 fn is_block_boundary(element: &Element<'_>) -> bool {
@@ -8859,6 +8938,7 @@ fn flush_run_wrapped<'t>(
                 wrapped = vec![scope.wrapper.wrap(wrapped)];
                 scope.has_content = true;
                 scope.materialized = true;
+                scope.ever_materialized = true;
                 scope.pending = false;
                 position = scope.previous_active;
             }

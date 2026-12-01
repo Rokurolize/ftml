@@ -77,7 +77,11 @@ pub fn render_html(ctx: &mut HtmlContext, contents: &str, attributes: &Attribute
     render_html_with_tail(ctx, contents, attributes, &[]);
 }
 
-pub fn render_wikidot_inline_html_run(ctx: &mut HtmlContext, elements: &[Element]) {
+pub fn render_wikidot_inline_html_run(
+    ctx: &mut HtmlContext,
+    elements: &[Element],
+    fold_unmarked_tails: bool,
+) {
     let mut index = 0usize;
     while index < elements.len() {
         match &elements[index] {
@@ -90,7 +94,30 @@ pub fn render_wikidot_inline_html_run(ctx: &mut HtmlContext, elements: &[Element
                     .iter()
                     .position(|element| matches!(element, Element::Html { .. }))
                     .unwrap_or(rest.len());
-                render_html_with_tail(ctx, contents, attributes, &rest[..next_html]);
+                let tail = &rest[..next_html];
+                let structural_tail = tail.iter().any(|element| {
+                    matches!(
+                        element,
+                        Element::Text(text)
+                            if text.starts_with(crate::tree::WIKIDOT_HTML_SCOPE_ARTIFACT_MARKER)
+                    )
+                });
+                if structural_tail
+                    || fold_unmarked_tails
+                        && tail.iter().any(|element| {
+                            !matches!(
+                                element,
+                                Element::LineBreak | Element::LineBreaks(_)
+                            )
+                        })
+                {
+                    render_html_with_tail(ctx, contents, attributes, tail);
+                } else {
+                    render_html_with_tail(ctx, contents, attributes, &[]);
+                    for element in tail {
+                        render_element(ctx, element);
+                    }
+                }
                 index += 1 + next_html;
             }
             _ => {
@@ -155,11 +182,23 @@ fn render_html_with_tail(
 }
 
 fn render_wikidot_iframe_tail(ctx: &mut HtmlContext, tail: &[Element]) {
+    fn render_tail_elements(ctx: &mut HtmlContext, elements: &[Element]) {
+        for element in elements {
+            if let Element::Text(text) = element
+                && let Some(artifact) =
+                    text.strip_prefix(crate::tree::WIKIDOT_HTML_SCOPE_ARTIFACT_MARKER)
+            {
+                ctx.push_raw_str(artifact);
+            } else {
+                render_element(ctx, element);
+            }
+        }
+    }
     match tail.split_last() {
         Some((Element::LineBreak, rest)) => {
-            render_elements(ctx, rest);
+            render_tail_elements(ctx, rest);
             ctx.html().br();
         }
-        _ => render_elements(ctx, tail),
+        _ => render_tail_elements(ctx, tail),
     }
 }

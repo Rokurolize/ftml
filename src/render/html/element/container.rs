@@ -274,7 +274,13 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
     }
 
     if layout.legacy() && wikidot_inline_container_folds_html(container) {
-        tag.inner(|ctx| render_wikidot_inline_html_run(ctx, container.elements()));
+        tag.inner(|ctx| {
+            render_wikidot_inline_html_run(
+                ctx,
+                container.elements(),
+                container.ctype() == ContainerType::Size,
+            )
+        });
     } else if layout.legacy() && matches!(container.ctype(), ContainerType::Header(_)) {
         if heading_barrier
             || (heading_emptied && container.elements().is_empty())

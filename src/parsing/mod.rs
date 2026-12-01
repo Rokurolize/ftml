@@ -526,6 +526,7 @@ where
                 strip_typography_boundaries(&mut elements);
                 for footnote in &mut footnotes {
                     inline_format::normalize_wikidot_inline_formats(footnote);
+                    footnote::restore_wikidot_literal_div_line_breaks(footnote);
                     strip_typography_boundaries(footnote);
                 }
                 for bibliography in bibliographies.slice_mut() {

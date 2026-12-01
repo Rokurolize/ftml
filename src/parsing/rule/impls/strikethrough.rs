@@ -101,10 +101,33 @@ impl VtffDashRunClose {
 }
 
 fn vertical_control_dash_run_close(parser: &Parser<'_, '_>) -> Option<VtffDashRunClose> {
+    let scan_start = parser.ahead_token_index();
+    if parser
+        .delimiter_close_absent_context_free(Token::TripleDash, scan_start)
+        .is_some()
+    {
+        return None;
+    }
     let tokens = parser.remaining();
-    let run_index = tokens
-        .iter()
-        .position(|token| token.token == Token::TripleDash)?;
+    let mut run_index = None;
+    let mut last_paragraph_break = None;
+    for (index, token) in tokens.iter().enumerate() {
+        if token.token == Token::TripleDash {
+            run_index = Some(index);
+            break;
+        }
+        if token.token == Token::ParagraphBreak {
+            last_paragraph_break = Some(scan_start + index);
+        }
+    }
+    let Some(run_index) = run_index else {
+        parser.record_delimiter_close_absent_context_free(
+            Token::TripleDash,
+            scan_start,
+            last_paragraph_break,
+        );
+        return None;
+    };
     let control = tokens.get(run_index.checked_sub(1)?)?;
     if control.token != Token::DiscardedControl
         || !matches!(control.slice, "\u{000b}" | "\u{000c}")
@@ -154,6 +177,13 @@ fn try_consume_strikethrough<'r, 't>(
     {
         parser.step_n(close_index + 2)?;
         return success_elements(Element::Text(std::borrow::Cow::Owned(literal)));
+    }
+    if token == Token::DoubleDash
+        && parser
+            .look_ahead(0)
+            .is_some_and(|next| next.token == Token::Whitespace)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let in_anchor_body = parser.in_wikidot_anchor_body();
     let vtff_run = if token == Token::DoubleDash && parser.settings().layout.legacy() {

@@ -91,6 +91,14 @@ pub fn escape_preserving_nul(buffer: &mut String, s: &str) {
 }
 
 pub fn escape_wikidot_text_content(buffer: &mut String, s: &str) {
+    escape_wikidot_text_content_mode(buffer, s, false);
+}
+
+pub fn escape_wikidot_text_content_preserving_nul(buffer: &mut String, s: &str) {
+    escape_wikidot_text_content_mode(buffer, s, true);
+}
+
+fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
     let mut start = 0;
 
     for (index, ch) in s.char_indices() {
@@ -99,7 +107,7 @@ pub fn escape_wikidot_text_content(buffer: &mut String, s: &str) {
             '<' => "&lt;",
             '&' => "&amp;",
             '"' => "&quot;",
-            '\0' => " ",
+            '\0' if !preserve_nul => " ",
             '\u{ab}' => "&#171;",
             '\u{bb}' => "&#187;",
             '\u{a0}' => "&#160;",

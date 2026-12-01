@@ -22,7 +22,8 @@ use super::builder::HtmlBuilder;
 use super::escape::{
     escape, escape_preserving_nul, escape_wikidot_attribute,
     escape_wikidot_attribute_preserving_nul, escape_wikidot_raw, escape_wikidot_text,
-    escape_wikidot_text_content, escape_wikidot_text_preserving_nul,
+    escape_wikidot_text_content, escape_wikidot_text_content_preserving_nul,
+    escape_wikidot_text_preserving_nul,
 };
 use super::meta::{HtmlMeta, HtmlMetaType};
 use super::output::{HtmlOutput, HtmlResourceRequirement};
@@ -543,6 +544,15 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             escape_wikidot_text_content(self.buffer(), s);
         } else {
             escape(self.buffer(), s);
+        }
+    }
+
+    #[inline]
+    pub fn push_escaped_text_preserving_nul(&mut self, s: &str) {
+        if self.layout().legacy() {
+            escape_wikidot_text_content_preserving_nul(self.buffer(), s);
+        } else {
+            escape_preserving_nul(self.buffer(), s);
         }
     }
 

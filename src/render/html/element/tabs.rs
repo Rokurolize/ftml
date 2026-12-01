@@ -783,7 +783,7 @@ fn render_wikidot_tab_anchor(
                     if !label.is_empty() {
                         ctx.html()
                             .em()
-                            .inner(|ctx| ctx.push_escaped_preserving_nul(label));
+                            .inner(|ctx| ctx.push_escaped_text_preserving_nul(label));
                     }
                 });
             return;

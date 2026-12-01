@@ -172,17 +172,7 @@ where
 
 fn wikidot_line_head_resolves_to_div(line: &str) -> bool {
     let mut trimmed = line.trim_start_matches([' ', '\t']);
-    // The Divprefilter emulation joins a `[[/div]]` closer with the `[[div`
-    // opener that follows it, so a joined head sits behind the closer on one
-    // physical line even though it started its own authored line. Strip the
-    // joined closer(s) before deciding what the line's head is. The stripped
-    // head only counts when it also ends its line: a joined head with body
-    // text behind it on the same line stays a mid-line head.
     let mut stripped_join = false;
-    // The 8-byte prefix check must go through `get`: a line whose eighth
-    // byte falls inside a multibyte character (e.g. a Japanese text line
-    // that merely contains a div head later on) is not a joined closer,
-    // and slicing it at 8 would panic on the char boundary.
     while trimmed
         .get(..8)
         .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
@@ -688,11 +678,6 @@ where
                             .is_ok()
                         }
                         && {
-                            // Only the ordered comparison needs the enclosing
-                            // body end, and reading it parses the whole rest of
-                            // the body on a clone. Div openers on one line each
-                            // pay that parse once, so compute it only after the
-                            // content really starts with a bounded span.
                             let mut outer = parser.clone();
                             let outer_end = outer
                                 .get_body_text(&BLOCK_DIV)
@@ -1223,9 +1208,6 @@ fn normalize_wikidot_div_elements(
     trailing_raw: crate::tree::WikidotTrailingRawShape,
 ) {
     if flag_score {
-        // A literal line recovered token by token arrives as many small
-        // Text elements; as one run it takes exactly one separator below,
-        // like any other body run.
         let mut coalesced: Vec<Element<'_>> = Vec::with_capacity(elements.len());
         for element in elements.drain(..) {
             match (coalesced.last_mut(), element) {
@@ -1836,11 +1818,6 @@ fn parse_fn<'r, 't>(
         // remaining body flattened inside the promoted div.
         let closer_byte = pair.closer_byte;
         if pair.body_start_byte > 0 {
-            // The pair scanner recorded where the promoted head's
-            // consumption ends (see `exhibit_surgery` in block_pairs.rs):
-            // step over the whole head region, including a spent closer
-            // or a flattened nested head, so the body starts exactly at
-            // the recorded byte.
             while parser.current().token != Token::InputEnd
                 && parser.current().span.start < pair.body_start_byte
                 && parser.current().span.start != closer_byte
@@ -1885,9 +1862,6 @@ fn parse_fn<'r, 't>(
     if let Some(pair) = wikidot_flat_pair_for_head(parser, opener_start)
         && pair.kind == WikidotBlockKind::Div
     {
-        // L8.5: a flat div head on a native list line keeps its
-        // break so the item collector ends the item instead of
-        // swallowing the following lines; only trailing spaces go.
         if parser.wikidot_byte_on_list_item_line(opener_start) {
             if parser.current().token == Token::Whitespace {
                 let mut lookahead = parser.clone();
@@ -2211,8 +2185,6 @@ fn parse_fn<'r, 't>(
         // (a hidden iftags body) keeps no break on live (BRIEF-RMRES fda12,
         // saved-page probes muse-probe-rmres-fda-f7).
         trim_wikidot_trailing_explicit_list_break(&mut elements);
-        // The parser sits past the closer here, so classify from the
-        // pair record's closer byte, not the body end.
         let closer_byte = parser
             .wikidot_block_pair_at_head_byte(opener_start)
             .map(|pair| pair.closer_byte)
@@ -2460,9 +2432,6 @@ mod tests {
 
     #[test]
     fn wikidot_div_keeps_trailing_raw_pair_paragraph_after_heading() {
-        // A raw-line pair (@@@@ / @@@@) as a div's trailing segment is a
-        // real <p><br /></p> on live Wikidot (af2026 card divs); the frame
-        // close must not eat it as a closer-line artifact.
         assert_eq!(
             render(
                 "[[div]]\n+* Heading\n\n@@@@\n@@@@\n\n[[/div]]",
@@ -2474,12 +2443,6 @@ mod tests {
 
     #[test]
     fn wikidot_scored_div_keeps_trailing_raw_pair_break_after_heading() {
-        // Live renders a scored div's raw pair as a bare break, the
-        // paragraph unwrapped like any other scored edge paragraph
-        // (probe muse-probe-para-raw-pair-scored). The wrapped
-        // expectation previously pinned here was written without live
-        // evidence for the scored shape and is overturned by that probe
-        // (PARA-RAW-PROBE).
         assert_eq!(
             render(
                 "[[div_]]\n+* Heading\n\n@@@@\n@@@@\n\n[[/div]]",
@@ -2491,9 +2454,6 @@ mod tests {
 
     #[test]
     fn wikidot_div_drops_trailing_single_raw_line_after_heading() {
-        // A single raw line's break is the join to the closer line, a
-        // closer artifact: live renders nothing for it (probe
-        // muse-probe-para-raw-single).
         assert_eq!(
             render("[[div]]\n+* Heading\n\n@@@@\n[[/div]]", Layout::Wikidot,),
             "<div><h1><span>Heading</span></h1></div>",
@@ -2502,7 +2462,6 @@ mod tests {
 
     #[test]
     fn wikidot_scored_div_drops_trailing_single_raw_line_after_heading() {
-        // Probe muse-probe-para-raw-single-scored.
         assert_eq!(
             render("[[div_]]\n+* Heading\n\n@@@@\n[[/div]]", Layout::Wikidot,),
             "<div><h1><span>Heading</span></h1></div>",
@@ -2511,7 +2470,6 @@ mod tests {
 
     #[test]
     fn wikidot_div_drops_trailing_single_raw_line_after_text() {
-        // Probe muse-probe-para-raw-single-headtext.
         assert_eq!(
             render(
                 "[[div]]\n+* Heading\n\nlead text\n\n@@@@\n[[/div]]",
@@ -2523,8 +2481,6 @@ mod tests {
 
     #[test]
     fn wikidot_div_keeps_trailing_raw_pair_with_adjacent_close() {
-        // The pair keeps its break even when the closer shares its
-        // segment (probe muse-probe-para-raw-pair-adjclose).
         assert_eq!(
             render(
                 "[[div]]\n+* Heading\n\n@@@@\n@@@@\n[[/div]]",
@@ -2536,7 +2492,6 @@ mod tests {
 
     #[test]
     fn wikidot_scored_div_keeps_trailing_raw_pair_break_with_adjacent_close() {
-        // Probe muse-probe-para-raw-pair-adjclose-scored.
         assert_eq!(
             render(
                 "[[div_]]\n+* Heading\n\n@@@@\n@@@@\n[[/div]]",
@@ -2548,9 +2503,6 @@ mod tests {
 
     #[test]
     fn wikidot_scored_div_keeps_trailing_raw_pair_break() {
-        // Probe muse-probe-para-raw-pair-scored-text; the wrapped
-        // expectation previously pinned here is overturned by it
-        // (PARA-RAW-PROBE).
         assert_eq!(
             render(
                 "[[div_]]\nsome text\n\n@@@@\n@@@@\n\n[[/div]]",
@@ -2562,7 +2514,6 @@ mod tests {
 
     #[test]
     fn wikidot_scored_div_drops_trailing_single_raw_line() {
-        // Probe muse-probe-para-raw-single-scored-text.
         assert_eq!(
             render("[[div_]]\nsome text\n\n@@@@\n[[/div]]", Layout::Wikidot,),
             "<div>some text</div>",
@@ -2629,10 +2580,6 @@ mod tests {
 
     #[test]
     fn wikidot_div_head_check_does_not_panic_on_multibyte_line() {
-        // Regression (stafflab render-ahead panic on theme:blankstyle): the
-        // joined-closer strip in `wikidot_line_head_resolves_to_div` sliced
-        // the line at byte 8, which is inside a multibyte character on a
-        // Japanese text line that merely contains a div head later on.
         assert_eq!(
             render_preprocessed_wikidot_allowing_errors(
                 "このテーマの説明文です。[[div]]\nbody\n[[/div]]",

@@ -389,9 +389,6 @@ fn collect_deleting_list_closers<'r, 't>(
         paragraph_safe &= chunk_safe;
         elements.extend(chunk);
         if is_ol_or_ul {
-            // c4/j4: the heading hard-stops before `[[/ul]]`/`[[/ol]]` (left
-            // unconsumed); the item/list machinery ends around it. Skip the
-            // post-loop tail collection: it would read the closer as text.
             let _ = heading;
             return Ok(crate::parsing::ParseSuccess::new(
                 (elements, errors),

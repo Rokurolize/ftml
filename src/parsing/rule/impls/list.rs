@@ -220,8 +220,6 @@ fn try_consume_fn<'r, 't>(
         if !depths.is_empty() && skip_wikidot_list_comment_lines(parser, &depths)? {
             continue;
         }
-        // The item collector stops on the line break, so the next row is still
-        // a `>` token. Strip it before deciding the list has ended.
         if !depths.is_empty()
             && parser.in_note()
             && parser.prepare_quote_body_line()? == QuoteBodyLineStatus::Boundary
@@ -238,8 +236,6 @@ fn try_consume_fn<'r, 't>(
             ListItemStep::End => ended = true,
             ListItemStep::Item(item, ends_run) => {
                 depths.push(item);
-                // A quote-owned note already stripped the `>` prefix, so the
-                // depth field must not turn every bullet into its own list.
                 ended = ends_run
                     || parser.native_blockquote_depth().is_some() && !parser.in_note();
             }
@@ -692,8 +688,6 @@ fn mid_item_explicit_list_split(
     }
 }
 
-/// Whether the explicit list head on the item's first line has an unowned
-/// body (its next line opens with a block marker rather than item content).
 fn item_line_list_body_is_unowned(parser: &Parser<'_, '_>, content_start: usize) -> bool {
     let source = parser.full_text().inner();
     let rest = &source[content_start.min(source.len())..];
@@ -903,9 +897,6 @@ where
             return Ok(ListItemStep::Item((depth, list_type, elements), true));
         }
         let control = Some((depth, list_type, elements));
-        // L8.5: partition the escape into paragraph batches. Leading
-        // text renders as paragraph(s); a closer flips the rest bare
-        // until a swallowed block re-freshens what follows it.
         let entries = wikidot_escape_batches(&escaped);
         return Ok(ListItemStep::Split {
             control,
@@ -1085,8 +1076,6 @@ where
         return Ok(ListItemStep::Fallback(fallback));
     }
 
-    // The collapsible on this bullet owns no following lines. Ending the run
-    // here keeps the next bullets as a sibling list.
     if parser.in_note()
         && sub_parser.pending_wikidot_collapsible_closer()
         && elements

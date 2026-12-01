@@ -63,8 +63,6 @@ pub(super) fn legacy_format_body_code_preceded_by_content(
     code_preceded_by_content_in_elements(container.elements())
 }
 
-/// `pub(super)` sibling for call sites that hold a bare vector of body
-/// elements rather than a collected container.
 pub(super) fn code_preceded_by_content_in_elements(elements: &[Element<'_>]) -> bool {
     list_items_have_content_before_code(elements)
         || top_level_has_content_before_code(elements)
@@ -86,8 +84,6 @@ fn list_items_have_content_before_code(elements: &[Element<'_>]) -> bool {
                 }
             }
             _ => {
-                // Lists nested deeper in the body also own fresh item
-                // scopes; check them via their own enumeration.
                 let mut found = false;
                 visit_children(element, &mut |children| {
                     if !found && list_items_have_content_before_code(children) {
@@ -127,14 +123,11 @@ fn scope_has_content_before_code(elements: &[Element<'_>], content: &mut bool) -
                 *content = true;
             }
             Element::List { items, .. } => {
-                // A nested list's items open fresh item scopes, so any
-                // code block misplaced inside them rejects the pair too.
                 for item in items {
                     if item_has_content_before_code(item) {
                         return true;
                     }
                 }
-                // A nested list is content in its enclosing scope.
                 *content = true;
             }
             _ => {
@@ -361,15 +354,6 @@ fn paragraph_break_after_list_close(tokens: &[ExtractedToken<'_>], index: usize)
             || name.slice.eq_ignore_ascii_case("ol"))
 }
 
-/// Whether the block head at byte `span_start` begins its line (only
-/// whitespace before it since the last break). This is judged on the
-/// full source text, not on the walk's remaining-token slice: a head
-/// inside a `{{...}}` span sits at or near the start of that slice yet
-/// is always preceded by the span opener on its line, so it never
-/// begins the line; a real nested block head does.
-/// The slice-based line-start judgment kept for `Standard` walks:
-/// only the walk's remaining tokens are scanned, so a head at the
-/// start of the slice counts as beginning its line.
 fn block_start_at_line_start_slice(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
     let mut pos = index;
     while pos > 0 {
@@ -591,9 +575,6 @@ pub(super) fn triple_run_close(
     None
 }
 
-/// The odd closing run puts one of its delimiters in the second half of the
-/// collected closer pair. Move that byte into the element text and consume the
-/// remaining single delimiter so it does not resurface after the container.
 pub(super) fn complete_triple_run_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     collected: &mut ParseSuccess<'r, 't, Elements<'t>>,
@@ -625,11 +606,6 @@ pub(super) fn validate_reachable_close(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let scan_start = parser.ahead_token_index();
-    // Block ends change the result only when `end_block_fails` can return
-    // true in this context. Otherwise they are ordinary tokens, and a proved
-    // absence may be replayed. A context that can reject must not read that
-    // record: it would hide a `RuleFailed` block end. See
-    // `parsing/parser/closer_scan.rs`.
     let blocks_can_reject = block_end_can_reject(parser, mode);
     let absent = if split.is_some() || triple.is_some() {
         None
@@ -669,7 +645,6 @@ pub(super) fn validate_reachable_close(
     let mut pb_stack: Vec<String> = Vec::new();
     let mut saw_break = false;
     let opener_on_center_line = opener_on_wikidot_center_line(parser, opener_start);
-    // Both are only needed to decide whether this walk may be memoized.
     let mut saw_block_pairing = false;
     let mut last_paragraph_break = None;
     let mut index = 0;
@@ -791,13 +766,6 @@ pub(super) fn validate_reachable_close(
                 saw_block_pairing = true;
                 let name = block_name_at(tokens, index);
                 if is_block_name(&name) {
-                    // The full-source judgment (and the wider
-                    // fail-before-pop arm below) applies to
-                    // BlockBarrier walks (monospace and its kin),
-                    // where the exhibited-closer probes pin it.
-                    // Standard walks keep the historical slice-based
-                    // judgment: their pinned error output depends on
-                    // it (the footnote/harvest bold shapes).
                     let at_line_start = match mode {
                         ReachableCloseMode::BlockBarrier => block_start_at_line_start(
                             parser.full_text().inner(),
@@ -909,10 +877,6 @@ pub(super) fn validate_reachable_close(
     Err(parser.make_err(ParseErrorKind::EndOfInput))
 }
 
-/// Whether some block name can make `end_block_fails` return true here.
-///
-/// When this is false, block tokens cannot change the closer scan's error, so
-/// the scan may skip them and reuse a context-free absence.
 fn block_end_can_reject(parser: &Parser<'_, '_>, mode: ReachableCloseMode) -> bool {
     if parser.discarding_hidden_body() {
         return true;
@@ -980,10 +944,6 @@ pub(super) fn body_crosses_item_boundary(parser: &Parser<'_, '_>, close: Token) 
     if parser.accepts_partial() != AcceptsPartial::ListItem {
         return false;
     }
-    // The body's first token can itself be the explicit-list close when the
-    // opener ends an item ("a ##red|[[/li]]"): that token decides the
-    // deferral exactly like a later explicit-list close, so the walk starts at
-    // the current token instead of skipping it.
     let remaining = parser.remaining();
     let mut tokens = Vec::with_capacity(remaining.len() + 1);
     tokens.push(parser.current().clone());

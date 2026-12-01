@@ -155,8 +155,6 @@ struct CssModuleCloser {
     end: usize,
 }
 
-/// The real `[[/module]]` when an earlier one sits inside a CSS string.
-/// A first closer outside quotes keeps the existing body scan.
 fn wikidot_css_closer_after_quoted_module(
     source: &str,
     body_start: usize,

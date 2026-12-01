@@ -111,17 +111,6 @@ where
     'r: 't,
 {
     let scan_start = parser.current_token_index();
-    // A scan from an earlier `[[$` opener that stepped to `InputEnd` proved
-    // that no `RightMath` exists at or after it, and that the walk was a plain
-    // single-token walk (it never consumed a comment or a raw region, which are
-    // the only ways this loop jumps over tokens). Every later opener therefore
-    // walks the same way to the same `InputEnd` and returns the identical
-    // `EndOfInput` error; see `parsing/parser/closer_scan.rs`.
-    //
-    // A discarding hidden body commits the failed attempt when it lands on the
-    // body's end-block boundary, and the full walk lands there on `InputEnd`
-    // while this shortcut would stay on the opener, so those scans keep
-    // running for real.
     if !parser.discarding_hidden_body() && parser.math_close_absent(scan_start) {
         return Err(parser.make_end_of_input_err());
     }
@@ -140,7 +129,6 @@ where
     let mut closed_outer_span = false;
     let mut closed_outer_size = false;
     let mut closed_outer_anchor = false;
-    // Only needed to decide whether this walk may be memoized.
     let mut saw_jump = false;
 
     loop {

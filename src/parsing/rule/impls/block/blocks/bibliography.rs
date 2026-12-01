@@ -41,11 +41,6 @@ pub const BLOCK_BIBLIOGRAPHY: BlockRule = BlockRule {
 
 const BIBLIOGRAPHY_CLOSER: &str = "[[/bibliography]]";
 
-/// Finds the bibliography closer at or after `start`, ignoring ASCII case.
-///
-/// The search anchors on the closer's case-invariant `[[/` prefix, so it
-/// does not copy the rest of the document the way a lowercased copy of
-/// the tail would.
 fn find_bibliography_closer(source: &str, start: usize) -> Option<usize> {
     let mut offset = start;
 
@@ -1226,8 +1221,6 @@ mod tests {
             "body[[/bibliographyx]]",
             "no closer here",
             "",
-            // Overlapping anchors: a failed candidate must not hide a
-            // closer that starts inside the window it rejected.
             "[[[/bibliography]]",
             "x[[/[/BIBLIOGRAPHY]]",
             "[[/[[/bibliography]]",

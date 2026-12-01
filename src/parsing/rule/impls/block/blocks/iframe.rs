@@ -128,12 +128,6 @@ fn greedy_url_extension(parser: &Parser<'_, '_>, url: &str) -> Option<(String, u
     wikidot_greedy_tail(source, url, head_end, &elisions)
 }
 
-/// The URL tail absorbed by a bare iframe head that closes at head_close_start
-/// (the byte of the head's closing brackets), or None when it does not extend.
-///
-/// Returns the absorbed tail (newlines dropped) and the absolute byte after
-/// the absorbed span.
-///
 pub(crate) fn wikidot_greedy_tail(
     source: &str,
     url: &str,

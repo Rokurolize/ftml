@@ -458,9 +458,6 @@ where
         return None;
     }
 
-    // A cheap source check keeps the extra walk off every other single link;
-    // the case-sensitive table lookup below is what leaves "[WIKIPEDIA:X]"
-    // literal while the labeled form resolves it.
     let source = parser.full_text().inner();
     let rest = source.get(parser.current().span.start..)?;
     let mut prefix_len = 0;
@@ -1168,12 +1165,6 @@ fn collect_wikidot_target_inner<'r, 't>(
 where
     'r: 't,
 {
-    // The target walk only stops early at whitespace, a line break, a
-    // paragraph break, a double quote, a valid comment, or a fused
-    // segment; the last two need a later `]`. With none of those left,
-    // the walk is certain to reach `InputEnd` and fail with `EndOfInput`,
-    // so reproduce that error instead of walking (a long unclosed `[`
-    // run used to walk the rest of the document once per opener).
     if !link_memo
         && parser.link_target_reaches_input_end(parser.current().span.start, false)
     {
@@ -2251,10 +2242,6 @@ mod tests {
 
     #[test]
     fn wikidot_single_link_slash_targets_with_quotes_are_literal() {
-        // Live renders the whole bracket literally when a slash target
-        // contains a quote or an apostrophe, while quotes in the label
-        // and every other probed character in the target still link
-        // (sandbox probes muse-probe-g2enc-lq-* / -lc-*, 2026-11-17).
         for url in ["/foo\"", "/foo\"bar", "/foo]]\"", "/foo'bar", "/iftags]]\""] {
             assert_eq!(
                 wikidot_link_disposition(url),
@@ -2285,9 +2272,6 @@ mod tests {
             HtmlRender.render(&tree, &page_info, &settings).body
         };
 
-        // The spilled tail of an enclosed [[image]] head (the G2
-        // credit:start geometry) stays literal, while the gate-pair
-        // chunk still forms its link.
         assert_eq!(
             render("[/iftags]]\" style=\"max-width: none;\"]]"),
             "<p>[/iftags]]&quot; style=&quot;max-width: none;&quot;]]</p>",
@@ -2297,9 +2281,6 @@ mod tests {
             "<p>[<a href=\"/iftags]][[iftags\">+殿堂入り +jp</a>]</p>",
         );
 
-        // The full enclosed shape: the image head truncates at the
-        // first exhibited gate, and the rest of the head spills as
-        // literal body text.
         let html = render(
             "[[iftags -殿堂入り]]\n[[image http://example.com/x.png link=\"[[iftags +殿堂入り]]archived:heritage-collection[[/iftags]]\" style=\"max-width: none;\"]]\n[[/iftags]]",
         );

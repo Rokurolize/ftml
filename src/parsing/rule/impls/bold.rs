@@ -209,9 +209,6 @@ fn classify_tail_gap(
                 }
                 break_seen = true;
             }
-            // A quote-row prefix after the gap's line break (the `>` marker
-            // of the row carrying the scope close or the tail content).
-            // Before any break it is content, not a row prefix.
             Token::Quote if break_seen => continue,
             Token::ParagraphBreak => {
                 blank_seen = true;
@@ -277,9 +274,6 @@ fn classify_tail_gap(
                     block_head_is(rest, cursor - 2, "ul", false)
                         || block_head_is(rest, cursor - 2, "ol", false)
                 } else {
-                    // The list opens on the close's own line (no gap at
-                    // all): an adjacent follower, which yields no tail.
-                    // (Also guards the `cursor - 2` indexing below.)
                     false
                 };
                 if is_list_head {
@@ -639,8 +633,6 @@ fn body_element_text_into(element: &Element<'_>, text: &mut String) {
     }
 }
 
-/// The byte of the first literal note head (`[[note]]`, or with arguments)
-/// in lowercased body text: `[[note` followed by `]` or whitespace.
 fn literal_note_head_at(lower: &str) -> Option<usize> {
     let bytes = lower.as_bytes();
     let mut search = 0usize;
@@ -915,9 +907,6 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
             || parser.in_wikidot_size_body()
             || in_anchor_body)
     {
-        // Scopeless underline/strikethrough crossing (page root or a block
-        // Only the tail marker is stamped — no stop marker — so lowering
-        // keeps the styling across the list and only unwraps the tail.
         if parser.settings().layout.legacy()
             && let Some(container) = find_stop_at_list_container(&elements)
         {
@@ -951,7 +940,6 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
     }
     let in_anchor = in_anchor_body;
 
-    // Check for Element::Color
     if let Some(color_info) = find_color_stop_at_list_info(&elements, in_anchor) {
         let crosses_list = color_info
             .elements_ref()
@@ -1047,11 +1035,6 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
     } {
         return elements;
     }
-    // A list nested inside an inner format pair (the nested stopped-pair
-    // shapes, e.g. `__**[[ul]]...**__`) crosses the outer pair too; the
-    // child segmentation pass at lowering turns it into a direct child
-    // before the stopped-pair path runs. The rule-exit check must see past
-    // direct children.
     let crosses_list = container
         .elements()
         .iter()
@@ -1064,9 +1047,6 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
     {
         return elements;
     }
-    // Content between the last explicit list (at any depth) and the pair's
-    // closer; a nested inner pair's list is out of direct-children reach,
-    // so the post-list check looks past direct children.
     let post_has_content =
         crate::parsing::inline_scope::post_list_subtree_has_content(container.elements());
     let current = parser.current();
@@ -1178,10 +1158,6 @@ fn find_color_stop_at_list_attrs_mut<'e, 't>(
     }
 }
 
-/// The format container a stop-at-list verdict applies to, whether it came
-/// back from the collector as a single element or in a Multiple alongside
-/// line-close artefacts (line-start `**` split-close leftovers). Only the
-/// format kinds eligible for the stop are considered.
 fn find_stop_at_list_container<'e, 't>(
     elements: &'e Elements<'t>,
 ) -> Option<&'e Container<'t>> {

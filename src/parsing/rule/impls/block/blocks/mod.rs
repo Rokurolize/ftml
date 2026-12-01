@@ -569,9 +569,6 @@ fn wikidot_flatten_element_text_runs<'t>(elements: &[Element<'t>]) -> Vec<Elemen
 /// the body; elements decide by the source position of the text they
 /// carry. Anything without carried text keeps the body's side until the
 /// first carried position past the boundary.
-// The boundary is carried text, not head offsets: elements store no
-// spans, so only the borrowed slices' addresses tell where they came
-// from. This is not head-offset math.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn wikidot_eject_after_lost_owner_collapsible<'t>(
     parser: &Parser<'_, '_>,
@@ -595,9 +592,6 @@ pub(crate) fn wikidot_eject_after_lost_owner_collapsible<'t>(
         })
         .min()?;
     let source_ptr = source.as_ptr() as usize;
-    // Content past the boundary nested in an explicit list block's items
-    // ejects like its siblings: the block's own body ends at the same line,
-    // so its missed followers belong outside the enclosing block too.
     let mut item_ejected: Vec<Element<'t>> = Vec::new();
     for element in elements.iter_mut() {
         if matches!(
@@ -664,9 +658,6 @@ fn body_eject_starts_paragraph_or_block(element: &Element<'_>) -> bool {
     }
 }
 
-/// Splits one explicit list block's items at the ejection boundary: items
-/// whose first carried position is past the boundary move out as sibling
-/// elements (in order); an item straddling the boundary keeps its prefix.
 #[allow(clippy::disallowed_methods)]
 fn wikidot_eject_list_items_after_closer<'t>(
     source_ptr: usize,

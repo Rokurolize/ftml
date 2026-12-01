@@ -197,11 +197,6 @@ fn first_matching_close_is_unprefixed(
     false
 }
 
-/// Whether a source line is a deep marker line (`** x`, `## x`, `*** x` …),
-/// used by the lihoist p6 formation-vs-literal discriminator. Counts leading
-/// list markers the way the run parser does: a run of one marker character
-/// (`*` or `#`) followed by whitespace is one level of depth; a neighbour
-/// run of two or more is a deep marker.
 fn is_deep_marker_line(line: &str) -> bool {
     let mut depth = 0usize;
     let mut rest = line.trim_start_matches([' ', '\t']);
@@ -210,7 +205,6 @@ fn is_deep_marker_line(line: &str) -> bool {
             break;
         }
         let run = rest.bytes().take_while(|byte| *byte == first).count();
-        // The run counts only when followed by whitespace or end-of-line.
         let after = &rest[run..];
         if !(after.is_empty() || after.starts_with(char::is_whitespace)) {
             break;
@@ -224,7 +218,6 @@ fn is_deep_marker_line(line: &str) -> bool {
     depth >= 2
 }
 
-/// Whether any line in `source[from_byte..to_byte]` is a deep marker line.
 pub(crate) fn body_has_deep_marker(
     source: &str,
     from_byte: usize,
@@ -290,24 +283,16 @@ pub(crate) fn own_line_li_close_after(source: &str, from_byte: usize) -> Option<
 ///     suppresses nothing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WikidotListFollower {
-    /// Content that lets the items' post-heading chunk wrap.
     Wrap,
     Quote,
-    /// EOF after the closer (nothing follows): no follower wrap.
     Eof,
-    /// `+ h` heading line: suppresses both wraps.
     Heading,
-    /// `----` horizontal rule: suppresses both wraps.
     Hr,
-    /// A `[[ul]]`/`[[ol]]` head: suppresses the follower wrap only.
     ListHead,
-    /// A formed flat-pair head (`[[div]]`/`[[note]]`/`[[collapsible]]`
-    /// with a later matching closer): suppresses both wraps.
     FormedFlatHead,
 }
 
 impl WikidotListFollower {
-    /// Whether the follower line allows the post-heading wrap.
     pub(crate) fn wraps(self) -> bool {
         matches!(self, Self::Wrap | Self::Quote)
     }
@@ -549,19 +534,10 @@ fn wikidot_single_line_pair(trimmed: &str) -> bool {
         .contains(&closer)
 }
 
-/// The follower classification for the list enclosing `from_byte`, or
-/// `None` when no own-line ul/ol closer is found ahead. It finds the
-/// enclosing list's closer by depth-counting own-line ul/ol heads/closers
-/// from `from_byte` (the position after the item being assembled).
 pub(crate) fn wikidot_list_follower_kind(
     source: &str,
     from_byte: usize,
 ) -> Option<WikidotListFollower> {
-    // `from_byte` sits inside the target list's region (an assembled item's
-    // end, or the list-rule entry right after the head). Scanning starts at
-    // the next line: the line containing `from_byte` belongs to the current
-    // item/head, never to a closer. Depth 1 seeds "inside the target list"
-    // so same-line heads (`[[span]][[ul]]`) already contribute their frame.
     let line_start = source[..from_byte]
         .rfind('\n')
         .map_or(0, |offset| offset + 1);
@@ -610,10 +586,6 @@ pub(crate) fn wikidot_list_contains_footnote_open(
     from_byte: usize,
 ) -> bool {
     let from_byte = from_byte.min(source.len());
-    // Locate the innermost enclosing list head: the nearest own-line
-    // `[[ul]]`/`[[ol]]` at or before `from_byte` (fall back to the start
-    // of the document when none — same extent the follower scan starts
-    // from).
     let mut list_start = 0usize;
     let mut pos = from_byte;
     loop {
@@ -633,8 +605,6 @@ pub(crate) fn wikidot_list_contains_footnote_open(
         }
         pos = line_start - 1;
     }
-    // Scan forward from the head, tracking nested list depth like the
-    // follower helper; a footnote open anywhere inside is the verdict.
     let mut depth = 1usize;
     let mut line_start = list_start;
     while line_start < source.len() {
@@ -663,9 +633,6 @@ pub(crate) fn wikidot_list_contains_footnote_open(
 }
 
 fn contains_footnote_open(line: &str) -> bool {
-    // Case-insensitive substring for a `[[footnote` opening token (a
-    // following space/tab/`\n`/`]` distinguishes it from longer heads like
-    // `[[footnotes]]`/`[[footnoteblock]]`).
     const NEEDLE: &[u8] = b"[[footnote";
     let haystack = line.to_ascii_lowercase();
     let bytes = haystack.as_bytes();
@@ -680,9 +647,6 @@ fn contains_footnote_open(line: &str) -> bool {
     })
 }
 
-/// Classify the line following a list-closer line. Every content line
-/// wraps except the block-start classes named on
-/// `WikidotListFollower`; EOF does not wrap.
 fn wikidot_list_follower_line_kind(
     source: &str,
     closer_line_end: usize,
@@ -699,7 +663,6 @@ fn wikidot_list_follower_line_kind(
     if trimmed.is_empty() {
         return WikidotListFollower::Wrap;
     }
-    // A heading line (1-6 `+` + whitespace) suppresses the wrap.
     let plus_run = trimmed
         .as_bytes()
         .iter()
@@ -708,7 +671,6 @@ fn wikidot_list_follower_line_kind(
     if (1..=6).contains(&plus_run) && trimmed[plus_run..].starts_with([' ', '\t']) {
         return WikidotListFollower::Heading;
     }
-    // `----` (FTML's TripleDash token) suppresses; `====` does not.
     if trimmed.len() >= 4 && trimmed.bytes().all(|byte| byte == b'-') {
         return WikidotListFollower::Hr;
     }
@@ -718,8 +680,6 @@ fn wikidot_list_follower_line_kind(
     if trimmed.eq_ignore_ascii_case("[[ul]]") || trimmed.eq_ignore_ascii_case("[[ol]]") {
         return WikidotListFollower::ListHead;
     }
-    // A FORMED flat-pair head (div/note/collapsible) suppresses; an
-    // unclosed one (no later closer) is text content and wraps.
     if let Some(kind) = wikidot_list_follower_flat_head(trimmed) {
         let closer = match kind {
             "div" => "[[/div]]",
@@ -738,10 +698,6 @@ fn wikidot_list_follower_line_kind(
     WikidotListFollower::Wrap
 }
 
-/// The flat-pair kind of a head line: a lone `[[div]]`/`[[note]]`/
-/// `[[collapsible]]` block token, possibly with attributes (`[[div
-/// class="c"]]`). Attribute-free and attribute forms only; trailing text
-/// after the token (`[[div]] x`) is not a head.
 fn wikidot_list_follower_flat_head(trimmed: &str) -> Option<&'static str> {
     let inner = trimmed.strip_prefix("[[")?.strip_suffix("]]")?;
     let name_end = inner
@@ -1101,8 +1057,6 @@ fn absorb_post_close_lazy_lines<'r, 't>(
             Err(_) => return,
         };
         let ((elements, _, _), line_errors, _) = success.into();
-        // A freshening block, a blank line, or whitespace-only content
-        // ends the lazy run; leave it for the later gather.
         if elements.is_empty()
             || elements.iter().all(Element::is_whitespace)
             || !elements.iter().all(Element::paragraph_safe)
@@ -1130,9 +1084,6 @@ pub(crate) fn head_on_list_item_line(source: &str, head_byte: usize) -> bool {
     list_item_line_marker(source, head_byte).is_some()
 }
 
-/// The list marker (`*` or `#`) when the `[[...]]` head at `head_byte`
-/// begins a list-item line: the line it is on carries only quote markers,
-/// one list marker, and whitespace before it.
 pub(crate) fn list_item_line_marker(source: &str, head_byte: usize) -> Option<char> {
     let from = head_byte.min(source.len());
     let line_start = source[..from].rfind('\n').map_or(0, |index| index + 1);
@@ -1147,8 +1098,6 @@ pub(crate) fn list_item_line_marker(source: &str, head_byte: usize) -> Option<ch
     rest.chars().all(char::is_whitespace).then_some(marker)
 }
 
-/// Whether the body source contains a starred `[[ul]]`/`[[ol]]` closer
-/// line (a starred list pair formation closing inside the body).
 pub(crate) fn starred_list_closer_in_source(source: &str) -> bool {
     source.lines().any(|line| {
         let trimmed = line.trim_start_matches([' ', '\t', '>']);
@@ -1178,8 +1127,6 @@ pub(crate) fn list_closer_in_range(
         || closer_for_block_in_range(parser, from, to, "ol")
 }
 
-/// Whether a `[[name]]` closer line (starred or unstarred) exists strictly
-/// between `from` and the `[[li]]` body end byte.
 pub(crate) fn closer_for_block_in_range(
     parser: &Parser<'_, '_>,
     from: usize,
@@ -1295,8 +1242,6 @@ fn lost_owner_list_body_sibling_items_ltype(parser: &Parser<'_, '_>) -> Option<L
     let offset = source[start..].find('\n')?;
     let body_start = start + offset + 1;
     let line = source[body_start..].lines().next()?.trim_start();
-    // The sibling item must start with `*` or `#` marker followed by
-    // whitespace (or alone on the line).
     let marker = line.chars().next()?;
     let rest = line.get(1..)?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
@@ -1317,11 +1262,6 @@ enum HoistPart<'t> {
     Bare(Vec<Element<'t>>),
 }
 
-/// A hoisted sibling explicit list decomposes into one native list per
-/// run that the explicit list packed: a sibling run that holds a
-/// collapsible (or follows one) is its own list, so the followers of an
-/// item collapsible form a separate list instead of continuing the item
-/// that holds the collapsible.
 fn hoisted_split_lists<'t>(element: Element<'t>, ltype: ListType) -> Vec<Element<'t>> {
     let Element::List {
         attributes, items, ..
@@ -1361,7 +1301,6 @@ fn hoisted_split_lists<'t>(element: Element<'t>, ltype: ListType) -> Vec<Element
         .collect()
 }
 
-/// Seals the current chunk so the following sibling run starts a new list.
 fn start_new_hoisted_chunk<'t>(
     parts: &mut Vec<HoistPart<'t>>,
     current: &mut Vec<ListItem<'t>>,
@@ -1371,8 +1310,6 @@ fn start_new_hoisted_chunk<'t>(
     }
 }
 
-/// Seals a pending run of non-list elements as bare elements between the
-/// split lists (a run of only line breaks carries no content).
 fn seal_hoisted_bare<'t>(
     parts: &mut Vec<HoistPart<'t>>,
     current: &mut Vec<ListItem<'t>>,
@@ -1388,8 +1325,6 @@ fn seal_hoisted_bare<'t>(
     }
 }
 
-/// One positioned piece of a hoisted chunk item's content: a native list
-/// or a run of non-list elements, in source order.
 #[allow(clippy::large_enum_variant)]
 enum HoistedSeq<'t> {
     List(Element<'t>),
@@ -1419,8 +1354,6 @@ fn push_hoisted_seq<'t>(out: &mut Vec<HoistedSeq<'t>>, element: Element<'t>) {
     }
 }
 
-/// Collects one item of a decomposing hoist into the current chunk,
-/// cutting a new chunk at each sibling run past a collapsible.
 fn collect_hoisted_chunk_item<'t>(
     item: ListItem<'t>,
     parts: &mut Vec<HoistPart<'t>>,
@@ -1448,8 +1381,6 @@ fn collect_hoisted_chunk_item<'t>(
                     }
                 }
             }
-            // An explicit nested list (or any non-list content) keeps
-            // the existing flatten, inside the current chunk.
             other => {
                 collect_hoisted_leaf_items(
                     ListItem::SubList {
@@ -1751,7 +1682,6 @@ where
         match li_bound {
             Some(bound) => {
                 if end > bound {
-                    // Consumed past the li body: stole the outer close.
                     return Ok(None);
                 }
                 // The enclosing list must retain its own later close: when
@@ -1892,12 +1822,6 @@ where
         };
         parser.stash_wikidot_list_anchor_chrome(1, anchor, formation_unstarred);
     }
-    // Unowned dissolution (item 65c, c1 shapes): a numbered lost-owner
-    // list whose body is unowned (explicit [[li]] lines, not sibling
-    // marker items) dissolves its content into the enclosing run and
-    // keeps the anchor stashed above. Dissolve the inner list's real
-    // items (dropping the synthetic anchor item added by the flip) into
-    // run items at the enclosing run's depth/type.
     if let Some((run_depth, run_ltype)) = dissolve_run
         && decompose_siblings.is_none()
     {

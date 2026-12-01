@@ -149,7 +149,6 @@ pub fn parse_alignment_block<'r, 't>(
         }
     }
 
-    // Same two newlines as the flat path, on the nested body path.
     let span_keeps_head_breaks = align_span_keeps_head_breaks(parser, opener_start);
     let body_start = parser.get_head_none_with_body_start(block_rule, in_head)?;
 

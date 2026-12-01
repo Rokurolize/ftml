@@ -1828,7 +1828,11 @@ impl<'t> Scanner<'t> {
         }
     }
 
-    fn defeating_attributed_div_opener_in_body(&self, pair: &WikidotBlockPair) -> bool {
+    fn defeating_attributed_div_opener_in_body(
+        &self,
+        pair: &WikidotBlockPair,
+        close_positions: &[usize],
+    ) -> bool {
         if pair.kind != WikidotBlockKind::Div {
             return false;
         }
@@ -1863,10 +1867,9 @@ impl<'t> Scanner<'t> {
                 openers += 1;
             }
         }
-        let closes = self.source[head_end_token.span.end..]
-            .to_ascii_lowercase()
-            .matches("[[/div]]")
-            .count();
+        let close_start = close_positions
+            .partition_point(|position| *position < head_end_token.span.end);
+        let closes = close_positions.len() - close_start;
         openers > 0 && closes <= openers
     }
 
@@ -1953,10 +1956,17 @@ impl<'t> Scanner<'t> {
         for head in dropped_heads {
             self.head_event_bytes.remove(&head);
         }
+        let lower_source = self.source.to_ascii_lowercase();
+        let close_positions = lower_source
+            .match_indices("[[/div]]")
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>();
         let defeating_attributed_div_heads = self
             .pairs
             .iter()
-            .filter(|pair| self.defeating_attributed_div_opener_in_body(pair))
+            .filter(|pair| {
+                self.defeating_attributed_div_opener_in_body(pair, &close_positions)
+            })
             .map(|pair| pair.head)
             .collect::<BTreeSet<_>>();
         self.pairs

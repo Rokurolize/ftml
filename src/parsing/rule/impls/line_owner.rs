@@ -1083,6 +1083,12 @@ fn absorb_post_close_lazy_lines<'r, 't>(
         {
             return;
         }
+        if matches!(
+            parser.current().token,
+            Token::Quote | Token::BulletItem | Token::NumberedItem
+        ) {
+            return;
+        }
         let mut candidate = parser.clone();
         let success = match collect_consume_keep_split(
             &mut candidate,

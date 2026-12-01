@@ -24,7 +24,10 @@ use crate::delayed::DelayedElement;
 use crate::parsing::collect::consume_valid_comment;
 use crate::parsing::inline_scope::WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE;
 use crate::parsing::strip_newlines;
-use crate::tree::{PartialElement, WIKIDOT_GENERATED_EMPTY_CLASS_MARKER};
+use crate::tree::{
+    PartialElement, WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER,
+    WIKIDOT_GENERATED_EMPTY_CLASS_MARKER,
+};
 use std::borrow::Cow;
 
 pub const BLOCK_SPAN: BlockRule = BlockRule {
@@ -77,6 +80,23 @@ pub(super) fn wikidot_literal_with_empty_scored_spans_elided<'t>(
         }
     }
     Some(Elements::Multiple(elements))
+}
+
+fn wikidot_blank_body_span_in_footnote(parser: &Parser<'_, '_>) -> bool {
+    if !parser.settings().layout.legacy() || !parser.in_footnote() {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let body_start = parser.current().span.start;
+    let Some(rest) = source.get(body_start..) else {
+        return false;
+    };
+    let Some(close) = rest.to_ascii_lowercase().find("[[/span]]") else {
+        return false;
+    };
+    let body = &rest[..close];
+    body.chars().all(|character| character.is_whitespace())
+        && body.bytes().filter(|byte| *byte == b'\n').count() >= 2
 }
 
 struct SpeculativeSpanFailureCache {
@@ -217,6 +237,9 @@ fn parse_fn<'r, 't>(
                 }
                 _ => unreachable!(),
             }
+        }
+        if wikidot_blank_body_span_in_footnote(parser) {
+            attributes.insert(WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER, cow!(""));
         }
         if flag_score {
             attributes.insert("data-ftml-score-span", cow!(""));

@@ -294,6 +294,210 @@ pub(crate) fn restore_wikidot_literal_div_line_breaks<'t>(
     }
 }
 
+pub(crate) fn merge_wikidot_split_inline_marker_paragraphs(
+    elements: &mut Vec<Element<'_>>,
+) {
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        let marker = match &elements[index] {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && container.attributes().get().is_empty() =>
+            {
+                match container.elements() {
+                    [Element::Text(text)]
+                        if matches!(text.as_ref(), "—" | ",," | "{{") =>
+                    {
+                        Some(text.to_string())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(marker) = marker else {
+            index += 1;
+            continue;
+        };
+        if !matches!(elements.get(index + 1), Some(Element::Text(_))) {
+            index += 1;
+            continue;
+        }
+        elements.remove(index);
+        let Element::Text(text) = &mut elements[index] else {
+            unreachable!();
+        };
+        text.to_mut().insert_str(0, &marker);
+    }
+}
+
+fn text_run_before(elements: &[Element<'_>], end: usize) -> (usize, String) {
+    let mut start = end;
+    let mut run = String::new();
+    while start > 0 {
+        let Element::Text(text) = &elements[start - 1] else {
+            break;
+        };
+        start -= 1;
+        run.insert_str(0, text);
+    }
+    (start, run)
+}
+
+fn text_run_after(elements: &[Element<'_>], start: usize) -> (usize, String) {
+    let mut end = start;
+    let mut run = String::new();
+    while let Some(Element::Text(text)) = elements.get(end) {
+        run.push_str(text);
+        end += 1;
+    }
+    (end, run)
+}
+
+fn literal_div_open_at_end(text: &str) -> bool {
+    let line = text.rsplit('\n').next().unwrap_or(text);
+    line.len() >= "[[div]]".len()
+        && line
+            .get(..5)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[div"))
+        && matches!(line.as_bytes().get(5), Some(b' ' | b'\t' | b']'))
+        && line.ends_with("]]")
+}
+
+fn literal_div_close_at_start(text: &str) -> bool {
+    text.get(..8)
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+}
+
+fn strip_one_trailing_newline(elements: &mut Vec<Element<'_>>, index: usize) {
+    let Element::Text(text) = &mut elements[index] else {
+        return;
+    };
+    if text.as_ref() == "\n" {
+        elements.remove(index);
+    } else if text.ends_with('\n') {
+        text.to_mut().pop();
+    }
+}
+
+pub(crate) fn repair_wikidot_literal_real_div_geometry(elements: &mut Vec<Element<'_>>) {
+    let mut index = 0;
+    while index < elements.len() {
+        if matches!(elements.get(index), Some(Element::Code(_))) {
+            let (_, before) = text_run_before(elements, index);
+            let opens_literal_div = literal_div_open_at_end(&before);
+            let closes_literal_div =
+                matches!(elements.get(index + 1), Some(Element::LineBreak)) && {
+                    let (_, after) = text_run_after(elements, index + 2);
+                    literal_div_close_at_start(&after)
+                };
+            if closes_literal_div {
+                elements.insert(index + 1, Element::Text(Cow::Borrowed("\n\n")));
+            }
+            if opens_literal_div {
+                elements.insert(index, Element::Text(Cow::Borrowed("\n")));
+                index += 1;
+            }
+        }
+        let is_literal_close_paragraph = matches!(
+            elements.get(index),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Paragraph && {
+                    let (_, run) = text_run_after(container.elements(), 0);
+                    literal_div_close_at_start(&run)
+                }
+        );
+        if is_literal_close_paragraph && index > 0 {
+            let newline_index = index - 1;
+            let (_, before) = text_run_before(elements, newline_index);
+            let before_open = literal_div_open_at_end(&before);
+            if before_open
+                && matches!(elements.get(newline_index), Some(Element::Text(text)) if text.ends_with('\n'))
+            {
+                strip_one_trailing_newline(elements, newline_index);
+            }
+        }
+        index += 1;
+    }
+}
+
+fn marked_blank_footnote_span(element: &Element<'_>) -> Option<bool> {
+    let Element::Container(container) = element else {
+        return None;
+    };
+    if container.ctype() != ContainerType::Span
+        || !container.elements().is_empty()
+        || !container
+            .attributes()
+            .get()
+            .contains_key(crate::tree::WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER)
+    {
+        return None;
+    }
+    Some(container.attributes().get().contains_key("id"))
+}
+
+fn strip_blank_span_marker(container: &mut Container<'_>) {
+    container
+        .attributes_mut()
+        .remove(crate::tree::WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER);
+}
+
+pub(crate) fn repair_wikidot_blank_footnote_spans(elements: &mut Vec<Element<'_>>) {
+    let mut index = 0;
+    while index < elements.len() {
+        let mut duplicate_before = None;
+        if let Element::Container(container) = &mut elements[index]
+            && container.ctype() == ContainerType::Paragraph
+        {
+            let mut remove_positions = Vec::new();
+            for (child_index, child) in container.elements_mut().iter_mut().enumerate() {
+                let Some(has_id) = marked_blank_footnote_span(child) else {
+                    continue;
+                };
+                let Element::Container(span) = child else {
+                    unreachable!();
+                };
+                strip_blank_span_marker(span);
+                if has_id {
+                    if duplicate_before.is_none() {
+                        duplicate_before = Some(Element::Container(span.clone()));
+                    }
+                } else {
+                    remove_positions.push(child_index);
+                }
+            }
+            for child_index in remove_positions.into_iter().rev() {
+                container.elements_mut().remove(child_index);
+            }
+        }
+        if let Some(span) = duplicate_before {
+            elements.insert(index, span);
+            index += 1;
+        }
+        let remove_unwrapped = matches!(
+            elements.get(index),
+            Some(element) if marked_blank_footnote_span(element) == Some(false)
+        );
+        if remove_unwrapped {
+            elements.remove(index);
+            continue;
+        }
+        if let Some(Element::Container(container)) = elements.get_mut(index)
+            && container.ctype() == ContainerType::Span
+        {
+            strip_blank_span_marker(container);
+        }
+        index += 1;
+    }
+    for element in elements.iter_mut() {
+        crate::parsing::inline_scope::visit_children_mut(
+            element,
+            &mut repair_wikidot_blank_footnote_spans,
+        );
+    }
+}
+
 pub(crate) fn drop_wikidot_quote_tail_footnote_refs(elements: &mut Vec<Element<'_>>) {
     elements.retain(|element| !is_dropped_quote_tail_footnote(element));
 }

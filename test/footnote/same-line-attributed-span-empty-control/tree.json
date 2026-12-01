@@ -1,0 +1,46 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "footnote",
+                        "data": 1
+                    }
+                ]
+            }
+        }
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "text",
+                "data": "x"
+            },
+            {
+                "element": "line-break"
+            },
+            {
+                "element": "container",
+                "data": {
+                    "type": "span",
+                    "attributes": {
+                        "class": "a"
+                    },
+                    "elements": []
+                }
+            },
+            {
+                "element": "line-break"
+            },
+            {
+                "element": "text",
+                "data": "y"
+            }
+        ]
+    ],
+    "needs-footnote-block": true
+}

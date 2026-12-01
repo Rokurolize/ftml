@@ -1913,7 +1913,9 @@ pub(crate) fn build_list_element(
 
     items.retain(|item| match item {
         ListItem::Elements { elements, .. } => {
-            !elements.is_empty() && !wikidot_native_item_has_no_visible_body(elements)
+            elements.iter().any(|element| {
+                !matches!(element, Element::Delayed(delayed) if delayed.is_typography_boundary())
+            }) && !wikidot_native_item_has_no_visible_body(elements)
         }
         ListItem::SubList { .. } => true,
     });

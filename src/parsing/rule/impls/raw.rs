@@ -88,6 +88,39 @@ fn wikidot_linebreak_raw_folds_dash_pair(
     source[cursor..].starts_with("--")
 }
 
+fn wikidot_linebreak_raw_is_long_run_residue(
+    parser: &Parser<'_, '_>,
+    raw: &ExtractedToken<'_>,
+) -> bool {
+    let source = parser.full_text().inner();
+    let before = &source[..raw.span.start.min(source.len())];
+    let line_start = before.rfind('\n').map_or(0, |index| index + 1);
+    let line = &before.as_bytes()[line_start..];
+    (0..line.len().saturating_sub(3)).any(|run_start| {
+        line[run_start..run_start + 4] == *b"@@@@"
+            && !wikidot_completed_raw_reaches_run(line, run_start)
+    })
+}
+
+fn wikidot_completed_raw_reaches_run(line: &[u8], run_start: usize) -> bool {
+    for open in 0..run_start {
+        if !line.get(open..open + 2).is_some_and(|bytes| bytes == b"@@")
+            || line.get(open + 2) == Some(&b'@')
+        {
+            continue;
+        }
+        for close in open + 3..=run_start {
+            if line
+                .get(close..close + 2)
+                .is_some_and(|bytes| bytes == b"@@")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn wikidot_footnote_claimable<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
@@ -186,7 +219,11 @@ fn try_consume_fn<'r, 't>(
 
                 (Token::LineBreak, Token::Raw) => {
                     if parser.settings().layout.legacy()
-                        && wikidot_linebreak_raw_folds_dash_pair(parser, next_1, next_2)
+                        && (wikidot_linebreak_raw_folds_dash_pair(parser, next_1, next_2)
+                            || wikidot_linebreak_raw_is_long_run_residue(
+                                parser,
+                                parser.current(),
+                            ))
                     {
                         return Err(parser.make_err(ParseErrorKind::RuleFailed));
                     }

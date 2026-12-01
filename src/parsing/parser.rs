@@ -91,6 +91,80 @@ type BlockEndScanKey = (&'static str, usize, bool);
 type ContextualBlockEndScanKey = (BlockEndScanKey, BlockEndScanContext);
 type LostOwnerScanKey = (&'static str, u8, usize, usize, bool);
 type PartialRejectionKey = (&'static str, &'static str, usize, u8);
+pub(crate) type WikidotTableRegionScanKey = (usize, usize, bool, Option<usize>);
+type WikidotCellRowScanKey = (usize, usize);
+
+#[derive(Debug)]
+pub(crate) struct WikidotTableScanIndex {
+    pub(crate) cell_closers: Vec<(usize, usize)>,
+    pub(crate) right_brackets: Vec<usize>,
+    pub(crate) table_openers: Vec<usize>,
+    pub(crate) table_closers: Vec<usize>,
+    pub(crate) row_closers: Vec<usize>,
+}
+
+impl WikidotTableScanIndex {
+    fn new(lowered: &str) -> Self {
+        let mut cell_closers = Vec::new();
+        for needle in ["[[/cell]]", "[[/hcell]]"] {
+            cell_closers.extend(
+                lowered
+                    .match_indices(needle)
+                    .map(|(position, _)| (position, needle.len())),
+            );
+        }
+        cell_closers.sort_unstable();
+
+        let table_openers = lowered
+            .match_indices("[[table")
+            .map(|(position, _)| position)
+            .filter(|position| {
+                let after = position + "[[table".len();
+                lowered.as_bytes().get(after).is_none_or(|byte| {
+                    !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                })
+            })
+            .collect();
+
+        Self {
+            cell_closers,
+            right_brackets: lowered
+                .match_indices("]]")
+                .map(|(position, _)| position)
+                .collect(),
+            table_openers,
+            table_closers: lowered
+                .match_indices("[[/table]]")
+                .map(|(position, _)| position)
+                .collect(),
+            row_closers: lowered
+                .match_indices("[[/row]]")
+                .map(|(position, _)| position)
+                .collect(),
+        }
+    }
+
+    pub(crate) fn first_at_or_after(
+        positions: &[usize],
+        position: usize,
+    ) -> Option<usize> {
+        positions
+            .get(positions.partition_point(|candidate| *candidate < position))
+            .copied()
+    }
+
+    pub(crate) fn first_cell_closer_at_or_after(
+        &self,
+        position: usize,
+    ) -> Option<(usize, usize)> {
+        self.cell_closers
+            .get(
+                self.cell_closers
+                    .partition_point(|(candidate, _)| *candidate < position),
+            )
+            .copied()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct BlockEndScanContext {
@@ -186,6 +260,9 @@ pub(super) struct BlockScanCache<'t> {
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
     wikidot_cell_closer_reaches_row: RefCell<HashMap<usize, bool>>,
+    wikidot_cell_row_scan: RefCell<HashMap<WikidotCellRowScanKey, bool>>,
+    wikidot_table_scan_index: Option<Rc<WikidotTableScanIndex>>,
+    wikidot_table_region_end_memo: RefCell<HashMap<WikidotTableRegionScanKey, usize>>,
     wikidot_div_stream_marks: BTreeMap<usize, (u32, u32, u32, u32, u32)>,
     wikidot_block_pairs: block_pairs::WikidotBlockPairs,
     wikidot_line_runs: block_pairs::WikidotLineRuns,
@@ -1506,6 +1583,69 @@ impl<'r, 't> Parser<'r, 't> {
             .wikidot_cell_closer_reaches_row
             .borrow_mut()
             .insert(from, reaches);
+    }
+
+    pub(crate) fn wikidot_cell_row_scan(
+        &self,
+        key: WikidotCellRowScanKey,
+    ) -> Option<bool> {
+        self.block_end_scan_cache
+            .borrow()
+            .wikidot_cell_row_scan
+            .borrow()
+            .get(&key)
+            .copied()
+    }
+
+    pub(crate) fn cache_wikidot_cell_row_scan_states(
+        &self,
+        keys: &[WikidotCellRowScanKey],
+        reaches: bool,
+    ) {
+        let cache = self.block_end_scan_cache.borrow_mut();
+        let mut memo = cache.wikidot_cell_row_scan.borrow_mut();
+        for key in keys {
+            memo.insert(*key, reaches);
+        }
+    }
+
+    pub(crate) fn wikidot_table_scan_index(&self) -> Rc<WikidotTableScanIndex> {
+        {
+            let cache = self.block_end_scan_cache.borrow();
+            if let Some(index) = &cache.wikidot_table_scan_index {
+                return Rc::clone(index);
+            }
+        }
+        let lowered = self.full_text_lowered();
+        let index = Rc::new(WikidotTableScanIndex::new(&lowered));
+        self.block_end_scan_cache
+            .borrow_mut()
+            .wikidot_table_scan_index = Some(Rc::clone(&index));
+        index
+    }
+
+    pub(crate) fn wikidot_table_region_end(
+        &self,
+        key: WikidotTableRegionScanKey,
+    ) -> Option<usize> {
+        self.block_end_scan_cache
+            .borrow()
+            .wikidot_table_region_end_memo
+            .borrow()
+            .get(&key)
+            .copied()
+    }
+
+    pub(crate) fn cache_wikidot_table_region_end_states(
+        &self,
+        keys: &[WikidotTableRegionScanKey],
+        end: usize,
+    ) {
+        let cache = self.block_end_scan_cache.borrow_mut();
+        let mut memo = cache.wikidot_table_region_end_memo.borrow_mut();
+        for key in keys {
+            memo.insert(*key, end);
+        }
     }
 
     /// A `[[/row]]` or `[[/table]]` on a bullet line is item text. The list

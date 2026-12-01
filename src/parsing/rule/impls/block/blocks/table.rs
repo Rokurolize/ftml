@@ -22,6 +22,7 @@ use super::merge_adjacent_native_lists;
 use super::prelude::*;
 use super::unwrap_wikidot_paragraph_after_explicit_list;
 use crate::parsing::ParserWrap;
+use crate::parsing::parser::{WikidotTableRegionScanKey, WikidotTableScanIndex};
 use crate::parsing::rule::impls::block::RULE_BLOCK;
 use crate::settings::WikitextMode;
 use crate::tree::{
@@ -925,16 +926,62 @@ fn last_cell_closer(haystack: &str) -> Option<(usize, usize)> {
     best
 }
 
-fn next_cell_closer(haystack: &str) -> Option<(usize, usize)> {
-    let mut best: Option<(usize, usize)> = None;
-    for needle in ["[[/cell]]", "[[/hcell]]"] {
-        if let Some(index) = find_ignore_ascii_case(haystack, needle)
-            && best.is_none_or(|(at, _)| index < at)
-        {
-            best = Some((index, needle.len()));
+enum TableRegionScanStep {
+    Next(WikidotTableRegionScanKey),
+    End(usize),
+}
+
+fn table_region_scan_step(
+    parser: &Parser<'_, '_>,
+    index: &WikidotTableScanIndex,
+    source: &str,
+    (search, mut depth, mut in_cell, mut first_end): WikidotTableRegionScanKey,
+) -> TableRegionScanStep {
+    let closer = WikidotTableScanIndex::first_at_or_after(&index.table_closers, search);
+    let opener = WikidotTableScanIndex::first_at_or_after(&index.table_openers, search);
+    let cell_closer = index
+        .first_cell_closer_at_or_after(search)
+        .map(|(position, _)| position);
+    let next = [closer, opener, cell_closer].into_iter().flatten().min();
+    let Some(next) = next else {
+        return TableRegionScanStep::End(first_end.unwrap_or(source.len()));
+    };
+
+    if cell_closer == Some(next) {
+        if depth == 0 {
+            in_cell = false;
         }
+        return TableRegionScanStep::Next((next + 2, depth, in_cell, first_end));
     }
-    best
+    if opener == Some(next) {
+        if let Some(close) = closer
+            && next < close
+            && table_head_completes(index, next, close)
+        {
+            depth += 1;
+        }
+        return TableRegionScanStep::Next((next + 2, depth, in_cell, first_end));
+    }
+    let Some(at) = closer else {
+        return TableRegionScanStep::End(first_end.unwrap_or(source.len()));
+    };
+    let after = at + "[[/table]]".len();
+    if depth == 0 && in_cell {
+        return TableRegionScanStep::Next((after, depth, in_cell, first_end));
+    }
+    let content_of_cell = source[after..].starts_with("||");
+    let qualifies = !parser.wikidot_byte_on_list_item_line(at) && !content_of_cell;
+    if depth == 0 {
+        if qualifies {
+            return TableRegionScanStep::End(at);
+        }
+    } else {
+        if qualifies && first_end.is_none() {
+            first_end = Some(at);
+        }
+        depth -= 1;
+    }
+    TableRegionScanStep::Next((after, depth, in_cell, first_end))
 }
 
 /// The table's own closer. A `[[/table]]` on a list line is item text, so it
@@ -944,82 +991,35 @@ fn next_cell_closer(haystack: &str) -> Option<(usize, usize)> {
 /// that table's end.
 fn legacy_table_region_end(parser: &Parser<'_, '_>, from: usize) -> usize {
     let source = parser.full_text().inner();
-    let mut depth = 0usize;
-    let mut in_cell = true;
-    let mut first_end = None;
-    let mut search = from;
-    while search < source.len() {
-        let rest = &source[search..];
-        let closer = find_ignore_ascii_case(rest, "[[/table]]").map(|rel| search + rel);
-        let opener = nested_table_opener(rest).map(|rel| search + rel);
-        let cell_closer = next_cell_closer(rest).map(|(rel, _)| search + rel);
-        let next = [closer, opener, cell_closer].into_iter().flatten().min();
-        let Some(next) = next else {
-            break;
-        };
-
-        if cell_closer == Some(next) {
-            if depth == 0 {
-                in_cell = false;
-            }
-            search = next + 2;
-            continue;
-        }
-        if opener == Some(next) {
-            if let Some(close) = closer
-                && next < close
-                && table_head_completes(source, next, close)
-            {
-                depth += 1;
-            }
-            search = next + 2;
-            continue;
-        }
-        let Some(at) = closer else {
-            break;
-        };
-        let after = at + "[[/table]]".len();
-        if depth == 0 && in_cell {
-            search = after;
-            continue;
-        }
-        let content_of_cell = source[after..].starts_with("||");
-        let qualifies = !parser.wikidot_byte_on_list_item_line(at) && !content_of_cell;
-        if depth == 0 {
-            if qualifies {
-                return at;
-            }
-        } else {
-            if qualifies && first_end.is_none() {
-                first_end = Some(at);
-            }
-            depth -= 1;
-        }
-        search = after;
+    let index = parser.wikidot_table_scan_index();
+    let initial = (from, 0, true, None);
+    if let Some(end) = parser.wikidot_table_region_end(initial) {
+        return end;
     }
-    first_end.unwrap_or(source.len())
+    let mut path = Vec::new();
+    let mut key = initial;
+    let end = loop {
+        if let Some(end) = parser.wikidot_table_region_end(key) {
+            break end;
+        }
+        path.push(key);
+        match table_region_scan_step(parser, &index, source, key) {
+            TableRegionScanStep::Next(next) => key = next,
+            TableRegionScanStep::End(end) => break end,
+        }
+    };
+    parser.cache_wikidot_table_region_end_states(&path, end);
+    end
 }
 
-fn nested_table_opener(source: &str) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut search = 0usize;
-    while let Some(rel) = find_ignore_ascii_case(&source[search..], "[[table") {
-        let at = search + rel;
-        let after = at + "[[table".len();
-        let boundary = bytes.get(after).is_none_or(|byte| {
-            !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        });
-        if boundary {
-            return Some(at);
-        }
-        search = at + 2;
-    }
-    None
-}
-
-fn table_head_completes(source: &str, opener: usize, closer: usize) -> bool {
-    let limit = (closer + "[[/table]]".len()).min(source.len());
-    find_ignore_ascii_case(&source[opener..limit], "]]").is_some()
+fn table_head_completes(
+    index: &WikidotTableScanIndex,
+    opener: usize,
+    closer: usize,
+) -> bool {
+    let limit = closer + "[[/table]]".len();
+    WikidotTableScanIndex::first_at_or_after(&index.right_brackets, opener)
+        .is_some_and(|brackets| brackets + 2 <= limit)
 }
 
 /// List runs before Tableadv and wraps a bullet line in list-end tokens.
@@ -1041,31 +1041,44 @@ fn legacy_some_cell_closer_reaches_row_uncached(
     from: usize,
 ) -> bool {
     let source = parser.full_text().inner();
+    let index = parser.wikidot_table_scan_index();
     let region_end = legacy_table_region_end(parser, from);
     let mut search = from;
-    while search < region_end {
-        let Some((rel, len)) = next_cell_closer(&source[search..region_end]) else {
-            return false;
-        };
-        let closer = search + rel;
-        let closer_end = closer + len;
-        let Some(row_rel) =
-            find_ignore_ascii_case(&source[closer_end..region_end], "[[/row]]")
+    let mut path = Vec::new();
+    let reaches = loop {
+        if search >= region_end {
+            break false;
+        }
+        let Some((closer, len)) = index
+            .first_cell_closer_at_or_after(search)
+            .filter(|(closer, len)| *closer < region_end && *closer + *len <= region_end)
         else {
-            return false;
+            break false;
         };
-        let row = closer_end + row_rel;
+        let key = (closer, region_end);
+        if let Some(reaches) = parser.wikidot_cell_row_scan(key) {
+            break reaches;
+        }
+        path.push(key);
+        let closer_end = closer + len;
+        let Some(row) =
+            WikidotTableScanIndex::first_at_or_after(&index.row_closers, closer_end)
+                .filter(|row| *row < region_end && *row + "[[/row]]".len() <= region_end)
+        else {
+            break false;
+        };
         let gap = &source[closer_end..row];
         if gap_is_space_or_quote_prefix(gap) {
             let on_list = parser.wikidot_byte_on_list_item_line(closer);
             let same_line = !gap.contains('\n') && !gap.contains('\r');
             if !on_list || same_line {
-                return true;
+                break true;
             }
         }
         search = closer_end;
-    }
-    false
+    };
+    parser.cache_wikidot_cell_row_scan_states(&path, reaches);
+    reaches
 }
 
 /// Quote prefixes are eaten before Tableadv runs. They are not list-end tokens.

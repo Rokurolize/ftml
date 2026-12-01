@@ -1056,6 +1056,21 @@ where
     }
 }
 
+fn discard_wikidot_link_target_controls<'a>(value: Cow<'a, str>) -> Cow<'a, str> {
+    if !value
+        .chars()
+        .any(|ch| is_discarded_control(ch) && ch != '\u{b}')
+    {
+        return value;
+    }
+    Cow::Owned(
+        value
+            .chars()
+            .filter(|&ch| !is_discarded_control(ch) || ch == '\u{b}')
+            .collect(),
+    )
+}
+
 fn discard_wikidot_link_label_controls<'a>(value: Cow<'a, str>) -> Cow<'a, str> {
     if !value
         .chars()
@@ -1205,7 +1220,7 @@ where
     if wikidot_target_has_discarded_control_in_scheme_prefix(raw_target.as_ref()) {
         return Err(parser.make_err(ParseErrorKind::InvalidUrl));
     }
-    let target = discard_wikidot_controls(raw_target);
+    let target = discard_wikidot_link_target_controls(raw_target);
     if target.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES {
         return Err(parser.make_err(ParseErrorKind::InvalidUrl));
     }

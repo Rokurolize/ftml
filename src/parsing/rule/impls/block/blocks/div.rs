@@ -728,8 +728,35 @@ where
             owner_end
         };
         let paragraph_safe = !line_started_after_physical_newline && !doc_start_bare;
+        let bytes = source.as_bytes();
+        let single_newline_before = line_started_after_physical_newline
+            && bytes.get(line_start.wrapping_sub(2)) != Some(&b'\n');
+        let column_zero = line_start == owner_start;
+        let previous_line_is_code_or_collapsible_close = line_start > 1 && {
+            let previous_end = line_start - 1;
+            let previous_start = source[..previous_end]
+                .rfind('\n')
+                .map_or(0, |offset| offset + 1);
+            source[previous_start..previous_end]
+                .trim_end_matches([' ', '\t', '\r'])
+                .to_ascii_lowercase()
+                .ends_with("[[/collapsible]]")
+                || source[previous_start..previous_end]
+                    .trim_end_matches([' ', '\t', '\r'])
+                    .to_ascii_lowercase()
+                    .ends_with("[[/code]]")
+        };
+        let bare_after_block = parser.wikidot_line_follows_block()
+            && arguments_empty
+            && single_newline_before
+            && column_zero
+            && previous_line_is_code_or_collapsible_close;
         if !paragraph_safe {
-            parser.mark_wikidot_div_literal_recovered();
+            if bare_after_block {
+                parser.mark_wikidot_bare_div_literal();
+            } else {
+                parser.mark_wikidot_div_literal_recovered();
+            }
         }
         let mut elements = vec![Element::Text(discard_wikidot_controls(
             elide_comments_from_literal(&source[literal_start..body_start]),
@@ -811,6 +838,14 @@ where
             merged
         };
         if restore_break {
+            elements.insert(0, Element::LineBreak);
+        }
+        if bare_after_block {
+            if let Some(Element::Text(text)) = elements.first_mut()
+                && let Some(stripped) = text.strip_prefix('\n')
+            {
+                *text = Cow::Owned(stripped.to_owned());
+            }
             elements.insert(0, Element::LineBreak);
         }
         let elements = match elements.len() {

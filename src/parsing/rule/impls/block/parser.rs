@@ -2758,7 +2758,7 @@ where
 
             let centered_div_close = parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-div"
+                && matches!(block_rule.name, "block-div" | "block-collapsible")
                 && parser.start_of_line()
                 && parser.current().token == Token::Equals
                 && parser

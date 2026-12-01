@@ -109,10 +109,6 @@ fn build_flat_split_segments<'t>(
     let mut bare: Vec<Element<'t>> = vec![split.close];
     bare.extend(split.rest);
     let mut bare_extended_by_rows = false;
-    // L8.5: a bare batch still carrying the closer (same-row rest)
-    // stays bare, but a fresh batch after a flush boundary (spaced
-    // blank, quote run) is a closed paragraph so following text
-    // cannot join its chunk.
     let flush_bare = |bare: &mut Vec<Element<'t>>,
                       segments: &mut Vec<(Vec<Element<'t>>, bool)>| {
         if bare.is_empty() {
@@ -710,7 +706,6 @@ enum BlankFollowerLead {
     Keep,
 }
 
-/// See the `BlankFollowerLead` documentation for the evidence.
 fn migrated_break_follower_after_blank_line(
     parser: &Parser<'_, '_>,
 ) -> BlankFollowerLead {
@@ -731,7 +726,6 @@ fn migrated_break_follower_after_blank_line(
             _ => break index,
         }
     };
-    // `1. q` opens a new ordered list rather than a paragraph.
     if remaining[first].token == Token::Identifier
         && remaining[first].slice.chars().all(|c| c.is_ascii_digit())
         && let Some(dot) = remaining.get(first + 1)
@@ -1419,12 +1413,6 @@ fn try_consume_fn<'r, 't>(
         {
             quote_run_active = false;
         }
-        // A crossed inline container keeps consuming past this row's line
-        // end; the remainder of the line it ran into still belongs to this
-        // quote row. Collect it here so a closer does not escape to the page
-        // root as an orphaned inline-scope partial. Only the rest of a
-        // *quoted* line at this row's depth is row content; a following
-        // unquoted (or shallower) line belongs to the outer parse.
         let tail_line_is_row_content = parser.settings().layout.legacy()
             && consumed_past_line
             && !matches!(
@@ -1503,8 +1491,6 @@ fn try_consume_fn<'r, 't>(
         let collapsible_row =
             matches!(elements.first(), Some(Element::Collapsible { .. }));
 
-        // A line carrying a flat block closer keeps its break (the closer
-        // consumed no break itself); flat heads already ate theirs.
         let wikidot_block_close_line = parser.settings().layout.legacy()
             && (elements.iter().any(|element| {
                 matches!(
@@ -1520,8 +1506,6 @@ fn try_consume_fn<'r, 't>(
                 .rev()
                 .find(|element| **element != Element::LineBreak)
                 .is_some_and(|element| matches!(element, Element::TabView(_)));
-        // A div that closes while a span is still open leaves that newline
-        // inside the span. A table or rule on the same kind of row does not.
         let span_owns_div_break = parser.settings().layout.legacy()
             && parser.in_wikidot_span_body()
             && elements.iter().any(|element| {
@@ -1667,8 +1651,6 @@ fn try_consume_fn<'r, 't>(
             let mut rest = elements.split_off(close_index);
             let close = rest.remove(0);
             trim_wikidot_flat_close_rest(&mut rest);
-            // Only a closer that ends its row (nothing follows it on that
-            // line) carries the row's break over to the unquoted line.
             let trailing_break = trailing_break && rest.is_empty();
             if first_row_depth.is_none() {
                 first_row_depth = Some(depth);
@@ -1809,8 +1791,6 @@ fn try_consume_fn<'r, 't>(
                 })
         {
             if depth == merge_depth && paragraph_safe {
-                // Merge: closer text + space + follower content, one row.
-                // (Both pops verified by the stack-top checks above.)
                 let _ = depths.pop();
                 if let Some((_, _, closer_row)) = depths.pop() {
                     let mut merged = Vec::new();
@@ -1828,9 +1808,6 @@ fn try_consume_fn<'r, 't>(
             } else if depth == merge_depth + 1
                 && let Some((_, _, closer_row)) = depths.iter_mut().rev().nth(1)
             {
-                // Demote: the closer stays bare before the nested run.
-                // Restore the break the paired-close handling popped
-                // above; the nested push eats the paired row's own break.
                 closer_row.paragraph_safe = false;
                 closer_row.paragraph_split = None;
                 if !matches!(
@@ -2261,11 +2238,6 @@ fn crossed_row_remainder(
         | Token::TableColumnRight => return None,
         _ => {}
     }
-    // The closer the nested collect just consumed may sit between the row
-    // prefix and the remainder (`> __tail`), so scan the prefix forward
-    // from the line start instead: quote markers at this depth, then a
-    // space. Anything else (deeper rows, non-quote lines, `>x` without a
-    // prefix space) stays stranded as today.
     let source = parser.full_text().inner();
     let pos = parser.current().span.start.min(source.len());
     let line_start = source[..pos].rfind('\n').map_or(0, |offset| offset + 1);
@@ -2364,13 +2336,6 @@ fn collect_native_blockquote_line<'r, 't>(
         elements.extend(chunk);
         escaped_units.extend(parser.take_quote_escaped_units());
 
-        // A rule (a color body on a quote cursor) can step past this row's
-        // line break and stop before consuming the rest of the deeper line.
-        // When that deeper line is itself a quote row whose marker the rule
-        // already stepped over, the remaining tokens are still this row's
-        // content; collect them instead of stranding them for the outer
-        // parser. Anything else (a break, the next quote row's marker, or an
-        // unquoted follower line) ends the row as before.
         if parser.current().span.start >= line_end {
             let at_break = matches!(
                 parser.current().token,
@@ -2400,10 +2365,6 @@ fn collect_native_blockquote_line<'r, 't>(
                 }
                 continue;
             }
-            // A rule (a color body on a quote cursor) can step past this
-            // row's line break and stop before consuming the rest of the
-            // deeper line (rbqres #1365): collect it rather than stranding
-            // it for the outer parser.
             if at_break || row_marker_ahead || !quoted_line {
                 return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units), errors);
             }
@@ -2633,10 +2594,6 @@ fn row_has_residual_list(row: &NativeQuoteRow<'_>) -> bool {
         .iter()
         .position(|element| matches!(element, Element::List { .. }))
     {
-        // A list that closed at this row's own depth (its end break kept on
-        // the row) leaves quote residue behind at the outer depth; a list
-        // closed deeper (all rows at the deeper depth) keeps the residue
-        // wrapped in a paragraph.
         Some(position) if position > 0 => {
             row.elements[..position]
                 .iter()
@@ -2789,8 +2746,6 @@ fn row_is_bare_literal_li_close(row: &NativeQuoteRow<'_>) -> bool {
     text.trim().eq_ignore_ascii_case("[[/li]]")
 }
 
-/// Whether a fresh-run row's elements are plain text (plus trailing
-/// breaks): paragraph formers the N1ROW merge may absorb or demote past.
 fn row_elements_are_plain_text(elements: &[Element<'_>]) -> bool {
     let mut saw_text = false;
     for element in elements {
@@ -2962,8 +2917,6 @@ fn merge_native_list_rows<'t>(
     insert_native_list_item(previous_list, depth, current_type, elements)
 }
 
-/// Whether a quote row consists solely of a definition list (plus an
-/// optional trailing line break), mirroring `native_list_element`.
 fn row_is_definition_list_row(row: &NativeQuoteRow<'_>) -> bool {
     matches!(
         row.elements.as_slice(),
@@ -3214,10 +3167,6 @@ fn push_native_quote_row<'t>(
     if wikidot && row.control_only {
         stack.mark_control_only_line();
     }
-    // A row carrying only a line break lifted from an all-empty explicit
-    // list arms the stack's empty-list state, as the top-level gather
-    // does, so the post-list break handling (bare neighbours, break
-    // collapse) applies in quote bodies too.
     if wikidot
         && !row.paragraph_safe
         && matches!(row.elements.as_slice(), [Element::LineBreak])
@@ -3274,8 +3223,6 @@ fn push_native_quote_row<'t>(
                 && counts.iter().map(|entry| entry.0).sum::<usize>() == row.elements.len()
         })
         .cloned();
-    // A row carrying a flat block closer leaves following content unwrapped
-    // and keeps its own trailing break (mirrors top-level closer lines).
     let wikidot_block_close_row = wikidot
         && (row.elements.iter().any(|element| {
             matches!(
@@ -3879,9 +3826,6 @@ mod tests {
     fn native_blockquote_definition_list_items_merge() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        // Real shape (theme:isolated-terminal-jp): consecutive definition
-        // lines inside a blockquote form ONE <dl> on live Wikidot, exactly
-        // as they do outside a blockquote.
         let mut input = String::from(
             "> **Credits:**\n> : **Terminus Font** : (c) 2010 X\n> : **Terminus (TTF)** : (c) 2011 Y\n> **License:** zzz\n",
         );
@@ -3901,7 +3845,6 @@ mod tests {
             "{html}"
         );
 
-        // A plain text line between definition lines still splits the list.
         let mut input = String::from("> : **A** : aaa\n> text\n> : **B** : bbb\n");
         crate::preprocess(&mut input);
         let tokenization = crate::tokenize(&input);

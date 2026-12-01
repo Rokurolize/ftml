@@ -38,8 +38,6 @@ fn try_consume_fn<'r, 't>(
     assert_step(parser, Token::LeftBlockAnchor)?;
 
     let whitespace = parser.get_token(Token::Whitespace, ParseErrorKind::RuleFailed)?;
-    // One whitespace character separates `[[#` from the name. Further
-    // characters belong to the name, so `[[#  a]]` is a spaced name.
     let surplus = if parser.settings().layout.legacy() {
         whitespace.chars().next().map_or_else(String::new, |first| {
             whitespace[first.len_utf8()..].to_owned()

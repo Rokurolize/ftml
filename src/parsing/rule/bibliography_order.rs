@@ -39,12 +39,8 @@
 /// what that means for text it would claim *inside* a bibliography body.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) enum BibliographyBodyFormation {
-    /// Ran before the body was joined, so its token is already in the body.
     BeforeJoin,
-    /// Runs after the join, and its pattern needs no line start and no newline.
     AfterJoinUnanchored,
-    /// Runs after the join but needs a line start or a newline. The joined body
-    /// has neither, so the construct never forms there.
     AfterJoinAnchored,
 }
 

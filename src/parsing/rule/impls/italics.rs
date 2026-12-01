@@ -248,11 +248,6 @@ fn has_ambiguous_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
 
-    // The first `//` decides: a crossed closer `//**` makes the pair
-    // ambiguous when bold was seen on the way, while a plain `//` closes these
-    // italics normally. Scanning past it would pair this opener with a later
-    // span's `//**`, swallowing everything in between (in a list, the following
-    // items too) and making every such span retry its neighbours.
     let tokens = parser.remaining();
     let mut saw_intermediate_bold = false;
     let mut open_blocks: Vec<String> = Vec::new();
@@ -279,11 +274,9 @@ fn has_ambiguous_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
             Token::LeftBlockEnd => {
                 let name = block_name_at(tokens, index);
                 if !is_block_name(&name) {
-                    // Literal text, not a block end.
                 } else if let Some(pos) = open_blocks.iter().rposition(|n| *n == name) {
                     open_blocks.truncate(pos);
                 } else {
-                    // The enclosing block ends before any crossed closer.
                     return false;
                 }
             }
@@ -352,11 +345,9 @@ fn has_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
             Token::LeftBlockEnd => {
                 let name = block_name_at(tokens, index);
                 if !is_block_name(&name) {
-                    // Literal text, not a block end.
                 } else if let Some(pos) = open_blocks.iter().rposition(|n| *n == name) {
                     open_blocks.truncate(pos);
                 } else {
-                    // The enclosing block ends before any crossed closer.
                     return false;
                 }
             }
@@ -408,9 +399,6 @@ mod tests {
 
     #[test]
     fn split_italics_opener_with_kept_segment_body_stays_literal() {
-        // The segment gate passes and its body is kept, so real text
-        // sits between the two s: not an italics opener, matching
-        // the text-level resolution live Wikidot performs.
         let (html, _errors) = render("/[[iftags +tale]]YES[[/iftags]]/word//");
         assert_eq!(html, "<p>/YES/word//</p>");
     }
@@ -448,10 +436,6 @@ mod tests {
 
     #[test]
     fn each_italic_bold_span_closes_at_its_own_closer() {
-        // The second case is EN from-120-s-archives-hub (source SHA-256
-        // 4919a9bc9c2eef4434204a694bbd373c282315f0ab1fb671dc0d3ffa11dd4eda), which
-        // Wikidot renders as `<em><strong>Warsaw Reconstruction Office</strong></em><br />
-        // <strong>GENIUS LOCI <em>DEPARTMENT</em></strong>`.
         for (input, expected) in [
             (
                 "//**A**// and //**B**//",
@@ -473,9 +457,6 @@ mod tests {
 
     #[test]
     fn italic_bold_list_items_stay_separate_in_bounded_time() {
-        // Reduced from EN vikander-kneed-technical-media-hub, a list of
-        // `//**Title**//` items. Pairing each opener with the next item's
-        // `//**` swallowed the items in between and took minutes to parse.
         const ITEM_COUNT: usize = 200;
         let input = "* //**Title**// by author\n".repeat(ITEM_COUNT);
 
@@ -507,11 +488,6 @@ mod tests {
 
     #[test]
     fn unmatched_italics_does_not_swallow_the_next_block() {
-        // Real shape from en everhue-art-hub: a collapsible whose body
-        // ends in a lone `//` line, followed by more collapsibles, one
-        // of which contains a paired `//`. The lone delimiter must not
-        // pair across the block boundary; Wikidot renders all three
-        // collapsibles.
         let (html, _errors) = render(concat!(
             "[[collapsible show=\"A\" hide=\"A\"]]
 ",

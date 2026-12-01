@@ -119,7 +119,6 @@ where
         return Err(parser.make_err(ParseErrorKind::InvalidUrl));
     }
 
-    // Determine if this is an anchor link or fake link
     let url = if url.is_empty() {
         Cow::Borrowed("javascript:;")
     } else {
@@ -247,11 +246,6 @@ where
     let source = parser.full_text().inner();
     let start = parser.current().span.start;
 
-    // A label with no closer walks to the end of the token stream and fails
-    // with `EndOfInput`; the rule attempt is rolled back, so every later
-    // `[#` opener rescans the same unclosed tail (quadratic). When no token
-    // that could stop the walk exists at or after `start`, reproduce the
-    // exact end-of-input failure without the repeated walk.
     if parser.anchor_label_reaches_input_end(start) {
         parser.jump_to_input_end();
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
@@ -398,9 +392,6 @@ mod tests {
 
     #[test]
     fn unclosed_anchor_labels_keep_the_end_of_input_failure() {
-        // The unclosed-label fast path must reproduce the exact error the
-        // full token walk produced: `EndOfInput`, under the anchor rule, at
-        // the trailing token, once per attempted opener.
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = "[# x ".repeat(8);

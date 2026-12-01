@@ -161,8 +161,6 @@ fn parse_list_block_impl<'r, 't>(
     assert!(!flag_star, "List block doesn't allow star flag");
     assert_block_name(block_rule, name);
 
-    // Drop anchor-chrome strays from lists whose returns never ran;
-    // entries of still-open outer lists are shallower and survive.
     if wikidot {
         parser.drop_wikidot_list_anchor_chromes_at(parser.wikidot_li_pairing_depth());
         parser.drop_wikidot_run_formations_at(parser.wikidot_li_pairing_depth());
@@ -239,8 +237,6 @@ fn parse_list_block_impl<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    // Depth-1 explicit lists in an advanced table cell get a stable
-    // ordinal for cross-li break relocation (see `wikidot_div_list_ordinal`).
     let this_list_ordinal = if wikidot
         && parser.wikidot_li_pairing_depth() == 1
         && parser.in_wikidot_advanced_table_cell_body()
@@ -460,9 +456,6 @@ fn parse_list_block_impl<'r, 't>(
 
     let content_follows = wikidot_content_follows(parser.remaining());
 
-    // Cross-li splice transfer keeps the emptied yielding item in `items`
-    // so same-list truncation and whole-list ejection below can address
-    // it. Only when the fallback transfer actually fired.
     let cross_keep_empty = wikidot
         && parser.wikidot_explicit_list_yield_tail_peek()
         && parser.has_wikidot_li_tail_transfer()
@@ -487,8 +480,6 @@ fn parse_list_block_impl<'r, 't>(
                     ListItem::Elements { elements, .. } if elements.is_empty()
                 );
                 if empty_partial {
-                    // NLFG (G): still shields the b5 gate below exactly as
-                    // when the empty partial was skipped.
                     skipped_empty_partial = true;
                 }
                 if !empty_partial || cross_keep_empty || wikidot {
@@ -689,11 +680,6 @@ fn parse_list_block_impl<'r, 't>(
         deeper_blank_before_content,
     );
 
-    // NLFG (G): drop the still-empty boundary items kept above; an
-    // all-empty list dissolves through the `items.is_empty()` path below,
-    // exactly as when the empty items were skipped during the loop. When
-    // the cross-li splice is armed the kept empties are the splice's own
-    // bookkeeping and are left in place.
     if wikidot && !flag_score && !cross_keep_empty {
         items.retain(|item| {
             !matches!(
@@ -752,11 +738,6 @@ fn parse_list_block_impl<'r, 't>(
         }
     }
 
-    // The div list's ordinal is recorded as soon as any list owning the
-    // div item assembles, even before the yielding list is parsed, so
-    // cell-stage break relocation can find it. The pairing scan starts
-    // just after the `[[ul]]` head, so this list's direct li heads sit
-    // at scan depth 0.
     if wikidot
         && this_list_ordinal.is_some()
         && let Some(div_opener) = parser.wikidot_cell_div_li_opener()
@@ -770,10 +751,6 @@ fn parse_list_block_impl<'r, 't>(
         }
     }
 
-    // Cross-li splice transfer (list-assembly half): eject the yielding
-    // list's content strictly after the first div item. Same-list keeps
-    // the prefix and stashes the intermediates; a separate yielding list
-    // ejects whole under the outer-wrap slot.
     if wikidot
         && parser.wikidot_explicit_list_yield_tail_peek()
         && parser.has_wikidot_li_tail_transfer()
@@ -811,8 +788,6 @@ fn parse_list_block_impl<'r, 't>(
                 }
                 Some(_) => {}
                 None => {
-                    // Separate yielding list: eject whole, suppress the
-                    // cell element, stash the outer for re-wrapping.
                     let outer = Element::List {
                         ltype: list_type,
                         items: std::mem::take(&mut items),
@@ -823,7 +798,6 @@ fn parse_list_block_impl<'r, 't>(
                     };
                     parser.set_wikidot_cross_li_outer(outer);
                     parser.set_wikidot_cross_li_fired();
-                    // Keep the yielding out of the cell: return no element.
                     return ok!(false; Elements::None, errors);
                 }
             }
@@ -831,8 +805,6 @@ fn parse_list_block_impl<'r, 't>(
             items.last(),
             Some(ListItem::Elements { elements, .. }) if elements.is_empty()
         ) {
-            // Heads do not line up (literal items in play): restore the
-            // pre-cross behaviour by dropping the kept empty yielding item.
             items.pop();
         }
     }
@@ -948,16 +920,10 @@ fn parse_list_block_impl<'r, 't>(
         && !parser.body_end_boundary_accepts("iftags")
         && !parser.has_pending_iftags_end_ahead()
     {
-        // Try to absorb consecutive native run items of the same type.
-        // Skip only the closer's own line break (not a paragraph break).
         let mut absorb = (**parser).clone();
-        // Position: after the closer was consumed by get_body_elements.
-        // If we're at a line break, step past it to reach the next line.
         if absorb.current().token == Token::LineBreak {
             let _ = absorb.step();
         }
-        // Only rejoin if the next line starts a matching native list item
-        // (no paragraph break intervened).
         if absorb.start_of_line()
             && matches!(
                 absorb.current().token,
@@ -994,9 +960,7 @@ fn parse_list_block_impl<'r, 't>(
                             } if extra_lt == rejoin_ltype => {
                                 base_items.extend(extra_items);
                             }
-                            _ => {
-                                // Unexpected structure from RULE_LIST; do not absorb.
-                            }
+                            _ => {}
                         }
                     }
                     if !extra_errors.is_empty() {
@@ -1029,7 +993,6 @@ fn parse_list_block_impl<'r, 't>(
     // does content inside a kept iftags gate body (kept-gate pin: boundary
     // or still-pending designated end).
     record_wikidot_explicit_list_end(parser);
-    // The escaped tail renders right after the list's close element.
     if let Some(escape_tail) = escape_tail {
         // BRIEF-MF65b: the closing list's anchor chrome — the first
         // formation's — renders after the escaped region in live (input
@@ -1221,8 +1184,6 @@ fn parse_list_block_impl<'r, 't>(
         && !anchor_chromes.is_empty()
         && stash_chrome == WikidotStashFollowerChrome::KeepClosed
     {
-        // Content path (heading/hr/quote followers): the chrome is emitted
-        // closed before the follower block.
         let mut anchor_chromes = anchor_chromes;
         for chrome in &mut anchor_chromes {
             if let Element::List {
@@ -1281,9 +1242,7 @@ fn wikidot_li_wrap_enclosing(parser: &Parser<'_, '_>, from_byte: usize) -> bool 
     wikidot_list_wrap_gates(parser, from_byte).wrap_enclosing
 }
 
-/// The two item-assembly gates that share the enclosing-list follower scan.
 struct WikidotListWrapGates {
-    /// Whether the items paragraph-wrap their post-heading trailing chunk.
     wrap_enclosing: bool,
     /// Whether the PU81 mid join also runs inside an enclosing flat frame or
     /// advanced table cell (BRIEF-DIVMID). Live keeps text between two
@@ -1472,8 +1431,6 @@ fn inline_wikidot_sublist_item<'t>(items: &mut Vec<ListItem<'t>>) {
     }
 }
 
-/// Whether the list head token starts its own line (only indentation before
-/// it). A head after a list/quote marker belongs to a lost-owner formation.
 fn wikidot_list_head_is_own_line(source: &str, head_byte: usize) -> bool {
     let line_start = source[..head_byte]
         .rfind('\n')
@@ -1706,9 +1663,6 @@ fn join_wikidot_mid_list_literals<'t>(
     }
 }
 
-/// Wraps one pending paragraph-safe run as a paragraph, dropping the
-/// run's trailing breaks (they belong to line separation, not the
-/// paragraph body).
 fn push_wikidot_mid_list_paragraph<'t>(
     item_elements: &mut Vec<Element<'t>>,
     run: &mut Vec<Element<'t>>,
@@ -2138,7 +2092,6 @@ fn unowned_dissolve_unwrap<'t>(
     elements: &mut Vec<Element<'t>>,
     _li_attributes: &AttributeMap<'t>,
 ) -> Option<Vec<Vec<Element<'t>>>> {
-    // Sole-element: the entire li body is the dissolved run list.
     if elements.len() == 1
         && let Some(Element::List {
             items,
@@ -2238,7 +2191,6 @@ fn unowned_dissolve_unwrap<'t>(
 fn wikidot_li_body_ends_with_dissolved_bare_div(source: &str) -> bool {
     fn bare_marker_line(line: &str) -> Option<&str> {
         let mut text = line.trim();
-        // Strip quote and native-list prefixes.
         loop {
             let trimmed = text.trim_start_matches([' ', '\t', '>']);
             if trimmed == text {
@@ -2246,8 +2198,6 @@ fn wikidot_li_body_ends_with_dissolved_bare_div(source: &str) -> bool {
             }
             text = trimmed;
         }
-        // Strip repeated native-list markers (`* * [[/div]]` is a bare
-        // marker line too).
         loop {
             let mut stripped = false;
             for marker in ["* ", "# "] {
@@ -2292,8 +2242,6 @@ fn wikidot_li_body_ends_with_dissolved_bare_div(source: &str) -> bool {
     let Some(name) = close_inner.strip_prefix('/') else {
         return false;
     };
-    // Only pairs whose formation actually forms (note, collapsible) or
-    // dissolves (bare div) keep the break; code/html pairs stay literal.
     if !matches!(name, "div" | "note" | "collapsible") {
         return false;
     }
@@ -2345,8 +2293,6 @@ fn wikidot_li_body_ends_with_empty_native_marker(source: &str) -> bool {
     };
     let line = line.trim_end_matches('\r');
     let trimmed_start = line.trim_start_matches([' ', '\t']);
-    // `* ` or `# ` (marker + at least one space) with no further content.
-    // `*` / `#` alone is NOT an empty marker line that takes the break.
     let rest = if let Some(r) = trimmed_start.strip_prefix("* ") {
         r
     } else if let Some(r) = trimmed_start.strip_prefix("# ") {
@@ -2445,8 +2391,6 @@ fn note_list_would_take_enclosing_closer<'r, 't>(
 where
     'r: 't,
 {
-    // The enclosing list has to have opened inside this footnote. A list
-    // that is still open from outside the footnote keeps its own closer.
     let Some(depth_at_footnote) = parser.list_depth_at_footnote() else {
         return false;
     };
@@ -2524,7 +2468,6 @@ where
     closers
 }
 
-/// `Some(true)` is an opener, `Some(false)` a closer, of `kind`.
 fn list_marker_at(text: &str, start: usize, kind: &str) -> Option<bool> {
     let rest = text.get(start..)?;
     let (closer, name_at) = if let Some(rest) = rest.strip_prefix("[[/") {
@@ -2658,9 +2601,6 @@ fn parse_list_item<'r, 't>(
         let source_end = parser.current().span.start;
         let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_LI);
         let (segments, errors, _) = body.into();
-        // Cross-li splice transfer trigger (first-wins, cell-scoped): a
-        // completed `[[div]]` pair inside this item's body arms the later
-        // yielding item in the same cell.
         if wikidot
             && parser.in_wikidot_advanced_table_cell_body()
             && parser.wikidot_cell_div_li_opener().is_none()
@@ -2791,9 +2731,6 @@ fn parse_list_item<'r, 't>(
         if fused_close {
             elements.push(text!("]"));
         }
-        // Post-yield row-tail items eject as foster content (see the
-        // post_yield_scope decision above); keep placement before the
-        // run-formation splits, which are list-item specific.
         if post_yield_scope {
             let element = Element::Partial(PartialElement::WikidotFoster(elements));
             return success_elements_with_paragraph_safety(false, element, errors);
@@ -2804,7 +2741,6 @@ fn parse_list_item<'r, 't>(
         if parser.take_wikidot_li_unowned_dissolve_at(body_start, source_end)
             && let Some(mut output) = unowned_dissolve_unwrap(&mut elements, &attributes)
         {
-            // output[0] replaces this li's elements; rest are sibling partials
             if output.len() == 1 {
                 elements = output.pop().unwrap();
             } else {
@@ -2949,16 +2885,12 @@ fn parse_list_item<'r, 't>(
             }
             _ => None,
         };
-        // The escape requires a recorded explicit-list end inside this body
-        // (the completing pair's closer); see the comment above.
         let completing_pair_in_body = !parser
             .wikidot_explicit_list_ends_between(body_start, source_end)
             .is_empty();
         let escaped_items = escaped_items.filter(|_| completing_pair_in_body);
         if let Some(tail_items) = escaped_items {
             elements.truncate(core_end - 1);
-            // The removed tail list's leading line break joins the escaped
-            // items, matching the break the enclosing list puts between items.
             let element =
                 Element::Partial(PartialElement::ListItem(ListItem::Elements {
                     elements,
@@ -2976,16 +2908,6 @@ fn parse_list_item<'r, 't>(
                 errors,
             );
         }
-        // Item-level closer escape (d6-24.3): the completing explicit-list
-        // pair can end a run formation in the middle of the tail list, with
-        // the items after its closer belonging to the enclosing list while
-        // the items before it stay in this item. Unlike the whole-tail
-        // escape above, the head list may carry a block frame (the d6-24
-        // note), so only the tail is required to be plain; the split itself
-        // is purely positional — the first recorded explicit-list end inside
-        // this body that straddles the tail items' borrowed-text offsets.
-        // No end (a lone closer, lihoist p19) or no straddle (the note-split
-        // pin) means no escape.
         let partial_escape: Option<(usize, Vec<ListItem<'t>>)> =
             match &elements[..core_end] {
                 [
@@ -3164,8 +3086,6 @@ fn parse_list_item<'r, 't>(
 /// A blank before a nested list opener, after item text, at the item end, or
 /// inside a literal block body all reject the crossed pair.
 fn wikidot_li_body_has_inner_blank_line(source: &str) -> bool {
-    // The body slice ends right before the closer; its final newline is the
-    // line break that put the closer on its own line, not a blank line.
     let body = source.strip_suffix('\n').unwrap_or(source);
     let mut nested_lists = 0i32;
     let mut seen_content = false;
@@ -3188,7 +3108,6 @@ fn wikidot_li_body_has_inner_blank_line(source: &str) -> bool {
     false
 }
 
-/// Net change in nested explicit-list depth across one source line.
 fn explicit_list_depth_delta(line: &str) -> i32 {
     let lowered = line.to_ascii_lowercase();
     let mut delta = 0i32;
@@ -3251,8 +3170,6 @@ fn segment_has_block_marker(segment: &[Element]) -> bool {
         .any(|element| matches!(element, Element::Text(text) if text.contains("[[")))
 }
 
-/// Whether a post-list run carries visible content. Inline-format
-/// containers count; bare breaks and inline-format control partials do not.
 fn post_list_run_has_content(run: &[Element]) -> bool {
     run.iter().any(|element| match element {
         Element::LineBreak | Element::LineBreaks(_) => false,
@@ -3263,8 +3180,6 @@ fn post_list_run_has_content(run: &[Element]) -> bool {
     })
 }
 
-/// Document-final chunk flags for a post-list run assembly: the literal
-/// (marker-carrying) signal and the narrower plain-run signal.
 #[derive(Clone, Copy)]
 struct DocFinalSignals {
     literal: bool,
@@ -3622,10 +3537,6 @@ fn post_list_run_is_bare_literal_pair(run: &[Element]) -> bool {
     saw_pair
 }
 
-/// lihoist p23: a depth-2+ marker line (e.g. `** deep`) becomes its own
-/// paragraph segment when a list follows it in the segment or a starred
-/// list pair formation closes inside the body; otherwise it stays a bare
-/// continuation (g2-style).
 fn wrap_inline_line_after_list(
     segment: &mut Vec<Element>,
     formation_present: bool,
@@ -3744,8 +3655,6 @@ fn wrap_inline_line_after_list(
             continue;
         }
         if deep_paragraph {
-            // The break that ended the deep line does not belong inside its
-            // paragraph (p23-after-item).
             while matches!(run.last(), Some(Element::LineBreak)) {
                 run.pop();
             }
@@ -3809,7 +3718,6 @@ fn wikidot_li_trailing_text_is_unformed_scored_head(elements: &[Element]) -> boo
     for element in elements.iter().rev() {
         match element {
             Element::LineBreak | Element::LineBreaks(_) if run.is_empty() => {}
-            // The dissolved close of the unformed head line itself.
             Element::Partial(crate::tree::PartialElement::WikidotBlockClose(
                 crate::tree::WikidotBlockCloseKind::Div { scored: true, .. },
             )) if run.is_empty() => {}
@@ -3827,11 +3735,6 @@ fn wikidot_li_trailing_text_is_unformed_scored_head(elements: &[Element]) -> boo
     name_len > 0 && rest.as_bytes().get(name_len) == Some(&b'_')
 }
 
-/// Follower set for the break a nested list leaves before a formed
-/// block in an item body (probes muse-probe-colmod-*). Deliberately not
-/// the same set as `wikidot_li_break_kept_after_block`: live drops the
-/// break before code, align, and tabview blocks, and keeps it before
-/// headings and rules.
 fn wikidot_li_break_kept_before_block(element: &Element) -> bool {
     match element {
         Element::Container(container) => matches!(
@@ -3867,7 +3770,6 @@ fn wikidot_li_trailing_break_dropped_after_block_blank(element: &Element) -> boo
     }
 }
 
-/// Drop trailing break in normal case (no trailing blank)
 fn wikidot_li_trailing_break_dropped_after_block_always(element: &Element) -> bool {
     matches!(
         element,
@@ -3930,9 +3832,6 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str) -> bool {
             stream.replace_range(open_rel..end, "");
         }
     }
-    // Remove `[[li]]` openers (with leading-blank trim) and `[[/li]]`.
-    // Removing a lone-on-its-line tag must not synthesize a blank line:
-    // swallow the following newline run with the tag.
     loop {
         let lower = stream.to_ascii_lowercase();
         let Some(open_rel) = lower.find("[[li") else {
@@ -3949,7 +3848,6 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str) -> bool {
             break;
         };
         let mut end = after_name + tag_end_rel + 2;
-        // Trim the following item's leading blank lines.
         let mut rest = &stream[end..];
         loop {
             if let Some(stripped) = rest.strip_prefix('\n') {
@@ -3977,15 +3875,11 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str) -> bool {
             break;
         };
         let mut end = close_rel + tag_end_rel + 2;
-        // Join across the close: swallow one following newline so removing
-        // the tag cannot synthesize a blank line.
         if stream.as_bytes().get(end) == Some(&b'\n') {
             end += 1;
         }
         stream.replace_range(close_rel..end, "");
     }
-    // Chunk split: blank line or `[[/ul]]`/`[[/ol]]` ends a chunk. Bare iff
-    // no later chunk holds non-tag content.
     let lower = stream.to_ascii_lowercase();
     let mut separators = Vec::new();
     for pat in ["[[/ul]]", "[[/ol]]"] {
@@ -4011,16 +3905,11 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str) -> bool {
     }
     separators.sort_unstable();
     separators.dedup();
-    // Later chunks are those after the first separator.
     let Some(&first) = separators.first() else {
         return true;
     };
-    // Skip the separator itself: advance past its end.
     let rest = &stream[first..];
-    // Determine separator end: list close or blank line's second newline.
     let lower_rest = rest.to_ascii_lowercase();
-    // Blank separators are stored at the second newline's index, so the
-    // separator ends one byte after `first`; list closes end after `]]`.
     let sep_end =
         if lower_rest.starts_with("[[/ul]]") || lower_rest.starts_with("[[/ol]]") {
             7
@@ -4029,14 +3918,12 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str) -> bool {
         };
     let mut chunk_start = first + sep_end.min(rest.len());
     while chunk_start < stream.len() {
-        // Find next separator at/after chunk_start (excluding `first`).
         let next_sep = separators
             .iter()
             .copied()
             .find(|&sep| sep > first && sep >= chunk_start);
         let chunk_end = next_sep.unwrap_or(stream.len());
         let chunk = &stream[chunk_start..chunk_end];
-        // Strip remaining `[[...]]` tags; content = non-whitespace.
         let mut content = chunk.to_string();
         loop {
             let cl = content.to_ascii_lowercase();
@@ -4187,8 +4074,6 @@ fn assemble_wikidot_li_segments<'t>(
             && pair[1].first().is_some_and(Element::paragraph_safe);
         joins.push(boundary);
     }
-    // The slice includes the closer. A newline before that closer means
-    // the closer sits on the next line.
     let lowered = source.to_ascii_lowercase();
     let body_before_close = lowered
         .rfind("[[/li")
@@ -4224,9 +4109,6 @@ fn assemble_wikidot_li_segments<'t>(
         if index > 0 && joins[index - 1] {
             elements.push(Element::LineBreak);
         } else if index > 0 {
-            // Blank-line segment boundaries inside a flat-shell body are
-            // paragraph boundaries for the post-heading wrap below; the
-            // empty-text marker is consumed there and never renders.
             elements.push(Element::Text(std::borrow::Cow::Borrowed("")));
         }
         // Live merges this run bare only in the document-final paragraph chunk
@@ -4471,11 +4353,6 @@ fn wrap_post_heading_segments<'t>(
         })
     }
 
-    // A footnote reference in the item keeps the trailing run bare on live
-    // (muse-probe-ad75-c1..c5 and the pool cases: any `[[footnote]]` ref in
-    // the item suppresses the paragraph wrap), as does parsing the item
-    // inside a footnote definition body. Walk the assembled elements for a
-    // footnote element so cell-nested refs count too.
     fn subtree_has_footnote(elements: &[Element<'_>]) -> bool {
         fn visit(element: &Element<'_>) -> bool {
             matches!(element, Element::Footnote(_)) || {
@@ -4495,16 +4372,10 @@ fn wrap_post_heading_segments<'t>(
     let suppress_trail = suppress_trail || subtree_has_footnote(elements);
 
     enum Flush {
-        /// A block that can resume paragraph flow (hr, separator, math, quote,
-        /// note/div/collapsible formed in the item, or another heading).
         Soft,
-        /// A table line: the chunk directly before it stays bare.
         BeforeTable,
-        /// A blank-line segment boundary: wrapped only under a frame.
         SegmentGap,
-        /// A code or align block: wraps the chunk before it, then latches.
         CodeOrAlign,
-        /// End of the item body.
         End,
         BeforeMath,
     }
@@ -4891,8 +4762,6 @@ fn multi_formation_escape<'t>(
     {
         return None;
     }
-    // The first numbered lost-owner formation sits inside the first item;
-    // its flipped list is the item's first non-explicit list.
     let first_list = match items.first() {
         Some(ListItem::Elements { elements, .. }) => {
             elements.iter().position(|element| {
@@ -4914,7 +4783,6 @@ fn multi_formation_escape<'t>(
         _ => return None,
     };
     if kept_len == split && items.len() == 1 {
-        // Nothing follows the first formation.
         return None;
     }
     let (elements, attributes) = match std::mem::replace(
@@ -5267,9 +5135,6 @@ mod tests {
 
     #[test]
     fn scored_block_keeps_terminal_line_break() {
-        // Live keeps the item-final break when the closer sits on its
-        // own line (probe muse-probe-colmod-w1-loose-text-scored
-        // renders <li>Alpha<br></li>); only the leading break goes.
         with_parse(
             r#"[[ul_]]
 [[li]]

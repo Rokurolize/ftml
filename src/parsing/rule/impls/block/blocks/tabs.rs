@@ -109,8 +109,6 @@ fn wikidot_find_failed_opener(lower: &[u8], from: usize) -> Option<(usize, usize
         }
     }
 
-    // A tab opener whose head holds a lone `]` fails too (`[[tab a]b]]`): the
-    // opener stays literal but the surrounding tabview still forms.
     let mut offset = from;
     while offset + 5 <= lower.len() {
         if &lower[offset..offset + 5] == b"[[tab"
@@ -759,9 +757,6 @@ fn parse_tabview<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::TabViewEmpty));
     }
 
-    // Tabs whose opener lives in a later quote segment stay in the nav but
-    // render their panel outside the navset (the bare panel element was
-    // already placed in that segment by parse_tab).
     if !remote_ordinals.is_empty() {
         let mut ordinal = 0usize;
         for item in items.iter_mut() {
@@ -1059,14 +1054,11 @@ fn restore_wikidot_tabview_split_state<'r, 't>(
     }
 }
 
-/// Where the physical line ended after a tab head's residual closer text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TabLeftoverGap {
     /// The tab body starts on the following physical line: live keeps the
     /// residual text and that body line in one paragraph separated by a break.
     Line,
-    /// A blank line separates the residual from the body: the residual is its
-    /// own paragraph.
     Paragraph,
 }
 
@@ -1390,11 +1382,6 @@ where
     tab_title_scoped_block_unit(parser, rule.name)
 }
 
-/// Bounded direct equivalent of `tab_title_token_block_name(&tokens, 0, …)`
-/// where `tokens` would be `once(parser.current()).chain(parser.remaining())`:
-/// the virtual index `i ≥ 1` is `parser.remaining()[i - 1]`. Reads at most the
-/// first three tokens and so avoids materializing the whole remaining stream
-/// just to inspect the head name.
 fn tab_title_head_block_name<'r, 't>(
     parser: &Parser<'r, 't>,
     layout: crate::layout::Layout,
@@ -1613,8 +1600,6 @@ where
     'r: 't,
 {
     let layout = parser.settings().layout;
-    // Bounded head check first: only footnote-headed titles need the full
-    // remaining-stream snapshot the depth scans below read from.
     match tab_title_head_block_name(parser, layout) {
         Some("block-footnote" | "block-footnote-block") => {}
         _ => return TabTitleFootnote::NotFootnote,
@@ -2033,9 +2018,6 @@ fn finish_tab_label_at_construct<'r, 't>(
     copied_until: usize,
     saw_unit: bool,
 ) -> Result<(std::borrow::Cow<'t, str>, Option<&'t str>, bool), ParseError> {
-    // Copied `'r` references: iterating them while stepping `parser` below is
-    // equivalent to iterating the former whole-stream snapshot — the parser
-    // only moves its own field pointers; the tokenization is untouched.
     let cur = parser.current();
     let rem = parser.remaining();
     for token in std::iter::once(cur).chain(rem) {

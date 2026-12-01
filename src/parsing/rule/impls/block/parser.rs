@@ -54,16 +54,10 @@ pub(crate) enum BlockBodyStart {
     NextPhysicalLine,
 }
 
-/// BF79 (e-residual): what a stash-formed list's anchor chrome does in
-/// front of the following content. See
-/// `Parser::wikidot_stash_follower_chrome`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WikidotStashFollowerChrome {
-    /// No follower (end of input): keep the current unclosed chrome.
     EndOfInput,
-    /// Emit the chrome closed (`</li></ul>`) before the follower block.
     KeepClosed,
-    /// Drop the chrome entirely.
     Drop,
 }
 
@@ -116,11 +110,6 @@ enum UnquotedCloseTerminator {
     QuotedLi,
 }
 
-/// Follower classification for the BRIEF-NI91 headless divert: the row
-/// after the depth-0 close decides whether the divert fires. Blank
-/// lines are transparent only before text and end-of-input; a blank
-/// before a quoted, list, or block row keeps the shell path, as does
-/// any block row itself (unprobed territory).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeadlessCloseFollower {
     Eof,
@@ -135,16 +124,10 @@ enum HeadlessCloseFollower {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoblankLic {
     None,
-    /// Same-depth or non-canonical prefix kept as-is: the list-close
-    /// surplus below glues bare (the same-depth prefix renders nothing).
     SameLevel,
-    /// Deeper prefix synthesized to `>`-minus-1: the list-close surplus
-    /// below space-joins the visible `>`s.
     Deeper,
 }
 
-/// Token window the `[[iftags]]` pairing scan may look at, matching the
-/// window the previous pairing dynamic program was built over.
 const IFTAGS_PAIRING_WINDOW: usize = 8192;
 
 #[cfg(test)]
@@ -168,13 +151,6 @@ fn count_iftags_pairing_scan_step() {
     IFTAGS_PAIRING_SCAN_STEPS.with(|steps| steps.set(steps.get() + 1));
 }
 
-/// The token window `[[iftags]]` pairing scans, materialized lazily.
-///
-/// The pairing scan walks the body left to right and only needs the tokens it
-/// visits, so the window grows on demand instead of copying the whole
-/// 8192-token window once per gate head. Extension stops at exactly the same
-/// places the old eager window did (input end, the 8192-token cap, or a failed
-/// step), so truncated windows keep behaving identically.
 struct IftagsPairingWindow<'r, 't> {
     tokens: Vec<&'r ExtractedToken<'t>>,
     scan: Parser<'r, 't>,
@@ -194,7 +170,6 @@ impl<'r, 't> IftagsPairingWindow<'r, 't> {
         }
     }
 
-    /// Append tokens until `index` is inside the window or it cannot grow.
     fn extend_to(&mut self, index: usize) {
         while self.tokens.len() <= index && !self.done {
             let token = self.scan.current();
@@ -211,7 +186,6 @@ impl<'r, 't> IftagsPairingWindow<'r, 't> {
         }
     }
 
-    /// Materialize the rest of the window, for the span probes that scan it.
     fn fill(&mut self) {
         if self.capped {
             self.unbounded = true;
@@ -221,16 +195,11 @@ impl<'r, 't> IftagsPairingWindow<'r, 't> {
         self.extend_to(usize::MAX);
     }
 
-    /// Materialize token `index` when the window can still grow; true if
-    /// the token is inside the window afterwards.
     fn ensure(&mut self, index: usize) -> bool {
         self.extend_to(index);
         if self.tokens.get(index).is_some() {
             return true;
         }
-        // The fixed window is a lookahead bound, not a correctness bound. A
-        // gate whose closer sits beyond it must still pair, so continue the
-        // walk unbounded rather than failing the whole block literal.
         if self.capped {
             self.unbounded = true;
             self.capped = false;
@@ -288,7 +257,6 @@ fn lazy_named_block_head_end<'r, 't>(
     }
 }
 
-/// [`named_block_end_head_end`] over a lazily materialized window.
 fn lazy_named_block_end_head_end<'r, 't>(
     window: &mut IftagsPairingWindow<'r, 't>,
     start: usize,
@@ -328,7 +296,6 @@ fn lazy_named_block_end_head_end<'r, 't>(
     }
 }
 
-/// [`iftags_end_head_end`] over a lazily materialized window.
 fn lazy_iftags_end_head_end<'r, 't>(
     window: &mut IftagsPairingWindow<'r, 't>,
     start: usize,
@@ -371,11 +338,6 @@ fn lazy_iftags_end_head_end<'r, 't>(
     }
 }
 
-/// [`protected_span_end`] over a lazily materialized window.
-///
-/// Only raw spans (and raw block heads) scan ahead, and those need the whole
-/// window; every other token ends the span check immediately, so a gate-heavy
-/// page never pays for the window it does not look at.
 fn lazy_protected_span_end<'r, 't>(
     source: &str,
     window: &mut IftagsPairingWindow<'r, 't>,
@@ -400,8 +362,6 @@ fn lazy_protected_span_end<'r, 't>(
     }
 }
 
-/// Whether the block head at `start` opens one of the raw block spans
-/// [`raw_block_span_end`] handles (same name test, without the span scan).
 fn raw_block_span_name<'r, 't>(
     window: &mut IftagsPairingWindow<'r, 't>,
     start: usize,
@@ -786,8 +746,6 @@ fn wikidot_body_requires_end_head(block_rule: &BlockRule) -> bool {
     )
 }
 
-/// The next `\r` or `\n` at or after `start`, with the same monotone reuse as
-/// the block-close scan.
 fn find_line_break_marker(
     source: &str,
     slot: &mut Option<(usize, Option<usize>)>,
@@ -882,30 +840,13 @@ type WikidotHeadArgumentsFn = for<'t> fn(&CommentElidedText<'t>) -> Arguments<'t
 /// How a Wikidot block head ends, derived from live Wikidot.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum WikidotHeadScan {
-    /// The opener must be alone on its line: the head closes at the first `]]`
-    /// whose line remainder is whitespace, so a `]]` inside a value (or the
-    /// middle of a longer line) is kept as head text.
     LineEndGreedy,
-    /// Double-quoted values run to their closing quote; the head closes at the
-    /// first `]]` outside them.
     QuotedValuesAreLiteral,
-    /// A lone `]` in the head ends it early, which invalidates the opener.
     EndsAtSingleBracket,
-    /// The head ends at the first `]]`, whatever the quoting.
     Plain,
-    /// A `]]` ends the head anywhere, but inside a double-quoted value a
-    /// `]]]` is a link close and is kept as head text; outside quotes a
-    /// `]]]` ends the head like a `]]`.
     QuotedLinksPass,
 }
 
-/// A footnote consumed inside a collapsible head shadows the first head
-/// attribute that follows it: live's footnote pre-pass replaces the footnote
-/// with a marker, and the following `key="value"` survives as live text but
-/// is skipped by the collapsible's per-attribute extraction, while every
-/// other attribute in the head is taken normally. Drop that attribute from
-/// the parsed head arguments (once per footnote elision) so the element
-/// renders with it absent, as live does.
 fn wikidot_collapsible_drop_head_footnote_shadowed_attributes<'t>(
     head: &CommentElidedText<'t>,
     footnote_elisions: &[std::ops::Range<usize>],
@@ -943,9 +884,6 @@ fn wikidot_collapsible_drop_head_footnote_shadowed_attributes<'t>(
     if footnotes.is_empty() {
         return;
     }
-    // One `key="value"` candidate per `=` + `"` delimiter outside any
-    // comment/segment: the key is the `[A-Za-z0-9_-]` run backwards from the
-    // `=`, skipping spaces (`spaced equals`, e.g. `key = "v"`).
     let mut candidates: Vec<(usize, &str)> = Vec::new();
     let mut i = 0usize;
     while i + 1 < text.len() {
@@ -1035,8 +973,6 @@ fn wikidot_head_scan(block_rule: &BlockRule) -> WikidotHeadScan {
     }
 }
 
-/// Whether the token after the current one leaves only whitespace before the
-/// next line break.
 fn wikidot_head_terminator_ends_line(parser: &Parser<'_, '_>) -> bool {
     let mut offset = 0;
     loop {
@@ -1762,10 +1698,6 @@ impl<'r, 't> Parser<'r, 't>
 where
     'r: 't,
 {
-    /// The `\n`-delimited physical line around `position`, cached so a
-    /// document with no line break does not rescan its whole tail per
-    /// caller. Mirrors `source[..position].rfind('\n')` and
-    /// `source[position..].find('\n')` exactly (only `\n` splits).
     pub(crate) fn wikidot_lf_line_bounds(&self, position: usize) -> (usize, usize) {
         let source = self.full_text().inner();
         let mut cache = self.block_end_scan_cache.borrow_mut();
@@ -1785,7 +1717,6 @@ where
         (line_start, line_end)
     }
 
-    /// Whether a block body could still close: any `[[/` marker ahead.
     pub(crate) fn wikidot_block_close_marker_ahead(&self) -> bool {
         let start = self.current().span.start;
         self.block_end_scan_cache
@@ -1794,9 +1725,6 @@ where
             .is_some()
     }
 
-    /// Whether an end head that could terminate this block's body occurs at
-    /// or after the current position: one of the block's own end names, or a
-    /// name any enclosing body boundary accepts.
     fn block_end_head_ahead(&self, block_rule: &BlockRule) -> bool {
         let start = self.current().span.start;
         let source = self.full_text().inner();
@@ -1824,26 +1752,12 @@ where
         let requires_end_head = if self.settings().layout.legacy() {
             wikidot_body_requires_end_head(block_rule)
         } else {
-            // The native-layout div body has the same failure shape: without an
-            // end head anywhere ahead it scans to the end of input and reports
-            // an end-of-input error on the div rule and the input-end token,
-            // which is exactly what this preflight returns. Repeated unclosed
-            // native div runs would otherwise replay the document once per
-            // opener. Every other native block stays on the scanning path: the
-            // fixture corpus shows their unclosed diagnostics differ (tabview
-            // can end at a boundary, embed and ifcategory report their own head
-            // errors first).
             block_rule.name == "block-div" || native_tab
         };
         if !requires_end_head {
             return None;
         }
         if native_tab {
-            // A tab inside a tabview may end at the next tab head instead of
-            // an end head, so the preflight only applies to a standalone tab,
-            // and it must rule out every end head that could terminate the
-            // body, including enclosing bodies' closers: other blocks'
-            // closers ahead do not end a tab body.
             if self.accepts_partial() == crate::tree::AcceptsPartial::Tab
                 || self.block_end_head_ahead(block_rule)
             {
@@ -2948,10 +2862,6 @@ where
                     return Ok(false);
                 }
             }
-            // List wraps a bullet line before Tableadv runs. The list-end
-            // tokens sit between that line's `[[/row]]` or `[[/table]]` and
-            // a closer on a later line, so the bullet line stays item text.
-            // A cell closer earlier on the same line still reaches it.
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
                 && matches!(block_rule.name, "block-table" | "block-table-row")
@@ -3229,8 +3139,6 @@ where
         true
     }
 
-    /// A later `[[/li]]` still inside the oldest open item pairs this close
-    /// with the innermost item. The last close pairs with the oldest item.
     fn take_wikidot_li_pair(
         queue: &mut std::collections::VecDeque<usize>,
         heads: &[crate::parsing::parser::WikidotLiHead],
@@ -3458,8 +3366,6 @@ where
 
         let mut scan = self.clone();
         let scan_start = scan.current().span.start;
-        // Seed the region's own list frame: breaches must force-pop it so
-        // its later redundant closer is marked.
         let mut stack: Vec<(CrossFrame, usize, bool)> =
             vec![(CrossFrame::List, scan_start, false)];
         let mut li_events: BTreeSet<usize> = BTreeSet::new();
@@ -3484,8 +3390,6 @@ where
         let mut tail_terminator: Option<usize> = None;
         let mut tail_region_end: Option<usize> = None;
 
-        // Pop through `index` (inclusive); inner frames with unseen closers
-        // leave pending satisfactions for their later redundant closers.
         macro_rules! pop_through {
             ($index:expr) => {{
                 while stack.len() > $index + 1 {
@@ -3589,22 +3493,10 @@ where
                         } else if name.eq_ignore_ascii_case("footnote")
                             && !self.wikidot_li_cross_byte_opaque(pos)
                         {
-                            // Pool 3810: stage 1 extracts footnote bodies
-                            // before list structure forms, so a stray
-                            // `[[/footnote]]` in a crossed tail is not part
-                            // of the list stream: it must not end the
-                            // closer search before the tail's own
-                            // `[[/li]]`/`[[/ul]]` are collected.
                             if scan.step().is_err() {
                                 break;
                             }
                         } else {
-                            // Any other closer (the crossed frame's own
-                            // closer, span/code closes, ...) ends the tail.
-                            // g10res: record it; the div rule keeps its
-                            // body's trailing break when it pairs with its
-                            // own opener, and the ol remainder loop uses it
-                            // to tell a real closer from an orphan.
                             if tail_terminator.is_none() {
                                 tail_terminator = Some(pos);
                             }
@@ -3625,12 +3517,6 @@ where
                     // the closer search continues and the blank renders as
                     // its own break).
                     Token::ParagraphBreak => {
-                        // g10res: only blanks AFTER the vanished list
-                        // close render as a break in one paragraph
-                        // (t-blank-in-tail); earlier blanks are swallowed
-                        // by the closer eats or split normally. The
-                        // pending gate mirrors the vanish itself: an
-                        // unpending tail records but never consumes.
                         if tail_pending_list && tail_list_close.is_some() {
                             tail_br_blanks.push(pos);
                         }
@@ -3654,13 +3540,6 @@ where
                         let name = name.strip_suffix('_').unwrap_or(&name);
                         let opaque = self.wikidot_li_cross_byte_opaque(start);
                         if name.eq_ignore_ascii_case("footnote") {
-                            // Pool 3810: stage 1 extracts footnote
-                            // bodies before list structure forms, so a
-                            // block head inside a footnote body must not
-                            // claim this region's frames (pool 3810).
-                            // Skip to just after the paired closer:
-                            // first closer wins, nested heads are
-                            // non-events (mirrors footnote_closer_byte).
                             let mut walk = scan.clone();
                             let mut in_comment = false;
                             loop {
@@ -3954,15 +3833,10 @@ where
                 redundant.insert(close);
                 tail_join_line = self.wikidot_tail_join_line(close);
             }
-            // g10res: the nearest-before `[[/li]]` also eats the break
-            // before it when it ends a run of 3+ consecutive own-line
-            // `[[/li]]`s (q-three-li, four-li probes).
             let mut tail_li_pre_join = None;
             if tail_pending_li && let Some(close) = tail_li_close {
                 tail_li_pre_join = self.wikidot_tail_li_pre_join(close);
             }
-            // g10res: only the ordered wrap needs the remainder recorded;
-            // gate it on the same pending condition as the vanish itself.
             let tail_ol_close = tail_pending_list.then_some(tail_ol_close).flatten();
             if let Some(end) = tail_region_end {
                 region_end = end;
@@ -4031,8 +3905,6 @@ where
         if prev.is_empty() {
             return None;
         }
-        // Drop any quote prefix before deciding whether the line is a
-        // standalone block marker (a closer line is not literal text).
         let mut marker = prev;
         while let Some(rest) = marker.strip_prefix('>') {
             marker = rest.trim_start_matches([' ', '\t']);
@@ -4047,8 +3919,6 @@ where
         Some(line_start)
     }
 
-    /// g10res: the full physical line containing `byte`, as
-    /// `(line_start, line_end)` with the line break excluded.
     fn wikidot_tail_line_of(&self, byte: usize) -> Option<(usize, usize)> {
         let source = self.full_text().inner();
         let byte = byte.min(source.len());
@@ -4059,11 +3929,6 @@ where
         Some((line_start, line_end))
     }
 
-    /// g10res: whether the physical line at `line_start..line_end` holds
-    /// exactly the own-line closer `name` (strictly unquoted,
-    /// whitespace-tolerant). Used to recognise the consecutive `[[/li]]`
-    /// run ending at the vanished tail closer; quoted lines never count
-    /// (quote runs are opaque to the tail).
     fn wikidot_tail_own_line_is(
         &self,
         line_start: usize,
@@ -4177,8 +4042,6 @@ where
             .is_some_and(|scan| scan.tail_join_line == Some(end))
     }
 
-    /// g10res: whether `byte` is the vanished nearest-before `[[/li]]` of a
-    /// crossed list tail (blank-after-li swallowing keys on it).
     pub(crate) fn wikidot_li_cross_tail_li_at(&self, byte: usize) -> bool {
         self.block_end_scan_cache
             .borrow()
@@ -4187,9 +4050,6 @@ where
             .is_some_and(|scan| scan.tail_li_close == Some(byte))
     }
 
-    /// g10res: whether `byte` is the vanished `[[/ol]]` of a crossed list
-    /// tail (the remainder wraps in a degraded list; a vanished `[[/ul]]`
-    /// leaves it bare).
     pub(crate) fn wikidot_li_cross_tail_ol_at(&self, byte: usize) -> bool {
         self.block_end_scan_cache
             .borrow()
@@ -4198,9 +4058,6 @@ where
             .is_some_and(|scan| scan.tail_ol_close == Some(byte))
     }
 
-    /// g10res: whether the line break ending at `end` is the one before the
-    /// vanished tail `[[/li]]` ending a 3+ own-line run (q-three-li,
-    /// four-li probes).
     pub(crate) fn wikidot_li_cross_tail_li_pre_join_break_at(&self, end: usize) -> bool {
         self.block_end_scan_cache
             .borrow()
@@ -4438,12 +4295,6 @@ where
         ) {
             return Chrome::EndOfInput;
         }
-        // The list body gather may already have consumed the blank-line
-        // token, so at this point the immediate boundary is only
-        // recoverable from the source: the current break ends the closer's
-        // line, and each skipped break in `remaining()` adds a line. A
-        // blank separator is two or more line terminators between the
-        // closer and the follower's first content token.
         let mut newlines = if self.current().token == Token::ParagraphBreak {
             2
         } else {
@@ -4469,7 +4320,6 @@ where
                 }
                 Token::LeftMath => return Chrome::Drop,
                 Token::LeftBlock | Token::LeftBlockStar => {
-                    // Extract the block name: slices until RightBlock.
                     let mut scan = index + 1;
                     if remaining
                         .get(scan)
@@ -4528,7 +4378,6 @@ where
                         _ => return Chrome::Drop,
                     }
                 }
-                // Block closers, tables and prose: chrome drops.
                 _ => return Chrome::Drop,
             }
             index += 1;
@@ -4833,9 +4682,6 @@ where
         None
     }
 
-    /// Cross-li fallback: remove the trailing inner list of the yielding
-    /// segment when a div pair already formed in an earlier list item of
-    /// the same cell (see `wikidot_cell_div_li_opener`).
     fn take_li_tail_list(segment: &mut Vec<Element<'t>>) -> Option<Element<'t>> {
         let last = segment.len().checked_sub(1)?;
         if matches!(segment[last], Element::List { .. }) {
@@ -4883,9 +4729,6 @@ where
         let span_depth_at_start = self.wikidot_span_body_depth();
 
         loop {
-            // h14/v1 (j6): a heading deleted this item's `[[/li]]`; the
-            // next `[[li]]` opens a sibling item instead of literalizing.
-            // (State is cleared at assembly, so the check here only reads.)
             if block_rule.name == "block-list-item"
                 && self.current().token == Token::LeftBlock
                 && self
@@ -5524,14 +5367,6 @@ where
         }
     }
 
-    /// Whether a math body span holds a line-start `[[math]]` opener without
-    /// a matching line-start `[[/math]]` closer.
-    ///
-    /// This mirrors `at_wikidot_nested_math_opener` for body text the token
-    /// scan never visits as an opener (notably an opener consumed as the
-    /// body's first line), so that a trailing-text closer with a pending
-    /// opener nests instead of ending the block. Indented markers and
-    /// same-line closers do not count, exactly as in the token scan.
     fn math_body_has_unclosed_opener(text: &str, start: usize, end: usize) -> bool {
         let Some(body) = text.get(start..end) else {
             return false;
@@ -5995,8 +5830,6 @@ where
             || self.current().span.start == start.span.end
     }
 
-    /// Whether a clean math closer line follows the run of clean closer
-    /// lines that starts at `closer_start`.
     fn wikidot_math_later_clean_closer(text: &str, closer_start: usize) -> bool {
         let mut position = closer_start;
         loop {
@@ -6597,9 +6430,6 @@ where
                 allow_inline_quote_close,
             )
         };
-        // A note inside a footnote or tab still sits on one physical `>`.
-        // The stacked depth counts that marker twice, so the strict scan
-        // misses `> [[/note]]`. The line's own marker depth is the cursor.
         if !has_close
             && block_rule.name == "block-note"
             && required_depth > 1
@@ -6757,11 +6587,6 @@ where
 
         match result {
             Ok(success) => {
-                // Stepping this break deletes the parent's `<br>` and is what
-                // lets the parent strip the next `>`. Holding the line as
-                // already prepared keeps the break and still arms that strip
-                // when the parent steps it. Restoring `NeedPrefix` here makes
-                // the break a boundary and the enclosing center stays literal.
                 if block_rule.name == "block-note"
                     && self.current().token == Token::LineBreak
                 {
@@ -8118,8 +7943,6 @@ where
                         self.headless_depth0_close_follower(block_rule)
                 {
                     if Some(close_span) != self.wikidot_ni91_headless_close_span() {
-                        // Stale arm at a different close: clear both and
-                        // keep the shell path.
                         self.take_wikidot_pending_unquoted_evaporation_close();
                         self.take_wikidot_ni91_headless_close_span();
                     } else if let Some(follower) = follower {
@@ -8160,8 +7983,6 @@ where
                         }
                         return Ok(());
                     } else {
-                        // Block follower: keep the shell path (unprobed)
-                        // and clear the arm so it cannot leak.
                         self.take_wikidot_pending_unquoted_evaporation_close();
                         self.take_wikidot_ni91_headless_close_span();
                     }
@@ -8204,8 +8025,6 @@ where
                     }
                     return Ok(());
                 }
-                // The unquoted closer (or the next boundary line) follows
-                // from here; the attempted lines stay unconsumed.
                 if self.hoist_unquoted_close_shallow_text(block_rule)? {
                     // BRIEF-UQ57d: shallow text was hoisted bare and any
                     // blanks absorbed; the closer line is next.
@@ -8399,30 +8218,6 @@ where
             && probe.current().span.start == designated
     }
 
-    /// The end head that designates where the current `[[iftags]]` body ends,
-    /// plus whether a nested `[[iftags]]` head was crossed before it.
-    ///
-    /// The body is scanned once, left to right, over the same token chain the
-    /// pairing used to walk (raw and line-owned block spans are skipped whole,
-    /// exactly as `protected_span_end` decides). The designated end head is the
-    /// first `[[/iftags]]` that closes the body at nesting depth zero; nested
-    /// heads raise the depth and their own end heads lower it. If the body
-    /// never returns to depth zero inside the window, the last reachable end
-    /// head designates the end, which is the gate-transparency case: an
-    /// unclosed body keeps the closer it can still reach.
-    ///
-    /// That is exactly the first element of the ordered set of reachable end
-    /// heads the previous pairing dynamic program materialized at every token.
-    /// The diffusion it computed is one left-to-right balance walk; the DP's
-    /// ordering put the depth-zero end head first and the last reachable end
-    /// head first when no depth-zero one existed. Because the set was
-    /// materialized per token (and paired again per nested head) pairing cost
-    /// was cubic in the gate count; the walk below is linear.
-    ///
-    /// `wikidot_iftags_pairing_end_reference` keeps the DP verbatim. It is the
-    /// fallback for the one shape the walk cannot reproduce (a protected span
-    /// that crosses a gate head, see its doc comment) and the reference for
-    /// the differential test that locks the equivalence.
     pub(crate) fn wikidot_iftags_pairing_end(&self) -> (Option<usize>, bool) {
         let source = self.full_text().inner();
         let mut window = IftagsPairingWindow::new(self);
@@ -8461,12 +8256,6 @@ where
 
             let step_to =
                 lazy_protected_span_end(source, &mut window, index).unwrap_or(index + 1);
-            // A protected span that opens inside an `[[iftags]]` head and
-            // closes past that head's `]]` makes the tokens reachable from
-            // inside the head differ from the ones reachable from the body
-            // start, so the balance walk no longer reproduces the reference
-            // dynamic program. That corner needs the general program; it is a
-            // bounded, documented fallback (see its doc comment).
             if open_head_end.is_some_and(|head_end| step_to > head_end) {
                 return self.wikidot_iftags_pairing_end_reference();
             }
@@ -8479,20 +8268,6 @@ where
         }
     }
 
-    /// The cubic reachable-end-head dynamic program.
-    ///
-    /// `wikidot_iftags_pairing_end` uses it as the exact fallback for the one
-    /// shape its linear walk cannot reproduce: a protected span (`@@`/`@<`)
-    /// that opens inside an `[[iftags ...]]` head and closes after that head's
-    /// `]]`. There the components reachable from inside the head differ from
-    /// the ones reachable from the body start, so the pairing reachable from
-    /// the head is the concatenation of two different suffixes. The corner is
-    /// bounded by the 8192-token window (at most one window scan and one
-    /// reachable-end-head table per affected call), so a crafted page needs an
-    /// `@@`/`@<` inside a gate head to reach it.
-    ///
-    /// The differential test `pairing_scan_matches_reference_dynamic_program`
-    /// also uses it as the reference for every other shape.
     fn wikidot_iftags_pairing_end_reference(&self) -> (Option<usize>, bool) {
         const WINDOW: usize = IFTAGS_PAIRING_WINDOW;
 
@@ -8644,16 +8419,12 @@ where
     }
 
     pub fn has_body_end_block(&self, block_rule: &BlockRule) -> bool {
-        // An end head needs a `[[/` token, so a source with none left cannot
-        // close this body. Checking the cached marker first keeps repeated
-        // unclosed openers from rescanning the rest of the token stream.
         {
             let start = self.current().span.start;
             let mut cache = self.block_end_scan_cache.borrow_mut();
             let found = cache.wikidot_first_block_close_after(start);
             if found.is_none() {
                 drop(cache);
-                // No end head can occur from here, in either iteration mode.
                 self.cache_block_end_scan_outcomes(
                     block_rule.name,
                     &[(start, true), (start, false)],
@@ -8964,9 +8735,6 @@ where
     }
 
     pub fn has_body_end_block_on_line(&self, block_rule: &BlockRule) -> bool {
-        // An end head needs a `[[/` on this physical line. Checking the source
-        // first keeps a document with no line break from rescanning the whole
-        // remaining token stream once per candidate opener.
         {
             let source = self.full_text().inner();
             let start = self.current().span.start;
@@ -9094,7 +8862,6 @@ where
             if text.bytes().all(|byte| byte == b'>') {
                 quotes += text.matches('>').count();
             } else if text.as_ref() != " " {
-                // Non-canonical separator (tabs, runs): keep history.
                 return None;
             }
         }
@@ -9113,9 +8880,6 @@ where
     fn extend_noblank_ulc_surplus(&self, segment: &mut Vec<Element<'t>>, spaced: bool) {
         let required = self.native_blockquote_depth().unwrap_or(0);
         let mut probe = self.clone();
-        // The cursor sits just after the `[[/li]]` closer (its prefix was
-        // consumed up front and verify consumes the close on success).
-        // Step over the line end and the next line's quote prefix.
         if probe.get_optional_space().is_err() {
             return;
         }
@@ -9290,8 +9054,6 @@ where
         }
     }
 
-    /// Whether the cursor's line carries a bare `[[ /li]]` close as its first
-    /// content (callers position the cursor at the line's content start).
     fn bare_line_is_li_close_after_quotes(probe: &Parser<'r, 't>) -> bool {
         let mut end = probe.clone();
         let is_li_close = end.get_end_block().is_ok_and(|name| {
@@ -9306,8 +9068,6 @@ where
         token_is_body_boundary(end.current().token)
     }
 
-    /// Whether the cursor's line carries a bare `[[ /ul]]`/`[[ /ol]]` close
-    /// for `block_rule` as its first content at the cursor position.
     fn bare_line_is_list_close(probe: &Parser<'r, 't>, block_rule: &BlockRule) -> bool {
         let mut end = probe.clone();
         let matching_close = end.get_end_block().is_ok_and(|name| {
@@ -9324,7 +9084,6 @@ where
         token_is_body_boundary(end.current().token)
     }
 
-    /// Whether the cursor's line contains an `[[li]]` head.
     fn line_contains_li_head(probe: &Parser<'r, 't>) -> bool {
         let mut scan = probe.clone();
         while !token_is_body_boundary(scan.current().token) {
@@ -9517,30 +9276,17 @@ where
                 }
             }
             if token_is_body_boundary(content.current().token) {
-                // Quote-only (blank) row: ignored, like the hoist scan.
             } else if Self::bare_line_is_li_close_after_quotes(&content) {
                 return None;
             } else if Self::bare_line_is_list_close(&content, block_rule) {
                 if depth != 0 {
-                    // A quoted list close is the QT52/evaporation family.
                     return None;
                 }
-                // `bare_line_is_list_close` already exact-matches the
-                // rule's own close name (`accepts_names` is `["ul"]` /
-                // `["ol"]`), so a cross-type close never reaches here.
                 return Some((has_text, content.current().span.start));
-            } else if Self::line_contains_li_head(&content) {
-                // Any `[[li]]` head (quoted, or depth-0 like the 89(a2)
-                // shape) means the construction is headed, not headless.
-                return None;
-            } else if depth > 0 {
-                // A mid-depth quoted row (deeper content, or shallower
-                // text the hoist skips as body rows): real list content,
-                // not hoist text. The list genuinely forms.
-                return None;
-            } else if Self::row_has_block_marker(&content) {
-                // Native lists, explicit blocks, stray closers: unprobed
-                // territory, keep the shell path.
+            } else if Self::line_contains_li_head(&content)
+                || depth > 0
+                || Self::row_has_block_marker(&content)
+            {
                 return None;
             } else {
                 has_text = true;
@@ -9553,10 +9299,6 @@ where
         }
     }
 
-    /// Whether the row at `content` (already stepped past its quote
-    /// prefix) carries a block-level marker before its line end: an
-    /// explicit block bound, a native list marker, or any other
-    /// block-start token. Plain (inline) text rows return false.
     fn row_has_block_marker(content: &Parser<'r, 't>) -> bool {
         let mut scan = content.clone();
         while !token_is_body_boundary(scan.current().token) {
@@ -9734,9 +9476,6 @@ where
             if parser.current().token == Token::InputEnd {
                 return false;
             }
-            // A `ParagraphBreak` reaching a line start is a blank physical
-            // line: a shallow line for the family (depth 0). Do not skip
-            // it; decide on it like any other shallow line.
             if parser.current().token == Token::ParagraphBreak {
                 if !saw_li_head && !saw_content {
                     return false;
@@ -9799,8 +9538,6 @@ where
             } else if parser.current().token != Token::ParagraphBreak {
                 return false;
             }
-            // A `ParagraphBreak` terminator is left for the next loop
-            // iteration: it marks the blank line following this one.
         }
     }
 
@@ -9837,8 +9574,6 @@ where
             return false;
         }
         let mut parser = self.clone();
-        // The head line's own break still separates us from the first body
-        // line (same position the shallower-text gate scans from).
         if matches!(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak
@@ -9856,8 +9591,6 @@ where
             if parser.current().token == Token::ParagraphBreak {
                 return false;
             }
-            // Depth of this line's quote-marker run (first Quote token, like
-            // the row scan's physical depth).
             let mut depth = 0usize;
             let mut probe = parser.clone();
             if probe.current().token == Token::Quote {
@@ -9872,7 +9605,6 @@ where
             }
             if probe.current().token == Token::LineBreak {
                 if depth < required_depth {
-                    // A shallower blank row ends the walk conservatively.
                     return false;
                 }
                 if depth > required_depth && spaced_after_marker {
@@ -9881,13 +9613,8 @@ where
                 // Same-depth blanks and nospace rows of any depth are
                 // invisible on live: skip without deciding.
             } else if depth != required_depth {
-                // Deeper content/close rows belong to the element predicate
-                // (content) or the surplus-close family (closes); shallower
-                // rows end the run. All conservative FALSE.
                 return false;
             } else {
-                // Same-depth content (text, `[[li]]` head, list close):
-                // the first event decides.
                 return sighted;
             }
             while !token_is_body_boundary(parser.current().token) {
@@ -9900,8 +9627,6 @@ where
                     return false;
                 }
             } else {
-                // ParagraphBreak terminator or input end: the walk ends
-                // here (blank-physical-line and EOF families stay FALSE).
                 return false;
             }
         }
@@ -9941,7 +9666,6 @@ where
             return false;
         }
         if self.current().token == Token::ParagraphBreak {
-            // A blank line is shallower than any required depth.
             return self
                 .shallower_text_region_list_close_depth(
                     block_rule,
@@ -9967,16 +9691,9 @@ where
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             )
         {
-            // Same-depth or deeper first line with visible content:
-            // content is consumed and the list forms; no evaporation.
-            // A `>`-only line has no content, so it falls through to
-            // the armed search below instead.
             return false;
         }
         if depth >= required_depth {
-            // `>`-only first line (possibly deeper, e.g. `>>`): the
-            // blank prefix evaporates exactly when a shallow text line
-            // follows before any same-depth content does.
             return self.evaporation_blank_prefix_armed(block_rule, required_depth);
         }
         self.shallower_text_region_list_close_depth(
@@ -10078,9 +9795,6 @@ where
         {
             return false;
         }
-        // The first line after this break may itself be the shallow line;
-        // if it is at required depth already, the region scan handles it.
-        // Otherwise scan onward for the quoted close.
         self.shallower_text_region_has_quoted_list_close(
             block_rule, required, &probe, true,
         )
@@ -10182,8 +9896,6 @@ where
         if probe.current().token == Token::InputEnd {
             return (false, false, false);
         }
-        // A ParagraphBreak at the closer's line end means the close is
-        // immediately followed by a blank line — that blank is crossed.
         let mut crossed_blank = probe.current().token == Token::ParagraphBreak;
         if probe.step().is_err() {
             return (false, crossed_blank, saw_vanishing);
@@ -10208,7 +9920,6 @@ where
                     return (false, crossed_blank, saw_vanishing);
                 }
             }
-            // A quoted row never merges backwards into the hoisted run.
             if depth > 0 {
                 return (false, crossed_blank, saw_vanishing);
             }
@@ -10356,10 +10067,6 @@ where
                 scan.current().token,
                 Token::LineBreak | Token::ParagraphBreak
             ) {
-                // A ParagraphBreak reaching a line start is a blank
-                // physical line: it splits the segment after any
-                // collected text. (A LineBreak here is a bare line end
-                // and is absorbed without a split.)
                 if scan.current().token == Token::ParagraphBreak
                     && segments.last().is_some_and(|segment| !segment.is_empty())
                 {
@@ -10424,7 +10131,6 @@ where
                         saw_vanishing,
                     ));
                 }
-                // Any other depth-0 closer: out of this lane.
                 if probe.get_end_block().is_ok() {
                     return None;
                 }
@@ -10541,7 +10247,6 @@ where
             let line_end = line_end?;
             let content = &scan.full_text().inner()[line_start..line_end];
             if content.trim().is_empty() {
-                // whitespace-only line: a blank (segment split)
                 if segments.last().is_some_and(|segment| !segment.is_empty()) {
                     segments.push(Vec::new());
                     blank_after_text = true;
@@ -10690,17 +10395,10 @@ where
                 Token::LineBreak | Token::ParagraphBreak
             ) && matches!(self.current().token, Token::ParagraphBreak)
             {
-                // blank lines between scanned lines: absorbed silently
                 self.step()?;
             }
         }
         if hoisted && segment_emission {
-            // Rebuild one escaped unit per blank-separated segment from
-            // the absorbed combined run: the combined elements are
-            // `line, break, line, break, ...`; segment boundaries fall
-            // at the (cumulative line count) breaks. Segment 0 is
-            // paragraph-safe with its trailing break dropped; later
-            // segments stay bare with their trailing breaks.
             let mut boundary = 0usize;
             for (index, segment) in segments.iter().enumerate() {
                 let take = 2 * segment.len();
@@ -10777,8 +10475,6 @@ where
                 combined.push(text!("\n"));
                 self.push_quote_escaped_unit(QuoteEscapedUnit::Elements(combined, merge));
             } else if is_list_close_term && merge && !crossed_blank {
-                // Replace the trailing break with a space so the paragraph
-                // merge produces `x y` rather than `xy` or `x<br>y`.
                 if matches!(
                     combined.last(),
                     Some(Element::LineBreak | Element::LineBreaks(_))
@@ -10864,10 +10560,6 @@ where
         })
     }
 
-    /// Bare `[[ /ul]]`/`[[ /ol]]` close as the first content of the line
-    /// at the cursor (any depth). Sibling of `bare_line_is_list_close` for
-    /// callers that need the name match without a `BlockRule` (the
-    /// LI-body pairing region scan).
     fn bare_line_is_plain_list_close(probe: &Parser<'r, 't>) -> bool {
         let mut end = probe.clone();
         let is_list_close = end.get_end_block().is_ok_and(|name| {
@@ -10932,7 +10624,6 @@ where
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                 )
             {
-                // A shallower line with content: the shallower-text family.
                 return None;
             }
             while !token_is_body_boundary(parser.current().token) {
@@ -10993,8 +10684,6 @@ where
         if probe.current().token == Token::LineBreak && probe.step().is_err() {
             return false;
         }
-        // The cursor may already have prepared the next line (its `>` consumed
-        // and current at the close itself). Allow that position too.
         if probe.current().token == Token::LeftBlockEnd {
             if probe.quote_body_close_allowed_here() {
                 let mut end = probe.clone();
@@ -11499,9 +11188,6 @@ where
                 (parse_arguments(&head), true)
             } else {
                 let start = self.current();
-                // The block-name collector consumes a discarded control that
-                // the scanner dropped; restore it into the head span so the
-                // formfeed attribute rule below sees it.
                 let control_start = self.wikidot_head_control_start();
                 let start = if control_start < start.span.start {
                     let source = self.full_text().inner();
@@ -11588,7 +11274,6 @@ where
                                         self.step()?;
                                         continue;
                                     }
-                                    // A quoted value may run over a line break.
                                     Token::LineBreak | Token::ParagraphBreak
                                         if in_quote =>
                                     {
@@ -11803,16 +11488,6 @@ where
         Ok((arguments, body_start))
     }
 
-    /// Consumes an iftags segment at the current position whose closer is
-    /// fused with the head's own closing brackets: the segment closer's
-    /// `]]` and the head's `]]` tokenize as a `]]]` RightLink plus a `]`
-    /// RightBracket (`...[[/iftags]]]]`), which the plain segment scan
-    /// cannot match. On success the parser is positioned past the head
-    /// close and the returned ranges are the elisions to record for the
-    /// head: the segment's own elisions plus the fused bracket characters,
-    /// which belong to the two closers rather than to the head text.
-    /// Returns None, leaving the parser untouched, when the segment at the
-    /// current position is not of this shape.
     fn try_consume_fused_iftags_head_segment(
         &mut self,
     ) -> Result<Option<Vec<std::ops::Range<usize>>>, ParseError> {
@@ -11825,9 +11500,6 @@ where
         if !segment.fused_closer {
             return Ok(None);
         }
-        // The fused closer lives in the RightLink token whose span contains
-        // segment.range.end; the head close completes only when the token
-        // immediately after it is a single RightBracket.
         let mut probe = self.clone();
         while probe.current().span.start < segment.range.end
             && probe.current().token != Token::InputEnd
@@ -11842,8 +11514,6 @@ where
         let close_end = probe.current().span.end;
         let consumed = consume_iftags_segment_fused(self)?;
         debug_assert!(consumed.is_some());
-        // The parser now sits at the RightBracket; step over it so the
-        // head is fully closed.
         self.step()?;
         let mut elisions = segment.elisions();
         elisions.push(segment.range.end..close_end);
@@ -13008,8 +12678,6 @@ mod tests {
         );
     }
 
-    /// Fixed hand-picked bodies plus deterministic random gate streams, used
-    /// by the differential pairing test.
     fn pairing_sources() -> Vec<String> {
         let mut sources: Vec<String> = [
             "",
@@ -13126,10 +12794,6 @@ mod tests {
 
     #[test]
     fn pairing_scan_matches_reference_for_crossing_protected_spans() {
-        // A raw span that opens inside an [[iftags]] head and closes after that
-        // head makes the tokens reachable from inside the head differ from the
-        // ones reachable from the body start. Those bodies must fall back to
-        // the reference program and stay identical, at every position.
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let mut sources = Vec::new();
@@ -13194,7 +12858,6 @@ mod tests {
         }
     }
 
-    /// The pairing result for a body that starts at byte offset.
     fn pairing_at(source: &str, offset: usize) -> (Option<usize>, bool) {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -13215,8 +12878,6 @@ mod tests {
 
     #[test]
     fn iftags_pairing_designates_the_balanced_end_head() {
-        // A nested gate consumes its own end head; the outer body pairs with
-        // the next balanced one.
         let source = "[[iftags -x]]a[[iftags -y]]b[[/iftags]]c[[/iftags]]";
         let body = source.find("a[[iftags -y]]").unwrap();
         assert_eq!(
@@ -13224,7 +12885,6 @@ mod tests {
             (Some(source.rfind("[[/iftags]]").unwrap()), true),
         );
 
-        // Two gate levels need two end heads.
         let source =
             "[[iftags -x]]a[[iftags -y]]b[[iftags -z]]c[[/iftags]][[/iftags]][[/iftags]]";
         let body = source.find("a[[iftags -y]]").unwrap();
@@ -13233,8 +12893,6 @@ mod tests {
             (Some(source.rfind("[[/iftags]]").unwrap()), true),
         );
 
-        // An unclosed nested gate leaves the body with the last end head it
-        // can reach (gate transparency).
         let source = "[[iftags -x]]a[[iftags -y]]b[[/iftags]]c";
         let body = source.find("a[[iftags -y]]").unwrap();
         assert_eq!(
@@ -13242,12 +12900,10 @@ mod tests {
             (Some(source.rfind("[[/iftags]]").unwrap()), true),
         );
 
-        // A body with no reachable end head has no designated end.
         let source = "[[iftags -x]]a[[iftags -y]]b";
         let body = source.find("a[[iftags -y]]").unwrap();
         assert_eq!(pairing_at(source, body), (None, false));
 
-        // The body of a closed gate is not marked nested.
         let source = "[[iftags -x]]a[[/iftags]]";
         let body = source.find("a[[/iftags]]").unwrap();
         assert_eq!(

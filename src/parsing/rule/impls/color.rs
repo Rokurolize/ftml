@@ -152,16 +152,9 @@ fn try_consume_fn<'r, 't>(
     };
     let invalid = [ParseCondition::current(Token::ParagraphBreak)];
     let body_start = parser.current().span.start;
-    // A quote row's body is offered to the inline rules the same way the
-    // container formats' is: the quote body cursor lets the collection step
-    // over the next row's `>` prefix instead of ending the pair at the row.
     let quote_cursor =
         (legacy && !table_owned).then(|| QuoteBodyCursorInstallation::install(parser));
-    // The no-nesting flag is set around body collection only; it is reset
-    // before `body?` so an abandoned color never leaks into siblings.
     parser.set_color_flag(legacy && !table_owned);
-    // The quote-body cursor installed above (bcolq) already lets a closer
-    // on its own quote row pair across an explicit list here.
     let body_result = if table_owned {
         collect_consume_before(parser, RULE_COLOR, close, &invalid, None)
     } else if legacy {

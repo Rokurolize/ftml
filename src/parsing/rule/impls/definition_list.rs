@@ -280,10 +280,6 @@ enum WikidotDefinitionBlock<'t> {
     DroppedLine,
 }
 
-/// A definition line whose term starts with a block. An explicit list is a
-/// description only when its closer line has ` : text`; that text is a second
-/// description. Without the tail, the line stays on the ordinary path. A table
-/// opener is not a term: the line is dropped and the table does not open.
 fn try_wikidot_definition_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,

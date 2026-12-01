@@ -181,7 +181,6 @@ fn wikidot_trim_code_body(body: &str) -> String {
         let without_indent = trimmed.trim_start_matches([' ', '\t']);
         match without_indent.strip_prefix('\n') {
             Some(rest) => trimmed = rest,
-            // Not a blank line: keep the indent, it is content.
             None => break,
         }
     }

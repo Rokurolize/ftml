@@ -2485,7 +2485,6 @@ fn parse_cell_start<'r, 't>(
                     && let Some(plain) = wikidot_cell_marker_without_space(parser, "~")
                 {
                     if plain.is_some() {
-                        // A marker glued to more markers is one literal run.
                         literal_prefix = Some(
                             take_repeated_cell_marker(parser, marker_start, b'~')?
                                 .unwrap_or("~"),
@@ -2515,7 +2514,6 @@ fn parse_cell_start<'r, 't>(
                     && let Some(plain) = wikidot_cell_marker_without_space(parser, "=")
                 {
                     if plain.is_some() {
-                        // A marker glued to more markers is one literal run.
                         literal_prefix = Some(
                             take_repeated_cell_marker(parser, marker_start, b'=')?
                                 .unwrap_or("="),
@@ -2543,7 +2541,6 @@ fn parse_cell_start<'r, 't>(
                     && let Some(plain) = wikidot_cell_marker_without_space(parser, ">")
                 {
                     if plain.is_some() {
-                        // A marker glued to more markers is one literal run.
                         literal_prefix = Some(
                             take_repeated_cell_marker(parser, marker_start, b'>')?
                                 .unwrap_or(">"),

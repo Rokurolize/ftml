@@ -202,9 +202,6 @@ fn wikidot_heading_collapsible_body<'t>(body: Vec<Element<'t>>) -> Vec<Element<'
     body
 }
 
-/// Elements left on the heading line after a collapsible head that ends the
-/// line: the reopened heading's tail text, or a paragraph of body content when
-/// a same-line closer ends it first.
 fn collect_wikidot_heading_line_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,

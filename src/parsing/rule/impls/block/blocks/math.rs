@@ -428,7 +428,6 @@ mod head_tests {
             Some((None, None)),
         );
         assert_eq!(parse_wikidot_math_head("type=\"\""), Some((None, Some(""))));
-        // Anything else leaves the whole opener literal.
         assert_eq!(parse_wikidot_math_head("a b"), None);
         assert_eq!(parse_wikidot_math_head("type=\"align\" a"), None);
         assert_eq!(parse_wikidot_math_head("a type=\"align\" b"), None);

@@ -207,9 +207,6 @@ fn straddle_tail_text(element: &Element<'_>) -> Option<String> {
     }
 }
 
-/// A rescue that fails returns the original tail so the caller can
-/// decide whether the un-rescued text still belongs in the splice tail
-/// (a spliced row fosters its residue) or is genuinely out of place.
 fn rescue_straddle_tail<'t>(
     tail: Vec<Element<'t>>,
 ) -> Result<Vec<Element<'t>>, Vec<Element<'t>>> {
@@ -323,9 +320,6 @@ fn extract_table_rows<'r, 't>(
     Ok((rows, residuals, foster))
 }
 
-/// Wrap a merged cross-li inner list in the ejected outer list of a
-/// separate-list yield. The merged list replaces the outer's innermost
-/// trailing list (the cut); without an outer the inner fosters alone.
 fn cross_li_wrap_outer<'t>(
     outer: Option<Element<'t>>,
     inner: Element<'t>,
@@ -341,8 +335,6 @@ fn cross_li_wrap_outer<'t>(
     else {
         return vec![inner];
     };
-    // Seed the outer's innermost trailing list position: the last item's
-    // last list element, or append the inner when it has none.
     let mut slot: Option<(usize, Option<usize>)> = None;
     for (item_index, item) in items.iter().enumerate() {
         let crate::tree::ListItem::Elements { elements, .. } = item else {
@@ -401,8 +393,6 @@ fn trim_spliced_li_close_break_items(items: &mut [crate::tree::ListItem<'_>]) {
     }
 }
 
-/// One spliced list item's elements in source order (an item's own
-/// elements inline; a sublist stays one whole element).
 fn flatten_list_item<'t>(item: crate::tree::ListItem<'t>) -> Vec<Element<'t>> {
     match item {
         crate::tree::ListItem::Elements { elements, .. } => elements,
@@ -444,9 +434,6 @@ fn extract_table_cells<'r, 't>(
     let mut foster = Vec::new();
     let mut straddle_tail: Vec<Element<'t>> = Vec::new();
     let mut pending_break = false;
-    // A cut or an explicit-li yield in this row means the row's
-    // closing tokens were spliced: whatever bare text follows belongs
-    // to the splice's residue, not to genuine row content.
     let splice_active = li_yield_tail || straddle_list_pending;
     // A `[[div]]` that opens on a spliced list line is a real block on
     // live: the head's list markers are the splice's residue, not
@@ -456,9 +443,6 @@ fn extract_table_cells<'r, 't>(
     // lines, and the matching close into one foster region so the
     // pair forms a `<div>` around the list (live divafter).
     let mut open_div: Option<(Vec<Element<'t>>, usize)> = None;
-    // Post-yield row-tail items (li-Foster) swallow the close lines' line
-    // breaks: each item-close and kept list closer line's newline belongs
-    // to its structural closer, not to the foster.
     let mut absorb_item_close_breaks = false;
     let mut yield_foster_len = 0usize;
     for eject in cross_li_eject {
@@ -472,12 +456,9 @@ fn extract_table_cells<'r, 't>(
         match element {
             Element::Partial(PartialElement::TableCell(cell)) if residuals.is_empty() => {
                 cells.push(cell);
-                // A fresh cell starts fresh foster territory with it.
                 absorb_item_close_breaks = false;
             }
 
-            // A bullet `[[/row]]` stays a list item. It is inside the row
-            // span and tidy pulls that list out in front of the table.
             Element::List { .. } if !cells.is_empty() => {
                 if let Some((region, _)) = &mut open_div {
                     // Inside a spliced tail's div the following lines
@@ -561,12 +542,6 @@ fn extract_table_cells<'r, 't>(
                             )
                         });
                         if let Some(div_at) = div_head {
-                            // Split the spliced list at the div head: the
-                            // prefix and the head line's own text before
-                            // the marker flatten as before; from the
-                            // marker on, the line items gather into one
-                            // region so the frame builder can pair the
-                            // div around the list.
                             let mut rest = items.split_off(div_at);
                             let head_item = rest.remove(0);
                             let crate::tree::ListItem::Elements { elements, .. } =
@@ -641,7 +616,6 @@ fn extract_table_cells<'r, 't>(
                     Element::Partial(PartialElement::WikidotBlockOpen(_))
                 ) {
                     if let Some((region, depth)) = &mut open_div {
-                        // A nested head while one region is open.
                         *depth += 1;
                         region.push(element);
                     } else {
@@ -650,8 +624,6 @@ fn extract_table_cells<'r, 't>(
                         )));
                     }
                 } else if let Some((region, depth)) = &mut open_div {
-                    // The pair's close ends the region: flush it as a
-                    // single foster region (open + list + close).
                     *depth -= 1;
                     region.push(element);
                     if *depth == 0 {
@@ -716,10 +688,6 @@ fn extract_table_cells<'r, 't>(
                 straddle_tail.push(element);
             }
 
-            // A post-yield item may close a kept list without a parse-time
-            // absorb: the close line's break is structural for every break
-            // in the run, so the run is absorbed wholesale and its pending
-            // never registers.
             Element::LineBreak if !cells.is_empty() && !foster.is_empty() => {
                 if !absorb_item_close_breaks {
                     pending_break = true;
@@ -754,8 +722,6 @@ fn extract_table_cells<'r, 't>(
         foster.push(Element::Partial(PartialElement::WikidotFoster(wrapped)));
     }
     if let Some((unclosed, _)) = open_div.take() {
-        // An unmatched spliced-tail head (its close was spent
-        // elsewhere) still flushes as one region.
         foster.push(Element::Partial(PartialElement::WikidotFoster(unclosed)));
     }
     if !straddle_tail.is_empty() {
@@ -984,11 +950,6 @@ fn table_region_scan_step(
     TableRegionScanStep::Next((after, depth, in_cell, first_end))
 }
 
-/// The table's own closer. A `[[/table]]` on a list line is item text, so it
-/// does not end the region the cell closer is allowed to reach. Likewise, a
-/// `[[/table]]` immediately followed by `||` — the `||` that closes a
-/// simple-table row — is cell content for the enclosing advanced table, not
-/// that table's end.
 fn legacy_table_region_end(parser: &Parser<'_, '_>, from: usize) -> usize {
     let source = parser.full_text().inner();
     let index = parser.wikidot_table_scan_index();
@@ -1022,11 +983,6 @@ fn table_head_completes(
         .is_some_and(|brackets| brackets + 2 <= limit)
 }
 
-/// List runs before Tableadv and wraps a bullet line in list-end tokens.
-/// Those tokens sit between a bullet `[[/cell]]` and a `[[/row]]` on a later
-/// line, so that closer does not reach the row. A later line-start closer
-/// still can. With no reaching closer, the row pattern fails and the markers
-/// stay literal.
 fn legacy_some_cell_closer_reaches_row(parser: &Parser<'_, '_>, from: usize) -> bool {
     if let Some(reaches) = parser.wikidot_cell_closer_reaches_row(from) {
         return reaches;
@@ -1081,7 +1037,6 @@ fn legacy_some_cell_closer_reaches_row_uncached(
     reaches
 }
 
-/// Quote prefixes are eaten before Tableadv runs. They are not list-end tokens.
 fn gap_is_space_or_quote_prefix(gap: &str) -> bool {
     gap.split(['\n', '\r']).all(|line| {
         let mut rest = line;
@@ -1468,8 +1423,6 @@ fn parse_row<'r, 't>(
     flag_score: bool,
     in_head: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    // A row opener on a native list-item line is item text. List already
-    // claimed the line, so Tableadv never sees a row head there.
     if parser.settings().layout.legacy() && parser.in_wikidot_single_line_content() {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -1638,9 +1591,6 @@ fn close_nested_anchor_scopes<'t>(elements: &mut Vec<Element<'t>>) -> usize {
     closed + anchors
 }
 
-/// Relocate the kept div-item's trailing line break to the foster lead
-/// when a cross-li transfer fired in this cell. Only the div list's last
-/// (kept) item owns the break; ejected items keep their own breaks.
 fn cross_relocate_div_break<'t>(
     parser: &Parser<'_, '_>,
     cell_elements: &mut [Element<'t>],

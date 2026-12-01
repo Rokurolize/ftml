@@ -248,7 +248,6 @@ fn parse_date(value: &str) -> Result<DateItem, DateParseError> {
         ));
     }
 
-    // Integers too long for i128 clamp to the same bounds.
     if let Some(timestamp) = saturate_long_unix_timestamp(value) {
         trace!("Was over-long UNIX timestamp '{timestamp}'");
         return Ok(DateItem::Timestamp(timestamp));

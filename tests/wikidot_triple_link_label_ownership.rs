@@ -127,7 +127,7 @@ fn image_and_footnote_side_effects_survive_outer_rollback() {
         render("[[[start|A[[image http://example.com/a.png]]B]]]"),
         concat!(
             "\n\n[[[start|A",
-            r#"<img src="http://example.com/a.png" class="image" alt="a.png">"#,
+            r#"<img src="http://example.com/a.png" alt="a.png" class="image">"#,
             "B]]]",
         ),
     );

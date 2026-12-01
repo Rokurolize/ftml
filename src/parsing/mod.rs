@@ -552,6 +552,9 @@ where
                         footnote,
                         parsed.wikidot_row_suffix,
                     );
+                    footnote::merge_wikidot_split_inline_marker_paragraphs(footnote);
+                    footnote::repair_wikidot_literal_real_div_geometry(footnote);
+                    footnote::repair_wikidot_blank_footnote_spans(footnote);
                 }
                 for footnote in &mut footnotes {
                     footnote::drop_empty_footnote_list_items_deep(footnote);

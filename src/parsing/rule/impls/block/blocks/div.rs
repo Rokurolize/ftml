@@ -120,6 +120,33 @@ pub const BLOCK_DIV: BlockRule = BlockRule {
     parse_fn,
 };
 
+fn wikidot_footnote_div_body_literalizes(source: &str, head_end: usize) -> bool {
+    let Some(rest) = source.get(head_end..) else {
+        return false;
+    };
+    let Some(rest) = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let Some(close) = find_ascii_case_insensitive(rest, "[[/div]]") else {
+        return false;
+    };
+    let body = &rest[..close];
+    if !body.is_empty()
+        && body
+            .chars()
+            .all(|character| matches!(character, ' ' | '\t' | '\r' | '\n'))
+    {
+        return true;
+    }
+    let body = body.trim_start_matches([' ', '\t', '\r', '\n']);
+    body.get(..6)
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[code"))
+        && matches!(body.as_bytes().get(6), Some(b' ' | b'\t' | b']'))
+}
+
 fn wikidot_div_head_started_physical_line<'r, 't>(
     parser: &Parser<'r, 't>,
     body_start: BlockBodyStart,
@@ -1669,6 +1696,14 @@ fn parse_fn<'r, 't>(
     }
     if parser.settings().layout.legacy() && body_start == BlockBodyStart::Inline {
         body_start = skip_trailing_head_space(parser, body_start)?;
+    }
+    if parser.settings().layout.legacy()
+        && !flag_score
+        && parser.in_footnote()
+        && body_start == BlockBodyStart::NextPhysicalLine
+        && wikidot_footnote_div_body_literalizes(source, head_end)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
         && !flag_score

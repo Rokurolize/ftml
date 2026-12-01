@@ -132,6 +132,8 @@ pub(crate) const WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER: &str =
     "data-ftml-control-only-list-item";
 pub(crate) const WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER: &str =
     "data-ftml-footnote-literal-div-format";
+pub(crate) const WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER: &str =
+    "data-ftml-footnote-blank-span";
 
 /// Stands in for a label whose Wikidot head value evaluated to empty through
 /// raw inline markup (which live renders as an empty label, unlike an authored

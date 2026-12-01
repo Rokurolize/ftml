@@ -313,6 +313,18 @@ fn wikidot_div_head_fuses_later_closed_footnote(
         && source[closer_line_start..closer].trim().is_empty()
 }
 
+fn wikidot_inline_bare_div_close_crosses_collapsible(
+    source: &str,
+    head_end: usize,
+) -> bool {
+    let rest = &source[head_end..];
+    let Some(div_close) = find_ascii_case_insensitive(rest, "[[/div]]") else {
+        return false;
+    };
+    find_ascii_case_insensitive(rest, "[[/collapsible]]")
+        .is_some_and(|close| close < div_close)
+}
+
 fn wikidot_div_head_then_closed_footnote(source: &str, opener_start: usize) -> bool {
     const OPEN: &str = "[[footnote]]";
     const FOOTNOTE_CLOSE: &str = "[[/footnote]]";
@@ -1741,6 +1753,16 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
+        && parser.in_wikidot_collapsible()
+        && !flag_score
+        && body_start == BlockBodyStart::Inline
+        && arguments.is_empty()
+        && !arguments.has_empty_key()
+        && wikidot_inline_bare_div_close_crosses_collapsible(source, head_end)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if parser.settings().layout.legacy()
         && !flag_score
         && wikidot_div_head_then_closed_footnote(source, opener_start)
     {
@@ -1879,6 +1901,19 @@ fn parse_fn<'r, 't>(
         }
         let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
         arguments.insert_explicit_empty_marker(&mut attributes);
+        if (parser.in_note() || parser.wikidot_note_pair_encloses(opener_start))
+            && attributes.get().is_empty()
+            && find_ascii_case_insensitive(
+                &source[opener_start..pair.closer_byte],
+                "[[/note]]",
+            )
+            .is_some()
+        {
+            attributes.insert_raw(
+                Cow::Borrowed(crate::tree::WIKIDOT_DIV_CROSSED_NOTE_EMPTY_MARKER),
+                Cow::Borrowed(""),
+            );
+        }
         let shell = WikidotBlockShell::Div {
             head: opener_start,
             attributes,

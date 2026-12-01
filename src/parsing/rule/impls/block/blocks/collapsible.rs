@@ -387,6 +387,48 @@ fn wikidot_empty_centered_paragraph<'t>() -> Element<'t> {
     ))
 }
 
+fn wikidot_crossed_inline_bare_div_close(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+    body_start_byte: usize,
+) -> bool {
+    if !parser.settings().layout.legacy() {
+        return false;
+    }
+    let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start) else {
+        return false;
+    };
+    if pair.kind != WikidotBlockKind::Collapsible || body_start_byte >= pair.closer_byte {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let Some(body) = source.get(body_start_byte..pair.closer_byte) else {
+        return false;
+    };
+    let lower = body.to_ascii_lowercase();
+    let mut search = 0usize;
+    while let Some(relative) = lower[search..].find("[[div]]") {
+        let opener = search + relative;
+        let head_end = opener + "[[div]]".len();
+        let mut tail = head_end;
+        while lower.as_bytes().get(tail) == Some(&b' ') {
+            tail += 1;
+        }
+        let inline_head = !matches!(lower.as_bytes().get(tail), Some(b'\n' | b'\r'));
+        if inline_head {
+            let absolute_head_end = body_start_byte + head_end;
+            let after = source[absolute_head_end..].to_ascii_lowercase();
+            if let Some(div_close) = after.find("[[/div]]")
+                && absolute_head_end + div_close > pair.closer_byte
+            {
+                return true;
+            }
+        }
+        search = head_end;
+    }
+    false
+}
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -683,6 +725,7 @@ fn parse_fn<'r, 't>(
         return ok!(false; head.into_element(Vec::new()));
     }
     let in_quote_rows = parser.in_native_blockquote_line();
+    let body_start_byte = parser.current().span.start;
     let borrowed_quote_rows = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_some()
         && parser.quote_body_cursor().is_none()
@@ -791,6 +834,8 @@ fn parse_fn<'r, 't>(
         parser.step()?;
     }
 
+    let crossed_inline_bare_div_close =
+        wikidot_crossed_inline_bare_div_close(parser, opener_start, body_start_byte);
     let inline_quote_body = parser.settings().layout.legacy()
         && in_quote_rows
         && body_start == BlockBodyStart::Inline
@@ -833,7 +878,17 @@ fn parse_fn<'r, 't>(
         ))];
     }
 
-    let element = head.into_element_with_unfolded_tail(elements, unfolded_tail_start);
+    let mut element = head.into_element_with_unfolded_tail(elements, unfolded_tail_start);
+    if crossed_inline_bare_div_close
+        && let Element::Collapsible { attributes, .. } = &mut element
+    {
+        attributes.insert_raw(
+            std::borrow::Cow::Borrowed(
+                crate::tree::WIKIDOT_COLLAPSIBLE_CROSSED_DIV_MARKER,
+            ),
+            std::borrow::Cow::Borrowed(""),
+        );
+    }
 
     let mut output = vec![element];
     output.extend(collected_suffix);
@@ -849,6 +904,21 @@ fn parse_fn<'r, 't>(
         // sentinel only where live keeps the post-frame break.
         output.push(Element::LineBreak);
         return ok!(false; output, errors);
+    }
+    if crossed_inline_bare_div_close
+        && !matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+        )
+    {
+        let mut paragraph_safe = true;
+        while !matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+        ) {
+            let suffix = consume(parser)?.chain(&mut errors, &mut paragraph_safe);
+            output.extend(suffix);
+        }
     }
     if parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_some()

@@ -73,7 +73,6 @@ pub(crate) enum ListBlockRuleKind {
 }
 
 impl BlockRule {
-    #[cfg(test)]
     pub(crate) const fn kind(&self) -> BlockKind {
         self.kind
     }

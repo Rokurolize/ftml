@@ -35,6 +35,8 @@
 //! them instead of hand-maintained ban lists; new lines through this module keep
 //! the parser's bibliography behavior derived from the rule order alone.
 
+use crate::parsing::rule::impls::block::BlockKind;
+
 /// Where a Text_Wiki rule sits relative to `Bibliography` (position 23), and
 /// what that means for text it would claim *inside* a bibliography body.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -162,49 +164,49 @@ pub(crate) fn live_rule_cannot_form_in_bibliography_body(live_name: &str) -> boo
 /// Live rule name for a block parser rule, when the block is part of the
 /// Text_Wiki order. `None` means the construct has no live rule (Wikijump-native
 /// or save-time syntax), so the caller keeps its existing behavior.
-fn live_name_for_block_rule(block_name: &str) -> Option<&'static str> {
-    Some(match block_name {
-        "block-code" => "code",
-        "block-math" => "math",
-        "block-module" => "module",
-        "block-iftags" => "iftags",
-        "block-comment" => "comment",
-        "block-iframe" => "iframe",
-        "block-date" => "date",
-        "block-footnote" => "footnote",
-        "block-footnote-block" => "footnoteblock",
-        "block-bibcite" => "bibcite",
-        "block-anchor" => "anchor",
-        "block-user" => "user",
-        "block-blockquote" => "blockquote",
-        "block-toc" => "toc",
-        "block-div" => "div",
-        "block-align-center"
-        | "block-align-right"
-        | "block-align-left"
-        | "block-align-justify" => "divalign",
-        "block-collapsible" => "collapsible",
-        "block-tabview" => "tabview",
-        "block-note" => "note",
-        "block-gallery" => "gallery",
-        "block-list-unordered" | "block-list-ordered" | "block-list-item" => "ullist",
-        "block-table" => "tableadv",
-        "block-button" => "button",
-        "block-embed" => "embed",
-        "block-embed-audio" | "block-embed-video" | "block-embedvideo" => "embed",
-        "block-social" => "social",
-        "block-file" => "file",
-        "block-raw" => "raw",
-        "block-html" => return None,
+fn live_name_for_block_rule(block_kind: BlockKind) -> Option<&'static str> {
+    Some(match block_kind {
+        BlockKind::Code => "code",
+        BlockKind::Math => "math",
+        BlockKind::Module => "module",
+        BlockKind::IfTags => "iftags",
+        BlockKind::Iframe => "iframe",
+        BlockKind::Date => "date",
+        BlockKind::Footnote => "footnote",
+        BlockKind::FootnoteBlock => "footnoteblock",
+        BlockKind::Bibcite => "bibcite",
+        BlockKind::Anchor => "anchor",
+        BlockKind::User => "user",
+        BlockKind::Blockquote => "blockquote",
+        BlockKind::TableOfContents => "toc",
+        BlockKind::Div => "div",
+        BlockKind::AlignCenter
+        | BlockKind::AlignRight
+        | BlockKind::AlignLeft
+        | BlockKind::AlignJustify => "divalign",
+        BlockKind::Collapsible => "collapsible",
+        BlockKind::TabView => "tabview",
+        BlockKind::Note => "note",
+        BlockKind::Gallery => "gallery",
+        BlockKind::ListUnordered | BlockKind::ListOrdered | BlockKind::ListItem => {
+            "ullist"
+        }
+        BlockKind::Table => "tableadv",
+        BlockKind::Button => "button",
+        BlockKind::Embed | BlockKind::EmbedAudio | BlockKind::EmbedVideo => "embed",
+        BlockKind::Social => "social",
+        BlockKind::File => "file",
+        BlockKind::Raw => "raw",
+        BlockKind::Html => return None,
         _ => return None,
     })
 }
 
-/// Whether the block parser must refuse `block_name` while inside a Wikidot
+/// Whether the block parser must refuse `block_kind` while inside a Wikidot
 /// bibliography body because live's rule for it is line-anchored (or needs a
 /// newline) and the joined body has neither.
-pub(crate) fn block_rule_cannot_form_in_bibliography_body(block_name: &str) -> bool {
-    live_name_for_block_rule(block_name)
+pub(crate) fn block_rule_cannot_form_in_bibliography_body(block_kind: BlockKind) -> bool {
+    live_name_for_block_rule(block_kind)
         .is_some_and(live_rule_cannot_form_in_bibliography_body)
 }
 
@@ -298,13 +300,21 @@ mod tests {
         }
 
         assert_eq!(live_rule_forms_in_bibliography_body("unknown-rule"), None);
-        assert!(block_rule_cannot_form_in_bibliography_body("block-div"));
-        assert!(block_rule_cannot_form_in_bibliography_body("block-tabview"));
-        assert!(!block_rule_cannot_form_in_bibliography_body("block-code"));
-        assert!(!block_rule_cannot_form_in_bibliography_body("block-table"));
-        assert!(!block_rule_cannot_form_in_bibliography_body("block-html"));
+        assert!(block_rule_cannot_form_in_bibliography_body(BlockKind::Div));
+        assert!(block_rule_cannot_form_in_bibliography_body(
+            BlockKind::TabView
+        ));
         assert!(!block_rule_cannot_form_in_bibliography_body(
-            "block-paragraph"
+            BlockKind::Code
+        ));
+        assert!(!block_rule_cannot_form_in_bibliography_body(
+            BlockKind::Table
+        ));
+        assert!(!block_rule_cannot_form_in_bibliography_body(
+            BlockKind::Html
+        ));
+        assert!(!block_rule_cannot_form_in_bibliography_body(
+            BlockKind::Paragraph
         ));
         assert!(line_rule_cannot_form_in_bibliography_body("list"));
         assert!(line_rule_cannot_form_in_bibliography_body("header"));

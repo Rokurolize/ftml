@@ -552,7 +552,7 @@ fn parse_tabview<'r, 't>(
     if parser.settings().layout.legacy()
         && parser.in_wikidot_bibliography_body()
         && crate::parsing::rule::bibliography_order::block_rule_cannot_form_in_bibliography_body(
-            "block-tabview",
+            BlockKind::TabView,
         )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -1347,14 +1347,12 @@ where
     let crate::parsing::rule::impls::block::BlockHeadName { name, .. } =
         name_probe.get_block_name(false).ok()?;
     let rule = get_block_rule_with_name_for_layout(&name, parser.settings().layout)?;
-    let (closer_name, head_only) = match rule.name {
-        "block-span" => (Some("span"), false),
-        "block-size" => (Some("size"), false),
-        "block-collapsible" => (Some("collapsible"), false),
-        "block-anchor" => (Some("a"), false),
-        "block-user" => (None, true),
-        "block-date" => (None, true),
-        "block-equation-ref" => (None, true),
+    let (closer_name, head_only) = match rule.kind() {
+        BlockKind::Span => (Some("span"), false),
+        BlockKind::Size => (Some("size"), false),
+        BlockKind::Collapsible => (Some("collapsible"), false),
+        BlockKind::Anchor => (Some("a"), false),
+        BlockKind::User | BlockKind::Date | BlockKind::EquationRef => (None, true),
         _ => return None,
     };
     let mut probe = parser.clone();
@@ -1365,7 +1363,7 @@ where
                 return tab_title_head_only_fused_unit(parser);
             }
             closer_name?;
-            return tab_title_scoped_block_unit(parser, rule.name);
+            return tab_title_scoped_block_unit(parser, rule.kind());
         }
     };
     if matches!(success.item, Elements::None) {
@@ -1382,13 +1380,13 @@ where
         return Some((probe, fused_end));
     }
     closer_name?;
-    tab_title_scoped_block_unit(parser, rule.name)
+    tab_title_scoped_block_unit(parser, rule.kind())
 }
 
-fn tab_title_head_block_name<'r, 't>(
+fn tab_title_head_block_kind<'r, 't>(
     parser: &Parser<'r, 't>,
     layout: crate::layout::Layout,
-) -> Option<&'static str>
+) -> Option<BlockKind>
 where
     'r: 't,
 {
@@ -1399,39 +1397,39 @@ where
     }
     let raw = remaining.get(cursor - 1)?.slice;
     let name = raw.strip_suffix('_').unwrap_or(raw);
-    get_block_rule_with_name_for_layout(name, layout).map(|rule| rule.name)
+    get_block_rule_with_name_for_layout(name, layout).map(BlockRule::kind)
 }
 
-fn tab_title_token_block_name(
+fn tab_title_token_block_kind(
     tokens: &[&crate::parsing::ExtractedToken],
     index: usize,
     layout: crate::layout::Layout,
-) -> Option<&'static str> {
+) -> Option<BlockKind> {
     let mut cursor = index + 1;
     if tokens.get(cursor).map(|token| token.token) == Some(Token::Whitespace) {
         cursor += 1;
     }
     let raw = tokens.get(cursor)?.slice;
     let name = raw.strip_suffix('_').unwrap_or(raw);
-    get_block_rule_with_name_for_layout(name, layout).map(|rule| rule.name)
+    get_block_rule_with_name_for_layout(name, layout).map(BlockRule::kind)
 }
 
 fn tab_title_scoped_block_unit<'r, 't>(
     parser: &Parser<'r, 't>,
-    rule_name: &'static str,
+    rule_kind: BlockKind,
 ) -> Option<(Parser<'r, 't>, bool)>
 where
     'r: 't,
 {
     let layout = parser.settings().layout;
-    if tab_title_head_block_name(parser, layout) != Some(rule_name) {
+    if tab_title_head_block_kind(parser, layout) != Some(rule_kind) {
         return None;
     }
     let tokens: Vec<&crate::parsing::ExtractedToken<'t>> =
         std::iter::once(parser.current())
             .chain(parser.remaining())
             .collect();
-    if tab_title_token_block_name(&tokens, 0, layout) != Some(rule_name) {
+    if tab_title_token_block_kind(&tokens, 0, layout) != Some(rule_kind) {
         return None;
     }
     let mut depth = 0_usize;
@@ -1444,16 +1442,16 @@ where
                 return None;
             }
             Token::LeftBlock | Token::LeftBlockStar => {
-                if tab_title_token_block_name(&tokens, index, layout) == Some(rule_name) {
+                if tab_title_token_block_kind(&tokens, index, layout) == Some(rule_kind) {
                     depth += 1;
                 }
             }
             Token::LeftBlockEnd => {
-                let name = tab_title_token_block_name(&tokens, index, layout);
-                if matches!(name, Some("block-tab") | Some("block-tabview")) {
+                let kind = tab_title_token_block_kind(&tokens, index, layout);
+                if matches!(kind, Some(BlockKind::Tab | BlockKind::TabView)) {
                     return None;
                 }
-                if name == Some(rule_name) {
+                if kind == Some(rule_kind) {
                     if depth <= 1 {
                         let mut close_index = index + 1;
                         let close = loop {
@@ -1603,16 +1601,16 @@ where
     'r: 't,
 {
     let layout = parser.settings().layout;
-    match tab_title_head_block_name(parser, layout) {
-        Some("block-footnote" | "block-footnote-block") => {}
+    match tab_title_head_block_kind(parser, layout) {
+        Some(BlockKind::Footnote | BlockKind::FootnoteBlock) => {}
         _ => return TabTitleFootnote::NotFootnote,
     }
     let tokens: Vec<&crate::parsing::ExtractedToken<'t>> =
         std::iter::once(parser.current())
             .chain(parser.remaining())
             .collect();
-    match tab_title_token_block_name(&tokens, 0, layout) {
-        Some("block-footnote") => {
+    match tab_title_token_block_kind(&tokens, 0, layout) {
+        Some(BlockKind::Footnote) => {
             if !tab_title_footnote_closes(&tokens, layout) {
                 return TabTitleFootnote::NotFootnote;
             }
@@ -1655,7 +1653,7 @@ where
             let fused_end = tab_title_unit_fused_end(parser, &probe);
             TabTitleFootnote::Unit(probe, fused_end)
         }
-        Some("block-footnote-block") => {
+        Some(BlockKind::FootnoteBlock) => {
             match tab_title_footnoteblock_probe(parser, &tokens) {
                 Some(probe) => {
                     let fused_end = tab_title_unit_fused_end(parser, &probe);
@@ -1746,20 +1744,20 @@ fn tab_title_footnote_closes(
     let mut depth = 0_usize;
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
-            Token::LeftBlock => match tab_title_token_block_name(tokens, index, layout) {
-                Some("block-footnote") => depth += 1,
-                Some("block-tab") | Some("block-tabview") => return false,
+            Token::LeftBlock => match tab_title_token_block_kind(tokens, index, layout) {
+                Some(BlockKind::Footnote) => depth += 1,
+                Some(BlockKind::Tab | BlockKind::TabView) => return false,
                 _ => {}
             },
             Token::LeftBlockEnd => {
-                match tab_title_token_block_name(tokens, index, layout) {
-                    Some("block-footnote") => {
+                match tab_title_token_block_kind(tokens, index, layout) {
+                    Some(BlockKind::Footnote) => {
                         if depth <= 1 {
                             return true;
                         }
                         depth -= 1;
                     }
-                    Some("block-tab") | Some("block-tabview") => return false,
+                    Some(BlockKind::Tab | BlockKind::TabView) => return false,
                     _ => {}
                 }
             }
@@ -2767,8 +2765,8 @@ mod tests {
                 .chain(parser.remaining())
                 .collect();
             assert_eq!(
-                tab_title_head_block_name(&parser, Layout::Wikidot),
-                tab_title_token_block_name(&tokens, 0, Layout::Wikidot),
+                tab_title_head_block_kind(&parser, Layout::Wikidot),
+                tab_title_token_block_kind(&tokens, 0, Layout::Wikidot),
                 "mismatch for {source:?}",
             );
         }

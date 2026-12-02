@@ -391,6 +391,9 @@ pub(crate) fn glued_scheme_url_start(
     start: usize,
     end: usize,
 ) -> Option<usize> {
+    if source.as_bytes().get(end) != Some(&b':') {
+        return None;
+    }
     let text = &source[start..end];
     let mut best = None;
     for (name, prefix) in GLUED_SCHEME_NAMES {

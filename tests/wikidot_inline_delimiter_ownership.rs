@@ -256,6 +256,24 @@ fn all_ordered_fifo_triples_match_wikidot_stack_transitions() {
 }
 
 #[test]
+fn inline_stack_tag_uniqueness_decides_deep_close_placement() {
+    assert_eq!(
+        render("--a##red|xb**//,,--c##--,,//**##"),
+        concat!(
+            r#"<p><span style="text-decoration: line-through;">a"#,
+            r#"<span style="color: red">xb<strong><sub><strong><em>c</em>&#8212;</strong></sub></strong>##</span></span></p>"#,
+        ),
+    );
+    assert_eq!(
+        render("--a##red|xb**//__--c##--__//**##"),
+        concat!(
+            r#"<p><span style="text-decoration: line-through;">a"#,
+            r#"<span style="color: red">xb<strong><em>c</em>&#8212;</strong></span></span>##</p>"#,
+        ),
+    );
+}
+
+#[test]
 fn same_family_delimiters_commit_left_to_right() {
     for (source, expected) in [
         ("**A **B** C**", "<p><strong>A **B</strong> C**</p>"),

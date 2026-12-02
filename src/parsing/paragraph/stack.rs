@@ -157,6 +157,82 @@ impl<'t> SuppressionSeamState<'t> {
     }
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct LiteralDivRunState {
+    line: bool,
+    wrap_enabled: bool,
+    range: Option<(usize, usize)>,
+    bare: bool,
+    pending: bool,
+}
+
+impl LiteralDivRunState {
+    fn mark_line(&mut self) {
+        self.line = true;
+    }
+
+    fn clear_line(&mut self) {
+        self.line = false;
+    }
+
+    fn enable_wrap(&mut self) {
+        self.wrap_enabled = true;
+    }
+
+    fn note_pending(&mut self) {
+        if self.wrap_enabled {
+            self.pending = true;
+        }
+    }
+
+    fn take_pending(&mut self) -> bool {
+        std::mem::take(&mut self.pending)
+    }
+
+    fn clear_pending(&mut self) {
+        self.pending = false;
+    }
+
+    fn take_closable_range(
+        &mut self,
+        followed_by_div: bool,
+        finished_len: usize,
+    ) -> Option<(usize, usize)> {
+        if !self.wrap_enabled {
+            return None;
+        }
+        let (start, end) = self.range.take()?;
+        let bare = std::mem::take(&mut self.bare);
+        if bare || followed_by_div || start >= end || end > finished_len {
+            return None;
+        }
+        Some((start, end))
+    }
+
+    fn shift_before(&mut self, removed: usize) {
+        if let Some((start, end)) = &mut self.range {
+            if removed < *start {
+                *start -= 1;
+                *end -= 1;
+            } else if removed < *end {
+                *end -= 1;
+            }
+        }
+    }
+
+    fn adjust_after_unwrap(&mut self, index: usize, count: usize) {
+        if let Some((start, end)) = &mut self.range {
+            let delta = count as isize - 1;
+            if *start > index {
+                *start = start.saturating_add_signed(delta);
+                *end = end.saturating_add_signed(delta);
+            } else if *end > index {
+                *end = end.saturating_add_signed(delta);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ParagraphStack<'t> {
     wikidot: bool,
@@ -182,11 +258,7 @@ pub struct ParagraphStack<'t> {
     crossed_collapsible_tail: bool,
     wikidot_footnote_joined_math_break: bool,
     wikidot_literal_iftags_line: bool,
-    wikidot_literal_div_line: bool,
-    wikidot_div_literal_run_wrap: bool,
-    wikidot_div_literal_run: Option<(usize, usize)>,
-    wikidot_div_literal_run_bare: bool,
-    pending_wikidot_div_literal: bool,
+    literal_div_run: LiteralDivRunState,
     wikidot_post_list_follower_wrap_armed: bool,
     trim_unwrapped_trailing_line_break: bool,
     suppress_next_line_break: bool,
@@ -1189,13 +1261,13 @@ impl<'t> ParagraphStack<'t> {
                 self.current.insert(0, text!("\n"));
             }
             self.current_unwrapped = true;
-            self.wikidot_literal_div_line = true;
+            self.literal_div_run.mark_line();
         }
     }
 
     #[inline]
     pub(crate) fn enable_wikidot_div_literal_run_wrap(&mut self) {
-        self.wikidot_div_literal_run_wrap = true;
+        self.literal_div_run.enable_wrap();
     }
 
     /// Body parsers own their own paragraph splitting: live keeps the
@@ -1209,9 +1281,7 @@ impl<'t> ParagraphStack<'t> {
 
     #[inline]
     pub(crate) fn note_wikidot_div_literal_push(&mut self) {
-        if self.wikidot_div_literal_run_wrap {
-            self.pending_wikidot_div_literal = true;
-        }
+        self.literal_div_run.note_pending();
     }
 
     #[inline]
@@ -1222,10 +1292,10 @@ impl<'t> ParagraphStack<'t> {
     }
 
     fn register_wikidot_div_literal_range(&mut self, start: usize, end: usize) {
-        if !self.wikidot_div_literal_run_wrap || start >= end {
+        if !self.literal_div_run.wrap_enabled || start >= end {
             return;
         }
-        if let Some((_, run_end)) = &mut self.wikidot_div_literal_run {
+        if let Some((_, run_end)) = &mut self.literal_div_run.range {
             let previous = *run_end - 1;
             *run_end = end;
             if let Some(Element::Text(text)) = self.finished.get_mut(previous)
@@ -1247,23 +1317,18 @@ impl<'t> ParagraphStack<'t> {
                         if container.ctype() == ContainerType::Div
                 ) || (self.wikidot_finished_before_is_explicit_list(start)
                     && !self.wikidot_post_list_follower_wrap_armed));
-            self.wikidot_div_literal_run = Some((start, end));
-            self.wikidot_div_literal_run_bare = bare;
+            self.literal_div_run.range = Some((start, end));
+            self.literal_div_run.bare = bare;
         }
     }
 
     fn close_wikidot_div_literal_run(&mut self, followed_by_div: bool) {
-        if !self.wikidot_div_literal_run_wrap {
-            return;
-        }
-        let Some((start, end)) = self.wikidot_div_literal_run.take() else {
+        let Some((start, end)) = self
+            .literal_div_run
+            .take_closable_range(followed_by_div, self.finished.len())
+        else {
             return;
         };
-        let bare = self.wikidot_div_literal_run_bare;
-        self.wikidot_div_literal_run_bare = false;
-        if bare || followed_by_div || start >= end || end > self.finished.len() {
-            return;
-        }
         let mut elements: Vec<Element<'t>> = self.finished.drain(start..end).collect();
         elements.retain(
             |element| !matches!(element, Element::Text(text) if text.as_ref() == "\n"),
@@ -1307,14 +1372,7 @@ impl<'t> ParagraphStack<'t> {
     }
 
     fn shift_wikidot_div_literal_run_before(&mut self, removed: usize) {
-        if let Some((start, end)) = &mut self.wikidot_div_literal_run {
-            if removed < *start {
-                *start -= 1;
-                *end -= 1;
-            } else if removed < *end {
-                *end -= 1;
-            }
-        }
+        self.literal_div_run.shift_before(removed);
     }
 
     #[inline]
@@ -1447,7 +1505,7 @@ impl<'t> ParagraphStack<'t> {
                 {
                     self.current.push(Element::LineBreak);
                 }
-                self.pending_wikidot_div_literal = false;
+                self.literal_div_run.clear_pending();
                 self.current.push(element);
                 return;
             }
@@ -1667,12 +1725,12 @@ impl<'t> ParagraphStack<'t> {
             }
             self.suppressed_line_break_restarts_paragraph = false;
         }
-        if self.pending_wikidot_div_literal
+        if self.literal_div_run.pending
             && !paragraph_break_separated
             && !self.current.is_empty()
             && matches!(element, Element::Text(_))
         {
-            self.pending_wikidot_div_literal = false;
+            self.literal_div_run.clear_pending();
             let mut element = element;
             if let Element::Text(text) = &element
                 && text.starts_with('\n')
@@ -2079,8 +2137,8 @@ impl<'t> ParagraphStack<'t> {
             // in-progress literal run keeps today's behavior.
             let mut element = element;
             let mut carried_stash_break = None;
-            if self.pending_wikidot_div_literal
-                && self.wikidot_div_literal_run.is_none()
+            if self.literal_div_run.pending
+                && self.literal_div_run.range.is_none()
                 && matches!(self.current.as_slice(), [Element::LineBreak])
                 && matches!(element, Element::Text(_))
             {
@@ -2121,8 +2179,7 @@ impl<'t> ParagraphStack<'t> {
                     );
                 }
             }
-            if self.pending_wikidot_div_literal {
-                self.pending_wikidot_div_literal = false;
+            if self.literal_div_run.take_pending() {
                 let run_start = self.finished.len();
                 if let Some(armed) = carried_stash_break {
                     self.finished.push(armed);
@@ -2747,7 +2804,7 @@ impl<'t> ParagraphStack<'t> {
         self.unwrapped_after_block_line = false;
         self.wikidot_footnote_joined_math_break = false;
         self.wikidot_literal_iftags_line = false;
-        self.wikidot_literal_div_line = false;
+        self.literal_div_run.clear_line();
         self.wikidot_embed_error_residual = false;
         self.trim_unwrapped_trailing_line_break = false;
         self.suppress_next_line_break = false;
@@ -2782,11 +2839,11 @@ impl<'t> ParagraphStack<'t> {
         }
         self.suppression_seams
             .flush_before_trailing_breaks(&mut self.current, &mut self.finished);
-        let div_literal_flush = self.wikidot_div_literal_run_wrap
+        let div_literal_flush = self.literal_div_run.wrap_enabled
             && self.current_unwrapped
-            && self.wikidot_literal_div_line
+            && self.literal_div_run.line
             && !self.current.is_empty();
-        if self.wikidot_div_literal_run_wrap
+        if self.literal_div_run.wrap_enabled
             && !div_literal_flush
             && !self.current.is_empty()
         {
@@ -2820,7 +2877,7 @@ impl<'t> ParagraphStack<'t> {
         self.unwrapped_after_block_line = false;
         self.wikidot_footnote_joined_math_break = false;
         self.wikidot_literal_iftags_line = false;
-        self.wikidot_literal_div_line = false;
+        self.literal_div_run.clear_line();
         self.wikidot_embed_error_residual = false;
         self.trim_unwrapped_trailing_line_break = false;
         self.suppress_next_line_break = false;
@@ -2924,7 +2981,7 @@ impl<'t> ParagraphStack<'t> {
             self.next_paragraph_leading_br.toc = false;
         }
         let unwrapped = self.current_unwrapped && !self.current.is_empty();
-        let literal_div_line = self.wikidot_literal_div_line;
+        let literal_div_line = self.literal_div_run.line;
         let unwrapped_after_block_line = self.unwrapped_after_block_line;
         let footnote_joined_math_break = self.wikidot_footnote_joined_math_break;
         let complete_raw_run_after_block = self.wikidot_complete_raw_run_after_block;
@@ -3000,15 +3057,7 @@ impl<'t> ParagraphStack<'t> {
         };
         let elements: Vec<Element<'t>> = container.into();
         let count = elements.len();
-        if let Some((start, end)) = &mut self.wikidot_div_literal_run {
-            let delta = count as isize - 1;
-            if *start > index {
-                *start = start.saturating_add_signed(delta);
-                *end = end.saturating_add_signed(delta);
-            } else if *end > index {
-                *end = end.saturating_add_signed(delta);
-            }
-        }
+        self.literal_div_run.adjust_after_unwrap(index, count);
         self.finished.splice(index..index, elements);
         count
     }
@@ -3410,5 +3459,38 @@ mod tests {
         assert!(seams.wrap_paragraph);
         assert!(seams.take_wrap_paragraph());
         assert!(!seams.take_wrap_paragraph());
+    }
+
+    #[test]
+    fn literal_div_run_state_tracks_ranges_shifts_and_close_conditions() {
+        let mut run = LiteralDivRunState::default();
+        run.note_pending();
+        assert!(!run.take_pending());
+
+        run.enable_wrap();
+        run.note_pending();
+        assert!(run.take_pending());
+        assert!(!run.take_pending());
+
+        run.range = Some((2, 5));
+        run.shift_before(1);
+        assert_eq!(run.range, Some((1, 4)));
+        run.shift_before(2);
+        assert_eq!(run.range, Some((1, 3)));
+        run.adjust_after_unwrap(0, 3);
+        assert_eq!(run.range, Some((3, 5)));
+
+        run.bare = true;
+        assert_eq!(run.take_closable_range(false, 10), None);
+        assert!(!run.bare);
+        assert_eq!(run.range, None);
+
+        run.range = Some((1, 4));
+        assert_eq!(run.take_closable_range(true, 10), None);
+        run.range = Some((1, 4));
+        assert_eq!(run.take_closable_range(false, 3), None);
+        run.range = Some((1, 4));
+        assert_eq!(run.take_closable_range(false, 4), Some((1, 4)));
+        assert_eq!(run.range, None);
     }
 }

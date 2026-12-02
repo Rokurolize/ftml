@@ -1490,7 +1490,6 @@ fn wikidot_split_blank_runs<'t>(
     source: &str,
     pending: Vec<Element<'t>>,
 ) -> Vec<WikidotBlankSegment<'t>> {
-    let source_ptr = super::source_base_ptr(source);
     let mut pending = pending;
     while pending.first().is_some_and(|element| {
         element.is_whitespace() || matches!(element, Element::LineBreaks(_))
@@ -1529,7 +1528,7 @@ fn wikidot_split_blank_runs<'t>(
             continue;
         }
         if !cluster.is_empty() {
-            let blank = element_source_offset(source_ptr, &element)
+            let blank = element_source_offset(source, &element)
                 .is_some_and(|start| wikidot_blank_line_before(source, start));
             if blank {
                 flush_run(&mut segments, &mut run, &mut run_blank_before);

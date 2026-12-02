@@ -158,24 +158,62 @@ fn stable_corpus_sources_survive_rotating_unicode_boundary_mutations() {
         collect_ftml_sources(&root.join(tree), &mut paths);
     }
     paths.sort();
+    assert!(!paths.is_empty(), "fixture corpus must not be empty");
 
-    let mut exercised = 0;
-    for (index, path) in paths.iter().enumerate() {
-        let source = fs::read_to_string(path).expect("stable corpus source");
-        let mutated = mutate_stable_source(&source, index);
-        exercise_public_pipeline(&mutated, Layout::Wikidot);
-        exercise_public_pipeline(&mutated, Layout::Wikijump);
-        exercised += 1;
-    }
+    const GRAB_SIZE: usize = 32;
+    let worker_count = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1)
+        .min(paths.len());
+    let chunk_count = paths.len().div_ceil(GRAB_SIZE);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let exercised: usize = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..worker_count)
+            .map(|_| {
+                std::thread::Builder::new()
+                    .name("unicode-robustness-worker".to_owned())
+                    .stack_size(16 * 1024 * 1024)
+                    .spawn_scoped(scope, || {
+                        let mut count = 0_usize;
+                        loop {
+                            let index =
+                                next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if index >= chunk_count {
+                                break;
+                            }
+                            let start = index * GRAB_SIZE;
+                            let end = (start + GRAB_SIZE).min(paths.len());
+                            for (offset, path) in paths[start..end].iter().enumerate() {
+                                let source = fs::read_to_string(path)
+                                    .expect("stable corpus source");
+                                let mutated =
+                                    mutate_stable_source(&source, start + offset);
+                                exercise_public_pipeline(&mutated, Layout::Wikidot);
+                                exercise_public_pipeline(&mutated, Layout::Wikijump);
+                                count += 1;
+                            }
+                        }
+                        count
+                    })
+                    .expect("spawn unicode robustness worker")
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("unicode robustness worker panicked"))
+            .sum()
+    });
 
-    assert!(exercised > 0, "fixture corpus must not be empty");
+    assert_eq!(exercised, paths.len());
 }
 
 fn collect_ftml_sources(dir: &Path, paths: &mut Vec<std::path::PathBuf>) {
     let entries = fs::read_dir(dir).expect("read corpus directory");
     for entry in entries {
-        let path = entry.expect("read corpus entry").path();
-        if path.is_dir() {
+        let entry = entry.expect("read corpus entry");
+        let file_type = entry.file_type().expect("read corpus entry type");
+        let path = entry.path();
+        if file_type.is_dir() {
             collect_ftml_sources(&path, paths);
         } else if path
             .extension()

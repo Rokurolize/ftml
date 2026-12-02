@@ -6228,7 +6228,7 @@ fn parser_state_fits_the_bounded_deep_parse_stack_budget() {
 }
 
 #[cfg(test)]
-fn render_at_recursion_limit(
+fn render_at_recursion_limit_on_current_stack(
     input: &str,
     max_recursion_depth: usize,
     remember_failures: bool,
@@ -6237,30 +6237,71 @@ fn render_at_recursion_limit(
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    let input = input.to_owned();
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(move || {
-            RULE_ATTEMPT_MEMO_DISABLED.with(|disabled| disabled.set(!remember_failures));
-            let page_info = PageInfo::dummy();
-            let settings =
-                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-            let mut input = input;
-            crate::preprocess(&mut input);
-            let tokenization = crate::tokenize(&input);
-            let (tree, errors) = super::parse_on_current_stack(
-                &tokenization,
-                &page_info,
-                &settings,
-                max_recursion_depth,
-            )
-            .into();
-            let html = HtmlRender.render(&tree, &page_info, &settings).body;
-            (html, errors)
-        })
-        .expect("parse thread starts")
-        .join()
-        .expect("parse thread finishes")
+    RULE_ATTEMPT_MEMO_DISABLED.with(|disabled| disabled.set(!remember_failures));
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut input = input.to_owned();
+    crate::preprocess(&mut input);
+    let tokenization = crate::tokenize(&input);
+    let (tree, errors) = super::parse_on_current_stack(
+        &tokenization,
+        &page_info,
+        &settings,
+        max_recursion_depth,
+    )
+    .into();
+    RULE_ATTEMPT_MEMO_DISABLED.with(|disabled| disabled.set(false));
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    (html, errors)
+}
+
+#[cfg(test)]
+fn assert_remembered_rule_cases_unchanged(cases: &[String], limits: &[usize]) {
+    let pairs: Vec<(&str, usize)> = cases
+        .iter()
+        .flat_map(|input| limits.iter().map(move |&limit| (input.as_str(), limit)))
+        .collect();
+    let worker_count = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1)
+        .min(pairs.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..worker_count)
+            .map(|_| {
+                std::thread::Builder::new()
+                    .name("remembered-rule-worker".to_owned())
+                    .stack_size(64 * 1024 * 1024)
+                    .spawn_scoped(scope, || {
+                        loop {
+                            let index =
+                                next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if index >= pairs.len() {
+                                break;
+                            }
+                            let (input, max_recursion_depth) = pairs[index];
+                            assert_eq!(
+                                render_at_recursion_limit_on_current_stack(
+                                    input,
+                                    max_recursion_depth,
+                                    true,
+                                ),
+                                render_at_recursion_limit_on_current_stack(
+                                    input,
+                                    max_recursion_depth,
+                                    false,
+                                ),
+                                "{input:?} at recursion limit {max_recursion_depth}",
+                            );
+                        }
+                    })
+                    .expect("parse thread starts")
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("parse thread finishes");
+        }
+    });
 }
 
 #[test]
@@ -6307,16 +6348,10 @@ fn remembered_rule_failures_leave_every_parse_unchanged() {
         .to_owned(),
     ];
 
-    for input in &cases {
-        for max_recursion_depth in [6, 8, 10, 12, 16, 24, 40, DEFAULT_MAX_RECURSION_DEPTH]
-        {
-            assert_eq!(
-                render_at_recursion_limit(input, max_recursion_depth, true),
-                render_at_recursion_limit(input, max_recursion_depth, false),
-                "{input:?} at recursion limit {max_recursion_depth}",
-            );
-        }
-    }
+    assert_remembered_rule_cases_unchanged(
+        &cases,
+        &[6, 8, 10, 12, 16, 24, 40, DEFAULT_MAX_RECURSION_DEPTH],
+    );
 }
 
 #[test]
@@ -6337,15 +6372,7 @@ fn remembered_rule_successes_leave_every_parse_unchanged() {
         format!("{soup}\n").repeat(3),
     ];
 
-    for input in &cases {
-        for max_recursion_depth in [8, 16, DEFAULT_MAX_RECURSION_DEPTH] {
-            assert_eq!(
-                render_at_recursion_limit(input, max_recursion_depth, true),
-                render_at_recursion_limit(input, max_recursion_depth, false),
-                "{input:?} at recursion limit {max_recursion_depth}",
-            );
-        }
-    }
+    assert_remembered_rule_cases_unchanged(&cases, &[8, 16, DEFAULT_MAX_RECURSION_DEPTH]);
 }
 
 #[test]

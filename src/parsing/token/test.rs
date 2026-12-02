@@ -186,18 +186,47 @@ fn fast_tokenizer_matches_pest_on_fixture_inputs() {
     let mut inputs = Vec::new();
     collect_fixture_inputs(&root, &mut inputs);
     inputs.sort();
+    assert!(!inputs.is_empty());
 
-    for path in inputs {
-        let input = fs::read_to_string(&path).expect("fixture input should be readable");
-        let fast = Token::extract_all(&input);
-        let pest = Token::extract_all_pest(&input);
-        assert_eq!(
-            fast,
-            pest,
-            "fast tokenizer differed from pest for fixture {}",
-            path.display(),
-        );
-    }
+    const GRAB_SIZE: usize = 32;
+    let worker_count = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1)
+        .min(inputs.len());
+    let chunk_count = inputs.len().div_ceil(GRAB_SIZE);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..worker_count)
+            .map(|_| {
+                scope.spawn(|| {
+                    loop {
+                        let index =
+                            next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if index >= chunk_count {
+                            break;
+                        }
+                        let start = index * GRAB_SIZE;
+                        let end = (start + GRAB_SIZE).min(inputs.len());
+                        for path in &inputs[start..end] {
+                            let input = fs::read_to_string(path)
+                                .expect("fixture input should be readable");
+                            let fast = Token::extract_all(&input);
+                            let pest = Token::extract_all_pest(&input);
+                            assert_eq!(
+                                fast,
+                                pest,
+                                "fast tokenizer differed from pest for fixture {}",
+                                path.display(),
+                            );
+                        }
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("tokenizer fixture worker panicked");
+        }
+    });
 }
 
 proptest! {
@@ -212,9 +241,12 @@ proptest! {
 fn collect_fixture_inputs(path: &Path, inputs: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(path).expect("fixture directory should be readable") {
         let entry = entry.expect("fixture directory entry should be readable");
+        let file_type = entry
+            .file_type()
+            .expect("fixture directory entry type should be readable");
         let path = entry.path();
 
-        if path.is_dir() {
+        if file_type.is_dir() {
             collect_fixture_inputs(&path, inputs);
         } else if path.file_name().is_some_and(|name| name == "input.ftml") {
             inputs.push(path);

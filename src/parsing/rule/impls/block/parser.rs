@@ -2719,10 +2719,8 @@ where
             {
                 return Ok(false);
             }
-            if matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            ) && parser.is_wikidot_literal_list_close_at(end_start)
+            if block_rule.is_list_container()
+                && parser.is_wikidot_literal_list_close_at(end_start)
             {
                 return Ok(false);
             }
@@ -2815,7 +2813,7 @@ where
             if parser.settings().layout.legacy()
                 && !fused_close
                 && !parser.discarding_hidden_body()
-                && block_rule.name.starts_with("block-list-")
+                && block_rule.is_list_rule()
                 && matches!(name, Cow::Borrowed(_))
             {
                 let end = parser.current().span.start;
@@ -3066,10 +3064,7 @@ where
     ) -> bool {
         if !self.settings().layout.legacy()
             || self.discarding_hidden_body()
-            || matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            || block_rule.is_list_container()
             || self.accepts_partial() != crate::tree::AcceptsPartial::ListItem
         {
             return false;
@@ -3099,7 +3094,7 @@ where
             return false;
         }
         let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
-        let terminates = if block_rule.name == "block-list-item" {
+        let terminates = if block_rule.is_list_item() {
             name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")
         } else {
             name.eq_ignore_ascii_case("li")
@@ -4421,10 +4416,7 @@ where
         if !self.settings().layout.legacy() || self.discarding_hidden_body() {
             return false;
         }
-        if !matches!(
-            block_rule.name,
-            "block-list-unordered" | "block-list-ordered" | "block-list-item"
-        ) {
+        if !block_rule.is_list_rule() {
             return false;
         }
         if self.current().token != Token::LeftBlockEnd {
@@ -4729,7 +4721,7 @@ where
         let span_depth_at_start = self.wikidot_span_body_depth();
 
         loop {
-            if block_rule.name == "block-list-item"
+            if block_rule.is_list_item()
                 && self.current().token == Token::LeftBlock
                 && self
                     .wikidot_consumed_li_close()
@@ -4756,7 +4748,7 @@ where
                 // prefix's `>` chars minus one) and carry the count in
                 // the scan cache.
                 let blank_in_li_body = self.wikidot_quote_boundary_blank_in_li_body()
-                    && block_rule.name == "block-list-item";
+                    && block_rule.is_list_item();
                 // BRIEF-NB69: without the blank, live still pairs the
                 // deeper close, but each close line's `>`-minus-1 surplus
                 // stays in the item (the blank only moves where the
@@ -4773,7 +4765,7 @@ where
                         .sum();
                     let remnants = quote_chars.saturating_sub(1).min(u8::MAX as usize);
                     self.set_wikidot_li_close_remnant_quotes(remnants as u8);
-                } else if block_rule.name == "block-list-item"
+                } else if block_rule.is_list_item()
                     && let Some(kept) = Self::noblank_deeper_close_prefix(&prefix)
                 {
                     segments
@@ -4786,7 +4778,7 @@ where
                         .last_mut()
                         .expect("segments always has a current segment")
                         .extend(prefix);
-                    if block_rule.name == "block-list-item" {
+                    if block_rule.is_list_item() {
                         noblank_lic = NoblankLic::SameLevel;
                     }
                 }
@@ -4833,8 +4825,7 @@ where
                 if let Some(quoted_close) = blank_li_close {
                     self.set_wikidot_quote_boundary_blank_in_li_body(quoted_close);
                 } else if self.quote_boundary_starts_body_end(block_rule) {
-                    if block_rule.name == "block-list-item"
-                        && self.boundary_is_unquoted_list_close()
+                    if block_rule.is_list_item() && self.boundary_is_unquoted_list_close()
                     {
                         // BRIEF-UQ57d: an unquoted `[[/ul]]`/`[[/ol]]`
                         // closes the enclosing LIST, not this item body;
@@ -4846,8 +4837,7 @@ where
                             paragraph_safe,
                         ));
                     }
-                    if block_rule.name == "block-list-item" && self.boundary_is_li_close()
-                    {
+                    if block_rule.is_list_item() && self.boundary_is_li_close() {
                         self.set_wikidot_quote_boundary_li_closed();
                     }
                     self.consume_quote_boundary_body_end(block_rule)?;
@@ -4860,7 +4850,7 @@ where
                     // BRIEF-UQ57d: shallow text was hoisted bare and any
                     // blanks absorbed; the unquoted closer is next.
                     continue;
-                } else if block_rule.name == "block-list-item"
+                } else if block_rule.is_list_item()
                     && self.wikidot_quote_boundary_shallower_text()
                     && self
                         .wikidot_li_collect_head()
@@ -5097,7 +5087,7 @@ where
                     // contributes its `>`-minus-1 surplus to this same
                     // item (glued bare — the same-depth prefix renders
                     // nothing).
-                    if block_rule.name == "block-list-item"
+                    if block_rule.is_list_item()
                         && !self.wikidot_quote_boundary_blank_in_li_body()
                         && self.quote_body_required_depth().is_some()
                     {
@@ -6447,7 +6437,7 @@ where
         let has_shallower_close = !has_close
             && !has_later_close
             && literal_residual_quotes
-            && block_rule.name.starts_with("block-list-")
+            && block_rule.is_list_rule()
             && self.has_shallower_quote_list_close(block_rule, required_depth);
         // BRIEF-SA89: a depth-0 (unquoted) list close after a quoted
         // `[[li]]` head is itself a shallower close, so
@@ -6460,10 +6450,7 @@ where
             && !has_later_close
             && !has_surplus_list_close
             && literal_residual_quotes
-            && matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            && block_rule.is_list_container()
             && self.has_shallower_quote_text_line(block_rule, required_depth);
         // BRIEF-UQ91A: the depth-0 close that makes an unquoted-close
         // evaporation eligible is itself a shallower close, so
@@ -6476,10 +6463,7 @@ where
             && !has_later_close
             && !has_surplus_list_close
             && literal_residual_quotes
-            && matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            && block_rule.is_list_container()
             && self.has_shallower_quote_evaporation(block_rule, required_depth);
         let has_shallower_li_close = !has_close
             && !has_later_close
@@ -6488,10 +6472,7 @@ where
             && !has_shallower_text_line
             && !has_shallower_evaporation
             && literal_residual_quotes
-            && matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            && block_rule.is_list_container()
             && self.has_shallower_quote_li_close(required_depth);
         // BRIEF-BL57c: a UL/OL whose items' `[[/li]]` closes all come after
         // a blank line still has to run the literal quote body (the blank
@@ -6505,10 +6486,7 @@ where
             && !has_shallower_li_close
             && !has_shallower_text_line
             && literal_residual_quotes
-            && matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            && block_rule.is_list_container()
             && self
                 .has_li_close_before_list_close(required_depth)
                 .is_some();
@@ -7789,18 +7767,10 @@ where
                 && self.wikidot_pending_unquoted_evaporation_close().is_none()
                 && !self.discarding_hidden_body()
                 && self.settings().layout.legacy()
-                && matches!(
-                    block_rule.name,
-                    "block-list-unordered" | "block-list-ordered"
-                )
+                && let Some(list) = block_rule.unquoted_list_kind()
                 && let Some((has_text, close_span)) =
                     self.headless_unquoted_close_region(block_rule)
             {
-                let list = if block_rule.name == "block-list-ordered" {
-                    UnquotedListKind::Ol
-                } else {
-                    UnquotedListKind::Ul
-                };
                 self.set_wikidot_pending_unquoted_evaporation_close(Some(if has_text {
                     UnquotedCloseAftermath::HeadlessHoisted { list, close_span }
                 } else {
@@ -7823,10 +7793,7 @@ where
                 && !first
                 && !self.discarding_hidden_body()
                 && self.settings().layout.legacy()
-                && matches!(
-                    block_rule.name,
-                    "block-list-unordered" | "block-list-ordered"
-                )
+                && block_rule.is_list_container()
                 && ((self.wikidot_quote_boundary_shallower_li()
                     && (self.shallower_li_quoted_list_close_ahead(block_rule)
                         || (matches!(
@@ -7852,11 +7819,9 @@ where
                 if self.shallower_text_list_close_depth_ahead(block_rule) == Some(0) {
                     self.set_wikidot_pending_unquoted_evaporation_close(Some(
                         UnquotedCloseAftermath::Closed {
-                            list: if block_rule.name == "block-list-ordered" {
-                                UnquotedListKind::Ol
-                            } else {
-                                UnquotedListKind::Ul
-                            },
+                            list: block_rule
+                                .unquoted_list_kind()
+                                .unwrap_or(UnquotedListKind::Ul),
                         },
                     ));
                 } else if self.wikidot_quote_boundary_blank_in_li_body()
@@ -7884,10 +7849,7 @@ where
             if !first
                 && !self.discarding_hidden_body()
                 && self.settings().layout.legacy()
-                && matches!(
-                    block_rule.name,
-                    "block-list-unordered" | "block-list-ordered"
-                )
+                && block_rule.is_list_container()
                 && self.peek_wikidot_quote_boundary_quoted_li_close()
                 && self.unquoted_list_close_ahead(block_rule)
             {
@@ -7903,9 +7865,7 @@ where
                 ));
                 return Ok(());
             }
-            if block_rule.name.starts_with("block-list-")
-                && self.quotes_then_block_end(block_rule)
-            {
+            if block_rule.is_list_rule() && self.quotes_then_block_end(block_rule) {
                 let mut probe = self.clone();
                 if probe.take_quoted_closer_marks().is_ok()
                     && probe
@@ -7931,10 +7891,7 @@ where
                     && let Some(aftermath) =
                         self.wikidot_pending_unquoted_evaporation_close()
                     && aftermath.is_headless()
-                    && ((block_rule.name == "block-list-unordered"
-                        && aftermath.list() == UnquotedListKind::Ul)
-                        || (block_rule.name == "block-list-ordered"
-                            && aftermath.list() == UnquotedListKind::Ol))
+                    && block_rule.unquoted_list_kind() == Some(aftermath.list())
                     && let Some((follower, close_span)) =
                         self.headless_depth0_close_follower(block_rule)
                 {
@@ -8019,11 +7976,9 @@ where
                     if close_depth == 0 {
                         self.set_wikidot_pending_unquoted_evaporation_close(Some(
                             UnquotedCloseAftermath::Closed {
-                                list: if block_rule.name == "block-list-ordered" {
-                                    UnquotedListKind::Ol
-                                } else {
-                                    UnquotedListKind::Ul
-                                },
+                                list: block_rule
+                                    .unquoted_list_kind()
+                                    .unwrap_or(UnquotedListKind::Ul),
                             },
                         ));
                     }
@@ -8055,11 +8010,9 @@ where
                     if self.shallower_text_list_close_depth_ahead(block_rule) == Some(0) {
                         self.set_wikidot_pending_unquoted_evaporation_close(Some(
                             UnquotedCloseAftermath::Closed {
-                                list: if block_rule.name == "block-list-ordered" {
-                                    UnquotedListKind::Ol
-                                } else {
-                                    UnquotedListKind::Ul
-                                },
+                                list: block_rule
+                                    .unquoted_list_kind()
+                                    .unwrap_or(UnquotedListKind::Ul),
                             },
                         ));
                     }
@@ -8067,7 +8020,7 @@ where
                 }
                 if self.quote_body_literal_residuals() == Some(true)
                     && self.current().token == Token::LineBreak
-                    && block_rule.name.starts_with("block-list-")
+                    && block_rule.is_list_rule()
                 {
                     self.step()?;
                     continue;
@@ -8133,11 +8086,7 @@ where
                 return Ok(());
             }
 
-            if !matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered" | "block-list-item"
-            ) && self.wikidot_yield_orphan_close_here()
-            {
+            if !block_rule.is_list_rule() && self.wikidot_yield_orphan_close_here() {
                 let mut probe = self.clone();
                 if probe.get_end_block().is_ok() {
                     self.update(&probe);
@@ -8145,16 +8094,14 @@ where
                 }
             }
 
-            if matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered" | "block-list-item"
-            ) && !self.discarding_hidden_body()
+            if block_rule.is_list_rule()
+                && !self.discarding_hidden_body()
                 && self.settings().layout.legacy()
                 && self.at_body_end_boundary()
                 && self.wikidot_ancestor_boundary_accepts_table_cell_end()
             {
                 self.set_wikidot_explicit_list_yield_tail();
-                if block_rule.name == "block-list-item" {
+                if block_rule.is_list_item() {
                     self.record_wikidot_yield_orphan_closes(1, 0);
                 } else {
                     self.record_wikidot_yield_orphan_closes(0, 1);
@@ -9335,7 +9282,9 @@ where
         &self,
         block_rule: &BlockRule,
     ) -> Option<(Option<HeadlessCloseFollower>, usize)> {
-        let unordered = block_rule.name == "block-list-unordered";
+        let list_kind = block_rule
+            .unquoted_list_kind()
+            .unwrap_or(UnquotedListKind::Ol);
         let mut probe = self.clone();
         if probe.current().token == Token::LineBreak && probe.step().is_err() {
             return None;
@@ -9346,11 +9295,7 @@ where
         let close_span = probe.current().span.start;
         let matching_close = probe.get_end_block().is_ok_and(|name| {
             let name = name.strip_suffix('_').unwrap_or(&name);
-            if unordered {
-                name.eq_ignore_ascii_case("ul")
-            } else {
-                name.eq_ignore_ascii_case("ol")
-            }
+            list_kind.matches_tag(name)
         });
         if !matching_close {
             return None;
@@ -9571,12 +9516,7 @@ where
         block_rule: &BlockRule,
         required_depth: usize,
     ) -> bool {
-        if !self.settings().layout.legacy()
-            || !matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
-        {
+        if !self.settings().layout.legacy() || !block_rule.is_list_container() {
             return false;
         }
         let mut parser = self.clone();
@@ -9779,10 +9719,7 @@ where
     /// only; the soft-end leaves the attempted lines unconsumed.
     pub(crate) fn shallower_text_list_close_ahead(&self, block_rule: &BlockRule) -> bool {
         if self.quote_body_literal_residuals() != Some(true)
-            || !matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            || !block_rule.is_list_container()
         {
             return false;
         }
@@ -9816,10 +9753,7 @@ where
         block_rule: &BlockRule,
     ) -> Option<usize> {
         if self.quote_body_literal_residuals() != Some(true)
-            || !matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            || !block_rule.is_list_container()
         {
             return None;
         }
@@ -9852,10 +9786,7 @@ where
         block_rule: &BlockRule,
     ) -> Option<usize> {
         if self.quote_body_literal_residuals() != Some(true)
-            || !matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            || !block_rule.is_list_container()
         {
             return None;
         }
@@ -10117,13 +10048,10 @@ where
                 let list_close_kind =
                     probe.clone().get_end_block().ok().and_then(|name| {
                         let name = name.strip_suffix('_').unwrap_or(&name);
-                        if name.eq_ignore_ascii_case("ol") {
-                            Some(UnquotedCloseTerminator::OlList)
-                        } else if name.eq_ignore_ascii_case("ul") {
-                            Some(UnquotedCloseTerminator::UlList)
-                        } else {
-                            None
-                        }
+                        UnquotedListKind::from_tag(name).map(|kind| match kind {
+                            UnquotedListKind::Ol => UnquotedCloseTerminator::OlList,
+                            UnquotedListKind::Ul => UnquotedCloseTerminator::UlList,
+                        })
                     });
                 if let Some(kind) = list_close_kind {
                     let (merge, crossed_blank, saw_vanishing) =
@@ -10314,13 +10242,10 @@ where
         if !self.settings().layout.legacy() || self.discarding_hidden_body() {
             return Ok(false);
         }
-        if !matches!(
-            block_rule.name,
-            "block-list-item" | "block-list-unordered" | "block-list-ordered"
-        ) {
+        if !block_rule.is_list_rule() {
             return Ok(false);
         }
-        let list_body = block_rule.name != "block-list-item";
+        let list_body = !block_rule.is_list_item();
         let Some((
             raw_segments,
             blank_after_text,
@@ -10452,10 +10377,7 @@ where
             let headless_list_follow = !merge
                 && !segment_emission
                 && is_list_close_term
-                && matches!(
-                    block_rule.name,
-                    "block-list-unordered" | "block-list-ordered"
-                )
+                && block_rule.is_list_container()
                 && self
                     .wikidot_pending_unquoted_evaporation_close()
                     .is_some_and(UnquotedCloseAftermath::is_headless_hoisted)
@@ -10657,10 +10579,7 @@ where
             self.step()?;
         }
         debug_assert!(self.current().token == Token::LeftBlockEnd);
-        if matches!(
-            block_rule.name,
-            "block-list-unordered" | "block-list-ordered"
-        ) {
+        if block_rule.is_list_container() {
             self.set_wikidot_quote_boundary_list_close();
         }
         self.get_end_block()?;
@@ -10677,10 +10596,7 @@ where
         block_rule: &BlockRule,
     ) -> bool {
         if self.quote_body_literal_residuals() != Some(true)
-            || !matches!(
-                block_rule.name,
-                "block-list-unordered" | "block-list-ordered"
-            )
+            || !block_rule.is_list_container()
         {
             return false;
         }
@@ -10762,8 +10678,7 @@ where
     }
 
     pub(crate) fn quote_boundary_starts_body_end(&self, block_rule: &BlockRule) -> bool {
-        if self.quote_body_literal_residuals() != Some(true)
-            || !block_rule.name.starts_with("block-list-")
+        if self.quote_body_literal_residuals() != Some(true) || !block_rule.is_list_rule()
         {
             return false;
         }

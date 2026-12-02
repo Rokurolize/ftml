@@ -457,11 +457,7 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
                         || block_rule.name == BLOCK_EMBED_AUDIO.name))
                 // L85: a break before an explicit list survives (live keeps
                 // it: R1, l-ul-li-closein); native lists still skip.
-                && !(parser.settings().layout.legacy()
-                    && matches!(
-                        block_rule.name,
-                        "block-list-unordered" | "block-list-ordered"
-                    ))
+                && !(parser.settings().layout.legacy() && block_rule.is_list_container())
                 && !(parser.settings().layout.legacy()
                     && parser.wikidot_format_collection_body()
                     && block_rule.name == BLOCK_DIV.name)

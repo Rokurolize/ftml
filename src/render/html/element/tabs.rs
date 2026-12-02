@@ -275,29 +275,21 @@ fn preregister_one_tabview<'t>(
     if !tabview_subtree_has_nested_tabview(tabs) {
         return;
     }
-    let mut views: Vec<usize> = vec![tabs.as_ptr() as usize];
-    let mut labels: Vec<(String, Vec<AttributeMap<'static>>)> = Vec::new();
-    let mut events: Vec<NavMarker> = vec![NavMarker::ViewOpen(0)];
-    let mut footnote_stack: Vec<usize> = Vec::new();
-    if !collect_tabview_items(
-        ctx,
-        tabs,
-        &mut views,
-        &mut labels,
-        &mut events,
-        &mut footnote_stack,
-    ) {
+    let mut collector = TabNavCollector::new(tabs.as_ptr() as usize);
+    if !collector.collect_tabview_items(ctx, tabs) {
         return;
     }
-    events.push(NavMarker::ViewClose);
-    let Some(assignments) = simulate_tabview_navs(&events, views.len()) else {
+    collector.events.push(NavMarker::ViewClose);
+    let Some(assignments) =
+        simulate_tabview_navs(&collector.events, collector.views.len())
+    else {
         return;
     };
     for (view_index, tab_indices) in assignments.iter().enumerate() {
-        let view_ptr = views[view_index];
+        let view_ptr = collector.views[view_index];
         let nav: Vec<(String, Vec<AttributeMap<'static>>)> = tab_indices
             .iter()
-            .filter_map(|tab_index| labels.get(*tab_index).cloned())
+            .filter_map(|tab_index| collector.labels.get(*tab_index).cloned())
             .collect();
         if nav.len() != tab_indices.len() {
             return;
@@ -308,360 +300,141 @@ fn preregister_one_tabview<'t>(
 
 fn tabview_subtree_has_nested_tabview(tabs: &[TabViewItem<'_>]) -> bool {
     fn elements_have_nested(elements: &[Element<'_>]) -> bool {
-        elements.iter().any(|element| match element {
-            Element::TabView(_) => true,
-            Element::Container(container) => elements_have_nested(container.elements()),
-            Element::Footnote(_) => false,
-            Element::Table(table) => table.rows.iter().any(|row| {
-                row.cells
-                    .iter()
-                    .any(|cell| elements_have_nested(&cell.elements))
-            }),
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. }
-            | Element::WikidotBlockFrame {
-                children: elements, ..
-            } => elements_have_nested(elements),
-            Element::List { items, .. } => items.iter().any(|item| match item {
-                ListItem::Elements { elements, .. } => elements_have_nested(elements),
-                ListItem::SubList { element } => {
-                    elements_have_nested(std::slice::from_ref(&**element))
+        let mut found = false;
+        for element in elements {
+            if matches!(element, Element::TabView(_)) {
+                return true;
+            }
+            element.visit_child_slices(|children| {
+                if !found && elements_have_nested(children) {
+                    found = true;
                 }
-            }),
-            Element::DefinitionList(items) => items.iter().any(|item| {
-                elements_have_nested(&item.key_elements)
-                    || elements_have_nested(&item.value_elements)
-            }),
-            Element::Partial(partial) => match partial {
-                PartialElement::Tab(tab) => elements_have_nested(&tab.elements),
-                PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
-                    elements_have_nested(elements)
-                }
-                PartialElement::ListItem(ListItem::SubList { element }) => {
-                    elements_have_nested(std::slice::from_ref(&**element))
-                }
-                PartialElement::TableRow(row) => row
-                    .cells
-                    .iter()
-                    .any(|cell| elements_have_nested(&cell.elements)),
-                PartialElement::TableCell(cell) => elements_have_nested(&cell.elements),
-                PartialElement::WikidotFoster(elements)
-                | PartialElement::WikidotCollapsibleTail(elements) => {
-                    elements_have_nested(elements)
-                }
-                PartialElement::RubyText(ruby) => elements_have_nested(&ruby.elements),
-                _ => false,
-            },
-            _ => false,
-        })
+            });
+            if found {
+                return true;
+            }
+        }
+        false
     }
     tabs.iter()
         .any(|item| elements_have_nested(item.elements()))
 }
 
-fn collect_tabview_items<'t>(
-    ctx: &HtmlContext<'_, '_, '_, 't>,
-    items: &[TabViewItem<'t>],
-    views: &mut Vec<usize>,
-    labels: &mut Vec<(String, Vec<AttributeMap<'static>>)>,
-    events: &mut Vec<NavMarker>,
-    footnote_stack: &mut Vec<usize>,
-) -> bool {
-    for item in items {
-        match item {
-            TabViewItem::Tab(tab) => {
-                let tab_index = labels.len();
-                labels.push((
-                    tab.label.to_string(),
-                    tab.wikidot_label_spans
-                        .iter()
-                        .map(AttributeMap::to_owned)
-                        .collect(),
-                ));
-                events.push(NavMarker::TabOpen(tab_index));
-                if !collect_elements(
-                    ctx,
-                    &tab.elements,
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-                events.push(NavMarker::TabClose);
-            }
-            TabViewItem::Remote(_) => return false,
-            // Content runs carry no tab markers: live's flat match scans
-            // straight past stray/prose text between (or after) the tabs
-            // it collects (verified against the recovery saved pages).
-            TabViewItem::Content(_) => {}
-        }
-    }
-    true
+struct TabNavCollector {
+    views: Vec<usize>,
+    labels: Vec<(String, Vec<AttributeMap<'static>>)>,
+    events: Vec<NavMarker>,
+    footnote_stack: Vec<usize>,
 }
 
-fn collect_elements<'t>(
-    ctx: &HtmlContext<'_, '_, '_, 't>,
-    elements: &[Element<'t>],
-    views: &mut Vec<usize>,
-    labels: &mut Vec<(String, Vec<AttributeMap<'static>>)>,
-    events: &mut Vec<NavMarker>,
-    footnote_stack: &mut Vec<usize>,
-) -> bool {
-    for element in elements {
-        match element {
-            Element::Container(container) => {
-                if !collect_elements(
-                    ctx,
-                    container.elements(),
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-            }
-            Element::TabView(tabs) => {
-                let view_index = views.len();
-                views.push(tabs.as_ptr() as usize);
-                events.push(NavMarker::ViewOpen(view_index));
-                if !collect_tabview_items(
-                    ctx,
-                    tabs,
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-                events.push(NavMarker::ViewClose);
-            }
-            Element::Table(table) => {
-                for row in &table.rows {
-                    for cell in &row.cells {
-                        if !collect_elements(
-                            ctx,
-                            &cell.elements,
-                            views,
-                            labels,
-                            events,
-                            footnote_stack,
-                        ) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            Element::Anchor { elements, .. } => {
-                if !collect_elements(ctx, elements, views, labels, events, footnote_stack)
-                {
-                    return false;
-                }
-            }
-            Element::Collapsible {
-                elements,
-                wikidot_block_open_elements,
-                unfolded_tail_start,
-                ..
-            } => {
-                if !collect_elements(
-                    ctx,
-                    wikidot_block_open_elements,
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-                let (elements, unfolded_tail) = unfolded_tail_start
-                    .map(|start| elements.split_at(start.min(elements.len())))
-                    .unwrap_or((elements.as_slice(), &[][..]));
-                if !collect_elements(ctx, elements, views, labels, events, footnote_stack)
-                {
-                    return false;
-                }
-                if !collect_elements(
-                    ctx,
-                    unfolded_tail,
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-            }
-            Element::Color { elements, .. }
-            | Element::Include { elements, .. }
-            | Element::WikidotBlockFrame {
-                children: elements, ..
-            } => {
-                if !collect_elements(ctx, elements, views, labels, events, footnote_stack)
-                {
-                    return false;
-                }
-            }
-            Element::List { items, .. } => {
-                for item in items {
-                    match item {
-                        ListItem::Elements { elements, .. } => {
-                            if !collect_elements(
-                                ctx,
-                                elements,
-                                views,
-                                labels,
-                                events,
-                                footnote_stack,
-                            ) {
-                                return false;
-                            }
-                        }
-                        ListItem::SubList { element } => {
-                            if !collect_elements(
-                                ctx,
-                                std::slice::from_ref(&**element),
-                                views,
-                                labels,
-                                events,
-                                footnote_stack,
-                            ) {
-                                return false;
-                            }
-                        }
-                    }
-                }
-            }
-            Element::DefinitionList(items) => {
-                for item in items {
-                    if !collect_elements(
-                        ctx,
-                        &item.key_elements,
-                        views,
-                        labels,
-                        events,
-                        footnote_stack,
-                    ) {
-                        return false;
-                    }
-                    if !collect_elements(
-                        ctx,
-                        &item.value_elements,
-                        views,
-                        labels,
-                        events,
-                        footnote_stack,
-                    ) {
-                        return false;
-                    }
-                }
-            }
-            Element::Footnote(reference) => {
-                let index = reference.index;
-                if footnote_stack.contains(&index) {
-                    continue;
-                }
-                let Some(body) = ctx.footnotes().get(index.wrapping_sub(1)) else {
-                    continue;
-                };
-                footnote_stack.push(index);
-                let ok =
-                    collect_elements(ctx, body, views, labels, events, footnote_stack);
-                footnote_stack.pop();
-                if !ok {
-                    return false;
-                }
-            }
-            Element::Partial(PartialElement::Tab(tab)) => {
-                if !collect_elements(
-                    ctx,
-                    &tab.elements,
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-            }
-            Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                elements,
-                ..
-            })) => {
-                if !collect_elements(ctx, elements, views, labels, events, footnote_stack)
-                {
-                    return false;
-                }
-            }
-            Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
-                if !collect_elements(
-                    ctx,
-                    std::slice::from_ref(&**element),
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-            }
-            Element::Partial(PartialElement::TableRow(row)) => {
-                for cell in &row.cells {
-                    if !collect_elements(
-                        ctx,
-                        &cell.elements,
-                        views,
-                        labels,
-                        events,
-                        footnote_stack,
-                    ) {
-                        return false;
-                    }
-                }
-            }
-            Element::Partial(PartialElement::TableCell(cell)) => {
-                if !collect_elements(
-                    ctx,
-                    &cell.elements,
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-            }
-            Element::Partial(
-                PartialElement::WikidotFoster(elements)
-                | PartialElement::WikidotCollapsibleTail(elements),
-            ) => {
-                if !collect_elements(ctx, elements, views, labels, events, footnote_stack)
-                {
-                    return false;
-                }
-            }
-            Element::Partial(PartialElement::RubyText(ruby)) => {
-                if !collect_elements(
-                    ctx,
-                    &ruby.elements,
-                    views,
-                    labels,
-                    events,
-                    footnote_stack,
-                ) {
-                    return false;
-                }
-            }
-            Element::Partial(_) => {}
-            _ => {}
+impl TabNavCollector {
+    fn new(root_ptr: usize) -> Self {
+        TabNavCollector {
+            views: vec![root_ptr],
+            labels: Vec::new(),
+            events: vec![NavMarker::ViewOpen(0)],
+            footnote_stack: Vec::new(),
         }
     }
-    true
+
+    fn collect_tabview_items<'t>(
+        &mut self,
+        ctx: &HtmlContext<'_, '_, '_, 't>,
+        items: &[TabViewItem<'t>],
+    ) -> bool {
+        for item in items {
+            match item {
+                TabViewItem::Tab(tab) => {
+                    let tab_index = self.labels.len();
+                    self.labels.push((
+                        tab.label.to_string(),
+                        tab.wikidot_label_spans
+                            .iter()
+                            .map(AttributeMap::to_owned)
+                            .collect(),
+                    ));
+                    self.events.push(NavMarker::TabOpen(tab_index));
+                    if !self.collect_elements(ctx, &tab.elements) {
+                        return false;
+                    }
+                    self.events.push(NavMarker::TabClose);
+                }
+                TabViewItem::Remote(_) => return false,
+                // Content runs carry no tab markers: live's flat match scans
+                // straight past stray/prose text between (or after) the tabs
+                // it collects (verified against the recovery saved pages).
+                TabViewItem::Content(_) => {}
+            }
+        }
+        true
+    }
+
+    fn collect_elements<'t>(
+        &mut self,
+        ctx: &HtmlContext<'_, '_, '_, 't>,
+        elements: &[Element<'t>],
+    ) -> bool {
+        for element in elements {
+            match element {
+                Element::TabView(tabs) => {
+                    let view_index = self.views.len();
+                    self.views.push(tabs.as_ptr() as usize);
+                    self.events.push(NavMarker::ViewOpen(view_index));
+                    if !self.collect_tabview_items(ctx, tabs) {
+                        return false;
+                    }
+                    self.events.push(NavMarker::ViewClose);
+                }
+                Element::Collapsible {
+                    elements,
+                    wikidot_block_open_elements,
+                    unfolded_tail_start,
+                    ..
+                } => {
+                    if !self.collect_elements(ctx, wikidot_block_open_elements) {
+                        return false;
+                    }
+                    let (body, unfolded_tail) =
+                        super::collapsible::wikidot_collapsible_body_slices(
+                            elements,
+                            *unfolded_tail_start,
+                        );
+                    if !self.collect_elements(ctx, body)
+                        || !self.collect_elements(ctx, unfolded_tail)
+                    {
+                        return false;
+                    }
+                }
+                Element::Footnote(reference) => {
+                    let index = reference.index;
+                    if self.footnote_stack.contains(&index) {
+                        continue;
+                    }
+                    let Some(body) = ctx.footnotes().get(index.wrapping_sub(1)) else {
+                        continue;
+                    };
+                    self.footnote_stack.push(index);
+                    let ok = self.collect_elements(ctx, body);
+                    self.footnote_stack.pop();
+                    if !ok {
+                        return false;
+                    }
+                }
+                _ => {
+                    let mut ok = true;
+                    element.visit_child_slices(|children| {
+                        if ok && !self.collect_elements(ctx, children) {
+                            ok = false;
+                        }
+                    });
+                    if !ok {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
 fn simulate_tabview_navs(

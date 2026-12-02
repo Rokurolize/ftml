@@ -785,9 +785,11 @@ fn preregister_wikidot_equation_slices(
                 wikidot_block_open_elements,
                 ..
             } => {
-                let (elements, unfolded_tail) = unfolded_tail_start
-                    .map(|start| elements.split_at(start.min(elements.len())))
-                    .unwrap_or((elements.as_slice(), &[]));
+                let (elements, unfolded_tail) =
+                    super::collapsible::wikidot_collapsible_body_slices(
+                        elements,
+                        *unfolded_tail_start,
+                    );
                 stack.push((unfolded_tail, 0));
                 stack.push((elements, 0));
                 stack.push((wikidot_block_open_elements.as_slice(), 0));

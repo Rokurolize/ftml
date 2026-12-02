@@ -44,6 +44,15 @@ struct CollapsibleLabels<'a> {
     show_bottom: bool,
 }
 
+pub(super) fn wikidot_collapsible_body_slices<'a, 't>(
+    elements: &'a [Element<'t>],
+    unfolded_tail_start: Option<usize>,
+) -> (&'a [Element<'t>], &'a [Element<'t>]) {
+    unfolded_tail_start
+        .map(|start| elements.split_at(start.min(elements.len())))
+        .unwrap_or((elements, &[]))
+}
+
 pub fn render_collapsible(ctx: &mut HtmlContext, collapsible: Collapsible) {
     let Collapsible {
         elements,
@@ -70,9 +79,8 @@ pub fn render_collapsible(ctx: &mut HtmlContext, collapsible: Collapsible) {
 
     match ctx.layout() {
         Layout::Wikidot => {
-            let (elements, unfolded_tail) = unfolded_tail_start
-                .map(|start| elements.split_at(start.min(elements.len())))
-                .unwrap_or((elements, &[]));
+            let (elements, unfolded_tail) =
+                wikidot_collapsible_body_slices(elements, unfolded_tail_start);
             let show_text = wikidot_link_label(show_text, true);
             let hide_text = wikidot_link_label(hide_text, false);
             render_collapsible_wikidot(

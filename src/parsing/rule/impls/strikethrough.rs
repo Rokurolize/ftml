@@ -19,10 +19,9 @@
  */
 
 use super::inline_delimiter::{
-    ReachableCloseMode, TripleRunClose, append_wikidot_line_close_space,
-    assert_unpadded_open, block_name_at, inline_body_padded_through_seams,
-    legacy_format_body_code_preceded_by_content, legacy_format_body_contains_table,
-    validate_reachable_close,
+    InlineFinishContext, InlineFormatChecks, PostCollectInlineFormat, ReachableCloseMode,
+    TripleRunClose, append_wikidot_line_close_space, assert_unpadded_open, block_name_at,
+    validate_and_clean_inline_format, validate_reachable_close,
 };
 use super::prelude::*;
 
@@ -259,34 +258,26 @@ fn try_consume_strikethrough<'r, 't>(
             parser.step()?;
         }
     }
-    if parser.settings().layout.legacy()
-        && matches!(
-            &elements,
-            Elements::Single(Element::Container(container))
-                if inline_body_padded_through_seams(container.elements())
-        )
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy() && legacy_format_body_contains_table(&elements) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy()
-        && legacy_format_body_code_preceded_by_content(&elements)
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    super::inline_delimiter::retain_control_only_format(&mut elements, body_has_control);
-    if parser.settings().layout.legacy()
-        && !body_has_control
-        && matches!(
-            &elements,
-            Elements::Single(Element::Container(container)) if container.elements().is_empty()
-        )
-    {
-        super::inline_delimiter::note_vanished_empty_pair(parser);
-        return ok!(paragraph_safe; Elements::None, errors);
-    }
+    let (elements, _) = match validate_and_clean_inline_format(
+        parser,
+        elements,
+        InlineFinishContext {
+            in_anchor_body,
+            inside_note: false,
+            body_has_control,
+        },
+        None,
+        InlineFormatChecks {
+            flow_block_and_note: false,
+            table: true,
+            keep_empty_footnote_owner: false,
+        },
+    )? {
+        PostCollectInlineFormat::Vanished(elements) => {
+            return ok!(paragraph_safe; elements, errors);
+        }
+        PostCollectInlineFormat::Continue(elements, leftover) => (elements, leftover),
+    };
     let elements =
         super::bold::mark_format_stop_at_list(parser, in_anchor_body, elements);
     let elements =

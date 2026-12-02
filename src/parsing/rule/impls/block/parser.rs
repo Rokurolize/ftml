@@ -8455,18 +8455,21 @@ where
             }
         }
 
+        let bucket_idx = self.body_end_outcome_bucket_index(block_rule.name);
         let mut parser = self.clone();
         let mut first = true;
         let mut traversed_token_states = Vec::new();
 
         loop {
             let token_start = parser.current().span.start;
-            let cached = self.block_end_scan_outcome_for_step(
-                block_rule.name,
-                token_start,
-                first,
-                parser.current().token != Token::LineBreak,
-            );
+            let cached = bucket_idx.and_then(|bucket| {
+                self.block_end_scan_outcome_in_bucket(
+                    bucket,
+                    token_start,
+                    first,
+                    parser.current().token != Token::LineBreak,
+                )
+            });
             // Item 88: a cached `false` may predate cross-type close
             // acceptance (the scan kept looking for same-name close only);
             // rescan when the flag is on.

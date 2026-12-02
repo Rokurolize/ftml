@@ -1226,9 +1226,10 @@ fn div_stream_resolved_name<'a>(
     (!name.is_empty()).then_some(name)
 }
 
-pub(super) fn compute_wikidot_div_stream_marks(
+pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     tokens: &[ExtractedToken<'_>],
     source: &str,
+    literal: &LiteralRegionIndex,
 ) -> BTreeMap<usize, WikidotDivStreamMark> {
     fn block_name<'a>(tokens: &[ExtractedToken<'a>], index: usize) -> Option<&'a str> {
         tokens
@@ -1240,8 +1241,6 @@ pub(super) fn compute_wikidot_div_stream_marks(
         div_stream_resolved_name(tokens, index)
             .is_some_and(|name| name.eq_ignore_ascii_case("div"))
     }
-
-    let literal = LiteralRegionIndex::new(source);
 
     let mut resolved: Vec<(usize, u32, u32)> = Vec::new();
     let mut counted_closers: Vec<usize> = Vec::new();

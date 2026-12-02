@@ -414,6 +414,15 @@ where
         if self.current().token != Token::LeftBlock {
             return false;
         }
+        let next_name = match self.look_ahead(0) {
+            Some(token) if token.token == Token::Whitespace => self.look_ahead(1),
+            other => other,
+        };
+        if !next_name.is_some_and(|token| {
+            token.token == Token::Identifier && token.slice.eq_ignore_ascii_case("iftags")
+        }) {
+            return false;
+        }
 
         let mut probe = self.clone();
         if probe.step().is_err() {

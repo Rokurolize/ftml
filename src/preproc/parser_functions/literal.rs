@@ -21,16 +21,30 @@
 use crate::preproc::quote_depth_and_body;
 use std::ops::Range;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct LiteralRegionIndex {
     ranges: Vec<Range<usize>>,
 }
 
 impl LiteralRegionIndex {
     pub(crate) fn new(source: &str) -> Self {
+        let code_candidates = crate::wikidot_code::candidates(source);
+        Self::new_with_code_candidates(source, &code_candidates)
+    }
+
+    pub(crate) fn new_with_code_candidates(
+        source: &str,
+        code_candidates: &std::collections::BTreeMap<
+            usize,
+            crate::wikidot_code::WikidotCodeCandidate,
+        >,
+    ) -> Self {
         let mut ranges = Vec::new();
         collect_wikidot_literal_blocks(source, &mut ranges);
-        ranges.extend(crate::wikidot_code::active_ranges(source));
+        ranges.extend(crate::wikidot_code::active_ranges_from_candidates(
+            source,
+            code_candidates,
+        ));
         collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
         collect_cross_line_at_ranges(source, &mut ranges);
         // Live Wikidot parses @<...>@ with a same-line closer as raw, so
@@ -44,7 +58,12 @@ impl LiteralRegionIndex {
     }
 
     pub(crate) fn for_comments(source: &str) -> Self {
-        let mut ranges = Self::new(source).ranges;
+        let base = Self::new(source);
+        Self::for_comments_from_base(source, &base)
+    }
+
+    pub(crate) fn for_comments_from_base(source: &str, base: &Self) -> Self {
+        let mut ranges = base.ranges.clone();
         ranges.extend(
             crate::wikidot_raw_escape::rawold_escapes(source)
                 .into_iter()

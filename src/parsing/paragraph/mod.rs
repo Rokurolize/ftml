@@ -28,8 +28,10 @@ pub(crate) use self::stack::collapsible_has_direct_literal_nested_opener;
 use super::body_end::WikidotRowAbsorbStrayRun;
 use super::collect::{TokenWindow, comment_bridge_end};
 use super::consume::consume;
-use super::parser::QuoteBodyLineStatus;
-use super::parser::{BodyWalkKey, Parser};
+use super::parser::{
+    BodyWalkKey, CrossedFollowerBare, Parser, PostListFollowerWrap, QuoteBodyLineStatus,
+    UnquotedCloseAftermath, UnquotedListKind,
+};
 use super::prelude::*;
 use super::rule::Rule;
 use super::token::Token;
@@ -217,17 +219,12 @@ where
         // their paragraph/blockquote rendering.
         if parser.settings().layout.legacy()
             && close_condition_fn.is_none()
-            && parser.wikidot_pending_unquoted_evaporation_close() != 0
+            && let Some(aftermath) = parser.wikidot_pending_unquoted_evaporation_close()
             && parser.start_of_line()
             && parser.current().token != Token::LeftBlockEnd
             && wikidot_plain_text_row(parser)
         {
-            let kind = parser.wikidot_pending_unquoted_evaporation_close();
-            let want = if kind == 2 || kind == 4 || kind == 6 {
-                "ol"
-            } else {
-                "ul"
-            };
+            let want = aftermath.list().tag();
             if plain_rows_then_unquoted_close(parser, want) {
                 let mut first_line = true;
                 loop {
@@ -289,16 +286,11 @@ where
         // matching closer line; a different closer line disarms it.
         if parser.settings().layout.legacy()
             && close_condition_fn.is_none()
-            && parser.wikidot_pending_unquoted_evaporation_close() != 0
+            && let Some(aftermath) = parser.wikidot_pending_unquoted_evaporation_close()
             && parser.start_of_line()
             && parser.current().token == Token::LeftBlockEnd
         {
-            let kind = parser.wikidot_pending_unquoted_evaporation_close();
-            let want = if kind == 2 || kind == 4 || kind == 6 {
-                "ol"
-            } else {
-                "ul"
-            };
+            let want = aftermath.list().tag();
             let mut probe = parser.clone();
             let Ok(raw_name) = probe.get_end_block() else {
                 parser.take_wikidot_pending_unquoted_evaporation_close();
@@ -373,90 +365,96 @@ where
                     let follower_text = peek.current().token != Token::InputEnd
                         && peek.current().token != Token::Quote
                         && wikidot_plain_text_row(&peek);
-                    // BRIEF-NI91: `3` is defensive-only (the divert consumes
-                    // the hoisted close, or clears the arm): vanish
-                    // silently, since the hoisted run already provides
-                    // the break.
-                    if kind == 3 {
-                        continue;
-                    }
-                    // BRIEF-NI91: `5` (UL headless-empty) behaves exactly
-                    // like `1` (empty `y` vanishes bare, like the
-                    // evaporated follower; otherwise a bare break).
-                    if (kind == 1 || kind == 5) && follower_text && !crossed_blank {
-                        // UL: the close vanishes; the text row renders
-                        // bare on the following iterations (live leaves
-                        // it unwrapped, not paragraphed). The hoisted
-                        // run's paragraph ends at the close line first.
-                        stack.end_paragraph();
-                        stack.mark_next_unwrapped();
-                    } else if kind == 1 || kind == 5 {
-                        stack.end_paragraph();
-                        stack.mark_next_unwrapped();
-                        stack.push_element(Element::LineBreak, true);
-                    // BRIEF-NI91: `6` (OL headless-empty) collects exactly
-                    // like `2` (empty `y` joins the shell item, blank
-                    // keeps a leading break). `4` (OL headless-hoisted)
-                    // never takes this arm: merged followers dissolve
-                    // silently at the divert, so only shell followers
-                    // reach the consumer.
-                    } else if (kind == 2 || kind == 6) && follower_text {
-                        // OL: the follower run becomes the shell item
-                        // (live: `y<br />z `, blank-then-text keeps a
-                        // leading break inside the item).
-                        let mut item: Vec<Element<'t>> = Vec::new();
-                        if crossed_blank {
-                            item.push(Element::LineBreak);
+                    match aftermath {
+                        UnquotedCloseAftermath::HeadlessHoisted {
+                            list: UnquotedListKind::Ul,
+                            ..
+                        } => {
+                            continue;
                         }
-                        let mut first_line = true;
-                        loop {
-                            if !wikidot_plain_text_row(parser) {
-                                break;
-                            }
-                            let start = parser.current().span.start;
-                            let mut end = start;
-                            while !matches!(
-                                parser.current().token,
-                                Token::LineBreak
-                                    | Token::ParagraphBreak
-                                    | Token::InputEnd
-                            ) {
-                                end = parser.current().span.end;
-                                if parser.step().is_err() {
-                                    break;
-                                }
-                            }
-                            let text = &parser.full_text().inner()[start..end];
-                            if !first_line {
+                        UnquotedCloseAftermath::Closed {
+                            list: UnquotedListKind::Ul,
+                        }
+                        | UnquotedCloseAftermath::HeadlessEmpty {
+                            list: UnquotedListKind::Ul,
+                            ..
+                        } if follower_text && !crossed_blank => {
+                            stack.end_paragraph();
+                            stack.mark_next_unwrapped();
+                        }
+                        UnquotedCloseAftermath::Closed {
+                            list: UnquotedListKind::Ul,
+                        }
+                        | UnquotedCloseAftermath::HeadlessEmpty {
+                            list: UnquotedListKind::Ul,
+                            ..
+                        } => {
+                            stack.end_paragraph();
+                            stack.mark_next_unwrapped();
+                            stack.push_element(Element::LineBreak, true);
+                        }
+                        UnquotedCloseAftermath::Closed {
+                            list: UnquotedListKind::Ol,
+                        }
+                        | UnquotedCloseAftermath::HeadlessEmpty {
+                            list: UnquotedListKind::Ol,
+                            ..
+                        } if follower_text => {
+                            let mut item: Vec<Element<'t>> = Vec::new();
+                            if crossed_blank {
                                 item.push(Element::LineBreak);
                             }
-                            item.push(Element::Text(Cow::Borrowed(text)));
-                            first_line = false;
-                            if !matches!(
-                                parser.current().token,
-                                Token::LineBreak | Token::ParagraphBreak
-                            ) {
-                                break;
+                            let mut first_line = true;
+                            loop {
+                                if !wikidot_plain_text_row(parser) {
+                                    break;
+                                }
+                                let start = parser.current().span.start;
+                                let mut end = start;
+                                while !matches!(
+                                    parser.current().token,
+                                    Token::LineBreak
+                                        | Token::ParagraphBreak
+                                        | Token::InputEnd
+                                ) {
+                                    end = parser.current().span.end;
+                                    if parser.step().is_err() {
+                                        break;
+                                    }
+                                }
+                                let text = &parser.full_text().inner()[start..end];
+                                if !first_line {
+                                    item.push(Element::LineBreak);
+                                }
+                                item.push(Element::Text(Cow::Borrowed(text)));
+                                first_line = false;
+                                if !matches!(
+                                    parser.current().token,
+                                    Token::LineBreak | Token::ParagraphBreak
+                                ) {
+                                    break;
+                                }
+                                if parser.current().token == Token::ParagraphBreak {
+                                    break;
+                                }
+                                parser.step()?;
                             }
-                            if parser.current().token == Token::ParagraphBreak {
-                                break;
-                            }
-                            parser.step()?;
+                            item.push(Element::Text(Cow::Borrowed(" ")));
+                            stack.push_element(
+                                evaporation_aftermath_shell(item, false),
+                                false,
+                            );
                         }
-                        item.push(Element::Text(Cow::Borrowed(" ")));
-                        stack.push_element(
-                            evaporation_aftermath_shell(item, false),
-                            false,
-                        );
-                    } else {
-                        let quoted_follower = peek.current().token == Token::Quote;
-                        stack.push_element(
-                            evaporation_aftermath_shell(
-                                vec![Element::LineBreak],
-                                quoted_follower,
-                            ),
-                            false,
-                        );
+                        _ => {
+                            let quoted_follower = peek.current().token == Token::Quote;
+                            stack.push_element(
+                                evaporation_aftermath_shell(
+                                    vec![Element::LineBreak],
+                                    quoted_follower,
+                                ),
+                                false,
+                            );
+                        }
                     }
                     line_prefix_whitespace_only = true;
                     continue;
@@ -915,9 +913,8 @@ where
                 }
             }
             absorb_stray_break_neutralized = false;
-            let a2_crossed = parser.take_wikidot_a2_crossed_follower_bare();
-            if a2_crossed != 0 {
-                if a2_crossed == 2 {
+            if let Some(a2_crossed) = parser.take_wikidot_a2_crossed_follower_bare() {
+                if a2_crossed == CrossedFollowerBare::WithBr {
                     stack.push_element(Element::LineBreak, true);
                 }
                 stack.mark_next_unwrapped_after_block();
@@ -966,7 +963,9 @@ where
             let ends_with_explicit_list = elements_end_with_explicit_list(&elements);
             let list_follower_wrap = parser.take_wikidot_post_list_follower_wrap();
             if ends_with_explicit_list {
-                stack.set_wikidot_post_list_follower_wrap_armed(list_follower_wrap != 0);
+                stack.set_wikidot_post_list_follower_wrap_armed(
+                    list_follower_wrap.is_some(),
+                );
             }
             let embed_error_has_same_line_residual = embed_opener
                 && !paragraph_safe
@@ -1128,7 +1127,7 @@ where
             // pw65a: arm after the pushed elements have flushed so the
             // follower paragraph attaches with live's leading break (after
             // blank lines). Block pushes happen above.
-            if list_follower_wrap == 2 {
+            if list_follower_wrap == Some(PostListFollowerWrap::Stash) {
                 stack.arm_wikidot_stash_br();
             }
             if let Some((chrome, blank, equation)) = parser.take_wikidot_anchor_capture()
@@ -1162,7 +1161,7 @@ where
                 && close_condition_fn.is_none()
                 && ends_with_explicit_list
                 && parser.wikidot_next_line_has_content()
-                && list_follower_wrap == 0
+                && list_follower_wrap.is_none()
                 && !stack.wikidot_anchor_capture_armed()
             {
                 stack.mark_next_unwrapped_after_block();

@@ -31,8 +31,8 @@ use crate::parsing::collect::{
 use crate::parsing::condition::ParseCondition;
 use crate::parsing::consume::consume;
 use crate::parsing::parser::{
-    QuoteBodyLineStatus, QuoteEscapedUnit, QuoteScanOutcome, WikidotLiClose,
-    WikidotLiHead,
+    QuoteBodyLineStatus, QuoteEscapedUnit, QuoteScanOutcome, UnquotedCloseAftermath,
+    UnquotedListKind, WikidotLiClose, WikidotLiHead,
 };
 use crate::parsing::rule::impls::wikidot_code_token_at;
 use crate::parsing::{
@@ -7786,7 +7786,7 @@ where
             // Runs at loop top (not only at Boundary lines) so a leading
             // blank row does not hide the region from the scan.
             if first
-                && self.wikidot_pending_unquoted_evaporation_close() == 0
+                && self.wikidot_pending_unquoted_evaporation_close().is_none()
                 && !self.discarding_hidden_body()
                 && self.settings().layout.legacy()
                 && matches!(
@@ -7796,16 +7796,16 @@ where
                 && let Some((has_text, close_span)) =
                     self.headless_unquoted_close_region(block_rule)
             {
-                self.set_wikidot_pending_unquoted_evaporation_close(
-                    if block_rule.name == "block-list-unordered" {
-                        if has_text { 3 } else { 5 }
-                    } else if has_text {
-                        4
-                    } else {
-                        6
-                    },
-                );
-                self.set_wikidot_ni91_headless_close_span(close_span);
+                let list = if block_rule.name == "block-list-ordered" {
+                    UnquotedListKind::Ol
+                } else {
+                    UnquotedListKind::Ul
+                };
+                self.set_wikidot_pending_unquoted_evaporation_close(Some(if has_text {
+                    UnquotedCloseAftermath::HeadlessHoisted { list, close_span }
+                } else {
+                    UnquotedCloseAftermath::HeadlessEmpty { list, close_span }
+                }));
             }
             // BRIEF-QR45 part (a): a UL/OL whose body contains a shallower
             // bare `[[/li]]` auto-closes before its quoted `[[ /ul]]`/`[[ /ol]]`
@@ -7850,13 +7850,15 @@ where
             {
                 self.set_wikidot_quote_boundary_li_auto_close();
                 if self.shallower_text_list_close_depth_ahead(block_rule) == Some(0) {
-                    self.set_wikidot_pending_unquoted_evaporation_close(
-                        if block_rule.name == "block-list-ordered" {
-                            2
-                        } else {
-                            1
+                    self.set_wikidot_pending_unquoted_evaporation_close(Some(
+                        UnquotedCloseAftermath::Closed {
+                            list: if block_rule.name == "block-list-ordered" {
+                                UnquotedListKind::Ol
+                            } else {
+                                UnquotedListKind::Ul
+                            },
                         },
-                    );
+                    ));
                 } else if self.wikidot_quote_boundary_blank_in_li_body()
                     && matches!(
                         self.current().token,
@@ -7890,13 +7892,15 @@ where
                 && self.unquoted_list_close_ahead(block_rule)
             {
                 self.set_wikidot_quote_boundary_li_auto_close();
-                self.set_wikidot_pending_unquoted_evaporation_close(
-                    if block_rule.name == "block-list-ordered" {
-                        2
-                    } else {
-                        1
+                self.set_wikidot_pending_unquoted_evaporation_close(Some(
+                    UnquotedCloseAftermath::Closed {
+                        list: if block_rule.name == "block-list-ordered" {
+                            UnquotedListKind::Ol
+                        } else {
+                            UnquotedListKind::Ul
+                        },
                     },
-                );
+                ));
                 return Ok(());
             }
             if block_rule.name.starts_with("block-list-")
@@ -7924,54 +7928,54 @@ where
                 // only blanks (legitimately consumed) can intervene.
                 if !self.discarding_hidden_body()
                     && self.settings().layout.legacy()
-                    && matches!(
-                        block_rule.name,
-                        "block-list-unordered" | "block-list-ordered"
-                    )
-                    && matches!(self.wikidot_pending_unquoted_evaporation_close(), 3..=6)
+                    && let Some(aftermath) =
+                        self.wikidot_pending_unquoted_evaporation_close()
+                    && aftermath.is_headless()
                     && ((block_rule.name == "block-list-unordered"
-                        && matches!(
-                            self.wikidot_pending_unquoted_evaporation_close(),
-                            3 | 5
-                        ))
+                        && aftermath.list() == UnquotedListKind::Ul)
                         || (block_rule.name == "block-list-ordered"
-                            && matches!(
-                                self.wikidot_pending_unquoted_evaporation_close(),
-                                4 | 6
-                            )))
+                            && aftermath.list() == UnquotedListKind::Ol))
                     && let Some((follower, close_span)) =
                         self.headless_depth0_close_follower(block_rule)
                 {
-                    if Some(close_span) != self.wikidot_ni91_headless_close_span() {
+                    if Some(close_span) != aftermath.close_span() {
                         self.take_wikidot_pending_unquoted_evaporation_close();
-                        self.take_wikidot_ni91_headless_close_span();
                     } else if let Some(follower) = follower {
-                        let flag = self.wikidot_pending_unquoted_evaporation_close();
-                        // UL-hoisted always dissolves silently; OL-hoisted
-                        // dissolves silently on merge (the close stays
-                        // invisible to the gather so the run joins) and on
-                        // a native-list follower (no shell on live);
-                        // empty shapes only vanish silently before a
-                        // native list (bare list on live).
-                        let consume = match (flag, follower) {
-                            (3, _) => true,
-                            (4, HeadlessCloseFollower::Text) => {
-                                self.wikidot_merge_follow()
-                            }
-                            (4, HeadlessCloseFollower::List) => true,
-                            (4, _) => false,
+                        let consume = match (aftermath, follower) {
+                            (
+                                UnquotedCloseAftermath::HeadlessHoisted {
+                                    list: UnquotedListKind::Ul,
+                                    ..
+                                },
+                                _,
+                            ) => true,
+                            (
+                                UnquotedCloseAftermath::HeadlessHoisted {
+                                    list: UnquotedListKind::Ol,
+                                    ..
+                                },
+                                HeadlessCloseFollower::Text,
+                            ) => self.wikidot_merge_follow(),
+                            (
+                                UnquotedCloseAftermath::HeadlessHoisted {
+                                    list: UnquotedListKind::Ol,
+                                    ..
+                                },
+                                HeadlessCloseFollower::List,
+                            ) => true,
+                            (
+                                UnquotedCloseAftermath::HeadlessHoisted {
+                                    list: UnquotedListKind::Ol,
+                                    ..
+                                },
+                                _,
+                            ) => false,
                             (_, HeadlessCloseFollower::List) => true,
                             _ => false,
                         };
                         self.set_wikidot_quote_boundary_li_auto_close();
                         self.set_wikidot_evaporated_list(true);
                         if consume {
-                            // Silent consume: live appends no break here
-                            // (the hoisted run provides the break, or the
-                            // merge swallows the close entirely), so the
-                            // close is consumed WITHOUT stamping
-                            // `quote_boundary_list_close` (which would make
-                            // the quote run append the close's break).
                             if self.current().token == Token::LineBreak {
                                 self.step()?;
                             }
@@ -7979,12 +7983,10 @@ where
                             self.get_end_block()?;
                             self.get_optional_space()?;
                             self.take_wikidot_pending_unquoted_evaporation_close();
-                            self.take_wikidot_ni91_headless_close_span();
                         }
                         return Ok(());
                     } else {
                         self.take_wikidot_pending_unquoted_evaporation_close();
-                        self.take_wikidot_ni91_headless_close_span();
                     }
                 }
                 if self.quote_boundary_starts_body_end(block_rule) {
@@ -8015,13 +8017,15 @@ where
                     self.set_wikidot_pending_paired_list_close();
                     self.set_wikidot_evaporated_list(true);
                     if close_depth == 0 {
-                        self.set_wikidot_pending_unquoted_evaporation_close(
-                            if block_rule.name == "block-list-ordered" {
-                                2
-                            } else {
-                                1
+                        self.set_wikidot_pending_unquoted_evaporation_close(Some(
+                            UnquotedCloseAftermath::Closed {
+                                list: if block_rule.name == "block-list-ordered" {
+                                    UnquotedListKind::Ol
+                                } else {
+                                    UnquotedListKind::Ul
+                                },
                             },
-                        );
+                        ));
                     }
                     return Ok(());
                 }
@@ -8049,13 +8053,15 @@ where
                     // rows hoist bare, then the close emits its break/shell),
                     // like the evaporation aftermath (BRIEF-UQ91A).
                     if self.shallower_text_list_close_depth_ahead(block_rule) == Some(0) {
-                        self.set_wikidot_pending_unquoted_evaporation_close(
-                            if block_rule.name == "block-list-ordered" {
-                                2
-                            } else {
-                                1
+                        self.set_wikidot_pending_unquoted_evaporation_close(Some(
+                            UnquotedCloseAftermath::Closed {
+                                list: if block_rule.name == "block-list-ordered" {
+                                    UnquotedListKind::Ol
+                                } else {
+                                    UnquotedListKind::Ul
+                                },
                             },
-                        );
+                        ));
                     }
                     return Ok(());
                 }
@@ -10450,7 +10456,9 @@ where
                     block_rule.name,
                     "block-list-unordered" | "block-list-ordered"
                 )
-                && matches!(self.wikidot_pending_unquoted_evaporation_close(), 3 | 4)
+                && self
+                    .wikidot_pending_unquoted_evaporation_close()
+                    .is_some_and(UnquotedCloseAftermath::is_headless_hoisted)
                 && matches!(
                     self.headless_depth0_close_follower(block_rule),
                     Some((Some(HeadlessCloseFollower::List), _))

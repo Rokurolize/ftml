@@ -18,8 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::clear_wikidot_space_only_fused_open;
 use super::prelude::*;
+use super::{
+    clear_wikidot_space_only_fused_open, follows_separator_or_line_start,
+    is_ascii_separator,
+};
 use crate::parsing::inline_scope::{
     WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE,
 };
@@ -262,23 +265,6 @@ fn parse_fn<'r, 't>(
         output,
         errors,
     )
-}
-
-fn is_ascii_separator(ch: char) -> bool {
-    matches!(ch, ' ' | '\t')
-}
-
-fn follows_separator_or_line_start(before: &str) -> bool {
-    match before.chars().next_back() {
-        None | Some('\n') => true,
-        Some(ch) if is_ascii_separator(ch) => true,
-        Some(']') => before
-            .strip_suffix("]]")
-            .and_then(|head| head.rfind("[[/").map(|start| &head[..start]))
-            .and_then(|body| body.chars().next_back())
-            .is_some_and(is_ascii_separator),
-        Some(_) => false,
-    }
 }
 
 fn trim_leading_separator(elements: &mut Vec<Element<'_>>) {

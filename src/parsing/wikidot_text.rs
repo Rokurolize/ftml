@@ -55,8 +55,13 @@ pub(crate) fn discard_wikidot_controls<'a>(value: Cow<'a, str>) -> Cow<'a, str> 
 }
 
 #[inline]
+pub(crate) const fn is_discarded_control_byte(byte: u8) -> bool {
+    matches!(byte, 0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f)
+}
+
+#[inline]
 pub(crate) fn is_discarded_control(ch: char) -> bool {
-    matches!(ch as u32, 0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f)
+    u8::try_from(ch as u32).is_ok_and(is_discarded_control_byte)
 }
 
 #[cfg(test)]

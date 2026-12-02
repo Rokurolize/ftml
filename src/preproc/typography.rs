@@ -18,8 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::Replacer;
 use super::parser_functions::LiteralRegionIndex;
+use super::{Replacer, index_in_ranges, range_crosses_seam};
 use crate::parsing::Token;
 use regex::Regex;
 use std::ops::Range;
@@ -613,13 +613,6 @@ fn digit_space_positions(text: &str) -> Vec<usize> {
                 .then_some(space_index)
         })
         .collect()
-}
-
-fn index_in_ranges(ranges: &[Range<usize>], index: usize) -> bool {
-    let candidate = ranges.partition_point(|range| range.end <= index);
-    ranges
-        .get(candidate)
-        .is_some_and(|range| range.start <= index)
 }
 
 fn replace_number_spaces(
@@ -1279,11 +1272,6 @@ fn collect_surround_seam_edits(
         });
         paired_ranges.push(full);
     }
-}
-
-fn range_crosses_seam(range: &Range<usize>, seams: &[usize]) -> bool {
-    let candidate = seams.partition_point(|seam| *seam <= range.start);
-    seams.get(candidate).is_some_and(|seam| *seam < range.end)
 }
 
 fn seam_touches_run(start: usize, end: usize, seams: &[usize]) -> bool {

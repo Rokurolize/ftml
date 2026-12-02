@@ -37,8 +37,8 @@ use crate::parsing::rule::impls::block::parser::BlockBodyStart;
 use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
 use crate::settings::WikitextMode;
 use crate::tree::{
-    AcceptsPartial, Alignment, AttributeMap, ContainerType, ListItem, ListType,
-    PartialElement, WikidotBlockShell,
+    AcceptsPartial, AttributeMap, ContainerType, ListItem, PartialElement,
+    WikidotBlockShell,
 };
 use std::borrow::Cow;
 
@@ -1614,46 +1614,6 @@ fn wikidot_div_head_has_unquoted_raw(source: &str, start: usize, end: usize) -> 
     false
 }
 
-fn wikidot_div_close_was_on_centered_line(parser: &Parser<'_, '_>) -> bool {
-    const CLOSE: &str = "[[/div]]";
-
-    let source = parser.full_text().inner();
-    let close_end = parser.current().span.start;
-    let Some(close_start) = close_end.checked_sub(CLOSE.len()) else {
-        return false;
-    };
-    let Some(closer) = source.get(close_start..close_end) else {
-        return false;
-    };
-    if !closer.eq_ignore_ascii_case(CLOSE) {
-        return false;
-    }
-    let Some(before) = source.get(..close_start) else {
-        return false;
-    };
-    let line_start = before.rfind('\n').map_or(0, |offset| offset + 1);
-    let Some(prefix) = source.get(line_start..close_start) else {
-        return false;
-    };
-    prefix.len() > 1
-        && prefix.starts_with('=')
-        && prefix[1..].chars().all(|ch| matches!(ch, ' ' | '\t'))
-}
-
-fn wikidot_empty_centered_paragraph<'t>() -> Element<'t> {
-    let mut attributes = AttributeMap::new();
-    attributes.insert("style", cow!(Alignment::Center.wd_html_style()));
-    attributes.insert(
-        crate::tree::WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER,
-        cow!(""),
-    );
-    Element::Container(Container::new(
-        ContainerType::Paragraph,
-        Vec::new(),
-        attributes,
-    ))
-}
-
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -2157,8 +2117,10 @@ fn parse_fn<'r, 't>(
         }
     };
     if parser.settings().layout.legacy() {
-        if !flag_score && wikidot_div_close_was_on_centered_line(parser) {
-            elements.push(wikidot_empty_centered_paragraph());
+        if !flag_score
+            && super::wikidot_block_close_was_on_centered_line(parser, "[[/div]]")
+        {
+            elements.push(super::wikidot_empty_centered_paragraph());
         }
         restore_crossed_li_terminated_body_break(parser, body_start_byte, &mut elements);
         // A frame body ending in a post-list break plus invisible content
@@ -2260,7 +2222,7 @@ fn parse_fn<'r, 't>(
         if fused_close {
             output.push(text!("]"));
         }
-        output.push(wikidot_crossed_ol_tail());
+        output.push(super::wikidot_crossed_ol_tail_element());
         output.extend(row_suffix);
         return ok!(false; output, errors);
     }
@@ -2319,22 +2281,6 @@ pub(crate) fn wikidot_div_head_attributes<'r, 't>(
         }
     }
     attributes
-}
-
-fn wikidot_crossed_ol_tail<'t>() -> Element<'t> {
-    let mut item_attributes = AttributeMap::new();
-    item_attributes.insert("style", cow!("list-style: none"));
-    Element::List {
-        ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
-            elements: vec![Element::LineBreak],
-            attributes: item_attributes,
-        }],
-        attributes: AttributeMap::new(),
-        wikidot_explicit_block: false,
-        wikidot_marker_head_spawn: false,
-        wikidot_unclosed: false,
-    }
 }
 
 fn wikidot_inline_div_table_delimiter<'r, 't>(

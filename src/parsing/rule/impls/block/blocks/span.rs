@@ -18,8 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::clear_wikidot_space_only_fused_open;
 use super::prelude::*;
+use super::{
+    clear_wikidot_space_only_fused_open, follows_separator_or_line_start,
+    is_ascii_separator,
+};
 use crate::delayed::DelayedElement;
 use crate::parsing::collect::consume_valid_comment;
 use crate::parsing::inline_scope::WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE;
@@ -429,23 +432,6 @@ fn wikidot_separator_hits_segment_edge(parser: &Parser<'_, '_>) -> bool {
             )
         ),
         _ => false,
-    }
-}
-
-fn is_ascii_separator(ch: char) -> bool {
-    matches!(ch, ' ' | '\t')
-}
-
-fn follows_separator_or_line_start(before: &str) -> bool {
-    match before.chars().next_back() {
-        None | Some('\n') => true,
-        Some(ch) if is_ascii_separator(ch) => true,
-        Some(']') => before
-            .strip_suffix("]]")
-            .and_then(|head| head.rfind("[[/").map(|start| &head[..start]))
-            .and_then(|body| body.chars().next_back())
-            .is_some_and(is_ascii_separator),
-        Some(_) => false,
     }
 }
 

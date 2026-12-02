@@ -18,8 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::Replacer;
 use super::parser_functions::LiteralRegionIndex;
+use super::{Replacer, index_in_ranges};
 use regex::{Regex, RegexBuilder};
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -1335,13 +1335,6 @@ fn wikidot_comment_ranges(source: &str) -> Vec<Range<usize>> {
         }
     }
     ranges
-}
-
-fn index_in_ranges(ranges: &[Range<usize>], index: usize) -> bool {
-    let candidate = ranges.partition_point(|range| range.end <= index);
-    ranges
-        .get(candidate)
-        .is_some_and(|range| range.start <= index)
 }
 
 fn append_replaced_tabs(output: &mut String, input: &str, width: usize) {

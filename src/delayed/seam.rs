@@ -1,5 +1,6 @@
 use super::{DelayedElement, DelayedError, DelayedNode, GeneratedValue, SlotId};
 use crate::parsing::wikidot_dash_run_elements;
+use crate::preproc::range_crosses_seam;
 use crate::preproc::typography::{
     WikidotSeamEdit, native_seam_edits, wikidot_seam_edits,
 };
@@ -379,11 +380,6 @@ fn collect_space_edits(source: &str, seams: &[usize], edits: &mut Vec<SeamEdit>)
             }));
         }
     }
-}
-
-fn range_crosses_seam(range: &Range<usize>, seams: &[usize]) -> bool {
-    let candidate = seams.partition_point(|seam| *seam <= range.start);
-    seams.get(candidate).is_some_and(|seam| *seam < range.end)
 }
 
 fn emit_source_range<'t>(

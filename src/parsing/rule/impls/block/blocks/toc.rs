@@ -49,7 +49,9 @@ fn wikidot_toc_tail_begins_bare_footnote<'r: 't, 't>(parser: &Parser<'r, 't>) ->
         return false;
     }
     let mut probe = parser.clone();
-    let Ok((name, in_head, _)) = probe.get_block_name(false) else {
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName { name, in_head, .. }) =
+        probe.get_block_name(false)
+    else {
         return false;
     };
     name.eq_ignore_ascii_case("footnote")

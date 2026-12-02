@@ -58,7 +58,8 @@ pub(crate) use self::iftags::{
     iftags_segment, reset_segment_scan_token_visits, segment_scan_token_visits,
 };
 pub use self::text::{
-    collect_text, collect_text_keep, collect_text_resolved, collect_text_resolved_fused,
-    collect_text_resolved_fused_tracked, collect_text_resolved_fused_tracked_asserted,
+    ResolvedText, collect_text, collect_text_keep, collect_text_resolved,
+    collect_text_resolved_fused, collect_text_resolved_fused_tracked,
+    collect_text_resolved_fused_tracked_asserted,
     collect_text_resolved_fused_tracked_quoted, collect_text_resolved_head,
 };

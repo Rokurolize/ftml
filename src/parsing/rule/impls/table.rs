@@ -48,7 +48,12 @@ fn table_block_head_crosses_line<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
         return false;
     }
     let mut probe = parser.clone();
-    let Ok((name, _, segment)) = probe.get_block_name(false) else {
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+        name,
+        had_segment: segment,
+        ..
+    }) = probe.get_block_name(false)
+    else {
         return false;
     };
     if !name.eq_ignore_ascii_case("table")

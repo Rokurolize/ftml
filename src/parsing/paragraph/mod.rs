@@ -1542,15 +1542,21 @@ where
     }
 
     let mut probe = parser.clone();
-    probe.get_block_name(false).is_ok_and(|(name, _, segment)| {
-        let view = name.strip_suffix('_').unwrap_or(&name);
-        (view.eq_ignore_ascii_case("ol") || view.eq_ignore_ascii_case("ul"))
-            && probe.head_word_view_is_actionable(
-                matches!(name, Cow::Borrowed(_)),
-                segment,
-                view,
-            )
-    })
+    probe.get_block_name(false).is_ok_and(
+        |crate::parsing::rule::impls::block::BlockHeadName {
+             name,
+             had_segment: segment,
+             ..
+         }| {
+            let view = name.strip_suffix('_').unwrap_or(&name);
+            (view.eq_ignore_ascii_case("ol") || view.eq_ignore_ascii_case("ul"))
+                && probe.head_word_view_is_actionable(
+                    matches!(name, Cow::Borrowed(_)),
+                    segment,
+                    view,
+                )
+        },
+    )
 }
 
 fn wikidot_div_score<'r, 't>(parser: &Parser<'r, 't>) -> Option<bool>

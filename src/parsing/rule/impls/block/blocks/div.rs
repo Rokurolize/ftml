@@ -665,20 +665,17 @@ where
             let outcome = if span.get_optional_space().is_ok()
                 && span.current().token == Token::LeftBlock
             {
-                let span_head =
-                    span.get_block_name(false)
-                        .ok()
-                        .map(|(name, in_head, segment)| {
-                            (
-                                name.eq_ignore_ascii_case("span")
-                                    && span.head_word_is_actionable(
-                                        &name,
-                                        matches!(name, Cow::Borrowed(_)),
-                                        segment,
-                                    ),
-                                in_head,
-                            )
-                        });
+                let span_head = span.get_block_name(false).ok().map(|head| {
+                    (
+                        head.name.eq_ignore_ascii_case("span")
+                            && span.head_word_is_actionable(
+                                &head.name,
+                                matches!(head.name, Cow::Borrowed(_)),
+                                head.had_segment,
+                            ),
+                        head.in_head,
+                    )
+                });
                 span_head.is_some_and(|(is_span, in_head)| {
                     is_span
                         && {
@@ -1495,7 +1492,9 @@ where
         return Ok(None);
     }
     let gap_end = scan.clone();
-    let Ok((name, in_head, _)) = scan.get_block_name(false) else {
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName { name, in_head, .. }) =
+        scan.get_block_name(false)
+    else {
         return Ok(None);
     };
     let Some(base) = name.strip_suffix('_') else {

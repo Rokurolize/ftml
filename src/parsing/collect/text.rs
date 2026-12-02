@@ -100,7 +100,7 @@ pub fn collect_text_resolved<'p, 'r, 't>(
 where
     'r: 't,
 {
-    let (text, last, _) = collect_text_resolved_impl(
+    let ResolvedText { text, last, .. } = collect_text_resolved_impl(
         parser,
         rule,
         closes,
@@ -163,7 +163,7 @@ where
     } else {
         FusedNameClose::Never
     };
-    let (text, last, _) = collect_text_resolved_impl(
+    let ResolvedText { text, last, .. } = collect_text_resolved_impl(
         parser,
         rule,
         closes,
@@ -178,13 +178,20 @@ where
     Ok((text, last))
 }
 
+#[derive(Debug)]
+pub struct ResolvedText<'r, 't> {
+    pub text: Cow<'t, str>,
+    pub last: &'r ExtractedToken<'t>,
+    pub had_segment: bool,
+}
+
 pub fn collect_text_resolved_fused_tracked<'p, 'r, 't>(
     parser: &'p mut Parser<'r, 't>,
     rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>, bool), ParseError>
+) -> Result<ResolvedText<'r, 't>, ParseError>
 where
     'r: 't,
 {
@@ -204,7 +211,7 @@ pub fn collect_text_resolved_fused_tracked_asserted<'p, 'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>, bool), ParseError>
+) -> Result<ResolvedText<'r, 't>, ParseError>
 where
     'r: 't,
 {
@@ -225,7 +232,7 @@ fn collect_text_resolved_fused_tracked_with_mode<'p, 'r, 't>(
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     fused_name_close: FusedNameClose,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>, bool), ParseError>
+) -> Result<ResolvedText<'r, 't>, ParseError>
 where
     'r: 't,
 {
@@ -249,7 +256,7 @@ pub fn collect_text_resolved_fused_tracked_quoted<'p, 'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>, bool), ParseError>
+) -> Result<ResolvedText<'r, 't>, ParseError>
 where
     'r: 't,
 {
@@ -288,7 +295,7 @@ fn collect_text_resolved_impl<'p, 'r, 't>(
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     collect: ResolvedCollect,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>, bool), ParseError>
+) -> Result<ResolvedText<'r, 't>, ParseError>
 where
     'r: 't,
 {
@@ -315,7 +322,11 @@ where
                 };
 
                 parser.step()?;
-                return Ok((text, current, segment_consumed));
+                return Ok(ResolvedText {
+                    text,
+                    last: current,
+                    had_segment: segment_consumed,
+                });
             }
         }
 
@@ -343,7 +354,11 @@ where
                 parser.step()?;
             }
 
-            return Ok((text, last, segment_consumed));
+            return Ok(ResolvedText {
+                text,
+                last,
+                had_segment: segment_consumed,
+            });
         }
 
         if parser.evaluate_any(invalids) {
@@ -378,7 +393,11 @@ where
 
             parser.note_fused_name_residual(last.span.end);
             parser.step()?;
-            return Ok((text, last, segment_consumed));
+            return Ok(ResolvedText {
+                text,
+                last,
+                had_segment: segment_consumed,
+            });
         }
 
         if parser.current().token == Token::InputEnd {
@@ -458,11 +477,11 @@ where
                         | ParseCondition::TripleRunClose { .. } => None,
                     });
                     if let Some(last) = fused {
-                        return Ok((
-                            Cow::Owned(output.take().unwrap()),
+                        return Ok(ResolvedText {
+                            text: Cow::Owned(output.take().unwrap()),
                             last,
-                            segment_consumed,
-                        ));
+                            had_segment: segment_consumed,
+                        });
                     }
 
                     let only_brackets_left = std::iter::once(parser.current())
@@ -485,11 +504,11 @@ where
                             )
                         })
                     {
-                        return Ok((
-                            Cow::Owned(output.take().unwrap()),
-                            straddle,
-                            segment_consumed,
-                        ));
+                        return Ok(ResolvedText {
+                            text: Cow::Owned(output.take().unwrap()),
+                            last: straddle,
+                            had_segment: segment_consumed,
+                        });
                     }
                 }
             }

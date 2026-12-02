@@ -482,7 +482,8 @@ where
     for _ in 0..head_index {
         head_parser.step().ok()?;
     }
-    let (name, _, _) = head_parser.clone().get_block_name(false).ok()?;
+    let crate::parsing::rule::impls::block::BlockHeadName { name, .. } =
+        head_parser.clone().get_block_name(false).ok()?;
     let view = name.strip_suffix('_').unwrap_or(&name);
     if !view.eq_ignore_ascii_case("ul") && !view.eq_ignore_ascii_case("ol") {
         return None;

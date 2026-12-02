@@ -388,7 +388,12 @@ pub(crate) fn head_word_names_known_block<'r, 't>(parser: &mut Parser<'r, 't>) -
 where
     'r: 't,
 {
-    let Ok((name, _, segment)) = parser.get_block_name(false) else {
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+        name,
+        had_segment: segment,
+        ..
+    }) = parser.get_block_name(false)
+    else {
         return false;
     };
     let lookup_name: Cow<'t, str> = if name.ends_with('_') {
@@ -445,7 +450,7 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
             return Ok(false);
         }
 
-        let (name, _, segment) = parser.get_block_name(false)?;
+        let crate::parsing::rule::impls::block::BlockHeadName { name, had_segment: segment, .. } = parser.get_block_name(false)?;
 
         let block =
             block_for_head_word(parser, &name, matches!(name, Cow::Borrowed(_)), segment);
@@ -812,9 +817,17 @@ where
                         .get(.."[[gallery]]]".len())
                         .is_some_and(|opener| opener.eq_ignore_ascii_case("[[gallery]]]"))
             });
-    let (name, in_head, segment) = if residual_block_opener {
+    let super::BlockHeadName {
+        name,
+        in_head,
+        had_segment: segment,
+    } = if residual_block_opener {
         let (name, in_head) = parser.get_wikidot_block_name_with_residual_opener()?;
-        (Cow::Borrowed(name), in_head, false)
+        super::BlockHeadName {
+            name: Cow::Borrowed(name),
+            in_head,
+            had_segment: false,
+        }
     } else {
         parser.get_block_name(flag_star)?
     };

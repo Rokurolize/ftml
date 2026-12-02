@@ -1235,14 +1235,20 @@ where
             }
         } else if scan.current().token == Token::LeftBlock {
             let mut head = scan.clone();
-            let is_row = head.get_block_name(false).is_ok_and(|(name, _, segment)| {
-                name.eq_ignore_ascii_case("row")
-                    && head.head_word_is_actionable(
-                        &name,
-                        matches!(name, Cow::Borrowed(_)),
-                        segment,
-                    )
-            });
+            let is_row = head.get_block_name(false).is_ok_and(
+                |crate::parsing::rule::impls::block::BlockHeadName {
+                     name,
+                     had_segment: segment,
+                     ..
+                 }| {
+                    name.eq_ignore_ascii_case("row")
+                        && head.head_word_is_actionable(
+                            &name,
+                            matches!(name, Cow::Borrowed(_)),
+                            segment,
+                        )
+                },
+            );
 
             if is_row {
                 let mut candidate = scan.clone();

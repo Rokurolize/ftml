@@ -302,7 +302,7 @@ where
     let name = {
         let mut probe = candidate.clone();
         match probe.get_block_name(false) {
-            Ok((name, _, _)) => name,
+            Ok(crate::parsing::rule::impls::block::BlockHeadName { name, .. }) => name,
             Err(_) => {
                 parser.reset_mutable_state(state);
                 return Ok(None);

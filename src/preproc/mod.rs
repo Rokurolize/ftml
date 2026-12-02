@@ -53,6 +53,23 @@ pub(crate) fn range_crosses_seam(
     seams.get(candidate).is_some_and(|seam| *seam < range.end)
 }
 
+pub(crate) fn merge_sorted_ranges(
+    mut ranges: Vec<std::ops::Range<usize>>,
+) -> Vec<std::ops::Range<usize>> {
+    ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(previous) = merged.last_mut()
+            && range.start <= previous.end
+        {
+            previous.end = previous.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    merged
+}
+
 #[cfg(test)]
 mod test;
 

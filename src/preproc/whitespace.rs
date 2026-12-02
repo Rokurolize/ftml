@@ -1078,7 +1078,7 @@ fn expand_wikidot_list_indentation_tabs(text: &mut String) {
     let literal_regions = LiteralRegionIndex::new(text);
     let mut protected_ranges = literal_regions.ranges().to_vec();
     protected_ranges.extend(wikidot_comment_ranges(text));
-    let protected_ranges = merge_protected_ranges(protected_ranges);
+    let protected_ranges = super::merge_sorted_ranges(protected_ranges);
 
     let source = std::mem::take(text);
     let mut output = String::with_capacity(source.len());
@@ -1119,21 +1119,6 @@ fn expand_wikidot_list_indentation_tabs(text: &mut String) {
     *text = output;
 }
 
-fn merge_protected_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
-    ranges.sort_unstable_by_key(|range| (range.start, range.end));
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-    for range in ranges {
-        if let Some(previous) = merged.last_mut()
-            && range.start <= previous.end
-        {
-            previous.end = previous.end.max(range.end);
-        } else {
-            merged.push(range);
-        }
-    }
-    merged
-}
-
 fn wikidot_triple_link_opener_bracket(text: &str, open: usize) -> bool {
     open >= 2
         && text
@@ -1149,7 +1134,7 @@ fn preserve_adjacent_wikidot_tab_link_spacing(text: &mut String) {
     let literal_regions = LiteralRegionIndex::new(text);
     let mut protected_ranges = literal_regions.ranges().to_vec();
     protected_ranges.extend(wikidot_comment_ranges(text));
-    let merged_ranges = merge_protected_ranges(protected_ranges);
+    let merged_ranges = super::merge_sorted_ranges(protected_ranges);
 
     let mut insertions = BTreeSet::new();
     let mut cursor = 0;
@@ -1233,7 +1218,7 @@ fn preserve_wikidot_tab_empty_label_link_spacing(text: &mut String) {
     let literal_regions = LiteralRegionIndex::new(text);
     let mut protected_ranges = literal_regions.ranges().to_vec();
     protected_ranges.extend(wikidot_comment_ranges(text));
-    let merged_ranges = merge_protected_ranges(protected_ranges);
+    let merged_ranges = super::merge_sorted_ranges(protected_ranges);
 
     let bytes = text.as_bytes();
     let mut insertions = BTreeSet::new();
@@ -1592,7 +1577,7 @@ fn preserve_wikidot_bibcite_tab_separator(text: &mut String) {
     let literal_regions = LiteralRegionIndex::new(text);
     let mut protected_ranges = literal_regions.ranges().to_vec();
     protected_ranges.extend(wikidot_comment_ranges(text));
-    let protected_ranges = merge_protected_ranges(protected_ranges);
+    let protected_ranges = super::merge_sorted_ranges(protected_ranges);
 
     let bytes = text.as_bytes();
     let mut insertions = Vec::new();
@@ -1631,7 +1616,7 @@ fn preserve_wikidot_bibliography_tab_gap(text: &mut String) {
     let literal_regions = LiteralRegionIndex::new(text);
     let mut protected_ranges = literal_regions.ranges().to_vec();
     protected_ranges.extend(wikidot_comment_ranges(text));
-    let protected_ranges = merge_protected_ranges(protected_ranges);
+    let protected_ranges = super::merge_sorted_ranges(protected_ranges);
 
     let mut insertions = Vec::new();
     let mut line_start = 0usize;
@@ -1680,7 +1665,7 @@ fn preserve_wikidot_bibliography_tab_prefix(text: &mut String) {
     let literal_regions = LiteralRegionIndex::new(text);
     let mut protected_ranges = literal_regions.ranges().to_vec();
     protected_ranges.extend(wikidot_comment_ranges(text));
-    let protected_ranges = merge_protected_ranges(protected_ranges);
+    let protected_ranges = super::merge_sorted_ranges(protected_ranges);
 
     let Some((first_body_line, closer_line)) =
         wikidot_bibliography_region(text, &protected_ranges)
@@ -1751,7 +1736,7 @@ fn preserve_wikidot_definition_list_colon_tab(text: &mut String) {
     let literal_regions = LiteralRegionIndex::new(text);
     let mut protected_ranges = literal_regions.ranges().to_vec();
     protected_ranges.extend(wikidot_comment_ranges(text));
-    let protected_ranges = merge_protected_ranges(protected_ranges);
+    let protected_ranges = super::merge_sorted_ranges(protected_ranges);
     let bibliography_region = wikidot_bibliography_region(text, &protected_ranges);
 
     let mut insertions = Vec::new();

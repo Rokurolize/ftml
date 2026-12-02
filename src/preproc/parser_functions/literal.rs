@@ -38,19 +38,9 @@ impl LiteralRegionIndex {
         // must leave its contents alone exactly like @@...@@.
         collect_same_line_paired_ranges(source, "@<", ">@", &mut ranges);
         collect_html_literal_ranges(source, &mut ranges);
-        ranges.sort_unstable_by_key(|range| (range.start, range.end));
-
-        let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-        for range in ranges {
-            if let Some(previous) = merged.last_mut()
-                && range.start <= previous.end
-            {
-                previous.end = previous.end.max(range.end);
-            } else {
-                merged.push(range);
-            }
+        Self {
+            ranges: crate::preproc::merge_sorted_ranges(ranges),
         }
-        Self { ranges: merged }
     }
 
     pub(crate) fn for_comments(source: &str) -> Self {
@@ -60,57 +50,27 @@ impl LiteralRegionIndex {
                 .into_iter()
                 .map(|escape| escape.start..escape.end),
         );
-        ranges.sort_unstable_by_key(|range| (range.start, range.end));
-
-        let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-        for range in ranges {
-            if let Some(previous) = merged.last_mut()
-                && range.start <= previous.end
-            {
-                previous.end = previous.end.max(range.end);
-            } else {
-                merged.push(range);
-            }
+        Self {
+            ranges: crate::preproc::merge_sorted_ranges(ranges),
         }
-        Self { ranges: merged }
     }
 
     pub(crate) fn for_typography(source: &str) -> Self {
         let mut ranges = Self::new(source).ranges;
         collect_module_body_ranges(source, &mut ranges);
         collect_rawold_ranges(source, &mut ranges);
-        ranges.sort_unstable_by_key(|range| (range.start, range.end));
-
-        let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-        for range in ranges {
-            if let Some(previous) = merged.last_mut()
-                && range.start <= previous.end
-            {
-                previous.end = previous.end.max(range.end);
-            } else {
-                merged.push(range);
-            }
+        Self {
+            ranges: crate::preproc::merge_sorted_ranges(ranges),
         }
-        Self { ranges: merged }
     }
 
     pub(crate) fn for_parser_functions(source: &str) -> Self {
         let mut ranges = Vec::new();
         collect_parser_function_literal_blocks(source, &mut ranges);
         collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
-        ranges.sort_unstable_by_key(|range| (range.start, range.end));
-
-        let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-        for range in ranges {
-            if let Some(previous) = merged.last_mut()
-                && range.start <= previous.end
-            {
-                previous.end = previous.end.max(range.end);
-            } else {
-                merged.push(range);
-            }
+        Self {
+            ranges: crate::preproc::merge_sorted_ranges(ranges),
         }
-        Self { ranges: merged }
     }
 
     pub(crate) fn contains(&self, offset: usize) -> bool {

@@ -93,10 +93,12 @@ fn try_consume_fn<'r, 't>(
     }
     finish_collected(
         parser,
-        in_anchor_body,
         collected,
-        inside_note,
-        body_has_control,
+        super::inline_delimiter::InlineFinishContext {
+            in_anchor_body,
+            inside_note,
+            body_has_control,
+        },
     )
 }
 
@@ -485,7 +487,15 @@ fn try_consume_split_delimiter<'r, 't>(
         }
         None => collected,
     };
-    finish_collected(parser, in_anchor_body, collected, inside_note, false)
+    finish_collected(
+        parser,
+        collected,
+        super::inline_delimiter::InlineFinishContext {
+            in_anchor_body,
+            inside_note,
+            body_has_control: false,
+        },
+    )
 }
 
 pub(super) fn bold_body_crosses_flow_block(elements: &Elements<'_>) -> bool {
@@ -522,11 +532,14 @@ pub(super) fn bold_body_crosses_flow_block(elements: &Elements<'_>) -> bool {
 
 fn finish_collected<'r, 't>(
     parser: &mut Parser<'r, 't>,
-    in_anchor_body: bool,
     collected: ParseSuccess<Elements<'t>>,
-    inside_note: bool,
-    body_has_control: bool,
+    ctx: super::inline_delimiter::InlineFinishContext,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    let super::inline_delimiter::InlineFinishContext {
+        in_anchor_body,
+        inside_note,
+        body_has_control,
+    } = ctx;
     let leftover = collected.split_close_leftover.clone();
     let (mut elements, errors, paragraph_safe) = collected.into();
     if parser.settings().layout.legacy()

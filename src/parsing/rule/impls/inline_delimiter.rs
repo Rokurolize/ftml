@@ -1120,3 +1120,96 @@ pub(super) fn prepend_split_close_leftover<'r, 't>(
         elements => elements,
     })
 }
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) struct InlineFinishContext {
+    pub in_anchor_body: bool,
+    pub inside_note: bool,
+    pub body_has_control: bool,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) struct OpenInlineScopes {
+    pub span: bool,
+    pub size: bool,
+    pub anchor: bool,
+}
+
+impl OpenInlineScopes {
+    pub(super) fn any(self) -> bool {
+        self.span || self.size || self.anchor
+    }
+
+    pub(super) fn matches_close_name(self, name: &str) -> bool {
+        (self.span && name.eq_ignore_ascii_case("span"))
+            || (self.size && name.eq_ignore_ascii_case("size"))
+            || (self.anchor && name.eq_ignore_ascii_case("a"))
+    }
+}
+
+pub(super) fn wikidot_tail_closes_open_inline<'r, 't>(
+    parser: &Parser<'r, 't>,
+    open: OpenInlineScopes,
+) -> bool
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    loop {
+        match scan.current().token {
+            Token::LeftBlockEnd => {
+                let mut close = scan.clone();
+                if let Ok((name, _)) = close.get_wikidot_end_block_with_residual() {
+                    if open.matches_close_name(name) {
+                        return true;
+                    }
+                    scan.update(&close);
+                    continue;
+                }
+            }
+            Token::ParagraphBreak | Token::InputEnd => return false,
+            _ => {}
+        }
+        if scan.step().is_err() {
+            return false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_inline_scopes_any_and_matches_close_name() {
+        let none = OpenInlineScopes {
+            span: false,
+            size: false,
+            anchor: false,
+        };
+        assert!(!none.any());
+        assert!(!none.matches_close_name("span"));
+        assert!(!none.matches_close_name("size"));
+        assert!(!none.matches_close_name("a"));
+
+        let span_only = OpenInlineScopes {
+            span: true,
+            size: false,
+            anchor: false,
+        };
+        assert!(span_only.any());
+        assert!(span_only.matches_close_name("SPAN"));
+        assert!(!span_only.matches_close_name("size"));
+        assert!(!span_only.matches_close_name("a"));
+
+        let size_and_anchor = OpenInlineScopes {
+            span: false,
+            size: true,
+            anchor: true,
+        };
+        assert!(size_and_anchor.any());
+        assert!(!size_and_anchor.matches_close_name("span"));
+        assert!(size_and_anchor.matches_close_name("Size"));
+        assert!(size_and_anchor.matches_close_name("A"));
+    }
+}

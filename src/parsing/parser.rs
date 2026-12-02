@@ -342,6 +342,28 @@ struct QuoteBoundaryListState {
 }
 
 #[derive(Debug, Default)]
+struct BlockBoundaryEjectionState<'t> {
+    tab_quote_ejection: Cell<bool>,
+    body_soft_ended: Cell<bool>,
+    /// Set once a quoted tabview's tab body has soft-ended at an unquoted
+    /// ejection: every later tab opener in that view lives in a later quote
+    /// segment (Wikidot's cross-segment panel split).
+    tabview_ejected: Cell<bool>,
+    div_yielded_to_tab: Cell<bool>,
+    list_cut_by_cell_end: Cell<bool>,
+    li_tail_transfer: Option<Element<'t>>,
+    explicit_list_yield_tail: Cell<bool>,
+    cell_div_li_opener: Option<usize>,
+    cell_list_count: Cell<usize>,
+    div_list_ordinal: Option<usize>,
+    cross_li_eject: Vec<Element<'t>>,
+    cross_li_outer: Option<Element<'t>>,
+    cross_li_fired: Cell<bool>,
+    tabview_tab_ordinal: Cell<usize>,
+    tabview_remote_ordinals: Vec<usize>,
+}
+
+#[derive(Debug, Default)]
 pub(super) struct BlockScanCache<'t> {
     peak_depth: Cell<usize>,
     rule_attempt_failures: HashMap<RuleAttemptKey, (ParseError, usize)>,
@@ -436,22 +458,7 @@ pub(super) struct BlockScanCache<'t> {
         std::collections::HashMap<&'static str, (usize, Option<usize>)>,
     pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
     pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
-    wikidot_tab_quote_ejection: Cell<bool>,
-    wikidot_body_soft_ended: Cell<bool>,
-    /// Set once a quoted tabview's tab body has soft-ended at an unquoted
-    /// ejection: every later tab opener in that view lives in a later quote
-    /// segment (Wikidot's cross-segment panel split).
-    wikidot_tabview_ejected: Cell<bool>,
-    wikidot_div_yielded_to_tab: Cell<bool>,
-    wikidot_list_cut_by_cell_end: Cell<bool>,
-    wikidot_li_tail_transfer: Option<Element<'t>>,
-    wikidot_explicit_list_yield_tail: Cell<bool>,
-    wikidot_cell_div_li_opener: Option<usize>,
-    wikidot_cell_list_count: Cell<usize>,
-    wikidot_div_list_ordinal: Option<usize>,
-    wikidot_cross_li_eject: Vec<Element<'t>>,
-    wikidot_cross_li_outer: Option<Element<'t>>,
-    wikidot_cross_li_fired: Cell<bool>,
+    boundary_ejection: BlockBoundaryEjectionState<'t>,
     /// Anchor lists stashed when a numbered lost-owner list's flipped,
     /// unclosed list decomposes into sibling items (LT46 p23-ord): each
     /// carries the pairing depth of its enclosing explicit list, and the
@@ -470,8 +477,6 @@ pub(super) struct BlockScanCache<'t> {
     wikidot_pending_tail_chromes: Vec<Element<'t>>,
     wikidot_enclosing_list_numbered: Vec<bool>,
     wikidot_run_formations: Vec<(usize, bool)>,
-    wikidot_tabview_tab_ordinal: Cell<usize>,
-    wikidot_tabview_remote_ordinals: Vec<usize>,
     wikidot_literal_list_close_bytes: BTreeSet<usize>,
     colon_line_vanished: Cell<bool>,
     line_follows_block: Cell<bool>,
@@ -2924,190 +2929,213 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn wikidot_tab_quote_ejection(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_tab_quote_ejection
+            .boundary_ejection
+            .tab_quote_ejection
             .get()
     }
 
     pub(crate) fn set_wikidot_tab_quote_ejection(&self, value: bool) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_tab_quote_ejection
+            .boundary_ejection
+            .tab_quote_ejection
             .set(value);
     }
 
     pub(crate) fn set_wikidot_body_soft_ended(&self, value: bool) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_body_soft_ended
+            .boundary_ejection
+            .body_soft_ended
             .set(value);
     }
 
     pub(crate) fn take_wikidot_body_soft_ended(&self) -> bool {
         let cache = self.block_end_scan_cache.borrow();
-        let value = cache.wikidot_body_soft_ended.get();
-        cache.wikidot_body_soft_ended.set(false);
+        let value = cache.boundary_ejection.body_soft_ended.get();
+        cache.boundary_ejection.body_soft_ended.set(false);
         value
     }
 
     pub(crate) fn wikidot_tabview_ejected(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_tabview_ejected
+            .boundary_ejection
+            .tabview_ejected
             .get()
     }
 
     pub(crate) fn set_wikidot_tabview_ejected(&self, value: bool) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_tabview_ejected
+            .boundary_ejection
+            .tabview_ejected
             .set(value);
     }
 
     pub(crate) fn set_wikidot_div_yielded_to_tab(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_div_yielded_to_tab
+            .boundary_ejection
+            .div_yielded_to_tab
             .set(true);
     }
 
     pub(crate) fn wikidot_div_yielded_to_tab(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_div_yielded_to_tab
+            .boundary_ejection
+            .div_yielded_to_tab
             .get()
     }
 
     pub(crate) fn set_wikidot_list_cut_by_cell_end(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_list_cut_by_cell_end
+            .boundary_ejection
+            .list_cut_by_cell_end
             .set(true);
     }
 
     pub(crate) fn take_wikidot_list_cut_by_cell_end(&self) -> bool {
         let cache = self.block_end_scan_cache.borrow();
-        let value = cache.wikidot_list_cut_by_cell_end.get();
-        cache.wikidot_list_cut_by_cell_end.set(false);
+        let value = cache.boundary_ejection.list_cut_by_cell_end.get();
+        cache.boundary_ejection.list_cut_by_cell_end.set(false);
         value
     }
 
     pub(crate) fn clear_wikidot_list_cut_by_cell_end(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_list_cut_by_cell_end
+            .boundary_ejection
+            .list_cut_by_cell_end
             .set(false);
     }
 
     pub(crate) fn set_wikidot_li_tail_transfer(&self, element: Element<'t>) {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_li_tail_transfer = Some(element);
+            .boundary_ejection
+            .li_tail_transfer = Some(element);
     }
 
     pub(crate) fn take_wikidot_li_tail_transfer(&self) -> Option<Element<'t>> {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_li_tail_transfer
+            .boundary_ejection
+            .li_tail_transfer
             .take()
     }
 
     pub(crate) fn clear_wikidot_li_tail_transfer(&self) {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_li_tail_transfer = None;
+            .boundary_ejection
+            .li_tail_transfer = None;
     }
 
     pub(crate) fn has_wikidot_li_tail_transfer(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_li_tail_transfer
+            .boundary_ejection
+            .li_tail_transfer
             .is_some()
     }
 
     pub(crate) fn record_wikidot_cell_div_li_opener(&self, opener: usize) {
         let mut cache = self.block_end_scan_cache.borrow_mut();
-        if cache.wikidot_cell_div_li_opener.is_none() {
-            cache.wikidot_cell_div_li_opener = Some(opener);
+        if cache.boundary_ejection.cell_div_li_opener.is_none() {
+            cache.boundary_ejection.cell_div_li_opener = Some(opener);
         }
     }
 
     pub(crate) fn wikidot_cell_div_li_opener(&self) -> Option<usize> {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_cell_div_li_opener
+            .boundary_ejection
+            .cell_div_li_opener
     }
 
     pub(crate) fn clear_wikidot_cell_div_li_opener(&self) {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_cell_div_li_opener = None;
+            .boundary_ejection
+            .cell_div_li_opener = None;
     }
 
     pub(crate) fn wikidot_cell_list_ordinal(&self) -> usize {
         let cache = self.block_end_scan_cache.borrow();
-        let ordinal = cache.wikidot_cell_list_count.get();
-        cache.wikidot_cell_list_count.set(ordinal + 1);
+        let ordinal = cache.boundary_ejection.cell_list_count.get();
+        cache.boundary_ejection.cell_list_count.set(ordinal + 1);
         ordinal
     }
 
     pub(crate) fn clear_wikidot_cell_list_count(&self) {
         {
             let cache = self.block_end_scan_cache.borrow();
-            cache.wikidot_cell_list_count.set(0);
+            cache.boundary_ejection.cell_list_count.set(0);
         }
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_div_list_ordinal = None;
+            .boundary_ejection
+            .div_list_ordinal = None;
     }
 
     pub(crate) fn wikidot_div_list_ordinal(&self) -> Option<usize> {
-        self.block_end_scan_cache.borrow().wikidot_div_list_ordinal
+        self.block_end_scan_cache
+            .borrow()
+            .boundary_ejection
+            .div_list_ordinal
     }
 
     pub(crate) fn record_wikidot_div_list_ordinal(&self, ordinal: usize) {
         let mut cache = self.block_end_scan_cache.borrow_mut();
-        if cache.wikidot_div_list_ordinal.is_none() {
-            cache.wikidot_div_list_ordinal = Some(ordinal);
+        if cache.boundary_ejection.div_list_ordinal.is_none() {
+            cache.boundary_ejection.div_list_ordinal = Some(ordinal);
         }
     }
 
     pub(crate) fn prepend_wikidot_cross_li_eject(&self, element: Element<'t>) {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_cross_li_eject
+            .boundary_ejection
+            .cross_li_eject
             .insert(0, element);
     }
 
     pub(crate) fn wikidot_cross_li_eject(&self) -> Vec<Element<'t>> {
         let mut cache = self.block_end_scan_cache.borrow_mut();
-        std::mem::take(&mut cache.wikidot_cross_li_eject)
+        std::mem::take(&mut cache.boundary_ejection.cross_li_eject)
     }
 
     pub(crate) fn extend_wikidot_cross_li_eject(&self, elements: Vec<Element<'t>>) {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_cross_li_eject
+            .boundary_ejection
+            .cross_li_eject
             .extend(elements);
     }
 
     pub(crate) fn set_wikidot_cross_li_outer(&self, element: Element<'t>) {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_cross_li_outer = Some(element);
+            .boundary_ejection
+            .cross_li_outer = Some(element);
     }
 
     pub(crate) fn take_wikidot_cross_li_outer(&self) -> Option<Element<'t>> {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_cross_li_outer
+            .boundary_ejection
+            .cross_li_outer
             .take()
     }
 
     pub(crate) fn clear_wikidot_cross_li_eject(&self) {
         let mut cache = self.block_end_scan_cache.borrow_mut();
-        cache.wikidot_cross_li_eject.clear();
-        cache.wikidot_cross_li_outer = None;
-        cache.wikidot_cross_li_fired.set(false);
+        cache.boundary_ejection.cross_li_eject.clear();
+        cache.boundary_ejection.cross_li_outer = None;
+        cache.boundary_ejection.cross_li_fired.set(false);
     }
 
     pub(crate) fn stash_wikidot_list_anchor_chrome(
@@ -3354,70 +3382,78 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn set_wikidot_cross_li_fired(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_cross_li_fired
+            .boundary_ejection
+            .cross_li_fired
             .set(true);
     }
 
     pub(crate) fn wikidot_cross_li_fired(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_cross_li_fired
+            .boundary_ejection
+            .cross_li_fired
             .get()
     }
 
     pub(crate) fn wikidot_explicit_list_yield_tail_peek(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_explicit_list_yield_tail
+            .boundary_ejection
+            .explicit_list_yield_tail
             .get()
     }
 
     pub(crate) fn set_wikidot_explicit_list_yield_tail(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_explicit_list_yield_tail
+            .boundary_ejection
+            .explicit_list_yield_tail
             .set(true);
     }
 
     pub(crate) fn take_wikidot_explicit_list_yield_tail(&self) -> bool {
         let cache = self.block_end_scan_cache.borrow();
-        let value = cache.wikidot_explicit_list_yield_tail.get();
-        cache.wikidot_explicit_list_yield_tail.set(false);
+        let value = cache.boundary_ejection.explicit_list_yield_tail.get();
+        cache.boundary_ejection.explicit_list_yield_tail.set(false);
         value
     }
 
     pub(crate) fn clear_wikidot_explicit_list_yield_tail(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_explicit_list_yield_tail
+            .boundary_ejection
+            .explicit_list_yield_tail
             .set(false);
     }
 
     pub(crate) fn take_wikidot_div_yielded_to_tab(&self) -> bool {
         let cache = self.block_end_scan_cache.borrow();
-        let value = cache.wikidot_div_yielded_to_tab.get();
-        cache.wikidot_div_yielded_to_tab.set(false);
+        let value = cache.boundary_ejection.div_yielded_to_tab.get();
+        cache.boundary_ejection.div_yielded_to_tab.set(false);
         value
     }
 
     pub(crate) fn wikidot_tabview_tab_ordinal(&self) -> usize {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_tabview_tab_ordinal
+            .boundary_ejection
+            .tabview_tab_ordinal
             .get()
     }
 
     pub(crate) fn set_wikidot_tabview_tab_ordinal(&self, value: usize) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_tabview_tab_ordinal
+            .boundary_ejection
+            .tabview_tab_ordinal
             .set(value);
     }
 
     pub(crate) fn push_wikidot_tabview_remote_ordinal(&self, ordinal: usize) {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_tabview_remote_ordinals
+            .boundary_ejection
+            .tabview_remote_ordinals
             .push(ordinal);
     }
 
@@ -3426,14 +3462,16 @@ impl<'r, 't> Parser<'r, 't> {
             &mut self
                 .block_end_scan_cache
                 .borrow_mut()
-                .wikidot_tabview_remote_ordinals,
+                .boundary_ejection
+                .tabview_remote_ordinals,
         )
     }
 
     pub(crate) fn set_wikidot_tabview_remote_ordinals(&self, value: Vec<usize>) {
         self.block_end_scan_cache
             .borrow_mut()
-            .wikidot_tabview_remote_ordinals = value;
+            .boundary_ejection
+            .tabview_remote_ordinals = value;
     }
 
     pub(crate) fn quote_escaped_units_len(&self) -> usize {
@@ -5954,6 +5992,103 @@ fn remembered_rule_successes_leave_every_parse_unchanged() {
             );
         }
     }
+}
+
+#[test]
+fn block_boundary_ejection_state_preserves_take_clear_and_ordinal_semantics() {
+    use crate::layout::Layout;
+    use crate::settings::WikitextMode;
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokenization = crate::tokenize("body");
+    let parser = Parser::new(&tokenization, &page_info, &settings);
+
+    assert!(!parser.wikidot_tab_quote_ejection());
+    parser.set_wikidot_tab_quote_ejection(true);
+    assert!(parser.wikidot_tab_quote_ejection());
+    parser.set_wikidot_tab_quote_ejection(false);
+    assert!(!parser.wikidot_tab_quote_ejection());
+
+    parser.set_wikidot_body_soft_ended(true);
+    assert!(parser.take_wikidot_body_soft_ended());
+    assert!(!parser.take_wikidot_body_soft_ended());
+
+    parser.set_wikidot_tabview_ejected(true);
+    assert!(parser.wikidot_tabview_ejected());
+    parser.set_wikidot_tabview_ejected(false);
+    assert!(!parser.wikidot_tabview_ejected());
+
+    parser.set_wikidot_div_yielded_to_tab();
+    assert!(parser.wikidot_div_yielded_to_tab());
+    assert!(parser.take_wikidot_div_yielded_to_tab());
+    assert!(!parser.wikidot_div_yielded_to_tab());
+
+    parser.set_wikidot_list_cut_by_cell_end();
+    assert!(parser.take_wikidot_list_cut_by_cell_end());
+    assert!(!parser.take_wikidot_list_cut_by_cell_end());
+    parser.set_wikidot_list_cut_by_cell_end();
+    parser.clear_wikidot_list_cut_by_cell_end();
+    assert!(!parser.take_wikidot_list_cut_by_cell_end());
+
+    parser.set_wikidot_explicit_list_yield_tail();
+    assert!(parser.wikidot_explicit_list_yield_tail_peek());
+    assert!(parser.take_wikidot_explicit_list_yield_tail());
+    assert!(!parser.wikidot_explicit_list_yield_tail_peek());
+    parser.set_wikidot_explicit_list_yield_tail();
+    parser.clear_wikidot_explicit_list_yield_tail();
+    assert!(!parser.wikidot_explicit_list_yield_tail_peek());
+
+    parser.set_wikidot_li_tail_transfer(text!("tail"));
+    assert!(parser.has_wikidot_li_tail_transfer());
+    assert_eq!(parser.take_wikidot_li_tail_transfer(), Some(text!("tail")));
+    assert!(!parser.has_wikidot_li_tail_transfer());
+    parser.set_wikidot_li_tail_transfer(text!("tail"));
+    parser.clear_wikidot_li_tail_transfer();
+    assert!(!parser.has_wikidot_li_tail_transfer());
+
+    parser.record_wikidot_cell_div_li_opener(17);
+    parser.record_wikidot_cell_div_li_opener(19);
+    assert_eq!(parser.wikidot_cell_div_li_opener(), Some(17));
+    parser.clear_wikidot_cell_div_li_opener();
+    assert_eq!(parser.wikidot_cell_div_li_opener(), None);
+
+    assert_eq!(parser.wikidot_cell_list_ordinal(), 0);
+    assert_eq!(parser.wikidot_cell_list_ordinal(), 1);
+    parser.record_wikidot_div_list_ordinal(1);
+    parser.record_wikidot_div_list_ordinal(2);
+    assert_eq!(parser.wikidot_div_list_ordinal(), Some(1));
+    parser.clear_wikidot_cell_list_count();
+    assert_eq!(parser.wikidot_div_list_ordinal(), None);
+    assert_eq!(parser.wikidot_cell_list_ordinal(), 0);
+
+    parser.extend_wikidot_cross_li_eject(vec![text!("tail")]);
+    parser.prepend_wikidot_cross_li_eject(text!("head"));
+    assert_eq!(
+        parser.wikidot_cross_li_eject(),
+        vec![text!("head"), text!("tail")],
+    );
+    parser.set_wikidot_cross_li_outer(text!("outer"));
+    assert_eq!(parser.take_wikidot_cross_li_outer(), Some(text!("outer")));
+    assert_eq!(parser.take_wikidot_cross_li_outer(), None);
+
+    parser.extend_wikidot_cross_li_eject(vec![text!("eject")]);
+    parser.set_wikidot_cross_li_outer(text!("outer"));
+    parser.set_wikidot_cross_li_fired();
+    assert!(parser.wikidot_cross_li_fired());
+    parser.clear_wikidot_cross_li_eject();
+    assert!(parser.wikidot_cross_li_eject().is_empty());
+    assert_eq!(parser.take_wikidot_cross_li_outer(), None);
+    assert!(!parser.wikidot_cross_li_fired());
+
+    parser.set_wikidot_tabview_tab_ordinal(3);
+    assert_eq!(parser.wikidot_tabview_tab_ordinal(), 3);
+    parser.push_wikidot_tabview_remote_ordinal(4);
+    parser.push_wikidot_tabview_remote_ordinal(5);
+    assert_eq!(parser.take_wikidot_tabview_remote_ordinals(), vec![4, 5]);
+    assert!(parser.take_wikidot_tabview_remote_ordinals().is_empty());
+    parser.set_wikidot_tabview_remote_ordinals(vec![7, 8]);
+    assert_eq!(parser.take_wikidot_tabview_remote_ordinals(), vec![7, 8]);
 }
 
 #[test]

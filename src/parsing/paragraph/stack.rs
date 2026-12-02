@@ -63,6 +63,16 @@ pub(crate) struct WikidotAnchorCapture<'t> {
     equation: bool,
 }
 
+impl<'t> WikidotAnchorCapture<'t> {
+    pub(crate) fn new(chrome: Option<Element<'t>>, blank: bool, equation: bool) -> Self {
+        Self {
+            chrome,
+            blank,
+            equation,
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 enum StashBrState {
     #[default]
@@ -812,25 +822,19 @@ impl<'t> ParagraphStack<'t> {
 
     pub(crate) fn arm_wikidot_anchor_capture(
         &mut self,
-        chrome: Option<Element<'t>>,
-        blank: bool,
-        equation: bool,
+        capture: WikidotAnchorCapture<'t>,
     ) {
         if !self.wikidot {
             return;
         }
-        self.wikidot_stash_br = if equation {
+        self.wikidot_stash_br = if capture.equation {
             StashBrState::Unarmed
-        } else if blank {
+        } else if capture.blank {
             StashBrState::AfterBlank
         } else {
             StashBrState::Armed
         };
-        self.wikidot_anchor_capture = Some(WikidotAnchorCapture {
-            chrome,
-            blank,
-            equation,
-        });
+        self.wikidot_anchor_capture = Some(capture);
     }
 
     pub(crate) fn wikidot_anchor_capture_armed(&self) -> bool {

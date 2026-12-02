@@ -28,6 +28,15 @@ const LIST_DEPTH_AT_FOOTNOTE_NONE: u32 = u32::MAX;
 
 const FOOTNOTE_BODY_HEAD_NONE: u32 = u32::MAX;
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) struct WikidotDivStreamMark {
+    pub(super) balance_before: u32,
+    pub(super) ends_after: u32,
+    pub(super) own_line_closers: u32,
+    pub(super) ends_after_document: u32,
+    pub(super) line_initial_closers_after: u32,
+}
+
 const YIELDED_FOOTNOTE_CLOSER: u16 = 1 << 15;
 
 const ROW_SUFFIX_INACTIVE: u32 = u32::MAX;
@@ -259,9 +268,7 @@ impl Parser<'_, '_> {
             .borrow()
             .wikidot_div_stream_marks
             .get(&opener_start)
-            .is_some_and(|&(balance_before, ends_after, _, _, _)| {
-                ends_after <= balance_before
-            })
+            .is_some_and(|mark| mark.ends_after <= mark.balance_before)
     }
 
     #[inline]
@@ -274,11 +281,11 @@ impl Parser<'_, '_> {
             .borrow()
             .wikidot_div_stream_marks
             .get(&opener_start)
-            .is_some_and(
-                |&(balance_before, _, own_line_closers, ends_after_document, _)| {
-                    ends_after_document.saturating_sub(own_line_closers) <= balance_before
-                },
-            )
+            .is_some_and(|mark| {
+                mark.ends_after_document
+                    .saturating_sub(mark.own_line_closers)
+                    <= mark.balance_before
+            })
     }
 
     #[inline]
@@ -291,9 +298,7 @@ impl Parser<'_, '_> {
             .borrow()
             .wikidot_div_stream_marks
             .get(&opener_start)
-            .is_some_and(|&(balance_before, _, _, _, line_initial_closers_after)| {
-                line_initial_closers_after > balance_before
-            })
+            .is_some_and(|mark| mark.line_initial_closers_after > mark.balance_before)
     }
 
     #[inline]
@@ -1224,7 +1229,7 @@ fn div_stream_resolved_name<'a>(
 pub(super) fn compute_wikidot_div_stream_marks(
     tokens: &[ExtractedToken<'_>],
     source: &str,
-) -> BTreeMap<usize, (u32, u32, u32, u32, u32)> {
+) -> BTreeMap<usize, WikidotDivStreamMark> {
     fn block_name<'a>(tokens: &[ExtractedToken<'a>], index: usize) -> Option<&'a str> {
         tokens
             .get(index + 1)
@@ -1416,13 +1421,13 @@ pub(super) fn compute_wikidot_div_stream_marks(
         let ends_after_document = (all_closers.len() - closers_after) as u32;
         marks.insert(
             span,
-            (
+            WikidotDivStreamMark {
                 balance_before,
                 ends_after,
                 own_line_closers,
                 ends_after_document,
                 line_initial_closers_after,
-            ),
+            },
         );
     }
     marks

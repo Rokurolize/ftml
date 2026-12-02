@@ -95,6 +95,19 @@ pub(crate) struct WikidotBlockPair {
     pub body_start_byte: usize,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct FootnoteBodySpan {
+    body_start: usize,
+    body_end: usize,
+    after: usize,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct CloserTokenSpan {
+    closer: usize,
+    closer_end: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WikidotBlockPairs {
     pairs: Vec<WikidotBlockPair>,
@@ -813,13 +826,11 @@ impl<'t> Scanner<'t> {
         let div_marks =
             super::wikidot_state::compute_wikidot_div_stream_marks(tokens, source);
         for (index, token) in tokens.iter().enumerate() {
-            let Some(&(balance_before, _, own_line_closers, _, _)) =
-                div_marks.get(&token.span.start)
-            else {
+            let Some(mark) = div_marks.get(&token.span.start) else {
                 continue;
             };
-            if balance_before == 0
-                || own_line_closers == 0
+            if mark.balance_before == 0
+                || mark.own_line_closers == 0
                 || !scanner.line_prefix_clean(index)
             {
                 continue;
@@ -882,19 +893,12 @@ impl<'t> Scanner<'t> {
             }
         }
         for (index, token) in tokens.iter().enumerate() {
-            let Some(&(
-                balance_before,
-                _,
-                own_line_closers,
-                _,
-                line_initial_closers_after,
-            )) = div_marks.get(&token.span.start)
-            else {
+            let Some(mark) = div_marks.get(&token.span.start) else {
                 continue;
             };
-            if balance_before != 0
-                || own_line_closers == 0
-                || line_initial_closers_after <= balance_before
+            if mark.balance_before != 0
+                || mark.own_line_closers == 0
+                || mark.line_initial_closers_after <= mark.balance_before
                 || !scanner.line_prefix_clean(index)
             {
                 continue;
@@ -3017,8 +3021,11 @@ impl<'t> Scanner<'t> {
                 }
                 if rule_name == "block-footnote"
                     && self.footnote_body_depth == 0
-                    && let Some((body_start, body_end, after)) =
-                        self.measure_footnote(&head, end, depth)
+                    && let Some(FootnoteBodySpan {
+                        body_start,
+                        body_end,
+                        after,
+                    }) = self.measure_footnote(&head, end, depth)
                 {
                     let mut first = body_start;
                     while first < body_end
@@ -3800,7 +3807,7 @@ impl<'t> Scanner<'t> {
             _ => {
                 if rule_name == "block-footnote" {
                     match self.measure_footnote(&head, limit, depth) {
-                        Some((_, _, after)) => Some(after),
+                        Some(span) => Some(span.after),
                         None => Some(head.head_end),
                     }
                 } else if rule_name == "block-module"
@@ -3820,7 +3827,7 @@ impl<'t> Scanner<'t> {
         head: &HeadRead,
         limit: usize,
         depth: usize,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<FootnoteBodySpan> {
         let mut j = head.head_end;
         while j < limit {
             if let Some(zone_end) = self.zone_end(j) {
@@ -3844,7 +3851,11 @@ impl<'t> Scanner<'t> {
                 Token::LeftBlockEnd => {
                     if let Some(close) = self.read_head(j, true) {
                         if self.classify(&close) == Some("block-footnote") {
-                            return Some((head.head_end, j, close.head_end));
+                            return Some(FootnoteBodySpan {
+                                body_start: head.head_end,
+                                body_end: j,
+                                after: close.head_end,
+                            });
                         }
                         j = close.head_end;
                     } else {
@@ -3862,7 +3873,7 @@ impl<'t> Scanner<'t> {
         start: usize,
         limit: usize,
         depth: usize,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<CloserTokenSpan> {
         let mut j = start;
         let mut nested_tables = 0usize;
         while j < limit {
@@ -3894,7 +3905,10 @@ impl<'t> Scanner<'t> {
                     if let Some(close) = self.read_head(j, true) {
                         match self.classify(&close).and_then(Self::kind_of) {
                             Some(WikidotBlockKind::Cell) => {
-                                return Some((j, j, close.head_end));
+                                return Some(CloserTokenSpan {
+                                    closer: j,
+                                    closer_end: close.head_end,
+                                });
                             }
                             Some(WikidotBlockKind::Table) => {
                                 nested_tables = nested_tables.saturating_sub(1);
@@ -3934,7 +3948,7 @@ impl<'t> Scanner<'t> {
         start: usize,
         limit: usize,
         depth: usize,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<CloserTokenSpan> {
         self.tab_body_scan_depth
             .set(self.tab_body_scan_depth.get() + 1);
         let result = self.find_tab_end_inner(start, limit, depth);
@@ -3966,7 +3980,7 @@ impl<'t> Scanner<'t> {
         start: usize,
         limit: usize,
         depth: usize,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<CloserTokenSpan> {
         let mut j = start;
         while j < limit {
             if let Some(zone_end) = self.zone_end(j) {
@@ -3984,7 +3998,10 @@ impl<'t> Scanner<'t> {
                     if let Some(close) = self.read_head(j, true) {
                         match self.classify(&close).and_then(Self::kind_of) {
                             Some(WikidotBlockKind::Tab) => {
-                                return Some((j, j, close.head_end));
+                                return Some(CloserTokenSpan {
+                                    closer: j,
+                                    closer_end: close.head_end,
+                                });
                             }
                             Some(WikidotBlockKind::TabView) => {
                                 let nested_view = (start..j).any(|token| {
@@ -4118,9 +4135,10 @@ impl<'t> Scanner<'t> {
                 }
                 cells += 1;
                 let cell_head = self.read_kind_head(rpos, WikidotBlockKind::Cell)?;
-                let (body_end, cell_closer, cell_closer_end) =
-                    self.find_cell_end(cell_head.head_end, limit, depth)?;
-                measure.children.push((cell_head.head_end, body_end));
+                let cell_span = self.find_cell_end(cell_head.head_end, limit, depth)?;
+                measure
+                    .children
+                    .push((cell_head.head_end, cell_span.closer));
                 let head_byte = self.head_byte(rpos);
                 measure.pairs.push(WikidotBlockPair {
                     kind: WikidotBlockKind::Cell,
@@ -4128,14 +4146,14 @@ impl<'t> Scanner<'t> {
                     head: rpos,
                     head_end: cell_head.head_end,
                     head_byte,
-                    closer: cell_closer,
-                    closer_end: cell_closer_end,
+                    closer: cell_span.closer,
+                    closer_end: cell_span.closer_end,
                     flat: false,
                     exhibited: false,
                     closer_byte: 0,
                     body_start_byte: 0,
                 });
-                rpos = cell_closer_end;
+                rpos = cell_span.closer_end;
             };
             let head_byte = self.head_byte(row_index);
             measure.pairs.push(WikidotBlockPair {
@@ -4212,13 +4230,14 @@ impl<'t> Scanner<'t> {
                             }
                         }
                         Some(WikidotBlockKind::Tab) => {
-                            let Some((_, _, tc_end)) =
+                            let Some(tab_span) =
                                 self.find_tab_end(thead.head_end, limit, depth + 1)
                             else {
                                 j = thead.head_end;
                                 continue;
                             };
-                            let Some(after) = self.skip_structure_space(tc_end, limit)
+                            let Some(after) =
+                                self.skip_structure_space(tab_span.closer_end, limit)
                             else {
                                 return false;
                             };
@@ -4445,7 +4464,7 @@ impl<'t> Scanner<'t> {
         limit: usize,
         depth: usize,
         measure: &mut Measure,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<CloserTokenSpan> {
         if depth > MAX_SCAN_DEPTH {
             return None;
         }
@@ -4467,17 +4486,17 @@ impl<'t> Scanner<'t> {
                         if self.tab_head_failed_title(&inner)
                             || self.tab_head_footnote_first(j, &inner)
                         {
-                            let (_, _, inner_end) = self.scan_failed_tab_body(
+                            let inner_span = self.scan_failed_tab_body(
                                 inner.head_end,
                                 limit,
                                 depth + 1,
                                 measure,
                             )?;
-                            j = inner_end;
+                            j = inner_span.closer_end;
                         } else {
-                            let (inner_body, inner_closer, inner_end) =
+                            let inner_span =
                                 self.find_tab_end(inner.head_end, limit, depth + 1)?;
-                            measure.children.push((inner.head_end, inner_body));
+                            measure.children.push((inner.head_end, inner_span.closer));
                             let head_byte = self.head_byte(j);
                             measure.pairs.push(WikidotBlockPair {
                                 kind: WikidotBlockKind::Tab,
@@ -4485,19 +4504,19 @@ impl<'t> Scanner<'t> {
                                 head: j,
                                 head_end: inner.head_end,
                                 head_byte,
-                                closer: inner_closer,
-                                closer_end: inner_end,
+                                closer: inner_span.closer,
+                                closer_end: inner_span.closer_end,
                                 closer_byte: 0,
                                 body_start_byte: 0,
                                 flat: false,
                                 exhibited: false,
                             });
-                            j = inner_end;
+                            j = inner_span.closer_end;
                         }
                     } else if self.tab_leading_space_head(j) {
-                        let (_, _, inner_end) =
+                        let inner_span =
                             self.scan_failed_tab_body(j + 1, limit, depth + 1, measure)?;
-                        j = inner_end;
+                        j = inner_span.closer_end;
                     } else {
                         j = self.skip_construct_in_body(j, limit, depth)?;
                     }
@@ -4506,7 +4525,10 @@ impl<'t> Scanner<'t> {
                     if let Some(close) = self.read_head(j, true) {
                         match self.classify(&close).and_then(Self::kind_of) {
                             Some(WikidotBlockKind::Tab) => {
-                                return Some((j, j, close.head_end));
+                                return Some(CloserTokenSpan {
+                                    closer: j,
+                                    closer_end: close.head_end,
+                                });
                             }
                             Some(WikidotBlockKind::TabView) => return None,
                             _ => j = close.head_end,
@@ -4609,14 +4631,18 @@ impl<'t> Scanner<'t> {
                 Some(tab_head) => tab_head,
                 None => {
                     if self.tab_leading_space_head(pos) {
-                        let (body_end, tab_closer, tab_closer_end) = self
-                            .scan_failed_tab_body(pos + 1, limit, depth, &mut measure)?;
-                        if self.quote_depth_outside(tab_closer, head_depth) {
+                        let tab_span = self.scan_failed_tab_body(
+                            pos + 1,
+                            limit,
+                            depth,
+                            &mut measure,
+                        )?;
+                        if self.quote_depth_outside(tab_span.closer, head_depth) {
                             return None;
                         }
-                        measure.children.push((pos + 1, body_end));
+                        measure.children.push((pos + 1, tab_span.closer));
                         first_construct = true;
-                        pos = tab_closer_end;
+                        pos = tab_span.closer_end;
                         last_tab_close = true;
                         continue;
                     }
@@ -4649,15 +4675,15 @@ impl<'t> Scanner<'t> {
             if self.tab_head_footnote_first(pos, &tab_head) {
                 return None;
             }
-            let (body_end, tab_closer, tab_closer_end) = if failed {
+            let tab_span = if failed {
                 self.scan_failed_tab_body(tab_head.head_end, limit, depth, &mut measure)?
             } else {
                 self.find_tab_end(tab_head.head_end, limit, depth)?
             };
-            if self.quote_depth_outside(tab_closer, head_depth) {
+            if self.quote_depth_outside(tab_span.closer, head_depth) {
                 return None;
             }
-            measure.children.push((tab_head.head_end, body_end));
+            measure.children.push((tab_head.head_end, tab_span.closer));
             if !failed {
                 let head_byte = self.head_byte(pos);
                 measure.pairs.push(WikidotBlockPair {
@@ -4666,15 +4692,15 @@ impl<'t> Scanner<'t> {
                     head: pos,
                     head_end: tab_head.head_end,
                     head_byte,
-                    closer: tab_closer,
-                    closer_end: tab_closer_end,
+                    closer: tab_span.closer,
+                    closer_end: tab_span.closer_end,
                     closer_byte: 0,
                     body_start_byte: 0,
                     flat: false,
                     exhibited: false,
                 });
             }
-            pos = tab_closer_end;
+            pos = tab_span.closer_end;
             last_tab_close = true;
         }
     }

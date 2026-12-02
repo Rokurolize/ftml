@@ -1480,6 +1480,12 @@ struct StrikeSplitClose {
     emit_close_marker: bool,
 }
 
+struct InlineSplitClose {
+    index: usize,
+    prefix: String,
+    suffix: String,
+}
+
 fn strike_split_close(
     children: &[Element<'_>],
     preceded_by_link: bool,
@@ -1588,8 +1594,11 @@ fn repair_strike_shed_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
             index += 1;
             continue;
         };
-        let Some((close, prefix, suffix)) =
-            strike_shed_close(&input, index, opener_len, &next_close, &next_link)
+        let Some(InlineSplitClose {
+            index: close,
+            prefix,
+            suffix,
+        }) = strike_shed_close(&input, index, opener_len, &next_close, &next_link)
         else {
             output.push(take_element(&mut input, index));
             index += 1;
@@ -1660,7 +1669,7 @@ fn strike_shed_close(
     opener_len: usize,
     next_close: &[Option<usize>],
     next_link: &[Option<usize>],
-) -> Option<(usize, String, String)> {
+) -> Option<InlineSplitClose> {
     let first = opener + opener_len;
     let mut close = next_close.get(first).copied().flatten()?;
     let mut pieces = strike_shed_close_at(input, close)?;
@@ -1672,7 +1681,11 @@ fn strike_shed_close(
     if link >= close {
         return None;
     }
-    Some((close, pieces.0.to_string(), pieces.1.to_string()))
+    Some(InlineSplitClose {
+        index: close,
+        prefix: pieces.0.to_string(),
+        suffix: pieces.1.to_string(),
+    })
 }
 
 fn strike_shed_close_at<'a, 't>(
@@ -1855,7 +1868,11 @@ fn repair_script_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         let (shell, mut children) =
             FormatShell::into_parts(element).expect("formatter index has a shell");
         match script_split_close(&children, kind) {
-            Some((child_index, prefix, suffix)) => {
+            Some(InlineSplitClose {
+                index: child_index,
+                prefix,
+                suffix,
+            }) => {
                 let mut tail: Vec<Element<'t>> =
                     children.drain(child_index + 1..).collect();
                 children.truncate(child_index);
@@ -1881,7 +1898,7 @@ fn repair_script_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
 fn script_split_close(
     children: &[Element<'_>],
     kind: FormatKind,
-) -> Option<(usize, String, String)> {
+) -> Option<InlineSplitClose> {
     let marker = kind.close_marker();
     let links = link_prefix_counts(children);
     for child_index in 1..children.len() {
@@ -1898,7 +1915,11 @@ fn script_split_close(
         if links[child_index] == links[0] {
             continue;
         }
-        return Some((child_index, prefix.to_string(), suffix.to_string()));
+        return Some(InlineSplitClose {
+            index: child_index,
+            prefix: prefix.to_string(),
+            suffix: suffix.to_string(),
+        });
     }
     None
 }
@@ -1925,8 +1946,11 @@ fn repair_script_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
             FormatKind::Superscript => &next_superscript,
             _ => &next_subscript,
         };
-        let Some((close, prefix, suffix)) =
-            script_pair_close(&input, index, kind, candidates)
+        let Some(InlineSplitClose {
+            index: close,
+            prefix,
+            suffix,
+        }) = script_pair_close(&input, index, kind, candidates)
         else {
             output.push(take_element(&mut input, index));
             index += 1;
@@ -1987,7 +2011,7 @@ fn script_pair_close(
     index: usize,
     kind: FormatKind,
     next_candidates: &[Option<usize>],
-) -> Option<(usize, String, String)> {
+) -> Option<InlineSplitClose> {
     let next = input.get(index + 1)?.as_ref()?;
     if element_starts_with_ascii_space(next) {
         return None;
@@ -2011,7 +2035,11 @@ fn script_pair_close(
     {
         return None;
     }
-    Some((close, pieces.0.to_string(), pieces.1.to_string()))
+    Some(InlineSplitClose {
+        index: close,
+        prefix: pieces.0.to_string(),
+        suffix: pieces.1.to_string(),
+    })
 }
 
 fn repair_monospace_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
@@ -2030,7 +2058,11 @@ fn repair_monospace_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> boo
         let (shell, mut children) =
             FormatShell::into_parts(element).expect("formatter index has a shell");
         match monospace_split_close(&children) {
-            Some((child_index, prefix, suffix)) => {
+            Some(InlineSplitClose {
+                index: child_index,
+                prefix,
+                suffix,
+            }) => {
                 let mut tail: Vec<Element<'t>> =
                     children.drain(child_index + 1..).collect();
                 children.truncate(child_index);
@@ -2053,7 +2085,7 @@ fn repair_monospace_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> boo
     changed
 }
 
-fn monospace_split_close(children: &[Element<'_>]) -> Option<(usize, String, String)> {
+fn monospace_split_close(children: &[Element<'_>]) -> Option<InlineSplitClose> {
     if children.len() < 3 {
         return None;
     }
@@ -2072,7 +2104,11 @@ fn monospace_split_close(children: &[Element<'_>]) -> Option<(usize, String, Str
         if links[child_index] == links[0] {
             continue;
         }
-        return Some((child_index, prefix.to_string(), suffix.to_string()));
+        return Some(InlineSplitClose {
+            index: child_index,
+            prefix: prefix.to_string(),
+            suffix: suffix.to_string(),
+        });
     }
     None
 }
@@ -2094,8 +2130,13 @@ fn repair_monospace_link_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool
         let close = is_opener
             .then(|| monospace_link_close(&input, index, &next_close))
             .flatten()
-            .filter(|(close, _, _)| links[*close] != links[index + 1]);
-        let Some((close, prefix, suffix)) = close else {
+            .filter(|split| links[split.index] != links[index + 1]);
+        let Some(InlineSplitClose {
+            index: close,
+            prefix,
+            suffix,
+        }) = close
+        else {
             output.push(take_element(&mut input, index));
             index += 1;
             continue;
@@ -2131,11 +2172,15 @@ fn monospace_link_close(
     input: &[Option<Element<'_>>],
     opener: usize,
     next_close: &[Option<usize>],
-) -> Option<(usize, String, String)> {
+) -> Option<InlineSplitClose> {
     let index = next_close.get(opener + 1).copied().flatten()?;
     let element = input.get(index)?.as_ref()?;
     let (prefix, suffix) = monospace_close_split(text(element)?)?;
-    Some((index, prefix.to_string(), suffix.to_string()))
+    Some(InlineSplitClose {
+        index,
+        prefix: prefix.to_string(),
+        suffix: suffix.to_string(),
+    })
 }
 
 fn take_leading_monospace_padding<'t>(

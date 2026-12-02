@@ -570,17 +570,27 @@ mod tests {
             "[[/span]] x ",
             "[[/span",
         ];
-        for shape in shapes {
-            for &count in &[250usize, 500, 1000, 2000] {
-                let input = shape.repeat(count);
-                let visits = scan_visits(&input);
-                assert!(
-                    visits <= input.len() * 16,
-                    "{shape:?} x {count}: {visits} visits for {} bytes",
-                    input.len(),
-                );
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = shapes
+                .into_iter()
+                .map(|shape| {
+                    scope.spawn(move || {
+                        for &count in &[250usize, 500, 1000, 2000] {
+                            let input = shape.repeat(count);
+                            let visits = scan_visits(&input);
+                            assert!(
+                                visits <= input.len() * 16,
+                                "{shape:?} x {count}: {visits} visits for {} bytes",
+                                input.len(),
+                            );
+                        }
+                    })
+                })
+                .collect();
+            for handle in handles {
+                handle.join().expect("shape worker panicked");
             }
-        }
+        });
     }
 
     #[test]

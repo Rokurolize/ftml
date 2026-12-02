@@ -566,19 +566,27 @@ where
         let comment_started_line = comment && parser.start_of_line();
         let empty_quote_control =
             parser.current().token == Token::Quote && parser.start_of_line();
-        let explicit_list_opener = wikidot_explicit_list_opener(parser);
-        let div_score = wikidot_div_score(parser);
+        let is_left_block = parser.current().token == Token::LeftBlock;
+        let explicit_list_opener = is_left_block && wikidot_explicit_list_opener(parser);
+        let div_score = if is_left_block {
+            wikidot_div_score(parser)
+        } else {
+            None
+        };
         let div_opener = div_score.is_some();
-        let div_residual_opener = div_opener || wikidot_div_after_line_break(parser);
+        let div_residual_opener = div_opener
+            || (parser.current().token == Token::LineBreak
+                && wikidot_div_after_line_break(parser));
         let same_line_div_candidate =
             div_opener && wikidot_div_closes_on_current_line(parser);
-        let embed_opener = wikidot_embed_opener(parser);
+        let embed_opener = is_left_block && wikidot_embed_opener(parser);
         let inline_div_opener = div_opener && !parser.start_of_line();
         let div_opener_exhibited = div_opener
             && parser
                 .wikidot_block_pair_at_head_byte(parser.current().span.start)
                 .is_some_and(|pair| pair.exhibited);
-        let inline_note_opener = wikidot_note_opener(parser) && !parser.start_of_line();
+        let inline_note_opener =
+            is_left_block && !parser.start_of_line() && wikidot_note_opener(parser);
         stack.record_next_element_line_start(
             parser.start_of_line()
                 || matches!(
@@ -2146,6 +2154,7 @@ fn wikidot_line_after_break_has_content(parser: &Parser<'_, '_>) -> bool {
     }
 }
 
+#[inline]
 fn push_elements<'t>(
     stack: &mut ParagraphStack<'t>,
     elements: Elements<'t>,
@@ -2269,6 +2278,7 @@ fn defer_suppression_seams<'t>(
     deferred
 }
 
+#[inline]
 fn push_element<'t>(
     stack: &mut ParagraphStack<'t>,
     element: Element<'t>,

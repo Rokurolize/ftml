@@ -1525,6 +1525,26 @@ impl<'t> ParagraphStack<'t> {
 
     #[inline]
     pub fn push_element(&mut self, mut element: Element<'t>, paragraph_safe: bool) {
+        if paragraph_safe
+            && matches!(&element, Element::Text(text) if text != " ")
+            && !self.suppression_seams.keep_pending_unwrap
+            && self.suppression_seams.pending.is_empty()
+            && !self.suppression_seams.keep_post_list_break
+            && self.wikidot_anchor_capture.is_none()
+            && self.wikidot_stash_br == StashBrState::Unarmed
+            && !self.wikidot_reopen_for_footnote
+            && !self.current_run.suppress_next_line_break
+            && !self.literal_div_run.pending
+            && self.pending_aligned_image_separator.is_none()
+            && self
+                .current
+                .last()
+                .is_some_and(Self::wikidot_element_has_run_content)
+        {
+            self.paragraph_break_since_element = false;
+            self.current.push(element);
+            return;
+        }
         let keep_prose_absorb = self.wikidot
             && self.suppression_seams.keep_pending_unwrap
             && Self::wikidot_element_is_content(&element);
@@ -1742,8 +1762,9 @@ impl<'t> ParagraphStack<'t> {
                 return;
             }
         }
-        if !paragraph_break_separated
-            || !matches!(&element, Element::Text(text) if wikidot_literal_div_line_text(text))
+        if self.wikidot_reopen_for_footnote
+            && (!paragraph_break_separated
+                || !matches!(&element, Element::Text(text) if wikidot_literal_div_line_text(text)))
         {
             self.wikidot_reopen_for_footnote = false;
         }

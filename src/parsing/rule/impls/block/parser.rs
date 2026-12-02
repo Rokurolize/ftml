@@ -2602,6 +2602,30 @@ where
             return None;
         }
 
+        if !restrict_quote_close && block_rule.kind != BlockKind::Footnote {
+            let token = self.current().token;
+            let can_start_close = token == Token::LeftBlockEnd
+                || (token == Token::LineBreak
+                    && block_rule.accepts_newlines_outside_body
+                    && !first_iteration
+                    && self.look_ahead(0).is_some_and(|next| {
+                        next.token == Token::LeftBlockEnd
+                            || (next.token == Token::Equals
+                                && matches!(
+                                    block_rule.kind,
+                                    BlockKind::Div | BlockKind::Collapsible
+                                ))
+                    }))
+                || (token == Token::Equals
+                    && matches!(
+                        block_rule.kind,
+                        BlockKind::Div | BlockKind::Collapsible
+                    ));
+            if !can_start_close {
+                return None;
+            }
+        }
+
         self.save_evaluate_fn(|parser| {
             // Live treats an inline-wrapped `[[/module]]` as literal text,
             // not as the body closer.
@@ -2719,39 +2743,11 @@ where
                 parser.get_optional_space()?;
             }
 
+            if parser.current().token != Token::LeftBlockEnd {
+                return Ok(false);
+            }
+
             let end_start = parser.current().span.start;
-            if parser.settings().layout.legacy()
-                && !parser.discarding_hidden_body()
-                && block_rule.kind == BlockKind::Div
-                && Self::wikidot_math_swallows_closer(
-                    parser.full_text().inner(),
-                    end_start,
-                )
-            {
-                return Ok(false);
-            }
-            if parser.settings().layout.legacy()
-                && !parser.discarding_hidden_body()
-                && block_rule.kind == BlockKind::Footnote
-                && Self::wikidot_at_run_spans_footnote_boundary(
-                    parser.full_text().inner(),
-                    end_start,
-                )
-            {
-                return Ok(false);
-            }
-            if parser.settings().layout.legacy()
-                && block_rule.kind == BlockKind::Footnote
-                && parser.current().token == Token::LeftBlockEnd
-                && parser
-                    .full_text()
-                    .inner()
-                    .as_bytes()
-                    .get(end_start + 3)
-                    .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
-            {
-                return Ok(false);
-            }
             if block_rule.is_list_container()
                 && parser.is_wikidot_literal_list_close_at(end_start)
             {
@@ -2759,7 +2755,6 @@ where
             }
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && parser.current().token == Token::LeftBlockEnd
                 && let Some(close_offset) =
                     parser.full_text().inner()[end_start..].find("]]")
             {
@@ -2986,6 +2981,37 @@ where
                         {
                             return Ok(false);
                         }
+                    }
+                    if parser.settings().layout.legacy()
+                        && !parser.discarding_hidden_body()
+                        && block_rule.kind == BlockKind::Div
+                        && Self::wikidot_math_swallows_closer(
+                            parser.full_text().inner(),
+                            end_start,
+                        )
+                    {
+                        return Ok(false);
+                    }
+                    if parser.settings().layout.legacy()
+                        && !parser.discarding_hidden_body()
+                        && block_rule.kind == BlockKind::Footnote
+                        && Self::wikidot_at_run_spans_footnote_boundary(
+                            parser.full_text().inner(),
+                            end_start,
+                        )
+                    {
+                        return Ok(false);
+                    }
+                    if parser.settings().layout.legacy()
+                        && block_rule.kind == BlockKind::Footnote
+                        && parser
+                            .full_text()
+                            .inner()
+                            .as_bytes()
+                            .get(end_start + 3)
+                            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+                    {
+                        return Ok(false);
                     }
                     return Ok(true);
                 }

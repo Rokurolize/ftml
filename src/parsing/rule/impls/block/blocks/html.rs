@@ -193,7 +193,6 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
     let mut strikethrough = false;
     let mut superscript = false;
     let mut subscript = false;
-    let mut span = false;
     let mut anchor = false;
 
     fn inline_block_open(rest: &str, name: &str) -> Option<usize> {
@@ -209,15 +208,9 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
 
     while index < bytes.len() {
         let rest = &lower[index..];
-        if rest.starts_with("[[/span]]") {
-            span = false;
-            index += "[[/span]]".len();
-        } else if rest.starts_with("[[/a]]") {
+        if rest.starts_with("[[/a]]") {
             anchor = false;
             index += "[[/a]]".len();
-        } else if let Some(length) = inline_block_open(rest, "span") {
-            span = true;
-            index += length;
         } else if let Some(length) = inline_block_open(rest, "a") {
             anchor = true;
             index += length;
@@ -244,13 +237,7 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
         }
     }
 
-    bold || italics
-        || underline
-        || strikethrough
-        || superscript
-        || subscript
-        || span
-        || anchor
+    bold || italics || underline || strikethrough || superscript || subscript || anchor
 }
 
 fn wikidot_crossed_html_pair(source: &str, opener_start: usize) -> bool {

@@ -448,12 +448,48 @@ pub(crate) fn recorder_take() -> Vec<(BlockKind, usize, usize)> {
     RECORDED_BLOCKS.with(|recorded| std::mem::take(&mut *recorded.borrow_mut()))
 }
 
+#[cfg(test)]
 pub(crate) fn compute_wikidot_block_pairs<'t>(
     tokens: &[ExtractedToken<'t>],
     source: &'t str,
     page_info: &PageInfo<'t>,
 ) -> WikidotBlockPairs {
-    let mut scanner = Scanner::new(tokens, source, page_info);
+    let code_candidates = crate::wikidot_code::candidates(source);
+    let literal = LiteralRegionIndex::new_with_code_candidates(source, &code_candidates);
+    let comment_literal_regions =
+        LiteralRegionIndex::for_comments_from_base(source, &literal);
+    let div_marks = super::wikidot_state::compute_wikidot_div_stream_marks_with_literal(
+        tokens, source, &literal,
+    );
+    compute_wikidot_block_pairs_with_precomputed(
+        tokens,
+        source,
+        page_info,
+        &literal,
+        comment_literal_regions,
+        code_candidates,
+        &div_marks,
+    )
+}
+
+pub(super) fn compute_wikidot_block_pairs_with_precomputed<'t>(
+    tokens: &[ExtractedToken<'t>],
+    source: &'t str,
+    page_info: &PageInfo<'t>,
+    literal: &LiteralRegionIndex,
+    comment_literal_regions: LiteralRegionIndex,
+    code_candidates: BTreeMap<usize, WikidotCodeCandidate>,
+    div_marks: &BTreeMap<usize, super::wikidot_state::WikidotDivStreamMark>,
+) -> WikidotBlockPairs {
+    let mut scanner = Scanner::new(
+        tokens,
+        source,
+        page_info,
+        literal,
+        comment_literal_regions,
+        code_candidates,
+        div_marks,
+    );
     scanner.index.bib_ranges = scanner.bibliography_ranges();
     scanner.scan_segment(0, tokens.len(), 0);
     scanner.finish()
@@ -640,8 +676,8 @@ struct ScanIndex<'t> {
     comment_literal_regions: LiteralRegionIndex,
 }
 
-struct Scanner<'t> {
-    tokens: &'t [ExtractedToken<'t>],
+struct Scanner<'a, 't> {
+    tokens: &'a [ExtractedToken<'t>],
     source: &'t str,
     index: ScanIndex<'t>,
     memos: ScanMemos,
@@ -649,14 +685,16 @@ struct Scanner<'t> {
     output: ScanOutput,
 }
 
-impl<'t> Scanner<'t> {
+impl<'a, 't> Scanner<'a, 't> {
     fn new(
-        tokens: &'t [ExtractedToken<'t>],
+        tokens: &'a [ExtractedToken<'t>],
         source: &'t str,
         page_info: &PageInfo<'t>,
+        literal: &LiteralRegionIndex,
+        comment_literal_regions: LiteralRegionIndex,
+        code_candidates: BTreeMap<usize, WikidotCodeCandidate>,
+        div_marks: &BTreeMap<usize, super::wikidot_state::WikidotDivStreamMark>,
     ) -> Self {
-        let literal = LiteralRegionIndex::new(source);
-        let comment_literal_regions = LiteralRegionIndex::for_comments(source);
         let mut zones: Vec<(usize, usize)> = Vec::new();
         for range in literal.ranges() {
             if non_opaque_literal_start(&source[range.start..]) {
@@ -812,7 +850,7 @@ impl<'t> Scanner<'t> {
             index: ScanIndex {
                 tags: page_info.tags.clone(),
                 zones,
-                code_candidates: crate::wikidot_code::candidates(source),
+                code_candidates,
                 line_of,
                 line_first,
                 heading_line,
@@ -840,110 +878,117 @@ impl<'t> Scanner<'t> {
         // own-line closer is followed by two further closers separated only
         // by whitespace. The own-line closer is consumed with the head and
         // the head's body starts on the next physical line.
-        let div_marks =
-            super::wikidot_state::compute_wikidot_div_stream_marks(tokens, source);
-        for (index, token) in tokens.iter().enumerate() {
-            let Some(mark) = div_marks.get(&token.span.start) else {
-                continue;
-            };
-            if mark.balance_before == 0
-                || mark.own_line_closers == 0
-                || !scanner.line_prefix_clean(index)
-            {
-                continue;
-            }
-            let line_end = source[token.span.start..]
-                .find('\n')
-                .map_or(source.len(), |offset| token.span.start + offset);
-            let mut own_line_closer = None;
-            for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
-                if closer_token.span.start >= line_end {
-                    break;
+        if !div_marks.is_empty() {
+            for (index, token) in tokens.iter().enumerate() {
+                if !matches!(token.token, Token::LeftBlock | Token::LeftBlockStar) {
+                    continue;
                 }
-                if scanner
-                    .read_kind_closer(closer, WikidotBlockKind::Div)
-                    .is_some()
+                let Some(mark) = div_marks.get(&token.span.start) else {
+                    continue;
+                };
+                if mark.balance_before == 0
+                    || mark.own_line_closers == 0
+                    || !scanner.line_prefix_clean(index)
                 {
-                    own_line_closer = Some(closer);
-                    break;
+                    continue;
                 }
-            }
-            let Some(first_closer) = own_line_closer else {
-                continue;
-            };
-            let mut cursor = scanner
-                .read_kind_closer(first_closer, WikidotBlockKind::Div)
-                .map_or(first_closer + 1, |head| head.head_end);
-            let mut surplus = 0;
-            while surplus < 2 && cursor < tokens.len() {
-                while cursor < tokens.len()
-                    && matches!(
-                        tokens[cursor].token,
-                        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
-                    )
-                {
-                    cursor += 1;
+                let line_end = source[token.span.start..]
+                    .find('\n')
+                    .map_or(source.len(), |offset| token.span.start + offset);
+                let mut own_line_closer = None;
+                for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
+                    if closer_token.span.start >= line_end {
+                        break;
+                    }
+                    if scanner
+                        .read_kind_closer(closer, WikidotBlockKind::Div)
+                        .is_some()
+                    {
+                        own_line_closer = Some(closer);
+                        break;
+                    }
                 }
-                if let Some(closer) =
-                    scanner.read_kind_closer(cursor, WikidotBlockKind::Div)
-                {
-                    surplus += 1;
-                    cursor = closer.head_end;
-                } else {
-                    break;
+                let Some(first_closer) = own_line_closer else {
+                    continue;
+                };
+                let mut cursor = scanner
+                    .read_kind_closer(first_closer, WikidotBlockKind::Div)
+                    .map_or(first_closer + 1, |head| head.head_end);
+                let mut surplus = 0;
+                while surplus < 2 && cursor < tokens.len() {
+                    while cursor < tokens.len()
+                        && matches!(
+                            tokens[cursor].token,
+                            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+                        )
+                    {
+                        cursor += 1;
+                    }
+                    if let Some(closer) =
+                        scanner.read_kind_closer(cursor, WikidotBlockKind::Div)
+                    {
+                        surplus += 1;
+                        cursor = closer.head_end;
+                    } else {
+                        break;
+                    }
                 }
-            }
-            if surplus < 2 {
-                continue;
-            }
-            scanner.index.surplus_div_heads.insert(index);
-            for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
-                if closer_token.span.start >= line_end {
-                    break;
+                if surplus < 2 {
+                    continue;
                 }
-                if scanner
-                    .read_kind_closer(closer, WikidotBlockKind::Div)
-                    .is_some()
-                {
-                    scanner.index.vanishing_div_closers.insert(closer);
-                }
-            }
-        }
-        for (index, token) in tokens.iter().enumerate() {
-            let Some(mark) = div_marks.get(&token.span.start) else {
-                continue;
-            };
-            if mark.balance_before != 0
-                || mark.own_line_closers == 0
-                || mark.line_initial_closers_after <= mark.balance_before
-                || !scanner.line_prefix_clean(index)
-            {
-                continue;
-            }
-            let Some(head) = scanner.read_kind_head(index, WikidotBlockKind::Div) else {
-                continue;
-            };
-            if head.flag_score || !head.has_args {
-                continue;
-            }
-            let line_end = source[token.span.start..]
-                .find('\n')
-                .map_or(source.len(), |offset| token.span.start + offset);
-            let mut activated = false;
-            for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
-                if closer_token.span.start >= line_end {
-                    break;
-                }
-                if scanner
-                    .read_kind_closer(closer, WikidotBlockKind::Div)
-                    .is_some()
-                {
-                    scanner.index.vanishing_div_closers.insert(closer);
-                    activated = true;
-                }
-            }
-            if activated {
                 scanner.index.surplus_div_heads.insert(index);
+                for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
+                    if closer_token.span.start >= line_end {
+                        break;
+                    }
+                    if scanner
+                        .read_kind_closer(closer, WikidotBlockKind::Div)
+                        .is_some()
+                    {
+                        scanner.index.vanishing_div_closers.insert(closer);
+                    }
+                }
+            }
+            for (index, token) in tokens.iter().enumerate() {
+                if !matches!(token.token, Token::LeftBlock | Token::LeftBlockStar) {
+                    continue;
+                }
+                let Some(mark) = div_marks.get(&token.span.start) else {
+                    continue;
+                };
+                if mark.balance_before != 0
+                    || mark.own_line_closers == 0
+                    || mark.line_initial_closers_after <= mark.balance_before
+                    || !scanner.line_prefix_clean(index)
+                {
+                    continue;
+                }
+                let Some(head) = scanner.read_kind_head(index, WikidotBlockKind::Div)
+                else {
+                    continue;
+                };
+                if head.flag_score || !head.has_args {
+                    continue;
+                }
+                let line_end = source[token.span.start..]
+                    .find('\n')
+                    .map_or(source.len(), |offset| token.span.start + offset);
+                let mut activated = false;
+                for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
+                    if closer_token.span.start >= line_end {
+                        break;
+                    }
+                    if scanner
+                        .read_kind_closer(closer, WikidotBlockKind::Div)
+                        .is_some()
+                    {
+                        scanner.index.vanishing_div_closers.insert(closer);
+                        activated = true;
+                    }
+                }
+                if activated {
+                    scanner.index.surplus_div_heads.insert(index);
+                }
             }
         }
         scanner
@@ -1413,7 +1458,7 @@ struct HeadRead {
     has_args: bool,
 }
 
-impl<'t> Scanner<'t> {
+impl<'a, 't> Scanner<'a, 't> {
     fn read_head(&self, start: usize, end: bool) -> Option<HeadRead> {
         let first = self.tokens.get(start)?;
         let flag_star = match (end, first.token) {
@@ -1991,7 +2036,7 @@ struct Measure {
 
 const MAX_SCAN_DEPTH: usize = 256;
 
-impl<'t> Scanner<'t> {
+impl<'a, 't> Scanner<'a, 't> {
     fn crossed_empty_note_pairs(&self) -> Vec<WikidotBlockPair> {
         let mut pairs = Vec::new();
         for head in 0..self.tokens.len() {
@@ -3644,7 +3689,7 @@ fn pair_nest(evs: &[&Event]) -> Vec<(usize, usize)> {
     out
 }
 
-impl<'t> Scanner<'t> {
+impl<'a, 't> Scanner<'a, 't> {
     fn read_kind_head(&self, pos: usize, kind: WikidotBlockKind) -> Option<HeadRead> {
         let head = self.read_head(pos, false)?;
         let rule_kind = self.classify(&head)?;

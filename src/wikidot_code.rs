@@ -200,8 +200,15 @@ pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> 
 }
 
 pub(crate) fn active_ranges(source: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
     let candidates = candidates(source);
+    active_ranges_from_candidates(source, &candidates)
+}
+
+pub(crate) fn active_ranges_from_candidates(
+    source: &str,
+    candidates: &BTreeMap<usize, WikidotCodeCandidate>,
+) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
     let bytes = source.as_bytes();
     let mut cursor = 0usize;
 

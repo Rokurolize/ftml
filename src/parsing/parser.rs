@@ -1015,6 +1015,11 @@ impl<'r, 't> Parser<'r, 't> {
             .split_first()
             .expect("Parsed tokens list was empty (expected at least one element)");
 
+        let precomputed_code_candidates = if settings.layout.legacy() {
+            Some(crate::wikidot_code::candidates(full_text.inner()))
+        } else {
+            None
+        };
         Parser {
             page_info,
             settings,
@@ -1036,31 +1041,70 @@ impl<'r, 't> Parser<'r, 't> {
             quote_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
             shared_parse_store: Rc::new({
                 let source = tokenization.full_text().inner();
+                let source_bytes = source.as_bytes();
                 let mut wikidot_source_end_heads: Vec<(usize, usize)> = Vec::new();
                 let mut search = 0usize;
-                while let Some(rel) = source.get(search..).and_then(|s| s.find("[[/")) {
-                    let close_start = search + rel;
-                    let name_start = close_start + 3;
-                    let name_end = source
-                        .get(name_start..)
-                        .map(|after_slash| {
-                            name_start
-                                + after_slash
-                                    .find(|c: char| c.is_whitespace() || c == ']')
-                                    .unwrap_or(after_slash.len())
-                        })
-                        .unwrap_or(name_start);
-                    wikidot_source_end_heads.push((close_start, name_end));
-                    search = close_start + 3;
+                while search + 2 < source_bytes.len() {
+                    if source_bytes[search] == b'['
+                        && source_bytes[search + 1] == b'['
+                        && source_bytes[search + 2] == b'/'
+                    {
+                        let close_start = search;
+                        let name_start = close_start + 3;
+                        let name_end = source
+                            .get(name_start..)
+                            .map(|after_slash| {
+                                name_start
+                                    + after_slash
+                                        .find(|c: char| c.is_whitespace() || c == ']')
+                                        .unwrap_or(after_slash.len())
+                            })
+                            .unwrap_or(name_start);
+                        wikidot_source_end_heads.push((close_start, name_end));
+                        search = close_start + 3;
+                    } else {
+                        search += 1;
+                    }
                 }
-                let wikidot_block_pairs = if settings.layout.legacy() {
-                    block_pairs::compute_wikidot_block_pairs(
-                        tokenization.tokens(),
-                        source,
-                        page_info,
-                    )
+                let (
+                    wikidot_block_pairs,
+                    wikidot_div_stream_marks,
+                    literal_region_index,
+                    comment_literal_region_index,
+                ) = if let Some(ref code_candidates) = precomputed_code_candidates {
+                    let literal =
+                        crate::preproc::LiteralRegionIndex::new_with_code_candidates(
+                            source,
+                            code_candidates,
+                        );
+                    let comment_literal =
+                        crate::preproc::LiteralRegionIndex::for_comments_from_base(
+                            source, &literal,
+                        );
+                    let div_marks =
+                        wikidot_state::compute_wikidot_div_stream_marks_with_literal(
+                            tokenization.tokens(),
+                            source,
+                            &literal,
+                        );
+                    let block_pairs =
+                        block_pairs::compute_wikidot_block_pairs_with_precomputed(
+                            tokenization.tokens(),
+                            source,
+                            page_info,
+                            &literal,
+                            comment_literal.clone(),
+                            code_candidates.clone(),
+                            &div_marks,
+                        );
+                    (block_pairs, div_marks, Some(literal), Some(comment_literal))
                 } else {
-                    block_pairs::WikidotBlockPairs::default()
+                    (
+                        block_pairs::WikidotBlockPairs::default(),
+                        BTreeMap::new(),
+                        None,
+                        None,
+                    )
                 };
                 let wikidot_inline_markers = if settings.layout.legacy() {
                     inline_pairs::compute_wikidot_inline_markers(
@@ -1072,14 +1116,9 @@ impl<'r, 't> Parser<'r, 't> {
                 };
                 SharedParseStore {
                     memos: RefCell::new(ScanMemoCache {
-                        wikidot_div_stream_marks: if settings.layout.legacy() {
-                            wikidot_state::compute_wikidot_div_stream_marks(
-                                tokenization.tokens(),
-                                tokenization.full_text().inner(),
-                            )
-                        } else {
-                            BTreeMap::new()
-                        },
+                        wikidot_div_stream_marks,
+                        literal_region_index,
+                        comment_literal_region_index,
                         wikidot_block_pairs,
                         wikidot_source_end_heads,
                         wikidot_inline_markers,
@@ -1098,7 +1137,9 @@ impl<'r, 't> Parser<'r, 't> {
             }),
             two_block_end_scan_cache: Rc::new(RefCell::new(Vec::new())),
             single_link_label_owner_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
-            wikidot_code_candidate_cache: Rc::new(RefCell::new(None)),
+            wikidot_code_candidate_cache: Rc::new(RefCell::new(
+                precomputed_code_candidates,
+            )),
             #[cfg(test)]
             quote_scan_token_visits: Rc::new(Cell::new(0)),
             #[cfg(test)]
@@ -3997,19 +4038,27 @@ impl<'r, 't> Parser<'r, 't> {
         unpack_bool_slot(packed, first)
     }
 
-    pub(crate) fn block_end_scan_outcome_for_step(
+    pub(crate) fn body_end_outcome_bucket_index(
         &self,
         rule: &'static str,
+    ) -> Option<usize> {
+        let context = self.block_end_scan_context();
+        let cache = self.shared_parse_store.memos.borrow();
+        cache
+            .body_end_outcomes
+            .iter()
+            .position(|((r, c), _)| *c == context && rule_name_eq(r, rule))
+    }
+
+    pub(crate) fn block_end_scan_outcome_in_bucket(
+        &self,
+        bucket: usize,
         token_start: usize,
         first: bool,
         allow_equivalent: bool,
     ) -> Option<bool> {
-        let context = self.block_end_scan_context();
         let cache = self.shared_parse_store.memos.borrow();
-        let (_, map) = cache
-            .body_end_outcomes
-            .iter()
-            .find(|((r, c), _)| *c == context && rule_name_eq(r, rule))?;
+        let (_, map) = cache.body_end_outcomes.get(bucket)?;
         let packed = *map.get(&token_start)?;
         unpack_bool_slot(packed, first).or_else(|| {
             if allow_equivalent {

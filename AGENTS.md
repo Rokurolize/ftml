@@ -37,6 +37,10 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 - Doc comments that define a public API contract, and legal or license headers, are kept. A lint suppression carries a comment only when the suppressed rule itself is faulty; a suppression for any other reason is fixed in the code instead.
 - When your diff touches code carrying comments that fail this standard from earlier work, remove them in the same change.
 
+## Decisions and documentation
+
+- Do not add architecture decision records or documentation files to this repository. Code is the memory: a decision lives in the code, its types, and its tests, and its reasoning lives in the pull request or issue that carried the change. Working notes, investigations, and reports belong outside the repository.
+
 ## Writing prose
 
 - Do not hard-wrap prose. In pull-request and issue bodies, comments, commit-message bodies, and Markdown documents, write each paragraph as a single line and let the renderer wrap it; a line break in the middle of a sentence fragments the text for machine translation and for anyone copying it. Lists, code blocks, and tables keep their own line structure.

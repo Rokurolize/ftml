@@ -1,6 +1,6 @@
 # Schema for blocks.toml
 #
-# This describes what properties blocks can have, as mentioned in docs/Blocks.md
+# This describes what properties blocks can have.
 
 [block-name]
 
@@ -43,8 +43,6 @@ accepts-score = true
 accepts-newlines = true
 
 # What kind of head this block expects.
-# See the document "Blocks.md" for more information.
-#
 # type: string, enum
 # values: "none", "value", "map", "value+map"
 head = "map"

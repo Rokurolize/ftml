@@ -102,3 +102,79 @@ pub(crate) fn assert_rules_match_conf(
         );
     }
 }
+
+fn conf_bool(line: &str, key: &str) -> Option<bool> {
+    let (_, value) = line.strip_prefix(key)?.split_once('=')?;
+    value.split('#').next()?.trim().parse().ok()
+}
+
+fn conf_block_flags(file: &str) -> BTreeMap<String, (bool, bool, bool)> {
+    let path = format!("{}/conf/{file}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).expect("conf file readable");
+
+    let mut entries = BTreeMap::new();
+    let mut current = None;
+
+    for line in text.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            current = (!header.contains('.')).then(|| {
+                entries
+                    .entry(header.to_owned())
+                    .or_insert((false, false, false));
+                header.to_owned()
+            });
+        } else if let Some(entry) = current.as_ref().and_then(|key| entries.get_mut(key))
+        {
+            if let Some(value) = conf_bool(line, "accepts-star") {
+                entry.0 = value;
+            } else if let Some(value) = conf_bool(line, "accepts-score") {
+                entry.1 = value;
+            } else if let Some(value) = conf_bool(line, "accepts-newlines") {
+                entry.2 = value;
+            }
+        }
+    }
+
+    entries
+        .into_iter()
+        .map(|(key, flags)| (normalize(&key), flags))
+        .collect()
+}
+
+pub(crate) fn assert_block_flags_match_conf(
+    file: &str,
+    name_prefix: &str,
+    known_missing: &[&str],
+    rules: impl Iterator<Item = (&'static str, bool, bool, bool)>,
+) {
+    let conf = conf_block_flags(file);
+    let rules: BTreeMap<String, (bool, bool, bool)> = rules
+        .map(|(name, star, score, newlines)| {
+            let key =
+                normalize(name.strip_prefix(name_prefix).expect("rule name prefix"));
+            (key, (star, score, newlines))
+        })
+        .collect();
+
+    for name in known_missing {
+        assert!(
+            !conf.contains_key(&normalize(name)),
+            "{name} is now in conf/{file}; remove it from the known-missing list",
+        );
+    }
+
+    let known: BTreeSet<String> = known_missing.iter().map(|n| normalize(n)).collect();
+    let rule_keys: BTreeSet<_> = rules.keys().filter(|k| !known.contains(*k)).collect();
+    let conf_keys: BTreeSet<_> = conf.keys().collect();
+    assert_eq!(
+        rule_keys, conf_keys,
+        "rule registry and conf/{file} list different entries"
+    );
+
+    for key in conf_keys {
+        assert_eq!(
+            rules[key], conf[key],
+            "star, score, or newline flags differ for {key} in conf/{file}"
+        );
+    }
+}

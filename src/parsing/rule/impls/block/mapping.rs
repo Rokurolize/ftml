@@ -403,6 +403,30 @@ fn block_rule_kinds_biject_with_canonical_names() {
 }
 
 #[test]
+fn block_rule_flags_match_conf() {
+    crate::test::conf_names::assert_block_flags_match_conf(
+        "blocks.toml",
+        "block-",
+        &[
+            "align-left",
+            "align-center",
+            "align-right",
+            "align-justify",
+            "social",
+            "later",
+        ],
+        BLOCK_RULES.iter().map(|rule| {
+            (
+                rule.name,
+                rule.accepts_star,
+                rule.accepts_score,
+                rule.accepts_newlines_outside_body,
+            )
+        }),
+    );
+}
+
+#[test]
 fn block_rules_match_conf() {
     crate::test::conf_names::assert_rules_match_conf(
         "blocks.toml",

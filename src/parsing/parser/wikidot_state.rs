@@ -957,31 +957,39 @@ impl Parser<'_, '_> {
     pub(crate) fn set_wikidot_line_follows_block(&mut self, value: bool) {
         self.block_end_scan_cache
             .borrow()
+            .gather_signals
             .line_follows_block
             .set(value);
     }
 
     pub(crate) fn wikidot_line_follows_block(&self) -> bool {
-        self.block_end_scan_cache.borrow().line_follows_block.get()
+        self.block_end_scan_cache
+            .borrow()
+            .gather_signals
+            .line_follows_block
+            .get()
     }
 
     pub(crate) fn set_wikidot_math_closer_line_br_prefix(&mut self, value: bool) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_math_closer_line_br_prefix
+            .gather_signals
+            .math_closer_line_br_prefix
             .set(value);
     }
 
     pub(crate) fn take_wikidot_math_closer_line_br_prefix(&mut self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_math_closer_line_br_prefix
+            .gather_signals
+            .math_closer_line_br_prefix
             .replace(false)
     }
 
     pub(crate) fn mark_wikidot_bare_div_literal(&mut self) {
         self.block_end_scan_cache
             .borrow()
+            .gather_signals
             .bare_div_literal
             .set(true);
     }
@@ -989,6 +997,7 @@ impl Parser<'_, '_> {
     pub(crate) fn take_wikidot_bare_div_literal(&mut self) -> bool {
         self.block_end_scan_cache
             .borrow()
+            .gather_signals
             .bare_div_literal
             .replace(false)
     }
@@ -996,21 +1005,31 @@ impl Parser<'_, '_> {
     pub(crate) fn mark_wikidot_vanished_pair_line(&mut self) {
         self.block_end_scan_cache
             .borrow()
+            .gather_signals
             .vanished_pair_line
             .set(true);
     }
 
     pub(crate) fn wikidot_in_comma_run_body(&self) -> bool {
-        self.block_end_scan_cache.borrow().comma_run_body.get()
+        self.block_end_scan_cache
+            .borrow()
+            .gather_signals
+            .comma_run_body
+            .get()
     }
 
     pub(crate) fn set_wikidot_comma_run_body(&mut self, value: bool) {
-        self.block_end_scan_cache.borrow().comma_run_body.set(value);
+        self.block_end_scan_cache
+            .borrow()
+            .gather_signals
+            .comma_run_body
+            .set(value);
     }
 
     pub(crate) fn take_wikidot_vanished_pair_line(&mut self) -> bool {
         self.block_end_scan_cache
             .borrow()
+            .gather_signals
             .vanished_pair_line
             .replace(false)
     }
@@ -1018,6 +1037,7 @@ impl Parser<'_, '_> {
     pub(crate) fn mark_wikidot_colon_line_vanished(&mut self) {
         self.block_end_scan_cache
             .borrow()
+            .gather_signals
             .colon_line_vanished
             .set(true);
     }
@@ -1025,6 +1045,7 @@ impl Parser<'_, '_> {
     pub(crate) fn take_wikidot_colon_line_vanished(&mut self) -> bool {
         self.block_end_scan_cache
             .borrow()
+            .gather_signals
             .colon_line_vanished
             .replace(false)
     }

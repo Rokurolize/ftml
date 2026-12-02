@@ -364,6 +364,19 @@ struct BlockBoundaryEjectionState<'t> {
 }
 
 #[derive(Debug, Default)]
+struct GatherBoundarySignals {
+    head_had_segment: Cell<bool>,
+    colon_line_vanished: Cell<bool>,
+    line_follows_block: Cell<bool>,
+    math_closer_line_br_prefix: Cell<bool>,
+    bare_div_literal: Cell<bool>,
+    vanished_pair_line: Cell<bool>,
+    comma_run_body: Cell<bool>,
+    crossed_ol_anchor_bare: Cell<bool>,
+    crossed_pair_tail_pending: Cell<bool>,
+}
+
+#[derive(Debug, Default)]
 pub(super) struct BlockScanCache<'t> {
     peak_depth: Cell<usize>,
     rule_attempt_failures: HashMap<RuleAttemptKey, (ParseError, usize)>,
@@ -451,7 +464,6 @@ pub(super) struct BlockScanCache<'t> {
     degraded_title_records: Vec<usize>,
     wikidot_footnote_zone_until: Cell<Option<usize>>,
     fused_name_residual: Cell<Option<usize>>,
-    head_had_segment: Cell<bool>,
     pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
     pub(super) block_close_named_scans:
@@ -478,12 +490,7 @@ pub(super) struct BlockScanCache<'t> {
     wikidot_enclosing_list_numbered: Vec<bool>,
     wikidot_run_formations: Vec<(usize, bool)>,
     wikidot_literal_list_close_bytes: BTreeSet<usize>,
-    colon_line_vanished: Cell<bool>,
-    line_follows_block: Cell<bool>,
-    wikidot_math_closer_line_br_prefix: Cell<bool>,
-    bare_div_literal: Cell<bool>,
-    vanished_pair_line: Cell<bool>,
-    comma_run_body: Cell<bool>,
+    gather_signals: GatherBoundarySignals,
     inline_container_body_names: Vec<&'static str>,
     pub(super) body_end_boundaries: Vec<BodyEndBoundary>,
     advanced_cell_span_depths: Vec<u16>,
@@ -507,17 +514,6 @@ pub(super) struct BlockScanCache<'t> {
     /// closer (`*`/`#` before it) or stashed a numbered lost-owner anchor
     wikidot_post_list_follower_wrap: Option<PostListFollowerWrap>,
     wikidot_a2_crossed_follower_bare: Cell<Option<CrossedFollowerBare>>,
-    /// A crossed ol tail just emitted its unclosed bullet anchor list: the
-    /// remainder of the tail continues inside its open item, so the next
-    /// line stays a bare run (BRIEF-RMRES u2r-ol open rows). Consumed by the
-    /// paragraph gather like the A2 crossed-follower signal.
-    wikidot_crossed_ol_anchor_bare: Cell<bool>,
-    /// Item 73 (fr73): a crossed-pair tail (bare/lead) was just stamped at
-    /// the pair's rule exit and the gap's break may still be pending: the
-    /// next explicit list keeps it (live renders one bare break before the
-    /// second list) instead of the L85 lone-break pop. Cleared by any
-    /// content/blank/block between the stamp and that list.
-    wikidot_crossed_pair_tail_pending: Cell<bool>,
     closer_scan: CloserScanCache,
 }
 
@@ -2329,12 +2325,17 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn head_had_segment(&self) -> bool {
-        self.block_end_scan_cache.borrow().head_had_segment.get()
+        self.block_end_scan_cache
+            .borrow()
+            .gather_signals
+            .head_had_segment
+            .get()
     }
 
     pub(crate) fn set_head_had_segment(&self, value: bool) {
         self.block_end_scan_cache
             .borrow()
+            .gather_signals
             .head_had_segment
             .set(value);
     }
@@ -3229,35 +3230,40 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn record_wikidot_crossed_ol_anchor_bare(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_crossed_ol_anchor_bare
+            .gather_signals
+            .crossed_ol_anchor_bare
             .set(true);
     }
 
     pub(crate) fn take_wikidot_crossed_ol_anchor_bare(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_crossed_ol_anchor_bare
+            .gather_signals
+            .crossed_ol_anchor_bare
             .replace(false)
     }
 
     pub(crate) fn record_wikidot_crossed_pair_tail_pending(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_crossed_pair_tail_pending
+            .gather_signals
+            .crossed_pair_tail_pending
             .set(true);
     }
 
     pub(crate) fn take_wikidot_crossed_pair_tail_pending(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_crossed_pair_tail_pending
+            .gather_signals
+            .crossed_pair_tail_pending
             .replace(false)
     }
 
     pub(crate) fn wikidot_crossed_pair_tail_pending_is_set(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_crossed_pair_tail_pending
+            .gather_signals
+            .crossed_pair_tail_pending
             .get()
     }
 
@@ -6224,4 +6230,52 @@ fn quote_boundary_body_mode_replace_and_restore_preserves_outbound_signals() {
     assert!(parser.take_wikidot_pending_paired_list_close());
     assert_eq!(parser.take_wikidot_li_close_remnant_quotes(), 2);
     assert!(parser.wikidot_merge_follow());
+}
+
+#[test]
+fn gather_boundary_signals_track_and_take_independently() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(
+        crate::settings::WikitextMode::Page,
+        crate::layout::Layout::Wikidot,
+    );
+    let tokenization = crate::tokenize("");
+    let mut parser = Parser::new(&tokenization, &page_info, &settings);
+
+    assert!(!parser.head_had_segment());
+    assert!(!parser.wikidot_line_follows_block());
+    assert!(!parser.wikidot_in_comma_run_body());
+    assert!(!parser.wikidot_crossed_pair_tail_pending_is_set());
+
+    parser.set_head_had_segment(true);
+    parser.set_wikidot_line_follows_block(true);
+    parser.set_wikidot_math_closer_line_br_prefix(true);
+    parser.mark_wikidot_bare_div_literal();
+    parser.mark_wikidot_vanished_pair_line();
+    parser.set_wikidot_comma_run_body(true);
+    parser.mark_wikidot_colon_line_vanished();
+    parser.record_wikidot_crossed_ol_anchor_bare();
+    parser.record_wikidot_crossed_pair_tail_pending();
+
+    assert!(parser.head_had_segment());
+    assert!(parser.wikidot_line_follows_block());
+    assert!(parser.wikidot_in_comma_run_body());
+    assert!(parser.wikidot_crossed_pair_tail_pending_is_set());
+
+    assert!(parser.take_wikidot_math_closer_line_br_prefix());
+    assert!(!parser.take_wikidot_math_closer_line_br_prefix());
+    assert!(parser.take_wikidot_bare_div_literal());
+    assert!(!parser.take_wikidot_bare_div_literal());
+    assert!(parser.take_wikidot_vanished_pair_line());
+    assert!(!parser.take_wikidot_vanished_pair_line());
+    assert!(parser.take_wikidot_colon_line_vanished());
+    assert!(!parser.take_wikidot_colon_line_vanished());
+    assert!(parser.take_wikidot_crossed_ol_anchor_bare());
+    assert!(!parser.take_wikidot_crossed_ol_anchor_bare());
+    assert!(parser.take_wikidot_crossed_pair_tail_pending());
+    assert!(!parser.wikidot_crossed_pair_tail_pending_is_set());
+
+    assert!(parser.head_had_segment());
+    assert!(parser.wikidot_line_follows_block());
+    assert!(parser.wikidot_in_comma_run_body());
 }

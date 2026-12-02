@@ -556,6 +556,15 @@ fn attribute_value_from_tree(tree: &Value, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[test]
+fn compatibility_panic_witness_rendering_is_deterministic() {
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let first = pipeline_snapshot(COMPATIBILITY_PANIC_WITNESS, layout);
+        let second = pipeline_snapshot(COMPATIBILITY_PANIC_WITNESS, layout);
+        assert_eq!(first, second);
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 
@@ -580,9 +589,6 @@ proptest! {
         source in token_soup_strategy(),
     ) {
         for layout in [Layout::Wikidot, Layout::Wikijump] {
-            let witness_first = pipeline_snapshot(COMPATIBILITY_PANIC_WITNESS, layout);
-            let witness_second = pipeline_snapshot(COMPATIBILITY_PANIC_WITNESS, layout);
-            prop_assert_eq!(witness_first, witness_second);
             let first = pipeline_snapshot(&source, layout);
             let second = pipeline_snapshot(&source, layout);
             prop_assert_eq!(first, second, "nondeterministic pipeline for {:?} in {:?}", source, layout);

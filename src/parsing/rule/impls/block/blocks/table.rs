@@ -33,6 +33,7 @@ use std::borrow::Cow;
 use std::num::NonZeroU32;
 
 pub const BLOCK_TABLE: BlockRule = BlockRule {
+    kind: BlockKind::Table,
     name: "block-table",
     accepts_names: &["table"],
     accepts_star: false,
@@ -42,6 +43,7 @@ pub const BLOCK_TABLE: BlockRule = BlockRule {
 };
 
 pub const BLOCK_TABLE_ROW: BlockRule = BlockRule {
+    kind: BlockKind::TableRow,
     name: "block-table-row",
     accepts_names: &["row"],
     accepts_star: false,
@@ -51,6 +53,7 @@ pub const BLOCK_TABLE_ROW: BlockRule = BlockRule {
 };
 
 pub const BLOCK_TABLE_CELL_REGULAR: BlockRule = BlockRule {
+    kind: BlockKind::TableCellRegular,
     name: "block-table-cell-regular",
     accepts_names: &["cell"],
     accepts_star: false,
@@ -60,6 +63,7 @@ pub const BLOCK_TABLE_CELL_REGULAR: BlockRule = BlockRule {
 };
 
 pub const BLOCK_TABLE_CELL_HEADER: BlockRule = BlockRule {
+    kind: BlockKind::TableCellHeader,
     name: "block-table-cell-header",
     accepts_names: &["hcell"],
     accepts_star: false,
@@ -69,6 +73,7 @@ pub const BLOCK_TABLE_CELL_HEADER: BlockRule = BlockRule {
 };
 
 const BLOCK_TABLE_CELL_BODY: BlockRule = BlockRule {
+    kind: BlockKind::TableCellBody,
     name: "block-table-cell-body",
     accepts_names: &["hcell", "cell"],
     accepts_star: false,

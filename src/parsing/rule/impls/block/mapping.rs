@@ -215,7 +215,10 @@ fn block_rule_map() {
 
 #[test]
 fn block_rule_map_accepts_case_insensitive_names() {
+    use super::BlockKind;
+
     static BLOCK_RULES: [BlockRule; 1] = [BlockRule {
+        kind: BlockKind::TestCustom,
         name: "block-custom",
         accepts_names: &["CustomBlock"],
         accepts_star: false,
@@ -319,7 +322,10 @@ fn unmatched_case_variant_closers_preserve_source_for_every_block_name() {
 #[test]
 #[should_panic(expected = "Rule has no accepted names")]
 fn block_rule_map_rejects_empty_accepted_names() {
+    use super::BlockKind;
+
     static BLOCK_RULES: [BlockRule; 1] = [BlockRule {
+        kind: BlockKind::TestCustom,
         name: "block-empty",
         accepts_names: &[],
         accepts_star: false,
@@ -334,7 +340,10 @@ fn block_rule_map_rejects_empty_accepted_names() {
 #[test]
 #[should_panic(expected = "Block name does not start with 'block-'.")]
 fn block_rule_map_rejects_invalid_rule_name_prefix() {
+    use super::BlockKind;
+
     static BLOCK_RULES: [BlockRule; 1] = [BlockRule {
+        kind: BlockKind::TestCustom,
         name: "custom",
         accepts_names: &["custom"],
         accepts_star: false,
@@ -349,8 +358,11 @@ fn block_rule_map_rejects_invalid_rule_name_prefix() {
 #[test]
 #[should_panic(expected = "Overwrote previous block rule")]
 fn block_rule_map_rejects_duplicate_names() {
+    use super::BlockKind;
+
     static BLOCK_RULES: [BlockRule; 2] = [
         BlockRule {
+            kind: BlockKind::TestCustom,
             name: "block-first",
             accepts_names: &["duplicate"],
             accepts_star: false,
@@ -359,6 +371,7 @@ fn block_rule_map_rejects_duplicate_names() {
             parse_fn: BLOCK_BOLD.parse_fn,
         },
         BlockRule {
+            kind: BlockKind::TestCustom,
             name: "block-second",
             accepts_names: &["DUPLICATE"],
             accepts_star: false,
@@ -369,6 +382,24 @@ fn block_rule_map_rejects_duplicate_names() {
     ];
 
     build_block_rule_map(&BLOCK_RULES);
+}
+
+#[test]
+fn block_rule_kinds_biject_with_canonical_names() {
+    use super::BlockKind;
+    use std::collections::HashSet;
+
+    assert_eq!(std::mem::size_of::<BlockKind>(), 1);
+
+    let mut seen = HashSet::new();
+    for rule in &BLOCK_RULES {
+        let kind = rule.kind();
+        assert_eq!(kind.canonical_name(), rule.name);
+        assert_ne!(kind, BlockKind::TestCustom);
+        assert_ne!(kind, BlockKind::TableCellBody);
+        assert!(seen.insert(kind), "Duplicate BlockKind: {kind:?}");
+    }
+    assert_eq!(seen.len(), BLOCK_RULES.len());
 }
 
 #[test]

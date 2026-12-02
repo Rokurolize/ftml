@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_MONOSPACE: BlockRule = BlockRule {
+    kind: BlockKind::Monospace,
     name: "block-monospace",
     accepts_names: &["tt", "mono", "monospace"],
     accepts_star: false,

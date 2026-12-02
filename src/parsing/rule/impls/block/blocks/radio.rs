@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_RADIO: BlockRule = BlockRule {
+    kind: BlockKind::Radio,
     name: "block-radio",
     accepts_names: &["radio", "radio-button"],
     accepts_star: true,

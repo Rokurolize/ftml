@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_BOLD: BlockRule = BlockRule {
+    kind: BlockKind::Bold,
     name: "block-bold",
     accepts_names: &["b", "bold", "strong"],
     accepts_star: false,

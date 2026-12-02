@@ -22,6 +22,7 @@ use super::prelude::*;
 use std::borrow::Cow;
 
 pub const BLOCK_BIBCITE: BlockRule = BlockRule {
+    kind: BlockKind::Bibcite,
     name: "block-bibcite",
     accepts_names: &["bibcite"],
     accepts_star: false,

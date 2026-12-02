@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_CHECKBOX: BlockRule = BlockRule {
+    kind: BlockKind::Checkbox,
     name: "block-checkbox",
     accepts_names: &["checkbox"],
     accepts_star: true,

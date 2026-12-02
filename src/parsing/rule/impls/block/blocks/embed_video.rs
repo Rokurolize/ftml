@@ -16,6 +16,7 @@ use crate::tree::EmbedVideo;
 use std::borrow::Cow;
 
 pub const BLOCK_EMBED_VIDEO: BlockRule = BlockRule {
+    kind: BlockKind::EmbedVideo,
     name: "block-embedvideo",
     accepts_names: &["embedvideo"],
     accepts_star: false,

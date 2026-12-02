@@ -19,6 +19,7 @@
  */
 
 mod prelude {
+    pub(crate) use super::super::BlockKind;
     pub use super::super::{Arguments, BlockRule};
     pub use crate::parsing::ParseError;
     pub use crate::parsing::parser::Parser;

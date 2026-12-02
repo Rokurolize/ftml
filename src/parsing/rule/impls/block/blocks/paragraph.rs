@@ -22,6 +22,7 @@ use super::prelude::*;
 use crate::tree::ContainerType;
 
 pub const BLOCK_PARAGRAPH: BlockRule = BlockRule {
+    kind: BlockKind::Paragraph,
     name: "block-paragraph",
     accepts_names: &["p", "paragraph"],
     accepts_star: false,

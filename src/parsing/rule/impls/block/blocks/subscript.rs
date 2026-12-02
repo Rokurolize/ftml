@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_SUBSCRIPT: BlockRule = BlockRule {
+    kind: BlockKind::Subscript,
     name: "block-subscript",
     accepts_names: &["sub", "subscript"],
     accepts_star: false,

@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_ITALICS: BlockRule = BlockRule {
+    kind: BlockKind::Italics,
     name: "block-italics",
     accepts_names: &["i", "italics", "em", "emphasis"],
     accepts_star: false,

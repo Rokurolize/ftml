@@ -30,6 +30,7 @@ use crate::parsing::strip_newlines;
 use crate::tree::{AnchorTarget, PartialElement};
 
 pub const BLOCK_ANCHOR: BlockRule = BlockRule {
+    kind: BlockKind::Anchor,
     name: "block-anchor",
     accepts_names: &["a", "anchor"],
     accepts_star: true,

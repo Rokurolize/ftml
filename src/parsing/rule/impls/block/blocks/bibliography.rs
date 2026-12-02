@@ -32,6 +32,7 @@ use std::borrow::Cow;
 use super::collapsible::{HideLocation, parse_hide_location};
 
 pub const BLOCK_BIBLIOGRAPHY: BlockRule = BlockRule {
+    kind: BlockKind::Bibliography,
     name: "block-bibliography",
     accepts_names: &["bibliography"],
     accepts_star: false,

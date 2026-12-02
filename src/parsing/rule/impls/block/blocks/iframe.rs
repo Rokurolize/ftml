@@ -25,6 +25,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 pub const BLOCK_IFRAME: BlockRule = BlockRule {
+    kind: BlockKind::Iframe,
     name: "block-iframe",
     accepts_names: &["iframe"],
     accepts_star: false,

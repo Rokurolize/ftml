@@ -33,6 +33,7 @@ use crate::tree::{
 use std::borrow::Cow;
 
 pub const BLOCK_UL: BlockRule = BlockRule {
+    kind: BlockKind::ListUnordered,
     name: "block-list-unordered",
     accepts_names: &["ul"],
     accepts_star: false,
@@ -42,6 +43,7 @@ pub const BLOCK_UL: BlockRule = BlockRule {
 };
 
 pub const BLOCK_OL: BlockRule = BlockRule {
+    kind: BlockKind::ListOrdered,
     name: "block-list-ordered",
     accepts_names: &["ol"],
     accepts_star: false,
@@ -51,6 +53,7 @@ pub const BLOCK_OL: BlockRule = BlockRule {
 };
 
 pub const BLOCK_LI: BlockRule = BlockRule {
+    kind: BlockKind::ListItem,
     name: "block-list-item",
     accepts_names: &["li"],
     accepts_star: false,

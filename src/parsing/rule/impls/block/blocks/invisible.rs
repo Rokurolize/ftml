@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_INVISIBLE: BlockRule = BlockRule {
+    kind: BlockKind::Invisible,
     name: "block-invisible",
     accepts_names: &["invisible"],
     accepts_star: false,

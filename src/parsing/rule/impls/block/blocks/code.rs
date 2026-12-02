@@ -25,6 +25,7 @@ use std::borrow::Cow;
 use wikidot_normalize::normalize;
 
 pub const BLOCK_CODE: BlockRule = BlockRule {
+    kind: BlockKind::Code,
     name: "block-code",
     accepts_names: &["code"],
     accepts_star: false,

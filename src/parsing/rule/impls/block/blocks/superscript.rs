@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_SUPERSCRIPT: BlockRule = BlockRule {
+    kind: BlockKind::Superscript,
     name: "block-superscript",
     accepts_names: &["sup", "super", "superscript"],
     accepts_star: false,

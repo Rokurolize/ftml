@@ -36,6 +36,7 @@ use crate::tree::{
 };
 
 pub const BLOCK_TABVIEW: BlockRule = BlockRule {
+    kind: BlockKind::TabView,
     name: "block-tabview",
     accepts_names: &["tabview", "tabs"],
     accepts_star: false,
@@ -45,6 +46,7 @@ pub const BLOCK_TABVIEW: BlockRule = BlockRule {
 };
 
 pub const BLOCK_TAB: BlockRule = BlockRule {
+    kind: BlockKind::Tab,
     name: "block-tab",
     accepts_names: &["tab"],
     accepts_star: false,

@@ -22,6 +22,7 @@ use super::embed::parse_wikidot_embed_body;
 use super::prelude::*;
 
 pub const BLOCK_EMBED_AUDIO: BlockRule = BlockRule {
+    kind: BlockKind::EmbedAudio,
     name: "block-embed-audio",
     accepts_names: &["embedaudio"],
     accepts_star: false,

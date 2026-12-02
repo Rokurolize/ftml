@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_HIDDEN: BlockRule = BlockRule {
+    kind: BlockKind::Hidden,
     name: "block-hidden",
     accepts_names: &["hidden"],
     accepts_star: false,

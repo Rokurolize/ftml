@@ -113,6 +113,7 @@ fn wikidot_attributed_inner_div_spends_outer_close(
 }
 
 pub const BLOCK_DIV: BlockRule = BlockRule {
+    kind: BlockKind::Div,
     name: "block-div",
     accepts_names: &["div"],
     accepts_star: false,

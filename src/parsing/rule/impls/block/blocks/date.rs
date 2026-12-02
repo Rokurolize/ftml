@@ -38,6 +38,7 @@ use crate::settings::{WikitextMode, WikitextSettings};
 use time::macros::{date, datetime};
 
 pub const BLOCK_DATE: BlockRule = BlockRule {
+    kind: BlockKind::Date,
     name: "block-date",
     accepts_names: &["date"],
     accepts_star: false,

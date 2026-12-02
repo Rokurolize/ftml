@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_LATER: BlockRule = BlockRule {
+    kind: BlockKind::Later,
     name: "block-later",
     accepts_names: &["later"],
     accepts_star: true,

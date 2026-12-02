@@ -30,6 +30,7 @@ use std::borrow::Cow;
 use std::ops::{Deref, DerefMut};
 
 pub const BLOCK_FOOTNOTE: BlockRule = BlockRule {
+    kind: BlockKind::Footnote,
     name: "block-footnote",
     accepts_names: &["footnote"],
     accepts_star: false,
@@ -39,6 +40,7 @@ pub const BLOCK_FOOTNOTE: BlockRule = BlockRule {
 };
 
 pub const BLOCK_FOOTNOTE_BLOCK: BlockRule = BlockRule {
+    kind: BlockKind::FootnoteBlock,
     name: "block-footnote-block",
     accepts_names: &["footnoteblock"],
     accepts_star: false,

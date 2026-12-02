@@ -34,6 +34,7 @@ use crate::tree::{
 use std::borrow::Cow;
 
 pub const BLOCK_SPAN: BlockRule = BlockRule {
+    kind: BlockKind::Span,
     name: "block-span",
     accepts_names: &["span"],
     accepts_star: false,

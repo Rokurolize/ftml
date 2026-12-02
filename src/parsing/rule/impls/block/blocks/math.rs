@@ -22,6 +22,7 @@ use super::prelude::*;
 use std::borrow::Cow;
 
 pub const BLOCK_MATH: BlockRule = BlockRule {
+    kind: BlockKind::Math,
     name: "block-math",
     accepts_names: &["math"],
     accepts_star: false,

@@ -26,6 +26,7 @@ use crate::parsing::{ElementCondition, ParagraphSplitEntry, ParagraphSplitKind};
 use std::borrow::Cow;
 
 pub const BLOCK_IFTAGS: BlockRule = BlockRule {
+    kind: BlockKind::IfTags,
     name: "block-iftags",
     accepts_names: &["iftags"],
     accepts_star: false,

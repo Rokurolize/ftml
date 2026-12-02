@@ -24,6 +24,7 @@ use crate::parsing::rule::impls::block::BlockBodyStart;
 use crate::tree::{ClearFloat, FloatAlignment};
 
 pub const BLOCK_TABLE_OF_CONTENTS: BlockRule = BlockRule {
+    kind: BlockKind::TableOfContents,
     name: "block-toc",
     accepts_names: &["toc", "f<toc", "f>toc"],
     accepts_star: false,

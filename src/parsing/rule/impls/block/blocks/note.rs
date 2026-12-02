@@ -30,6 +30,7 @@ use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::tree::{PartialElement, WikidotBlockShell};
 
 pub const BLOCK_NOTE: BlockRule = BlockRule {
+    kind: BlockKind::Note,
     name: "block-note",
     accepts_names: &["note"],
     accepts_star: false,

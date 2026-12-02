@@ -27,6 +27,7 @@ use std::fmt::{self, Debug};
 
 mod argument_value;
 mod arguments;
+mod kind;
 mod mapping;
 mod parser;
 mod rule;
@@ -34,6 +35,7 @@ mod rule;
 pub mod blocks;
 
 pub use self::arguments::Arguments;
+pub(crate) use self::kind::BlockKind;
 pub(crate) use self::mapping::{
     get_block_rule_with_name, get_block_rule_with_name_for_layout,
 };
@@ -48,6 +50,8 @@ pub(crate) use self::rule::{
 
 #[derive(Clone)]
 pub struct BlockRule {
+    kind: BlockKind,
+
     name: &'static str,
 
     accepts_names: &'static [&'static str],
@@ -69,15 +73,20 @@ pub(crate) enum ListBlockRuleKind {
 }
 
 impl BlockRule {
+    #[cfg(test)]
+    pub(crate) const fn kind(&self) -> BlockKind {
+        self.kind
+    }
+
     pub(crate) fn name(&self) -> &'static str {
         self.name
     }
 
     pub(crate) fn list_rule_kind(&self) -> Option<ListBlockRuleKind> {
-        match self.name {
-            "block-list-unordered" => Some(ListBlockRuleKind::Unordered),
-            "block-list-ordered" => Some(ListBlockRuleKind::Ordered),
-            "block-list-item" => Some(ListBlockRuleKind::Item),
+        match self.kind {
+            BlockKind::ListUnordered => Some(ListBlockRuleKind::Unordered),
+            BlockKind::ListOrdered => Some(ListBlockRuleKind::Ordered),
+            BlockKind::ListItem => Some(ListBlockRuleKind::Item),
             _ => None,
         }
     }

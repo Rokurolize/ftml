@@ -23,6 +23,7 @@ use crate::delayed::DelayedElement;
 use std::borrow::Cow;
 
 pub const BLOCK_RAW: BlockRule = BlockRule {
+    kind: BlockKind::Raw,
     name: "block-raw",
     accepts_names: &["raw"],
     accepts_star: false,

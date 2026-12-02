@@ -40,6 +40,7 @@ use crate::tree::{
 use std::borrow::Cow;
 
 pub const BLOCK_COLLAPSIBLE: BlockRule = BlockRule {
+    kind: BlockKind::Collapsible,
     name: "block-collapsible",
     accepts_names: &["collapsible"],
     accepts_star: false,

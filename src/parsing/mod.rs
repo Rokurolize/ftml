@@ -541,7 +541,12 @@ where
                         Some(&mut bibliographies),
                         parsed.wikidot_row_suffix,
                     );
-                heading::normalize_wikidot_headings(&mut elements);
+                if inline_scope::scan_tree_features(&elements)
+                    & inline_scope::TREE_FEAT_HEADER
+                    != 0
+                {
+                    heading::normalize_wikidot_headings(&mut elements);
+                }
                 inline_format::lower_wikidot_root_dash_runs(&mut elements);
                 for footnote in &mut footnotes {
                     inline_scope::lower_wikidot_inline_size_scopes_inline(
@@ -568,9 +573,14 @@ where
                         inline_scope::lower_wikidot_bibliography_scopes(bibliography);
                     }
                 }
-                inline_scope::strip_list_item_blank_line_markers(&mut elements);
+                let features = inline_scope::scan_tree_features(&elements);
+                if features & inline_scope::TREE_FEAT_LIST != 0 {
+                    inline_scope::strip_list_item_blank_line_markers(&mut elements);
+                }
                 inline_format::unwrap_frame_cut_marker_paragraphs(&mut elements);
-                inline_scope::strip_post_list_blank_gap_markers(&mut elements);
+                if features & inline_scope::TREE_FEAT_LIST != 0 {
+                    inline_scope::strip_post_list_blank_gap_markers(&mut elements);
+                }
                 unwrap_wikidot_bare_div_definition_paragraph(
                     &mut elements,
                     tokenization.full_text().inner(),
@@ -580,23 +590,43 @@ where
                     tokenization.full_text().inner(),
                 );
                 for footnote in &mut footnotes {
-                    inline_scope::strip_list_item_blank_line_markers(footnote);
-                    inline_scope::strip_post_list_blank_gap_markers(footnote);
+                    if inline_scope::scan_tree_features(footnote)
+                        & inline_scope::TREE_FEAT_LIST
+                        != 0
+                    {
+                        inline_scope::strip_wikidot_list_markers(footnote);
+                    }
                 }
                 for bibliography in bibliographies.slice_mut() {
                     for (_, items) in bibliography.slice_mut() {
-                        inline_scope::strip_list_item_blank_line_markers(items);
-                        inline_scope::strip_post_list_blank_gap_markers(items);
+                        if inline_scope::scan_tree_features(items)
+                            & inline_scope::TREE_FEAT_LIST
+                            != 0
+                        {
+                            inline_scope::strip_wikidot_list_markers(items);
+                        }
                     }
                 }
                 footnote::drop_wikidot_quote_tail_footnote_refs(&mut elements);
-                inline_format::lower_wikidot_code_span_text(&mut elements);
+                if features & inline_scope::TREE_FEAT_LITERAL_TEXT != 0 {
+                    inline_format::lower_wikidot_code_span_text(&mut elements);
+                }
                 for footnote in &mut footnotes {
-                    inline_format::lower_wikidot_code_span_text(footnote);
+                    if inline_scope::scan_tree_features(footnote)
+                        & inline_scope::TREE_FEAT_LITERAL_TEXT
+                        != 0
+                    {
+                        inline_format::lower_wikidot_code_span_text(footnote);
+                    }
                 }
                 for bibliography in bibliographies.slice_mut() {
                     for (_, items) in bibliography.slice_mut() {
-                        inline_format::lower_wikidot_code_span_text(items);
+                        if inline_scope::scan_tree_features(items)
+                            & inline_scope::TREE_FEAT_LITERAL_TEXT
+                            != 0
+                        {
+                            inline_format::lower_wikidot_code_span_text(items);
+                        }
                     }
                 }
             }

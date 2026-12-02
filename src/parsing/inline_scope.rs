@@ -1292,6 +1292,125 @@ fn crossed_tail_inner_ctype(element: &Element<'_>) -> Option<InlineFormatKind> {
     .then_some(kind)
 }
 
+pub(crate) const TREE_FEAT_ANCHOR_OPEN: u32 = 1 << 0;
+pub(crate) const TREE_FEAT_SPAN: u32 = 1 << 1;
+pub(crate) const TREE_FEAT_EXPLICIT_LIST: u32 = 1 << 2;
+pub(crate) const TREE_FEAT_LIST: u32 = 1 << 3;
+pub(crate) const TREE_FEAT_FOSTER: u32 = 1 << 4;
+pub(crate) const TREE_FEAT_COLLAPSIBLE: u32 = 1 << 5;
+pub(crate) const TREE_FEAT_BLOCKQUOTE: u32 = 1 << 6;
+pub(crate) const TREE_FEAT_HEADER: u32 = 1 << 7;
+pub(crate) const TREE_FEAT_LITERAL_TEXT: u32 = 1 << 8;
+pub(crate) const TREE_FEAT_CROSSED_TAIL: u32 = 1 << 9;
+
+fn scan_element_features(element: &Element<'_>, features: &mut u32) {
+    if crossed_tail_inner_ctype(element).is_some() {
+        *features |= TREE_FEAT_CROSSED_TAIL;
+    }
+    match element {
+        Element::LiteralText(_) => *features |= TREE_FEAT_LITERAL_TEXT,
+        Element::Collapsible { elements, .. } => {
+            *features |= TREE_FEAT_COLLAPSIBLE;
+            scan_slice_features(elements, features);
+        }
+        Element::Container(container) => {
+            match container.ctype() {
+                ContainerType::Span => *features |= TREE_FEAT_SPAN,
+                ContainerType::Blockquote => *features |= TREE_FEAT_BLOCKQUOTE,
+                ContainerType::Header(_) => *features |= TREE_FEAT_HEADER,
+                _ => {}
+            }
+            scan_slice_features(container.elements(), features);
+        }
+        Element::Table(table) => {
+            for row in &table.rows {
+                for cell in &row.cells {
+                    scan_slice_features(&cell.elements, features);
+                }
+            }
+        }
+        Element::TabView(tabs) => {
+            for item in tabs {
+                scan_slice_features(item.elements(), features);
+            }
+        }
+        Element::Anchor { elements, .. }
+        | Element::Color { elements, .. }
+        | Element::Include { elements, .. } => scan_slice_features(elements, features),
+        Element::WikidotBlockFrame { children, .. } => {
+            scan_slice_features(children, features);
+        }
+        Element::List {
+            items,
+            wikidot_explicit_block,
+            ..
+        } => {
+            *features |= TREE_FEAT_LIST;
+            if *wikidot_explicit_block {
+                *features |= TREE_FEAT_EXPLICIT_LIST;
+            }
+            for item in items {
+                match item {
+                    ListItem::Elements { elements, .. } => {
+                        scan_slice_features(elements, features);
+                    }
+                    ListItem::SubList { element } => {
+                        scan_element_features(element, features);
+                    }
+                }
+            }
+        }
+        Element::DefinitionList(items) => {
+            for item in items {
+                scan_slice_features(&item.key_elements, features);
+                scan_slice_features(&item.value_elements, features);
+            }
+        }
+        Element::Partial(partial) => match partial {
+            PartialElement::InlineAnchorOpen(..) => *features |= TREE_FEAT_ANCHOR_OPEN,
+            PartialElement::WikidotFoster(elements) => {
+                *features |= TREE_FEAT_FOSTER;
+                scan_slice_features(elements, features);
+            }
+            PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
+                scan_slice_features(elements, features);
+            }
+            PartialElement::ListItem(ListItem::SubList { element }) => {
+                scan_element_features(element, features);
+            }
+            PartialElement::TableRow(row) => {
+                for cell in &row.cells {
+                    scan_slice_features(&cell.elements, features);
+                }
+            }
+            PartialElement::TableCell(cell) => {
+                scan_slice_features(&cell.elements, features)
+            }
+            PartialElement::WikidotCollapsibleTail(elements) => {
+                scan_slice_features(elements, features);
+            }
+            PartialElement::Tab(tab) => scan_slice_features(&tab.elements, features),
+            PartialElement::RubyText(ruby_text) => {
+                scan_slice_features(&ruby_text.elements, features);
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+fn scan_slice_features(elements: &[Element<'_>], features: &mut u32) {
+    for element in elements {
+        scan_element_features(element, features);
+    }
+}
+
+pub(crate) fn scan_tree_features(elements: &[Element<'_>]) -> u32 {
+    let mut features = 0;
+    scan_slice_features(elements, &mut features);
+    features
+}
+
 pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     elements: &mut Vec<Element<'t>>,
     mut bibliographies: Option<&mut BibliographyList<'t>>,
@@ -1299,7 +1418,9 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
 ) -> Vec<bool> {
     merge_wikidot_crossed_html_paragraphs(elements);
     flatten_crossing_inline_containers(elements);
-    flatten_anchor_crossing_inline_containers(elements);
+    if scan_tree_features(elements) & TREE_FEAT_ANCHOR_OPEN != 0 {
+        flatten_anchor_crossing_inline_containers(elements);
+    }
     build_wikidot_block_frames(elements, true, row_suffix);
     let mut lowered = Vec::new();
     let (valid, close_pairs) = match bibliographies.as_deref_mut() {
@@ -1335,16 +1456,29 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
         &mut trim_next_break,
         &mut bib,
     );
-    suppress_wikidot_colon_definition_empty_span_retains(elements);
+    let features = scan_tree_features(elements);
+    if features & TREE_FEAT_SPAN != 0 {
+        suppress_wikidot_colon_definition_empty_span_retains(elements);
+    }
     drop_empty_inline_scopes(elements);
     drop_vanished_paragraphs(elements);
     wrap_post_module_span_size_runs(elements);
-    split_lists_out_of_paragraphs(elements);
-    splice_wikidot_foster(elements);
+    if features & TREE_FEAT_EXPLICIT_LIST != 0 {
+        split_lists_out_of_paragraphs(elements);
+    }
+    if features & TREE_FEAT_FOSTER != 0 {
+        splice_wikidot_foster(elements);
+    }
     rewrite_block_chunk_prefix(elements, BlockChunkCtx::Block);
-    repair_wikidot_crossed_div_collapsible_whitespace(elements);
-    repair_wikidot_crossed_newline_scope_tail(elements);
-    repair_wikidot_blockquote_crossed_malformed_block(elements, false);
+    if features & TREE_FEAT_COLLAPSIBLE != 0 {
+        repair_wikidot_crossed_div_collapsible_whitespace(elements);
+    }
+    if features & TREE_FEAT_CROSSED_TAIL != 0 {
+        repair_wikidot_crossed_newline_scope_tail(elements);
+    }
+    if features & TREE_FEAT_BLOCKQUOTE != 0 {
+        repair_wikidot_blockquote_crossed_malformed_block(elements, false);
+    }
     lowered
 }
 
@@ -10209,7 +10343,35 @@ pub(crate) fn visit_children<'t>(
     }
 }
 
+#[inline]
+pub(crate) fn has_visitable_children(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::Container(_)
+            | Element::Table(_)
+            | Element::TabView(_)
+            | Element::Anchor { .. }
+            | Element::Collapsible { .. }
+            | Element::Color { .. }
+            | Element::Include { .. }
+            | Element::WikidotBlockFrame { .. }
+            | Element::List { .. }
+            | Element::DefinitionList(_)
+            | Element::Partial(_)
+    )
+}
+
+#[inline]
 pub(crate) fn visit_children_mut<'t>(
+    element: &mut Element<'t>,
+    visit: &mut dyn FnMut(&mut Vec<Element<'t>>),
+) {
+    if has_visitable_children(element) {
+        visit_children_mut_inner(element, visit);
+    }
+}
+
+fn visit_children_mut_inner<'t>(
     element: &mut Element<'t>,
     visit: &mut dyn FnMut(&mut Vec<Element<'t>>),
 ) {
@@ -10280,6 +10442,23 @@ pub(crate) fn visit_children_mut<'t>(
             | PartialElement::WikidotEquationNumber(..) => {}
         },
         _ => {}
+    }
+}
+
+pub(crate) fn strip_wikidot_list_markers<'t>(elements: &mut Vec<Element<'t>>) {
+    for element in elements.iter_mut() {
+        if let Element::List {
+            items, attributes, ..
+        } = element
+        {
+            attributes.remove(WIKIDOT_POST_LIST_BLANK_GAP_MARKER);
+            for item in items.iter_mut() {
+                if let ListItem::Elements { attributes, .. } = item {
+                    attributes.remove(WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER);
+                }
+            }
+        }
+        visit_children_mut(element, &mut strip_wikidot_list_markers);
     }
 }
 

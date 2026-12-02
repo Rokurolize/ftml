@@ -461,6 +461,13 @@ fn parse_list_block_impl<'r, 't>(
         && parser.has_wikidot_li_tail_transfer()
         && parser.wikidot_cell_div_li_opener().is_some()
         && parser.wikidot_table_wrapped_by_flat_block();
+    let literal_item_options = LiteralListItemOptions {
+        append_to_last: wikidot,
+        outer_list_is_scored: flag_score,
+        content_follows,
+        f7_enclosing: li_wrap_enclosing,
+        deeper_blank_before_content,
+    };
 
     for element in elements {
         match element {
@@ -468,11 +475,7 @@ fn parse_list_block_impl<'r, 't>(
                 push_literal_list_item(
                     &mut items,
                     &mut literal_elements,
-                    wikidot,
-                    flag_score,
-                    content_follows,
-                    li_wrap_enclosing,
-                    deeper_blank_before_content,
+                    literal_item_options,
                 );
                 partial_count += 1;
                 let empty_partial = matches!(
@@ -551,20 +554,13 @@ fn parse_list_block_impl<'r, 't>(
                         wikidot_assemble_blank_runs(
                             parser.full_text().inner(),
                             &mut literal_elements,
-                            true,
-                            false,
+                            BareRunEdge::First,
                         );
                     }
                     push_literal_list_item(
                         &mut items,
                         &mut literal_elements,
-                        wikidot,
-                        flag_score,
-                        content_follows,
-                        li_wrap_enclosing,
-                        // CB91: blank-deeper-row sighting rides the ordinary
-                        // push; the PU81 join path above takes no style.
-                        deeper_blank_before_content,
+                        literal_item_options,
                     );
                 }
                 if wikidot
@@ -636,8 +632,7 @@ fn parse_list_block_impl<'r, 't>(
             wikidot_assemble_blank_runs(
                 parser.full_text().inner(),
                 &mut literal_elements,
-                false,
-                true,
+                BareRunEdge::Last,
             );
             trailing_joined = true;
         }
@@ -658,27 +653,17 @@ fn parse_list_block_impl<'r, 't>(
             wikidot_assemble_blank_runs(
                 parser.full_text().inner(),
                 &mut literal_elements,
-                true,
-                true,
+                BareRunEdge::Both,
             );
         } else if matches!(items.last(), Some(ListItem::Elements { .. })) {
             wikidot_assemble_blank_runs(
                 parser.full_text().inner(),
                 &mut literal_elements,
-                false,
-                true,
+                BareRunEdge::Last,
             );
         }
     }
-    push_literal_list_item(
-        &mut items,
-        &mut literal_elements,
-        wikidot,
-        flag_score,
-        content_follows,
-        li_wrap_enclosing,
-        deeper_blank_before_content,
-    );
+    push_literal_list_item(&mut items, &mut literal_elements, literal_item_options);
 
     if wikidot && !flag_score && !cross_keep_empty {
         items.retain(|item| {
@@ -1594,12 +1579,29 @@ fn wikidot_push_bare_mid_run<'t>(
 /// bare). Interior runs always wrap as one paragraph each. Anything but a
 /// clean split (formed blocks present, a single blank-free run, only
 /// whitespace) restores the legacy pending untouched.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum BareRunEdge {
+    First,
+    Last,
+    Both,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct LiteralListItemOptions {
+    append_to_last: bool,
+    outer_list_is_scored: bool,
+    content_follows: bool,
+    f7_enclosing: bool,
+    deeper_blank_before_content: bool,
+}
+
 fn wikidot_assemble_blank_runs(
     source: &str,
     pending: &mut Vec<Element<'_>>,
-    first_bare: bool,
-    last_bare: bool,
+    edge: BareRunEdge,
 ) {
+    let first_bare = matches!(edge, BareRunEdge::First | BareRunEdge::Both);
+    let last_bare = matches!(edge, BareRunEdge::Last | BareRunEdge::Both);
     if !pending.iter().all(Element::paragraph_safe) {
         return;
     }
@@ -1683,12 +1685,15 @@ fn push_wikidot_mid_list_paragraph<'t>(
 fn push_literal_list_item<'t>(
     items: &mut Vec<ListItem<'t>>,
     elements: &mut Vec<Element<'t>>,
-    append_to_last: bool,
-    outer_list_is_scored: bool,
-    content_follows: bool,
-    f7_enclosing: bool,
-    deeper_blank_before_content: bool,
+    options: LiteralListItemOptions,
 ) {
+    let LiteralListItemOptions {
+        append_to_last,
+        outer_list_is_scored,
+        content_follows,
+        f7_enclosing,
+        deeper_blank_before_content,
+    } = options;
     while elements.last().is_some_and(Element::is_whitespace) {
         elements.pop();
     }
@@ -3535,15 +3540,28 @@ fn post_list_run_is_bare_literal_pair(run: &[Element]) -> bool {
     saw_pair
 }
 
-fn wrap_inline_line_after_list(
-    segment: &mut Vec<Element>,
+#[derive(Copy, Clone)]
+struct PostListInlineWrapContext {
     formation_present: bool,
     in_cell: bool,
     doc_final: DocFinalSignals,
     segment_is_last: bool,
     terminated_at_cross_close: bool,
     run_followed_by_blank: bool,
+}
+
+fn wrap_inline_line_after_list(
+    segment: &mut Vec<Element>,
+    ctx: PostListInlineWrapContext,
 ) {
+    let PostListInlineWrapContext {
+        formation_present,
+        in_cell,
+        doc_final,
+        segment_is_last,
+        terminated_at_cross_close,
+        run_followed_by_blank,
+    } = ctx;
     let mut index = 0;
     while index < segment.len() {
         let after_table = matches!(
@@ -4035,14 +4053,17 @@ fn assemble_wikidot_li_segments<'t>(
         }
         wrap_inline_line_after_list(
             segment,
-            crate::parsing::rule::impls::line_owner::starred_list_closer_in_source(
-                source,
-            ),
-            flags.in_cell,
-            doc_final,
-            segment_index + 1 == segment_count,
-            flags.terminated_at_cross_close,
-            had_trailing_empty,
+            PostListInlineWrapContext {
+                formation_present:
+                    crate::parsing::rule::impls::line_owner::starred_list_closer_in_source(
+                        source,
+                    ),
+                in_cell: flags.in_cell,
+                doc_final,
+                segment_is_last: segment_index + 1 == segment_count,
+                terminated_at_cross_close: flags.terminated_at_cross_close,
+                run_followed_by_blank: had_trailing_empty,
+            },
         );
     }
     if let Some(first) = segments.first_mut() {
@@ -5389,5 +5410,43 @@ Alpha
                 [ListItem::Elements { .. }, ListItem::SubList { .. }]
             ));
         });
+    }
+
+    #[test]
+    fn blank_run_edge_controls_which_mid_runs_stay_bare() {
+        let source = "first\n\nmiddle\n\nlast";
+
+        let run_edge = |edge| {
+            let mut pending = vec![
+                Element::Text(Cow::Borrowed(&source[..5])),
+                Element::LineBreak,
+                Element::Text(Cow::Borrowed(&source[7..13])),
+                Element::LineBreak,
+                Element::Text(Cow::Borrowed(&source[15..])),
+            ];
+            wikidot_assemble_blank_runs(source, &mut pending, edge);
+            pending
+        };
+
+        let first_bare = run_edge(BareRunEdge::First);
+        assert!(matches!(first_bare[0], Element::Text(_)));
+        assert!(matches!(
+            first_bare.last(),
+            Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
+        ));
+
+        let last_bare = run_edge(BareRunEdge::Last);
+        assert!(matches!(
+            &last_bare[0],
+            Element::Container(c) if c.ctype() == ContainerType::Paragraph
+        ));
+        assert!(matches!(last_bare.last(), Some(Element::Text(_))));
+
+        let both_bare = run_edge(BareRunEdge::Both);
+        assert!(matches!(both_bare[0], Element::Text(_)));
+        assert!(
+            matches!(both_bare[1], Element::Container(ref c) if c.ctype() == ContainerType::Paragraph)
+        );
+        assert!(matches!(both_bare.last(), Some(Element::Text(_))));
     }
 }

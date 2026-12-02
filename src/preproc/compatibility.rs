@@ -48,6 +48,32 @@ pub(crate) enum WikidotCrossedCloseSentinel {
     OlOpen,
 }
 
+#[inline]
+fn find_byte_pair(bytes: &[u8], b0: u8, b1: u8) -> Option<usize> {
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b0 && bytes[index + 1] == b1 {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[inline]
+fn quote_prefix_marker_start(body: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() && matches!(bytes[index], b'>' | b' ' | b'\t') {
+        index += 1;
+    }
+    if bytes.get(index..index + 2) == Some(b"[[".as_slice()) {
+        Some(index)
+    } else {
+        None
+    }
+}
+
 fn split_line(line: &str) -> (&str, &str) {
     line.strip_suffix('\n')
         .map_or((line, ""), |body| (body, "\n"))
@@ -55,22 +81,24 @@ fn split_line(line: &str) -> (&str, &str) {
 
 fn marker_line(line: &str) -> Option<(&str, Marker)> {
     let (body, _) = split_line(line);
-    let marker_start = body.find("[[")?;
+    let marker_start = quote_prefix_marker_start(body)?;
     let prefix = &body[..marker_start];
-    if !prefix.chars().all(|ch| matches!(ch, '>' | ' ' | '\t')) {
+    let rest = &body[marker_start..];
+    let kind = if rest.eq_ignore_ascii_case("[[=]]") {
+        Marker::CenterOpen
+    } else if rest.eq_ignore_ascii_case("[[/=]]") {
+        Marker::CenterClose
+    } else if rest.eq_ignore_ascii_case("[[/collapsible]]") {
+        Marker::CollapsibleClose
+    } else if rest.eq_ignore_ascii_case("[[collapsible]]")
+        || (rest
+            .get(..14)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[collapsible "))
+            && rest.ends_with("]]"))
+    {
+        Marker::CollapsibleOpen
+    } else {
         return None;
-    }
-
-    let marker = body[marker_start..].to_ascii_lowercase();
-    let kind = match marker.as_str() {
-        "[[=]]" => Marker::CenterOpen,
-        "[[/=]]" => Marker::CenterClose,
-        "[[/collapsible]]" => Marker::CollapsibleClose,
-        "[[collapsible]]" => Marker::CollapsibleOpen,
-        marker if marker.starts_with("[[collapsible ") && marker.ends_with("]]") => {
-            Marker::CollapsibleOpen
-        }
-        _ => return None,
     };
 
     Some((prefix, kind))
@@ -78,17 +106,17 @@ fn marker_line(line: &str) -> Option<(&str, Marker)> {
 
 fn standalone_div_marker_line(line: &str) -> Option<(&str, bool)> {
     let (body, _) = split_line(line);
-    let marker_start = body.find("[[")?;
+    let marker_start = quote_prefix_marker_start(body)?;
     let prefix = &body[..marker_start];
-    if !prefix.chars().all(|ch| matches!(ch, '>' | ' ' | '\t')) {
-        return None;
-    }
-    let marker = body[marker_start..].to_ascii_lowercase();
-    if marker == "[[div]]"
-        || marker.starts_with("[[div ") && marker.find("]]") == Some(marker.len() - 2)
+    let rest = &body[marker_start..];
+    if rest.eq_ignore_ascii_case("[[div]]")
+        || (rest
+            .get(..6)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[div "))
+            && find_byte_pair(rest.as_bytes(), b']', b']') == Some(rest.len() - 2))
     {
         Some((prefix, true))
-    } else if marker == "[[/div]]" {
+    } else if rest.eq_ignore_ascii_case("[[/div]]") {
         Some((prefix, false))
     } else {
         None
@@ -1131,11 +1159,8 @@ fn quote_prefix_shape(prefix: &str) -> QuotePrefixShape {
 
 fn iftags_marker_line(line: &str) -> Option<(&str, IfTagsMarker)> {
     let (body, _) = split_line(line);
-    let marker_start = body.find("[[")?;
+    let marker_start = quote_prefix_marker_start(body)?;
     let prefix = &body[..marker_start];
-    if !prefix.chars().all(|ch| matches!(ch, '>' | ' ' | '\t')) {
-        return None;
-    }
 
     let marker = body[marker_start..].trim_end_matches([' ', '\t', '\r']);
     let inner = marker.strip_prefix("[[")?.strip_suffix("]]")?.trim();
@@ -1161,8 +1186,7 @@ fn iftags_marker_line(line: &str) -> Option<(&str, IfTagsMarker)> {
 
 fn marker_and_ending(line: &str) -> (&str, &str) {
     let (body, ending) = split_line(line);
-    let marker_start = body
-        .find("[[")
+    let marker_start = find_byte_pair(body.as_bytes(), b'[', b'[')
         .expect("matched iftags line contains a block marker");
     (&body[marker_start..], ending)
 }
@@ -1180,8 +1204,7 @@ fn hoist_tight_iftags_marker(line: &mut String) {
 
 fn preserve_spaced_inner_marker(line: &mut String, native_prefix: &str) {
     let (body, _) = split_line(line);
-    let marker_start = body
-        .find("[[")
+    let marker_start = find_byte_pair(body.as_bytes(), b'[', b'[')
         .expect("matched iftags line contains a block marker");
     let residual = body[..marker_start].trim_end().to_owned();
     let native_prefix = native_prefix.to_owned();

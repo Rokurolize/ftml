@@ -1855,11 +1855,28 @@ fn is_script_shed_text(value: &str) -> bool {
             .all(|c| is_shed_char(c) || (!c.is_ascii() && !c.is_whitespace()))
 }
 
+#[inline]
+fn find_ascii_pair(bytes: &[u8], b0: u8, b1: u8) -> Option<usize> {
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b0 && bytes[index + 1] == b1 {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 fn shed_text_pair_split<'a>(value: &'a str, marker: &str) -> Option<(&'a str, &'a str)> {
     if !is_script_shed_text(value) {
         return None;
     }
-    let start = value.find(marker)?;
+    let start = match marker.as_bytes() {
+        [b0, b1] if b0.is_ascii() && b1.is_ascii() => {
+            find_ascii_pair(value.as_bytes(), *b0, *b1)?
+        }
+        _ => value.find(marker)?,
+    };
     Some((&value[..start], &value[start + marker.len()..]))
 }
 

@@ -31,9 +31,11 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 
 ## Comments in code
 
-- Do not add explanatory comments to code you write. Keep a comment only when it states a reason the code itself cannot show: a constraint imposed from outside the code, or measured behavior that looks wrong but is deliberate.
-- Narration of what the code does, restatements of the code, and step or phase narration in code, tests, fixtures, and scripts are not kept. Write the code, the assertion, or the log string so it says the thing itself.
-- When your diff touches code carrying such comments from earlier work, remove them in the same change.
+- Do not add explanatory comments to code you write. Narration of what the code does, restatements of the code, step or phase narration, and section banners are not kept, in code, tests, fixtures, and scripts. Write the code, the assertion, or the log string so it says the thing itself. Commented-out code is deleted, never preserved inside a comment; git remembers it.
+- Before recording a constraint in a comment, encode the constraint in a form the toolchain enforces: a type, a runtime check, a test, or a lint. Prose is the last resort, not the record.
+- A comment is kept only when it states a reason the code itself cannot show, in one of these forms: a constraint imposed from outside the code (an external dependency, platform, vendor, or protocol whose behavior the code must match), stated as the bare constraint with no justification essay; an issue or RFC link explaining such a constraint; or measured behavior that looks wrong but is deliberate, when that behavior is imposed from outside. Surprise at this codebase's own behavior is encoded as a test or a type, never explained in a comment.
+- Doc comments that define a public API contract, and legal or license headers, are kept. A lint suppression carries a comment only when the suppressed rule itself is faulty; a suppression for any other reason is fixed in the code instead.
+- When your diff touches code carrying comments that fail this standard from earlier work, remove them in the same change.
 
 ## Writing prose
 

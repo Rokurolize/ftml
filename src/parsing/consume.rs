@@ -3349,64 +3349,71 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
 
     parser.depth_increment()?;
 
-    let comma_run = try_consume_comma_run_subscript(parser)?;
-    if let Some((elements, paragraph_safe)) = comma_run.item {
-        parser.depth_decrement();
-        return Ok(ParseSuccess::new(
-            elements,
-            comma_run.errors,
-            paragraph_safe,
-        ));
-    }
-
-    if let Some(result) = try_consume_wikidot_render_interior_close(parser)? {
-        parser.depth_decrement();
-        return result;
-    }
-
-    if let Some(elements) =
-        try_consume_wikidot_fused_span_close_then_table_column(parser)?
-    {
-        parser.depth_decrement();
-        return ok!(elements);
-    }
-
-    let pending_unquoted_collapsible_close = parser.settings().layout.legacy()
-        && parser.pending_wikidot_collapsible_closer()
-        && parser.native_blockquote_depth().is_none();
-    if let Some(elements) = try_consume_wikidot_first_close_fake_link(parser)? {
-        parser.depth_decrement();
-        return ok!(elements);
-    }
-    if let Some(elements) = try_consume_wikidot_unmatched_inline_close_link(parser)? {
-        parser.depth_decrement();
-        return ok!(elements);
-    }
-    if let Some(elements) = try_consume_structural_close(parser)? {
-        parser.depth_decrement();
-        if pending_unquoted_collapsible_close {
-            return ok!(false; elements);
+    let current_token = parser.current().token;
+    if matches!(current_token, Token::Subscript | Token::Other) {
+        let comma_run = try_consume_comma_run_subscript(parser)?;
+        if let Some((elements, paragraph_safe)) = comma_run.item {
+            parser.depth_decrement();
+            return Ok(ParseSuccess::new(
+                elements,
+                comma_run.errors,
+                paragraph_safe,
+            ));
         }
-        return ok!(elements);
     }
 
-    if let Some(elements) = try_consume_wikidot_adjacent_unmatched_closes_as_link(parser)?
+    if current_token == Token::LeftBlockEnd {
+        if let Some(result) = try_consume_wikidot_render_interior_close(parser)? {
+            parser.depth_decrement();
+            return result;
+        }
+
+        if let Some(elements) =
+            try_consume_wikidot_fused_span_close_then_table_column(parser)?
+        {
+            parser.depth_decrement();
+            return ok!(elements);
+        }
+
+        let pending_unquoted_collapsible_close = parser.settings().layout.legacy()
+            && parser.pending_wikidot_collapsible_closer()
+            && parser.native_blockquote_depth().is_none();
+        if let Some(elements) = try_consume_wikidot_first_close_fake_link(parser)? {
+            parser.depth_decrement();
+            return ok!(elements);
+        }
+        if let Some(elements) = try_consume_wikidot_unmatched_inline_close_link(parser)? {
+            parser.depth_decrement();
+            return ok!(elements);
+        }
+        if let Some(elements) = try_consume_structural_close(parser)? {
+            parser.depth_decrement();
+            if pending_unquoted_collapsible_close {
+                return ok!(false; elements);
+            }
+            return ok!(elements);
+        }
+
+        if let Some(elements) =
+            try_consume_wikidot_adjacent_unmatched_closes_as_link(parser)?
+        {
+            parser.depth_decrement();
+            return ok!(elements);
+        }
+
+        if let Some(elements) = try_consume_wikidot_end_block_link(parser)? {
+            parser.depth_decrement();
+            return ok!(elements);
+        }
+    } else if current_token == Token::LeftBlockAnchor
+        && let Some(elements) =
+            try_consume_wikidot_parser_function_anchor_fallback(parser)?
     {
         parser.depth_decrement();
         return ok!(elements);
-    }
-
-    if let Some(elements) = try_consume_wikidot_parser_function_anchor_fallback(parser)? {
-        parser.depth_decrement();
-        return ok!(elements);
-    }
-
-    if let Some(elements) = try_consume_wikidot_end_block_link(parser)? {
-        parser.depth_decrement();
-        return ok!(elements);
-    }
-
-    if let Some(result) = try_consume_line_break(parser)? {
+    } else if current_token == Token::LineBreak
+        && let Some(result) = try_consume_line_break(parser)?
+    {
         parser.depth_decrement();
         return Ok(result);
     }

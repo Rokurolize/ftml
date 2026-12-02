@@ -1978,6 +1978,17 @@ fn flatten_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
         };
         visit_children_mut(element, &mut visit);
     }
+    let needs_rewrite = elements.iter().any(|element| match element {
+        Element::Color { .. } => true,
+        Element::Container(container) => {
+            format_fosters_into_explicit_list(container.ctype())
+                || format_kind_of(container.ctype()).is_some()
+        }
+        _ => false,
+    });
+    if !needs_rewrite {
+        return;
+    }
     let mut output = Vec::with_capacity(elements.len());
     for mut element in mem::take(elements) {
         let stopped_ctype = stopped_container_ctype(&element);
@@ -2063,6 +2074,22 @@ fn flatten_anchor_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>
 }
 
 fn flatten_anchor_container_items<'t>(elements: &mut Vec<Element<'t>>, in_anchor: bool) {
+    if !in_anchor
+        && !elements.iter().any(|element| {
+            matches!(
+                element,
+                Element::Partial(PartialElement::InlineAnchorOpen(..))
+            )
+        })
+    {
+        for element in elements.iter_mut() {
+            let mut visit = |children: &mut Vec<Element<'t>>| {
+                flatten_anchor_container_items(children, false);
+            };
+            visit_children_mut(element, &mut visit);
+        }
+        return;
+    }
     let mut output = Vec::with_capacity(elements.len());
     let mut anchors = in_anchor;
     for mut element in mem::take(elements) {
@@ -4466,6 +4493,19 @@ struct ParagraphGroup<'t> {
 /// wrapper list). Live keeps the break between the code div and the
 /// following content in the re-formed segment.
 fn split_code_children_of_format_containers<'t>(elements: &mut Vec<Element<'t>>) {
+    if !elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if format_kind_of(container.ctype()).is_some()
+                    && container
+                        .elements()
+                        .iter()
+                        .any(|child| matches!(child, Element::Code(_)))
+        )
+    }) {
+        return;
+    }
     let original = mem::take(elements);
     let mut output = Vec::with_capacity(original.len());
     for mut element in original {

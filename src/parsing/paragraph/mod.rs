@@ -2191,6 +2191,24 @@ fn defer_suppression_seams<'t>(
     stack: &mut ParagraphStack<'t>,
     elements: &mut Elements<'t>,
 ) -> bool {
+    match elements {
+        Elements::None => {
+            stack.arm_wikidot_seam_wrap_paragraph(&[]);
+            return false;
+        }
+        Elements::Single(element) => {
+            let is_seam = matches!(
+                element,
+                Element::Delayed(delayed) if delayed.is_suppression_seam()
+            );
+            if !is_seam {
+                stack.arm_wikidot_seam_wrap_paragraph(&[]);
+                return false;
+            }
+        }
+        Elements::Multiple(_) => {}
+    }
+
     let mut deferred = false;
     let original = std::mem::replace(elements, Elements::None);
     let keep = match &original {

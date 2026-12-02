@@ -580,6 +580,46 @@ struct SegmentHit {
     range_end: usize,
 }
 
+#[derive(Default)]
+struct ScanMemos {
+    module_skip_memo: std::cell::RefCell<std::collections::HashMap<usize, Option<usize>>>,
+    table_measure_memo:
+        std::cell::RefCell<std::collections::HashMap<(usize, usize), Option<Measure>>>,
+    tabview_measure_memo: std::cell::RefCell<
+        std::collections::HashMap<(usize, usize, bool), Option<Measure>>,
+    >,
+    measure_guard: std::cell::Cell<usize>,
+    measure_guard_trips: std::cell::Cell<usize>,
+    tab_body_scan_depth: std::cell::Cell<u32>,
+}
+
+struct ScanWalkState {
+    tabview_banned_lines: Vec<bool>,
+    footnote_body_depth: usize,
+    rejected_div_heads: Vec<(usize, usize)>,
+    forced_div_pairs: Vec<(usize, usize)>,
+}
+
+impl ScanWalkState {
+    fn new(line_count: usize) -> Self {
+        ScanWalkState {
+            tabview_banned_lines: vec![false; line_count],
+            footnote_body_depth: 0,
+            rejected_div_heads: Vec::new(),
+            forced_div_pairs: Vec::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ScanOutput {
+    pairs: Vec<WikidotBlockPair>,
+    head_event_bytes: BTreeSet<usize>,
+    closer_event_bytes: BTreeSet<(WikidotBlockKind, usize)>,
+    greedy_ranges: Vec<(usize, usize)>,
+    iftags_elisions: Vec<Range<usize>>,
+}
+
 struct Scanner<'t> {
     tokens: &'t [ExtractedToken<'t>],
     source: &'t str,
@@ -592,32 +632,17 @@ struct Scanner<'t> {
     heading_line_end_bytes: Vec<usize>,
     heading_ranges: Vec<(usize, usize)>,
     head_dropped: Vec<bool>,
-    rejected_div_heads: Vec<(usize, usize)>,
     surplus_div_heads: BTreeSet<usize>,
     vanishing_div_closers: BTreeSet<usize>,
-    forced_div_pairs: Vec<(usize, usize)>,
     module_closers: Vec<usize>,
     iftags_closers: Vec<usize>,
-    module_skip_memo: std::cell::RefCell<std::collections::HashMap<usize, Option<usize>>>,
-    table_measure_memo:
-        std::cell::RefCell<std::collections::HashMap<(usize, usize), Option<Measure>>>,
-    tabview_measure_memo: std::cell::RefCell<
-        std::collections::HashMap<(usize, usize, bool), Option<Measure>>,
-    >,
-    measure_guard: std::cell::Cell<usize>,
-    measure_guard_trips: std::cell::Cell<usize>,
-    tab_body_scan_depth: std::cell::Cell<u32>,
-    tabview_banned_lines: Vec<bool>,
-    footnote_body_depth: usize,
     footnote_zones: Vec<(usize, usize)>,
     crossed_html_host_closers: BTreeSet<usize>,
     bib_ranges: Vec<(usize, usize)>,
-    pairs: Vec<WikidotBlockPair>,
-    head_event_bytes: BTreeSet<usize>,
-    closer_event_bytes: BTreeSet<(WikidotBlockKind, usize)>,
-    greedy_ranges: Vec<(usize, usize)>,
-    iftags_elisions: Vec<Range<usize>>,
     comment_literal_regions: LiteralRegionIndex,
+    memos: ScanMemos,
+    walk: ScanWalkState,
+    output: ScanOutput,
 }
 
 impl<'t> Scanner<'t> {
@@ -789,35 +814,21 @@ impl<'t> Scanner<'t> {
             heading_line_end_bytes,
             heading_ranges,
             head_dropped,
-            rejected_div_heads: Vec::new(),
             surplus_div_heads: BTreeSet::new(),
             vanishing_div_closers: BTreeSet::new(),
-            forced_div_pairs: Vec::new(),
             module_closers,
             iftags_closers,
-            module_skip_memo: std::cell::RefCell::new(std::collections::HashMap::new()),
-            table_measure_memo: std::cell::RefCell::new(std::collections::HashMap::new()),
-            tabview_measure_memo: std::cell::RefCell::new(
-                std::collections::HashMap::new(),
-            ),
-            measure_guard: std::cell::Cell::new(0),
-            measure_guard_trips: std::cell::Cell::new(0),
-            tab_body_scan_depth: std::cell::Cell::new(0),
-            tabview_banned_lines: vec![false; line_count],
-            footnote_body_depth: 0,
             footnote_zones: Vec::new(),
             crossed_html_host_closers: BTreeSet::new(),
             bib_ranges: Vec::new(),
-            pairs: Vec::new(),
-            head_event_bytes: BTreeSet::new(),
-            closer_event_bytes: BTreeSet::new(),
-            greedy_ranges: Vec::new(),
-            iftags_elisions: Vec::new(),
             comment_literal_regions,
+            memos: ScanMemos::default(),
+            walk: ScanWalkState::new(line_count),
+            output: ScanOutput::default(),
         };
         scanner.footnote_zones = scanner.compute_footnote_zones();
         scanner.crossed_html_host_closers = scanner.compute_crossed_html_host_closers();
-        scanner.iftags_elisions = scanner.compute_iftags_elisions();
+        scanner.output.iftags_elisions = scanner.compute_iftags_elisions();
         // Live forms a single-line div head inside an enclosing div when its
         // own-line closer is followed by two further closers separated only
         // by whitespace. The own-line closer is consumed with the head and
@@ -1700,7 +1711,7 @@ impl<'t> Scanner<'t> {
             self.source,
             url,
             close_start,
-            &self.iftags_elisions,
+            &self.output.iftags_elisions,
         )?;
         Some((close_start, tail_end))
     }
@@ -1777,7 +1788,7 @@ impl<'t> Scanner<'t> {
     }
 
     fn footnote_literal_div_head(&self, head: &HeadRead) -> bool {
-        if self.footnote_body_depth == 0 || head.flag_score {
+        if self.walk.footnote_body_depth == 0 || head.flag_score {
             return false;
         }
         let Some(end_token) = head
@@ -2044,10 +2055,11 @@ impl<'t> Scanner<'t> {
 
     fn finish(mut self) -> WikidotBlockPairs {
         let synthetic_notes = self.crossed_empty_note_pairs();
-        self.pairs.extend(synthetic_notes);
-        self.pairs
+        self.output.pairs.extend(synthetic_notes);
+        self.output
+            .pairs
             .sort_by_key(|pair| (pair.head, pair.kind, pair.closer));
-        self.pairs.dedup_by(|a, b| {
+        self.output.pairs.dedup_by(|a, b| {
             a.kind == b.kind && a.head == b.head && a.closer == b.closer
         });
         // L8.5: live drops the interior only for collapsible rowstart-head
@@ -2055,7 +2067,7 @@ impl<'t> Scanner<'t> {
         // the scan so the legacy descend-and-clear path owns them bit for
         // bit; every other pipe-head pair renders its interior.
         let mut dropped_heads = Vec::new();
-        self.pairs.retain(|pair| {
+        self.output.pairs.retain(|pair| {
             let closer_byte = self.tokens[pair.closer].span.start;
             let head_end_byte = self.tokens[pair.head_end - 1].span.end;
             let head_line_end = self.source[head_end_byte..]
@@ -2074,7 +2086,7 @@ impl<'t> Scanner<'t> {
             !drop
         });
         for head in dropped_heads {
-            self.head_event_bytes.remove(&head);
+            self.output.head_event_bytes.remove(&head);
         }
         let lower_source = self.source.to_ascii_lowercase();
         let close_positions = lower_source
@@ -2082,6 +2094,7 @@ impl<'t> Scanner<'t> {
             .map(|(position, _)| position)
             .collect::<Vec<_>>();
         let defeating_attributed_div_heads = self
+            .output
             .pairs
             .iter()
             .filter(|pair| {
@@ -2089,9 +2102,11 @@ impl<'t> Scanner<'t> {
             })
             .map(|pair| pair.head)
             .collect::<BTreeSet<_>>();
-        self.pairs
+        self.output
+            .pairs
             .retain(|pair| !defeating_attributed_div_heads.contains(&pair.head));
         let spaced_closers = self
+            .output
             .pairs
             .iter()
             .filter(|pair| {
@@ -2102,12 +2117,14 @@ impl<'t> Scanner<'t> {
             })
             .map(|pair| pair.closer)
             .collect::<BTreeSet<_>>();
-        self.pairs
+        self.output
+            .pairs
             .retain(|pair| !spaced_closers.contains(&pair.closer));
-        for pair in &mut self.pairs {
+        for pair in &mut self.output.pairs {
             pair.closer_byte = self.tokens[pair.closer].span.start;
         }
         let ranges: Vec<(usize, usize)> = self
+            .output
             .pairs
             .iter()
             .map(|pair| {
@@ -2117,9 +2134,9 @@ impl<'t> Scanner<'t> {
                 )
             })
             .collect();
-        let mut flat_flags = vec![false; self.pairs.len()];
+        let mut flat_flags = vec![false; self.output.pairs.len()];
         {
-            let mut order: Vec<usize> = (0..self.pairs.len()).collect();
+            let mut order: Vec<usize> = (0..self.output.pairs.len()).collect();
             order.sort_by_key(|&i| (ranges[i].0, std::cmp::Reverse(ranges[i].1)));
             let n = order.len();
             let mut size = 1_usize;
@@ -2187,17 +2204,17 @@ impl<'t> Scanner<'t> {
                 group_start = group_end;
             }
         }
-        for a in 0..self.pairs.len() {
+        for a in 0..self.output.pairs.len() {
             let (a_start, a_end) = ranges[a];
             let mut flat = flat_flags[a];
-            if !flat && self.on_heading_line(self.pairs[a].closer) {
+            if !flat && self.on_heading_line(self.output.pairs[a].closer) {
                 flat = true;
             }
             if !flat {
-                let body_after_heading_line = self.pairs[a].kind
+                let body_after_heading_line = self.output.pairs[a].kind
                     == WikidotBlockKind::Collapsible
-                    && self.on_heading_line(self.pairs[a].head)
-                    && !self.on_heading_line(self.pairs[a].closer);
+                    && self.on_heading_line(self.output.pairs[a].head)
+                    && !self.on_heading_line(self.output.pairs[a].closer);
                 if !body_after_heading_line {
                     let pos = self
                         .heading_line_end_bytes
@@ -2210,12 +2227,12 @@ impl<'t> Scanner<'t> {
             }
             if !flat {
                 flat = self.bib_ranges.first().is_some_and(|(start, end)| {
-                    let pair = &self.pairs[a];
+                    let pair = &self.output.pairs[a];
                     pair.head < *start && *start < pair.closer && pair.closer < *end
                 });
             }
             if std::env::var("FTML_DBG_PAIRS").is_ok() {
-                let pair = &self.pairs[a];
+                let pair = &self.output.pairs[a];
                 eprintln!(
                     "PAIR kind={:?} head_tok={} closer_tok={} head_byte={} closer_byte={} flat={}",
                     pair.kind,
@@ -2226,9 +2243,10 @@ impl<'t> Scanner<'t> {
                     flat
                 );
             }
-            self.pairs[a].flat = flat;
+            self.output.pairs[a].flat = flat;
         }
         let tables: Vec<(usize, usize)> = self
+            .output
             .pairs
             .iter()
             .enumerate()
@@ -2237,7 +2255,7 @@ impl<'t> Scanner<'t> {
             .collect();
         let mut sources: Vec<(usize, usize)> = Vec::new();
         let mut foster_heads = BTreeSet::new();
-        for (index, pair) in self.pairs.iter().enumerate() {
+        for (index, pair) in self.output.pairs.iter().enumerate() {
             if !pair.flat || !pair.kind.emits_flat() {
                 continue;
             }
@@ -2251,10 +2269,12 @@ impl<'t> Scanner<'t> {
                 foster_heads.insert(pair.head_byte);
             }
         }
-        let mut by_size: Vec<usize> = (0..self.pairs.len()).collect();
+        let mut by_size: Vec<usize> = (0..self.output.pairs.len()).collect();
         by_size.sort_by_key(|&index| ranges[index].1 - ranges[index].0);
         for index in by_size {
-            if self.pairs[index].flat || !self.pairs[index].kind.emits_flat() {
+            if self.output.pairs[index].flat
+                || !self.output.pairs[index].kind.emits_flat()
+            {
                 continue;
             }
             let (start, end) = ranges[index];
@@ -2264,12 +2284,12 @@ impl<'t> Scanner<'t> {
                     && (start, end) != (*inner_start, *inner_end)
             });
             if contains_source {
-                self.pairs[index].flat = true;
+                self.output.pairs[index].flat = true;
                 sources.push((start, end));
             }
         }
-        for index in 0..self.pairs.len() {
-            let pair = &self.pairs[index];
+        for index in 0..self.output.pairs.len() {
+            let pair = &self.output.pairs[index];
             if pair.kind != WikidotBlockKind::Collapsible || pair.flat {
                 continue;
             }
@@ -2301,38 +2321,40 @@ impl<'t> Scanner<'t> {
             {
                 end += 1;
             }
-            self.pairs[index].closer_end = end;
+            self.output.pairs[index].closer_end = end;
         }
         let mut closer_end_bytes: BTreeMap<usize, usize> = BTreeMap::new();
-        for pair in &self.pairs {
+        for pair in &self.output.pairs {
             let end = self.tokens[pair.closer_end - 1].span.end;
             closer_end_bytes.insert(pair.closer_byte, end);
         }
 
         let by_head_byte = self
+            .output
             .pairs
             .iter()
             .enumerate()
             .map(|(index, pair)| (pair.head_byte, index))
             .collect();
         let by_closer_byte = self
+            .output
             .pairs
             .iter()
             .enumerate()
             .map(|(index, pair)| (self.tokens[pair.closer].span.start, index))
             .collect();
-        let mut greedy_ranges = self.greedy_ranges;
+        let mut greedy_ranges = self.output.greedy_ranges;
         greedy_ranges.sort_unstable();
         greedy_ranges.dedup();
         WikidotBlockPairs {
-            pairs: self.pairs,
+            pairs: self.output.pairs,
             by_head_byte,
             by_closer_byte,
-            head_event_bytes: self.head_event_bytes,
-            closer_event_bytes: self.closer_event_bytes,
+            head_event_bytes: self.output.head_event_bytes,
+            closer_event_bytes: self.output.closer_event_bytes,
             foster_heads,
             greedy_ranges,
-            iftags_elisions: self.iftags_elisions,
+            iftags_elisions: self.output.iftags_elisions,
             heading_ranges: self.heading_ranges,
             closer_end_bytes,
         }
@@ -2400,6 +2422,7 @@ impl<'t> Scanner<'t> {
         seg_end: usize,
     ) {
         let candidates: Vec<(usize, usize)> = self
+            .walk
             .rejected_div_heads
             .iter()
             .copied()
@@ -2494,6 +2517,7 @@ impl<'t> Scanner<'t> {
         seg_end: usize,
     ) {
         let candidates: Vec<(usize, usize)> = self
+            .walk
             .rejected_div_heads
             .iter()
             .copied()
@@ -2821,7 +2845,8 @@ impl<'t> Scanner<'t> {
                 }
                 rewritten.push(event);
             }
-            self.forced_div_pairs
+            self.walk
+                .forced_div_pairs
                 .push((ox_token, promoted_closer_token));
             *events = rewritten;
         }
@@ -2959,7 +2984,7 @@ impl<'t> Scanner<'t> {
         if rule_kind == BlockKind::Iframe
             && let Some(range) = self.iframe_greedy_tail_range(i, &head)
         {
-            self.greedy_ranges.push(range);
+            self.output.greedy_ranges.push(range);
             return self.token_at_or_after(range.1);
         }
         if let Some(kind) = Self::kind_of(rule_kind)
@@ -3015,9 +3040,11 @@ impl<'t> Scanner<'t> {
                         body_start_byte: 0,
                     });
                 } else {
-                    self.head_event_bytes.insert(self.tokens[i].span.start);
+                    self.output
+                        .head_event_bytes
+                        .insert(self.tokens[i].span.start);
                     if kind == WikidotBlockKind::Div {
-                        self.rejected_div_heads.push((i, head.head_end));
+                        self.walk.rejected_div_heads.push((i, head.head_end));
                     }
                     self.reprocess_head_segments(&head, end, depth, events);
                 }
@@ -3031,7 +3058,7 @@ impl<'t> Scanner<'t> {
                     return next;
                 }
                 if rule_kind == BlockKind::Footnote
-                    && self.footnote_body_depth == 0
+                    && self.walk.footnote_body_depth == 0
                     && let Some(FootnoteBodySpan {
                         body_start,
                         body_end,
@@ -3048,12 +3075,12 @@ impl<'t> Scanner<'t> {
                         first += 1;
                     }
                     let line = self.line_of[first];
-                    let previous = self.tabview_banned_lines[line];
-                    self.tabview_banned_lines[line] = true;
-                    self.footnote_body_depth += 1;
+                    let previous = self.walk.tabview_banned_lines[line];
+                    self.walk.tabview_banned_lines[line] = true;
+                    self.walk.footnote_body_depth += 1;
                     self.scan_segment(body_start, body_end, depth + 1);
-                    self.footnote_body_depth -= 1;
-                    self.tabview_banned_lines[line] = previous;
+                    self.walk.footnote_body_depth -= 1;
+                    self.walk.tabview_banned_lines[line] = previous;
                     return after;
                 }
                 head.head_end
@@ -3195,7 +3222,7 @@ impl<'t> Scanner<'t> {
     }
 
     fn tabview_banned(&self, head_index: usize) -> bool {
-        self.tabview_banned_lines[self.line_of[head_index]]
+        self.walk.tabview_banned_lines[self.line_of[head_index]]
             || self
                 .bib_ranges
                 .iter()
@@ -3237,7 +3264,7 @@ impl<'t> Scanner<'t> {
         transparent: bool,
     ) {
         if !measure.degraded {
-            self.pairs.extend(measure.pairs);
+            self.output.pairs.extend(measure.pairs);
         }
         for (child_start, child_end) in measure.children {
             if transparent {
@@ -3252,10 +3279,10 @@ impl<'t> Scanner<'t> {
         for event in &events {
             if event.is_close {
                 let byte = self.tokens[event.closer].span.start;
-                self.closer_event_bytes.insert((event.kind, byte));
+                self.output.closer_event_bytes.insert((event.kind, byte));
             } else {
                 let byte = self.tokens[event.head].span.start;
-                self.head_event_bytes.insert(byte);
+                self.output.head_event_bytes.insert(byte);
             }
         }
         const KINDS: [WikidotBlockKind; 7] = [
@@ -3274,8 +3301,9 @@ impl<'t> Scanner<'t> {
                 continue;
             }
             let found = if kind.is_nesting() {
-                if kind == WikidotBlockKind::Div && !self.forced_div_pairs.is_empty() {
-                    pair_div_with_forced(&evs, &mut self.forced_div_pairs)
+                if kind == WikidotBlockKind::Div && !self.walk.forced_div_pairs.is_empty()
+                {
+                    pair_div_with_forced(&evs, &mut self.walk.forced_div_pairs)
                 } else {
                     pair_nest(&evs)
                 }
@@ -3284,7 +3312,7 @@ impl<'t> Scanner<'t> {
             };
             for (h, c) in found {
                 let head_byte = self.head_byte(evs[h].head);
-                self.pairs.push(WikidotBlockPair {
+                self.output.pairs.push(WikidotBlockPair {
                     kind,
                     scored: evs[h].scored,
                     head: evs[h].head,
@@ -3661,11 +3689,12 @@ impl<'t> Scanner<'t> {
         if limit != self.tokens.len() {
             return self.module_skip_search(head_index, head, limit);
         }
-        if let Some(cached) = self.module_skip_memo.borrow().get(&head_index) {
+        if let Some(cached) = self.memos.module_skip_memo.borrow().get(&head_index) {
             return *cached;
         }
         let result = self.module_skip_search(head_index, head, limit);
-        self.module_skip_memo
+        self.memos
+            .module_skip_memo
             .borrow_mut()
             .insert(head_index, result);
         result
@@ -3960,11 +3989,13 @@ impl<'t> Scanner<'t> {
         limit: usize,
         depth: usize,
     ) -> Option<CloserTokenSpan> {
-        self.tab_body_scan_depth
-            .set(self.tab_body_scan_depth.get() + 1);
+        self.memos
+            .tab_body_scan_depth
+            .set(self.memos.tab_body_scan_depth.get() + 1);
         let result = self.find_tab_end_inner(start, limit, depth);
-        self.tab_body_scan_depth
-            .set(self.tab_body_scan_depth.get() - 1);
+        self.memos
+            .tab_body_scan_depth
+            .set(self.memos.tab_body_scan_depth.get() - 1);
         result
     }
 
@@ -4052,20 +4083,31 @@ impl<'t> Scanner<'t> {
         if depth > MAX_SCAN_DEPTH {
             return None;
         }
-        if let Some(cached) = self.table_measure_memo.borrow().get(&(head_index, limit)) {
+        if let Some(cached) = self
+            .memos
+            .table_measure_memo
+            .borrow()
+            .get(&(head_index, limit))
+        {
             return cached.clone();
         }
-        if self.measure_guard.get() >= MAX_SCAN_DEPTH {
-            self.measure_guard_trips
-                .set(self.measure_guard_trips.get() + 1);
+        if self.memos.measure_guard.get() >= MAX_SCAN_DEPTH {
+            self.memos
+                .measure_guard_trips
+                .set(self.memos.measure_guard_trips.get() + 1);
             return None;
         }
-        self.measure_guard.set(self.measure_guard.get() + 1);
-        let trips_before = self.measure_guard_trips.get();
+        self.memos
+            .measure_guard
+            .set(self.memos.measure_guard.get() + 1);
+        let trips_before = self.memos.measure_guard_trips.get();
         let result = self.measure_table_inner(head_index, head, limit, 0);
-        self.measure_guard.set(self.measure_guard.get() - 1);
-        if self.measure_guard_trips.get() == trips_before {
-            self.table_measure_memo
+        self.memos
+            .measure_guard
+            .set(self.memos.measure_guard.get() - 1);
+        if self.memos.measure_guard_trips.get() == trips_before {
+            self.memos
+                .table_measure_memo
                 .borrow_mut()
                 .insert((head_index, limit), result.clone());
         }
@@ -4307,25 +4349,31 @@ impl<'t> Scanner<'t> {
         if depth > MAX_SCAN_DEPTH {
             return None;
         }
-        let nested_in_tab = self.tab_body_scan_depth.get() > 0;
-        if let Some(cached) =
-            self.tabview_measure_memo
-                .borrow()
-                .get(&(head_index, limit, nested_in_tab))
-        {
+        let nested_in_tab = self.memos.tab_body_scan_depth.get() > 0;
+        if let Some(cached) = self.memos.tabview_measure_memo.borrow().get(&(
+            head_index,
+            limit,
+            nested_in_tab,
+        )) {
             return cached.clone();
         }
-        if self.measure_guard.get() >= MAX_SCAN_DEPTH {
-            self.measure_guard_trips
-                .set(self.measure_guard_trips.get() + 1);
+        if self.memos.measure_guard.get() >= MAX_SCAN_DEPTH {
+            self.memos
+                .measure_guard_trips
+                .set(self.memos.measure_guard_trips.get() + 1);
             return None;
         }
-        self.measure_guard.set(self.measure_guard.get() + 1);
-        let trips_before = self.measure_guard_trips.get();
+        self.memos
+            .measure_guard
+            .set(self.memos.measure_guard.get() + 1);
+        let trips_before = self.memos.measure_guard_trips.get();
         let result = self.measure_tabview_inner(head_index, head, limit, 0);
-        self.measure_guard.set(self.measure_guard.get() - 1);
-        if self.measure_guard_trips.get() == trips_before {
-            self.tabview_measure_memo
+        self.memos
+            .measure_guard
+            .set(self.memos.measure_guard.get() - 1);
+        if self.memos.measure_guard_trips.get() == trips_before {
+            self.memos
+                .tabview_measure_memo
                 .borrow_mut()
                 .insert((head_index, limit, nested_in_tab), result.clone());
         }
@@ -4570,7 +4618,7 @@ impl<'t> Scanner<'t> {
         // view's own closer), the enclosing view keeps it and the nested
         // view stays literal (saved-page probes muse-probe-tvp-o3-c/h/q and
         // muse-probe-tfp-w1..w14).
-        let nested_in_tab = self.tab_body_scan_depth.get() > 0;
+        let nested_in_tab = self.memos.tab_body_scan_depth.get() > 0;
 
         let mut measure = Measure {
             end: 0,

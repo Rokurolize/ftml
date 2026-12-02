@@ -46,6 +46,62 @@ fn assert_token_bounds(language: &str, body: &str) {
 }
 
 #[test]
+fn wikidot_snapshot_discriminators_match_live_shapes() {
+    assert_eq!(
+        highlight_code("javascript", "var re = /ab+c/gi;"),
+        Some(
+            r#"<span class="hl-reserved">var</span><span class="hl-code"> </span><span class="hl-identifier">re</span><span class="hl-code"> = </span><span class="hl-quotes">/</span><span class="hl-string">ab+c</span><span class="hl-quotes">/gi</span><span class="hl-code">;</span>"#
+            .to_owned(),
+        ),
+    );
+    assert_eq!(
+        highlight_code("javascript", "var x = 0x1f;"),
+        Some(
+            r#"<span class="hl-reserved">var</span><span class="hl-code"> </span><span class="hl-identifier">x</span><span class="hl-code"> = </span><span class="hl-number">0</span><span class="hl-identifier">x1f</span><span class="hl-code">;</span>"#
+            .to_owned(),
+        ),
+    );
+    assert_eq!(
+        highlight_code("css", "/* x */\na { color: red; }"),
+        Some(
+            r#"<span class="hl-code">/</span><span class="hl-identifier">*</span><span class="hl-code"> </span><span class="hl-identifier">x</span><span class="hl-code"> </span><span class="hl-identifier">*</span><span class="hl-code">/
+</span><span class="hl-identifier">a</span><span class="hl-code"> </span><span class="hl-brackets">{</span><span class="hl-code"> </span><span class="hl-reserved">color:</span><span class="hl-code"> </span><span class="hl-var">red</span><span class="hl-code">; </span><span class="hl-brackets">}</span>"#
+            .to_owned(),
+        ),
+    );
+    assert_eq!(
+        highlight_code("cpp", "#define X 0x1f"),
+        Some(
+            r#"<span class="hl-prepro">#define</span><span class="hl-code"> </span><span class="hl-identifier">X</span><span class="hl-code"> </span><span class="hl-number">0x1f</span>"#
+            .to_owned(),
+        ),
+    );
+    assert_eq!(
+        highlight_code("java", "String System Exception"),
+        Some(
+            r#"<span class="hl-identifier">String</span><span class="hl-code"> </span><span class="hl-identifier">System</span><span class="hl-code"> </span><span class="hl-identifier">Exception</span>"#
+            .to_owned(),
+        ),
+    );
+    assert_eq!(
+        highlight_code("perl", "s/a/b/; m/x/; tr/a/b/;"),
+        Some(
+            r#"<span class="hl-identifier">s</span><span class="hl-code">/</span><span class="hl-identifier">a</span><span class="hl-code">/</span><span class="hl-identifier">b</span><span class="hl-code">/; </span><span class="hl-identifier">m</span><span class="hl-code">/</span><span class="hl-identifier">x</span><span class="hl-code">/; </span><span class="hl-identifier">tr</span><span class="hl-code">/</span><span class="hl-identifier">a</span><span class="hl-code">/</span><span class="hl-identifier">b</span><span class="hl-code">/;</span>"#
+            .to_owned(),
+        ),
+    );
+    assert_eq!(
+        highlight_code("python", "a\n\nb\tc"),
+        Some(
+            r#"<span class="hl-identifier">a</span><span class="hl-code">
+ 
+</span><span class="hl-identifier">b</span><span class="hl-code">    </span><span class="hl-identifier">c</span>"#
+            .to_owned(),
+        ),
+    );
+}
+
+#[test]
 fn highlight_tokens_cover_char_boundaries_on_fixed_inputs() {
     let samples = [
         "",

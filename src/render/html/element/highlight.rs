@@ -23,10 +23,10 @@
 //! This is a faithful port of the PEAR `Text_Highlighter` engine as deployed
 //! on Wikidot, driven by the generated language tables in
 //! [`highlight_tables`]. Table contents transcribe the upstream definitions
-//! one-to-one, with exactly two Wikidot-era deltas applied at generation
-//! time: the pre-2007 `javascript` regular-expression-literal region (removed
-//! upstream in 2007) is present, and the `css` `/* */` comment rule (added
-//! upstream in 2008) is absent. Both are pinned by live Wikidot output.
+//! one-to-one. The transcribed snapshot predates upstream's removal of the
+//! `javascript` regular-expression-literal region and its addition of the
+//! `css` `/* */` comment rule. Both properties are pinned by live Wikidot
+//! output.
 //!
 //! A handful of upstream match rules use PCRE features the `regex` crate
 //! cannot express (look-around, backreferences, conditionals). Those rules
@@ -1104,7 +1104,7 @@ fn table_for(language: &str) -> Option<&'static HlLang> {
 
 #[cfg(test)]
 mod emission_properties {
-    use super::{compiled, preprocess, table_for, tokenize};
+    use super::{compiled, highlight_code, preprocess, table_for, tokenize};
 
     include!("../../../../verification/render/emission/highlight.rs");
 }

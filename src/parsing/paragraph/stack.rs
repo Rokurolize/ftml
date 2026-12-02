@@ -103,14 +103,67 @@ impl NextParagraphLeadingBr {
 }
 
 #[derive(Debug, Default)]
+struct SuppressionSeamState<'t> {
+    pending: Vec<Element<'t>>,
+    dropped_post_list_break: bool,
+    keep_post_list_break: bool,
+    keep_pending_unwrap: bool,
+    wrap_paragraph: bool,
+}
+
+impl<'t> SuppressionSeamState<'t> {
+    fn push(&mut self, element: Element<'t>) {
+        self.pending.push(element);
+    }
+
+    fn append_from(&mut self, elements: &mut Vec<Element<'t>>) {
+        self.pending.append(elements);
+    }
+
+    fn flush_into(&mut self, target: &mut Vec<Element<'t>>) {
+        target.append(&mut self.pending);
+    }
+
+    fn splice_at(&mut self, target: &mut Vec<Element<'t>>, index: usize) {
+        target.splice(index..index, self.pending.drain(..));
+    }
+
+    fn flush_before_trailing_breaks(
+        &mut self,
+        run: &mut Vec<Element<'t>>,
+        finished: &mut Vec<Element<'t>>,
+    ) {
+        if run.is_empty() {
+            finished.append(&mut self.pending);
+        } else {
+            let index = run
+                .iter()
+                .rposition(|element| *element != Element::LineBreak)
+                .map_or(0, |index| index + 1);
+            run.splice(index..index, self.pending.drain(..));
+        }
+    }
+
+    fn take_dropped_post_list_break(&mut self) -> bool {
+        std::mem::take(&mut self.dropped_post_list_break)
+    }
+
+    fn take_keep_post_list_break(&mut self) -> bool {
+        std::mem::take(&mut self.keep_post_list_break)
+    }
+
+    fn take_wrap_paragraph(&mut self) -> bool {
+        std::mem::take(&mut self.wrap_paragraph)
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct ParagraphStack<'t> {
     wikidot: bool,
 
     current: Vec<Element<'t>>,
 
     wikidot_keep_chunk_trailing_space: bool,
-
-    pending_suppression_seams: Vec<Element<'t>>,
 
     current_unwrapped: bool,
 
@@ -125,13 +178,7 @@ pub struct ParagraphStack<'t> {
 
     pending_aligned_image_separator: Option<usize>,
     unwrapped_after_block_line: bool,
-    /// A deferred suppression seam dropped the attached post-list break: the
-    /// paragraph gather also drops the seam batch's own leading break
-    /// (BRIEF-RMRES fda12).
-    wikidot_seam_dropped_post_list_break: bool,
-    wikidot_seam_keep_post_list_break: bool,
-    wikidot_seam_keep_pending_unwrap: bool,
-    wikidot_seam_wrap_paragraph: bool,
+    suppression_seams: SuppressionSeamState<'t>,
     crossed_collapsible_tail: bool,
     wikidot_footnote_joined_math_break: bool,
     wikidot_literal_iftags_line: bool,
@@ -1379,10 +1426,10 @@ impl<'t> ParagraphStack<'t> {
     #[inline]
     pub fn push_element(&mut self, mut element: Element<'t>, paragraph_safe: bool) {
         let keep_prose_absorb = self.wikidot
-            && self.wikidot_seam_keep_pending_unwrap
+            && self.suppression_seams.keep_pending_unwrap
             && Self::wikidot_element_is_content(&element);
         if keep_prose_absorb {
-            self.wikidot_seam_keep_pending_unwrap = false;
+            self.suppression_seams.keep_pending_unwrap = false;
             self.mark_next_unwrapped_after_block();
         }
         if self.wikidot_anchor_capture.is_some() {
@@ -1465,8 +1512,7 @@ impl<'t> ParagraphStack<'t> {
         // post-list break before it, even when the frame's shell path already
         // emitted [list, break] into the finished tail (BRIEF-RMRES fda12,
         // saved-page probes muse-probe-rmres-fda-f7 / fda-f10).
-        let keep_post_list_break =
-            std::mem::take(&mut self.wikidot_seam_keep_post_list_break);
+        let keep_post_list_break = self.suppression_seams.take_keep_post_list_break();
         if self.wikidot
             && matches!(
                 &element,
@@ -1566,7 +1612,7 @@ impl<'t> ParagraphStack<'t> {
         if self.wikidot_reopen_for_footnote && matches!(element, Element::Footnote(_)) {
             self.wikidot_reopen_for_footnote = false;
             if !self.current.is_empty() {
-                self.current.append(&mut self.pending_suppression_seams);
+                self.suppression_seams.flush_into(&mut self.current);
                 self.current.push(element);
                 return;
             }
@@ -1591,7 +1637,7 @@ impl<'t> ParagraphStack<'t> {
                 None => false,
             };
             if reopened {
-                self.current.append(&mut self.pending_suppression_seams);
+                self.suppression_seams.flush_into(&mut self.current);
                 self.current.push(element);
                 return;
             }
@@ -1604,9 +1650,9 @@ impl<'t> ParagraphStack<'t> {
 
         if element != Element::LineBreak {
             if paragraph_safe || !self.current.is_empty() {
-                self.current.append(&mut self.pending_suppression_seams);
+                self.suppression_seams.flush_into(&mut self.current);
             } else {
-                self.finished.append(&mut self.pending_suppression_seams);
+                self.suppression_seams.flush_into(&mut self.finished);
             }
         }
         if self.suppress_next_line_break {
@@ -2478,10 +2524,10 @@ impl<'t> ParagraphStack<'t> {
 
     pub fn push_paragraph_safe_elements(&mut self, mut elements: Vec<Element<'t>>) {
         let keep_prose_absorb = self.wikidot
-            && self.wikidot_seam_keep_pending_unwrap
+            && self.suppression_seams.keep_pending_unwrap
             && elements.iter().any(Self::wikidot_element_is_content);
         if keep_prose_absorb {
-            self.wikidot_seam_keep_pending_unwrap = false;
+            self.suppression_seams.keep_pending_unwrap = false;
             self.mark_next_unwrapped_after_block();
         }
         if self.wikidot
@@ -2504,7 +2550,7 @@ impl<'t> ParagraphStack<'t> {
             .iter()
             .position(|element| *element != Element::LineBreak)
         {
-            elements.splice(index..index, self.pending_suppression_seams.drain(..));
+            self.suppression_seams.splice_at(&mut elements, index);
         }
         if self.current.is_empty() {
             if let Some(index) = elements
@@ -2669,15 +2715,8 @@ impl<'t> ParagraphStack<'t> {
                 *first = Cow::Owned(first[1..].to_owned());
             }
         }
-        if run.is_empty() {
-            self.finished.append(&mut self.pending_suppression_seams);
-        } else {
-            let index = run
-                .iter()
-                .rposition(|element| *element != Element::LineBreak)
-                .map_or(0, |index| index + 1);
-            run.splice(index..index, self.pending_suppression_seams.drain(..));
-        }
+        self.suppression_seams
+            .flush_before_trailing_breaks(&mut run, &mut self.finished);
         if let Some(mut chrome) = capture.chrome.take() {
             let mut item_attributes = AttributeMap::new();
             item_attributes.insert("style", Cow::Borrowed("list-style: none"));
@@ -2723,16 +2762,16 @@ impl<'t> ParagraphStack<'t> {
             self.flush_anchor_capture();
             return;
         }
+        let wrap_paragraph = self.suppression_seams.take_wrap_paragraph();
         if self.wikidot_bare_after_explicit_list
             && !self.current.is_empty()
-            && !self.wikidot_seam_wrap_paragraph
+            && !wrap_paragraph
         {
             self.current_unwrapped = true;
             self.unwrapped_after_block_line = true;
             self.wikidot_bare_after_explicit_list = false;
             self.trim_unwrapped_trailing_line_break = false;
         }
-        self.wikidot_seam_wrap_paragraph = false;
         let finished_before = self.finished.len();
         if self.pending_aligned_image_separator.is_some() && !self.current.is_empty() {
             if self.current_unwrapped {
@@ -2741,17 +2780,8 @@ impl<'t> ParagraphStack<'t> {
                 self.remove_pending_aligned_image_separator();
             }
         }
-        if self.current.is_empty() {
-            self.finished.append(&mut self.pending_suppression_seams);
-        } else {
-            let index = self
-                .current
-                .iter()
-                .rposition(|element| *element != Element::LineBreak)
-                .map_or(0, |index| index + 1);
-            self.current
-                .splice(index..index, self.pending_suppression_seams.drain(..));
-        }
+        self.suppression_seams
+            .flush_before_trailing_breaks(&mut self.current, &mut self.finished);
         let div_literal_flush = self.wikidot_div_literal_run_wrap
             && self.current_unwrapped
             && self.wikidot_literal_div_line
@@ -2814,17 +2844,17 @@ impl<'t> ParagraphStack<'t> {
         let popped = self.wikidot && !keep && self.wikidot_poppable_post_list_break();
         if popped {
             self.wikidot_pop_post_list_break();
-            self.wikidot_seam_dropped_post_list_break = true;
+            self.suppression_seams.dropped_post_list_break = true;
         }
-        self.pending_suppression_seams.push(element);
+        self.suppression_seams.push(element);
     }
 
     pub(crate) fn arm_wikidot_seam_keep_post_list_break(&mut self, keep: bool) {
-        self.wikidot_seam_keep_post_list_break = keep;
+        self.suppression_seams.keep_post_list_break = keep;
     }
 
     pub(crate) fn arm_wikidot_seam_keep_pending_unwrap(&mut self, keep: bool) {
-        self.wikidot_seam_keep_pending_unwrap = keep;
+        self.suppression_seams.keep_pending_unwrap = keep;
     }
 
     pub(crate) fn wikidot_shown_seam_keeps_post_list_break(
@@ -2871,11 +2901,11 @@ impl<'t> ParagraphStack<'t> {
                     && !matches!(element, Element::LineBreak | Element::LineBreaks(_))
             })
             .is_some_and(|element| matches!(element, Element::Text(_) | Element::Raw(_)));
-        self.wikidot_seam_wrap_paragraph = wrap;
+        self.suppression_seams.wrap_paragraph = wrap;
     }
 
     pub(crate) fn take_wikidot_seam_dropped_post_list_break(&mut self) -> bool {
-        std::mem::take(&mut self.wikidot_seam_dropped_post_list_break)
+        self.suppression_seams.take_dropped_post_list_break()
     }
 
     pub fn end_paragraph_at_break(&mut self) {
@@ -2887,7 +2917,7 @@ impl<'t> ParagraphStack<'t> {
                 _ => false,
             })
         {
-            self.pending_suppression_seams.append(&mut self.current);
+            self.suppression_seams.append_from(&mut self.current);
             return;
         }
         if self.current.is_empty() {
@@ -3344,5 +3374,41 @@ mod tests {
         assert!(flags.take_any());
         assert_eq!(flags, NextParagraphLeadingBr::default());
         assert!(!flags.take_any());
+    }
+
+    #[test]
+    fn suppression_seam_state_flushes_and_consumes_flags_independently() {
+        let mut seams = SuppressionSeamState::default();
+        let mut run = Vec::new();
+        let mut finished = Vec::new();
+
+        seams.push(text!("s1"));
+        seams.flush_before_trailing_breaks(&mut run, &mut finished);
+        assert_eq!(finished, vec![text!("s1")]);
+        assert!(run.is_empty());
+
+        run.push(text!("a"));
+        run.push(Element::LineBreak);
+        seams.push(text!("s2"));
+        seams.flush_before_trailing_breaks(&mut run, &mut finished);
+        assert_eq!(run, vec![text!("a"), text!("s2"), Element::LineBreak]);
+
+        let mut target = vec![text!("x")];
+        seams.push(text!("s3"));
+        seams.splice_at(&mut target, 0);
+        assert_eq!(target, vec![text!("s3"), text!("x")]);
+
+        seams.dropped_post_list_break = true;
+        seams.keep_post_list_break = true;
+        seams.wrap_paragraph = true;
+        assert!(seams.take_dropped_post_list_break());
+        assert!(!seams.take_dropped_post_list_break());
+        assert!(seams.keep_post_list_break);
+        assert!(seams.wrap_paragraph);
+        assert!(seams.take_keep_post_list_break());
+        assert!(!seams.take_keep_post_list_break());
+        assert!(seams.wrap_paragraph);
+        assert!(seams.take_wrap_paragraph());
+        assert!(!seams.take_wrap_paragraph());
     }
 }

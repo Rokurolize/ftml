@@ -594,18 +594,31 @@ fn wikidot_nested_div_literal<'t>(
     }
 }
 
-fn try_recover_wikidot_div_literal<'r, 't>(
-    parser: &mut Parser<'r, 't>,
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct DivLiteralRecoveryContext {
     owner_start: usize,
     arguments_empty: bool,
     body_start: BlockBodyStart,
     flag_score: bool,
     follows_inline_structural_close: bool,
     inline_surplus: bool,
+}
+
+fn try_recover_wikidot_div_literal<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    ctx: DivLiteralRecoveryContext,
 ) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
 where
     'r: 't,
 {
+    let DivLiteralRecoveryContext {
+        owner_start,
+        arguments_empty,
+        body_start,
+        flag_score,
+        follows_inline_structural_close,
+        inline_surplus,
+    } = ctx;
     if !parser.settings().layout.legacy() {
         return Ok(None);
     }
@@ -1976,12 +1989,14 @@ fn parse_fn<'r, 't>(
     }
     if let Some(recovered) = try_recover_wikidot_div_literal(
         parser,
-        opener_start,
-        arguments.is_empty(),
-        body_start,
-        flag_score,
-        follows_inline_structural_close,
-        attributed_inline_surplus,
+        DivLiteralRecoveryContext {
+            owner_start: opener_start,
+            arguments_empty: arguments.is_empty(),
+            body_start,
+            flag_score,
+            follows_inline_structural_close,
+            inline_surplus: attributed_inline_surplus,
+        },
     )? {
         return Ok(recovered);
     }

@@ -233,6 +233,46 @@ impl LiteralDivRunState {
     }
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct ExplicitPreState {
+    candidate: bool,
+    suppress_dissolve: bool,
+    dissolved_candidate: bool,
+    started_line: bool,
+}
+
+impl ExplicitPreState {
+    fn suppress(&mut self) {
+        self.suppress_dissolve = true;
+    }
+
+    fn arm_formed(&mut self, started_line: bool) {
+        self.candidate = true;
+        self.started_line = started_line;
+    }
+
+    fn arm_dissolved(&mut self) {
+        self.dissolved_candidate = true;
+    }
+
+    fn take_formed_for_dissolve(&mut self) -> bool {
+        self.candidate = false;
+        self.started_line = false;
+        !self.suppress_dissolve
+    }
+
+    fn take_dissolved_for_dissolve(&mut self) -> bool {
+        self.dissolved_candidate = false;
+        !self.suppress_dissolve
+    }
+
+    fn clear_candidates(&mut self) {
+        self.candidate = false;
+        self.started_line = false;
+        self.dissolved_candidate = false;
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ParagraphStack<'t> {
     wikidot: bool,
@@ -272,11 +312,8 @@ pub struct ParagraphStack<'t> {
     wikidot_bare_after_explicit_list: bool,
     wikidot_stash_br: StashBrState,
     wikidot_anchor_capture: Option<WikidotAnchorCapture<'t>>,
-    wikidot_explicit_pre_candidate: bool,
-    wikidot_suppress_explicit_pre_dissolve: bool,
-    wikidot_dissolved_pre_candidate: bool,
+    explicit_pre: ExplicitPreState,
     wikidot_run_started_at_line_start: bool,
-    wikidot_explicit_pre_started_line: bool,
     wikidot_post_empty_list_break: bool,
     /// fr73: a stamped crossed-pair tail is pending at the next explicit
     /// list: keep the lone gap break instead of the L85 pop. Set from the
@@ -630,9 +667,7 @@ impl<'t> ParagraphStack<'t> {
     }
 
     fn wikidot_dissolve_explicit_pre_candidate(&mut self) {
-        self.wikidot_explicit_pre_candidate = false;
-        self.wikidot_explicit_pre_started_line = false;
-        if self.wikidot_suppress_explicit_pre_dissolve {
+        if !self.explicit_pre.take_formed_for_dissolve() {
             return;
         }
         let len = self.finished.len();
@@ -692,8 +727,7 @@ impl<'t> ParagraphStack<'t> {
     /// paragraph; any real content after the dissolved list keeps it
     /// wrapped. Body gathers suppress this, like the formed rule.
     fn wikidot_dissolve_empty_list_pre_candidate(&mut self) {
-        self.wikidot_dissolved_pre_candidate = false;
-        if self.wikidot_suppress_explicit_pre_dissolve {
+        if !self.explicit_pre.take_dissolved_for_dissolve() {
             return;
         }
         let mut tail = self.finished.len();
@@ -729,7 +763,7 @@ impl<'t> ParagraphStack<'t> {
 
     fn wikidot_note_explicit_pre_candidate(&mut self, pre_attached: bool) {
         if !self.wikidot
-            || self.wikidot_suppress_explicit_pre_dissolve
+            || self.explicit_pre.suppress_dissolve
             || !pre_attached
             || self.finished.len() < 2
         {
@@ -741,17 +775,14 @@ impl<'t> ParagraphStack<'t> {
             Element::Container(ref container)
                 if container.ctype() == ContainerType::Paragraph
         ) {
-            self.wikidot_explicit_pre_candidate = true;
-            self.wikidot_explicit_pre_started_line =
-                self.wikidot_run_started_at_line_start;
+            self.explicit_pre
+                .arm_formed(self.wikidot_run_started_at_line_start);
         }
     }
 
     fn wikidot_clear_post_explicit_list_state(&mut self) {
         self.wikidot_bare_after_explicit_list = false;
-        self.wikidot_explicit_pre_candidate = false;
-        self.wikidot_explicit_pre_started_line = false;
-        self.wikidot_dissolved_pre_candidate = false;
+        self.explicit_pre.clear_candidates();
         self.wikidot_post_empty_list_break = false;
     }
 
@@ -948,21 +979,19 @@ impl<'t> ParagraphStack<'t> {
         if !self.wikidot {
             return;
         }
-        let dissolve = self.wikidot_explicit_pre_candidate
+        let dissolve = self.explicit_pre.candidate
             && !self.wikidot_explicit_pre_is_bold_marker()
             && self.wikidot_explicit_pre_is_plain_text()
             && !self.wikidot_explicit_pre_is_pair_marker()
             && self.wikidot_explicit_pre_is_sameline()
-            && self.wikidot_explicit_pre_started_line;
+            && self.explicit_pre.started_line;
         if attached {
             self.wikidot_pop_post_list_break();
         }
         if dissolve {
             self.wikidot_dissolve_explicit_pre_candidate();
         }
-        self.wikidot_explicit_pre_candidate = false;
-        self.wikidot_explicit_pre_started_line = false;
-        self.wikidot_dissolved_pre_candidate = false;
+        self.explicit_pre.clear_candidates();
     }
 
     fn wikidot_explicit_pre_paragraph(&self) -> Option<&Container<'t>> {
@@ -1050,8 +1079,7 @@ impl<'t> ParagraphStack<'t> {
         attached: bool,
     ) {
         if !self.wikidot
-            || (!self.wikidot_bare_after_explicit_list
-                && !self.wikidot_explicit_pre_candidate)
+            || (!self.wikidot_bare_after_explicit_list && !self.explicit_pre.candidate)
         {
             return;
         }
@@ -1061,7 +1089,7 @@ impl<'t> ParagraphStack<'t> {
         {
             self.wikidot_pop_post_list_break();
         }
-        if self.wikidot_explicit_pre_candidate
+        if self.explicit_pre.candidate
             && Self::wikidot_explicit_pre_dissolver(element, attached)
         {
             self.wikidot_dissolve_explicit_pre_candidate();
@@ -1276,7 +1304,7 @@ impl<'t> ParagraphStack<'t> {
     /// must not run there.
     #[inline]
     pub(crate) fn suppress_wikidot_explicit_pre_dissolve(&mut self) {
-        self.wikidot_suppress_explicit_pre_dissolve = true;
+        self.explicit_pre.suppress();
     }
 
     #[inline]
@@ -2199,7 +2227,7 @@ impl<'t> ParagraphStack<'t> {
                 // the same run. A paragraph break starts a new run.
                 let duplicate_empty_list_break = invisible_block_line
                     && empty_list_break
-                    && !self.wikidot_suppress_explicit_pre_dissolve
+                    && !self.explicit_pre.suppress_dissolve
                     && !paragraph_break_separated
                     && self.wikidot_post_empty_list_break;
                 if !duplicate_empty_list_break {
@@ -2210,7 +2238,7 @@ impl<'t> ParagraphStack<'t> {
                 if empty_list_break {
                     self.wikidot_post_empty_list_break = true;
                     self.wikidot_bare_after_explicit_list = true;
-                    if !self.wikidot_suppress_explicit_pre_dissolve {
+                    if !self.explicit_pre.suppress_dissolve {
                         let len = self.finished.len();
                         if len >= 2
                             && matches!(
@@ -2219,7 +2247,7 @@ impl<'t> ParagraphStack<'t> {
                                     if container.ctype() == ContainerType::Paragraph
                             )
                         {
-                            self.wikidot_dissolved_pre_candidate = true;
+                            self.explicit_pre.arm_dissolved();
                         }
                     }
                 } else if self.wikidot_post_explicit_list_break() {
@@ -3064,10 +3092,10 @@ impl<'t> ParagraphStack<'t> {
 
     pub fn into_result<'r>(mut self) -> ParseResult<'r, 't, Vec<Element<'t>>> {
         self.unwrap_bare_bold_before_explicit_list();
-        if self.wikidot_explicit_pre_candidate {
+        if self.explicit_pre.candidate {
             self.wikidot_dissolve_explicit_pre_candidate();
         }
-        if self.wikidot_dissolved_pre_candidate {
+        if self.explicit_pre.dissolved_candidate {
             self.wikidot_dissolve_empty_list_pre_candidate();
         }
         self.end_paragraph();
@@ -3084,10 +3112,10 @@ impl<'t> ParagraphStack<'t> {
 
     pub fn into_elements(mut self) -> Vec<Element<'t>> {
         self.unwrap_bare_bold_before_explicit_list();
-        if self.wikidot_explicit_pre_candidate {
+        if self.explicit_pre.candidate {
             self.wikidot_dissolve_explicit_pre_candidate();
         }
-        if self.wikidot_dissolved_pre_candidate {
+        if self.explicit_pre.dissolved_candidate {
             self.wikidot_dissolve_empty_list_pre_candidate();
         }
         self.end_paragraph();
@@ -3492,5 +3520,35 @@ mod tests {
         run.range = Some((1, 4));
         assert_eq!(run.take_closable_range(false, 4), Some((1, 4)));
         assert_eq!(run.range, None);
+    }
+
+    #[test]
+    fn explicit_pre_state_preserves_suppression_across_candidate_transitions() {
+        let mut pre = ExplicitPreState::default();
+        pre.arm_formed(true);
+        assert!(pre.candidate);
+        assert!(pre.started_line);
+        assert!(pre.take_formed_for_dissolve());
+        assert!(!pre.candidate);
+        assert!(!pre.started_line);
+
+        pre.arm_dissolved();
+        assert!(pre.take_dissolved_for_dissolve());
+        assert!(!pre.dissolved_candidate);
+
+        pre.arm_formed(true);
+        pre.arm_dissolved();
+        pre.clear_candidates();
+        assert_eq!(pre, ExplicitPreState::default());
+
+        pre.suppress();
+        pre.arm_formed(true);
+        pre.arm_dissolved();
+        assert!(!pre.take_formed_for_dissolve());
+        assert!(!pre.take_dissolved_for_dissolve());
+        assert!(!pre.candidate);
+        assert!(!pre.started_line);
+        assert!(!pre.dissolved_candidate);
+        assert!(pre.suppress_dissolve);
     }
 }

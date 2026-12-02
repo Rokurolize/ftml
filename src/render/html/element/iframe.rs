@@ -77,11 +77,7 @@ pub fn render_html(ctx: &mut HtmlContext, contents: &str, attributes: &Attribute
     render_html_with_tail(ctx, contents, attributes, &[]);
 }
 
-pub fn render_wikidot_inline_html_run(
-    ctx: &mut HtmlContext,
-    elements: &[Element],
-    fold_unmarked_tails: bool,
-) {
+pub fn render_wikidot_inline_html_run(ctx: &mut HtmlContext, elements: &[Element]) {
     let mut index = 0usize;
     while index < elements.len() {
         match &elements[index] {
@@ -94,30 +90,7 @@ pub fn render_wikidot_inline_html_run(
                     .iter()
                     .position(|element| matches!(element, Element::Html { .. }))
                     .unwrap_or(rest.len());
-                let tail = &rest[..next_html];
-                let structural_tail = tail.iter().any(|element| {
-                    matches!(
-                        element,
-                        Element::Text(text)
-                            if text.starts_with(crate::tree::WIKIDOT_HTML_SCOPE_ARTIFACT_MARKER)
-                    )
-                });
-                if structural_tail
-                    || fold_unmarked_tails
-                        && tail.iter().any(|element| {
-                            !matches!(
-                                element,
-                                Element::LineBreak | Element::LineBreaks(_)
-                            )
-                        })
-                {
-                    render_html_with_tail(ctx, contents, attributes, tail);
-                } else {
-                    render_html_with_tail(ctx, contents, attributes, &[]);
-                    for element in tail {
-                        render_element(ctx, element);
-                    }
-                }
+                render_html_with_tail(ctx, contents, attributes, &rest[..next_html]);
                 index += 1 + next_html;
             }
             _ => {

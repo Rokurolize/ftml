@@ -2,8 +2,8 @@
 
 Evidence corpus for crossed inline constructs in the Wikidot layout.
 `probes.json` holds 122 sources; `live-results.json` holds the live Wikidot
-bytes for each, captured twice. See `docs/WikidotInlineNesting.md` for the rule
-these captures pin.
+bytes for each, captured twice. They pin Text_Wiki pairing followed by libtidy's
+inline-stack repair.
 
 The first 63 are the crossed-shell shape set. `m1`-`m8` probe the monospace rule
 directly: they ask when `{{`/`}}` pairs at all, including across an enclosing

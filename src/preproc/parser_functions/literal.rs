@@ -45,12 +45,17 @@ impl LiteralRegionIndex {
             source,
             code_candidates,
         ));
-        collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
-        collect_cross_line_at_ranges(source, &mut ranges);
+        let (has_double_at, has_at_lt) = scan_at_markers(source.as_bytes());
+        if has_double_at {
+            collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
+            collect_cross_line_at_ranges(source, &mut ranges);
+        }
         // Live Wikidot parses @<...>@ with a same-line closer as raw, so
         // preprocessing (typography, comments, whitespace, block scans)
         // must leave its contents alone exactly like @@...@@.
-        collect_same_line_paired_ranges(source, "@<", ">@", &mut ranges);
+        if has_at_lt {
+            collect_same_line_paired_ranges(source, "@<", ">@", &mut ranges);
+        }
         collect_html_literal_ranges(source, &mut ranges);
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
@@ -86,7 +91,10 @@ impl LiteralRegionIndex {
     pub(crate) fn for_parser_functions(source: &str) -> Self {
         let mut ranges = Vec::new();
         collect_parser_function_literal_blocks(source, &mut ranges);
-        collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
+        let (has_double_at, _) = scan_at_markers(source.as_bytes());
+        if has_double_at {
+            collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
+        }
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
         }
@@ -269,6 +277,34 @@ struct LiteralBlock {
     start: usize,
 }
 
+#[inline]
+fn scan_at_markers(bytes: &[u8]) -> (bool, bool) {
+    let mut has_double_at = false;
+    let mut has_at_lt = false;
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b'@' {
+            match bytes[index + 1] {
+                b'@' => {
+                    has_double_at = true;
+                    if has_at_lt {
+                        break;
+                    }
+                }
+                b'<' => {
+                    has_at_lt = true;
+                    if has_double_at {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    (has_double_at, has_at_lt)
+}
+
 fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) {
     let mut offset = 0usize;
     let mut active: Option<LiteralBlock> = None;
@@ -277,7 +313,6 @@ fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) 
         let body = line.strip_suffix('\n').unwrap_or(line);
         let (quote_depth, logical) = quote_depth_and_body(body);
         let logical_start = offset + body.len() - logical.len();
-        let lower = logical.to_ascii_lowercase();
 
         if let Some(block) = active {
             if block.quote_depth > 0 && quote_depth < block.quote_depth {
@@ -286,18 +321,27 @@ fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) 
             } else {
                 let close_depth_matches =
                     block.quote_depth == 0 || quote_depth == block.quote_depth;
-                if close_depth_matches && let Some(close_start) = lower.find(block.close)
+                if close_depth_matches
+                    && find_byte_pair(logical.as_bytes(), b'[', b'[').is_some()
                 {
-                    ranges.push(
-                        block.start..logical_start + close_start + block.close.len(),
-                    );
-                    active = None;
+                    let lower = logical.to_ascii_lowercase();
+                    if let Some(close_start) = lower.find(block.close) {
+                        ranges.push(
+                            block.start..logical_start + close_start + block.close.len(),
+                        );
+                        active = None;
+                    }
                 }
                 offset += line.len();
                 continue;
             }
         }
 
+        if !logical.starts_with("[[") {
+            offset += line.len();
+            continue;
+        }
+        let lower = logical.to_ascii_lowercase();
         if let Some((close, opener_end)) = literal_block(&lower) {
             let block = LiteralBlock {
                 close,

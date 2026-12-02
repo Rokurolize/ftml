@@ -984,7 +984,24 @@ fn push_ellipsis_gap<'t>(
     }
 }
 
+#[inline]
+fn is_outer_candidate_marker(element: &Element<'_>) -> bool {
+    matches!(
+        text(element),
+        Some("**" | "//" | "__" | "--" | ",," | "^^" | "{{" | "##")
+    )
+}
+
 fn repair_fifo_triples_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if elements
+        .iter()
+        .filter(|element| is_outer_candidate_marker(element))
+        .take(2)
+        .count()
+        < 2
+    {
+        return false;
+    }
     let candidates = outer_candidates(elements);
     if candidates.iter().filter(|c| c.is_some()).count() < 2 {
         return false;
@@ -1123,6 +1140,9 @@ fn repair_fifo_triples_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
 }
 
 fn repair_same_family_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(is_outer_candidate_marker) {
+        return false;
+    }
     let candidates = outer_candidates(elements);
     if !candidates.iter().any(|c| {
         c.as_ref()
@@ -1278,6 +1298,9 @@ fn trapped_candidate_orphaned(
 }
 
 fn repair_crossed_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(is_outer_candidate_marker) {
+        return false;
+    }
     let candidates = outer_candidates(elements);
     if !candidates.iter().any(Option::is_some) {
         return false;

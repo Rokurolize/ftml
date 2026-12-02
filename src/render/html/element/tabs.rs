@@ -870,6 +870,411 @@ fn tab_elements_nested_lift<'a, 't>(
     })
 }
 
+struct WikidotTabviewRenderCtx {
+    view_index: usize,
+    depth: usize,
+    multi_tab_recovery: bool,
+    tab_index: usize,
+}
+
+impl WikidotTabviewRenderCtx {
+    fn render_item(
+        &mut self,
+        ctx: &mut HtmlContext,
+        item: &TabViewItem,
+        override_elements: Option<&[Element]>,
+    ) {
+        render_wikidot_tabview_yui_item(
+            ctx,
+            item,
+            &mut self.tab_index,
+            self.view_index,
+            self.multi_tab_recovery,
+            override_elements,
+            self.depth,
+        );
+    }
+}
+
+struct NavsetSpillBreak {
+    item_index: usize,
+    post_start: Option<usize>,
+}
+
+struct WikidotTabviewSpill<'a, 't> {
+    spill_from: usize,
+    spill_break: Option<NavsetSpillBreak>,
+    deferred_lift_break: bool,
+    post_lift_panels: Vec<&'a TabViewItem<'t>>,
+    post_lift_literals: Option<&'a [Element<'t>]>,
+    after_navset_lift_tail: Option<&'a [Element<'t>]>,
+    lift_consumed: bool,
+    close_tail: Option<Vec<Element<'t>>>,
+}
+
+impl<'a, 't> WikidotTabviewSpill<'a, 't> {
+    fn new(item_count: usize) -> Self {
+        WikidotTabviewSpill {
+            spill_from: item_count,
+            spill_break: None,
+            deferred_lift_break: false,
+            post_lift_panels: Vec::new(),
+            post_lift_literals: None,
+            after_navset_lift_tail: None,
+            lift_consumed: false,
+            close_tail: None,
+        }
+    }
+}
+
+struct WikidotTabviewRowTails<'a, 't> {
+    yui_tail: Option<WikidotTabviewRowTail<'a, 't>>,
+    navset_tail: Option<WikidotTabviewRowTail<'a, 't>>,
+    close_tail: Option<WikidotTabviewRowTail<'a, 't>>,
+    navset_break_spill: bool,
+}
+
+fn truncate_row_tail_at_break<'a, 't>(
+    elements: &'a [Element<'t>],
+    tail_index: usize,
+    break_point: Option<&WikidotTabviewBreak>,
+) -> &'a [Element<'t>] {
+    match (break_point, tail_index) {
+        (Some(point), index) if point.item_index == index => match point.run_split {
+            Some((pre_end, _)) => &elements[..pre_end.min(elements.len())],
+            None => elements,
+        },
+        _ => elements,
+    }
+}
+
+fn render_wikidot_tabview_nav(
+    ctx: &mut HtmlContext,
+    items: &[TabViewItem],
+    nav_override: Option<&[(String, Vec<AttributeMap<'static>>)]>,
+) {
+    ctx.html()
+        .ul()
+        .attr(attr!("class" => "yui-nav"))
+        .inner(|ctx| {
+            if let Some(nav) = nav_override {
+                for (tab_index, (label, spans)) in nav.iter().enumerate() {
+                    ctx.html()
+                        .li()
+                        .attr(attr!(
+                            "class" => "selected"; if tab_index == 0,
+                        ))
+                        .inner(|ctx| {
+                            render_wikidot_tab_anchor(ctx, label, spans);
+                        });
+                }
+                return;
+            }
+            let mut tab_index = 0usize;
+            for item in items {
+                let (TabViewItem::Tab(tab) | TabViewItem::Remote(tab)) = item else {
+                    continue;
+                };
+                ctx.html()
+                    .li()
+                    .attr(attr!(
+                        "class" => "selected"; if tab_index == 0,
+                    ))
+                    .inner(|ctx| {
+                        render_wikidot_tab_anchor(
+                            ctx,
+                            &tab.label,
+                            &tab.wikidot_label_spans,
+                        );
+                    });
+                tab_index += 1;
+            }
+        });
+}
+
+fn classify_wikidot_tabview_row_tails<'a, 't>(
+    items: &'a [TabViewItem<'t>],
+    tail: Option<&'a [Element<'t>]>,
+    depth: usize,
+    tab_count: usize,
+    own_lift: Option<NestedTabviewLift<'a, 't>>,
+    break_point: Option<&WikidotTabviewBreak>,
+) -> WikidotTabviewRowTails<'a, 't> {
+    let lift_splits_content = own_lift.is_some();
+    let any_row_tail = (tab_count > 0)
+        .then(|| wikidot_tabview_row_tail_like(items, tail))
+        .flatten();
+    let navset_break_spill = depth >= 1
+        && break_point.is_some_and(|point| {
+            any_row_tail.is_some_and(|tail| tail.index <= point.item_index)
+        });
+    let row_tail = (tab_count > 0 && (break_point.is_none() || lift_splits_content))
+        .then_some(any_row_tail)
+        .flatten();
+    let (yui_tail, navset_tail, close_tail) = match row_tail {
+        Some(_) if matches!(own_lift, Some(NestedTabviewLift::TailToContent { .. })) => {
+            (None, None, None)
+        }
+        Some(row_tail) if row_tail.cut == Some(WikidotRowCut::Collapsible) => {
+            if row_tail.direct && (depth == 0 || own_lift.is_some()) {
+                (None, None, Some(row_tail))
+            } else {
+                (None, Some(row_tail), None)
+            }
+        }
+        Some(row_tail) if row_tail.direct && own_lift.is_none() => {
+            (Some(row_tail), None, None)
+        }
+        Some(row_tail) => (None, Some(row_tail), None),
+        None => (None, None, None),
+    };
+    WikidotTabviewRowTails {
+        yui_tail,
+        navset_tail,
+        close_tail,
+        navset_break_spill,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_wikidot_tabview_content<'a, 't>(
+    ctx: &mut HtmlContext,
+    items: &'a [TabViewItem<'t>],
+    item_lifts: &[Option<NestedTabviewLift<'a, 't>>],
+    tab_count: usize,
+    nested_break: Option<usize>,
+    break_point: Option<&WikidotTabviewBreak>,
+    lift_hoists_tail: bool,
+    tails: &WikidotTabviewRowTails<'a, 't>,
+    render_ctx: &mut WikidotTabviewRenderCtx,
+    spill: &mut WikidotTabviewSpill<'a, 't>,
+) {
+    ctx.html()
+        .div()
+        .attr(attr!("class" => "yui-content"))
+        .inner(|ctx| {
+            if tab_count == 0 {
+                render_wikidot_tabview_content_only(ctx, items);
+                return;
+            }
+            let mut content_end = if let Some(index) = nested_break {
+                index + 1
+            } else if let Some(point) = break_point {
+                if lift_hoists_tail {
+                    point.item_index
+                } else {
+                    point.item_index + 1
+                }
+            } else if let Some(tail) = &tails.close_tail {
+                tail.index.min(items.len())
+            } else if let Some(ytail) = &tails.yui_tail {
+                ytail.index.saturating_add(1).min(items.len())
+            } else if let Some(tail) = &tails.navset_tail {
+                tail.index.min(items.len())
+            } else {
+                items.len()
+            };
+            let mut position = 0usize;
+            while position < content_end {
+                let item = &items[position];
+                if render_ctx.depth == 0 {
+                    if spill.deferred_lift_break {
+                        ctx.push_raw_str("<br>");
+                        spill.deferred_lift_break = false;
+                    }
+                    ctx.arm_wikidot_tabview_lift();
+                }
+                if let Some(ytail) = &tails.yui_tail
+                    && !ytail.wrapper
+                    && position == ytail.index
+                    && let TabViewItem::Content(_) = item
+                {
+                    render_ctx.render_item(
+                        ctx,
+                        item,
+                        Some(wikidot_tabview_row_tail_run(ytail.elements)),
+                    );
+                } else if let Some(point) = break_point
+                    && position == point.item_index
+                    && let Some((pre_end, _)) = point.run_split
+                    && let TabViewItem::Content(elements) = item
+                {
+                    render_ctx.render_item(ctx, item, Some(&elements[..pre_end]));
+                } else {
+                    render_ctx.render_item(ctx, item, None);
+                }
+                if let Some(Some(lift)) = item_lifts.get(position) {
+                    match *lift {
+                        NestedTabviewLift::PanelsToContent { panels } => {
+                            for panel in panels {
+                                render_ctx.render_item(ctx, panel, None);
+                            }
+                            content_end = position + 1;
+                            spill.spill_from = content_end;
+                            spill.lift_consumed = true;
+                        }
+                        NestedTabviewLift::PanelsToNavset {
+                            panels,
+                            tail_after_navset,
+                            literals,
+                        } => {
+                            content_end = position + 1;
+                            spill.spill_from = content_end;
+                            spill.post_lift_panels = panels.iter().collect();
+                            spill.post_lift_literals = literals;
+                            if let Some(tail) = tail_after_navset {
+                                spill.after_navset_lift_tail = Some(tail);
+                            }
+                            spill.lift_consumed = true;
+                        }
+                        NestedTabviewLift::TailToContent { elements } => {
+                            render_elements(ctx, elements);
+                            content_end = position + 1;
+                            spill.spill_from = content_end;
+                            spill.lift_consumed = true;
+                        }
+                    }
+                }
+                if render_ctx.depth == 0 && Some(position) != nested_break {
+                    spill.deferred_lift_break =
+                        flush_wikidot_tabview_lifts(ctx, spill.deferred_lift_break);
+                }
+                position += 1;
+            }
+            if let Some(ytail) = &tails.yui_tail
+                && ytail.wrapper
+            {
+                render_elements(ctx, wikidot_tabview_row_tail_run(ytail.elements));
+            }
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_wikidot_tabview_after_content<'a, 't>(
+    ctx: &mut HtmlContext,
+    items: &'a [TabViewItem<'t>],
+    tail: Option<&'a [Element<'t>]>,
+    trailing: &[Element<'t>],
+    own_lift: Option<NestedTabviewLift<'a, 't>>,
+    lift_hoists_tail: bool,
+    nested_break: Option<usize>,
+    break_point: Option<&WikidotTabviewBreak>,
+    tails: &WikidotTabviewRowTails<'a, 't>,
+    render_ctx: &mut WikidotTabviewRenderCtx,
+    spill: &mut WikidotTabviewSpill<'a, 't>,
+) {
+    if spill.lift_consumed {
+        if let Some(literals) = spill.post_lift_literals {
+            render_elements(ctx, literals);
+        }
+        for panel in &spill.post_lift_panels {
+            render_ctx.render_item(ctx, panel, None);
+        }
+    }
+    if render_ctx.depth == 0 && nested_break.is_some() && !spill.lift_consumed {
+        spill.deferred_lift_break =
+            flush_wikidot_tabview_lifts(ctx, spill.deferred_lift_break);
+        if spill.deferred_lift_break {
+            ctx.push_raw_str("<br>");
+        }
+    }
+    if spill.lift_consumed {
+    } else if let Some(index) = nested_break {
+        for item in &items[index + 1..] {
+            render_ctx.render_item(ctx, item, None);
+        }
+    } else if lift_hoists_tail {
+    } else if let Some(point) = break_point {
+        if tails.navset_break_spill {
+            spill.spill_break = Some(NavsetSpillBreak {
+                item_index: point.item_index,
+                post_start: point.run_split.map(|(_, post)| post),
+            });
+        } else {
+            if let (Some((_, post_start)), Some(item)) =
+                (point.run_split, items.get(point.item_index))
+                && let TabViewItem::Content(elements) = item
+            {
+                render_ctx.render_item(ctx, item, Some(&elements[post_start..]));
+            }
+            for item in &items[point.item_index + 1..] {
+                render_ctx.render_item(ctx, item, None);
+            }
+        }
+    }
+    if let Some(ytail) = &tails.yui_tail
+        && !ytail.wrapper
+    {
+        for item in &items[ytail.index + 1..] {
+            render_ctx.render_item(ctx, item, None);
+        }
+    }
+    if let Some(navset_tail) = &tails.navset_tail {
+        let elements = truncate_row_tail_at_break(
+            navset_tail.elements,
+            navset_tail.index,
+            break_point,
+        );
+        render_elements(ctx, wikidot_tabview_row_tail_run(elements));
+        if own_lift.is_none() {
+            spill.spill_from = navset_tail.index.saturating_add(1).min(items.len());
+        }
+    }
+    if let Some(tail) = tail {
+        let rendered = own_lift.is_some()
+            || tails.yui_tail.is_some_and(|ytail| ytail.wrapper)
+            || tails.navset_tail.is_some_and(|tail| tail.wrapper)
+            || tails.close_tail.is_some_and(|tail| tail.wrapper);
+        if !rendered {
+            render_elements(ctx, wikidot_tabview_row_tail_run(tail));
+        }
+    }
+    for element in trailing {
+        render_element(ctx, element);
+    }
+}
+
+fn render_wikidot_tabview_after_navset<'a, 't>(
+    ctx: &mut HtmlContext,
+    items: &'a [TabViewItem<'t>],
+    render_ctx: &mut WikidotTabviewRenderCtx,
+    spill: &mut WikidotTabviewSpill<'a, 't>,
+) {
+    if let Some(tail) = &spill.close_tail {
+        render_elements(ctx, tail);
+    }
+    if spill.lift_consumed {
+        if let Some(tail) = spill.after_navset_lift_tail {
+            render_elements(ctx, tail);
+        }
+        if render_ctx.depth == 0 {
+            spill.deferred_lift_break =
+                flush_wikidot_tabview_lifts(ctx, spill.deferred_lift_break);
+            if spill.deferred_lift_break {
+                ctx.push_raw_str("<br>");
+            }
+        }
+    }
+    if let Some(spill_break) = &spill.spill_break {
+        if let (Some(post_start), Some(item)) =
+            (spill_break.post_start, items.get(spill_break.item_index))
+            && let TabViewItem::Content(elements) = item
+        {
+            render_ctx.render_item(
+                ctx,
+                item,
+                Some(&elements[post_start.min(elements.len())..]),
+            );
+        }
+        for item in &items[spill_break.item_index + 1..] {
+            render_ctx.render_item(ctx, item, None);
+        }
+    }
+    for item in &items[spill.spill_from.min(items.len())..] {
+        render_ctx.render_item(ctx, item, None);
+    }
+}
+
 fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
     let view_index = ctx.next_wikidot_tabview_index();
     let depth = ctx.wikidot_tabview_depth();
@@ -891,7 +1296,6 @@ fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
             TabViewItem::Content(_) => None,
         })
         .collect();
-    let lift_splits_content = own_lift.is_some();
     let lift_hoists_tail =
         matches!(own_lift, Some(NestedTabviewLift::PanelsToNavset { .. }));
     let id = ctx.random().generate_wikidot_tabview_id();
@@ -902,58 +1306,18 @@ fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
         .iter()
         .filter(|item| matches!(item, TabViewItem::Tab(_) | TabViewItem::Remote(_)))
         .count();
-    let multi_tab_recovery = tab_count > 1;
-    let mut tab_index = 0usize;
-    let mut navset_spill_from = items.len();
-    let mut navset_spill_break: Option<(usize, Option<usize>)> = None;
-    let mut deferred_lift_break = false;
-    let mut navset_post_lift_panels: Vec<&TabViewItem<'_>> = Vec::new();
-    let mut navset_post_lift_literals: Option<&[Element<'_>]> = None;
-    let mut after_navset_lift_tail: Option<&[Element<'_>]> = None;
-    let mut lift_consumed = false;
-    let mut navset_close_tail: Option<Vec<Element<'_>>> = None;
+    let mut render_ctx = WikidotTabviewRenderCtx {
+        view_index,
+        depth,
+        multi_tab_recovery: tab_count > 1,
+        tab_index: 0,
+    };
+    let mut spill = WikidotTabviewSpill::new(items.len());
     ctx.html()
         .div()
         .attr(attr!("id" => &id, "class" => "yui-navset"))
         .inner(|ctx| {
-            ctx.html()
-                .ul()
-                .attr(attr!("class" => "yui-nav"))
-                .inner(|ctx| {
-                    if let Some(nav) = &nav_override {
-                        for (tab_index, (label, spans)) in nav.iter().enumerate() {
-                            ctx.html()
-                                .li()
-                                .attr(attr!(
-                                    "class" => "selected"; if tab_index == 0,
-                                ))
-                                .inner(|ctx| {
-                                    render_wikidot_tab_anchor(ctx, label, spans);
-                                });
-                        }
-                        return;
-                    }
-                    let mut tab_index = 0usize;
-                    for item in items {
-                        let (TabViewItem::Tab(tab) | TabViewItem::Remote(tab)) = item
-                        else {
-                            continue;
-                        };
-                        ctx.html()
-                            .li()
-                            .attr(attr!(
-                                "class" => "selected"; if tab_index == 0,
-                            ))
-                            .inner(|ctx| {
-                                render_wikidot_tab_anchor(
-                                    ctx,
-                                    &tab.label,
-                                    &tab.wikidot_label_spans,
-                                );
-                            });
-                        tab_index += 1;
-                    }
-                });
+            render_wikidot_tabview_nav(ctx, items, nav_override.as_deref());
 
             // A stray escaped `[[/tab]]` inside a nested view's Content run
             // ends that view's `yui-content` at the marker (live leaves the
@@ -966,74 +1330,27 @@ fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
             } else {
                 None
             };
-            // A row-suffix tail of a table cut in one of this view's tabs
-            // (item 84(c); probes `muse-probe-ft84-t-*`). Direct: the cut
-            // table sat at the tab body's top level, so live ejects the tail
-            // out of the panel but keeps it inside `yui-content`, with every
-            // later item spilled into the navset. Nested in a vehicle
-            // (div/note/align): live ends `yui-content` before the tail,
-            // emits the tail in the navset and the later panels after the
-            // navset closes (saved-page probes `muse-probe-ft84r-a-*`).
-            // Suppressed when a stray-lift break already ends the content.
-            let any_row_tail = (tab_count > 0)
-                .then(|| wikidot_tabview_row_tail_like(items, tail))
-                .flatten();
-            // A view that holds both a stray escaped `[[/tab]]` and a
-            // row-suffix tail closes its own navset before the post items
-            // (saved-page probes `muse-probe-ft84r-p4-b10/-b12`).
-            let navset_break_spill = depth >= 1
-                && break_point.as_ref().is_some_and(|point| {
-                    any_row_tail.is_some_and(|tail| tail.index <= point.item_index)
-                });
-            let row_tail = (tab_count > 0
-                && (break_point.is_none() || lift_splits_content))
-                .then_some(any_row_tail)
-                .flatten();
-            let (yui_tail, navset_tail, close_tail) = match row_tail {
-                Some(_)
-                    if matches!(
-                        own_lift,
-                        Some(NestedTabviewLift::TailToContent { .. })
-                    ) =>
-                {
-                    (None, None, None)
-                }
-                Some(row_tail) if row_tail.cut == Some(WikidotRowCut::Collapsible) => {
-                    if row_tail.direct && (depth == 0 || own_lift.is_some()) {
-                        (None, None, Some(row_tail))
-                    } else {
-                        (None, Some(row_tail), None)
-                    }
-                }
-                Some(row_tail) if row_tail.direct && own_lift.is_none() => {
-                    (Some(row_tail), None, None)
-                }
-                Some(row_tail) => (None, Some(row_tail), None),
-                None => (None, None, None),
-            };
-            if let Some(tail) = close_tail {
-                let elements = match (&break_point, tail.index) {
-                    (Some(point), index) if point.item_index == index => {
-                        match point.run_split {
-                            Some((pre_end, _)) => {
-                                &tail.elements[..pre_end.min(tail.elements.len())]
-                            }
-                            None => tail.elements,
-                        }
-                    }
-                    _ => tail.elements,
-                };
-                navset_close_tail = Some(wikidot_tabview_row_tail_run(elements).to_vec());
-                navset_spill_from = if own_lift.is_some() {
+            let tails = classify_wikidot_tabview_row_tails(
+                items,
+                tail,
+                depth,
+                tab_count,
+                own_lift,
+                break_point.as_ref(),
+            );
+            if let Some(close_tail) = &tails.close_tail {
+                let elements = truncate_row_tail_at_break(
+                    close_tail.elements,
+                    close_tail.index,
+                    break_point.as_ref(),
+                );
+                spill.close_tail = Some(wikidot_tabview_row_tail_run(elements).to_vec());
+                spill.spill_from = if own_lift.is_some() {
                     items.len()
                 } else {
-                    tail.index.saturating_add(1).min(items.len())
+                    close_tail.index.saturating_add(1).min(items.len())
                 };
             }
-            // A nested view that ended its own `yui-content` on a row tail
-            // ends this view's content after the item holding it, at every
-            // depth including the outermost (probes
-            // `muse-probe-ft84r-p4-b9/-b10/-b11`).
             let nested_break = items
                 .iter()
                 .position(|item| match item {
@@ -1043,309 +1360,39 @@ fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
                     TabViewItem::Content(_) => false,
                 })
                 .filter(|index| *index + 1 < items.len());
-            let navset_tail = navset_tail.filter(|_| {
-                nested_break.is_none() && (break_point.is_none() || lift_hoists_tail)
-            });
-            ctx.html()
-                .div()
-                .attr(attr!("class" => "yui-content"))
-                .inner(|ctx| {
-                    if tab_count == 0 {
-                        render_wikidot_tabview_content_only(ctx, items);
-                        return;
-                    }
-                    let mut content_end = if let Some(index) = nested_break {
-                        index + 1
-                    } else if let Some(point) = &break_point {
-                        if lift_hoists_tail {
-                            point.item_index
-                        } else {
-                            point.item_index + 1
-                        }
-                    } else if let Some(tail) = &close_tail {
-                        tail.index.min(items.len())
-                    } else if let Some(ytail) = &yui_tail {
-                        ytail.index.saturating_add(1).min(items.len())
-                    } else if let Some(tail) = &navset_tail {
-                        tail.index.min(items.len())
-                    } else {
-                        items.len()
-                    };
-                    let mut position = 0usize;
-                    while position < content_end {
-                        let item = &items[position];
-                        if depth == 0 {
-                            if deferred_lift_break {
-                                ctx.push_raw_str("<br>");
-                                deferred_lift_break = false;
-                            }
-                            ctx.arm_wikidot_tabview_lift();
-                        }
-                        if let Some(ytail) = &yui_tail
-                            && !ytail.wrapper
-                            && position == ytail.index
-                            && let TabViewItem::Content(_) = item
-                        {
-                            render_wikidot_tabview_yui_item(
-                                ctx,
-                                item,
-                                &mut tab_index,
-                                view_index,
-                                multi_tab_recovery,
-                                Some(wikidot_tabview_row_tail_run(ytail.elements)),
-                                depth,
-                            );
-                        } else if let Some(point) = &break_point
-                            && position == point.item_index
-                            && let Some((pre_end, _)) = point.run_split
-                            && let TabViewItem::Content(elements) = item
-                        {
-                            render_wikidot_tabview_yui_item(
-                                ctx,
-                                item,
-                                &mut tab_index,
-                                view_index,
-                                multi_tab_recovery,
-                                Some(&elements[..pre_end]),
-                                depth,
-                            );
-                        } else {
-                            render_wikidot_tabview_yui_item(
-                                ctx,
-                                item,
-                                &mut tab_index,
-                                view_index,
-                                multi_tab_recovery,
-                                None,
-                                depth,
-                            );
-                        }
-                        if let Some(Some(lift)) = item_lifts.get(position) {
-                            match *lift {
-                                NestedTabviewLift::PanelsToContent { panels } => {
-                                    for panel in panels {
-                                        render_wikidot_tabview_yui_item(
-                                            ctx,
-                                            panel,
-                                            &mut tab_index,
-                                            view_index,
-                                            multi_tab_recovery,
-                                            None,
-                                            depth,
-                                        );
-                                    }
-                                    content_end = position + 1;
-                                    navset_spill_from = content_end;
-                                    lift_consumed = true;
-                                }
-                                NestedTabviewLift::PanelsToNavset {
-                                    panels,
-                                    tail_after_navset,
-                                    literals,
-                                } => {
-                                    content_end = position + 1;
-                                    navset_spill_from = content_end;
-                                    navset_post_lift_panels = panels.iter().collect();
-                                    navset_post_lift_literals = literals;
-                                    if let Some(tail) = tail_after_navset {
-                                        after_navset_lift_tail = Some(tail);
-                                    }
-                                    lift_consumed = true;
-                                }
-                                NestedTabviewLift::TailToContent { elements } => {
-                                    render_elements(ctx, elements);
-                                    content_end = position + 1;
-                                    navset_spill_from = content_end;
-                                    lift_consumed = true;
-                                }
-                            }
-                        }
-                        if depth == 0 && Some(position) != nested_break {
-                            deferred_lift_break =
-                                flush_wikidot_tabview_lifts(ctx, deferred_lift_break);
-                        }
-                        position += 1;
-                    }
-                    if let Some(ytail) = &yui_tail
-                        && ytail.wrapper
-                    {
-                        render_elements(
-                            ctx,
-                            wikidot_tabview_row_tail_run(ytail.elements),
-                        );
-                    }
-                });
-            if lift_consumed {
-                if let Some(literals) = navset_post_lift_literals {
-                    render_elements(ctx, literals);
-                }
-                for panel in &navset_post_lift_panels {
-                    render_wikidot_tabview_yui_item(
-                        ctx,
-                        panel,
-                        &mut tab_index,
-                        view_index,
-                        multi_tab_recovery,
-                        None,
-                        depth,
-                    );
-                }
-            }
-            // Lifted markers queued by a nested item that ended this content
-            // flush after the content div (live: `<br>[[/tab]]<br>` before
-            // the spilled panels).
-            if depth == 0 && nested_break.is_some() && !lift_consumed {
-                deferred_lift_break =
-                    flush_wikidot_tabview_lifts(ctx, deferred_lift_break);
-                if deferred_lift_break {
-                    ctx.push_raw_str("<br>");
-                }
-            }
-            if lift_consumed {
-            } else if let Some(index) = nested_break {
-                for item in &items[index + 1..] {
-                    render_wikidot_tabview_yui_item(
-                        ctx,
-                        item,
-                        &mut tab_index,
-                        view_index,
-                        multi_tab_recovery,
-                        None,
-                        depth,
-                    );
-                }
-            } else if lift_hoists_tail {
-            } else if let Some(point) = &break_point {
-                if navset_break_spill {
-                    navset_spill_break =
-                        Some((point.item_index, point.run_split.map(|(_, post)| post)));
-                } else {
-                    if let (Some((_, post_start)), Some(item)) =
-                        (point.run_split, items.get(point.item_index))
-                        && let TabViewItem::Content(elements) = item
-                    {
-                        render_wikidot_tabview_yui_item(
-                            ctx,
-                            item,
-                            &mut tab_index,
-                            view_index,
-                            multi_tab_recovery,
-                            Some(&elements[post_start..]),
-                            depth,
-                        );
-                    }
-                    for item in &items[point.item_index + 1..] {
-                        render_wikidot_tabview_yui_item(
-                            ctx,
-                            item,
-                            &mut tab_index,
-                            view_index,
-                            multi_tab_recovery,
-                            None,
-                            depth,
-                        );
-                    }
-                }
-            }
-            if let Some(ytail) = &yui_tail
-                && !ytail.wrapper
-            {
-                for item in &items[ytail.index + 1..] {
-                    render_wikidot_tabview_yui_item(
-                        ctx,
-                        item,
-                        &mut tab_index,
-                        view_index,
-                        multi_tab_recovery,
-                        None,
-                        depth,
-                    );
-                }
-            }
-            if let Some(tail) = &navset_tail {
-                let elements = match (&break_point, tail.index) {
-                    (Some(point), index) if point.item_index == index => {
-                        match point.run_split {
-                            Some((pre_end, _)) => {
-                                &tail.elements[..pre_end.min(tail.elements.len())]
-                            }
-                            None => tail.elements,
-                        }
-                    }
-                    _ => tail.elements,
-                };
-                render_elements(ctx, wikidot_tabview_row_tail_run(elements));
-                if own_lift.is_none() {
-                    navset_spill_from = tail.index.saturating_add(1).min(items.len());
-                }
-            }
-            if let Some(tail) = tail {
-                let rendered = own_lift.is_some()
-                    || yui_tail.is_some_and(|ytail| ytail.wrapper)
-                    || navset_tail.is_some_and(|tail| tail.wrapper)
-                    || close_tail.is_some_and(|tail| tail.wrapper);
-                if !rendered {
-                    let tail = wikidot_tabview_row_tail_run(tail);
-                    render_elements(ctx, tail);
-                }
-            }
-            for element in trailing {
-                render_element(ctx, element);
-            }
+            let tails = WikidotTabviewRowTails {
+                navset_tail: tails.navset_tail.filter(|_| {
+                    nested_break.is_none() && (break_point.is_none() || lift_hoists_tail)
+                }),
+                ..tails
+            };
+            render_wikidot_tabview_content(
+                ctx,
+                items,
+                &item_lifts,
+                tab_count,
+                nested_break,
+                break_point.as_ref(),
+                lift_hoists_tail,
+                &tails,
+                &mut render_ctx,
+                &mut spill,
+            );
+            render_wikidot_tabview_after_content(
+                ctx,
+                items,
+                tail,
+                trailing,
+                own_lift,
+                lift_hoists_tail,
+                nested_break,
+                break_point.as_ref(),
+                &tails,
+                &mut render_ctx,
+                &mut spill,
+            );
         });
-    if let Some(tail) = &navset_close_tail {
-        render_elements(ctx, tail);
-    }
-    if lift_consumed {
-        if let Some(tail) = after_navset_lift_tail {
-            render_elements(ctx, tail);
-        }
-        if depth == 0 {
-            deferred_lift_break = flush_wikidot_tabview_lifts(ctx, deferred_lift_break);
-            if deferred_lift_break {
-                ctx.push_raw_str("<br>");
-            }
-        }
-    }
-    if let Some((index, post_start)) = navset_spill_break {
-        if let (Some(post_start), Some(item)) = (post_start, items.get(index))
-            && let TabViewItem::Content(elements) = item
-        {
-            render_wikidot_tabview_yui_item(
-                ctx,
-                item,
-                &mut tab_index,
-                view_index,
-                multi_tab_recovery,
-                Some(&elements[post_start.min(elements.len())..]),
-                depth,
-            );
-        }
-        for item in &items[index + 1..] {
-            render_wikidot_tabview_yui_item(
-                ctx,
-                item,
-                &mut tab_index,
-                view_index,
-                multi_tab_recovery,
-                None,
-                depth,
-            );
-        }
-    }
-    // A vehicle-nested row tail ends the whole navset in live: the later
-    // panels render after it (saved-page probes `muse-probe-ft84r-a-*`).
-    for item in &items[navset_spill_from.min(items.len())..] {
-        render_wikidot_tabview_yui_item(
-            ctx,
-            item,
-            &mut tab_index,
-            view_index,
-            multi_tab_recovery,
-            None,
-            depth,
-        );
-    }
+    render_wikidot_tabview_after_navset(ctx, items, &mut render_ctx, &mut spill);
     ctx.set_wikidot_tabview_depth(depth);
 }
 

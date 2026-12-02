@@ -83,6 +83,25 @@ impl StashBrState {
     }
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct NextParagraphLeadingBr {
+    math: bool,
+    toc: bool,
+    quote_boundary: bool,
+}
+
+impl NextParagraphLeadingBr {
+    fn take_any(&mut self) -> bool {
+        let triggered = self.math || self.toc || self.quote_boundary;
+        *self = Self::default();
+        triggered
+    }
+
+    fn take_quote_boundary(&mut self) -> bool {
+        std::mem::take(&mut self.quote_boundary)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ParagraphStack<'t> {
     wikidot: bool,
@@ -140,16 +159,12 @@ pub struct ParagraphStack<'t> {
     wikidot_run_started_at_line_start: bool,
     wikidot_explicit_pre_started_line: bool,
     wikidot_post_empty_list_break: bool,
-    /// After `[[/math]]`, some closer-line whitespace tails make live's next
-    /// wrapped paragraph start with `<br />` before the following text.
-    wikidot_math_next_paragraph_leads_with_br: bool,
     /// fr73: a stamped crossed-pair tail is pending at the next explicit
     /// list: keep the lone gap break instead of the L85 pop. Set from the
     /// paragraph driver (which reads the parser signal); consumed by the
     /// next explicit-list push.
     keep_lone_break_before_list: bool,
-    wikidot_toc_next_paragraph_leads_with_br: bool,
-    wikidot_quote_boundary_next_paragraph_leads_with_br: bool,
+    next_paragraph_leading_br: NextParagraphLeadingBr,
     wikidot_row_suffix_break: bool,
 
     finished: Vec<Element<'t>>,
@@ -945,7 +960,7 @@ impl<'t> ParagraphStack<'t> {
 
     #[inline]
     pub(crate) fn set_wikidot_toc_next_paragraph_leads_with_br(&mut self, value: bool) {
-        self.wikidot_toc_next_paragraph_leads_with_br = value;
+        self.next_paragraph_leading_br.toc = value;
     }
 
     #[inline]
@@ -953,7 +968,7 @@ impl<'t> ParagraphStack<'t> {
         &mut self,
         value: bool,
     ) {
-        self.wikidot_quote_boundary_next_paragraph_leads_with_br = value;
+        self.next_paragraph_leading_br.quote_boundary = value;
     }
 
     #[inline]
@@ -1214,11 +1229,11 @@ impl<'t> ParagraphStack<'t> {
         if elements.is_empty() {
             return;
         }
-        if self.wikidot && self.wikidot_quote_boundary_next_paragraph_leads_with_br {
-            self.wikidot_quote_boundary_next_paragraph_leads_with_br = false;
-            if !matches!(elements.first(), Some(Element::LineBreak)) {
-                elements.insert(0, Element::LineBreak);
-            }
+        if self.wikidot
+            && self.next_paragraph_leading_br.take_quote_boundary()
+            && !matches!(elements.first(), Some(Element::LineBreak))
+        {
+            elements.insert(0, Element::LineBreak);
         }
         let paragraph = Element::Container(Container::new(
             ContainerType::Paragraph,
@@ -1899,7 +1914,7 @@ impl<'t> ParagraphStack<'t> {
                 return;
             }
             if self.current.is_empty() {
-                self.wikidot_toc_next_paragraph_leads_with_br = false;
+                self.next_paragraph_leading_br.toc = false;
             }
             if self.wikidot {
                 if matches!(
@@ -1909,9 +1924,9 @@ impl<'t> ParagraphStack<'t> {
                         ..
                     }
                 ) {
-                    self.wikidot_math_next_paragraph_leads_with_br = true;
+                    self.next_paragraph_leading_br.math = true;
                 } else if !matches!(&element, Element::Math { .. }) {
-                    self.wikidot_math_next_paragraph_leads_with_br = false;
+                    self.next_paragraph_leading_br.math = false;
                 }
             }
             let invisible_block_line = self.wikidot && element == Element::LineBreak;
@@ -2570,23 +2585,11 @@ impl<'t> ParagraphStack<'t> {
             return None;
         }
 
-        if self.wikidot && self.wikidot_math_next_paragraph_leads_with_br {
-            self.wikidot_math_next_paragraph_leads_with_br = false;
-            if !matches!(self.current.first(), Some(Element::LineBreak)) {
-                self.current.insert(0, Element::LineBreak);
-            }
-        }
-        if self.wikidot && self.wikidot_toc_next_paragraph_leads_with_br {
-            self.wikidot_toc_next_paragraph_leads_with_br = false;
-            if !matches!(self.current.first(), Some(Element::LineBreak)) {
-                self.current.insert(0, Element::LineBreak);
-            }
-        }
-        if self.wikidot && self.wikidot_quote_boundary_next_paragraph_leads_with_br {
-            self.wikidot_quote_boundary_next_paragraph_leads_with_br = false;
-            if !matches!(self.current.first(), Some(Element::LineBreak)) {
-                self.current.insert(0, Element::LineBreak);
-            }
+        if self.wikidot
+            && self.next_paragraph_leading_br.take_any()
+            && !matches!(self.current.first(), Some(Element::LineBreak))
+        {
+            self.current.insert(0, Element::LineBreak);
         }
 
         let elements = mem::take(&mut self.current);
@@ -2888,7 +2891,7 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
         if self.current.is_empty() {
-            self.wikidot_toc_next_paragraph_leads_with_br = false;
+            self.next_paragraph_leading_br.toc = false;
         }
         let unwrapped = self.current_unwrapped && !self.current.is_empty();
         let literal_div_line = self.wikidot_literal_div_line;
@@ -3322,5 +3325,24 @@ mod tests {
         assert_eq!(state, StashBrState::AfterBlank);
         assert!(state.take_needs_leading_break());
         assert_eq!(state, StashBrState::Unarmed);
+    }
+
+    #[test]
+    fn next_paragraph_leading_br_tracks_and_clears_triggers() {
+        let mut flags = NextParagraphLeadingBr::default();
+        assert!(!flags.take_any());
+        assert!(!flags.take_quote_boundary());
+
+        flags.math = true;
+        flags.toc = true;
+        flags.quote_boundary = true;
+        assert!(flags.take_quote_boundary());
+        assert!(!flags.take_quote_boundary());
+        assert!(flags.math);
+        assert!(flags.toc);
+
+        assert!(flags.take_any());
+        assert_eq!(flags, NextParagraphLeadingBr::default());
+        assert!(!flags.take_any());
     }
 }

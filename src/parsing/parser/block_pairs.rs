@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crate::data::PageInfo;
 use crate::layout::Layout;
+use crate::parsing::rule::impls::block::BlockKind;
 use crate::parsing::rule::impls::{
     get_block_rule_with_name_for_layout, head_seam_forms_block, head_word_never_resolves,
 };
@@ -421,18 +422,16 @@ impl WikidotLineRuns {
 
 #[cfg(test)]
 thread_local! {
-    static RECORDED_BLOCKS: std::cell::RefCell<Vec<(String, usize, usize)>> =
+    static RECORDED_BLOCKS: std::cell::RefCell<Vec<(BlockKind, usize, usize)>> =
         const { std::cell::RefCell::new(Vec::new()) };
     static RECORDER_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
-pub(crate) fn record_formed_block(name: &str, opener_start: usize, end: usize) {
+pub(crate) fn record_formed_block(kind: BlockKind, opener_start: usize, end: usize) {
     if RECORDER_ENABLED.with(|enabled| enabled.get()) {
         RECORDED_BLOCKS.with(|recorded| {
-            recorded
-                .borrow_mut()
-                .push((name.to_string(), opener_start, end));
+            recorded.borrow_mut().push((kind, opener_start, end));
         });
     }
 }
@@ -444,7 +443,7 @@ pub(crate) fn recorder_enable() {
 }
 
 #[cfg(test)]
-pub(crate) fn recorder_take() -> Vec<(String, usize, usize)> {
+pub(crate) fn recorder_take() -> Vec<(BlockKind, usize, usize)> {
     RECORDER_ENABLED.with(|enabled| enabled.set(false));
     RECORDED_BLOCKS.with(|recorded| std::mem::take(&mut *recorded.borrow_mut()))
 }
@@ -1085,7 +1084,7 @@ impl<'t> Scanner<'t> {
             let Some(head) = self.read_head(index, false) else {
                 continue;
             };
-            if self.classify(&head) != Some("block-html")
+            if self.classify(&head) != Some(BlockKind::Html)
                 || !crate::parsing::wikidot_block_shapes::wikidot_crossed_html_pair_lower(
                     &lower,
                     self.tokens[index].span.start,
@@ -1627,7 +1626,7 @@ impl<'t> Scanner<'t> {
         }
     }
 
-    fn classify(&self, head: &HeadRead) -> Option<&'static str> {
+    fn classify(&self, head: &HeadRead) -> Option<BlockKind> {
         let block = get_block_rule_with_name_for_layout(&head.name, Layout::Wikidot)?;
         let actionable = if head.borrowed {
             true
@@ -1645,23 +1644,23 @@ impl<'t> Scanner<'t> {
         if head.flag_score && !block.accepts_score() {
             return None;
         }
-        Some(block.name())
+        Some(block.kind())
     }
 
-    fn kind_of(rule_name: &str) -> Option<WikidotBlockKind> {
-        Some(match rule_name {
-            "block-div" => WikidotBlockKind::Div,
-            "block-collapsible" => WikidotBlockKind::Collapsible,
-            "block-note" => WikidotBlockKind::Note,
-            "block-align-center" => WikidotBlockKind::AlignCenter,
-            "block-align-right" => WikidotBlockKind::AlignRight,
-            "block-align-left" => WikidotBlockKind::AlignLeft,
-            "block-align-justify" => WikidotBlockKind::AlignJustify,
-            "block-tabview" => WikidotBlockKind::TabView,
-            "block-tab" => WikidotBlockKind::Tab,
-            "block-table" => WikidotBlockKind::Table,
-            "block-table-row" => WikidotBlockKind::Row,
-            "block-table-cell-regular" | "block-table-cell-header" => {
+    fn kind_of(kind: BlockKind) -> Option<WikidotBlockKind> {
+        Some(match kind {
+            BlockKind::Div => WikidotBlockKind::Div,
+            BlockKind::Collapsible => WikidotBlockKind::Collapsible,
+            BlockKind::Note => WikidotBlockKind::Note,
+            BlockKind::AlignCenter => WikidotBlockKind::AlignCenter,
+            BlockKind::AlignRight => WikidotBlockKind::AlignRight,
+            BlockKind::AlignLeft => WikidotBlockKind::AlignLeft,
+            BlockKind::AlignJustify => WikidotBlockKind::AlignJustify,
+            BlockKind::TabView => WikidotBlockKind::TabView,
+            BlockKind::Tab => WikidotBlockKind::Tab,
+            BlockKind::Table => WikidotBlockKind::Table,
+            BlockKind::TableRow => WikidotBlockKind::Row,
+            BlockKind::TableCellRegular | BlockKind::TableCellHeader => {
                 WikidotBlockKind::Cell
             }
             _ => return None,
@@ -2935,41 +2934,41 @@ impl<'t> Scanner<'t> {
         let Some(head) = self.read_head(i, false) else {
             return i + 1;
         };
-        let Some(rule_name) = self.classify(&head) else {
+        let Some(rule_kind) = self.classify(&head) else {
             return i + 1;
         };
         if head.name_fused
             && matches!(
-                rule_name,
-                "block-div"
-                    | "block-table"
-                    | "block-tabview"
-                    | "block-note"
-                    | "block-align-left"
-                    | "block-align-right"
-                    | "block-align-center"
-                    | "block-align-justify"
+                rule_kind,
+                BlockKind::Div
+                    | BlockKind::Table
+                    | BlockKind::TabView
+                    | BlockKind::Note
+                    | BlockKind::AlignLeft
+                    | BlockKind::AlignRight
+                    | BlockKind::AlignCenter
+                    | BlockKind::AlignJustify
             )
         {
             return i + 1;
         }
-        if rule_name == "block-note" && head.has_args {
+        if rule_kind == BlockKind::Note && head.has_args {
             self.reprocess_head_segments(&head, end, depth, events);
             return head.head_end;
         }
-        if rule_name == "block-iframe"
+        if rule_kind == BlockKind::Iframe
             && let Some(range) = self.iframe_greedy_tail_range(i, &head)
         {
             self.greedy_ranges.push(range);
             return self.token_at_or_after(range.1);
         }
-        if let Some(kind) = Self::kind_of(rule_name)
+        if let Some(kind) = Self::kind_of(rule_kind)
             && kind.footnote_zone_gated()
             && self.in_footnote_first_line(self.tokens[i].span.start)
         {
             return head.head_end;
         }
-        match Self::kind_of(rule_name) {
+        match Self::kind_of(rule_kind) {
             Some(WikidotBlockKind::Table) => {
                 if self.on_single_line_content_line(i) {
                     return head.head_end;
@@ -3025,13 +3024,13 @@ impl<'t> Scanner<'t> {
                 head.head_end
             }
             _ => {
-                if rule_name == "block-module"
+                if rule_kind == BlockKind::Module
                     && self.line_prefix_clean(i)
                     && let Some(next) = self.module_skip(i, &head, end)
                 {
                     return next;
                 }
-                if rule_name == "block-footnote"
+                if rule_kind == BlockKind::Footnote
                     && self.footnote_body_depth == 0
                     && let Some(FootnoteBodySpan {
                         body_start,
@@ -3069,7 +3068,7 @@ impl<'t> Scanner<'t> {
         if self.vanishing_div_closers.contains(&i) {
             return head.head_end;
         }
-        let Some(rule_name) = self.classify(&head) else {
+        let Some(rule_kind) = self.classify(&head) else {
             return i + 1;
         };
         if let Some(
@@ -3080,7 +3079,7 @@ impl<'t> Scanner<'t> {
             | WikidotBlockKind::AlignJustify
             | WikidotBlockKind::Collapsible
             | WikidotBlockKind::Note),
-        ) = Self::kind_of(rule_name)
+        ) = Self::kind_of(rule_kind)
             && !(kind == WikidotBlockKind::Collapsible
                 && self
                     .crossed_html_host_closers
@@ -3600,14 +3599,14 @@ fn pair_nest(evs: &[&Event]) -> Vec<(usize, usize)> {
 impl<'t> Scanner<'t> {
     fn read_kind_head(&self, pos: usize, kind: WikidotBlockKind) -> Option<HeadRead> {
         let head = self.read_head(pos, false)?;
-        let rule_name = self.classify(&head)?;
-        (Self::kind_of(rule_name) == Some(kind)).then_some(head)
+        let rule_kind = self.classify(&head)?;
+        (Self::kind_of(rule_kind) == Some(kind)).then_some(head)
     }
 
     fn read_kind_closer(&self, pos: usize, kind: WikidotBlockKind) -> Option<HeadRead> {
         let head = self.read_head(pos, true)?;
-        let rule_name = self.classify(&head)?;
-        (Self::kind_of(rule_name) == Some(kind)).then_some(head)
+        let rule_kind = self.classify(&head)?;
+        (Self::kind_of(rule_kind) == Some(kind)).then_some(head)
     }
 
     fn skip_structure_space(&self, pos: usize, limit: usize) -> Option<usize> {
@@ -3791,10 +3790,10 @@ impl<'t> Scanner<'t> {
             }
         }
         let head = self.read_head(j, false)?;
-        let Some(rule_name) = self.classify(&head) else {
+        let Some(rule_kind) = self.classify(&head) else {
             return Some(j + 1);
         };
-        match Self::kind_of(rule_name) {
+        match Self::kind_of(rule_kind) {
             Some(WikidotBlockKind::Table) => {
                 match self.measure_table(j, &head, limit, depth + 1) {
                     Some(measure) => Some(measure.end),
@@ -3817,12 +3816,12 @@ impl<'t> Scanner<'t> {
                 }
             }
             _ => {
-                if rule_name == "block-footnote" {
+                if rule_kind == BlockKind::Footnote {
                     match self.measure_footnote(&head, limit, depth) {
                         Some(span) => Some(span.after),
                         None => Some(head.head_end),
                     }
-                } else if rule_name == "block-module"
+                } else if rule_kind == BlockKind::Module
                     && skip_module_bodies
                     && self.line_prefix_clean(j)
                 {
@@ -3853,7 +3852,7 @@ impl<'t> Scanner<'t> {
                 Token::LeftBlock | Token::LeftBlockStar => {
                     let inner = self.read_head(j, false);
                     if inner.as_ref().and_then(|inner| self.classify(inner))
-                        == Some("block-footnote")
+                        == Some(BlockKind::Footnote)
                     {
                         j = inner?.head_end;
                     } else {
@@ -3862,7 +3861,7 @@ impl<'t> Scanner<'t> {
                 }
                 Token::LeftBlockEnd => {
                     if let Some(close) = self.read_head(j, true) {
-                        if self.classify(&close) == Some("block-footnote") {
+                        if self.classify(&close) == Some(BlockKind::Footnote) {
                             return Some(FootnoteBodySpan {
                                 body_start: head.head_end,
                                 body_end: j,
@@ -4217,11 +4216,11 @@ impl<'t> Scanner<'t> {
                         j += 1;
                         continue;
                     };
-                    let Some(rule_name) = self.classify(&thead) else {
+                    let Some(rule_kind) = self.classify(&thead) else {
                         j += 1;
                         continue;
                     };
-                    match Self::kind_of(rule_name) {
+                    match Self::kind_of(rule_kind) {
                         Some(WikidotBlockKind::TabView) => {
                             if self.tabview_banned(j) || !self.line_prefix_clean(j) {
                                 j = thead.head_end;
@@ -5206,12 +5205,13 @@ mod tests {
 
             let mut descent: BTreeMap<WikidotBlockKind, BTreeSet<(usize, usize)>> =
                 BTreeMap::new();
-            let mut seen: BTreeSet<(String, usize, usize)> = BTreeSet::new();
-            for (name, start, end) in recorded {
-                if !seen.insert((name.clone(), start, end)) {
+            let mut seen: std::collections::HashSet<(BlockKind, usize, usize)> =
+                std::collections::HashSet::new();
+            for (block_kind, start, end) in recorded {
+                if !seen.insert((block_kind, start, end)) {
                     continue;
                 }
-                if let Some(kind) = Scanner::kind_of(&name) {
+                if let Some(kind) = Scanner::kind_of(block_kind) {
                     descent.entry(kind).or_default().insert((start, end));
                 }
             }

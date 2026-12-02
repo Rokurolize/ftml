@@ -1051,7 +1051,7 @@ where
 
     if parser.settings().layout.legacy()
         && parser.in_wikidot_bibliography_body()
-        && bibliography_order::block_rule_cannot_form_in_bibliography_body(block.name)
+        && bibliography_order::block_rule_cannot_form_in_bibliography_body(block.kind())
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -1124,7 +1124,7 @@ where
     #[cfg(test)]
     if result.is_ok() {
         crate::parsing::parser::block_pairs::record_formed_block(
-            block.name,
+            block.kind(),
             block_opener_start,
             parser.current().span.start,
         );

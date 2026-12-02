@@ -6546,20 +6546,14 @@ where
         }
 
         let previous_cursor = self.quote_body_cursor();
-        let previous_shallower_li = self.take_wikidot_quote_boundary_shallower_li();
-        let previous_shallower_text = self.take_wikidot_quote_boundary_shallower_text();
-        let (previous_blank_in_li_body, previous_blank_in_li_body_quoted) =
-            self.take_wikidot_quote_boundary_blank_in_li_body();
-        let previous_evaporation = self.take_wikidot_quote_boundary_evaporation();
-        if has_shallower_li_close {
-            self.set_wikidot_quote_boundary_shallower_li();
-        }
-        if has_shallower_text_line {
-            self.set_wikidot_quote_boundary_shallower_text();
-        }
-        if has_shallower_evaporation {
-            self.set_wikidot_quote_boundary_evaporation();
-        }
+        let previous_body_mode = self.replace_wikidot_quote_boundary_body_mode(
+            crate::parsing::parser::QuoteBoundaryBodyMode {
+                shallower_li: has_shallower_li_close,
+                shallower_text: has_shallower_text_line,
+                evaporation: has_shallower_evaporation,
+                ..Default::default()
+            },
+        );
         if literal_residual_quotes {
             self.install_quote_body_cursor_with_literal_residuals(required_depth);
         } else {
@@ -6584,24 +6578,7 @@ where
         }
         self.set_quote_boundary_closes_body(previous_boundary_policy);
         self.set_quote_body_cursor(previous_cursor);
-        let _ = self.take_wikidot_quote_boundary_shallower_li();
-        if previous_shallower_li {
-            self.set_wikidot_quote_boundary_shallower_li();
-        }
-        let _ = self.take_wikidot_quote_boundary_shallower_text();
-        if previous_shallower_text {
-            self.set_wikidot_quote_boundary_shallower_text();
-        }
-        let _ = self.take_wikidot_quote_boundary_blank_in_li_body();
-        if previous_blank_in_li_body {
-            self.set_wikidot_quote_boundary_blank_in_li_body(
-                previous_blank_in_li_body_quoted,
-            );
-        }
-        let _ = self.take_wikidot_quote_boundary_evaporation();
-        if previous_evaporation {
-            self.set_wikidot_quote_boundary_evaporation();
-        }
+        self.restore_wikidot_quote_boundary_body_mode(previous_body_mode);
 
         match result {
             Ok(success) => {

@@ -176,6 +176,47 @@ fn malformed_and_escaped_comment_lookalikes_remain_authored_bytes() {
     }
 }
 
+const COMMENT_SEAM_REFERENCES: &str =
+    include_str!("fixtures/wikidot-parity/references-20260816-02.jsonl");
+
+fn frozen_page_preview_body(case_id: &str) -> String {
+    for line in COMMENT_SEAM_REFERENCES.lines() {
+        let reference: serde_json::Value =
+            serde_json::from_str(line).expect("frozen reference is valid JSON");
+        if reference["syntax_case"]["case_id"] == case_id {
+            let raw_html = reference["raw_html"]
+                .as_str()
+                .expect("frozen raw HTML is a string");
+            return raw_html
+                .strip_prefix("\n\n")
+                .and_then(|body| body.strip_suffix('\n'))
+                .expect("frozen PagePreview body uses its recorded root whitespace")
+                .to_owned();
+        }
+    }
+    panic!("missing frozen reference case: {case_id}");
+}
+
+#[test]
+fn comment_joined_css_javascript_matches_frozen_live_bytes() {
+    for (case_id, source) in [
+        (
+            "tests--fixtures--parity-gaps--comment-style-javascript-seam",
+            "[[span style=\"background:url(java[!--x--]script:alert(1))\"]]X[[/span]]\n",
+        ),
+        (
+            "tests--fixtures--parity-gaps--comment-style-unicode-javascript-seam",
+            "[[span style=\"background:雪java[!--x--]script:alert(1)\"]]X[[/span]]\n",
+        ),
+    ] {
+        assert_eq!(
+            render_wikidot(source),
+            frozen_page_preview_body(case_id),
+            "{case_id}",
+        );
+    }
+}
+
 #[test]
 fn elision_preserves_regular_block_names_but_can_create_parser_function_fallbacks() {
     for source in [

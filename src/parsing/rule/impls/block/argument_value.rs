@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::BlockRule;
+use super::{BlockKind, BlockRule};
 use crate::parsing::collect::{
     CommentElidedText, consume_iftags_segment, consume_valid_comment,
 };
@@ -44,22 +44,20 @@ where
     ) -> Result<Cow<'t, str>, ParseError> {
         if self.current().token == Token::DoubleQuote {
             let allow_unclosed =
-                self.settings().layout.legacy() && block_rule.name == "block-code";
+                self.settings().layout.legacy() && block_rule.kind == BlockKind::Code;
             return self.get_wikidot_quoted_block_argument(allow_unclosed);
         }
 
         let image_link =
-            block_rule.name == "block-image" && key.eq_ignore_ascii_case("link");
+            block_rule.kind == BlockKind::Image && key.eq_ignore_ascii_case("link");
+        // Deliberately excludes TableCellHeader to preserve legacy non-match (REPORT13 parity finding).
         let advanced_table = self.settings().layout.legacy()
             && matches!(
-                block_rule.name,
-                "block-table"
-                    | "block-table-row"
-                    | "block-table-cell-regular"
-                    | "block-table-cell-header-body"
+                block_rule.kind,
+                BlockKind::Table | BlockKind::TableRow | BlockKind::TableCellRegular
             );
         let legacy_code =
-            self.settings().layout.legacy() && block_rule.name == "block-code";
+            self.settings().layout.legacy() && block_rule.kind == BlockKind::Code;
         if !image_link && !advanced_table && !legacy_code {
             return Err(self.make_err(ParseErrorKind::BlockMalformedArguments));
         }

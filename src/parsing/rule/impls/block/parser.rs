@@ -18,8 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::BlockRule;
 use super::arguments::{Arguments, wikidot_attribute_control_only_is_preserved};
+use super::{BlockKind, BlockRule};
 use crate::layout::Layout;
 use crate::parsing::collect::{
     CommentElidedText, ResolvedText, collect_comment_elided_keep, collect_text_keep,
@@ -549,19 +549,19 @@ fn protected_span_end(
 
 pub(crate) fn head_word_never_resolves(block: &BlockRule) -> bool {
     matches!(
-        block.name,
-        "block-code"
-            | "block-raw"
-            | "block-html"
-            | "block-math"
-            | "block-module"
-            | "block-iftags"
-            | "block-ifcategory"
+        block.kind,
+        BlockKind::Code
+            | BlockKind::Raw
+            | BlockKind::Html
+            | BlockKind::Math
+            | BlockKind::Module
+            | BlockKind::IfTags
+            | BlockKind::IfCategory
     )
 }
 
 pub(crate) fn head_seam_forms_block(block: &BlockRule, layout: Layout) -> bool {
-    if block.name == "block-math" {
+    if block.kind == BlockKind::Math {
         return layout.legacy();
     }
     if head_word_never_resolves(block) {
@@ -569,30 +569,30 @@ pub(crate) fn head_seam_forms_block(block: &BlockRule, layout: Layout) -> bool {
     }
     !layout.legacy()
         || matches!(
-            block.name,
-            "block-footnote"
-                | "block-footnote-block"
-                | "block-div"
-                | "block-table"
-                | "block-table-row"
-                | "block-table-cell-regular"
-                | "block-table-cell-header"
-                | "block-span"
-                | "block-size"
-                | "block-collapsible"
-                | "block-tabview"
-                | "block-tab"
-                | "block-iframe"
-                | "block-image"
-                | "block-bibliography"
-                | "block-gallery"
-                | "block-embedvideo"
-                | "block-list-unordered"
-                | "block-list-ordered"
-                | "block-list-item"
-                | "block-user"
-                | "block-date"
-                | "block-toc"
+            block.kind,
+            BlockKind::Footnote
+                | BlockKind::FootnoteBlock
+                | BlockKind::Div
+                | BlockKind::Table
+                | BlockKind::TableRow
+                | BlockKind::TableCellRegular
+                | BlockKind::TableCellHeader
+                | BlockKind::Span
+                | BlockKind::Size
+                | BlockKind::Collapsible
+                | BlockKind::TabView
+                | BlockKind::Tab
+                | BlockKind::Iframe
+                | BlockKind::Image
+                | BlockKind::Bibliography
+                | BlockKind::Gallery
+                | BlockKind::EmbedVideo
+                | BlockKind::ListUnordered
+                | BlockKind::ListOrdered
+                | BlockKind::ListItem
+                | BlockKind::User
+                | BlockKind::Date
+                | BlockKind::TableOfContents
         )
 }
 
@@ -689,7 +689,7 @@ fn block_rule_end_names(
     block_rule: &BlockRule,
     wikidot: bool,
 ) -> &'static [&'static str] {
-    if wikidot && matches!(block_rule.name, "block-anchor" | "block-module") {
+    if wikidot && matches!(block_rule.kind, BlockKind::Anchor | BlockKind::Module) {
         &block_rule.accepts_names[..1]
     } else {
         block_rule.accepts_names
@@ -711,7 +711,7 @@ fn block_rule_accepts_end_name(
     name: &str,
     wikidot: bool,
 ) -> bool {
-    if wikidot && block_rule.name == "block-footnote" {
+    if wikidot && block_rule.kind == BlockKind::Footnote {
         return block_rule_end_names(block_rule, wikidot).contains(&name);
     }
     block_rule_end_names(block_rule, wikidot)
@@ -731,25 +731,25 @@ fn block_rule_accepts_end_name(
 /// reports a different diagnostic, are deliberately absent.
 fn wikidot_body_requires_end_head(block_rule: &BlockRule) -> bool {
     matches!(
-        block_rule.name,
-        "block-div"
-            | "block-collapsible"
-            | "block-note"
-            | "block-align-left"
-            | "block-align-right"
-            | "block-align-center"
-            | "block-align-justify"
-            | "block-html"
-            | "block-math"
-            | "block-code"
-            | "block-raw"
-            | "block-embed"
-            | "block-footnote"
-            | "block-ruby"
-            | "block-paragraph"
-            | "block-blockquote"
-            | "block-ifcategory"
-            | "block-tabview"
+        block_rule.kind,
+        BlockKind::Div
+            | BlockKind::Collapsible
+            | BlockKind::Note
+            | BlockKind::AlignLeft
+            | BlockKind::AlignRight
+            | BlockKind::AlignCenter
+            | BlockKind::AlignJustify
+            | BlockKind::Html
+            | BlockKind::Math
+            | BlockKind::Code
+            | BlockKind::Raw
+            | BlockKind::Embed
+            | BlockKind::Footnote
+            | BlockKind::Ruby
+            | BlockKind::Paragraph
+            | BlockKind::Blockquote
+            | BlockKind::IfCategory
+            | BlockKind::TabView
     )
 }
 
@@ -774,9 +774,9 @@ fn find_line_break_marker(
 }
 
 fn wikidot_alias_pair_cache_name(block_rule: &BlockRule) -> &'static str {
-    match block_rule.name {
-        "block-div" => "block-div-alias-pair",
-        "block-span" => "block-span-alias-pair",
+    match block_rule.kind {
+        BlockKind::Div => "block-div-alias-pair",
+        BlockKind::Span => "block-span-alias-pair",
         _ => panic!("alias pairing is only defined for div and span"),
     }
 }
@@ -790,13 +790,13 @@ fn wikidot_alias_close_is_exact(source: &str, name: &str) -> bool {
 
 fn wikidot_requires_next_physical_line(block_rule: &BlockRule) -> bool {
     matches!(
-        block_rule.name,
-        "block-div"
-            | "block-note"
-            | "block-align-left"
-            | "block-align-right"
-            | "block-align-center"
-            | "block-align-justify"
+        block_rule.kind,
+        BlockKind::Div
+            | BlockKind::Note
+            | BlockKind::AlignLeft
+            | BlockKind::AlignRight
+            | BlockKind::AlignCenter
+            | BlockKind::AlignJustify
     )
 }
 
@@ -959,23 +959,25 @@ fn consume_wikidot_head_raw(parser: &mut Parser<'_, '_>) -> Result<bool, ParseEr
 }
 
 fn wikidot_head_scan(block_rule: &BlockRule) -> WikidotHeadScan {
-    match block_rule.name() {
-        "block-div" => WikidotHeadScan::LineEndGreedy,
-        "block-table" | "block-toc" => WikidotHeadScan::QuotedValuesAreLiteral,
-        "block-collapsible" => WikidotHeadScan::QuotedLinksPass,
-        "block-anchor"
-        | "block-bibliography"
-        | "block-span"
-        | "block-code"
-        | "block-gallery"
-        | "block-footnote-block"
-        | "block-list-unordered"
-        | "block-list-ordered"
-        | "block-list-item"
-        | "block-table-row"
-        | "block-table-cell-regular"
-        | "block-table-cell-header"
-        | "block-table-cell-body" => WikidotHeadScan::EndsAtSingleBracket,
+    match block_rule.kind {
+        BlockKind::Div => WikidotHeadScan::LineEndGreedy,
+        BlockKind::Table | BlockKind::TableOfContents => {
+            WikidotHeadScan::QuotedValuesAreLiteral
+        }
+        BlockKind::Collapsible => WikidotHeadScan::QuotedLinksPass,
+        BlockKind::Anchor
+        | BlockKind::Bibliography
+        | BlockKind::Span
+        | BlockKind::Code
+        | BlockKind::Gallery
+        | BlockKind::FootnoteBlock
+        | BlockKind::ListUnordered
+        | BlockKind::ListOrdered
+        | BlockKind::ListItem
+        | BlockKind::TableRow
+        | BlockKind::TableCellRegular
+        | BlockKind::TableCellHeader
+        | BlockKind::TableCellBody => WikidotHeadScan::EndsAtSingleBracket,
         _ => WikidotHeadScan::Plain,
     }
 }
@@ -1756,11 +1758,11 @@ where
             return None;
         }
         let native_tab =
-            !self.settings().layout.legacy() && block_rule.name == "block-tab";
+            !self.settings().layout.legacy() && block_rule.kind == BlockKind::Tab;
         let requires_end_head = if self.settings().layout.legacy() {
             wikidot_body_requires_end_head(block_rule)
         } else {
-            block_rule.name == "block-div" || native_tab
+            block_rule.kind == BlockKind::Div || native_tab
         };
         if !requires_end_head {
             return None;
@@ -2593,7 +2595,7 @@ where
         restrict_quote_close: bool,
         allow_inline_quote_close: bool,
     ) -> Option<&'r ExtractedToken<'t>> {
-        if block_rule.name == "block-iftags"
+        if block_rule.kind == BlockKind::IfTags
             && let Some(designated) = self.wikidot_iftags_body_end()
             && !self.at_designated_iftags_end(designated)
         {
@@ -2605,7 +2607,7 @@ where
             // not as the body closer.
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-module"
+                && block_rule.kind == BlockKind::Module
                 && parser.module_line_start_closer
                 && !parser.wikidot_module_closer_starts_line()
             {
@@ -2616,7 +2618,7 @@ where
                 && allow_inline_quote_close
                 && parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-collapsible"
+                && block_rule.kind == BlockKind::Collapsible
                 && parser.wikidot_collapsible_closed_at_deeper_quote()
             {
                 parser.set_wikidot_collapsible_closed_at_deeper_quote(false);
@@ -2626,7 +2628,7 @@ where
             if block_rule.accepts_newlines_outside_body {
                 if parser.settings().layout.legacy()
                     && !parser.discarding_hidden_body()
-                    && block_rule.name == "block-math"
+                    && block_rule.kind == BlockKind::Math
                     && !parser.math_closer_starts_line()
                 {
                     return Ok(false);
@@ -2643,7 +2645,7 @@ where
             if restrict_quote_close && !parser.quote_body_close_allowed_here() {
                 let follows_only_literal_quotes =
                     parser.quote_body_close_follows_only_literal_quotes();
-                let follows_tab_close = block_rule.name == "block-tabview"
+                let follows_tab_close = block_rule.kind == BlockKind::TabView
                     && parser.settings().layout.legacy()
                     && !parser.discarding_hidden_body()
                     && parser.quote_body_close_follows_tab_close();
@@ -2670,11 +2672,11 @@ where
                 && parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
                 && matches!(
-                    block_rule.name,
-                    "block-align-center"
-                        | "block-align-left"
-                        | "block-align-right"
-                        | "block-align-justify"
+                    block_rule.kind,
+                    BlockKind::AlignCenter
+                        | BlockKind::AlignLeft
+                        | BlockKind::AlignRight
+                        | BlockKind::AlignJustify
                 )
                 && parser.quote_body_close_allowed_here()
                 && matches!(
@@ -2694,7 +2696,7 @@ where
 
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-footnote"
+                && block_rule.kind == BlockKind::Footnote
                 && let Some(close_byte) = parser.wikidot_footnote_marked_close_byte()
                 && parser.consume_wikidot_footnote_marked_close(close_byte)?
             {
@@ -2703,7 +2705,7 @@ where
 
             let centered_div_close = parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && matches!(block_rule.name, "block-div" | "block-collapsible")
+                && matches!(block_rule.kind, BlockKind::Div | BlockKind::Collapsible)
                 && parser.start_of_line()
                 && parser.current().token == Token::Equals
                 && parser
@@ -2720,7 +2722,7 @@ where
             let end_start = parser.current().span.start;
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-div"
+                && block_rule.kind == BlockKind::Div
                 && Self::wikidot_math_swallows_closer(
                     parser.full_text().inner(),
                     end_start,
@@ -2730,7 +2732,7 @@ where
             }
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-footnote"
+                && block_rule.kind == BlockKind::Footnote
                 && Self::wikidot_at_run_spans_footnote_boundary(
                     parser.full_text().inner(),
                     end_start,
@@ -2739,7 +2741,7 @@ where
                 return Ok(false);
             }
             if parser.settings().layout.legacy()
-                && block_rule.name == "block-footnote"
+                && block_rule.kind == BlockKind::Footnote
                 && parser.current().token == Token::LeftBlockEnd
                 && parser
                     .full_text()
@@ -2768,22 +2770,22 @@ where
                 }
             }
             let fused_close = (parser.settings().layout.legacy()
-                || block_rule.name == "block-iftags"
-                || (block_rule.name == "block-footnote"
+                || block_rule.kind == BlockKind::IfTags
+                || (block_rule.kind == BlockKind::Footnote
                     && parser.title_footnote_fused_end()))
                 && matches!(
-                    block_rule.name,
-                    "block-span"
-                        | "block-size"
-                        | "block-anchor"
-                        | "block-footnote"
-                        | "block-div"
-                        | "block-collapsible"
-                        | "block-table"
-                        | "block-list-unordered"
-                        | "block-list-ordered"
-                        | "block-list-item"
-                        | "block-iftags"
+                    block_rule.kind,
+                    BlockKind::Span
+                        | BlockKind::Size
+                        | BlockKind::Anchor
+                        | BlockKind::Footnote
+                        | BlockKind::Div
+                        | BlockKind::Collapsible
+                        | BlockKind::Table
+                        | BlockKind::ListUnordered
+                        | BlockKind::ListOrdered
+                        | BlockKind::ListItem
+                        | BlockKind::IfTags
                 )
                 && parser.wikidot_fused_end_block_ahead(block_rule);
             let name = if fused_close {
@@ -2814,7 +2816,7 @@ where
             // through quote_body_close_follows_tab_close below.
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-tabview"
+                && block_rule.kind == BlockKind::TabView
                 && !restrict_quote_close
                 && !parser.wikidot_tabview_close_follows_tab_close(end_start)
             {
@@ -2828,7 +2830,7 @@ where
             // "x[[/html]]").
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-html"
+                && block_rule.kind == BlockKind::Html
                 && !parser.wikidot_html_closer_boundary_ahead()
             {
                 return Ok(false);
@@ -2859,8 +2861,8 @@ where
                 // spelling above already passed.
                 if parser.wikidot_li_cross_list_close()
                     && matches!(
-                        block_rule.name(),
-                        "block-list-unordered" | "block-list-ordered"
+                        block_rule.kind,
+                        BlockKind::ListUnordered | BlockKind::ListOrdered
                     )
                 {
                     return Ok(true);
@@ -2870,7 +2872,7 @@ where
             if parser.settings().layout.legacy()
                 && !fused_close
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-bibliography"
+                && block_rule.kind == BlockKind::Bibliography
                 && matches!(name, Cow::Borrowed(_))
                 && &parser.full_text().inner()[end_start..parser.current().span.start]
                     != "[[/bibliography]]"
@@ -2882,7 +2884,7 @@ where
             let name = name.strip_suffix('_').unwrap_or(&name);
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name != "block-bibliography"
+                && block_rule.kind != BlockKind::Bibliography
             {
                 let flat_closer = parser
                     .wikidot_block_pair_at_closer_byte(end_start)
@@ -2893,21 +2895,21 @@ where
             }
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && matches!(block_rule.name, "block-table" | "block-table-row")
+                && matches!(block_rule.kind, BlockKind::Table | BlockKind::TableRow)
                 && parser.wikidot_list_line_table_closer_is_item_text(end_start)
             {
                 return Ok(false);
             }
             if parser.settings().layout.legacy()
                 && score_close
-                && block_rule.name == "block-iftags"
+                && block_rule.kind == BlockKind::IfTags
             {
                 return Ok(false);
             }
 
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && block_rule.name == "block-collapsible"
+                && block_rule.kind == BlockKind::Collapsible
                 && parser.in_wikidot_center_body()
                 && name == "="
             {
@@ -2927,7 +2929,7 @@ where
                 block_rule_end_names(block_rule, parser.settings().layout.legacy())
             {
                 let name_matches = if parser.settings().layout.legacy()
-                    && block_rule.name == "block-footnote"
+                    && block_rule.kind == BlockKind::Footnote
                 {
                     name == *end_block_name
                 } else {
@@ -2940,14 +2942,14 @@ where
                     // closers are strict (not even trailing blanks), while
                     // the other blocks tolerate a blank remainder.
                     let strict_line_end = matches!(
-                        block_rule.name,
-                        "block-align-center"
-                            | "block-align-left"
-                            | "block-align-right"
-                            | "block-align-justify"
+                        block_rule.kind,
+                        BlockKind::AlignCenter
+                            | BlockKind::AlignLeft
+                            | BlockKind::AlignRight
+                            | BlockKind::AlignJustify
                     );
-                    let bibliography_fused_footnote_close = block_rule.name
-                        == "block-bibliography"
+                    let bibliography_fused_footnote_close = block_rule.kind
+                        == BlockKind::Bibliography
                         && parser.in_footnote()
                         && !parser.wikidot_footnote_zone_blocks(end_start)
                         && parser.full_text().inner()[parser.current().span.start..]
@@ -2956,23 +2958,23 @@ where
                         && !parser.discarding_hidden_body()
                         && !bibliography_fused_footnote_close
                         && (matches!(
-                            block_rule.name,
-                            "block-code" | "block-math" | "block-bibliography"
+                            block_rule.kind,
+                            BlockKind::Code | BlockKind::Math | BlockKind::Bibliography
                         ) || strict_line_end)
-                        && !(block_rule.name == "block-math" && parser.in_footnote())
+                        && !(block_rule.kind == BlockKind::Math && parser.in_footnote())
                         && !(matches!(
                             parser.current().token,
                             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                         ) || (!strict_line_end
                             && (parser.at_blank_line_remainder()
-                                || (block_rule.name == "block-code"
+                                || (block_rule.kind == BlockKind::Code
                                     && parser.at_wikidot_code_close_terminator())
                                 || (matches!(
-                                    block_rule.name,
-                                    "block-code" | "block-math"
+                                    block_rule.kind,
+                                    BlockKind::Code | BlockKind::Math
                                 ) && parser
                                     .at_wikidot_vertical_control_remainder())
-                                || (block_rule.name == "block-math"
+                                || (block_rule.kind == BlockKind::Math
                                     && parser.current().token == Token::Whitespace))))
                     {
                         return Ok(false);
@@ -3139,7 +3141,7 @@ where
             return false;
         }
 
-        if block_rule.name == "block-bibliography" {
+        if block_rule.kind == BlockKind::Bibliography {
             self.wikidot_note_bibliography_split_closer();
         }
 
@@ -3153,8 +3155,8 @@ where
         // trailing-break pushes. Div/collapsible share the note family;
         // analog probe g7 (code swallowed) excluded.
         if matches!(
-            block_rule.name,
-            "block-note" | "block-div" | "block-collapsible"
+            block_rule.kind,
+            BlockKind::Note | BlockKind::Div | BlockKind::Collapsible
         ) {
             self.record_wikidot_cross_list_terminated_body();
             if stepped_line_break && name.eq_ignore_ascii_case("li") {
@@ -3162,7 +3164,7 @@ where
                 self.record_wikidot_cross_li_terminated_at(closer_byte);
             }
         }
-        if block_rule.name == "block-note" {
+        if block_rule.kind == BlockKind::Note {
             self.set_pending_note_list_closer(true);
         }
         true
@@ -4698,7 +4700,7 @@ where
     ) -> ParseResult<'r, 't, Vec<Vec<Element<'t>>>> {
         self.push_body_end_boundary(
             block_rule_end_names(block_rule, self.settings().layout.legacy()),
-            block_rule.name == "block-footnote",
+            block_rule.kind == BlockKind::Footnote,
         );
         let result = self.consume_wikidot_li_body_segments(block_rule);
         self.pop_body_end_boundary();
@@ -5177,7 +5179,7 @@ where
                 return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
             }
 
-            if block_rule.name == "block-iftags"
+            if block_rule.kind == BlockKind::IfTags
                 && let Some(designated) = self.wikidot_iftags_body_end()
                 && self.current().span.start > designated
             {
@@ -5188,7 +5190,7 @@ where
                 ));
             }
 
-            if block_rule.name != "block-bibliography"
+            if block_rule.kind != BlockKind::Bibliography
                 && !self.discarding_hidden_body()
                 && self.wikidot_at_joined_bibliography_closer()
             {
@@ -5307,7 +5309,7 @@ where
         let mut first = true;
         let wikidot_math = self.settings().layout.legacy()
             && !self.discarding_hidden_body()
-            && block_rule.name == "block-math";
+            && block_rule.kind == BlockKind::Math;
         let mut nested_wikidot_math = 0;
         let mut suppress_nested_wikidot_math = false;
         let mut last_nested_close = None;
@@ -5387,7 +5389,7 @@ where
             if self.discarding_hidden_body()
                 && self.at_hidden_body_boundary()
                 && (!self.has_body_end_block(block_rule)
-                    || matches!(block_rule.name, "block-math" | "block-raw"))
+                    || matches!(block_rule.kind, BlockKind::Math | BlockKind::Raw))
             {
                 return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
             }
@@ -5927,7 +5929,7 @@ where
         &mut self,
         block_rule: &BlockRule,
     ) -> Result<Cow<'t, str>, ParseError> {
-        if self.settings().layout.legacy() && block_rule.name == "block-math" {
+        if self.settings().layout.legacy() && block_rule.kind == BlockKind::Math {
             return self.get_math_body_text(block_rule);
         }
 
@@ -6372,7 +6374,7 @@ where
 
         self.push_body_end_boundary(
             block_rule_end_names(block_rule, self.settings().layout.legacy()),
-            block_rule.name == "block-footnote",
+            block_rule.kind == BlockKind::Footnote,
         );
 
         let result = if as_paragraphs {
@@ -6446,7 +6448,7 @@ where
             && !self.discarding_hidden_body()
             && body_start == BlockBodyStart::Inline
             && wikidot_requires_next_physical_line(block_rule)
-            && !(block_rule.name == "block-div"
+            && !(block_rule.kind == BlockKind::Div
                 && (wikidot_physical_line_has_textual_div_closer(
                     self.full_text().inner(),
                     opener_for_line,
@@ -6461,16 +6463,16 @@ where
         let inline_quoted_collapsible = body_start == BlockBodyStart::Inline
             && self.settings().layout.legacy()
             && !self.discarding_hidden_body()
-            && block_rule.name == "block-collapsible";
+            && block_rule.kind == BlockKind::Collapsible;
         if body_start != BlockBodyStart::NextPhysicalLine && !inline_quoted_collapsible {
             return self.get_body_elements(block_rule, as_paragraphs);
         }
         let allow_inline_quote_close = self.settings().layout.legacy()
             && !self.discarding_hidden_body()
-            && matches!(block_rule.name, "block-collapsible" | "block-div");
+            && matches!(block_rule.kind, BlockKind::Collapsible | BlockKind::Div);
         let tabview_quote_ejection = self.settings().layout.legacy()
             && !self.discarding_hidden_body()
-            && block_rule.name == "block-tabview";
+            && block_rule.kind == BlockKind::TabView;
         let mut has_close = if tabview_quote_ejection {
             self.has_native_blockquote_body_end_tolerant(block_rule)
         } else {
@@ -6481,7 +6483,7 @@ where
             )
         };
         if !has_close
-            && block_rule.name == "block-note"
+            && block_rule.kind == BlockKind::Note
             && required_depth > 1
             && self.has_native_blockquote_body_end_with_mode(block_rule, 1, false)
         {
@@ -6559,7 +6561,7 @@ where
             && !has_blank_in_li_close
             && !has_shallower_evaporation
         {
-            if block_rule.name == "block-note" {
+            if block_rule.kind == BlockKind::Note {
                 return self.get_body_elements(block_rule, as_paragraphs);
             }
             return Err(self.make_err(ParseErrorKind::RuleFailed));
@@ -6602,7 +6604,7 @@ where
 
         match result {
             Ok(success) => {
-                if block_rule.name == "block-note"
+                if block_rule.kind == BlockKind::Note
                     && self.current().token == Token::LineBreak
                 {
                     self.hold_quote_body_through_parent_break();
@@ -6629,7 +6631,7 @@ where
         );
         fork.push_body_end_boundary(
             block_rule_end_names(block_rule, fork.settings().layout.legacy()),
-            block_rule.name == "block-footnote",
+            block_rule.kind == BlockKind::Footnote,
         );
 
         let discard_result =
@@ -6722,7 +6724,7 @@ where
             }
 
             if result.is_none()
-                && block_rule.name != "block-bibliography"
+                && block_rule.kind != BlockKind::Bibliography
                 && !parser.discarding_hidden_body()
                 && parser.wikidot_at_joined_bibliography_closer()
             {
@@ -6730,7 +6732,7 @@ where
             }
 
             if result.is_none()
-                && block_rule.name == "block-div"
+                && block_rule.kind == BlockKind::Div
                 && parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
                 && parser.current().token == Token::LeftBlockEnd
@@ -6753,19 +6755,19 @@ where
                 && parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
                 && matches!(
-                    block_rule.name,
-                    "block-div"
-                        | "block-collapsible"
-                        | "block-note"
-                        | "block-align-left"
-                        | "block-align-right"
-                        | "block-align-center"
-                        | "block-align-justify"
+                    block_rule.kind,
+                    BlockKind::Div
+                        | BlockKind::Collapsible
+                        | BlockKind::Note
+                        | BlockKind::AlignLeft
+                        | BlockKind::AlignRight
+                        | BlockKind::AlignCenter
+                        | BlockKind::AlignJustify
                 )
                 && parser.wikidot_ancestor_boundary_accepts_table_cell_end()
                 && parser.wikidot_flat_pair_open_at(parser.current().span.start)
             {
-                if block_rule.name == "block-div" {
+                if block_rule.kind == BlockKind::Div {
                     parser.set_wikidot_div_yielded_to_tab();
                 }
                 return Ok(true);
@@ -6784,7 +6786,7 @@ where
                 return Ok(true);
             }
 
-            if block_rule.name == "block-footnote"
+            if block_rule.kind == BlockKind::Footnote
                 && parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
                 && parser.wikidot_footnote_at_enclosing_closer()
@@ -6837,7 +6839,7 @@ where
 
         self.push_body_end_boundary(
             block_rule_end_names(block_rule, self.settings().layout.legacy()),
-            block_rule.name == "block-footnote",
+            block_rule.kind == BlockKind::Footnote,
         );
 
         let result = self.get_body_element_segments_internal(block_rule);
@@ -6862,11 +6864,11 @@ where
         let Some(name) = self.block_head_name_here() else {
             return Ok(None);
         };
-        let literal = match block_rule.name {
-            "block-hidden" | "block-invisible" => false,
+        let literal = match block_rule.kind {
+            BlockKind::Hidden | BlockKind::Invisible => false,
             _ => {
                 matches!(name.as_str(), "div" | "blockquote" | "code")
-                    || (matches!(block_rule.name, "block-span" | "block-size")
+                    || (matches!(block_rule.kind, BlockKind::Span | BlockKind::Size)
                         && block_rule
                             .accepts_names
                             .iter()
@@ -6941,7 +6943,7 @@ where
                 return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
             }
 
-            if block_rule.name != "block-bibliography"
+            if block_rule.kind != BlockKind::Bibliography
                 && !self.discarding_hidden_body()
                 && self.wikidot_at_joined_bibliography_closer()
             {
@@ -7896,7 +7898,7 @@ where
                 self.set_wikidot_quote_boundary_li_auto_close();
                 self.set_wikidot_pending_unquoted_evaporation_close(Some(
                     UnquotedCloseAftermath::Closed {
-                        list: if block_rule.name == "block-list-ordered" {
+                        list: if block_rule.kind == BlockKind::ListOrdered {
                             UnquotedListKind::Ol
                         } else {
                             UnquotedListKind::Ul
@@ -8066,7 +8068,7 @@ where
                     continue;
                 }
                 if self.wikidot_tab_quote_ejection() && !self.discarding_hidden_body() {
-                    if block_rule.name == "block-tabview"
+                    if block_rule.kind == BlockKind::TabView
                         && self.wikidot_tabview_ejected()
                         && self.tab_structure_follows_blank()
                     {
@@ -8098,7 +8100,7 @@ where
                 return Ok(());
             }
 
-            if block_rule.name == "block-bibliography"
+            if block_rule.kind == BlockKind::Bibliography
                 && self.wikidot_bibliography_split_at_enclosing_closer()
             {
                 return Ok(());
@@ -8112,14 +8114,14 @@ where
                 return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
             }
 
-            if block_rule.name == "block-iftags"
+            if block_rule.kind == BlockKind::IfTags
                 && let Some(designated) = self.wikidot_iftags_body_end()
                 && self.current().span.start > designated
             {
                 return Ok(());
             }
 
-            if block_rule.name != "block-bibliography"
+            if block_rule.kind != BlockKind::Bibliography
                 && !self.discarding_hidden_body()
                 && self.wikidot_at_joined_bibliography_closer()
             {
@@ -8150,14 +8152,14 @@ where
             }
 
             if matches!(
-                block_rule.name,
-                "block-div"
-                    | "block-collapsible"
-                    | "block-note"
-                    | "block-align-left"
-                    | "block-align-right"
-                    | "block-align-center"
-                    | "block-align-justify"
+                block_rule.kind,
+                BlockKind::Div
+                    | BlockKind::Collapsible
+                    | BlockKind::Note
+                    | BlockKind::AlignLeft
+                    | BlockKind::AlignRight
+                    | BlockKind::AlignCenter
+                    | BlockKind::AlignJustify
             ) && !self.discarding_hidden_body()
                 && self.settings().layout.legacy()
                 && self.at_body_end_boundary()
@@ -8457,14 +8459,14 @@ where
             #[cfg(test)]
             self.increment_block_end_scan_token_visits();
 
-            if block_rule.name != "block-iftags"
+            if block_rule.kind != BlockKind::IfTags
                 && parser.skip_discarded_iftags_segment(false)
             {
                 first = false;
                 continue;
             }
 
-            if block_rule.name == "block-bibliography"
+            if block_rule.kind == BlockKind::Bibliography
                 && parser.settings().layout.legacy()
             {
                 if parser.skip_wikidot_bibliography_opaque_segment() {
@@ -8517,7 +8519,7 @@ where
         owner_start: usize,
     ) -> bool {
         debug_assert!(self.settings().layout.legacy());
-        debug_assert!(matches!(block_rule.name, "block-div" | "block-span"));
+        debug_assert!(matches!(block_rule.kind, BlockKind::Div | BlockKind::Span));
 
         let cache_name = wikidot_alias_pair_cache_name(block_rule);
         let root_key = (cache_name, owner_start, false);
@@ -8573,7 +8575,7 @@ where
                                 }
                             }
                         } else if let Some((resolved_start, scored)) = owners.pop() {
-                            if block_rule.name == "block-span" {
+                            if block_rule.kind == BlockKind::Span {
                                 self.cache_wikidot_span_alias_close_score(
                                     close_start,
                                     scored,
@@ -8599,7 +8601,7 @@ where
             if scan.current().token == Token::LeftBlock {
                 let opener_start = scan.current().span.start;
                 let mut opener = scan.clone();
-                let scored_span_residual_opener = block_rule.name == "block-span"
+                let scored_span_residual_opener = block_rule.kind == BlockKind::Span
                     && scan
                         .full_text()
                         .inner()
@@ -8626,7 +8628,7 @@ where
                     let scored = name.ends_with('_');
                     let base_name = name.strip_suffix('_').unwrap_or(&name);
                     let scored_span_empty_spaced_head =
-                        block_rule.name == "block-span" && scored && in_head && {
+                        block_rule.kind == BlockKind::Span && scored && in_head && {
                             let mut head = opener.clone();
                             head.get_optional_space().is_ok()
                                 && head.current().token == Token::RightBlock
@@ -8754,7 +8756,7 @@ where
         let mut parser = self.clone();
 
         loop {
-            if block_rule.name != "block-iftags"
+            if block_rule.kind != BlockKind::IfTags
                 && parser.skip_discarded_iftags_segment(true)
             {
                 continue;
@@ -10798,12 +10800,10 @@ where
                 first_candidate = false;
                 let mut end = parser.clone();
                 if self.settings().layout.legacy()
-                    && matches!(
-                        block_rule.name,
-                        "block-align-center"
-                            | "block-align-left"
-                            | "block-align-right"
-                            | "block-align-justify"
+                    && matches!(block_rule.kind, BlockKind::AlignCenter
+                            | BlockKind::AlignLeft
+                            | BlockKind::AlignRight
+                            | BlockKind::AlignJustify
                     )
                     && matches!(
                         end.current().token,
@@ -11176,7 +11176,7 @@ where
                 let mut comments = Vec::new();
                 let mut elisions = Vec::new();
                 let mut footnote_elisions = Vec::new();
-                let raw_head = block_rule.name == "block-code";
+                let raw_head = block_rule.kind == BlockKind::Code;
                 let scan = wikidot_head_scan(block_rule);
                 let scan = if !same_line
                     && scan == WikidotHeadScan::LineEndGreedy
@@ -11223,7 +11223,8 @@ where
                             WikidotHeadScan::QuotedValuesAreLiteral => {
                                 match current.token {
                                     Token::LineBreak
-                                        if block_rule.name == "block-toc" =>
+                                        if block_rule.kind
+                                            == BlockKind::TableOfContents =>
                                     {
                                         return Err(
                                             self.make_err(ParseErrorKind::RuleFailed)
@@ -11303,7 +11304,7 @@ where
                                 _ => {}
                             },
                         }
-                        if block_rule.name == "block-collapsible"
+                        if block_rule.kind == BlockKind::Collapsible
                             && current.token == Token::LeftBlock
                             && let Some((range, head_closed)) =
                                 self.try_consume_collapsible_head_footnote()?
@@ -11352,7 +11353,7 @@ where
                     if current.token == Token::DoubleQuote {
                         in_quote = !in_quote;
                     }
-                    if block_rule.name == "block-collapsible"
+                    if block_rule.kind == BlockKind::Collapsible
                         && current.token == Token::LeftBlock
                         && let Some((range, head_closed)) =
                             self.try_consume_collapsible_head_footnote()?
@@ -11411,12 +11412,12 @@ where
                 // control fails the opener for most kinds (a doubled control
                 // still forms it).
                 if !same_line
-                    && block_rule.name != "block-div"
-                    && block_rule.name != "block-code"
-                    && block_rule.name != "block-date"
-                    && block_rule.name != "block-image"
-                    && block_rule.name != "block-tab"
-                    && block_rule.name != "block-tabview"
+                    && block_rule.kind != BlockKind::Div
+                    && block_rule.kind != BlockKind::Code
+                    && block_rule.kind != BlockKind::Date
+                    && block_rule.kind != BlockKind::Image
+                    && block_rule.kind != BlockKind::Tab
+                    && block_rule.kind != BlockKind::TabView
                     && span.end > span.start
                     && span.end - span.start == 1
                     && self
@@ -11443,7 +11444,7 @@ where
                     self.step()?;
                 }
                 let mut arguments = parse_arguments(&head);
-                if block_rule.name == "block-collapsible" {
+                if block_rule.kind == BlockKind::Collapsible {
                     wikidot_collapsible_drop_head_footnote_shadowed_attributes(
                         &head,
                         &footnote_elisions,
@@ -11736,7 +11737,7 @@ where
             let rule = self.rule();
             let fused_name_close = self.head_had_segment();
             let quoted_head =
-                self.settings().layout.legacy() && block_rule.name() == "block-math";
+                self.settings().layout.legacy() && block_rule.kind == BlockKind::Math;
             let ResolvedText {
                 text: slice,
                 last,
@@ -12038,7 +12039,7 @@ where
         }
 
         if block_rule.accepts_newlines_outside_body {
-            if self.settings().layout.legacy() && block_rule.name == "block-module" {
+            if self.settings().layout.legacy() && block_rule.kind == BlockKind::Module {
                 let mut probe = self.clone();
                 while probe.current().token == Token::Whitespace {
                     probe.step()?;

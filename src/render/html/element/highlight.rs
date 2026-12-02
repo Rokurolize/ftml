@@ -63,7 +63,12 @@ pub enum HlCustomEnd {
     CssProp,
 }
 
-type BestRuleMatch = (usize, usize, usize, Vec<Option<(usize, usize)>>);
+struct BestRuleMatch {
+    start: usize,
+    rule_index: usize,
+    end: usize,
+    groups: Vec<Option<(usize, usize)>>,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum HlEnd {
@@ -705,12 +710,18 @@ fn find_rule(
         }
         let replace = match &best {
             None => true,
-            Some((best_start, best_index, _, _)) => {
-                start < *best_start || (start == *best_start && rule_index < *best_index)
+            Some(best) => {
+                start < best.start
+                    || (start == best.start && rule_index < best.rule_index)
             }
         };
         if replace {
-            best = Some((start, rule_index, end, groups));
+            best = Some(BestRuleMatch {
+                start,
+                rule_index,
+                end,
+                groups,
+            });
         }
     };
     if let Some(re) = &state.regex
@@ -750,8 +761,15 @@ fn find_rule(
             consider(rule_index, hit.start, hit.end, hit.groups);
         }
     }
-    best.map(|(start, rule_index, end, groups)| {
-        (rule_index, RuleHit { start, end, groups })
+    best.map(|best| {
+        (
+            best.rule_index,
+            RuleHit {
+                start: best.start,
+                end: best.end,
+                groups: best.groups,
+            },
+        )
     })
 }
 
@@ -778,6 +796,74 @@ struct RawToken {
     class: &'static str,
     start: usize,
     end: usize,
+}
+
+fn resolve_remember_end(
+    table: &HlLang,
+    rule: &HlRule,
+    text: &str,
+    groups: &[Option<(usize, usize)>],
+) -> EndState {
+    let source = match table.ends.iter().find(|(id, _)| *id == rule.target) {
+        Some((_, HlEnd::Pattern(pattern))) => *pattern,
+        _ => "",
+    };
+    let substituted = substitute_end(source, text, groups, rule.groups.saturating_sub(1));
+    EndState::Remember(compile_pattern(&format!("(?:{substituted})")))
+}
+
+fn emit_rule_parts(
+    rule: &HlRule,
+    hit: &RuleHit,
+    emit: &mut impl FnMut(&'static str, usize, usize),
+) {
+    let Some(parts) = rule.parts else {
+        return;
+    };
+    let mut partpos = hit.start;
+    for group in 1..rule.groups {
+        let span = hit.groups.get(group).copied().flatten();
+        let Some((start, stop)) = span else {
+            continue;
+        };
+        if let Some(class) = parts
+            .iter()
+            .find(|(index, _)| *index == group)
+            .map(|(_, class)| *class)
+        {
+            if start > partpos {
+                emit(rule.inner, partpos, start);
+            }
+            emit(class, start, stop);
+        }
+        partpos = stop;
+    }
+    emit(rule.inner, partpos, hit.end);
+}
+
+fn resolve_keyword_class(
+    compiled: &CompiledLang,
+    rule: &HlRule,
+    text: &str,
+    groups: &[Option<(usize, usize)>],
+) -> &'static str {
+    let mut class = rule.inner;
+    let Some(keywords) = rule.keywords else {
+        return class;
+    };
+    let whole = group_text(text, groups, 0);
+    for (group, pattern) in keywords {
+        if compiled.disabled.iter().any(|d| d == group) {
+            continue;
+        }
+        if let Some(re) = compiled.keywords.get(&(*group, *pattern))
+            && re.is_match(whole.as_bytes())
+        {
+            class = compiled.kwmap.get(group).copied().unwrap_or(class);
+            break;
+        }
+    }
+    class
 }
 
 fn tokenize(compiled: &CompiledLang, table: &HlLang, text: &str) -> Vec<RawToken> {
@@ -847,22 +933,7 @@ fn tokenize(compiled: &CompiledLang, table: &HlLang, text: &str) -> Vec<RawToken
             if rule.target != -1 {
                 emit(rule.delim, hit.start, hit.end);
                 let new_end = if rule.remember {
-                    let source =
-                        match table.ends.iter().find(|(id, _)| *id == rule.target) {
-                            Some((_, HlEnd::Pattern(pattern))) => *pattern,
-                            _ => "",
-                        };
-                    let substituted =
-                        // Upstream substitutes `%0%`..`%count%` where `count`
-                        // is the inner-group count (index 0 is the whole
-                        // match, so the last inner index is groups - 1).
-                        substitute_end(
-                            source,
-                            text,
-                            &hit.groups,
-                            rule.groups.saturating_sub(1),
-                        );
-                    EndState::Remember(compile_pattern(&format!("(?:{substituted})")))
+                    resolve_remember_end(table, rule, text, &hit.groups)
                 } else {
                     state_end(rule.target)
                 };
@@ -878,44 +949,14 @@ fn tokenize(compiled: &CompiledLang, table: &HlLang, text: &str) -> Vec<RawToken
                 last_delim = rule.delim;
                 pos = hit.end;
             } else {
-                if let Some(parts) = rule.parts {
-                    // Upstream parts index the rule's INNER groups (1-based);
-                    // a group without a part entry advances the cursor but
-                    // emits nothing, and gaps use the rule's inner class.
-                    let mut partpos = hit.start;
-                    for group in 1..rule.groups {
-                        let span = hit.groups.get(group).copied().flatten();
-                        let Some((start, stop)) = span else {
-                            continue;
-                        };
-                        if let Some(class) = parts
-                            .iter()
-                            .find(|(index, _)| *index == group)
-                            .map(|(_, class)| *class)
-                        {
-                            if start > partpos {
-                                emit(rule.inner, partpos, start);
-                            }
-                            emit(class, start, stop);
-                        }
-                        partpos = stop;
-                    }
-                    emit(rule.inner, partpos, hit.end);
-                } else if let Some(keywords) = rule.keywords {
-                    let mut class = rule.inner;
-                    let whole = group_text(text, &hit.groups, 0);
-                    for (group, pattern) in keywords {
-                        if compiled.disabled.iter().any(|d| d == group) {
-                            continue;
-                        }
-                        if let Some(re) = compiled.keywords.get(&(*group, *pattern))
-                            && re.is_match(whole.as_bytes())
-                        {
-                            class = compiled.kwmap.get(group).copied().unwrap_or(class);
-                            break;
-                        }
-                    }
-                    emit(class, hit.start, hit.end);
+                if rule.parts.is_some() {
+                    emit_rule_parts(rule, &hit, &mut emit);
+                } else if rule.keywords.is_some() {
+                    emit(
+                        resolve_keyword_class(compiled, rule, text, &hit.groups),
+                        hit.start,
+                        hit.end,
+                    );
                 } else {
                     emit(rule.inner, hit.start, hit.end);
                 }

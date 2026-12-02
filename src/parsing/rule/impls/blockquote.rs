@@ -39,24 +39,74 @@ use crate::tree::{
 
 const MAX_BLOCKQUOTE_DEPTH: usize = 128;
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+enum QuoteRowKind {
+    #[default]
+    Content,
+    EmptySpaced,
+    ControlOnly,
+}
+
+impl QuoteRowKind {
+    fn from_flags(empty_spaced: bool, control_only: bool) -> Self {
+        debug_assert!(!(empty_spaced && control_only));
+        if empty_spaced {
+            Self::EmptySpaced
+        } else if control_only {
+            Self::ControlOnly
+        } else {
+            Self::Content
+        }
+    }
+
+    fn is_empty_spaced(self) -> bool {
+        self == Self::EmptySpaced
+    }
+
+    fn is_control_only(self) -> bool {
+        self == Self::ControlOnly
+    }
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct QuoteRowBoundary {
+    cut_boundary: bool,
+    residual_block: bool,
+    quoted_close_paragraph_follower: bool,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct QuoteRowTail {
+    keep_trailing_break: bool,
+    marker_final: bool,
+    retained_empty_quote: bool,
+}
+
 #[derive(Debug)]
 struct NativeQuoteRow<'t> {
     elements: Vec<Element<'t>>,
     paragraph_safe: bool,
     paragraph_split: Option<Vec<ParagraphSplitEntry>>,
-    empty_spaced: bool,
-    control_only: bool,
+    kind: QuoteRowKind,
     indent: usize,
     source_line: Option<&'t str>,
-    cut_boundary: bool,
-    keep_trailing_break: bool,
-    marker_final: bool,
-    residual_block: bool,
-    /// First content row after a paired `[[/ul]]`/`[[/ol]]` close that
-    /// came from a quoted-depth item close (BL57c): live wraps it in a
-    /// paragraph (ulclose-y), unlike the unquoted/v2 follower.
-    quoted_close_paragraph_follower: bool,
-    retained_empty_quote: bool,
+    boundary: QuoteRowBoundary,
+    tail: QuoteRowTail,
+}
+
+impl<'t> NativeQuoteRow<'t> {
+    fn content(elements: Vec<Element<'t>>, paragraph_safe: bool) -> Self {
+        Self {
+            elements,
+            paragraph_safe,
+            paragraph_split: None,
+            kind: QuoteRowKind::Content,
+            indent: 0,
+            source_line: None,
+            boundary: QuoteRowBoundary::default(),
+            tail: QuoteRowTail::default(),
+        }
+    }
 }
 
 struct QuoteFlatSplit<'t> {
@@ -159,7 +209,7 @@ fn build_flat_split_segments<'t>(
             continue;
         }
         flush_quote_run(&mut quote_run, &mut segments);
-        if row.empty_spaced {
+        if row.kind.is_empty_spaced() {
             flush_bare(&mut bare, &mut segments);
             continue;
         }
@@ -961,19 +1011,8 @@ fn try_consume_fn<'r, 't>(
                     depth - 1,
                     (),
                     NativeQuoteRow {
-                        elements: vec![control],
-                        paragraph_safe: false,
-                        paragraph_split: None,
-                        empty_spaced: false,
-                        control_only: false,
                         indent: row_indent,
-                        source_line: None,
-                        cut_boundary: false,
-                        keep_trailing_break: false,
-                        marker_final: false,
-                        residual_block: false,
-                        quoted_close_paragraph_follower: false,
-                        retained_empty_quote: false,
+                        ..NativeQuoteRow::content(vec![control], false)
                     },
                 ));
             } else {
@@ -985,7 +1024,7 @@ fn try_consume_fn<'r, 't>(
                 // A list hoisted out of the quote interrupts the row paragraph:
                 // live leaves the preceding row bare with its line break.
                 row.paragraph_safe = false;
-                row.keep_trailing_break = true;
+                row.tail.keep_trailing_break = true;
                 if !matches!(row.elements.last(), Some(Element::LineBreak)) {
                     row.elements.push(Element::LineBreak);
                 }
@@ -1057,7 +1096,7 @@ fn try_consume_fn<'r, 't>(
                 && let Some((_, _, row)) = depths.last_mut()
             {
                 row.paragraph_safe = false;
-                row.keep_trailing_break = true;
+                row.tail.keep_trailing_break = true;
                 if !matches!(row.elements.last(), Some(Element::LineBreak)) {
                     row.elements.push(Element::LineBreak);
                 }
@@ -1069,19 +1108,8 @@ fn try_consume_fn<'r, 't>(
                     depth - 1,
                     (),
                     NativeQuoteRow {
-                        elements: prefix,
-                        paragraph_safe: false,
-                        paragraph_split: None,
-                        empty_spaced: false,
-                        control_only: false,
                         indent: row_indent,
-                        source_line: None,
-                        cut_boundary: false,
-                        keep_trailing_break: false,
-                        marker_final: false,
-                        residual_block: false,
-                        quoted_close_paragraph_follower: false,
-                        retained_empty_quote: false,
+                        ..NativeQuoteRow::content(prefix, false)
                     },
                 ));
             }
@@ -1670,19 +1698,13 @@ fn try_consume_fn<'r, 't>(
                     depth - 1,
                     (),
                     NativeQuoteRow {
-                        elements,
-                        paragraph_safe: before_safe,
-                        paragraph_split: None,
-                        empty_spaced: false,
-                        control_only: false,
                         indent: row_indent,
                         source_line,
-                        cut_boundary,
-                        keep_trailing_break: false,
-                        marker_final: false,
-                        residual_block: false,
-                        quoted_close_paragraph_follower: false,
-                        retained_empty_quote: false,
+                        boundary: QuoteRowBoundary {
+                            cut_boundary,
+                            ..Default::default()
+                        },
+                        ..NativeQuoteRow::content(elements, before_safe)
                     },
                 ));
             }
@@ -1715,19 +1737,10 @@ fn try_consume_fn<'r, 't>(
             split.rows.push((
                 depth,
                 NativeQuoteRow {
-                    elements,
-                    paragraph_safe,
-                    paragraph_split: None,
-                    empty_spaced: empty_spaced_row,
-                    control_only: false,
+                    kind: QuoteRowKind::from_flags(empty_spaced_row, false),
                     indent: row_indent,
                     source_line,
-                    cut_boundary: false,
-                    keep_trailing_break: false,
-                    marker_final: false,
-                    residual_block: false,
-                    quoted_close_paragraph_follower: false,
-                    retained_empty_quote: false,
+                    ..NativeQuoteRow::content(elements, paragraph_safe)
                 },
             ));
             push_quote_row_units(
@@ -1847,16 +1860,19 @@ fn try_consume_fn<'r, 't>(
             elements,
             paragraph_safe,
             paragraph_split,
-            empty_spaced: empty_spaced_row,
-            control_only: control_only_row,
+            kind: QuoteRowKind::from_flags(empty_spaced_row, control_only_row),
             indent: row_indent,
             source_line,
-            cut_boundary,
-            keep_trailing_break,
-            marker_final,
-            residual_block,
-            quoted_close_paragraph_follower,
-            retained_empty_quote,
+            boundary: QuoteRowBoundary {
+                cut_boundary,
+                residual_block,
+                quoted_close_paragraph_follower,
+            },
+            tail: QuoteRowTail {
+                keep_trailing_break,
+                marker_final,
+                retained_empty_quote,
+            },
         };
         if flatten_following_rows {
             escaped_rows.push(row);
@@ -2160,21 +2176,7 @@ fn push_quote_row_units<'t>(
     units: Vec<(usize, Vec<Element<'t>>, bool)>,
 ) {
     for (depth, elements, paragraph_safe) in units {
-        let row = NativeQuoteRow {
-            elements,
-            paragraph_safe,
-            paragraph_split: None,
-            empty_spaced: false,
-            control_only: false,
-            indent: 0,
-            source_line: None,
-            cut_boundary: false,
-            keep_trailing_break: false,
-            marker_final: false,
-            residual_block: false,
-            quoted_close_paragraph_follower: false,
-            retained_empty_quote: false,
-        };
+        let row = NativeQuoteRow::content(elements, paragraph_safe);
         if flatten {
             escaped_rows.push(row);
         } else if depth >= 1 {
@@ -2399,7 +2401,9 @@ fn nested_list_first_row_follows_paired_close(
     let mut current = list.as_slice();
     loop {
         match current.first() {
-            Some(DepthItem::Item(row)) => return row.quoted_close_paragraph_follower,
+            Some(DepthItem::Item(row)) => {
+                return row.boundary.quoted_close_paragraph_follower;
+            }
             Some(DepthItem::List(_, inner)) => current = inner.as_slice(),
             None => return false,
         }
@@ -2431,10 +2435,10 @@ fn build_blockquote_element(
     for item in list {
         match item {
             DepthItem::Item(mut row) => {
-                keep_trailing_break = row.keep_trailing_break;
-                marker_final = row.marker_final;
-                has_retained_empty_quote |= row.retained_empty_quote;
-                residual_chunk |= row.residual_block
+                keep_trailing_break = row.tail.keep_trailing_break;
+                marker_final = row.tail.marker_final;
+                has_retained_empty_quote |= row.tail.retained_empty_quote;
+                residual_chunk |= row.boundary.residual_block
                     || row_has_residual_div(&row)
                     || row_has_residual_list(&row);
                 for element in &row.elements {
@@ -2449,7 +2453,7 @@ fn build_blockquote_element(
                         _ => {}
                     }
                 }
-                if row.empty_spaced {
+                if row.kind.is_empty_spaced() {
                     if open_quote_anchor {
                         blank_after_open_anchor = true;
                     }
@@ -2693,7 +2697,7 @@ fn demote_ungrounded_indented_list_rows(
     for item in list {
         match item {
             DepthItem::Item(mut row) => {
-                if row.empty_spaced {
+                if row.kind.is_empty_spaced() {
                     previous_grounded = false;
                 } else if native_list_element(&mut row).is_some() {
                     if row.indent == 0 {
@@ -2858,7 +2862,7 @@ fn merge_native_list_rows<'t>(
     previous: &mut NativeQuoteRow<'t>,
     current: &mut NativeQuoteRow<'t>,
 ) -> bool {
-    if previous.empty_spaced || current.empty_spaced {
+    if previous.kind.is_empty_spaced() || current.kind.is_empty_spaced() {
         return false;
     }
     let depth = current.indent.saturating_sub(previous.indent);
@@ -2934,7 +2938,7 @@ fn merge_native_definition_list_rows<'t>(
     previous: &mut NativeQuoteRow<'t>,
     current: &mut NativeQuoteRow<'t>,
 ) -> bool {
-    if previous.empty_spaced || current.empty_spaced {
+    if previous.kind.is_empty_spaced() || current.kind.is_empty_spaced() {
         return false;
     }
     if current.indent != previous.indent {
@@ -3065,7 +3069,7 @@ fn quote_row_fused_explicit_list(elements: &[Element<'_>]) -> bool {
 fn quote_tail_is_fused_explicit_list(list: &[DepthItem<(), NativeQuoteRow<'_>>]) -> bool {
     for item in list.iter().rev() {
         match item {
-            DepthItem::Item(row) if row.empty_spaced => continue,
+            DepthItem::Item(row) if row.kind.is_empty_spaced() => continue,
             DepthItem::Item(row) => {
                 return quote_row_fused_explicit_list(&row.elements);
             }
@@ -3158,14 +3162,14 @@ fn push_native_quote_row<'t>(
     wikidot: bool,
     wrap_fused_leading: bool,
 ) {
-    if row.empty_spaced {
+    if row.kind.is_empty_spaced() {
         stack.pop_line_break();
         stack.end_paragraph();
         stack.mark_wikidot_simple_table_boundary();
         stack.record_next_element_line_start(true);
         return;
     }
-    if wikidot && row.control_only {
+    if wikidot && row.kind.is_control_only() {
         stack.mark_control_only_line();
     }
     if wikidot
@@ -3209,10 +3213,10 @@ fn push_native_quote_row<'t>(
     if wikidot
         && block_row
         && !alignment_block
-        && !row.residual_block
+        && !row.boundary.residual_block
         && !empty_list_break_row
         && !explicit_list_row
-        && !row.quoted_close_paragraph_follower
+        && !row.boundary.quoted_close_paragraph_follower
     {
         stack.pop_line_break();
     }
@@ -3306,7 +3310,7 @@ fn push_native_quote_row<'t>(
                 stack.push_element(element, element_safe);
             }
         }
-        if row.cut_boundary {
+        if row.boundary.cut_boundary {
             stack.mark_wikidot_simple_table_boundary();
         }
         if has_simple_table {
@@ -3318,7 +3322,7 @@ fn push_native_quote_row<'t>(
         return;
     }
     if wikidot
-        && row.quoted_close_paragraph_follower
+        && row.boundary.quoted_close_paragraph_follower
         && row.paragraph_safe
         && !quote_row_opens_block(&row.elements)
     {
@@ -3380,7 +3384,7 @@ fn push_native_quote_row<'t>(
         }
         stack.push_element(element, paragraph_safe);
     }
-    if row.cut_boundary {
+    if row.boundary.cut_boundary {
         stack.mark_wikidot_simple_table_boundary();
     }
     if has_simple_table {

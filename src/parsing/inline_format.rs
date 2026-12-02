@@ -4332,13 +4332,16 @@ fn strip_cross_boundary_dash_open(elements: &mut Vec<Element<'_>>) -> bool {
         return false;
     }
     let mut before = String::new();
-    for element in &elements[..elements.len() - 1] {
+    let Some((_, prefix)) = elements.split_last() else {
+        return false;
+    };
+    for element in prefix {
         let Element::Text(value) = element else {
             return false;
         };
         before.push_str(value);
     }
-    before.push_str(&value[..value.len() - 2]);
+    before.push_str(value.strip_suffix("--").expect("checked dash suffix"));
     if before.contains("---") || before.matches("--").count() % 2 == 1 {
         return false;
     }
@@ -4361,7 +4364,10 @@ fn strip_trailing_dash_marker(elements: &mut Vec<Element<'_>>) {
     let Some(Element::Text(value)) = elements.last_mut() else {
         unreachable!("checked by caller");
     };
-    let rest = value[..value.len() - 2].to_owned();
+    let rest = value
+        .strip_suffix("--")
+        .expect("checked dash suffix")
+        .to_owned();
     if rest.is_empty() {
         elements.pop();
     } else {

@@ -8448,8 +8448,8 @@ fn strip_trailing_space_from_vec_preserving_residual_newline(
 
 fn strip_trailing_space_from_vec(elements: &mut Vec<Element<'_>>) -> bool {
     if elements.len() >= 2
-        && matches!(&elements[elements.len() - 2], Element::LineBreak)
-        && matches!(&elements[elements.len() - 1], Element::Text(text) if text.chars().all(|c| c == '\n' || c == '\r'))
+        && matches!(elements.iter().rev().nth(1), Some(Element::LineBreak))
+        && matches!(elements.last(), Some(Element::Text(text)) if text.chars().all(|c| c == '\n' || c == '\r'))
     {
         return false;
     }

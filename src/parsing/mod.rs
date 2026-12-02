@@ -1730,7 +1730,7 @@ fn replace_wikidot_close_residual_text(
             {
                 let children = container.elements_mut();
                 if children.len() >= 2
-                    && matches!(children[children.len() - 2], Element::LineBreak)
+                    && matches!(children.iter().rev().nth(1), Some(Element::LineBreak))
                     && matches!(children.last(), Some(Element::Text(text)) if text.as_ref() == ">")
                 {
                     let last = children.last_mut().expect("paragraph close text exists");

@@ -46,7 +46,7 @@ This way, if a particular test only cares about, say, the Wikidot-compatible HTM
 
 `output.html` is different: it records Layout::Wikijump native rendering. A case can have both files when it needs to protect both surfaces.
 
-The independent oracle is raw, provenance-backed Wikidot reference JSONL. Promote a reference into `wikidot.html` only after the external comparator reports `match`, the checked-in binding records that result, and the parity report confirms the case is accounted for. See [ParityTests.md](ParityTests.md) for the exact workflow.
+The independent oracle is raw, provenance-backed Wikidot reference JSONL. Promote a reference into `wikidot.html` only after the external comparator reports `match`, the checked-in binding records that result, and the parity report confirms the case is accounted for.
 
 Cases that require a site, page database, actor, permissions, URL arguments, query execution, import state, files, or a browser are caller-owned runtime cases. Keep them in the inventory, but verify them through the adjacent Wikijump verification toolkit rather than adding a misleading FTML snapshot.
 
@@ -78,7 +78,7 @@ Set `FTML_UPDATE_TESTS=1` to update existing output files whose generated values
 FTML_UPDATE_TESTS=1 cargo test --lib test::ast::ast -- --exact --nocapture
 ```
 
-Update mode deliberately fails after writing. It is useful when adding tests or accepting an intentional tree or renderer change, but its output is never Wikidot evidence. For a new parity snapshot, first create an empty `wikidot.html` only for a case whose external binding has `status: "match"`, run update mode, inspect the diff, and then run the ordinary offline gate from [ParityTests.md](ParityTests.md).
+Update mode deliberately fails after writing. It is useful when adding tests or accepting an intentional tree or renderer change, but its output is never Wikidot evidence. For a new parity snapshot, first create an empty `wikidot.html` only for a case whose external binding has `status: "match"`, run update mode, inspect the diff, and then run the ordinary offline gate.
 
 This is intended to be used in cases where you are adding new tests (see above), or a breaking change has been made to the tree structure or HTML generation for one or more tests.
 

@@ -240,7 +240,7 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
             subscript = !subscript;
             index += 2;
         } else {
-            index += 1;
+            index += rest.chars().next().map_or(1, char::len_utf8);
         }
     }
 
@@ -371,6 +371,26 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::Render;
     use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn preceding_inline_scope_scan_skips_multibyte_text() {
+        for (prefix, expected) in [
+            ("🐝\n", false),
+            ("████\n", false),
+            ("well……they\n", false),
+            ("🐝 **bold\n", true),
+            ("é //italic\n", true),
+            ("🐝 **bold**\n", false),
+        ] {
+            let source = format!("{prefix}[[html]]");
+            let opener_start = source.len() - "[[html]]".len();
+            assert_eq!(
+                wikidot_preceding_line_opens_inline_scope(&source, opener_start),
+                expected,
+                "{source:?}",
+            );
+        }
+    }
 
     #[test]
     fn html_block_tracks_body_and_element_contents_in_wikijump() {

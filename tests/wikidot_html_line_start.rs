@@ -48,3 +48,15 @@ fn html_block_at_line_start_still_renders() {
     let html = render("prefix\n[[html]]\nx\n[[/html]]");
     assert!(html.contains("html-block-iframe"), "{html}");
 }
+
+#[test]
+fn html_block_after_unicode_line_text_renders() {
+    for source in [
+        "🐝\n[[html]]\nx\n[[/html]]",
+        "well......they\n[[html]]\nx\n[[/html]]",
+        "████\n[[html]]\nx\n[[/html]]",
+    ] {
+        let html = render(source);
+        assert!(html.contains("html-block-iframe"), "{source:?}: {html}");
+    }
+}

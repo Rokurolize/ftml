@@ -25,6 +25,7 @@ use std::borrow::Cow;
 use std::mem;
 
 pub const BLOCK_RUBY: BlockRule = BlockRule {
+    kind: BlockKind::Ruby,
     name: "block-ruby",
     accepts_names: &["ruby"],
     accepts_star: false,
@@ -34,6 +35,7 @@ pub const BLOCK_RUBY: BlockRule = BlockRule {
 };
 
 pub const BLOCK_RT: BlockRule = BlockRule {
+    kind: BlockKind::RubyText,
     name: "block-ruby-text",
     accepts_names: &["rt", "rubytext"],
     accepts_star: false,
@@ -43,6 +45,7 @@ pub const BLOCK_RT: BlockRule = BlockRule {
 };
 
 pub const BLOCK_RB: BlockRule = BlockRule {
+    kind: BlockKind::RubyShort,
     name: "block-ruby-short",
     accepts_names: &["rb", "ruby2"],
     accepts_star: false,

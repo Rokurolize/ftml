@@ -19,6 +19,7 @@ use crate::tree::SocialButtons;
 use std::borrow::Cow;
 
 pub const BLOCK_SOCIAL: BlockRule = BlockRule {
+    kind: BlockKind::Social,
     name: "block-social",
     accepts_names: &["social"],
     accepts_star: false,

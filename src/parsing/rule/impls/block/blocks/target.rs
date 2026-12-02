@@ -23,6 +23,7 @@ use crate::id_prefix::isolate_ids;
 use std::borrow::Cow;
 
 pub const BLOCK_TARGET: BlockRule = BlockRule {
+    kind: BlockKind::Target,
     name: "block-target",
     accepts_names: &["target", "anchortarget"],
     accepts_star: false,

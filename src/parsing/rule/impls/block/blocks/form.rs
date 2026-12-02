@@ -21,6 +21,7 @@ use super::prelude::*;
 use std::borrow::Cow;
 
 pub const BLOCK_FORM: BlockRule = BlockRule {
+    kind: BlockKind::Form,
     name: "block-form",
     accepts_names: &["form"],
     accepts_star: false,

@@ -26,6 +26,7 @@ use std::borrow::Cow;
 const MAX_BUTTON_HEAD_BYTES: usize = 1024 * 1024;
 
 pub const BLOCK_BUTTON: BlockRule = BlockRule {
+    kind: BlockKind::Button,
     name: "block-button",
     accepts_names: &["button"],
     accepts_star: false,

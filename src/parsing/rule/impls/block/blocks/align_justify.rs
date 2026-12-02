@@ -18,4 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-make_align_block!(BLOCK_ALIGN_JUSTIFY, "block-align-justify", "==", Justify);
+make_align_block!(
+    BLOCK_ALIGN_JUSTIFY,
+    AlignJustify,
+    "block-align-justify",
+    "==",
+    Justify
+);

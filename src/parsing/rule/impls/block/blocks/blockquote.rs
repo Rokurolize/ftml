@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_BLOCKQUOTE: BlockRule = BlockRule {
+    kind: BlockKind::Blockquote,
     name: "block-blockquote",
     accepts_names: &["blockquote", "quote"],
     accepts_star: false,

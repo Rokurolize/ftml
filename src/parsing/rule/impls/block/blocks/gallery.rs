@@ -25,6 +25,7 @@ use crate::tree::{
 use std::borrow::Cow;
 
 pub const BLOCK_GALLERY: BlockRule = BlockRule {
+    kind: BlockKind::Gallery,
     name: "block-gallery",
     accepts_names: &["gallery"],
     accepts_star: false,

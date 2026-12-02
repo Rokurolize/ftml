@@ -28,6 +28,7 @@ type EmbedBuilderFn = for<'p, 't> fn(
 ) -> Result<Embed<'t>, ParseError>;
 
 pub const BLOCK_EMBED: BlockRule = BlockRule {
+    kind: BlockKind::Embed,
     name: "block-embed",
     accepts_names: &["embed"],
     accepts_star: false,

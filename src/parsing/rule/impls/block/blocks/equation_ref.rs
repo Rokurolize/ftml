@@ -22,6 +22,7 @@ use super::prelude::*;
 use std::borrow::Cow;
 
 pub const BLOCK_EQUATION_REF: BlockRule = BlockRule {
+    kind: BlockKind::EquationRef,
     name: "block-equation-ref",
     accepts_names: &["equation", "eref", "eqref"],
     accepts_star: false,

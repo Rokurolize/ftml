@@ -30,12 +30,13 @@ use crate::tree::{Alignment, AttributeMap, PartialElement, WikidotBlockShell};
 use std::num::NonZeroU32;
 
 macro_rules! make_align_block {
-    ($block_const:ident, $block_name:expr, $symbol:expr, $align:ident) => {
+    ($block_const:ident, $block_kind:ident, $block_name:expr, $symbol:expr, $align:ident) => {
         use super::align::parse_alignment_block;
         use super::prelude::*;
         use crate::tree::Alignment;
 
         pub const $block_const: BlockRule = BlockRule {
+            kind: BlockKind::$block_kind,
             name: $block_name,
             accepts_names: &[$symbol],
             accepts_star: false,

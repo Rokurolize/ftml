@@ -24,6 +24,7 @@ use crate::delayed::DelayedElement;
 use crate::parsing::{ElementCondition, ElementConditionType};
 
 pub const BLOCK_IFCATEGORY: BlockRule = BlockRule {
+    kind: BlockKind::IfCategory,
     name: "block-ifcategory",
     accepts_names: &["ifcategory"],
     accepts_star: false,

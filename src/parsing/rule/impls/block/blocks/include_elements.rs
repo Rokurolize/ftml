@@ -23,6 +23,7 @@ use crate::data::PageRef;
 use crate::parsing::UnstructuredParseResult;
 
 pub const BLOCK_INCLUDE_ELEMENTS: BlockRule = BlockRule {
+    kind: BlockKind::IncludeElements,
     name: "block-include-elements",
     accepts_names: &["include-elements"],
     accepts_star: false,

@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_STRIKETHROUGH: BlockRule = BlockRule {
+    kind: BlockKind::Strikethrough,
     name: "block-strikethrough",
     accepts_names: &["s", "strikethrough"],
     accepts_star: false,

@@ -23,6 +23,7 @@ use std::borrow::Cow;
 use std::num::NonZeroU32;
 
 pub const BLOCK_LINES: BlockRule = BlockRule {
+    kind: BlockKind::Lines,
     name: "block-lines",
     accepts_names: &["lines", "newlines"],
     accepts_star: false,

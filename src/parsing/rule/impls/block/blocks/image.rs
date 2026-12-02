@@ -30,6 +30,7 @@ use crate::url::is_url;
 use std::borrow::Cow;
 
 pub const BLOCK_IMAGE: BlockRule = BlockRule {
+    kind: BlockKind::Image,
     name: "block-image",
     accepts_names: &[
         "image", "=image", "<image", ">image", "f<image", "f=image", "f>image",

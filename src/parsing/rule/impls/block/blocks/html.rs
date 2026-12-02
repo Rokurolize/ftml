@@ -26,6 +26,7 @@ use crate::parsing::rule::impls::block::parser::BlockBodyStart;
 use std::borrow::Cow;
 
 pub const BLOCK_HTML: BlockRule = BlockRule {
+    kind: BlockKind::Html,
     name: "block-html",
     accepts_names: &["html"],
     accepts_star: false,

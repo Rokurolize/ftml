@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_USER: BlockRule = BlockRule {
+    kind: BlockKind::User,
     name: "block-user",
     accepts_names: &["user"],
     accepts_star: true,

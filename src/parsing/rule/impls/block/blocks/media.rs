@@ -23,6 +23,7 @@ use crate::tree::{Alignment, FileSource, FloatAlignment};
 use std::borrow::Cow;
 
 pub const BLOCK_AUDIO: BlockRule = BlockRule {
+    kind: BlockKind::Audio,
     name: "block-audio",
     accepts_names: &["audio"],
     accepts_star: false,
@@ -32,6 +33,7 @@ pub const BLOCK_AUDIO: BlockRule = BlockRule {
 };
 
 pub const BLOCK_VIDEO: BlockRule = BlockRule {
+    kind: BlockKind::Video,
     name: "block-video",
     accepts_names: &["video"],
     accepts_star: false,

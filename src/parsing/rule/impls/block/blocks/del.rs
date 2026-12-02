@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_DEL: BlockRule = BlockRule {
+    kind: BlockKind::Del,
     name: "block-del",
     accepts_names: &["del", "deletion"],
     accepts_star: false,

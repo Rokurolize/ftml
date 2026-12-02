@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_MARK: BlockRule = BlockRule {
+    kind: BlockKind::Mark,
     name: "block-mark",
     accepts_names: &["mark", "highlight"],
     accepts_star: false,

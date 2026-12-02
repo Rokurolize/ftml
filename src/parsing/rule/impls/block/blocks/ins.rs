@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_INS: BlockRule = BlockRule {
+    kind: BlockKind::Ins,
     name: "block-ins",
     accepts_names: &["ins", "insertion"],
     accepts_star: false,

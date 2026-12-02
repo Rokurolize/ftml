@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_UNDERLINE: BlockRule = BlockRule {
+    kind: BlockKind::Underline,
     name: "block-underline",
     accepts_names: &["u", "underline"],
     accepts_star: false,

@@ -15,6 +15,7 @@ use crate::parsing::collect::{CommentElidedText, consume_iftags_segment};
 use crate::parsing::{discard_wikidot_controls, trim_wikidot_ascii};
 use std::borrow::Cow;
 pub const BLOCK_FILE: BlockRule = BlockRule {
+    kind: BlockKind::File,
     name: "block-file",
     accepts_names: &["file"],
     accepts_star: false,

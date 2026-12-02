@@ -23,6 +23,7 @@ use crate::parsing::rule::impls::entity::{find_entity, strip_entity};
 use std::borrow::Cow;
 
 pub const BLOCK_CHAR: BlockRule = BlockRule {
+    kind: BlockKind::Char,
     name: "block-char",
     accepts_names: &["char", "character"],
     accepts_star: false,

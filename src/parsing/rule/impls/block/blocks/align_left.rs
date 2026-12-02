@@ -18,4 +18,4 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-make_align_block!(BLOCK_ALIGN_LEFT, "block-align-left", "<", Left);
+make_align_block!(BLOCK_ALIGN_LEFT, AlignLeft, "block-align-left", "<", Left);

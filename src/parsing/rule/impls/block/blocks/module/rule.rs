@@ -28,6 +28,7 @@ use crate::tree::{
 use std::borrow::Cow;
 
 pub const BLOCK_MODULE: BlockRule = BlockRule {
+    kind: BlockKind::Module,
     name: "block-module",
     accepts_names: &["module", "module654"],
     accepts_star: false,

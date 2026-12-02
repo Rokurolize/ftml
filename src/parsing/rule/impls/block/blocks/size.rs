@@ -25,6 +25,7 @@ use crate::tree::PartialElement;
 use std::borrow::Cow;
 
 pub const BLOCK_SIZE: BlockRule = BlockRule {
+    kind: BlockKind::Size,
     name: "block-size",
     accepts_names: &["size"],
     accepts_star: false,

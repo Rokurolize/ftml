@@ -21,6 +21,7 @@
 use super::prelude::*;
 
 pub const BLOCK_INCLUDE_WIKIDOT: BlockRule = BlockRule {
+    kind: BlockKind::IncludeWikidot,
     name: "block-include",
     accepts_names: &["include"],
     accepts_star: false,

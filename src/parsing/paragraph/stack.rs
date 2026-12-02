@@ -63,6 +63,26 @@ pub(crate) struct WikidotAnchorCapture<'t> {
     equation: bool,
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+enum StashBrState {
+    #[default]
+    Unarmed,
+    Armed,
+    AfterBlank,
+}
+
+impl StashBrState {
+    fn note_blank(&mut self) {
+        if *self == Self::Armed {
+            *self = Self::AfterBlank;
+        }
+    }
+
+    fn take_needs_leading_break(&mut self) -> bool {
+        std::mem::take(self) == Self::AfterBlank
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ParagraphStack<'t> {
     wikidot: bool,
@@ -112,12 +132,7 @@ pub struct ParagraphStack<'t> {
     wikidot_advanced_table_cell: bool,
     wikidot_reopen_for_footnote: bool,
     wikidot_bare_after_explicit_list: bool,
-    /// pw65a: armed when the just-closed explicit list stashed a numbered
-    /// lost-owner anchor chrome (live: follower prose paragraphs carry a
-    /// leading `<br />` after blank lines: `<p><br>zzzz</p>`). 0 unarmed,
-    /// 1 armed (no blank seen yet), 2 armed after a blank line. Consumed by
-    /// the next inline/block element push.
-    wikidot_stash_br: u8,
+    wikidot_stash_br: StashBrState,
     wikidot_anchor_capture: Option<WikidotAnchorCapture<'t>>,
     wikidot_explicit_pre_candidate: bool,
     wikidot_suppress_explicit_pre_dissolve: bool,
@@ -614,12 +629,9 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    /// pw65a: arms the stash-break state after a stash-formed explicit list
-    /// (numbered lost-owner formation decomposed in its body). The follower
-    /// paragraph takes a leading `<br />` in live after blank lines.
     pub(crate) fn arm_wikidot_stash_br(&mut self) {
         if self.wikidot {
-            self.wikidot_stash_br = 1;
+            self.wikidot_stash_br = StashBrState::Armed;
         }
     }
 
@@ -632,13 +644,13 @@ impl<'t> ParagraphStack<'t> {
         if !self.wikidot {
             return;
         }
-        if equation {
-            self.wikidot_stash_br = 0;
+        self.wikidot_stash_br = if equation {
+            StashBrState::Unarmed
         } else if blank {
-            self.wikidot_stash_br = 2;
+            StashBrState::AfterBlank
         } else {
-            self.wikidot_stash_br = 1;
-        }
+            StashBrState::Armed
+        };
         self.wikidot_anchor_capture = Some(WikidotAnchorCapture {
             chrome,
             blank,
@@ -650,12 +662,8 @@ impl<'t> ParagraphStack<'t> {
         self.wikidot_anchor_capture.is_some()
     }
 
-    /// pw65a: a blank line seen while the stash break is armed promotes it
-    /// to the leading-break state for the follower's paragraph.
     pub(crate) fn wikidot_note_stash_br_blank(&mut self) {
-        if self.wikidot_stash_br == 1 {
-            self.wikidot_stash_br = 2;
-        }
+        self.wikidot_stash_br.note_blank();
     }
 
     fn wikidot_element_contains_unaligned_image(element: &Element<'_>) -> bool {
@@ -1372,11 +1380,10 @@ impl<'t> ParagraphStack<'t> {
                     Element::Text(_) | Element::Raw(_) | Element::LineBreak
                 );
             if inline_ready {
-                if self.wikidot_stash_br != 0 {
-                    if self.wikidot_stash_br == 2 && self.current.is_empty() {
-                        self.current.push(Element::LineBreak);
-                    }
-                    self.wikidot_stash_br = 0;
+                if self.wikidot_stash_br.take_needs_leading_break()
+                    && self.current.is_empty()
+                {
+                    self.current.push(Element::LineBreak);
                 }
                 self.pending_wikidot_div_literal = false;
                 self.current.push(element);
@@ -1400,7 +1407,7 @@ impl<'t> ParagraphStack<'t> {
                 };
                 *wikidot_capture_eq = true;
                 self.wikidot_anchor_capture = None;
-                self.wikidot_stash_br = 0;
+                self.wikidot_stash_br = StashBrState::Unarmed;
             } else if starts_block {
                 let mut capture = self
                     .wikidot_anchor_capture
@@ -1436,7 +1443,7 @@ impl<'t> ParagraphStack<'t> {
                         wikidot_unclosed: false,
                     });
                 }
-                self.wikidot_stash_br = 0;
+                self.wikidot_stash_br = StashBrState::Unarmed;
             }
         }
         // A hidden iftags body is invisible content: live drops the attached
@@ -1464,13 +1471,14 @@ impl<'t> ParagraphStack<'t> {
         // list (blank line seen) opens its paragraph with live's leading
         // `<br />`; a same-line follower (no blank) attaches bare. Any
         // intervening ParagraphBreak keeps the blank-armed state alive.
-        if self.wikidot_stash_br != 0 {
+        if self.wikidot_stash_br != StashBrState::Unarmed {
             match element {
                 Element::Text(_) | Element::Raw(_) => {
-                    if self.wikidot_stash_br == 2 && self.current.is_empty() {
+                    if self.wikidot_stash_br.take_needs_leading_break()
+                        && self.current.is_empty()
+                    {
                         self.current.push(Element::LineBreak);
                     }
-                    self.wikidot_stash_br = 0;
                 }
                 Element::Partial(ref partial) => {
                     let blockish = matches!(
@@ -1485,18 +1493,17 @@ impl<'t> ParagraphStack<'t> {
                             | PartialElement::TableCell(..)
                             | PartialElement::Tab(..)
                     );
-                    if !blockish {
-                        if self.wikidot_stash_br == 2 && self.current.is_empty() {
-                            self.current.push(Element::LineBreak);
-                        }
-                        self.wikidot_stash_br = 0;
-                    } else {
-                        self.wikidot_stash_br = 0;
+                    if !blockish
+                        && self.wikidot_stash_br.take_needs_leading_break()
+                        && self.current.is_empty()
+                    {
+                        self.current.push(Element::LineBreak);
                     }
+                    self.wikidot_stash_br = StashBrState::Unarmed;
                 }
                 Element::Delayed(_) => {}
                 _ => {
-                    self.wikidot_stash_br = 0;
+                    self.wikidot_stash_br = StashBrState::Unarmed;
                 }
             }
         }
@@ -2690,7 +2697,7 @@ impl<'t> ParagraphStack<'t> {
         self.current_unwrapped = false;
         self.current_has_discarded_control = false;
         self.current_has_empty_line_control = false;
-        self.wikidot_stash_br = 0;
+        self.wikidot_stash_br = StashBrState::Unarmed;
         self.wikidot_complete_raw_line_occupied = false;
         self.wikidot_complete_raw_run_after_block = false;
         self.wikidot_demoted_comment_break = false;
@@ -3297,5 +3304,23 @@ mod tests {
         let elements = stack.into_elements();
         assert!(elements.contains(&paragraph(vec![text!("alpha")])));
         assert!(elements.contains(&paragraph(vec![Element::Footnote(0.into())])));
+    }
+
+    #[test]
+    fn stash_br_state_transitions_and_reset() {
+        let mut state = StashBrState::default();
+        assert_eq!(state, StashBrState::Unarmed);
+        state.note_blank();
+        assert_eq!(state, StashBrState::Unarmed);
+
+        state = StashBrState::Armed;
+        assert!(!state.take_needs_leading_break());
+        assert_eq!(state, StashBrState::Unarmed);
+
+        state = StashBrState::Armed;
+        state.note_blank();
+        assert_eq!(state, StashBrState::AfterBlank);
+        assert!(state.take_needs_leading_break());
+        assert_eq!(state, StashBrState::Unarmed);
     }
 }

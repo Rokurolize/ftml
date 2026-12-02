@@ -5562,32 +5562,42 @@ where
         memo: &mut std::collections::HashMap<usize, Option<(usize, usize, usize)>>,
         budget: &mut usize,
     ) -> Option<(usize, usize)> {
+        #[derive(Copy, Clone, PartialEq, Eq)]
+        enum FossilSearchStage {
+            CheckClose,
+            TrySubMatch,
+            AdvanceByte,
+            AwaitAdvance,
+        }
+        enum FossilStepOutcome {
+            Pending,
+            Resolved(Option<(usize, usize)>),
+        }
         struct Frame {
             q: usize,
-            stage: u8,
+            stage: FossilSearchStage,
         }
         let bytes = text.as_bytes();
         let mut dead = std::collections::HashSet::new();
-        let mut stack: Vec<Frame> = vec![Frame { q: start, stage: 0 }];
-        let mut outcome: Option<(usize, usize)> = None;
-        let mut have_outcome = false;
+        let mut stack: Vec<Frame> = vec![Frame {
+            q: start,
+            stage: FossilSearchStage::CheckClose,
+        }];
+        let mut outcome = FossilStepOutcome::Pending;
         while let Some(frame) = stack.last_mut() {
-            if have_outcome {
-                let value = outcome;
-                have_outcome = false;
-                outcome = None;
+            if let FossilStepOutcome::Resolved(value) = outcome {
+                outcome = FossilStepOutcome::Pending;
                 match frame.stage {
-                    1 => {
+                    FossilSearchStage::TrySubMatch => {
                         if value.is_some() {
                             let done = stack.pop().unwrap();
                             if stack.is_empty() {
                                 return value;
                             }
                             let _ = done;
-                            outcome = value;
-                            have_outcome = true;
+                            outcome = FossilStepOutcome::Resolved(value);
                         } else {
-                            frame.stage = 2;
+                            frame.stage = FossilSearchStage::AdvanceByte;
                         }
                         continue;
                     }
@@ -5599,8 +5609,7 @@ where
                         if stack.is_empty() {
                             return value;
                         }
-                        outcome = value;
-                        have_outcome = true;
+                        outcome = FossilStepOutcome::Resolved(value);
                         continue;
                     }
                 }
@@ -5612,12 +5621,11 @@ where
                 if stack.is_empty() {
                     return None;
                 }
-                outcome = None;
-                have_outcome = true;
+                outcome = FossilStepOutcome::Resolved(None);
                 continue;
             }
             match frame.stage {
-                0 => {
+                FossilSearchStage::CheckClose => {
                     if let Some(end) = Self::wikidot_math_fossil_close_at(text, q) {
                         let value = Some((q + 1, end));
                         let done = stack.pop().unwrap();
@@ -5625,13 +5633,12 @@ where
                         if stack.is_empty() {
                             return value;
                         }
-                        outcome = value;
-                        have_outcome = true;
+                        outcome = FossilStepOutcome::Resolved(value);
                         continue;
                     }
-                    frame.stage = 1;
+                    frame.stage = FossilSearchStage::TrySubMatch;
                 }
-                1 => {
+                FossilSearchStage::TrySubMatch => {
                     let line_start = q == 0 || bytes.get(q - 1) == Some(&b'\n');
                     let sub = if line_start {
                         Self::wikidot_math_fossil_match_at(text, q, memo, budget)
@@ -5646,30 +5653,32 @@ where
                             *budget -= 1;
                             stack.push(Frame {
                                 q: sub_end,
-                                stage: 0,
+                                stage: FossilSearchStage::CheckClose,
                             });
                         }
                         None => {
-                            frame.stage = 2;
+                            frame.stage = FossilSearchStage::AdvanceByte;
                         }
                     }
                 }
-                _ => {
+                FossilSearchStage::AdvanceByte | FossilSearchStage::AwaitAdvance => {
                     if q < bytes.len() {
                         if *budget == 0 {
                             return None;
                         }
                         *budget -= 1;
-                        frame.stage = 3;
-                        stack.push(Frame { q: q + 1, stage: 0 });
+                        frame.stage = FossilSearchStage::AwaitAdvance;
+                        stack.push(Frame {
+                            q: q + 1,
+                            stage: FossilSearchStage::CheckClose,
+                        });
                     } else {
                         let done = stack.pop().unwrap();
                         dead.insert(done.q);
                         if stack.is_empty() {
                             return None;
                         }
-                        outcome = None;
-                        have_outcome = true;
+                        outcome = FossilStepOutcome::Resolved(None);
                     }
                 }
             }

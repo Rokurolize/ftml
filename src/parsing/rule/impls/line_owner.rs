@@ -1898,20 +1898,24 @@ where
     'r: 't,
 {
     let (owner_kind, owner_depth) = match owner {
-        LineOwner::Quote { depth } => (0, depth),
+        LineOwner::Quote { depth } => {
+            (crate::parsing::parser::LostOwnerKind::Quote, depth)
+        }
         LineOwner::List {
             depth,
             ltype: ListType::Bullet,
-        } => (1, depth),
+        } => (crate::parsing::parser::LostOwnerKind::BulletList, depth),
         LineOwner::List {
             depth,
             ltype: ListType::Numbered,
-        } => (2, depth),
+        } => (crate::parsing::parser::LostOwnerKind::NumberedList, depth),
         LineOwner::List {
             depth,
             ltype: ListType::Generic,
-        } => (3, depth),
-        LineOwner::DefinitionList => (4, 0),
+        } => (crate::parsing::parser::LostOwnerKind::GenericList, depth),
+        LineOwner::DefinitionList => {
+            (crate::parsing::parser::LostOwnerKind::DefinitionList, 0)
+        }
     };
     let mut scan = parser.clone();
     let mut visited = Vec::new();

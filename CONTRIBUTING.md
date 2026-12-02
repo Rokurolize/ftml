@@ -18,7 +18,7 @@ The checked-in case inventory and bindings are the machine authority for the sta
 
 ## Parity Workflow
 
-Follow the regenerate, capture, compare, bind, report, and promotion workflow in [docs/ParityTests.md](docs/ParityTests.md). Capture and comparison use the adjacent Wikijump verification toolkit and are never part of ordinary FTML tests. Ordinary tests are offline.
+Capture and comparison use the adjacent Wikijump verification toolkit and are never part of ordinary FTML tests. Ordinary tests are offline.
 
 Only promote a `wikidot.html` snapshot when its binding status is `match`. `FTML_UPDATE_TESTS=1` may generate the derived snapshot, but update mode alone is not evidence and deliberately cannot pass CI.
 

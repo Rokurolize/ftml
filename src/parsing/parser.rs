@@ -377,7 +377,13 @@ struct GatherBoundarySignals {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct BlockScanCache<'t> {
+pub(super) struct SharedParseStore<'t> {
+    pub(super) memos: RefCell<ScanMemoCache<'t>>,
+    pub(super) cursor: RefCell<ParseCursorState<'t>>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ScanMemoCache<'t> {
     peak_depth: Cell<usize>,
     rule_attempt_failures: HashMap<RuleAttemptKey, (ParseError, usize)>,
     rule_attempt_failure_positions: Vec<bool>,
@@ -412,16 +418,32 @@ pub(super) struct BlockScanCache<'t> {
     wikidot_line_runs: block_pairs::WikidotLineRuns,
     full_text_lowered: Option<Rc<str>>,
     pub(super) wikidot_li_cross_scan: Option<block_pairs::WikidotLiCrossScan>,
+    wikidot_inline_markers: inline_pairs::WikidotInlineMarkers,
+    lost_owner_outcomes: BTreeMap<LostOwnerScanKey, bool>,
+    span_alias_close_scores: BTreeMap<usize, bool>,
+    literal_ranges: Option<Vec<Range<usize>>>,
+    pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
+    pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
+    pub(super) block_close_named_scans:
+        std::collections::HashMap<&'static str, (usize, Option<usize>)>,
+    pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
+    pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
+    pub(super) unmatched_close_scan: super::unmatched_close_scan::UnmatchedCloseScanCache,
+    anchor_label_stop: Option<(usize, Option<usize>)>,
+    link_target_stop: [Option<(usize, Option<usize>)>; 2],
+    raw_forbids_stop: Option<(usize, Option<usize>)>,
+    close_target_whitespace_stop: Option<(usize, Option<usize>)>,
+    closer_scan: CloserScanCache,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ParseCursorState<'t> {
     wikidot_li_body_boundaries: Vec<usize>,
     wikidot_table_cut_boundary: Cell<bool>,
     quote_boundary_list: QuoteBoundaryListState,
-    wikidot_inline_markers: inline_pairs::WikidotInlineMarkers,
     wikidot_heading_barrier: Option<usize>,
     wikidot_heading_reopen: Option<(usize, crate::tree::HeadingReopen<'t>)>,
-    lost_owner_outcomes: BTreeMap<LostOwnerScanKey, bool>,
-    span_alias_close_scores: BTreeMap<usize, bool>,
     wikidot_scored_join_heads: std::collections::BTreeSet<usize>,
-    literal_ranges: Option<Vec<Range<usize>>>,
     wikidot_iftags_body_end: Cell<Option<usize>>,
     pending_iftags_end_swallows: Vec<usize>,
     wikidot_discarded_row_closers: BTreeSet<usize>,
@@ -432,28 +454,9 @@ pub(super) struct BlockScanCache<'t> {
     wikidot_li_heads: Vec<WikidotLiHead>,
     wikidot_li_closes: Vec<WikidotLiClose>,
     wikidot_li_collect_stack: Vec<Option<usize>>,
-    /// The byte of the `[[div]]` head when a bare div block was swallowed
-    /// as a lost-owner block inside an explicit `[[li]]` body and produced
-    /// nothing (its matched `[[/div]]` is on a later native list line).
-    /// Live keeps the explicit list alive with a bare break in this case;
-    /// `parse_list_item` takes the flag when the swallow lands inside its
-    /// body's byte range. `Cell` because scan-cache clones and set probes
-    /// share the Rc'd cache.
     wikidot_li_swallowed_block: Cell<Option<usize>>,
-    /// NL81 (E): a shadowed bare div region in an explicit li body —
-    /// the div's markers were consumed (control None) but its body may
-    /// have produced content. Records the head byte; the region-end
-    /// break is positioned by assembly.
     wikidot_li_shadowed_div_region: Cell<Option<usize>>,
-    /// Item 65(c): an unowned lost-owner list formation dissolved inside an
-    /// explicit `[[li]]` body. Records the formation head byte so the owning
-    /// li body can unwrap the dissolved run list into the enclosing item.
     wikidot_li_unowned_dissolve: Cell<Option<usize>>,
-    /// Item 88: an unowned-dissolve candidate probe may accept either list
-    /// close (`[[/ul]]` or `[[/ol]]`) as its terminator (live treats any
-    /// list close as closing any list formation). Scoped to the
-    /// `parse_lost_owner_list_block` candidate parse; set and restored
-    /// around it.
     wikidot_li_cross_list_close: Cell<bool>,
     consumed_li_close_at: Option<usize>,
     wikidot_explicit_list_ends: std::collections::BTreeSet<usize>,
@@ -464,27 +467,10 @@ pub(super) struct BlockScanCache<'t> {
     degraded_title_records: Vec<usize>,
     wikidot_footnote_zone_until: Cell<Option<usize>>,
     fused_name_residual: Cell<Option<usize>>,
-    pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
-    pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
-    pub(super) block_close_named_scans:
-        std::collections::HashMap<&'static str, (usize, Option<usize>)>,
-    pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
-    pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
     boundary_ejection: BlockBoundaryEjectionState<'t>,
-    /// Anchor lists stashed when a numbered lost-owner list's flipped,
-    /// unclosed list decomposes into sibling items (LT46 p23-ord): each
-    /// carries the pairing depth of its enclosing explicit list, and the
-    /// enclosing list's return takes (and re-emits, when numbered) its
-    /// own depth's anchors. Keeps the anchor out of the decompose
-    /// discarded on the floor.
     wikidot_list_anchor_chromes: Vec<(usize, Element<'t>)>,
     wikidot_list_anchor_unstarred: Vec<(usize, bool)>,
     wikidot_anchor_capture: Option<(Option<Element<'t>>, bool, bool)>,
-    /// Set when a numbered lost-owner formation closes its enclosing
-    /// numbered explicit list (the multi-formation escape). Own-line stray
-    /// closers in the following region render nothing in live; the closing
-    /// list's anchor chrome stays in `wikidot_pending_tail_chromes` until
-    /// the region has rendered (input end).
     wikidot_tail_mode_start: Option<usize>,
     wikidot_pending_tail_chromes: Vec<Element<'t>>,
     wikidot_enclosing_list_numbered: Vec<bool>,
@@ -495,26 +481,11 @@ pub(super) struct BlockScanCache<'t> {
     pub(super) body_end_boundaries: Vec<BodyEndBoundary>,
     advanced_cell_span_depths: Vec<u16>,
     advanced_cell_size_depths: Vec<u16>,
-
-    /// The `[[/li]]` closer byte that terminated the innermost
-    /// note/div/collapsible body at a list close (u10): the body keeps
-    /// its final paragraph's trailing break when the closer closes an item
-    /// whose head predates that body.
     cross_li_terminated_at: Option<usize>,
     quote_escaped_units: Vec<QuoteEscapedUnit<'t>>,
-    pub(super) unmatched_close_scan: super::unmatched_close_scan::UnmatchedCloseScanCache,
-    /// Monotone scan slot for the Wikidot anchor-label walk's termination
-    /// bytes; see `Parser::anchor_label_reaches_input_end`.
-    anchor_label_stop: Option<(usize, Option<usize>)>,
-    link_target_stop: [Option<(usize, Option<usize>)>; 2],
-    raw_forbids_stop: Option<(usize, Option<usize>)>,
-    close_target_whitespace_stop: Option<(usize, Option<usize>)>,
     last_virtual_gate_end: Cell<Option<usize>>,
-    /// The most recently closed explicit list consumed a marker-line
-    /// closer (`*`/`#` before it) or stashed a numbered lost-owner anchor
     wikidot_post_list_follower_wrap: Option<PostListFollowerWrap>,
     wikidot_a2_crossed_follower_bare: Cell<Option<CrossedFollowerBare>>,
-    closer_scan: CloserScanCache,
 }
 
 pub(crate) fn wikidot_first_block_close_after_from_heads(
@@ -535,7 +506,7 @@ pub(crate) fn wikidot_first_block_close_after_from_heads(
     found
 }
 
-impl BlockScanCache<'_> {
+impl ScanMemoCache<'_> {
     pub(super) fn wikidot_first_block_close_after(
         &mut self,
         start: usize,
@@ -641,7 +612,7 @@ pub struct Parser<'r, 't> {
     bibliographies: Rc<RefCell<BibliographyList<'t>>>,
 
     quote_scan_cache: Rc<RefCell<BTreeMap<QuoteScanKey, QuoteScanOutcome>>>,
-    pub(super) block_end_scan_cache: Rc<RefCell<BlockScanCache<'t>>>,
+    pub(super) shared_parse_store: Rc<SharedParseStore<'t>>,
     two_block_end_scan_cache: Rc<RefCell<BTreeMap<ContextualBlockEndScanKey, u8>>>,
     single_link_label_owner_scan_cache: Rc<RefCell<BTreeMap<usize, bool>>>,
     wikidot_code_candidate_cache:
@@ -906,7 +877,7 @@ impl<'r, 't> Parser<'r, 't> {
             footnote_row_tails: make_shared_vec(),
             bibliographies: Rc::new(RefCell::new(BibliographyList::new())),
             quote_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
-            block_end_scan_cache: Rc::new(RefCell::new({
+            shared_parse_store: Rc::new({
                 let source = tokenization.full_text().inner();
                 let mut wikidot_source_end_heads: Vec<(usize, usize)> = Vec::new();
                 let mut search = 0usize;
@@ -942,30 +913,32 @@ impl<'r, 't> Parser<'r, 't> {
                 } else {
                     inline_pairs::WikidotInlineMarkers::default()
                 };
-                BlockScanCache {
-                    wikidot_yield_orphan_closes: BTreeSet::new(),
-                    wikidot_div_stream_marks: if settings.layout.legacy() {
-                        wikidot_state::compute_wikidot_div_stream_marks(
-                            tokenization.tokens(),
-                            tokenization.full_text().inner(),
-                        )
-                    } else {
-                        BTreeMap::new()
-                    },
-                    wikidot_block_pairs,
-                    wikidot_source_end_heads,
-                    wikidot_inline_markers,
-                    closer_scan: CloserScanCache::new(tokenization.tokens().len()),
-                    wikidot_line_runs: if settings.layout.legacy() {
-                        block_pairs::compute_wikidot_line_runs(
-                            tokenization.full_text().inner(),
-                        )
-                    } else {
-                        block_pairs::WikidotLineRuns::default()
-                    },
-                    ..Default::default()
+                SharedParseStore {
+                    memos: RefCell::new(ScanMemoCache {
+                        wikidot_div_stream_marks: if settings.layout.legacy() {
+                            wikidot_state::compute_wikidot_div_stream_marks(
+                                tokenization.tokens(),
+                                tokenization.full_text().inner(),
+                            )
+                        } else {
+                            BTreeMap::new()
+                        },
+                        wikidot_block_pairs,
+                        wikidot_source_end_heads,
+                        wikidot_inline_markers,
+                        closer_scan: CloserScanCache::new(tokenization.tokens().len()),
+                        wikidot_line_runs: if settings.layout.legacy() {
+                            block_pairs::compute_wikidot_line_runs(
+                                tokenization.full_text().inner(),
+                            )
+                        } else {
+                            block_pairs::WikidotLineRuns::default()
+                        },
+                        ..Default::default()
+                    }),
+                    cursor: RefCell::new(ParseCursorState::default()),
                 }
-            })),
+            }),
             two_block_end_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
             single_link_label_owner_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
             wikidot_code_candidate_cache: Rc::new(RefCell::new(None)),
@@ -991,7 +964,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[cfg(test)]
     pub(crate) fn wikidot_block_pairs_for_test(&self) -> block_pairs::WikidotBlockPairs {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .clone()
@@ -1004,7 +978,8 @@ impl<'r, 't> Parser<'r, 't> {
         if !inline_pairs::is_marker(current.token) {
             return None;
         }
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_inline_markers
             .role_at_byte(current.span.start)
@@ -1015,7 +990,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         head_byte: usize,
     ) -> Option<block_pairs::WikidotBlockPair> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .pair_at_head_byte(head_byte)
@@ -1023,7 +999,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_ws_body_pair_covers(&self, byte: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .ws_body_pair_covers(self.full_text().inner(), byte)
@@ -1033,7 +1010,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         closer_byte: usize,
     ) -> Option<block_pairs::WikidotBlockPair> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .pair_at_closer_byte(closer_byte)
@@ -1045,7 +1023,8 @@ impl<'r, 't> Parser<'r, 't> {
         from_byte: usize,
         to_byte: usize,
     ) -> Vec<(usize, block_pairs::WikidotBlockPair)> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .closers_between(from_byte, to_byte)
@@ -1054,7 +1033,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_flat_pair_open_at(&self, byte: usize) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         cache
             .wikidot_block_pairs
             .heads_between(0, byte)
@@ -1062,7 +1041,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_flat_ancestor_wraps_table(&self, byte: usize) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         let pairs = &cache.wikidot_block_pairs;
         let Some(table_head) = pairs
             .heads_between(0, byte)
@@ -1081,7 +1060,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_iftags_elisions(&self) -> Vec<Range<usize>> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .iftags_elisions()
@@ -1089,14 +1069,16 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_greedy_tail_within(&self, from: usize, to: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .has_greedy_tail_within(from, to)
     }
 
     pub(crate) fn wikidot_greedy_tail_covers(&self, byte: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .greedy_range_covering(byte)
@@ -1140,13 +1122,14 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         value: Option<(usize, crate::tree::HeadingReopen<'t>)>,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_heading_reopen = value;
     }
 
     pub(crate) fn full_text_lowered(&self) -> std::rc::Rc<str> {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         if let Some(lowered) = &cache.full_text_lowered {
             return std::rc::Rc::clone(lowered);
         }
@@ -1159,7 +1142,8 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn take_wikidot_heading_reopen(
         &self,
     ) -> Option<(usize, crate::tree::HeadingReopen<'t>)> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_heading_reopen
             .take()
@@ -1172,20 +1156,25 @@ impl<'r, 't> Parser<'r, 't> {
     /// While a Wikidot heading line is being split at a flat block closer,
     /// this holds the closer byte so nested collections stop there too.
     pub(crate) fn set_wikidot_heading_barrier(&self, value: Option<usize>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_heading_barrier = value;
     }
 
     pub(crate) fn wikidot_heading_barrier(&self) -> Option<usize> {
-        self.block_end_scan_cache.borrow().wikidot_heading_barrier
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .wikidot_heading_barrier
     }
 
     pub(crate) fn wikidot_heading_line_range(
         &self,
         byte: usize,
     ) -> Option<(usize, usize)> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .heading_line_range(byte)
@@ -1199,7 +1188,7 @@ impl<'r, 't> Parser<'r, 't> {
         if !self.settings().layout.legacy() {
             return false;
         }
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let Some(head) = cache
             .wikidot_li_heads
             .iter()
@@ -1215,15 +1204,21 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_consumed_li_close(&self, byte: usize) {
-        self.block_end_scan_cache.borrow_mut().consumed_li_close_at = Some(byte);
+        self.shared_parse_store
+            .cursor
+            .borrow_mut()
+            .consumed_li_close_at = Some(byte);
     }
 
     pub(crate) fn wikidot_consumed_li_close(&self) -> Option<usize> {
-        self.block_end_scan_cache.borrow().consumed_li_close_at
+        self.shared_parse_store.cursor.borrow().consumed_li_close_at
     }
 
     pub(crate) fn clear_wikidot_consumed_li_close(&self) {
-        self.block_end_scan_cache.borrow_mut().consumed_li_close_at = None;
+        self.shared_parse_store
+            .cursor
+            .borrow_mut()
+            .consumed_li_close_at = None;
     }
 
     /// `[[/li]]`/`[[/ul]]`/`[[/ol]]` closers on the same heading line, as
@@ -1239,29 +1234,36 @@ impl<'r, 't> Parser<'r, 't> {
         {
             return Vec::new();
         }
-        let cache = self.block_end_scan_cache.borrow();
-        let pairs = &cache.wikidot_block_pairs;
-        let Some((_, line_end)) = pairs.heading_line_range(from_byte) else {
-            return Vec::new();
-        };
         let source = self.full_text().inner();
-        let mut closers: Vec<(usize, bool)> = cache
-            .wikidot_li_closes
-            .iter()
-            .filter(|close| from_byte <= close.pos && close.pos < line_end)
-            .map(|close| (close.pos, false))
-            .collect();
-        for (close_start, name_end) in &cache.wikidot_source_end_heads {
-            if *close_start < from_byte || *close_start >= line_end {
-                continue;
-            }
-            let Some(name) = source.get(*close_start + 3..*name_end) else {
-                continue;
+        let (line_end, mut closers) = {
+            let memos = self.shared_parse_store.memos.borrow();
+            let Some((_, line_end)) =
+                memos.wikidot_block_pairs.heading_line_range(from_byte)
+            else {
+                return Vec::new();
             };
-            if name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol") {
-                closers.push((*close_start, true));
+            let mut closers = Vec::new();
+            for (close_start, name_end) in &memos.wikidot_source_end_heads {
+                if *close_start < from_byte || *close_start >= line_end {
+                    continue;
+                }
+                let Some(name) = source.get(*close_start + 3..*name_end) else {
+                    continue;
+                };
+                if name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol") {
+                    closers.push((*close_start, true));
+                }
             }
-        }
+            (line_end, closers)
+        };
+        let cursor = self.shared_parse_store.cursor.borrow();
+        closers.extend(
+            cursor
+                .wikidot_li_closes
+                .iter()
+                .filter(|close| from_byte <= close.pos && close.pos < line_end)
+                .map(|close| (close.pos, false)),
+        );
         closers.sort_by_key(|(byte, _)| *byte);
         closers
     }
@@ -1270,29 +1272,34 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         from_byte: usize,
     ) -> Vec<(usize, usize, block_pairs::WikidotBlockKind)> {
-        let cache = self.block_end_scan_cache.borrow();
-        let pairs = &cache.wikidot_block_pairs;
-        let Some((line_start, line_end)) = pairs.heading_line_range(from_byte) else {
-            return Vec::new();
+        let candidates: Vec<(usize, usize, block_pairs::WikidotBlockPair)> = {
+            let memos = self.shared_parse_store.memos.borrow();
+            let pairs = &memos.wikidot_block_pairs;
+            let Some((line_start, line_end)) = pairs.heading_line_range(from_byte) else {
+                return Vec::new();
+            };
+            pairs
+                .closers_between(from_byte, line_end)
+                .filter(|(_, pair)| pair.head_byte < line_start)
+                .filter_map(|(closer_byte, pair)| {
+                    pairs
+                        .closer_end_byte(closer_byte)
+                        .map(|end| (closer_byte, end, *pair))
+                })
+                .collect()
         };
-        let closers: Vec<(usize, usize, block_pairs::WikidotBlockKind)> = pairs
-            .closers_between(from_byte, line_end)
-            .filter(|(_, pair)| pair.head_byte < line_start)
-            .filter(|(_, pair)| self.wikidot_pair_goes_flat(pair))
-            .filter_map(|(closer_byte, pair)| {
-                pairs
-                    .closer_end_byte(closer_byte)
-                    .map(|end| (closer_byte, end, pair.kind))
-            })
-            .collect();
-        closers
+        candidates
+            .into_iter()
+            .filter(|(_, _, pair)| self.wikidot_pair_goes_flat(pair))
+            .map(|(closer_byte, end, pair)| (closer_byte, end, pair.kind))
+            .collect()
     }
 
     pub(crate) fn wikidot_heading_pair_same_line_closer(
         &self,
         head_byte: usize,
     ) -> Option<usize> {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         let pairs = &cache.wikidot_block_pairs;
         let pair = pairs.pair_at_head_byte(head_byte)?;
         let (line_start, line_end) = pairs.heading_line_range(head_byte)?;
@@ -1304,7 +1311,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         from_byte: usize,
     ) -> Option<usize> {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         let pairs = &cache.wikidot_block_pairs;
         let (_, line_end) = pairs.heading_line_range(from_byte)?;
         pairs
@@ -1318,14 +1325,16 @@ impl<'r, 't> Parser<'r, 't> {
         kind: block_pairs::WikidotBlockKind,
         head_byte: usize,
     ) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .shows_stolen_head(kind, head_byte)
     }
 
     pub(crate) fn wikidot_close_is_foster(&self, head_byte: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .is_foster_head(head_byte)
@@ -1333,7 +1342,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn wikidot_iftags_body_end(&self) -> Option<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_iftags_body_end
             .get()
@@ -1341,21 +1351,24 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn set_wikidot_iftags_body_end(&self, value: Option<usize>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_iftags_body_end
             .set(value);
     }
 
     pub(crate) fn push_pending_iftags_end_swallow(&self, position: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .pending_iftags_end_swallows
             .push(position);
     }
 
     pub(crate) fn has_pending_iftags_end_swallow(&self, position: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .pending_iftags_end_swallows
             .contains(&position)
@@ -1366,7 +1379,8 @@ impl<'r, 't> Parser<'r, 't> {
     /// body even though the gate's boundary is not on the stack).
     pub(crate) fn has_pending_iftags_end_ahead(&self) -> bool {
         let here = self.current().span.start;
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .pending_iftags_end_swallows
             .iter()
@@ -1374,35 +1388,39 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn push_wikidot_discarded_row_closer(&self, position: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_discarded_row_closers
             .insert(position);
     }
 
     pub(crate) fn wikidot_discarded_row_closer(&self, position: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_discarded_row_closers
             .contains(&position)
     }
 
     pub(crate) fn push_wikidot_cut_scope_closer(&self, position: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_cut_scope_closers
             .insert(position);
     }
 
     pub(crate) fn wikidot_cut_scope_closer(&self, position: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_cut_scope_closers
             .contains(&position)
     }
 
     pub(crate) fn take_pending_iftags_end_swallow(&self, position: usize) -> bool {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         match cache
             .pending_iftags_end_swallows
             .iter()
@@ -1420,27 +1438,30 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         heads: std::collections::BTreeSet<usize>,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_li_paired_heads = heads;
     }
 
     pub(crate) fn wikidot_li_head_paired(&self, position: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_paired_heads
             .contains(&position)
     }
 
     pub(crate) fn record_wikidot_explicit_list_end(&self, position: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_explicit_list_ends
             .insert(position);
     }
 
     pub(crate) fn wikidot_line_follows_explicit_list(&self, position: usize) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let text = self.full_text().inner();
         cache.wikidot_explicit_list_ends.iter().any(|end| {
             *end < position && matches!(text.get(*end..position), Some("\n" | "\r\n"))
@@ -1452,7 +1473,8 @@ impl<'r, 't> Parser<'r, 't> {
         from_byte: usize,
         to_byte: usize,
     ) -> Vec<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_explicit_list_ends
             .range(from_byte..=to_byte)
@@ -1461,14 +1483,16 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_li_pairing_depth(&self) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_pairing_depth
             .get()
     }
 
     pub(crate) fn set_wikidot_li_pairing_depth(&self, depth: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_pairing_depth
             .set(depth);
@@ -1479,7 +1503,7 @@ impl<'r, 't> Parser<'r, 't> {
         heads: Vec<WikidotLiHead>,
         closes: Vec<WikidotLiClose>,
     ) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         let mut boundaries: Vec<usize> =
             cache.wikidot_li_paired_heads.iter().copied().collect();
         for close in &closes {
@@ -1505,7 +1529,8 @@ impl<'r, 't> Parser<'r, 't> {
         if !self.settings().layout.legacy() {
             return false;
         }
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_line_runs
             .on_table_row_line(head_byte)
@@ -1515,14 +1540,16 @@ impl<'r, 't> Parser<'r, 't> {
         if !self.settings().layout.legacy() {
             return false;
         }
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_line_runs
             .on_list_item_line(byte)
     }
 
     pub(crate) fn wikidot_cell_closer_reaches_row(&self, from: usize) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_cell_closer_reaches_row
             .borrow()
@@ -1535,7 +1562,8 @@ impl<'r, 't> Parser<'r, 't> {
         from: usize,
         reaches: bool,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .wikidot_cell_closer_reaches_row
             .borrow_mut()
@@ -1546,7 +1574,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         key: WikidotCellRowScanKey,
     ) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_cell_row_scan
             .borrow()
@@ -1559,7 +1588,7 @@ impl<'r, 't> Parser<'r, 't> {
         keys: &[WikidotCellRowScanKey],
         reaches: bool,
     ) {
-        let cache = self.block_end_scan_cache.borrow_mut();
+        let cache = self.shared_parse_store.memos.borrow_mut();
         let mut memo = cache.wikidot_cell_row_scan.borrow_mut();
         for key in keys {
             memo.insert(*key, reaches);
@@ -1568,14 +1597,15 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn wikidot_table_scan_index(&self) -> Rc<WikidotTableScanIndex> {
         {
-            let cache = self.block_end_scan_cache.borrow();
+            let cache = self.shared_parse_store.memos.borrow();
             if let Some(index) = &cache.wikidot_table_scan_index {
                 return Rc::clone(index);
             }
         }
         let lowered = self.full_text_lowered();
         let index = Rc::new(WikidotTableScanIndex::new(&lowered));
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .wikidot_table_scan_index = Some(Rc::clone(&index));
         index
@@ -1585,7 +1615,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         key: WikidotTableRegionScanKey,
     ) -> Option<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_table_region_end_memo
             .borrow()
@@ -1598,7 +1629,7 @@ impl<'r, 't> Parser<'r, 't> {
         keys: &[WikidotTableRegionScanKey],
         end: usize,
     ) {
-        let cache = self.block_end_scan_cache.borrow_mut();
+        let cache = self.shared_parse_store.memos.borrow_mut();
         let mut memo = cache.wikidot_table_region_end_memo.borrow_mut();
         for key in keys {
             memo.insert(*key, end);
@@ -1631,7 +1662,8 @@ impl<'r, 't> Parser<'r, 't> {
         if !self.settings().layout.legacy() {
             return false;
         }
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_line_runs
             .quote_run_id(byte)
@@ -1639,21 +1671,24 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn clear_wikidot_table_cut_boundary(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_table_cut_boundary
             .set(false);
     }
 
     pub(crate) fn set_wikidot_table_cut_boundary(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_table_cut_boundary
             .set(true);
     }
 
     pub(crate) fn take_wikidot_table_cut_boundary(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_table_cut_boundary
             .take()
@@ -1663,7 +1698,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         next: QuoteBoundaryBodyMode,
     ) -> QuoteBoundaryBodyMode {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .body_mode
@@ -1674,7 +1710,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         previous: QuoteBoundaryBodyMode,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .body_mode
@@ -1682,7 +1719,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn clear_wikidot_quote_boundary_list_close(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .list_close
@@ -1690,7 +1728,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_quote_boundary_list_close(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .list_close
@@ -1698,7 +1737,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_quote_boundary_list_close(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .list_close
@@ -1706,7 +1746,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_quote_boundary_shallower_li(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .body_mode
@@ -1715,7 +1756,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_quote_boundary_li_auto_close(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .li_auto_close
@@ -1723,7 +1765,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_quote_boundary_li_auto_close(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .li_auto_close
@@ -1731,7 +1774,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_pending_paired_list_close(&self) {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         cache
             .quote_boundary_list
             .pending_paired_list_close
@@ -1743,7 +1786,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_pending_paired_list_close_quoted_follower(&self) {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         cache
             .quote_boundary_list
             .pending_paired_list_close
@@ -1755,7 +1798,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_pending_paired_list_close(&self) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let _ = cache
             .quote_boundary_list
             .pending_paired_list_close_quoted_follower
@@ -1764,7 +1807,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_pending_paired_list_close_quoted_follower(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .pending_paired_list_close_quoted_follower
@@ -1772,7 +1816,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_pending_paired_list_close(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .pending_paired_list_close
@@ -1780,7 +1825,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_quote_boundary_shallower_text(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .body_mode
@@ -1789,7 +1835,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_quote_boundary_unquoted_close_text(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .unquoted_close_text
@@ -1797,7 +1844,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_quote_boundary_unquoted_close_text(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .unquoted_close_text
@@ -1805,7 +1853,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_quote_boundary_li_closed(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .li_closed
@@ -1813,7 +1862,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_quote_boundary_li_closed(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .li_closed
@@ -1821,7 +1871,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_quote_boundary_quoted_li_close(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .quoted_li_close
@@ -1829,7 +1880,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_quote_boundary_quoted_li_close(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .quoted_li_close
@@ -1837,7 +1889,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn peek_wikidot_quote_boundary_quoted_li_close(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .quoted_li_close
@@ -1845,7 +1898,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_quote_boundary_blank_in_li_body(&self, quoted_close: bool) {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let mut mode = cache.quote_boundary_list.body_mode.get();
         mode.blank_in_li_body = true;
         mode.blank_in_li_body_quoted_close = quoted_close;
@@ -1853,7 +1906,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_quote_boundary_blank_in_li_body(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .body_mode
@@ -1862,7 +1916,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_quote_boundary_blank_in_li_body_quoted_close(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .body_mode
@@ -1871,7 +1926,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_li_close_remnant_quotes(&self, quotes: u8) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .li_close_remnant_quotes
@@ -1879,7 +1935,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_li_close_remnant_quotes(&self) -> u8 {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .li_close_remnant_quotes
@@ -1887,7 +1944,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_merge_follow(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .merge_follow
@@ -1895,7 +1953,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_merge_follow(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .merge_follow
@@ -1903,7 +1962,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn clear_wikidot_merge_follow(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .merge_follow
@@ -1911,7 +1971,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_quote_boundary_evaporation(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .body_mode
@@ -1929,7 +1990,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         aftermath: Option<UnquotedCloseAftermath>,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .pending_unquoted_evaporation_close
@@ -1939,7 +2001,8 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn wikidot_pending_unquoted_evaporation_close(
         &self,
     ) -> Option<UnquotedCloseAftermath> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .pending_unquoted_evaporation_close
@@ -1949,7 +2012,8 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn take_wikidot_pending_unquoted_evaporation_close(
         &self,
     ) -> Option<UnquotedCloseAftermath> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .quote_boundary_list
             .pending_unquoted_evaporation_close
@@ -1960,7 +2024,8 @@ impl<'r, 't> Parser<'r, 't> {
     /// pair that starts inside a note body, on either note parsing path
     /// (the `in_note` flag only covers the recursive path).
     pub(crate) fn wikidot_note_pair_encloses(&self, byte: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_block_pairs
             .heads_between(0, byte)
@@ -1974,7 +2039,7 @@ impl<'r, 't> Parser<'r, 't> {
         if !self.settings().layout.legacy() {
             return false;
         }
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         let runs = &cache.wikidot_line_runs;
         runs.quote_run_id(head_byte).is_none()
             && !runs.on_list_item_line(head_byte)
@@ -1985,7 +2050,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         depth: usize,
     ) -> (Vec<usize>, Vec<usize>) {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let heads: Vec<usize> = cache
             .wikidot_li_heads
             .iter()
@@ -2004,7 +2069,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_li_cross_head_in_region(&self, byte: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_li_cross_scan
             .as_ref()
@@ -2012,7 +2078,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_li_cross_pair_crossed(&self, closer_byte: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_li_cross_scan
             .as_ref()
@@ -2064,45 +2131,38 @@ impl<'r, 't> Parser<'r, 't> {
         if !self.settings().layout.legacy() {
             return false;
         }
-        let cache = self.block_end_scan_cache.borrow();
-        let runs = &cache.wikidot_line_runs;
-        if runs.on_list_item_line(pair.head_byte) {
-            return true;
-        }
-        // L85: a quote crossing is flat when only one end sits in a quote run
-        // and the closer side keeps live's shapes:
-        // - head quoted, closer outside (q-open-in-quote, q-cross-pair);
-        // - closer quoted on its own line (q-close-in-quote) or with
-        //   same-line content after it (q-close-in-quote-mid).
-        // A closer that merely ends a quoted content line keeps the recursive
-        // path, because live keeps that line's break
-        // (wikidot_div_closes_at_closer_on_quote_line). Pairs entirely inside
-        // one quote run are flat only through the scan's crossing set
-        // (q-both-in-quote-cross).
-        let head_run = runs.quote_run_id(pair.head_byte);
-        let closer_run = runs.quote_run_id(pair.closer_byte);
-        if head_run.is_some() && closer_run.is_none() {
-            return true;
-        }
-        if head_run.is_none() && closer_run.is_some() {
-            let source = self.full_text().inner();
-            if wikidot_quoted_own_line_prefix(source, pair.closer_byte)
-                || !wikidot_closer_ends_line(source, pair.closer_byte)
-            {
+        {
+            let memos = self.shared_parse_store.memos.borrow();
+            let runs = &memos.wikidot_line_runs;
+            if runs.on_list_item_line(pair.head_byte) {
                 return true;
             }
-        }
-        if runs.on_table_row_line(pair.head_byte) {
-            let line = runs.line_of(pair.head_byte);
-            let line_start = runs.line_start(line);
-            if !cache
-                .wikidot_block_pairs
-                .has_closer_byte_in_range(line_start, pair.head_byte)
-            {
+            let head_run = runs.quote_run_id(pair.head_byte);
+            let closer_run = runs.quote_run_id(pair.closer_byte);
+            if head_run.is_some() && closer_run.is_none() {
                 return true;
             }
+            if head_run.is_none() && closer_run.is_some() {
+                let source = self.full_text().inner();
+                if wikidot_quoted_own_line_prefix(source, pair.closer_byte)
+                    || !wikidot_closer_ends_line(source, pair.closer_byte)
+                {
+                    return true;
+                }
+            }
+            if runs.on_table_row_line(pair.head_byte) {
+                let line = runs.line_of(pair.head_byte);
+                let line_start = runs.line_start(line);
+                if !memos
+                    .wikidot_block_pairs
+                    .has_closer_byte_in_range(line_start, pair.head_byte)
+                {
+                    return true;
+                }
+            }
         }
-        let boundaries = &cache.wikidot_li_body_boundaries;
+        let cursor = self.shared_parse_store.cursor.borrow();
+        let boundaries = &cursor.wikidot_li_body_boundaries;
         let (lo, hi) = if pair.head_byte < pair.closer_byte {
             (pair.head_byte, pair.closer_byte)
         } else {
@@ -2116,7 +2176,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         position: usize,
     ) -> Option<WikidotLiClose> {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         cache
             .wikidot_li_closes
             .binary_search_by_key(&position, |close| close.pos)
@@ -2125,7 +2185,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_li_body_end_by_head(&self, li_head: usize) -> Option<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_closes
             .iter()
@@ -2134,7 +2195,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_li_head_depth(&self, position: usize) -> Option<usize> {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         cache
             .wikidot_li_heads
             .binary_search_by_key(&position, |head| head.pos)
@@ -2143,7 +2204,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_li_last_paired_close(&self) -> Option<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_closes
             .iter()
@@ -2157,7 +2219,7 @@ impl<'r, 't> Parser<'r, 't> {
         upper: usize,
         depth: usize,
     ) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let start = cache
             .wikidot_li_heads
             .partition_point(|head| head.pos <= lower);
@@ -2172,7 +2234,7 @@ impl<'r, 't> Parser<'r, 't> {
         position: usize,
         depth: usize,
     ) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let start = cache
             .wikidot_li_heads
             .partition_point(|head| head.pos <= position);
@@ -2182,21 +2244,24 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn push_wikidot_li_collect(&self, head: Option<usize>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_li_collect_stack
             .push(head);
     }
 
     pub(crate) fn pop_wikidot_li_collect(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_li_collect_stack
             .pop();
     }
 
     pub(crate) fn wikidot_li_collect_inside_item(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_collect_stack
             .iter()
@@ -2204,7 +2269,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_li_collect_top(&self) -> Option<Option<usize>> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_collect_stack
             .last()
@@ -2212,7 +2278,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn note_wikidot_li_swallowed_block(&self, head_byte: usize) {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         if cache.wikidot_li_swallowed_block.get().is_none() {
             cache.wikidot_li_swallowed_block.set(Some(head_byte));
         }
@@ -2223,7 +2289,7 @@ impl<'r, 't> Parser<'r, 't> {
         start: usize,
         end: usize,
     ) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         match cache.wikidot_li_swallowed_block.get() {
             Some(pos) if pos >= start && pos < end => {
                 cache.wikidot_li_swallowed_block.set(None);
@@ -2235,7 +2301,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     /// NL81 (E): record a shadowed bare div region in an li body.
     pub(crate) fn note_wikidot_li_shadowed_div_region(&self, head_byte: usize) {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         if cache.wikidot_li_shadowed_div_region.get().is_none() {
             cache.wikidot_li_shadowed_div_region.set(Some(head_byte));
         }
@@ -2247,7 +2313,7 @@ impl<'r, 't> Parser<'r, 't> {
         start: usize,
         end: usize,
     ) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         match cache.wikidot_li_shadowed_div_region.get() {
             Some(pos) if pos >= start && pos < end => {
                 cache.wikidot_li_shadowed_div_region.set(None);
@@ -2260,7 +2326,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// Item 65(c): record an unowned lost-owner list formation that
     /// dissolved inside an explicit `[[li]]` body.
     pub(crate) fn note_wikidot_li_unowned_dissolve(&self, head_byte: usize) {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         if cache.wikidot_li_unowned_dissolve.get().is_none() {
             cache.wikidot_li_unowned_dissolve.set(Some(head_byte));
         }
@@ -2271,7 +2337,7 @@ impl<'r, 't> Parser<'r, 't> {
         start: usize,
         end: usize,
     ) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         match cache.wikidot_li_unowned_dissolve.get() {
             Some(pos) if pos >= start && pos < end => {
                 cache.wikidot_li_unowned_dissolve.set(None);
@@ -2284,21 +2350,23 @@ impl<'r, 't> Parser<'r, 't> {
     /// Item 88: cross-type list close acceptance for an unowned-dissolve
     /// candidate probe (live any-list-close behavior).
     pub(crate) fn wikidot_li_cross_list_close(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_cross_list_close
             .get()
     }
 
     pub(crate) fn set_wikidot_li_cross_list_close(&self, value: bool) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let prev = cache.wikidot_li_cross_list_close.get();
         cache.wikidot_li_cross_list_close.set(value);
         prev
     }
 
     pub(crate) fn wikidot_li_collect_head(&self) -> Option<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_li_collect_stack
             .iter()
@@ -2307,25 +2375,32 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn fused_name_residual(&self) -> Option<usize> {
-        self.block_end_scan_cache.borrow().fused_name_residual.get()
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .fused_name_residual
+            .get()
     }
 
     pub(crate) fn note_fused_name_residual(&self, position: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .fused_name_residual
             .set(Some(position));
     }
 
     pub(crate) fn clear_fused_name_residual(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .fused_name_residual
             .set(None);
     }
 
     pub(crate) fn head_had_segment(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .gather_signals
             .head_had_segment
@@ -2333,7 +2408,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_head_had_segment(&self, value: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .gather_signals
             .head_had_segment
@@ -2342,7 +2418,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn wikidot_preserve_empty_lists(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_preserve_empty_lists
             .get()
@@ -2350,7 +2427,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn set_wikidot_preserve_empty_lists(&self, value: bool) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_preserve_empty_lists
             .replace(value)
@@ -2358,7 +2436,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn wikidot_format_collection_body(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_format_collection_body
             .get()
@@ -2366,7 +2445,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn set_wikidot_format_collection_body(&self, value: bool) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_format_collection_body
             .replace(value)
@@ -2374,12 +2454,17 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn gate_items_allowed(&self) -> bool {
-        self.block_end_scan_cache.borrow().gate_items_allowed.get()
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .gate_items_allowed
+            .get()
     }
 
     #[inline]
     pub(crate) fn set_gate_items_allowed(&self, value: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .gate_items_allowed
             .set(value);
@@ -2387,7 +2472,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn title_footnote_fused_end(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .title_footnote_fused_end
             .get()
@@ -2395,28 +2481,31 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn set_title_footnote_fused_end(&self, value: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .title_footnote_fused_end
             .set(value);
     }
 
     pub(crate) fn record_degraded_title(&self, position: usize) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         if !cache.degraded_title_records.contains(&position) {
             cache.degraded_title_records.push(position);
         }
     }
 
     pub(crate) fn degraded_title_record_count(&self) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .degraded_title_records
             .len()
     }
 
     pub(crate) fn truncate_degraded_title_records(&self, len: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .degraded_title_records
             .truncate(len);
@@ -2424,7 +2513,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn wikidot_footnote_zone_until(&self) -> Option<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_footnote_zone_until
             .get()
@@ -2432,7 +2522,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn set_wikidot_footnote_zone_until(&self, value: Option<usize>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_footnote_zone_until
             .set(value);
@@ -2449,7 +2540,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn push_inline_container_body(&self, name: &'static str) -> usize {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         let len = cache.inline_container_body_names.len();
         cache.inline_container_body_names.push(name);
         len
@@ -2457,7 +2548,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn restore_inline_container_body(&self, len: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .inline_container_body_names
             .truncate(len);
@@ -2465,7 +2557,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn inline_container_body_depth(&self, name: &'static str) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .inline_container_body_names
             .iter()
@@ -2928,7 +3021,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_tab_quote_ejection(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .tab_quote_ejection
@@ -2936,7 +3030,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_tab_quote_ejection(&self, value: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .tab_quote_ejection
@@ -2944,7 +3039,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_body_soft_ended(&self, value: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .body_soft_ended
@@ -2952,14 +3048,15 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_body_soft_ended(&self) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let value = cache.boundary_ejection.body_soft_ended.get();
         cache.boundary_ejection.body_soft_ended.set(false);
         value
     }
 
     pub(crate) fn wikidot_tabview_ejected(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .tabview_ejected
@@ -2967,7 +3064,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_tabview_ejected(&self, value: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .tabview_ejected
@@ -2975,7 +3073,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_div_yielded_to_tab(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .div_yielded_to_tab
@@ -2983,7 +3082,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_div_yielded_to_tab(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .div_yielded_to_tab
@@ -2991,7 +3091,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_list_cut_by_cell_end(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .list_cut_by_cell_end
@@ -2999,14 +3100,15 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_list_cut_by_cell_end(&self) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let value = cache.boundary_ejection.list_cut_by_cell_end.get();
         cache.boundary_ejection.list_cut_by_cell_end.set(false);
         value
     }
 
     pub(crate) fn clear_wikidot_list_cut_by_cell_end(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .list_cut_by_cell_end
@@ -3014,14 +3116,16 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_li_tail_transfer(&self, element: Element<'t>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .li_tail_transfer = Some(element);
     }
 
     pub(crate) fn take_wikidot_li_tail_transfer(&self) -> Option<Element<'t>> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .li_tail_transfer
@@ -3029,14 +3133,16 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn clear_wikidot_li_tail_transfer(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .li_tail_transfer = None;
     }
 
     pub(crate) fn has_wikidot_li_tail_transfer(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .li_tail_transfer
@@ -3044,28 +3150,30 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn record_wikidot_cell_div_li_opener(&self, opener: usize) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         if cache.boundary_ejection.cell_div_li_opener.is_none() {
             cache.boundary_ejection.cell_div_li_opener = Some(opener);
         }
     }
 
     pub(crate) fn wikidot_cell_div_li_opener(&self) -> Option<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .cell_div_li_opener
     }
 
     pub(crate) fn clear_wikidot_cell_div_li_opener(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .cell_div_li_opener = None;
     }
 
     pub(crate) fn wikidot_cell_list_ordinal(&self) -> usize {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let ordinal = cache.boundary_ejection.cell_list_count.get();
         cache.boundary_ejection.cell_list_count.set(ordinal + 1);
         ordinal
@@ -3073,31 +3181,34 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn clear_wikidot_cell_list_count(&self) {
         {
-            let cache = self.block_end_scan_cache.borrow();
+            let cache = self.shared_parse_store.cursor.borrow();
             cache.boundary_ejection.cell_list_count.set(0);
         }
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .div_list_ordinal = None;
     }
 
     pub(crate) fn wikidot_div_list_ordinal(&self) -> Option<usize> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .div_list_ordinal
     }
 
     pub(crate) fn record_wikidot_div_list_ordinal(&self, ordinal: usize) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         if cache.boundary_ejection.div_list_ordinal.is_none() {
             cache.boundary_ejection.div_list_ordinal = Some(ordinal);
         }
     }
 
     pub(crate) fn prepend_wikidot_cross_li_eject(&self, element: Element<'t>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .cross_li_eject
@@ -3105,12 +3216,13 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_cross_li_eject(&self) -> Vec<Element<'t>> {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         std::mem::take(&mut cache.boundary_ejection.cross_li_eject)
     }
 
     pub(crate) fn extend_wikidot_cross_li_eject(&self, elements: Vec<Element<'t>>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .cross_li_eject
@@ -3118,14 +3230,16 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_cross_li_outer(&self, element: Element<'t>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .cross_li_outer = Some(element);
     }
 
     pub(crate) fn take_wikidot_cross_li_outer(&self) -> Option<Element<'t>> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .cross_li_outer
@@ -3133,7 +3247,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn clear_wikidot_cross_li_eject(&self) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         cache.boundary_ejection.cross_li_eject.clear();
         cache.boundary_ejection.cross_li_outer = None;
         cache.boundary_ejection.cross_li_fired.set(false);
@@ -3145,13 +3259,13 @@ impl<'r, 't> Parser<'r, 't> {
         element: Element<'t>,
         unstarred: bool,
     ) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         cache.wikidot_list_anchor_chromes.push((depth, element));
         cache.wikidot_list_anchor_unstarred.push((depth, unstarred));
     }
 
     pub(crate) fn take_wikidot_anchor_unstarred_at(&self, depth: usize) -> bool {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         let mut any = false;
         cache
             .wikidot_list_anchor_unstarred
@@ -3174,7 +3288,8 @@ impl<'r, 't> Parser<'r, 't> {
         blank: bool,
         equation: bool,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_anchor_capture = Some((chrome, blank, equation));
     }
@@ -3182,14 +3297,16 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn take_wikidot_anchor_capture(
         &self,
     ) -> Option<(Option<Element<'t>>, bool, bool)> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_anchor_capture
             .take()
     }
 
     pub(crate) fn record_wikidot_post_list_follower_wrap(&self, stash: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_post_list_follower_wrap = Some(if stash {
             PostListFollowerWrap::Stash
@@ -3201,14 +3318,16 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn take_wikidot_post_list_follower_wrap(
         &self,
     ) -> Option<PostListFollowerWrap> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_post_list_follower_wrap
             .take()
     }
 
     pub(crate) fn record_wikidot_a2_crossed_follower_bare(&self, with_br: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_a2_crossed_follower_bare
             .set(Some(if with_br {
@@ -3221,14 +3340,16 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn take_wikidot_a2_crossed_follower_bare(
         &self,
     ) -> Option<CrossedFollowerBare> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_a2_crossed_follower_bare
             .take()
     }
 
     pub(crate) fn record_wikidot_crossed_ol_anchor_bare(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .gather_signals
             .crossed_ol_anchor_bare
@@ -3236,7 +3357,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_crossed_ol_anchor_bare(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .gather_signals
             .crossed_ol_anchor_bare
@@ -3244,7 +3366,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn record_wikidot_crossed_pair_tail_pending(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .gather_signals
             .crossed_pair_tail_pending
@@ -3252,7 +3375,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_crossed_pair_tail_pending(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .gather_signals
             .crossed_pair_tail_pending
@@ -3260,7 +3384,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_crossed_pair_tail_pending_is_set(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .gather_signals
             .crossed_pair_tail_pending
@@ -3271,7 +3396,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         depth: usize,
     ) -> Vec<Element<'t>> {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         let mut taken = Vec::new();
         cache
             .wikidot_list_anchor_chromes
@@ -3289,20 +3414,23 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_tail_mode(&self, start: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_tail_mode_start = Some(start);
     }
 
     pub(crate) fn wikidot_tail_active(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_tail_mode_start
             .is_some()
     }
 
     pub(crate) fn wikidot_list_anchor_chromes_len_at(&self, depth: usize) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_list_anchor_chromes
             .iter()
@@ -3311,7 +3439,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn stash_pending_tail_chromes(&self, elements: Vec<Element<'t>>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_pending_tail_chromes
             .extend(elements);
@@ -3320,28 +3449,32 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn take_pending_tail_chromes(&self) -> Vec<Element<'t>> {
         std::mem::take(
             &mut self
-                .block_end_scan_cache
+                .shared_parse_store
+                .cursor
                 .borrow_mut()
                 .wikidot_pending_tail_chromes,
         )
     }
 
     pub(crate) fn push_enclosing_list_numbered(&self, numbered: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_enclosing_list_numbered
             .push(numbered);
     }
 
     pub(crate) fn pop_enclosing_list_numbered(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_enclosing_list_numbered
             .pop();
     }
 
     pub(crate) fn wikidot_enclosing_list_numbered(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_enclosing_list_numbered
             .last()
@@ -3350,14 +3483,16 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn note_wikidot_run_formation(&self, depth: usize, numbered_head: bool) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_run_formations
             .push((depth, numbered_head));
     }
 
     pub(crate) fn drop_wikidot_run_formations_at(&self, depth: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_run_formations
             .retain(|(entry_depth, _)| *entry_depth != depth);
@@ -3367,7 +3502,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         depth: usize,
     ) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_run_formations
             .iter()
@@ -3376,7 +3512,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn drop_wikidot_list_anchor_chromes_at(&self, depth: usize) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         cache
             .wikidot_list_anchor_chromes
             .retain(|(stamp, _)| *stamp < depth);
@@ -3386,7 +3522,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_cross_li_fired(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .cross_li_fired
@@ -3394,7 +3531,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_cross_li_fired(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .cross_li_fired
@@ -3402,7 +3540,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_explicit_list_yield_tail_peek(&self) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .explicit_list_yield_tail
@@ -3410,7 +3549,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_explicit_list_yield_tail(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .explicit_list_yield_tail
@@ -3418,14 +3558,15 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_explicit_list_yield_tail(&self) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let value = cache.boundary_ejection.explicit_list_yield_tail.get();
         cache.boundary_ejection.explicit_list_yield_tail.set(false);
         value
     }
 
     pub(crate) fn clear_wikidot_explicit_list_yield_tail(&self) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .explicit_list_yield_tail
@@ -3433,14 +3574,15 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn take_wikidot_div_yielded_to_tab(&self) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let value = cache.boundary_ejection.div_yielded_to_tab.get();
         cache.boundary_ejection.div_yielded_to_tab.set(false);
         value
     }
 
     pub(crate) fn wikidot_tabview_tab_ordinal(&self) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .tabview_tab_ordinal
@@ -3448,7 +3590,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_tabview_tab_ordinal(&self, value: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .boundary_ejection
             .tabview_tab_ordinal
@@ -3456,7 +3599,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn push_wikidot_tabview_remote_ordinal(&self, ordinal: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .tabview_remote_ordinals
@@ -3466,7 +3610,8 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn take_wikidot_tabview_remote_ordinals(&self) -> Vec<usize> {
         mem::take(
             &mut self
-                .block_end_scan_cache
+                .shared_parse_store
+                .cursor
                 .borrow_mut()
                 .boundary_ejection
                 .tabview_remote_ordinals,
@@ -3474,18 +3619,23 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn set_wikidot_tabview_remote_ordinals(&self, value: Vec<usize>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .boundary_ejection
             .tabview_remote_ordinals = value;
     }
 
     pub(crate) fn quote_escaped_units_len(&self) -> usize {
-        self.block_end_scan_cache.borrow().quote_escaped_units.len()
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .quote_escaped_units
+            .len()
     }
 
     pub(crate) fn quote_split_segment_available(&self, anchor: usize) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let Some(index) = anchor.checked_sub(1) else {
             return false;
         };
@@ -3519,7 +3669,7 @@ impl<'r, 't> Parser<'r, 't> {
         anchor: usize,
         element: Element<'t>,
     ) -> bool {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         let Some(index) = anchor.checked_sub(1) else {
             return false;
         };
@@ -3554,7 +3704,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn tab_split_has_panel(&self) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         cache.quote_escaped_units.iter().any(|unit| {
             let QuoteEscapedUnit::Elements(elements, _) = unit else {
                 return false;
@@ -3570,7 +3720,7 @@ impl<'r, 't> Parser<'r, 't> {
         if splices.iter().all(|(_, extra)| extra.is_empty()) {
             return;
         }
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.cursor.borrow_mut();
         let units = &mut cache.quote_escaped_units;
         let Some(index) = units.iter().enumerate().rev().find_map(|(index, unit)| {
             let QuoteEscapedUnit::Elements(elements, _) = unit else {
@@ -3598,19 +3748,27 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn push_quote_escaped_unit(&self, unit: QuoteEscapedUnit<'t>) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .quote_escaped_units
             .push(unit);
     }
 
     pub(crate) fn take_quote_escaped_units(&self) -> Vec<QuoteEscapedUnit<'t>> {
-        mem::take(&mut self.block_end_scan_cache.borrow_mut().quote_escaped_units)
+        mem::take(
+            &mut self
+                .shared_parse_store
+                .cursor
+                .borrow_mut()
+                .quote_escaped_units,
+        )
     }
 
     pub(crate) fn quote_escaped_units_pending(&self) -> bool {
         !self
-            .block_end_scan_cache
+            .shared_parse_store
+            .cursor
             .borrow()
             .quote_escaped_units
             .is_empty()
@@ -3669,7 +3827,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn block_end_scan_outcome(&self, key: BlockEndScanKey) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .body_end_outcomes
             .get(&(key, self.block_end_scan_context()))
@@ -3682,7 +3841,7 @@ impl<'r, 't> Parser<'r, 't> {
         token_states: &[(usize, bool)],
         outcome: bool,
     ) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         let context = self.block_end_scan_context();
         for &(token_start, first_iteration) in token_states {
             cache
@@ -3695,7 +3854,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         token_start: usize,
     ) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_composite_span_close
             .get(&(token_start, self.block_end_scan_context()))
@@ -3707,7 +3867,7 @@ impl<'r, 't> Parser<'r, 't> {
         token_starts: &[usize],
         outcome: bool,
     ) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         let context = self.block_end_scan_context();
         for &token_start in token_starts {
             cache
@@ -3718,7 +3878,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[cfg(test)]
     pub(crate) fn composite_span_close_scan_token_visits(&self) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .composite_span_close_scan_token_visits
             .get()
@@ -3726,7 +3887,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[cfg(test)]
     pub(crate) fn increment_composite_span_close_scan_token_visits(&self) {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         cache
             .composite_span_close_scan_token_visits
             .set(cache.composite_span_close_scan_token_visits.get() + 1);
@@ -3737,7 +3898,8 @@ impl<'r, 't> Parser<'r, 't> {
         rule: &'static str,
         owner_start: usize,
     ) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .underclosed_block_failures
             .contains_key(&(rule, owner_start))
@@ -3748,7 +3910,8 @@ impl<'r, 't> Parser<'r, 't> {
         rule: &'static str,
         owner_start: usize,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .underclosed_block_failures
             .insert((rule, owner_start), ());
@@ -3760,7 +3923,8 @@ impl<'r, 't> Parser<'r, 't> {
         parent_rule: &'static str,
         token_start: usize,
     ) -> Option<ParseError> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .partial_rejections
             .get(&(
@@ -3779,7 +3943,8 @@ impl<'r, 't> Parser<'r, 't> {
         token_start: usize,
         error: &ParseError,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .partial_rejections
             .insert(
@@ -3833,21 +3998,22 @@ impl<'r, 't> Parser<'r, 't> {
 
     fn inline_container_body_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.cursor.borrow();
         let mut hasher = std::hash::DefaultHasher::new();
         cache.inline_container_body_names.hash(&mut hasher);
         hasher.finish()
     }
 
     pub(crate) fn start_rule_attempt(&self) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .peak_depth
             .replace(self.depth)
     }
 
     pub(crate) fn finish_rule_attempt(&self, enclosing_peak: usize) -> usize {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         let peak = cache.peak_depth.get();
         cache.peak_depth.set(peak.max(enclosing_peak));
         peak - self.depth
@@ -3861,7 +4027,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn body_walk_reaches_input_end(&self, key: BodyWalkKey) -> bool {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         if !cache
             .body_walk_failure_positions
             .get(self.remaining.len())
@@ -3888,7 +4054,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn cache_body_walk_failure(&self, visited: &[(usize, BodyWalkKey)]) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         let height = cache.peak_depth.get().saturating_sub(self.depth);
         let exceeds_limit = self.depth + height > self.max_recursion_depth;
         for &(position, mut key) in visited {
@@ -3906,7 +4072,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn rule_attempt_failure(&self, rule: &'static str) -> Option<ParseError> {
         let recorded = self
-            .block_end_scan_cache
+            .shared_parse_store
+            .memos
             .borrow()
             .rule_attempt_failure_positions
             .get(self.remaining.len())
@@ -3916,7 +4083,7 @@ impl<'r, 't> Parser<'r, 't> {
         }
 
         let key = self.rule_attempt_key(rule)?;
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         let (error, height) = cache
             .rule_attempt_failures
             .get(&key)
@@ -3947,7 +4114,7 @@ impl<'r, 't> Parser<'r, 't> {
             key.depth = Some(self.depth);
         }
 
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         let position = self.remaining.len();
         let positions = &mut cache.rule_attempt_failure_positions;
         if positions.len() <= position {
@@ -3975,7 +4142,8 @@ impl<'r, 't> Parser<'r, 't> {
         super::result::ParseSuccess<'r, 't, Elements<'t>>,
     )> {
         let recorded = self
-            .block_end_scan_cache
+            .shared_parse_store
+            .memos
             .borrow()
             .rule_attempt_success_positions
             .get(self.remaining.len())
@@ -3988,7 +4156,7 @@ impl<'r, 't> Parser<'r, 't> {
             self.rule_attempt_key(rule)?,
             self.success_boundary_key(rule),
         );
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         let plain = cache
             .rule_attempt_successes
             .get(&key)
@@ -4078,7 +4246,7 @@ impl<'r, 't> Parser<'r, 't> {
             quote_body_cursor: sub_parser.quote_body_cursor,
             wikidot: sub_parser.wikidot,
         };
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         cache.rule_attempt_success_clock += 1;
         let tick = cache.rule_attempt_success_clock;
         if let Some(old) = cache
@@ -4139,7 +4307,8 @@ impl<'r, 't> Parser<'r, 't> {
         rule: &'static str,
         owner_start: usize,
     ) -> Option<ParseError> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .deterministic_block_failures
             .get(&(rule, owner_start))
@@ -4152,7 +4321,8 @@ impl<'r, 't> Parser<'r, 't> {
         owner_start: usize,
         error: &ParseError,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .deterministic_block_failures
             .insert((rule, owner_start), error.clone());
@@ -4163,7 +4333,7 @@ impl<'r, 't> Parser<'r, 't> {
         rule: &'static str,
         opener_start: usize,
     ) -> Option<ParseError> {
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         let error = cache
             .recursion_depth_failures
             .get(&RecursionDepthFailureKey {
@@ -4185,7 +4355,8 @@ impl<'r, 't> Parser<'r, 't> {
         depth: usize,
         error: &ParseError,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .recursion_depth_failures
             .insert(
@@ -4202,7 +4373,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         owner_start: usize,
     ) -> Option<ParseError> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_tabview_failures
             .get(&(
@@ -4218,7 +4390,8 @@ impl<'r, 't> Parser<'r, 't> {
         owner_start: usize,
         error: &ParseError,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .wikidot_tabview_failures
             .insert(
@@ -4235,7 +4408,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         owner_start: usize,
     ) -> Option<ParseError> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_collapsible_failures
             .get(&(owner_start, self.in_wikidot_center_body()))
@@ -4247,7 +4421,8 @@ impl<'r, 't> Parser<'r, 't> {
         owner_start: usize,
         error: &ParseError,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .wikidot_collapsible_failures
             .insert((owner_start, self.in_wikidot_center_body()), error.clone());
@@ -4259,7 +4434,8 @@ impl<'r, 't> Parser<'r, 't> {
         collapsible_close_byte: usize,
     ) -> (bool, bool) {
         if let Some(&cached) = self
-            .block_end_scan_cache
+            .shared_parse_store
+            .memos
             .borrow()
             .wikidot_collapsible_outer_div_memo
             .get(&(collapsible_head_byte, collapsible_close_byte))
@@ -4267,7 +4443,7 @@ impl<'r, 't> Parser<'r, 't> {
             return cached;
         }
         let source = self.full_text().inner();
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         let literal = cache
             .literal_region_index
             .get_or_insert_with(|| crate::preproc::LiteralRegionIndex::new(source));
@@ -4288,7 +4464,8 @@ impl<'r, 't> Parser<'r, 't> {
             return false;
         }
         let source = self.full_text().inner();
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .comment_literal_region_index
             .get_or_insert_with(|| {
@@ -4299,7 +4476,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn raw_escapes(&self) -> Vec<crate::wikidot_raw_escape::RawEscape> {
         if let Some(escapes) = self
-            .block_end_scan_cache
+            .shared_parse_store
+            .memos
             .borrow()
             .raw_escapes_cache
             .as_ref()
@@ -4308,7 +4486,8 @@ impl<'r, 't> Parser<'r, 't> {
         }
         let source = self.full_text().inner();
         let escapes = crate::wikidot_raw_escape::raw_escapes(source);
-        self.block_end_scan_cache.borrow_mut().raw_escapes_cache = Some(escapes.clone());
+        self.shared_parse_store.memos.borrow_mut().raw_escapes_cache =
+            Some(escapes.clone());
         escapes
     }
 
@@ -4316,7 +4495,8 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         owner_start: usize,
     ) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .wikidot_div_bounded_span
             .get(&owner_start)
@@ -4328,7 +4508,8 @@ impl<'r, 't> Parser<'r, 't> {
         owner_start: usize,
         outcome: bool,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .wikidot_div_bounded_span
             .insert(owner_start, outcome);
@@ -4407,7 +4588,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn lost_owner_scan_outcome(&self, key: LostOwnerScanKey) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .lost_owner_outcomes
             .get(&key)
@@ -4422,7 +4604,7 @@ impl<'r, 't> Parser<'r, 't> {
         token_states: &[(usize, bool)],
         outcome: bool,
     ) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         for &(token_start, start_of_line) in token_states {
             cache.lost_owner_outcomes.insert(
                 (
@@ -4438,7 +4620,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn lost_owner_literal_range_end(&self, offset: usize) -> Option<usize> {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         let ranges = cache.literal_ranges.get_or_insert_with(|| {
             LiteralRegionIndex::new(self.full_text.inner())
                 .ranges()
@@ -4457,7 +4639,8 @@ impl<'r, 't> Parser<'r, 't> {
         close_start: usize,
         scored: bool,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .span_alias_close_scores
             .insert(close_start, scored);
@@ -4467,21 +4650,24 @@ impl<'r, 't> Parser<'r, 't> {
     /// alias close (live's span rule ate the newline before it), so a
     /// line-anchored block opener there is literal.
     pub(crate) fn mark_wikidot_scored_join_head(&self, head: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow_mut()
             .wikidot_scored_join_heads
             .insert(head);
     }
 
     pub(crate) fn wikidot_scored_join_head(&self, head: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .wikidot_scored_join_heads
             .contains(&head)
     }
 
     pub(crate) fn wikidot_span_alias_close_is_scored(&self, close_start: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .span_alias_close_scores
             .get(&close_start)
@@ -4547,7 +4733,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn record_virtual_gate_end(&self, gate_end: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .cursor
             .borrow()
             .last_virtual_gate_end
             .set(Some(gate_end));
@@ -4555,7 +4742,8 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn virtual_gate_chain_reaches(&self, gate_open: usize) -> bool {
         let Some(gate_end) = self
-            .block_end_scan_cache
+            .shared_parse_store
+            .cursor
             .borrow()
             .last_virtual_gate_end
             .get()
@@ -4599,7 +4787,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub fn depth_increment(&mut self) -> Result<(), ParseError> {
         self.depth += 1;
         trace!("Incrementing recursion depth to {}", self.depth);
-        let cache = self.block_end_scan_cache.borrow();
+        let cache = self.shared_parse_store.memos.borrow();
         if self.depth > cache.peak_depth.get() {
             cache.peak_depth.set(self.depth);
         }
@@ -5161,7 +5349,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// rest of the document once per opener.
     pub(crate) fn anchor_label_reaches_input_end(&self, start: usize) -> bool {
         let source = self.full_text().inner();
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         let stop = match cache.anchor_label_stop {
             Some((scanned_from, stop))
                 if scanned_from <= start && stop.is_none_or(|stop| stop >= start) =>
@@ -5216,14 +5404,16 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn current_token_index(&self) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .closer_scan
             .index_of_current(self.remaining().len())
     }
 
     pub(crate) fn ahead_token_index(&self) -> usize {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .closer_scan
             .index_ahead(self.remaining().len())
@@ -5234,7 +5424,8 @@ impl<'r, 't> Parser<'r, 't> {
         closer: Token,
         start: usize,
     ) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .closer_scan
             .delimiter_absence(closer, start)
@@ -5245,7 +5436,8 @@ impl<'r, 't> Parser<'r, 't> {
         closer: Token,
         start: usize,
     ) -> Option<bool> {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .closer_scan
             .delimiter_absence_context_free(closer, start)
@@ -5257,7 +5449,8 @@ impl<'r, 't> Parser<'r, 't> {
         start: usize,
         last_paragraph_break: Option<usize>,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .closer_scan
             .record_delimiter_absence(closer, start, last_paragraph_break);
@@ -5269,7 +5462,8 @@ impl<'r, 't> Parser<'r, 't> {
         start: usize,
         last_paragraph_break: Option<usize>,
     ) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .closer_scan
             .record_delimiter_absence_context_free(closer, start, last_paragraph_break);
@@ -5278,7 +5472,8 @@ impl<'r, 't> Parser<'r, 't> {
     /// Whether a Wikidot math scan starting at absolute token index `start`
     /// provably reaches `InputEnd` without a `RightMath` closer.
     pub(crate) fn math_close_absent(&self, start: usize) -> bool {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow()
             .closer_scan
             .math_absence(start)
@@ -5287,7 +5482,8 @@ impl<'r, 't> Parser<'r, 't> {
     /// Record that the Wikidot math scan from `start` stepped to `InputEnd`
     /// without consuming a comment or raw region.
     pub(crate) fn record_math_close_absent(&self, start: usize) {
-        self.block_end_scan_cache
+        self.shared_parse_store
+            .memos
             .borrow_mut()
             .closer_scan
             .record_math_absence(start);
@@ -5331,7 +5527,7 @@ impl<'r, 't> Parser<'r, 't> {
         } else {
             (SINGLE_STOP, 0)
         };
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         find_stop_byte_forward(
             self.full_text().inner(),
             &mut cache.link_target_stop[slot],
@@ -5342,7 +5538,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn raw_forbids_link_reaches_input_end(&self, start: usize) -> bool {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         find_stop_byte_forward(
             self.full_text().inner(),
             &mut cache.raw_forbids_stop,
@@ -5356,7 +5552,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         start: usize,
     ) -> Option<usize> {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
         find_stop_byte_forward(
             self.full_text().inner(),
             &mut cache.close_target_whitespace_stop,
@@ -6278,4 +6474,53 @@ fn gather_boundary_signals_track_and_take_independently() {
     assert!(parser.head_had_segment());
     assert!(parser.wikidot_line_follows_block());
     assert!(parser.wikidot_in_comma_run_body());
+}
+
+#[test]
+fn shared_parse_store_isolates_cursor_and_memo_borrows_across_probe_clones() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(
+        crate::settings::WikitextMode::Page,
+        crate::layout::Layout::Wikidot,
+    );
+    let tokenization = crate::tokenize("");
+    let parser = Parser::new(&tokenization, &page_info, &settings);
+    let probe = parser.clone();
+
+    {
+        let cursor_guard = parser.shared_parse_store.cursor.borrow();
+        assert!(!cursor_guard.gather_signals.bare_div_literal.get());
+        probe
+            .shared_parse_store
+            .memos
+            .borrow_mut()
+            .wikidot_lf_line_bounds = Some((0, 4));
+    }
+    assert_eq!(
+        parser
+            .shared_parse_store
+            .memos
+            .borrow()
+            .wikidot_lf_line_bounds,
+        Some((0, 4)),
+    );
+
+    {
+        let memo_guard = parser.shared_parse_store.memos.borrow();
+        assert_eq!(memo_guard.wikidot_lf_line_bounds, Some((0, 4)));
+        probe
+            .shared_parse_store
+            .cursor
+            .borrow_mut()
+            .degraded_title_records
+            .push(7);
+    }
+    assert_eq!(
+        parser
+            .shared_parse_store
+            .cursor
+            .borrow()
+            .degraded_title_records,
+        vec![7],
+    );
 }

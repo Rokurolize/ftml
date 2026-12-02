@@ -43,6 +43,77 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::{mem, ptr};
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum UnquotedListKind {
+    Ul,
+    Ol,
+}
+
+impl UnquotedListKind {
+    pub(crate) fn tag(self) -> &'static str {
+        match self {
+            Self::Ul => "ul",
+            Self::Ol => "ol",
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum UnquotedCloseAftermath {
+    Closed {
+        list: UnquotedListKind,
+    },
+    HeadlessHoisted {
+        list: UnquotedListKind,
+        close_span: usize,
+    },
+    HeadlessEmpty {
+        list: UnquotedListKind,
+        close_span: usize,
+    },
+}
+
+impl UnquotedCloseAftermath {
+    pub(crate) fn list(self) -> UnquotedListKind {
+        match self {
+            Self::Closed { list }
+            | Self::HeadlessHoisted { list, .. }
+            | Self::HeadlessEmpty { list, .. } => list,
+        }
+    }
+
+    pub(crate) fn is_headless_hoisted(self) -> bool {
+        matches!(self, Self::HeadlessHoisted { .. })
+    }
+
+    pub(crate) fn is_headless(self) -> bool {
+        matches!(
+            self,
+            Self::HeadlessHoisted { .. } | Self::HeadlessEmpty { .. }
+        )
+    }
+
+    pub(crate) fn close_span(self) -> Option<usize> {
+        match self {
+            Self::Closed { .. } => None,
+            Self::HeadlessHoisted { close_span, .. }
+            | Self::HeadlessEmpty { close_span, .. } => Some(close_span),
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CrossedFollowerBare {
+    Plain,
+    WithBr,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PostListFollowerWrap {
+    MarkerOnly,
+    Stash,
+}
+
 pub(crate) mod block_pairs;
 pub(crate) mod closer_scan;
 pub(crate) mod inline_pairs;
@@ -333,20 +404,7 @@ pub(super) struct BlockScanCache<'t> {
     /// list entirely when a bare list close quoted at the required
     /// depth is still ahead — the head line produces no output.
     wikidot_quote_boundary_evaporation: Cell<bool>,
-    /// Aftermath of a depth-0 (unquoted) list close that ended an
-    /// evaporated list (BRIEF-UQ91A): the close itself is still ahead
-    /// at depth 0, outside any quote run, so the pending-paired-close
-    /// machinery (which only fires on quote-run rows) cannot consume
-    /// it. `1` = unordered (bare break), `2` = ordered (unclosed
-    /// shell), `0` = none. The top-level paragraph gather consumes
-    /// the close line when it reaches it and emits the aftermath.
-    wikidot_pending_unquoted_evaporation_close: Cell<u8>,
-    /// BRIEF-NI91: byte offset of the depth-0 close token the headless
-    /// aftermath was armed for (`None` = none). The divert fires only
-    /// at that exact close line, so a stale arm can never dissolve the
-    /// wrong list. Lives in the scan cache, not the parser, so the
-    /// parser size budget is unaffected.
-    wikidot_ni91_headless_close_span: Cell<Option<usize>>,
+    wikidot_pending_unquoted_evaporation_close: Cell<Option<UnquotedCloseAftermath>>,
     wikidot_inline_markers: inline_pairs::WikidotInlineMarkers,
     wikidot_heading_barrier: Option<usize>,
     wikidot_heading_reopen: Option<(usize, crate::tree::HeadingReopen<'t>)>,
@@ -467,15 +525,8 @@ pub(super) struct BlockScanCache<'t> {
     last_virtual_gate_end: Cell<Option<usize>>,
     /// The most recently closed explicit list consumed a marker-line
     /// closer (`*`/`#` before it) or stashed a numbered lost-owner anchor
-    /// chrome (LT46/pw65a) — the shapes whose follower prose forms a
-    /// paragraph in live instead of a bare run. 0 none, 1 marker-only,
-    /// 2 stash (stash wins). Consumed by the paragraph gather's L85
-    /// mark site; only top-level lists record (nested parses stay
-    /// item-body-scoped).
-    wikidot_post_list_follower_wrap: u8,
-    /// Item 78 (A2 crossed): 0 = none, 1 = bare follower (no `<br />`),
-    /// 2 = `<br />` + bare follower (inline/text, no blank line).
-    wikidot_a2_crossed_follower_bare: Cell<u8>,
+    wikidot_post_list_follower_wrap: Option<PostListFollowerWrap>,
+    wikidot_a2_crossed_follower_bare: Cell<Option<CrossedFollowerBare>>,
     /// A crossed ol tail just emitted its unclosed bullet anchor list: the
     /// remainder of the tail continues inside its open item, so the next
     /// line stays a bare run (BRIEF-RMRES u2r-ol open rows). Consumed by the
@@ -1892,51 +1943,31 @@ impl<'r, 't> Parser<'r, 't> {
     /// BRIEF-NI91 extends the encoding with headless values (`3` = UL
     /// with hoisted text, `4` = OL with hoisted text, `5` = UL empty,
     /// `6` = OL empty). The divert consumes the close silently whenever
-    /// the hoisted run already provides the break (`3`, merged/list `4`)
-    /// and leaves it for the consumer otherwise; the consumer maps `5`
-    /// to the `1` arms and `6`/`4` to the `2` arms (`3` only arrives
-    /// defensively and vanishes silently).
-    pub(crate) fn set_wikidot_pending_unquoted_evaporation_close(&self, kind: u8) {
-        debug_assert!(matches!(kind, 1..=6));
+    pub(crate) fn set_wikidot_pending_unquoted_evaporation_close(
+        &self,
+        aftermath: Option<UnquotedCloseAftermath>,
+    ) {
         self.block_end_scan_cache
             .borrow()
             .wikidot_pending_unquoted_evaporation_close
-            .set(kind);
+            .set(aftermath);
     }
 
-    pub(crate) fn wikidot_pending_unquoted_evaporation_close(&self) -> u8 {
+    pub(crate) fn wikidot_pending_unquoted_evaporation_close(
+        &self,
+    ) -> Option<UnquotedCloseAftermath> {
         self.block_end_scan_cache
             .borrow()
             .wikidot_pending_unquoted_evaporation_close
             .get()
     }
 
-    pub(crate) fn take_wikidot_pending_unquoted_evaporation_close(&self) -> u8 {
+    pub(crate) fn take_wikidot_pending_unquoted_evaporation_close(
+        &self,
+    ) -> Option<UnquotedCloseAftermath> {
         self.block_end_scan_cache
             .borrow()
             .wikidot_pending_unquoted_evaporation_close
-            .take()
-    }
-
-    /// BRIEF-NI91: record / read / clear the armed headless close span.
-    pub(crate) fn set_wikidot_ni91_headless_close_span(&self, span: usize) {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_ni91_headless_close_span
-            .set(Some(span));
-    }
-
-    pub(crate) fn wikidot_ni91_headless_close_span(&self) -> Option<usize> {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_ni91_headless_close_span
-            .get()
-    }
-
-    pub(crate) fn take_wikidot_ni91_headless_close_span(&self) -> Option<usize> {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_ni91_headless_close_span
             .take()
     }
 
@@ -3145,31 +3176,42 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn record_wikidot_post_list_follower_wrap(&self, stash: bool) {
-        let mut cache = self.block_end_scan_cache.borrow_mut();
-        cache.wikidot_post_list_follower_wrap = if stash { 2 } else { 1 };
+        self.block_end_scan_cache
+            .borrow_mut()
+            .wikidot_post_list_follower_wrap = Some(if stash {
+            PostListFollowerWrap::Stash
+        } else {
+            PostListFollowerWrap::MarkerOnly
+        });
     }
 
-    pub(crate) fn take_wikidot_post_list_follower_wrap(&self) -> u8 {
-        std::mem::take(
-            &mut self
-                .block_end_scan_cache
-                .borrow_mut()
-                .wikidot_post_list_follower_wrap,
-        )
+    pub(crate) fn take_wikidot_post_list_follower_wrap(
+        &self,
+    ) -> Option<PostListFollowerWrap> {
+        self.block_end_scan_cache
+            .borrow_mut()
+            .wikidot_post_list_follower_wrap
+            .take()
     }
 
     pub(crate) fn record_wikidot_a2_crossed_follower_bare(&self, with_br: bool) {
         self.block_end_scan_cache
             .borrow()
             .wikidot_a2_crossed_follower_bare
-            .set(if with_br { 2 } else { 1 });
+            .set(Some(if with_br {
+                CrossedFollowerBare::WithBr
+            } else {
+                CrossedFollowerBare::Plain
+            }));
     }
 
-    pub(crate) fn take_wikidot_a2_crossed_follower_bare(&self) -> u8 {
+    pub(crate) fn take_wikidot_a2_crossed_follower_bare(
+        &self,
+    ) -> Option<CrossedFollowerBare> {
         self.block_end_scan_cache
             .borrow()
             .wikidot_a2_crossed_follower_bare
-            .replace(0)
+            .take()
     }
 
     pub(crate) fn record_wikidot_crossed_ol_anchor_bare(&self) {
@@ -5928,4 +5970,82 @@ fn remembered_rule_successes_leave_every_parse_unchanged() {
             );
         }
     }
+}
+
+#[test]
+fn typed_unquoted_close_aftermath_helpers_and_cache() {
+    assert_eq!(UnquotedListKind::Ul.tag(), "ul");
+    assert_eq!(UnquotedListKind::Ol.tag(), "ol");
+
+    let closed = UnquotedCloseAftermath::Closed {
+        list: UnquotedListKind::Ul,
+    };
+    assert_eq!(closed.list(), UnquotedListKind::Ul);
+    assert!(!closed.is_headless_hoisted());
+    assert!(!closed.is_headless());
+    assert_eq!(closed.close_span(), None);
+
+    let headless = UnquotedCloseAftermath::HeadlessHoisted {
+        list: UnquotedListKind::Ol,
+        close_span: 42,
+    };
+    assert_eq!(headless.list(), UnquotedListKind::Ol);
+    assert!(headless.is_headless_hoisted());
+    assert!(headless.is_headless());
+    assert_eq!(headless.close_span(), Some(42));
+
+    let headless_empty = UnquotedCloseAftermath::HeadlessEmpty {
+        list: UnquotedListKind::Ul,
+        close_span: 84,
+    };
+    assert_eq!(headless_empty.list(), UnquotedListKind::Ul);
+    assert!(!headless_empty.is_headless_hoisted());
+    assert!(headless_empty.is_headless());
+    assert_eq!(headless_empty.close_span(), Some(84));
+
+    let tokens = crate::tokenize("");
+    let page_info = crate::data::PageInfo::dummy();
+    let settings = crate::settings::WikitextSettings::from_mode(
+        crate::settings::WikitextMode::Page,
+        crate::layout::Layout::Wikidot,
+    );
+    let parser = Parser::new(&tokens, &page_info, &settings);
+
+    assert_eq!(parser.wikidot_pending_unquoted_evaporation_close(), None);
+    parser.set_wikidot_pending_unquoted_evaporation_close(Some(headless));
+    assert_eq!(
+        parser.wikidot_pending_unquoted_evaporation_close(),
+        Some(headless),
+    );
+    assert_eq!(
+        parser.take_wikidot_pending_unquoted_evaporation_close(),
+        Some(headless),
+    );
+    assert_eq!(parser.wikidot_pending_unquoted_evaporation_close(), None);
+
+    assert_eq!(parser.take_wikidot_post_list_follower_wrap(), None);
+    parser.record_wikidot_post_list_follower_wrap(false);
+    assert_eq!(
+        parser.take_wikidot_post_list_follower_wrap(),
+        Some(PostListFollowerWrap::MarkerOnly),
+    );
+    parser.record_wikidot_post_list_follower_wrap(true);
+    assert_eq!(
+        parser.take_wikidot_post_list_follower_wrap(),
+        Some(PostListFollowerWrap::Stash),
+    );
+    assert_eq!(parser.take_wikidot_post_list_follower_wrap(), None);
+
+    assert_eq!(parser.take_wikidot_a2_crossed_follower_bare(), None);
+    parser.record_wikidot_a2_crossed_follower_bare(false);
+    assert_eq!(
+        parser.take_wikidot_a2_crossed_follower_bare(),
+        Some(CrossedFollowerBare::Plain),
+    );
+    parser.record_wikidot_a2_crossed_follower_bare(true);
+    assert_eq!(
+        parser.take_wikidot_a2_crossed_follower_bare(),
+        Some(CrossedFollowerBare::WithBr),
+    );
+    assert_eq!(parser.take_wikidot_a2_crossed_follower_bare(), None);
 }

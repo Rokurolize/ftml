@@ -29,7 +29,7 @@ use crate::tree::{
 };
 use std::borrow::Cow;
 
-use super::collapsible::parse_hide_location;
+use super::collapsible::{HideLocation, parse_hide_location};
 
 pub const BLOCK_BIBLIOGRAPHY: BlockRule = BlockRule {
     name: "block-bibliography",
@@ -673,13 +673,13 @@ where
         return None;
     }
     let mut arguments = parse_wikidot_attributes(field);
-    let (_, show_bottom) = arguments
+    let hide_location = arguments
         .get("hideLocation")
         .map(|value| parse_hide_location(&value, parser))
         .transpose()
         .ok()?
-        .unwrap_or((true, false));
-    if !show_bottom {
+        .unwrap_or(HideLocation::TOP);
+    if !hide_location.show_bottom {
         return None;
     }
     Some(arguments.get("hide"))

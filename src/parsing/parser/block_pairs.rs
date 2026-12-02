@@ -1368,6 +1368,13 @@ impl<'t> Scanner<'t> {
     }
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct HeadSegment {
+    body_start: usize,
+    body_end: usize,
+    include_body: bool,
+}
+
 struct HeadRead {
     name: String,
     flag_star: bool,
@@ -1376,7 +1383,7 @@ struct HeadRead {
     segment: bool,
     head_end: usize,
     name_end: usize,
-    head_segments: Vec<(usize, usize, bool)>,
+    head_segments: Vec<HeadSegment>,
     name_fused: bool,
     has_args: bool,
 }
@@ -1421,11 +1428,11 @@ impl<'t> Scanner<'t> {
                         if segment.include_body {
                             text.push_str(&self.source[segment.body.clone()]);
                         }
-                        head_segments.push((
-                            self.token_at_or_after(segment.body.start),
-                            self.token_at_or_after(segment.body.end),
-                            segment.include_body,
-                        ));
+                        head_segments.push(HeadSegment {
+                            body_start: self.token_at_or_after(segment.body.start),
+                            body_end: self.token_at_or_after(segment.body.end),
+                            include_body: segment.include_body,
+                        });
                         let straddle = self.tokens.get(segment.end.wrapping_sub(1));
                         let completes =
                             straddle.is_some_and(|token| {
@@ -2866,9 +2873,14 @@ impl<'t> Scanner<'t> {
         depth: usize,
         events: &mut Vec<Event>,
     ) {
-        for (body_start, body_end, include) in &head.head_segments {
-            if *include {
-                self.walk_range(*body_start, (*body_end).min(end), depth, events);
+        for segment in &head.head_segments {
+            if segment.include_body {
+                self.walk_range(
+                    segment.body_start,
+                    segment.body_end.min(end),
+                    depth,
+                    events,
+                );
             }
         }
     }

@@ -23,26 +23,17 @@ use crate::tree::{BibliographyList, SyntaxTree};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
-use std::io::Read;
-use std::path::Path;
-
-fn open_file(path: &Path) -> File {
-    match File::open(path) {
-        Ok(file) => file,
-        Err(error) => {
-            panic!("Unable to open file '{}': {}", path.display(), error)
-        }
-    }
-}
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn read_text_file(path: &Path) -> String {
-    let mut file = open_file(path);
-    let mut contents = String::new();
-
-    if let Err(error) = file.read_to_string(&mut contents) {
-        panic!("Unable to read file '{}': {}", path.display(), error);
-    }
+    let mut contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) => {
+            panic!("Unable to read file '{}': {}", path.display(), error)
+        }
+    };
 
     process_newlines(&mut contents);
 
@@ -54,9 +45,14 @@ fn read_text_file(path: &Path) -> String {
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> T {
-    let mut file = open_file(path);
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            panic!("Unable to read file '{}': {}", path.display(), error)
+        }
+    };
 
-    match serde_json::from_reader(&mut file) {
+    match serde_json::from_slice(&bytes) {
         Ok(object) => object,
         Err(error) => {
             panic!("Unable to parse JSON file '{}': {}", path.display(), error);
@@ -95,16 +91,18 @@ impl TestUniverse {
     }
 
     fn load_inner(test_dir: &Path, permissive: bool) -> Self {
-        let mut tests = BTreeMap::new();
+        let mut entries = Vec::new();
 
         for entry in fs::read_dir(test_dir).expect("Unable to read dir") {
             let entry = entry.expect("Unable to read dir entry");
-            let metadata = entry.metadata().expect("Unable to get dir entry metadata");
+            let file_type = entry
+                .file_type()
+                .expect("Unable to get dir entry file type");
             let path = entry.path();
             let test_group = convert_os_string(entry.file_name());
 
-            if metadata.is_dir() {
-                Self::load_group(&mut tests, &test_group, &path, permissive);
+            if file_type.is_dir() {
+                Self::collect_group(&mut entries, &test_group, &path);
             } else if Self::ignore_test_file(&path) {
                 continue;
             } else {
@@ -112,38 +110,84 @@ impl TestUniverse {
             }
         }
 
+        if entries.is_empty() {
+            return TestUniverse {
+                tests: BTreeMap::new(),
+            };
+        }
+
+        const GRAB_SIZE: usize = 32;
+        let worker_count = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(1)
+            .min(entries.len());
+        let chunk_count = entries.len().div_ceil(GRAB_SIZE);
+        let next = AtomicUsize::new(0);
+        let loaded: Vec<Vec<(String, Test)>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..worker_count)
+                .map(|_| {
+                    std::thread::Builder::new()
+                        .name("ast-loader-worker".to_owned())
+                        .stack_size(crate::parsing::DEEP_PARSE_STACK_BYTES)
+                        .spawn_scoped(scope, || {
+                            let mut local = Vec::new();
+                            loop {
+                                let index = next.fetch_add(1, Ordering::Relaxed);
+                                if index >= chunk_count {
+                                    break;
+                                }
+                                let start = index * GRAB_SIZE;
+                                let end = (start + GRAB_SIZE).min(entries.len());
+                                for (name, path) in &entries[start..end] {
+                                    let test = if permissive {
+                                        Test::load_permissive(name.clone(), path)
+                                    } else {
+                                        Test::load(name.clone(), path)
+                                    };
+                                    local.push((name.clone(), test));
+                                }
+                            }
+                            local
+                        })
+                        .expect("unable to start AST loader worker")
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("AST loader worker panicked"))
+                .collect()
+        });
+
+        let mut tests = BTreeMap::new();
+        for chunk in loaded {
+            for (name, test) in chunk {
+                tests.insert(name, test);
+            }
+        }
+
         TestUniverse { tests }
     }
 
-    fn load_group(
-        tests: &mut BTreeMap<String, Test>,
+    fn collect_group(
+        entries: &mut Vec<(String, PathBuf)>,
         test_group: &str,
         test_dir: &Path,
-        permissive: bool,
     ) {
         for entry in fs::read_dir(test_dir).expect("Unable to read dir") {
             let entry = entry.expect("Unable to read dir entry");
-            let metadata = entry.metadata().expect("Unable to get dir entry metadata");
+            let file_type = entry
+                .file_type()
+                .expect("Unable to get dir entry file type");
             let path = entry.path();
-            let name = {
-                let mut test_name = convert_os_string(entry.file_name());
-                test_name.insert(0, '/');
-                test_name.insert_str(0, test_group);
-                test_name
-            };
 
-            if !metadata.is_dir() {
+            if !file_type.is_dir() {
                 panic!("Found a non-directory test path: {}", path.display());
             }
 
-            let test_name = name.clone();
-            let test = if permissive {
-                Test::load_permissive(test_name, &path)
-            } else {
-                Test::load(test_name, &path)
-            };
-
-            tests.insert(name, test);
+            let mut name = convert_os_string(entry.file_name());
+            name.insert(0, '/');
+            name.insert_str(0, test_group);
+            entries.push((name, path));
         }
     }
 
@@ -184,7 +228,6 @@ impl Test {
 
         for entry in fs::read_dir(test_dir).expect("Unable to read dir") {
             let entry = entry.expect("Unable to read dir entry");
-            let metadata = entry.metadata().expect("Unable to get dir entry metadata");
             let path = entry.path();
             let filename = path
                 .file_name()
@@ -192,7 +235,13 @@ impl Test {
                 .to_str()
                 .expect("Encountered non-UTF-8 path");
 
-            if metadata.len() == 0 && permissive {
+            if permissive
+                && entry
+                    .metadata()
+                    .expect("Unable to get dir entry metadata")
+                    .len()
+                    == 0
+            {
                 fn empty_syntax_tree() -> SyntaxTree<'static> {
                     SyntaxTree {
                         elements: Vec::new(),

@@ -1162,9 +1162,11 @@ fn hoist_block_sequence<'t>(elements: Vec<Element<'t>>) -> Vec<Element<'t>> {
                     ltype,
                     attributes,
                     items,
-                    wikidot_explicit_block,
-                    wikidot_marker_head_spawn,
-                    wikidot_unclosed,
+                    WikidotListFlags {
+                        explicit_block: wikidot_explicit_block,
+                        marker_head_spawn: wikidot_marker_head_spawn,
+                        unclosed: wikidot_unclosed,
+                    },
                 );
                 if let Some(list) = list {
                     output.push(list);
@@ -1207,14 +1209,24 @@ fn hoist_nested_footnote_blocks<'t>(mut element: Element<'t>) -> Element<'t> {
     element
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct WikidotListFlags {
+    explicit_block: bool,
+    marker_head_spawn: bool,
+    unclosed: bool,
+}
+
 fn hoist_list_footnote_block<'t>(
     ltype: ListType,
     attributes: AttributeMap<'t>,
     mut items: Vec<ListItem<'t>>,
-    wikidot_explicit_block: bool,
-    wikidot_marker_head_spawn: bool,
-    wikidot_unclosed: bool,
+    flags: WikidotListFlags,
 ) -> (Option<Element<'t>>, Option<(Element<'t>, Vec<Element<'t>>)>) {
+    let WikidotListFlags {
+        explicit_block: wikidot_explicit_block,
+        marker_head_spawn: wikidot_marker_head_spawn,
+        unclosed: wikidot_unclosed,
+    } = flags;
     let rebuild =
         |items: Vec<ListItem<'t>>, attributes: AttributeMap<'t>| Element::List {
             ltype,

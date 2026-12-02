@@ -137,10 +137,16 @@ where
             Token::RightMath => {
                 let end = parser.current().span.start;
                 parser.step()?;
+                let open_scopes = super::inline_delimiter::OpenInlineScopes {
+                    span: span_open,
+                    size: size_open,
+                    anchor: a_open,
+                };
                 if !suppress_formula
-                    && (span_open || size_open || a_open)
-                    && wikidot_math_tail_closes_open_inline(
-                        parser, span_open, size_open, a_open,
+                    && open_scopes.any()
+                    && super::inline_delimiter::wikidot_tail_closes_open_inline(
+                        parser,
+                        open_scopes,
                     )
                 {
                     suppress_formula = true;
@@ -390,40 +396,6 @@ where
     }
     let actionable = opener.head_word_is_actionable(&name_owned, borrowed, segment);
     Some((name_owned, actionable))
-}
-
-fn wikidot_math_tail_closes_open_inline<'r, 't>(
-    parser: &Parser<'r, 't>,
-    span_open: bool,
-    size_open: bool,
-    a_open: bool,
-) -> bool
-where
-    'r: 't,
-{
-    let mut scan = parser.clone();
-    loop {
-        match scan.current().token {
-            Token::LeftBlockEnd => {
-                let mut close = scan.clone();
-                if let Ok((name, _)) = close.get_wikidot_end_block_with_residual() {
-                    if (span_open && name.eq_ignore_ascii_case("span"))
-                        || (size_open && name.eq_ignore_ascii_case("size"))
-                        || (a_open && name.eq_ignore_ascii_case("a"))
-                    {
-                        return true;
-                    }
-                    scan.update(&close);
-                    continue;
-                }
-            }
-            Token::ParagraphBreak | Token::InputEnd => return false,
-            _ => {}
-        }
-        if scan.step().is_err() {
-            return false;
-        }
-    }
 }
 
 fn wikidot_image_block_opens<'r, 't>(parser: &Parser<'r, 't>) -> bool

@@ -289,9 +289,11 @@ where
         target,
         url,
         target_end,
-        authored_prefix_has_link_authority,
-        false,
-        preserve_leading_space,
+        WikidotLinkTargetOptions {
+            authored_prefix_has_link_authority,
+            link_memo: false,
+            preserve_leading_space,
+        },
     )
 }
 
@@ -813,9 +815,11 @@ fn link_end_block<'r, 't>(
         None,
         url,
         target_end,
-        authored_prefix_has_link_authority,
-        true,
-        false,
+        WikidotLinkTargetOptions {
+            authored_prefix_has_link_authority,
+            link_memo: true,
+            preserve_leading_space: false,
+        },
     )?;
 
     Ok((
@@ -914,18 +918,28 @@ fn wikidot_bibliography_code_follower(source: &str, target_end: usize) -> bool {
     })
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct WikidotLinkTargetOptions {
+    authored_prefix_has_link_authority: bool,
+    link_memo: bool,
+    preserve_leading_space: bool,
+}
+
 fn wikidot_link_from_target<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target: Option<AnchorTarget>,
     url: Cow<'t, str>,
     target_end: usize,
-    authored_prefix_has_link_authority: bool,
-    link_memo: bool,
-    preserve_leading_space: bool,
+    options: WikidotLinkTargetOptions,
 ) -> ParseResult<'r, 't, Elements<'t>>
 where
     'r: 't,
 {
+    let WikidotLinkTargetOptions {
+        authored_prefix_has_link_authority,
+        link_memo,
+        preserve_leading_space,
+    } = options;
     let disposition = wikidot_link_disposition(&url);
     let disposition = if disposition == WikidotLinkDisposition::Link
         && !authored_prefix_has_link_authority
@@ -1243,12 +1257,7 @@ where
     let mut traversed = Vec::new();
     let result = collect_wikidot_label_inner(parser, memo, &mut traversed, label_start);
     if let (Some(memo), Err(_)) = (memo, &result) {
-        parser.cache_link_label_scan_failed(
-            &traversed,
-            memo.in_table_cell,
-            memo.in_triple_link,
-            memo.in_iftags_span,
-        );
+        parser.cache_link_label_scan_failed(&traversed, memo);
     }
     result
 }
@@ -1284,12 +1293,7 @@ where
             traversed.push(addr);
             #[cfg(test)]
             parser.add_unmatched_close_scan_visits(1);
-            if parser.link_label_scan_failed(
-                addr,
-                memo.in_table_cell,
-                memo.in_triple_link,
-                memo.in_iftags_span,
-            ) {
+            if parser.link_label_scan_failed(addr, memo) {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
         }
@@ -1544,9 +1548,15 @@ where
                 }
             }
             Token::RightBracket | Token::RightBlock | Token::RightLink => {
-                if (span_open || size_open || a_open)
-                    && wikidot_tail_closes_open_inline(
-                        &scan, span_open, size_open, a_open,
+                let open_scopes = super::inline_delimiter::OpenInlineScopes {
+                    span: span_open,
+                    size: size_open,
+                    anchor: a_open,
+                };
+                if open_scopes.any()
+                    && super::inline_delimiter::wikidot_tail_closes_open_inline(
+                        &scan,
+                        open_scopes,
                     )
                 {
                     if !in_span && !in_size && !in_anchor {
@@ -1571,40 +1581,6 @@ where
         }
         if scan.step().is_err() {
             parser.cache_single_link_label_owner_scan_outcomes(&traversed, false);
-            return false;
-        }
-    }
-}
-
-fn wikidot_tail_closes_open_inline<'r, 't>(
-    parser: &Parser<'r, 't>,
-    span_open: bool,
-    size_open: bool,
-    a_open: bool,
-) -> bool
-where
-    'r: 't,
-{
-    let mut scan = parser.clone();
-    loop {
-        match scan.current().token {
-            Token::LeftBlockEnd => {
-                let mut close = scan.clone();
-                if let Ok((name, _)) = close.get_wikidot_end_block_with_residual() {
-                    if (span_open && name.eq_ignore_ascii_case("span"))
-                        || (size_open && name.eq_ignore_ascii_case("size"))
-                        || (a_open && name.eq_ignore_ascii_case("a"))
-                    {
-                        return true;
-                    }
-                    scan.update(&close);
-                    continue;
-                }
-            }
-            Token::ParagraphBreak | Token::InputEnd => return false,
-            _ => {}
-        }
-        if scan.step().is_err() {
             return false;
         }
     }

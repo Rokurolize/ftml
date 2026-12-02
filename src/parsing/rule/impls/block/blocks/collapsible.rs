@@ -33,10 +33,9 @@ use crate::parsing::rule::impls::RULE_BLOCK;
 use crate::parsing::rule::impls::block::parser::BlockBodyStart;
 use crate::parsing::{ParseError, ParseErrorKind};
 use crate::tree::{
-    Alignment, AttributeMap, Container, ContainerType, ListItem, ListType,
-    PartialElement, WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER,
-    WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER, WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER,
-    WikidotBlockShell,
+    AttributeMap, Container, ContainerType, PartialElement,
+    WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER, WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER,
+    WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER, WikidotBlockShell,
 };
 use std::borrow::Cow;
 
@@ -342,46 +341,6 @@ fn wikidot_collapsible_close_crosses_footnote(
                 || after_head.is_empty() && after_close.starts_with("[[/footnote]]"));
     }
     after_head == "[[footnote]]" && after_close.starts_with("[[/footnote]]")
-}
-
-fn wikidot_collapsible_close_was_on_centered_line(parser: &Parser<'_, '_>) -> bool {
-    const CLOSE: &str = "[[/collapsible]]";
-
-    let source = parser.full_text().inner();
-    let close_end = parser.current().span.start;
-    let Some(close_start) = close_end.checked_sub(CLOSE.len()) else {
-        return false;
-    };
-    let Some(closer) = source.get(close_start..close_end) else {
-        return false;
-    };
-    if !closer.eq_ignore_ascii_case(CLOSE) {
-        return false;
-    }
-    let Some(before) = source.get(..close_start) else {
-        return false;
-    };
-    let line_start = before.rfind('\n').map_or(0, |offset| offset + 1);
-    let Some(prefix) = source.get(line_start..close_start) else {
-        return false;
-    };
-    prefix.len() > 1
-        && prefix.starts_with('=')
-        && prefix[1..].chars().all(|ch| matches!(ch, ' ' | '\t'))
-}
-
-fn wikidot_empty_centered_paragraph<'t>() -> Element<'t> {
-    let mut attributes = AttributeMap::new();
-    attributes.insert("style", cow!(Alignment::Center.wd_html_style()));
-    attributes.insert(
-        crate::tree::WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER,
-        cow!(""),
-    );
-    Element::Container(Container::new(
-        ContainerType::Paragraph,
-        Vec::new(),
-        attributes,
-    ))
 }
 
 fn wikidot_crossed_inline_bare_div_close(
@@ -793,8 +752,8 @@ fn parse_fn<'r, 't>(
     let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_COLLAPSIBLE);
     parser.set_in_wikidot_collapsible(previous_collapsible_context);
     if parser.settings().layout.legacy() {
-        if wikidot_collapsible_close_was_on_centered_line(parser) {
-            elements.push(wikidot_empty_centered_paragraph());
+        if super::wikidot_block_close_was_on_centered_line(parser, "[[/collapsible]]") {
+            elements.push(super::wikidot_empty_centered_paragraph());
         }
         restore_crossed_li_terminated_body_break(parser, opener_start, &mut elements);
         trim_wikidot_trailing_explicit_list_break(&mut elements);
@@ -870,7 +829,7 @@ fn parse_fn<'r, 't>(
         output.push(text!("]"));
     }
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {
-        output.push(wikidot_crossed_ol_tail());
+        output.push(super::wikidot_crossed_ol_tail_element());
         return ok!(false; output, errors);
     }
     if parser.take_wikidot_crossed_list_break_sentinel()? {
@@ -916,22 +875,6 @@ fn parse_fn<'r, 't>(
     }
 
     ok!(false; output, errors)
-}
-
-fn wikidot_crossed_ol_tail<'t>() -> Element<'t> {
-    let mut item_attributes = AttributeMap::new();
-    item_attributes.insert("style", cow!("list-style: none"));
-    Element::List {
-        ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
-            elements: vec![Element::LineBreak],
-            attributes: item_attributes,
-        }],
-        attributes: AttributeMap::new(),
-        wikidot_explicit_block: false,
-        wikidot_marker_head_spawn: false,
-        wikidot_unclosed: false,
-    }
 }
 
 fn prepare_wikidot_unfolded_tail(mut elements: Vec<Element<'_>>) -> Vec<Element<'_>> {

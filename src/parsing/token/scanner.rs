@@ -1,4 +1,5 @@
 use super::{ExtractedToken, Token};
+use crate::parsing::wikidot_text::is_discarded_control_byte as is_discarded_control;
 
 pub fn extract_all(text: &str) -> Vec<ExtractedToken<'_>> {
     extract_all_with_trailing_comment_closer(text, false)
@@ -266,10 +267,6 @@ pub(super) fn rewrite_pest_math_closers<'t>(
         });
     }
     rewritten
-}
-
-fn is_discarded_control(byte: u8) -> bool {
-    matches!(byte, 0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f)
 }
 
 fn scan_literal(

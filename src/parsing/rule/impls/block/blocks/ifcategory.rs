@@ -68,12 +68,6 @@ fn parse_fn<'r, 't>(
 
     let rule = &BLOCK_IFCATEGORY;
     let conditions = parser.get_head_value_resolved(rule, in_head, parse_conditions)?;
-    if parser.settings().layout.legacy()
-        && !parser.discarding_hidden_body()
-        && !parser.has_body_end_block(&BLOCK_IFCATEGORY)
-    {
-        return ok!(Elements::None);
-    }
 
     let parser_state = parser.get_mutable_state();
     let body_start = parser.current().span.start;

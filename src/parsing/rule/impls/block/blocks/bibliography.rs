@@ -21,6 +21,7 @@
 use super::prelude::*;
 use crate::parsing::consume::wikidot_flat_close_kind_at_byte;
 use crate::parsing::rule::impls::block::parser::parse_wikidot_attributes;
+use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
 use crate::tree::{
     AcceptsPartial, AttributeMap, Bibliography, Container, ContainerType,
     DefinitionListItem, Element, LinkLabel, LinkLocation, LinkType, PartialElement,
@@ -734,13 +735,6 @@ fn wikidot_crossed_footnote_close(source: &str, opener_end: usize) -> bool {
     };
     rest.trim_start_matches([' ', '\t'])
         .starts_with(FOOTNOTE_CLOSE)
-}
-
-fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 fn wikidot_consume_footnote_opened_in_body<'r, 't>(

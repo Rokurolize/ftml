@@ -38,6 +38,21 @@ pub use self::parser_functions::{
     resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,
 };
 
+pub(crate) fn index_in_ranges(ranges: &[std::ops::Range<usize>], index: usize) -> bool {
+    let candidate = ranges.partition_point(|range| range.end <= index);
+    ranges
+        .get(candidate)
+        .is_some_and(|range| range.start <= index)
+}
+
+pub(crate) fn range_crosses_seam(
+    range: &std::ops::Range<usize>,
+    seams: &[usize],
+) -> bool {
+    let candidate = seams.partition_point(|seam| *seam <= range.start);
+    seams.get(candidate).is_some_and(|seam| *seam < range.end)
+}
+
 #[cfg(test)]
 mod test;
 

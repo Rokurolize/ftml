@@ -130,6 +130,67 @@ pub(crate) fn wikidot_crossed_ol_tail_element<'t>() -> Element<'t> {
     }
 }
 
+pub(super) fn wikidot_block_close_was_on_centered_line(
+    parser: &Parser<'_, '_>,
+    close_tag: &str,
+) -> bool {
+    let source = parser.full_text().inner();
+    let close_end = parser.current().span.start;
+    let Some(close_start) = close_end.checked_sub(close_tag.len()) else {
+        return false;
+    };
+    let Some(closer) = source.get(close_start..close_end) else {
+        return false;
+    };
+    if !closer.eq_ignore_ascii_case(close_tag) {
+        return false;
+    }
+    let Some(before) = source.get(..close_start) else {
+        return false;
+    };
+    let line_start = before.rfind('\n').map_or(0, |offset| offset + 1);
+    let Some(prefix) = source.get(line_start..close_start) else {
+        return false;
+    };
+    prefix.len() > 1
+        && prefix.starts_with('=')
+        && prefix[1..].chars().all(is_ascii_separator)
+}
+
+pub(super) fn wikidot_empty_centered_paragraph<'t>() -> Element<'t> {
+    let mut attributes = AttributeMap::new();
+    attributes.insert(
+        "style",
+        cow!(crate::tree::Alignment::Center.wd_html_style()),
+    );
+    attributes.insert(
+        crate::tree::WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER,
+        cow!(""),
+    );
+    Element::Container(crate::tree::Container::new(
+        ContainerType::Paragraph,
+        Vec::new(),
+        attributes,
+    ))
+}
+
+pub(super) fn is_ascii_separator(ch: char) -> bool {
+    matches!(ch, ' ' | '\t')
+}
+
+pub(super) fn follows_separator_or_line_start(before: &str) -> bool {
+    match before.chars().next_back() {
+        None | Some('\n') => true,
+        Some(ch) if is_ascii_separator(ch) => true,
+        Some(']') => before
+            .strip_suffix("]]")
+            .and_then(|head| head.rfind("[[/").map(|start| &head[..start]))
+            .and_then(|body| body.chars().next_back())
+            .is_some_and(is_ascii_separator),
+        Some(_) => false,
+    }
+}
+
 /// Unclosed bullet anchor list live emits for a swallowed crossed ol tail that
 /// absorbs the remaining tail: later sibling elements render inside its open
 /// item, as live's raw HTML does (BRIEF-RMRES u2r-ol open rows).

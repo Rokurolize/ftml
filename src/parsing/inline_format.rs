@@ -827,14 +827,30 @@ fn substitute_number_unit_spaces<'t>(elements: &mut [Element<'t>]) {
         while end < elements.len() && matches!(elements[end], Element::Text(_)) {
             end += 1;
         }
-        let mut joined = String::new();
-        for element in &elements[start..end] {
-            let Element::Text(text) = element else {
+        if !elements[start..end].iter().any(|element| {
+            matches!(element, Element::Text(text) if text.as_bytes().contains(&b' '))
+        }) {
+            start = end;
+            continue;
+        }
+        let joined_owned;
+        let joined: &str = if end == start + 1 {
+            let Element::Text(text) = &elements[start] else {
                 unreachable!();
             };
-            joined.push_str(text);
-        }
-        let positions = crate::preproc::typography::wikidot_nbsp_space_positions(&joined);
+            text
+        } else {
+            let mut buf = String::new();
+            for element in &elements[start..end] {
+                let Element::Text(text) = element else {
+                    unreachable!();
+                };
+                buf.push_str(text);
+            }
+            joined_owned = buf;
+            &joined_owned
+        };
+        let positions = crate::preproc::typography::wikidot_nbsp_space_positions(joined);
         if !positions.is_empty() {
             let mut position_iter = positions.into_iter().peekable();
             let mut base = 0usize;
@@ -887,17 +903,35 @@ fn substitute_ellipses(elements: &mut Vec<Element<'_>>) {
         while end < elements.len() && matches!(elements[end], Element::Text(_)) {
             end += 1;
         }
-        let mut joined = String::new();
-        for element in &elements[start..end] {
-            let Element::Text(text) = element else {
-                unreachable!();
-            };
-            joined.push_str(text);
-        }
-        let matches = ellipsis_match_ranges(&joined);
         let touches_seam = elements[..start].last().is_some_and(is_suppression_seam)
             || elements[end..].first().is_some_and(is_suppression_seam);
-        if matches.is_empty() || touches_seam {
+        if touches_seam
+            || !elements[start..end].iter().any(|element| {
+                matches!(element, Element::Text(text) if text.as_bytes().contains(&b'.'))
+            })
+        {
+            start = end;
+            continue;
+        }
+        let joined_owned;
+        let joined: &str = if end == start + 1 {
+            let Element::Text(text) = &elements[start] else {
+                unreachable!();
+            };
+            text
+        } else {
+            let mut buf = String::new();
+            for element in &elements[start..end] {
+                let Element::Text(text) = element else {
+                    unreachable!();
+                };
+                buf.push_str(text);
+            }
+            joined_owned = buf;
+            &joined_owned
+        };
+        let matches = ellipsis_match_ranges(joined);
+        if matches.is_empty() {
             start = end;
             continue;
         }

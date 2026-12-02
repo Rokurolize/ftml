@@ -840,6 +840,9 @@ enum DissolveStep<'t> {
 fn dissolve_footnote_block_containers<'t>(
     elements: Vec<Element<'t>>,
 ) -> Vec<Element<'t>> {
+    if !elements.iter().any(subtree_contains_footnote_block) {
+        return elements;
+    }
     let mut out_stack: Vec<Vec<Element<'t>>> = vec![Vec::with_capacity(elements.len())];
     let mut steps: Vec<DissolveStep<'t>> = elements
         .into_iter()

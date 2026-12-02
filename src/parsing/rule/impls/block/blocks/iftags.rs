@@ -77,7 +77,7 @@ fn literal_span_gate<'r, 't>(
 
     let (pairing_end, _) = parser.wikidot_iftags_pairing_end();
     let designated = parser.wikidot_iftags_body_end();
-    let mut line_breaks: Vec<(usize, usize, bool)> = Vec::new();
+    let mut line_breaks: Vec<LiteralLineBreak> = Vec::new();
     match (pairing_end, designated) {
         (Some(pe), Some(d)) if pe >= d => {
             while parser.current().span.start < d
@@ -119,17 +119,21 @@ fn literal_span_gate<'r, 't>(
     Ok(success)
 }
 
-fn record_line_break(
-    parser: &Parser<'_, '_>,
-    line_breaks: &mut Vec<(usize, usize, bool)>,
-) {
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct LiteralLineBreak {
+    start: usize,
+    end: usize,
+    is_paragraph_break: bool,
+}
+
+fn record_line_break(parser: &Parser<'_, '_>, line_breaks: &mut Vec<LiteralLineBreak>) {
     let token = parser.current();
     if matches!(token.token, Token::LineBreak | Token::ParagraphBreak) {
-        line_breaks.push((
-            token.span.start,
-            token.span.end,
-            token.token == Token::ParagraphBreak,
-        ));
+        line_breaks.push(LiteralLineBreak {
+            start: token.span.start,
+            end: token.span.end,
+            is_paragraph_break: token.token == Token::ParagraphBreak,
+        });
     }
 }
 
@@ -137,7 +141,7 @@ fn literal_unit_elements<'t>(
     source: &'t str,
     start: usize,
     end: usize,
-    line_breaks: &[(usize, usize, bool)],
+    line_breaks: &[LiteralLineBreak],
 ) -> (Elements<'t>, Option<Vec<ParagraphSplitEntry>>) {
     if line_breaks.is_empty() {
         return (
@@ -152,15 +156,15 @@ fn literal_unit_elements<'t>(
     let mut segment_split = false;
     let mut at_break_run_end = false;
     let mut chunk_start = start;
-    for &(break_start, break_end, paragraph) in line_breaks {
-        if break_start > chunk_start {
+    for &line_break in line_breaks {
+        if line_break.start > chunk_start {
             elements.push(Element::Text(Cow::Borrowed(
-                &source[chunk_start..break_start],
+                &source[chunk_start..line_break.start],
             )));
             segment_count += 1;
             at_break_run_end = false;
         }
-        if paragraph {
+        if line_break.is_paragraph_break {
             if at_break_run_end {
                 counts.push((0, true, ParagraphSplitKind::Paragraph));
             } else {
@@ -178,7 +182,7 @@ fn literal_unit_elements<'t>(
             segment_count += 1;
             at_break_run_end = false;
         }
-        chunk_start = break_end;
+        chunk_start = line_break.end;
     }
     if chunk_start < end {
         elements.push(Element::Text(Cow::Borrowed(&source[chunk_start..end])));

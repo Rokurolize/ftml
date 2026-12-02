@@ -139,30 +139,45 @@ pub fn collect_consume_keep<'r, 't>(
     Ok(success)
 }
 
+pub struct CollectSplitSegment<'t> {
+    pub elements: Vec<Element<'t>>,
+    pub paragraph_safe: bool,
+    pub kind: ParagraphSplitKind,
+}
+
+pub struct SplitEscapeLayout<'t> {
+    pub elements: Vec<Element<'t>>,
+    pub entries: Vec<ParagraphSplitEntry>,
+    pub paragraph_safe: bool,
+}
+
 pub struct CollectSplitEscape<'t> {
-    pub segments: Vec<(Vec<Element<'t>>, bool, ParagraphSplitKind)>,
+    pub segments: Vec<CollectSplitSegment<'t>>,
 }
 
 impl<'t> CollectSplitEscape<'t> {
-    pub fn into_layout(self) -> (Vec<Element<'t>>, Vec<ParagraphSplitEntry>, bool) {
+    pub fn into_layout(self) -> SplitEscapeLayout<'t> {
         let mut flat = Vec::new();
         let mut entries = Vec::new();
         let mut safe = true;
         let last_index = self.segments.len() - 1;
-        for (index, (segment, segment_safe, kind)) in
-            self.segments.into_iter().enumerate()
-        {
-            safe &= segment_safe;
-            let mut count = segment.len();
-            let ends_with_break = matches!(segment.last(), Some(Element::LineBreak),);
-            flat.extend(segment);
+        for (index, segment) in self.segments.into_iter().enumerate() {
+            safe &= segment.paragraph_safe;
+            let mut count = segment.elements.len();
+            let ends_with_break =
+                matches!(segment.elements.last(), Some(Element::LineBreak));
+            flat.extend(segment.elements);
             if index < last_index && !ends_with_break {
                 flat.push(Element::LineBreak);
                 count += 1;
             }
-            entries.push((count, segment_safe, kind));
+            entries.push((count, segment.paragraph_safe, segment.kind));
         }
-        (flat, entries, safe)
+        SplitEscapeLayout {
+            elements: flat,
+            entries,
+            paragraph_safe: safe,
+        }
     }
 }
 
@@ -182,7 +197,7 @@ pub fn collect_consume_keep_split<'r, 't>(
     ),
 > {
     let mut item_elements = Vec::new();
-    let mut escape: Option<Vec<(Vec<Element<'t>>, bool, ParagraphSplitKind)>> = None;
+    let mut escape: Option<Vec<CollectSplitSegment<'t>>> = None;
 
     let mut comment_line_break_pending = false;
     let collection = collect(parser, rule, closes, invalids, kind, |parser| {
@@ -222,14 +237,13 @@ pub fn collect_consume_keep_split<'r, 't>(
         let single_line_break = matches!(elements, Elements::Single(Element::LineBreak));
         match &mut escape {
             Some(segments) => {
-                let (tail, tail_safe, _) =
-                    segments.last_mut().expect("escape has a last segment");
-                *tail_safe &= step_safe;
+                let tail = segments.last_mut().expect("escape has a last segment");
+                tail.paragraph_safe &= step_safe;
                 if !(drop_line_break
                     && single_line_break
-                    && matches!(tail.last(), Some(Element::LineBreak)))
+                    && matches!(tail.elements.last(), Some(Element::LineBreak)))
                 {
-                    append_elements(tail, elements);
+                    append_elements(&mut tail.elements, elements);
                 }
             }
             None => {
@@ -254,7 +268,11 @@ pub fn collect_consume_keep_split<'r, 't>(
                                 }
                                 item_elements.append(&mut segment);
                             } else {
-                                segments.push((segment, segment_safe, kind));
+                                segments.push(CollectSplitSegment {
+                                    elements: segment,
+                                    paragraph_safe: segment_safe,
+                                    kind,
+                                });
                             }
                         }
                         escape = Some(segments);
@@ -276,11 +294,11 @@ pub fn collect_consume_keep_split<'r, 't>(
                                 let mut iter = flat.into_iter();
                                 item_elements.extend(iter.by_ref().take(index));
                                 let rest: Vec<Element<'t>> = iter.skip(1).collect();
-                                escape = Some(vec![(
-                                    rest,
-                                    step_safe,
-                                    ParagraphSplitKind::Paragraph,
-                                )]);
+                                escape = Some(vec![CollectSplitSegment {
+                                    elements: rest,
+                                    paragraph_safe: step_safe,
+                                    kind: ParagraphSplitKind::Paragraph,
+                                }]);
                             }
                             None => {
                                 if !(drop_line_break
@@ -305,8 +323,8 @@ pub fn collect_consume_keep_split<'r, 't>(
     if parser.settings().layout.legacy() {
         collapse_adjacent_ascii_spaces(&mut item_elements);
         if let Some(segments) = &mut escape {
-            for (segment, _, _) in segments.iter_mut() {
-                collapse_adjacent_ascii_spaces(segment);
+            for segment in segments.iter_mut() {
+                collapse_adjacent_ascii_spaces(&mut segment.elements);
             }
         }
     }

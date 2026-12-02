@@ -7129,7 +7129,10 @@ where
                         .extend(line_elements);
                     match line_escape {
                         Some(escape) => {
-                            let (flat, entries, escape_safe) = escape.into_layout();
+                            let layout = escape.into_layout();
+                            let flat = layout.elements;
+                            let entries = layout.entries;
+                            let escape_safe = layout.paragraph_safe;
                             paragraph_safe &= escape_safe;
                             segments.push(Vec::new());
                             segment_safe.push(true);

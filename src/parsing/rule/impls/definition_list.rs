@@ -20,10 +20,11 @@
 
 use super::line_owner::try_consume_definition_list_block;
 use super::prelude::*;
-use crate::parsing::collect::collect_consume_keep_split;
-use crate::parsing::{ParagraphSplitEntry, ParagraphSplitKind, ParseSuccess};
-
-type SplitEscapeLayout<'t> = (Vec<Element<'t>>, Vec<ParagraphSplitEntry>, bool);
+use crate::parsing::collect::{
+    CollectSplitEscape, CollectSplitSegment, SplitEscapeLayout,
+    collect_consume_keep_split,
+};
+use crate::parsing::{ParagraphSplitKind, ParseSuccess};
 use crate::parsing::{Token, strip_whitespace};
 use crate::tree::{DefinitionListItem, ListType, PartialElement};
 
@@ -171,12 +172,12 @@ fn parse_definition_list<'r, 't>(
                 parser, items,
             );
         ok!(false; Elements::Multiple(elements), errors)
-    } else if let Some((flat, entries, _escape_safe)) = escape {
+    } else if let Some(escape) = escape {
         let mut elements = vec![Element::DefinitionList(items)];
-        elements.extend(flat);
+        elements.extend(escape.elements);
         let mut result = ParseSuccess::new(Elements::Multiple(elements), errors, false);
         let mut full = vec![(1, false, ParagraphSplitKind::Paragraph)];
-        full.extend(entries);
+        full.extend(escape.entries);
         result.paragraph_split = Some(full);
         Ok(result)
     } else {
@@ -200,47 +201,43 @@ fn parse_definition_list<'r, 't>(
     }
 }
 
-fn split_escape_layout<'t>(
-    escape: crate::parsing::collect::CollectSplitEscape<'t>,
-) -> SplitEscapeLayout<'t> {
+fn split_escape_layout<'t>(escape: CollectSplitEscape<'t>) -> SplitEscapeLayout<'t> {
     let first_item = escape
         .segments
         .iter()
-        .position(|(_, _, kind)| matches!(kind, ParagraphSplitKind::Item(_)));
+        .position(|segment| matches!(segment.kind, ParagraphSplitKind::Item(_)));
     let Some(first_item) = first_item else {
         return escape.into_layout();
     };
-    let skippable = escape.segments[..first_item]
-        .iter()
-        .all(|(elements, _, _)| {
-            elements
-                .iter()
-                .all(|element| matches!(element, Element::LineBreak))
-        });
+    let skippable = escape.segments[..first_item].iter().all(|segment| {
+        segment
+            .elements
+            .iter()
+            .all(|element| matches!(element, Element::LineBreak))
+    });
     if !skippable {
         return escape.into_layout();
     }
     let item_count = escape.segments[first_item..]
         .iter()
-        .take_while(|(_, _, kind)| matches!(kind, ParagraphSplitKind::Item(_)))
+        .take_while(|segment| matches!(segment.kind, ParagraphSplitKind::Item(_)))
         .count();
     let mut segments = escape.segments.into_iter();
-    let dropped: Vec<(Vec<Element<'t>>, bool, ParagraphSplitKind)> =
+    let dropped: Vec<CollectSplitSegment<'t>> =
         segments.by_ref().take(first_item).collect();
     let mut item_meta: Vec<(bool, ParagraphSplitKind)> = Vec::new();
     let mut depths: Vec<(usize, ListType, Vec<Element<'t>>)> = Vec::new();
-    for (mut elements, safe, kind) in segments.by_ref().take(item_count) {
-        let ParagraphSplitKind::Item(item_type) = kind else {
+    for mut segment in segments.by_ref().take(item_count) {
+        let ParagraphSplitKind::Item(item_type) = segment.kind else {
             unreachable!("claimed segments are items");
         };
-        while matches!(elements.last(), Some(Element::LineBreak)) {
-            elements.pop();
+        while matches!(segment.elements.last(), Some(Element::LineBreak)) {
+            segment.elements.pop();
         }
-        item_meta.push((safe, kind));
-        depths.push((0, item_type, elements));
+        item_meta.push((segment.paragraph_safe, segment.kind));
+        depths.push((0, item_type, segment.elements));
     }
-    let rest_segments: Vec<(Vec<Element<'t>>, bool, ParagraphSplitKind)> =
-        segments.collect();
+    let rest_segments: Vec<CollectSplitSegment<'t>> = segments.collect();
     let list_elements: Vec<Element<'t>> =
         crate::parsing::process_depths(ListType::Generic, depths.clone())
             .into_iter()
@@ -249,30 +246,40 @@ fn split_escape_layout<'t>(
             })
             .collect();
     if list_elements.is_empty() {
-        let mut rebuilt: Vec<(Vec<Element<'t>>, bool, ParagraphSplitKind)> =
+        let mut rebuilt: Vec<CollectSplitSegment<'t>> =
             Vec::with_capacity(first_item + item_count + rest_segments.len());
         rebuilt.extend(dropped);
-        for ((_, item_type, elements), (safe, _)) in depths.into_iter().zip(item_meta) {
-            rebuilt.push((elements, safe, ParagraphSplitKind::Item(item_type)));
+        for ((_, item_type, elements), (paragraph_safe, _)) in
+            depths.into_iter().zip(item_meta)
+        {
+            rebuilt.push(CollectSplitSegment {
+                elements,
+                paragraph_safe,
+                kind: ParagraphSplitKind::Item(item_type),
+            });
         }
         rebuilt.extend(rest_segments);
-        return crate::parsing::collect::CollectSplitEscape { segments: rebuilt }
-            .into_layout();
+        return CollectSplitEscape { segments: rebuilt }.into_layout();
     }
     let (mut flat, entries, safe) = if rest_segments.is_empty() {
         (Vec::new(), Vec::new(), true)
     } else {
-        crate::parsing::collect::CollectSplitEscape {
+        let layout = CollectSplitEscape {
             segments: rest_segments,
         }
-        .into_layout()
+        .into_layout();
+        (layout.elements, layout.entries, layout.paragraph_safe)
     };
     let list_count = list_elements.len();
     let mut elements = list_elements;
     elements.append(&mut flat);
     let mut full_entries = vec![(list_count, false, ParagraphSplitKind::Paragraph)];
     full_entries.extend(entries);
-    (elements, full_entries, safe)
+    SplitEscapeLayout {
+        elements,
+        entries: full_entries,
+        paragraph_safe: safe,
+    }
 }
 
 enum WikidotDefinitionBlock<'t> {

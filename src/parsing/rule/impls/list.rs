@@ -961,7 +961,11 @@ where
         errors.append(&mut item_errors);
         *paragraph_safe &= item_paragraph_safe;
         parser.update(&sub_parser);
-        let (flat, entries, escape_safe) = escape.into_layout();
+        let crate::parsing::collect::SplitEscapeLayout {
+            elements: flat,
+            entries,
+            paragraph_safe: escape_safe,
+        } = escape.into_layout();
         let control = if elements
             .iter()
             .all(|element| matches!(element, Element::Delayed(_)))
@@ -1517,8 +1521,7 @@ where
             ..
         } = result?;
         if let Some(escape) = escape {
-            let (flat, _, _) = escape.into_layout();
-            extra.extend(flat);
+            extra.extend(escape.into_layout().elements);
         }
         errors.extend(step_errors);
         *paragraph_safe &= step_safe;

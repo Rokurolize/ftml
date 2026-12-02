@@ -99,9 +99,12 @@ where
     } else {
         !arguments.get_bool(parser, "folded")?.unwrap_or(true)
     };
-    let (show_top, show_bottom) = match arguments.get("hideLocation") {
+    let HideLocation {
+        show_top,
+        show_bottom,
+    } = match arguments.get("hideLocation") {
         Some(value) => parse_hide_location(&value, parser)?,
-        None => (true, false),
+        None => HideLocation::TOP,
     };
     let attributes = arguments.to_attribute_map(parser.settings());
     assert_block_name(&BLOCK_COLLAPSIBLE, name);
@@ -887,25 +890,50 @@ fn prepare_wikidot_unfolded_tail(mut elements: Vec<Element<'_>>) -> Vec<Element<
     elements
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HideLocation {
+    pub(crate) show_top: bool,
+    pub(crate) show_bottom: bool,
+}
+
+impl HideLocation {
+    pub(crate) const TOP: Self = Self {
+        show_top: true,
+        show_bottom: false,
+    };
+    const BOTTOM: Self = Self {
+        show_top: false,
+        show_bottom: true,
+    };
+    const BOTH: Self = Self {
+        show_top: true,
+        show_bottom: true,
+    };
+    const NONE: Self = Self {
+        show_top: false,
+        show_bottom: false,
+    };
+}
+
 pub(crate) fn parse_hide_location(
     s: &str,
     parser: &Parser,
-) -> Result<(bool, bool), ParseError> {
+) -> Result<HideLocation, ParseError> {
     if parser.settings().layout.legacy() {
         return Ok(match s {
-            "bottom" => (false, true),
-            "both" => (true, true),
-            _ => (true, false),
+            "bottom" => HideLocation::BOTTOM,
+            "both" => HideLocation::BOTH,
+            _ => HideLocation::TOP,
         });
     }
 
-    const NAMES: [(&str, (bool, bool)); 6] = [
-        ("top", (true, false)),
-        ("side", (true, false)),
-        ("bottom", (false, true)),
-        ("both", (true, true)),
-        ("neither", (false, false)),
-        ("none", (false, false)),
+    const NAMES: [(&str, HideLocation); 6] = [
+        ("top", HideLocation::TOP),
+        ("side", HideLocation::TOP),
+        ("bottom", HideLocation::BOTTOM),
+        ("both", HideLocation::BOTH),
+        ("neither", HideLocation::NONE),
+        ("none", HideLocation::NONE),
     ];
 
     let s = s.trim();

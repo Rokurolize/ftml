@@ -42,8 +42,8 @@ pub(crate) use self::comment::{
     elide_comments_from_literal,
 };
 pub use self::consume::{
-    CollectSplitEscape, collect_consume, collect_consume_before, collect_consume_keep,
-    collect_consume_keep_split,
+    CollectSplitEscape, CollectSplitSegment, SplitEscapeLayout, collect_consume,
+    collect_consume_before, collect_consume_keep, collect_consume_keep_split,
 };
 pub(crate) use self::container::QuoteBodyCursorInstallation;
 pub use self::container::collect_container;

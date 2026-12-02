@@ -6,7 +6,7 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 
 ## Product and documentation
 
-- `README.md`, `docs/WikijumpBoundary.md`, the workspace manifests, and nearby parser/render fixtures.
+- `README.md`, the workspace manifests, and nearby parser/render fixtures.
 - FTML provides deterministic parsing and rendering primitives. Behavior requiring a site, page database, actor, URL arguments, query, import state, file service, permissions, or browser runtime belongs in Wikijump or another caller.
 - For Wikidot compatibility, live Wikidot evidence and provenance-backed corpus examples outrank assumptions and local Wikijump output.
 - Wikidot's inline nesting is Text_Wiki pairing followed by libtidy's inline stack. Reason from those rules before inferring a quirk from captures, and pin only live bytes.

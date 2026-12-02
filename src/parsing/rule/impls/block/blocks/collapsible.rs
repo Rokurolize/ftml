@@ -395,35 +395,12 @@ fn wikidot_crossed_inline_bare_div_close(
     let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start) else {
         return false;
     };
-    if pair.kind != WikidotBlockKind::Collapsible || body_start_byte >= pair.closer_byte {
-        return false;
-    }
-    let source = parser.full_text().inner();
-    let Some(body) = source.get(body_start_byte..pair.closer_byte) else {
-        return false;
-    };
-    let lower = body.to_ascii_lowercase();
-    let mut search = 0usize;
-    while let Some(relative) = lower[search..].find("[[div]]") {
-        let opener = search + relative;
-        let head_end = opener + "[[div]]".len();
-        let mut tail = head_end;
-        while lower.as_bytes().get(tail) == Some(&b' ') {
-            tail += 1;
-        }
-        let inline_head = !matches!(lower.as_bytes().get(tail), Some(b'\n' | b'\r'));
-        if inline_head {
-            let absolute_head_end = body_start_byte + head_end;
-            let after = source[absolute_head_end..].to_ascii_lowercase();
-            if let Some(div_close) = after.find("[[/div]]")
-                && absolute_head_end + div_close > pair.closer_byte
-            {
-                return true;
-            }
-        }
-        search = head_end;
-    }
-    false
+    pair.kind == WikidotBlockKind::Collapsible
+        && crate::parsing::wikidot_block_shapes::wikidot_crossed_inline_bare_div_close_in_body(
+            parser.full_text().inner(),
+            body_start_byte,
+            pair.closer_byte,
+        )
 }
 
 fn parse_fn<'r, 't>(

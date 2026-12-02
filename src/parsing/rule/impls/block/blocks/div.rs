@@ -34,6 +34,7 @@ use crate::parsing::consume::consume;
 use crate::parsing::discard_wikidot_controls;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::parsing::rule::impls::block::parser::BlockBodyStart;
+use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
 use crate::settings::WikitextMode;
 use crate::tree::{
     AcceptsPartial, Alignment, AttributeMap, ContainerType, ListItem, ListType,
@@ -119,33 +120,6 @@ pub const BLOCK_DIV: BlockRule = BlockRule {
     accepts_newlines_outside_body: true,
     parse_fn,
 };
-
-fn wikidot_footnote_div_body_literalizes(source: &str, head_end: usize) -> bool {
-    let Some(rest) = source.get(head_end..) else {
-        return false;
-    };
-    let Some(rest) = rest
-        .strip_prefix("\r\n")
-        .or_else(|| rest.strip_prefix('\n'))
-    else {
-        return false;
-    };
-    let Some(close) = find_ascii_case_insensitive(rest, "[[/div]]") else {
-        return false;
-    };
-    let body = &rest[..close];
-    if !body.is_empty()
-        && body
-            .chars()
-            .all(|character| matches!(character, ' ' | '\t' | '\r' | '\n'))
-    {
-        return true;
-    }
-    let body = body.trim_start_matches([' ', '\t', '\r', '\n']);
-    body.get(..6)
-        .is_some_and(|head| head.eq_ignore_ascii_case("[[code"))
-        && matches!(body.as_bytes().get(6), Some(b' ' | b'\t' | b']'))
-}
 
 fn wikidot_div_head_started_physical_line<'r, 't>(
     parser: &Parser<'r, 't>,
@@ -404,16 +378,6 @@ fn wikidot_div_same_line_swallow_end(
         return None;
     }
     Some(closer + "[[/div]]".len())
-}
-
-fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
-    let hay = haystack.as_bytes();
-    let needle = needle.as_bytes();
-    if needle.is_empty() || hay.len() < needle.len() {
-        return None;
-    }
-    hay.windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn wikidot_div_follows_inline_structural_close(
@@ -1742,7 +1706,9 @@ fn parse_fn<'r, 't>(
         && !flag_score
         && parser.in_footnote()
         && body_start == BlockBodyStart::NextPhysicalLine
-        && wikidot_footnote_div_body_literalizes(source, head_end)
+        && crate::parsing::wikidot_block_shapes::wikidot_footnote_div_body_literalizes(
+            source, head_end,
+        )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

@@ -598,6 +598,7 @@ struct Scanner<'t> {
     tabview_banned_lines: Vec<bool>,
     footnote_body_depth: usize,
     footnote_zones: Vec<(usize, usize)>,
+    crossed_html_host_closers: BTreeSet<usize>,
     bib_ranges: Vec<(usize, usize)>,
     pairs: Vec<WikidotBlockPair>,
     head_event_bytes: BTreeSet<usize>,
@@ -793,6 +794,7 @@ impl<'t> Scanner<'t> {
             tabview_banned_lines: vec![false; line_count],
             footnote_body_depth: 0,
             footnote_zones: Vec::new(),
+            crossed_html_host_closers: BTreeSet::new(),
             bib_ranges: Vec::new(),
             pairs: Vec::new(),
             head_event_bytes: BTreeSet::new(),
@@ -802,6 +804,7 @@ impl<'t> Scanner<'t> {
             comment_literal_regions,
         };
         scanner.footnote_zones = scanner.compute_footnote_zones();
+        scanner.crossed_html_host_closers = scanner.compute_crossed_html_host_closers();
         scanner.iftags_elisions = scanner.compute_iftags_elisions();
         // Live forms a single-line div head inside an enclosing div when its
         // own-line closer is followed by two further closers separated only
@@ -1066,6 +1069,30 @@ impl<'t> Scanner<'t> {
             .footnote_zones
             .partition_point(|(start, _)| *start < byte);
         index > 0 && byte < self.footnote_zones[index - 1].1
+    }
+
+    fn compute_crossed_html_host_closers(&self) -> BTreeSet<usize> {
+        let mut closers = BTreeSet::new();
+        let lower = self.source.to_ascii_lowercase();
+        for index in 0..self.tokens.len() {
+            if self.tokens[index].token != Token::LeftBlock {
+                continue;
+            }
+            let Some(head) = self.read_head(index, false) else {
+                continue;
+            };
+            if self.classify(&head) != Some("block-html")
+                || !crate::parsing::wikidot_block_shapes::wikidot_crossed_html_pair_lower(
+                    &lower,
+                    self.tokens[index].span.start,
+                )
+            {
+                continue;
+            }
+            let end = self.tokens[head.head_end - 1].span.end;
+            closers.insert(end);
+        }
+        closers
     }
 
     /// Whether the parser collects this line as single-line content (a native
@@ -1739,6 +1766,23 @@ impl<'t> Scanner<'t> {
         trailing > 0 && matches!(after_head.as_bytes().get(trailing), Some(b'\n' | b'\r'))
     }
 
+    fn footnote_literal_div_head(&self, head: &HeadRead) -> bool {
+        if self.footnote_body_depth == 0 || head.flag_score {
+            return false;
+        }
+        let Some(end_token) = head
+            .head_end
+            .checked_sub(1)
+            .and_then(|index| self.tokens.get(index))
+        else {
+            return false;
+        };
+        crate::parsing::wikidot_block_shapes::wikidot_footnote_div_body_literalizes(
+            self.source,
+            end_token.span.end,
+        )
+    }
+
     fn head_valid(
         &self,
         kind: WikidotBlockKind,
@@ -1751,6 +1795,8 @@ impl<'t> Scanner<'t> {
         match kind {
             WikidotBlockKind::Div | WikidotBlockKind::Note => {
                 !self.on_heading_line(head_index)
+                    && !(kind == WikidotBlockKind::Div
+                        && self.footnote_literal_div_head(head))
                     && !(kind == WikidotBlockKind::Note
                         && self.bare_note_head_trailing_break(head_index))
                     && (self.followed_by_break(head.head_end)
@@ -2051,11 +2097,6 @@ impl<'t> Scanner<'t> {
         for pair in &mut self.pairs {
             pair.closer_byte = self.tokens[pair.closer].span.start;
         }
-        let mut closer_end_bytes: BTreeMap<usize, usize> = BTreeMap::new();
-        for pair in &self.pairs {
-            let end = self.tokens[pair.closer_end - 1].span.end;
-            closer_end_bytes.insert(pair.closer_byte, end);
-        }
         let ranges: Vec<(usize, usize)> = self
             .pairs
             .iter()
@@ -2217,6 +2258,47 @@ impl<'t> Scanner<'t> {
                 sources.push((start, end));
             }
         }
+        for index in 0..self.pairs.len() {
+            let pair = &self.pairs[index];
+            if pair.kind != WikidotBlockKind::Collapsible || pair.flat {
+                continue;
+            }
+            let Some(body_start) = self.tokens.get(pair.head_end) else {
+                continue;
+            };
+            if !crate::parsing::wikidot_block_shapes::wikidot_crossed_inline_bare_div_close_in_body(
+                self.source,
+                body_start.span.start,
+                pair.closer_byte,
+            ) {
+                continue;
+            }
+            let mut end = pair.closer_end;
+            let Some(first) = self.tokens.get(end) else {
+                continue;
+            };
+            if matches!(
+                first.token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            ) {
+                continue;
+            }
+            while end < self.tokens.len()
+                && !matches!(
+                    self.tokens[end].token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                )
+            {
+                end += 1;
+            }
+            self.pairs[index].closer_end = end;
+        }
+        let mut closer_end_bytes: BTreeMap<usize, usize> = BTreeMap::new();
+        for pair in &self.pairs {
+            let end = self.tokens[pair.closer_end - 1].span.end;
+            closer_end_bytes.insert(pair.closer_byte, end);
+        }
+
         let by_head_byte = self
             .pairs
             .iter()
@@ -2980,6 +3062,10 @@ impl<'t> Scanner<'t> {
             | WikidotBlockKind::Collapsible
             | WikidotBlockKind::Note),
         ) = Self::kind_of(rule_name)
+            && !(kind == WikidotBlockKind::Collapsible
+                && self
+                    .crossed_html_host_closers
+                    .contains(&self.tokens[i].span.start))
             && self.closer_valid(kind, i, head.head_end)
             && (!matches!(
                 kind,

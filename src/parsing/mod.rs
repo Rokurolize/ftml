@@ -46,6 +46,7 @@ mod strip;
 mod toc_labels;
 mod token;
 mod unmatched_close_scan;
+mod wikidot_block_shapes;
 mod wikidot_collapsible_placement;
 mod wikidot_text;
 

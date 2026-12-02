@@ -590,7 +590,7 @@ pub(crate) fn wikidot_eject_after_lost_owner_collapsible<'t>(
             }
         })
         .min()?;
-    let source_ptr = source_base_ptr(source);
+    let anchor = source_anchor(source);
     let mut item_ejected: Vec<Element<'t>> = Vec::new();
     for element in elements.iter_mut() {
         if matches!(
@@ -604,7 +604,7 @@ pub(crate) fn wikidot_eject_after_lost_owner_collapsible<'t>(
                 unreachable!("checked explicit list above")
             };
             wikidot_eject_list_items_after_closer(
-                source_ptr,
+                anchor,
                 closer_byte,
                 items,
                 &mut item_ejected,
@@ -612,7 +612,7 @@ pub(crate) fn wikidot_eject_after_lost_owner_collapsible<'t>(
         }
     }
     let index = elements.iter().position(|element| {
-        element_source_offset(source_ptr, element)
+        element_source_offset_at(anchor, element)
             .is_some_and(|offset| offset > closer_byte)
     });
     let mut ejected = item_ejected;
@@ -658,7 +658,7 @@ fn body_eject_starts_paragraph_or_block(element: &Element<'_>) -> bool {
 }
 
 fn wikidot_eject_list_items_after_closer<'t>(
-    source_ptr: usize,
+    anchor: SourceAnchor,
     closer_byte: usize,
     items: &mut Vec<ListItem<'t>>,
     ejected: &mut Vec<Element<'t>>,
@@ -666,7 +666,7 @@ fn wikidot_eject_list_items_after_closer<'t>(
     let mut kept: Vec<ListItem<'t>> = Vec::with_capacity(items.len());
     for item in items.drain(..) {
         let mut item_offset = None;
-        scan_list_item_source_offset(source_ptr, &item, &mut item_offset);
+        scan_list_item_source_offset(anchor, &item, &mut item_offset);
         match item {
             ListItem::SubList { element } => {
                 if item_offset.is_some_and(|offset| offset > closer_byte) {
@@ -680,7 +680,7 @@ fn wikidot_eject_list_items_after_closer<'t>(
                 mut elements,
             } => {
                 let split_at = elements.iter().position(|element| {
-                    element_source_offset(source_ptr, element)
+                    element_source_offset_at(anchor, element)
                         .is_some_and(|offset| offset > closer_byte)
                 });
                 match split_at {
@@ -722,20 +722,27 @@ fn byte_head_on_list_item_line(source: &str, byte: usize) -> bool {
 }
 
 pub(crate) fn element_source_offset<'t>(
-    source_ptr: usize,
+    source: &str,
+    element: &Element<'t>,
+) -> Option<usize> {
+    element_source_offset_at(source_anchor(source), element)
+}
+
+fn element_source_offset_at<'t>(
+    anchor: SourceAnchor,
     element: &Element<'t>,
 ) -> Option<usize> {
     let mut result = None;
-    scan_element_source_offset(source_ptr, element, &mut result);
+    scan_element_source_offset(anchor, element, &mut result);
     result
 }
 
 fn wikidot_list_item_source_offset<'t>(
-    source_ptr: usize,
+    anchor: SourceAnchor,
     item: &ListItem<'t>,
 ) -> Option<usize> {
     let mut result = None;
-    scan_list_item_source_offset(source_ptr, item, &mut result);
+    scan_list_item_source_offset(anchor, item, &mut result);
     result
 }
 
@@ -753,10 +760,10 @@ pub(crate) fn wikidot_straddle_split_at_explicit_list_end<'t>(
     body_start_byte: usize,
     body_end_byte: usize,
 ) -> Option<usize> {
-    let source_ptr = source_base_ptr(parser.full_text().inner());
+    let anchor = source_anchor(parser.full_text().inner());
     let offsets: Vec<usize> = items
         .iter()
-        .map(|item| wikidot_list_item_source_offset(source_ptr, item))
+        .map(|item| wikidot_list_item_source_offset(anchor, item))
         .collect::<Option<Vec<_>>>()?;
     parser
         .wikidot_explicit_list_ends_between(body_start_byte, body_end_byte)
@@ -767,23 +774,37 @@ pub(crate) fn wikidot_straddle_split_at_explicit_list_end<'t>(
         })
 }
 
-pub(crate) fn source_base_ptr(source: &str) -> usize {
+#[derive(Copy, Clone)]
+struct SourceAnchor {
+    ptr: usize,
+    len: usize,
+}
+
+fn source_anchor(source: &str) -> SourceAnchor {
     #[allow(clippy::disallowed_methods)]
     {
-        source.as_ptr() as usize
+        SourceAnchor {
+            ptr: source.as_ptr() as usize,
+            len: source.len(),
+        }
     }
 }
 
-fn consider_source_ptr(source_ptr: usize, result: &mut Option<usize>, ptr: usize) {
-    if ptr >= source_ptr {
-        let offset = ptr - source_ptr;
-        *result = Some(result.map_or(offset, |current| current.min(offset)));
+fn consider_source_offset(result: &mut Option<usize>, offset: usize) {
+    *result = Some(result.map_or(offset, |current| current.min(offset)));
+}
+
+fn consider_source_ptr(anchor: SourceAnchor, result: &mut Option<usize>, ptr: usize) {
+    if let Some(offset) = ptr.checked_sub(anchor.ptr)
+        && offset <= anchor.len
+    {
+        consider_source_offset(result, offset);
     }
 }
 
 #[allow(clippy::disallowed_methods)]
 fn scan_element_source_offset<'t>(
-    source_ptr: usize,
+    anchor: SourceAnchor,
     element: &Element<'t>,
     result: &mut Option<usize>,
 ) {
@@ -794,19 +815,19 @@ fn scan_element_source_offset<'t>(
         | Element::Email(text)
         | Element::AnchorName(text) => {
             if let std::borrow::Cow::Borrowed(text) = text {
-                consider_source_ptr(source_ptr, result, text.as_ptr() as usize);
+                consider_source_ptr(anchor, result, text.as_ptr() as usize);
             }
         }
         Element::EmailDescribed {
             email: std::borrow::Cow::Borrowed(email),
             ..
         } => {
-            consider_source_ptr(source_ptr, result, email.as_ptr() as usize);
+            consider_source_ptr(anchor, result, email.as_ptr() as usize);
         }
         Element::EmailDescribed { .. } => {}
         Element::Container(container) => {
             for child in container.elements() {
-                scan_element_source_offset(source_ptr, child, result);
+                scan_element_source_offset(anchor, child, result);
             }
         }
         Element::Collapsible {
@@ -816,42 +837,42 @@ fn scan_element_source_offset<'t>(
             ..
         } => {
             for child in elements {
-                scan_element_source_offset(source_ptr, child, result);
+                scan_element_source_offset(anchor, child, result);
             }
             for optional in [show_text, hide_text] {
                 if let Some(std::borrow::Cow::Borrowed(text)) = optional {
-                    consider_source_ptr(source_ptr, result, text.as_ptr() as usize);
+                    consider_source_ptr(anchor, result, text.as_ptr() as usize);
                 }
             }
         }
         Element::Anchor { elements, .. } => {
             for child in elements {
-                scan_element_source_offset(source_ptr, child, result);
+                scan_element_source_offset(anchor, child, result);
             }
         }
         Element::List { items, .. } => {
             for item in items {
-                scan_list_item_source_offset(source_ptr, item, result);
+                scan_list_item_source_offset(anchor, item, result);
             }
         }
         Element::Table(table) => {
             for row in &table.rows {
                 for cell in &row.cells {
                     for child in &cell.elements {
-                        scan_element_source_offset(source_ptr, child, result);
+                        scan_element_source_offset(anchor, child, result);
                     }
                 }
             }
         }
         Element::Partial(partial) => match partial {
             PartialElement::ListItem(item) => {
-                scan_list_item_source_offset(source_ptr, item, result);
+                scan_list_item_source_offset(anchor, item, result);
             }
             PartialElement::WikidotBlockOpen(shell) => {
-                consider_source_ptr(source_ptr, result, shell.head_byte());
+                consider_source_offset(result, shell.head_byte());
             }
             PartialElement::WikidotBlockClose(kind) => {
-                consider_source_ptr(source_ptr, result, kind.head_byte());
+                consider_source_offset(result, kind.head_byte());
             }
             _ => {}
         },
@@ -860,18 +881,18 @@ fn scan_element_source_offset<'t>(
 }
 
 fn scan_list_item_source_offset<'t>(
-    source_ptr: usize,
+    anchor: SourceAnchor,
     item: &ListItem<'t>,
     result: &mut Option<usize>,
 ) {
     match item {
         ListItem::Elements { elements, .. } => {
             for child in elements {
-                scan_element_source_offset(source_ptr, child, result);
+                scan_element_source_offset(anchor, child, result);
             }
         }
         ListItem::SubList { element } => {
-            scan_element_source_offset(source_ptr, element, result);
+            scan_element_source_offset(anchor, element, result);
         }
     }
 }
@@ -953,4 +974,22 @@ where
         parser.step()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::element_source_offset;
+    use crate::tree::Element;
+    use std::borrow::Cow;
+
+    #[test]
+    fn element_source_offset_bounds_borrowed_text_to_the_source() {
+        let backing = "abcdeZX";
+        let source = &backing[..5];
+        let inside = Element::Text(Cow::Borrowed(&backing[2..4]));
+        let outside = Element::Text(Cow::Borrowed(&backing[6..7]));
+
+        assert_eq!(element_source_offset(source, &inside), Some(2));
+        assert_eq!(element_source_offset(source, &outside), None);
+    }
 }

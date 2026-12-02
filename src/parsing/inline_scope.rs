@@ -138,18 +138,56 @@ fn push_closer_probe(element: &Element<'_>, tail: &mut String) {
     }
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+enum ScopeMaterialization {
+    #[default]
+    LiveUnmaterialized,
+    Pending,
+    Materialized,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct ScopeLifecycle {
+    state: ScopeMaterialization,
+    ever_materialized: bool,
+    afterlife: bool,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct ScopeContentState {
+    has_content: bool,
+    empty_first_child: bool,
+    had_leading_space: bool,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+enum ScopeWrapSuppression {
+    #[default]
+    Inactive,
+    All,
+    BeforeOrdinal(usize),
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct HeadingState {
+    wrapper: Option<usize>,
+    wrapper_dying: bool,
+    barrier_pended: bool,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct ListCloseCrossingState {
+    last_list_ordinal: usize,
+    post_list_crossed_close: bool,
+}
+
 struct ActiveScope<'t> {
     wrapper: ScopeWrapper<'t>,
     kind: ScopeKind,
     scored: bool,
-    has_content: bool,
-    empty_first_child: bool,
-    had_leading_space: bool,
-    pending: bool,
-    materialized: bool,
-    ever_materialized: bool,
+    content: ScopeContentState,
+    lifecycle: ScopeLifecycle,
     origin: usize,
-    afterlife: bool,
     previous_active: Option<usize>,
     next_active: Option<usize>,
 }
@@ -189,23 +227,19 @@ struct ActiveScopes<'t> {
     open_instances: BTreeMap<usize, usize>,
     istack: Vec<IstEntry<'t>>,
     cell_local: bool,
-    heading_wrapper: Option<usize>,
-    heading_wrapper_dying: bool,
-    suppress_scope_wrap: bool,
+    heading: HeadingState,
     /// When a heading barrier's post-closer tail is lowered with
-    /// `suppress_scope_wrap`, only scopes opened before the tail stay bare (the
+    /// `wrap_suppression`, only scopes opened before the tail stay bare (the
     /// heading wrapper and label scopes crossing the barrier); a span opened
     /// and closed inside the tail materialises normally
     /// (cnl3-color-user-span-same-line keeps `<span>z</span>` in the label).
-    /// `None` suppresses every scope (heading reopen path).
-    suppress_scope_wrap_watermark: Option<usize>,
+    /// `All` suppresses every scope (heading reopen path).
+    wrap_suppression: ScopeWrapSuppression,
     /// Ordinal watermark of the last explicit list element emitted into the
     /// current sequence's output (B2 anchor-close-inside dissolve, item 82
     /// residual): an anchor close whose scope ordinal precedes this is a close
     /// of a scope that crossed the list.
-    last_list_ordinal: usize,
-    post_list_crossed_close: bool,
-    heading_barrier_pended: bool,
+    list_crossing: ListCloseCrossingState,
     /// Positions of the span/size scopes that were active when a frame
     /// element's children lowering began (d8-44). While set, a tabview
     /// adjacent to a frame edge or another block inside those children
@@ -249,14 +283,9 @@ impl<'t> ActiveScopes<'t> {
             wrapper,
             kind,
             scored,
-            has_content: false,
-            empty_first_child: false,
-            had_leading_space: false,
-            pending: false,
-            materialized: false,
-            ever_materialized: false,
+            content: ScopeContentState::default(),
+            lifecycle: ScopeLifecycle::default(),
             origin,
-            afterlife: false,
             previous_active,
             next_active: None,
         });
@@ -483,7 +512,7 @@ impl<'t> ActiveScopes<'t> {
     }
 
     fn scope_has_content(&self, position: usize) -> bool {
-        self.scopes[position].has_content
+        self.scopes[position].content.has_content
     }
 
     fn scope_wrapper(&self, position: usize) -> &ScopeWrapper<'t> {
@@ -507,10 +536,10 @@ impl<'t> ActiveScopes<'t> {
 
     fn end_scope(&mut self, position: usize) {
         self.unlink(position);
-        if !self.scopes[position].has_content
+        if !self.scopes[position].content.has_content
             && let Some(parent) = self.active_tail
         {
-            self.scopes[parent].empty_first_child = true;
+            self.scopes[parent].content.empty_first_child = true;
         }
     }
 
@@ -521,10 +550,10 @@ impl<'t> ActiveScopes<'t> {
             let top_tag = self.scopes[top].wrapper.tag();
             if top_tag == tag {
                 if let Some(IstEntry::Scope { position, .. }) = self.istack.pop()
-                    && Some(position) == self.heading_wrapper
-                    && Some(top) != self.heading_wrapper
+                    && Some(position) == self.heading.wrapper
+                    && Some(top) != self.heading.wrapper
                 {
-                    self.heading_wrapper_dying = true;
+                    self.heading.wrapper_dying = true;
                 }
                 self.end_scope(top);
                 ended.push(top);
@@ -641,7 +670,7 @@ impl<'t> ActiveScopes<'t> {
         let mut position = self.active_tail;
         while let Some(current) = position {
             let scope = &self.scopes[current];
-            if scope.has_content || scope.empty_first_child {
+            if scope.content.has_content || scope.content.empty_first_child {
                 return Some(current);
             }
             position = scope.previous_active;
@@ -659,10 +688,9 @@ impl<'t> ActiveScopes<'t> {
     fn mark_active_content(&mut self) {
         let mut position = self.active_tail;
         while let Some(current) = position {
-            self.scopes[current].has_content = true;
-            self.scopes[current].materialized = true;
-            self.scopes[current].ever_materialized = true;
-            self.scopes[current].pending = false;
+            self.scopes[current].content.has_content = true;
+            self.scopes[current].lifecycle.state = ScopeMaterialization::Materialized;
+            self.scopes[current].lifecycle.ever_materialized = true;
             position = self.scopes[current].previous_active;
         }
     }
@@ -706,7 +734,7 @@ impl<'t> ActiveScopes<'t> {
     }
 
     fn pop_pending_above_heading_wrapper(&mut self) -> Option<usize> {
-        let wrapper = self.heading_wrapper?;
+        let wrapper = self.heading.wrapper?;
         let mut position = self.active_tail;
         while let Some(current) = position {
             if current == wrapper {
@@ -724,7 +752,7 @@ impl<'t> ActiveScopes<'t> {
         let mut position = self.active_tail;
         while let Some(current) = position {
             let scope = &self.scopes[current];
-            if !scope.pending && !scope.materialized {
+            if scope.lifecycle.state == ScopeMaterialization::LiveUnmaterialized {
                 return true;
             }
             position = scope.previous_active;
@@ -747,7 +775,8 @@ impl<'t> ActiveScopes<'t> {
     fn any_unmaterialized(&self) -> bool {
         let mut position = self.active_tail;
         while let Some(current) = position {
-            if !self.scopes[current].materialized {
+            if self.scopes[current].lifecycle.state != ScopeMaterialization::Materialized
+            {
                 return true;
             }
             position = self.scopes[current].previous_active;
@@ -758,8 +787,7 @@ impl<'t> ActiveScopes<'t> {
     fn pend_all(&mut self) {
         let mut position = self.active_tail;
         while let Some(current) = position {
-            self.scopes[current].pending = true;
-            self.scopes[current].materialized = false;
+            self.scopes[current].lifecycle.state = ScopeMaterialization::Pending;
             position = self.scopes[current].previous_active;
         }
     }
@@ -767,18 +795,18 @@ impl<'t> ActiveScopes<'t> {
     fn enter_block(&mut self) {
         let mut position = self.active_tail;
         while let Some(current) = position {
-            self.scopes[current].pending = false;
-            self.scopes[current].materialized = false;
+            self.scopes[current].lifecycle.state =
+                ScopeMaterialization::LiveUnmaterialized;
             position = self.scopes[current].previous_active;
         }
     }
 
     fn scope_materialized(&self, position: usize) -> bool {
-        self.scopes[position].materialized
+        self.scopes[position].lifecycle.state == ScopeMaterialization::Materialized
     }
 
     fn scope_is_pending(&self, position: usize) -> bool {
-        self.scopes[position].pending
+        self.scopes[position].lifecycle.state == ScopeMaterialization::Pending
     }
 
     fn kill_from(&mut self, position: usize) {
@@ -4707,7 +4735,7 @@ fn lower_root_sequence<'t>(
             if previous_heading_collapsible_tail
                 && !collapsible_heading_body
                 && !collapsible_heading_tail
-                && let Some(wrapper) = active.heading_wrapper.take()
+                && let Some(wrapper) = active.heading.wrapper.take()
             {
                 active.kill_scope(wrapper);
             }
@@ -6159,7 +6187,7 @@ fn lower_sequence<'t>(
             _ => false,
         };
         if matches!(element, Element::List { .. }) {
-            active.last_list_ordinal = *ordinal;
+            active.list_crossing.last_list_ordinal = *ordinal;
         }
         if effects.scored_span_closed_anywhere
             && !matches!(
@@ -6419,7 +6447,7 @@ fn lower_sequence<'t>(
                     scored,
                 );
                 if leading_space && let Some(tail) = active.active_tail {
-                    active.scopes[tail].had_leading_space = true;
+                    active.scopes[tail].content.had_leading_space = true;
                 }
                 active.record_open_instance(current);
                 if scored {
@@ -6441,12 +6469,13 @@ fn lower_sequence<'t>(
                 continue;
             }
             let resolved = active.resolve_close(current, InlineTag::Span);
-            let crosses_barrier = active.suppress_scope_wrap
-                && active
-                    .suppress_scope_wrap_watermark
-                    .is_none_or(|watermark| {
-                        resolved.is_none_or(|position| position < watermark)
-                    });
+            let crosses_barrier = match active.wrap_suppression {
+                ScopeWrapSuppression::Inactive => false,
+                ScopeWrapSuppression::All => true,
+                ScopeWrapSuppression::BeforeOrdinal(watermark) => {
+                    resolved.is_none_or(|position| position < watermark)
+                }
+            };
             if crosses_barrier {
                 if let Some(position) = active.pop_pending_above_heading_wrapper() {
                     active.kill_scope(position);
@@ -6466,7 +6495,7 @@ fn lower_sequence<'t>(
                             ctype: ContainerType::Span,
                             attributes,
                         } if scope.origin == position
-                            && !scope.had_leading_space
+                            && !scope.content.had_leading_space
                             && !attributes.is_effectively_empty() =>
                         {
                             let mut attributes = attributes.clone();
@@ -6653,12 +6682,11 @@ fn lower_sequence<'t>(
             // inside the anchor). A scope the tail opened itself closes
             // normally (resolved position is at or above the watermark).
             if valid.contains(&*ordinal)
-                && active.suppress_scope_wrap
-                && active
-                    .suppress_scope_wrap_watermark
-                    .is_some_and(|watermark| {
-                        resolved.is_some_and(|position| position < watermark)
-                    })
+                && matches!(
+                    active.wrap_suppression,
+                    ScopeWrapSuppression::BeforeOrdinal(watermark)
+                        if resolved.is_some_and(|position| position < watermark)
+                )
             {
                 *ordinal += 1;
                 continue;
@@ -6673,12 +6701,13 @@ fn lower_sequence<'t>(
             if valid.contains(&*ordinal) && !pending_block_closer_literal(&output, &run) {
                 let crosses_list = match resolved {
                     Some(position) => {
-                        active.scopes[position].origin < active.last_list_ordinal
+                        active.scopes[position].origin
+                            < active.list_crossing.last_list_ordinal
                     }
                     None => true,
                 };
                 if crosses_list {
-                    active.post_list_crossed_close = true;
+                    active.list_crossing.post_list_crossed_close = true;
                 }
             }
             let scored =
@@ -7245,9 +7274,9 @@ fn lower_sequence<'t>(
                         active,
                         &mut last_run_outer_scope,
                     );
-                    if active.heading_wrapper_dying {
-                        active.heading_wrapper_dying = false;
-                        if let Some(wrapper) = active.heading_wrapper.take() {
+                    if active.heading.wrapper_dying {
+                        active.heading.wrapper_dying = false;
+                        if let Some(wrapper) = active.heading.wrapper.take() {
                             active.kill_scope(wrapper);
                         }
                     }
@@ -8321,7 +8350,7 @@ fn eject_segment_trailing_space(elements: &mut Vec<Element<'_>>) {
 fn wikidot_html_structural_scope_artifact(active: &ActiveScopes<'_>) -> Option<String> {
     for scope in active.iter_active_rev() {
         if !matches!(scope.kind, ScopeKind::Span | ScopeKind::Size)
-            || !scope.ever_materialized
+            || !scope.lifecycle.ever_materialized
         {
             continue;
         }
@@ -8684,7 +8713,7 @@ fn end_anchor_at_explicit_list<'t>(
     let Some(position) = active.anchor_position() else {
         return;
     };
-    if active.scope_is_pending(position) && active.scopes[position].afterlife {
+    if active.scope_is_pending(position) && active.scopes[position].lifecycle.afterlife {
         return;
     }
     if !active.scope_is_pending(position) {
@@ -8743,7 +8772,7 @@ fn emit_heading_inline_closure<'t>(
     let crossing: Vec<usize> = positions
         .iter()
         .copied()
-        .filter(|position| Some(*position) != active.heading_wrapper)
+        .filter(|position| Some(*position) != active.heading.wrapper)
         .collect();
     let Some(&innermost) = crossing.last() else {
         return;
@@ -8806,7 +8835,7 @@ fn emit_item_end_reopened_copy<'t>(
         .iter()
         .copied()
         .filter(|position| {
-            Some(*position) != active.heading_wrapper
+            Some(*position) != active.heading.wrapper
                 && active.scope_is_pending(*position)
         })
         .collect();
@@ -8818,7 +8847,7 @@ fn emit_item_end_reopened_copy<'t>(
         copy = vec![active.scopes[*entry].wrapper.wrap(copy)];
     }
     for position in crossing {
-        active.scopes[position].afterlife = true;
+        active.scopes[position].lifecycle.afterlife = true;
     }
     children.push(Element::Container(Container::new(
         ContainerType::Paragraph,
@@ -9031,9 +9060,9 @@ fn flush_run_wrapped<'t>(
     if run.is_empty() {
         return;
     }
-    if active.suppress_scope_wrap {
+    if active.wrap_suppression != ScopeWrapSuppression::Inactive {
         let mut wrapped = mem::take(run);
-        if let Some(watermark) = active.suppress_scope_wrap_watermark {
+        if let ScopeWrapSuppression::BeforeOrdinal(watermark) = active.wrap_suppression {
             let mut position = active.active_tail;
             while let Some(current) = position {
                 if current < watermark {
@@ -9041,10 +9070,9 @@ fn flush_run_wrapped<'t>(
                 }
                 let scope = &mut active.scopes[current];
                 wrapped = vec![scope.wrapper.wrap(wrapped)];
-                scope.has_content = true;
-                scope.materialized = true;
-                scope.ever_materialized = true;
-                scope.pending = false;
+                scope.content.has_content = true;
+                scope.lifecycle.state = ScopeMaterialization::Materialized;
+                scope.lifecycle.ever_materialized = true;
                 position = scope.previous_active;
             }
         }
@@ -9056,7 +9084,7 @@ fn flush_run_wrapped<'t>(
     let chain = active.active_positions();
     let mut wrapped = mem::take(run);
     for scope in active.iter_active_rev() {
-        if scope.empty_first_child && !scope.has_content {
+        if scope.content.empty_first_child && !scope.content.has_content {
             wrapped.insert(0, Element::Partial(PartialElement::WikidotEmptyInlineOwner));
         }
         wrapped = vec![scope.wrapper.wrap(wrapped)];
@@ -9464,7 +9492,7 @@ fn lower_wikidot_heading_barrier<'t>(
     };
 
     let wrapper = active.push_heading_wrapper();
-    let previous_wrapper = active.heading_wrapper.replace(wrapper);
+    let previous_wrapper = active.heading.wrapper.replace(wrapper);
     lower_sequence(
         &mut label,
         valid,
@@ -9480,18 +9508,16 @@ fn lower_wikidot_heading_barrier<'t>(
     );
     active.pend_all();
     for position in active.active_positions() {
-        if Some(position) != active.heading_wrapper {
-            active.scopes[position].afterlife = false;
+        if Some(position) != active.heading.wrapper {
+            active.scopes[position].lifecycle.afterlife = false;
         }
     }
-    active.heading_barrier_pended = active
+    active.heading.barrier_pended = active
         .active_positions()
         .iter()
-        .any(|position| Some(*position) != active.heading_wrapper);
-    let outer_suppress = active.suppress_scope_wrap;
-    let outer_watermark = active.suppress_scope_wrap_watermark;
-    active.suppress_scope_wrap = true;
-    active.suppress_scope_wrap_watermark = Some(active.scopes.len());
+        .any(|position| Some(*position) != active.heading.wrapper);
+    let outer_wrap_suppression = active.wrap_suppression;
+    active.wrap_suppression = ScopeWrapSuppression::BeforeOrdinal(active.scopes.len());
     lower_sequence(
         &mut elements,
         valid,
@@ -9505,8 +9531,7 @@ fn lower_wikidot_heading_barrier<'t>(
             bare_root: false,
         },
     );
-    active.suppress_scope_wrap = outer_suppress;
-    active.suppress_scope_wrap_watermark = outer_watermark;
+    active.wrap_suppression = outer_wrap_suppression;
     let mut kill = Vec::new();
     for position in active.active_positions() {
         if position != wrapper && active.scopes[position].wrapper.tag() == InlineTag::Span
@@ -9518,7 +9543,7 @@ fn lower_wikidot_heading_barrier<'t>(
         active.kill_scope(position);
     }
     active.ensure_scope_in_istack(wrapper);
-    active.heading_wrapper = previous_wrapper.or(Some(wrapper));
+    active.heading.wrapper = previous_wrapper.or(Some(wrapper));
 
     label.append(&mut elements);
     *container.elements_mut() = label;
@@ -9702,8 +9727,10 @@ fn lower_children<'t>(
             .get()
             .contains_key(crate::tree::WIKIDOT_HEADING_REOPEN_MARKER)
         {
-            let suppress = active.suppress_scope_wrap;
-            active.suppress_scope_wrap = true;
+            let outer_wrap_suppression = active.wrap_suppression;
+            if active.wrap_suppression == ScopeWrapSuppression::Inactive {
+                active.wrap_suppression = ScopeWrapSuppression::All;
+            }
             lower_sequence(
                 container.elements_mut(),
                 valid,
@@ -9717,7 +9744,7 @@ fn lower_children<'t>(
                     bare_root: false,
                 },
             );
-            active.suppress_scope_wrap = suppress;
+            active.wrap_suppression = outer_wrap_suppression;
             return true;
         }
         if container
@@ -9814,7 +9841,7 @@ fn lower_children<'t>(
     // scoped to the element whose children are being lowered; a nested frame
     // consumes its own, and only the outer_close_eof frame at the end of this
     // function reads it.
-    let outer_post_list_close = active.post_list_crossed_close;
+    let outer_post_list_close = active.list_crossing.post_list_crossed_close;
     let mut frame_post_list_close = false;
     let is_paragraph = matches!(
         element,
@@ -9823,7 +9850,7 @@ fn lower_children<'t>(
     let mut retained_empty_children = Vec::new();
     let mut visit = |children: &mut Vec<Element<'t>>| {
         lowered = true;
-        active.post_list_crossed_close = false;
+        active.list_crossing.post_list_crossed_close = false;
         if truncate_at_entry {
             active.sync_chain_to_istack();
         }
@@ -9847,8 +9874,8 @@ fn lower_children<'t>(
         // The heading-barrier pended-copy flag is per-sequence: a nested
         // sequence (an item body) must not inherit the outer one, and only a
         // list item's own sequence reads it back (aw-anchor-close-on-heading).
-        let barrier_pended_outer = active.heading_barrier_pended;
-        active.heading_barrier_pended = false;
+        let barrier_pended_outer = active.heading.barrier_pended;
+        active.heading.barrier_pended = false;
         let mut saw_empty_inline_owner = false;
         if root_tail_vehicle
             && frame_children_need_root_tail_assembly(
@@ -9883,7 +9910,7 @@ fn lower_children<'t>(
         };
         retained_empty_children.push(retain);
         let barrier_pended_here =
-            mem::replace(&mut active.heading_barrier_pended, barrier_pended_outer);
+            mem::replace(&mut active.heading.barrier_pended, barrier_pended_outer);
         if truncate_at_entry && barrier_pended_here {
             emit_item_end_reopened_copy(children, active);
         }
@@ -9935,8 +9962,8 @@ fn lower_children<'t>(
         if top_up_frame_tail {
             top_up_crossing_anchor_color_breaks(children);
         }
-        frame_post_list_close = active.post_list_crossed_close;
-        active.post_list_crossed_close = outer_post_list_close;
+        frame_post_list_close = active.list_crossing.post_list_crossed_close;
+        active.list_crossing.post_list_crossed_close = outer_post_list_close;
         active.frame_entry = outer_entry;
     };
     visit_children_mut(element, &mut visit);

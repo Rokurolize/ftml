@@ -175,8 +175,75 @@ pub(crate) enum LostOwnerKind {
 
 type QuoteScanKey = (&'static str, usize, bool, usize);
 type BlockEndScanKey = (&'static str, usize, bool);
-type ContextualBlockEndScanKey = (BlockEndScanKey, BlockEndScanContext);
 type LostOwnerScanKey = (&'static str, LostOwnerKind, usize, usize, bool);
+
+#[derive(Debug, Default, Clone)]
+struct FastUsizeHasher(u64);
+
+impl std::hash::Hasher for FastUsizeHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.0 = (value as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+type FastUsizeMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<FastUsizeHasher>>;
+type BlockEndOutcomeBuckets =
+    Vec<((&'static str, BlockEndScanContext), FastUsizeMap<u8>)>;
+
+fn rule_name_eq(a: &'static str, b: &'static str) -> bool {
+    ptr::eq(a, b) || a == b
+}
+
+#[inline]
+fn pack_bool_slot(current: u8, first: bool, outcome: bool) -> u8 {
+    let shift = if first { 2 } else { 0 };
+    let val = if outcome { 2 } else { 1 };
+    (current & !(0b11 << shift)) | (val << shift)
+}
+
+#[inline]
+fn unpack_bool_slot(packed: u8, first: bool) -> Option<bool> {
+    let shift = if first { 2 } else { 0 };
+    match (packed >> shift) & 0b11 {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+#[inline]
+fn pack_two_end_slot(current: u8, first: bool, outcome: u8) -> u8 {
+    let shift = if first { 4 } else { 0 };
+    let val = (outcome.min(2)) + 1;
+    (current & !(0x0f << shift)) | (val << shift)
+}
+
+#[inline]
+fn unpack_two_end_slot(packed: u8, first: bool) -> Option<u8> {
+    let shift = if first { 4 } else { 0 };
+    match (packed >> shift) & 0x0f {
+        1 => Some(0),
+        2 => Some(1),
+        3 => Some(2),
+        _ => None,
+    }
+}
 type PartialRejectionKey = (&'static str, &'static str, usize, u8);
 pub(crate) type WikidotTableRegionScanKey = (usize, usize, bool, Option<usize>);
 type WikidotCellRowScanKey = (usize, usize);
@@ -394,8 +461,8 @@ pub(super) struct ScanMemoCache<'t> {
     rule_attempt_success_clock: u64,
     body_walk_failures: HashMap<BodyWalkKey, usize>,
     body_walk_failure_positions: Vec<bool>,
-    body_end_outcomes: BTreeMap<ContextualBlockEndScanKey, bool>,
-    wikidot_composite_span_close: BTreeMap<(usize, BlockEndScanContext), bool>,
+    body_end_outcomes: BlockEndOutcomeBuckets,
+    wikidot_composite_span_close: Vec<(BlockEndScanContext, FastUsizeMap<bool>)>,
     #[cfg(test)]
     composite_span_close_scan_token_visits: Cell<usize>,
     underclosed_block_failures: BTreeMap<(&'static str, usize), ()>,
@@ -613,7 +680,7 @@ pub struct Parser<'r, 't> {
 
     quote_scan_cache: Rc<RefCell<BTreeMap<QuoteScanKey, QuoteScanOutcome>>>,
     pub(super) shared_parse_store: Rc<SharedParseStore<'t>>,
-    two_block_end_scan_cache: Rc<RefCell<BTreeMap<ContextualBlockEndScanKey, u8>>>,
+    two_block_end_scan_cache: Rc<RefCell<BlockEndOutcomeBuckets>>,
     single_link_label_owner_scan_cache: Rc<RefCell<BTreeMap<usize, bool>>>,
     wikidot_code_candidate_cache:
         Rc<RefCell<Option<BTreeMap<usize, crate::wikidot_code::WikidotCodeCandidate>>>>,
@@ -939,7 +1006,7 @@ impl<'r, 't> Parser<'r, 't> {
                     cursor: RefCell::new(ParseCursorState::default()),
                 }
             }),
-            two_block_end_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
+            two_block_end_scan_cache: Rc::new(RefCell::new(Vec::new())),
             single_link_label_owner_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
             wikidot_code_candidate_cache: Rc::new(RefCell::new(None)),
             #[cfg(test)]
@@ -3829,12 +3896,38 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn block_end_scan_outcome(&self, key: BlockEndScanKey) -> Option<bool> {
-        self.shared_parse_store
-            .memos
-            .borrow()
+        let (rule, token_start, first) = key;
+        let context = self.block_end_scan_context();
+        let cache = self.shared_parse_store.memos.borrow();
+        let (_, map) = cache
             .body_end_outcomes
-            .get(&(key, self.block_end_scan_context()))
-            .copied()
+            .iter()
+            .find(|((r, c), _)| *c == context && rule_name_eq(r, rule))?;
+        let packed = *map.get(&token_start)?;
+        unpack_bool_slot(packed, first)
+    }
+
+    pub(crate) fn block_end_scan_outcome_for_step(
+        &self,
+        rule: &'static str,
+        token_start: usize,
+        first: bool,
+        allow_equivalent: bool,
+    ) -> Option<bool> {
+        let context = self.block_end_scan_context();
+        let cache = self.shared_parse_store.memos.borrow();
+        let (_, map) = cache
+            .body_end_outcomes
+            .iter()
+            .find(|((r, c), _)| *c == context && rule_name_eq(r, rule))?;
+        let packed = *map.get(&token_start)?;
+        unpack_bool_slot(packed, first).or_else(|| {
+            if allow_equivalent {
+                unpack_bool_slot(packed, !first)
+            } else {
+                None
+            }
+        })
     }
 
     pub(crate) fn cache_block_end_scan_outcomes(
@@ -3843,12 +3936,27 @@ impl<'r, 't> Parser<'r, 't> {
         token_states: &[(usize, bool)],
         outcome: bool,
     ) {
+        if token_states.is_empty() {
+            return;
+        }
         let mut cache = self.shared_parse_store.memos.borrow_mut();
         let context = self.block_end_scan_context();
-        for &(token_start, first_iteration) in token_states {
+        let map = if let Some((_, map)) = cache
+            .body_end_outcomes
+            .iter_mut()
+            .find(|((r, c), _)| *c == context && rule_name_eq(r, rule))
+        {
+            map
+        } else {
             cache
                 .body_end_outcomes
-                .insert(((rule, token_start, first_iteration), context), outcome);
+                .push(((rule, context), FastUsizeMap::default()));
+            &mut cache.body_end_outcomes.last_mut().expect("just pushed").1
+        };
+        map.reserve(token_states.len());
+        for &(token_start, first_iteration) in token_states {
+            let entry = map.entry(token_start).or_insert(0);
+            *entry = pack_bool_slot(*entry, first_iteration, outcome);
         }
     }
 
@@ -3856,12 +3964,13 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         token_start: usize,
     ) -> Option<bool> {
-        self.shared_parse_store
-            .memos
-            .borrow()
+        let context = self.block_end_scan_context();
+        let cache = self.shared_parse_store.memos.borrow();
+        let (_, map) = cache
             .wikidot_composite_span_close
-            .get(&(token_start, self.block_end_scan_context()))
-            .copied()
+            .iter()
+            .find(|(c, _)| *c == context)?;
+        map.get(&token_start).copied()
     }
 
     pub(crate) fn cache_wikidot_composite_span_close_outcomes(
@@ -3869,12 +3978,30 @@ impl<'r, 't> Parser<'r, 't> {
         token_starts: &[usize],
         outcome: bool,
     ) {
+        if token_starts.is_empty() {
+            return;
+        }
         let mut cache = self.shared_parse_store.memos.borrow_mut();
         let context = self.block_end_scan_context();
-        for &token_start in token_starts {
+        let map = if let Some((_, map)) = cache
+            .wikidot_composite_span_close
+            .iter_mut()
+            .find(|(c, _)| *c == context)
+        {
+            map
+        } else {
             cache
                 .wikidot_composite_span_close
-                .insert((token_start, context), outcome);
+                .push((context, FastUsizeMap::default()));
+            &mut cache
+                .wikidot_composite_span_close
+                .last_mut()
+                .expect("just pushed")
+                .1
+        };
+        map.reserve(token_starts.len());
+        for &token_start in token_starts {
+            map.insert(token_start, outcome);
         }
     }
 
@@ -4517,11 +4644,19 @@ impl<'r, 't> Parser<'r, 't> {
             .insert(owner_start, outcome);
     }
 
-    pub(crate) fn two_block_end_scan_outcome(&self, key: BlockEndScanKey) -> Option<u8> {
-        self.two_block_end_scan_cache
-            .borrow()
-            .get(&(key, self.block_end_scan_context()))
-            .copied()
+    pub(crate) fn two_block_end_scan_outcome_for_step(
+        &self,
+        rule: &'static str,
+        token_start: usize,
+        first: bool,
+    ) -> Option<u8> {
+        let context = self.block_end_scan_context();
+        let cache = self.two_block_end_scan_cache.borrow();
+        let (_, map) = cache
+            .iter()
+            .find(|((r, c), _)| *c == context && rule_name_eq(r, rule))?;
+        let packed = *map.get(&token_start)?;
+        unpack_two_end_slot(packed, first).or_else(|| unpack_two_end_slot(packed, !first))
     }
 
     pub(crate) fn single_link_label_owner_scan_outcome(
@@ -4576,14 +4711,29 @@ impl<'r, 't> Parser<'r, 't> {
         token_states: &[(usize, bool, u8)],
         total_matches: u8,
     ) {
+        if token_states.is_empty() {
+            return;
+        }
         let mut cache = self.two_block_end_scan_cache.borrow_mut();
         let context = self.block_end_scan_context();
+        let map = if let Some((_, map)) = cache
+            .iter_mut()
+            .find(|((r, c), _)| *c == context && rule_name_eq(r, rule))
+        {
+            map
+        } else {
+            cache.push(((rule, context), FastUsizeMap::default()));
+            &mut cache.last_mut().expect("just pushed").1
+        };
+        map.reserve(token_states.len());
         for &(token_start, first_iteration, preceding_matches) in token_states {
             if total_matches >= 2 && preceding_matches > 0 {
                 continue;
             }
-            cache.insert(
-                ((rule, token_start, first_iteration), context),
+            let entry = map.entry(token_start).or_insert(0);
+            *entry = pack_two_end_slot(
+                *entry,
+                first_iteration,
                 total_matches.saturating_sub(preceding_matches).min(2),
             );
         }

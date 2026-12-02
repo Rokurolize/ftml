@@ -50,11 +50,18 @@ pub(crate) enum UnquotedListKind {
 }
 
 impl UnquotedListKind {
-    pub(crate) fn tag(self) -> &'static str {
-        match self {
-            Self::Ul => "ul",
-            Self::Ol => "ol",
+    pub(crate) fn from_tag(tag: &str) -> Option<Self> {
+        if tag.eq_ignore_ascii_case("ul") {
+            Some(Self::Ul)
+        } else if tag.eq_ignore_ascii_case("ol") {
+            Some(Self::Ol)
+        } else {
+            None
         }
+    }
+
+    pub(crate) fn matches_tag(self, tag: &str) -> bool {
+        Self::from_tag(tag) == Some(self)
     }
 }
 
@@ -5974,8 +5981,16 @@ fn remembered_rule_successes_leave_every_parse_unchanged() {
 
 #[test]
 fn typed_unquoted_close_aftermath_helpers_and_cache() {
-    assert_eq!(UnquotedListKind::Ul.tag(), "ul");
-    assert_eq!(UnquotedListKind::Ol.tag(), "ol");
+    assert_eq!(UnquotedListKind::from_tag("ul"), Some(UnquotedListKind::Ul));
+    assert_eq!(UnquotedListKind::from_tag("UL"), Some(UnquotedListKind::Ul));
+    assert_eq!(UnquotedListKind::from_tag("ol"), Some(UnquotedListKind::Ol));
+    assert_eq!(UnquotedListKind::from_tag("Ol"), Some(UnquotedListKind::Ol));
+    assert_eq!(UnquotedListKind::from_tag("li"), None);
+    assert!(UnquotedListKind::Ul.matches_tag("ul"));
+    assert!(UnquotedListKind::Ul.matches_tag("UL"));
+    assert!(!UnquotedListKind::Ul.matches_tag("ol"));
+    assert!(UnquotedListKind::Ol.matches_tag("OL"));
+    assert!(!UnquotedListKind::Ol.matches_tag("div"));
 
     let closed = UnquotedCloseAftermath::Closed {
         list: UnquotedListKind::Ul,

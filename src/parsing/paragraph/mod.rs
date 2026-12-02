@@ -100,7 +100,10 @@ fn wikidot_plain_text_row(parser: &Parser<'_, '_>) -> bool {
 /// a bare unquoted list close for `want` (BRIEF-SA89 split aftermath
 /// lookahead): only plain rows may intervene; a quoted row, block
 /// marker, or a different closer disqualifies. Peeks only.
-fn plain_rows_then_unquoted_close<'r, 't>(parser: &Parser<'r, 't>, want: &str) -> bool
+fn plain_rows_then_unquoted_close<'r, 't>(
+    parser: &Parser<'r, 't>,
+    want: UnquotedListKind,
+) -> bool
 where
     'r: 't,
 {
@@ -121,7 +124,7 @@ where
                     return false;
                 };
                 let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
-                if name.eq_ignore_ascii_case(want) {
+                if want.matches_tag(name) {
                     let _ = end.get_optional_space();
                     return matches!(
                         end.current().token,
@@ -224,7 +227,7 @@ where
             && parser.current().token != Token::LeftBlockEnd
             && wikidot_plain_text_row(parser)
         {
-            let want = aftermath.list().tag();
+            let want = aftermath.list();
             if plain_rows_then_unquoted_close(parser, want) {
                 let mut first_line = true;
                 loop {
@@ -290,7 +293,7 @@ where
             && parser.start_of_line()
             && parser.current().token == Token::LeftBlockEnd
         {
-            let want = aftermath.list().tag();
+            let want = aftermath.list();
             let mut probe = parser.clone();
             let Ok(raw_name) = probe.get_end_block() else {
                 parser.take_wikidot_pending_unquoted_evaporation_close();
@@ -307,9 +310,7 @@ where
                 {
                     let mut after_probe = after.clone();
                     let next_is_want = after_probe.get_end_block().is_ok_and(|name| {
-                        name.strip_suffix('_')
-                            .unwrap_or(&name)
-                            .eq_ignore_ascii_case(want)
+                        want.matches_tag(name.strip_suffix('_').unwrap_or(&name))
                     });
                     if next_is_want {
                         parser.get_end_block()?;
@@ -327,7 +328,7 @@ where
                     }
                 }
             }
-            let name_matches = end_name.eq_ignore_ascii_case(want);
+            let name_matches = want.matches_tag(end_name);
             if name_matches {
                 let _ = probe.get_optional_space();
                 if matches!(

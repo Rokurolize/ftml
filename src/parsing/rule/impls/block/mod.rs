@@ -19,6 +19,7 @@
  */
 
 use crate::parsing::Parser;
+use crate::parsing::parser::UnquotedListKind;
 use crate::parsing::result::ParseResult;
 use crate::parsing::rule::{LineRequirement, Rule};
 use crate::tree::Elements;
@@ -59,9 +60,48 @@ pub struct BlockRule {
     parse_fn: BlockParseFn,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ListBlockRuleKind {
+    Unordered,
+    Ordered,
+    Item,
+}
+
 impl BlockRule {
     pub(crate) fn name(&self) -> &'static str {
         self.name
+    }
+
+    pub(crate) fn list_rule_kind(&self) -> Option<ListBlockRuleKind> {
+        match self.name {
+            "block-list-unordered" => Some(ListBlockRuleKind::Unordered),
+            "block-list-ordered" => Some(ListBlockRuleKind::Ordered),
+            "block-list-item" => Some(ListBlockRuleKind::Item),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn unquoted_list_kind(&self) -> Option<UnquotedListKind> {
+        match self.list_rule_kind()? {
+            ListBlockRuleKind::Unordered => Some(UnquotedListKind::Ul),
+            ListBlockRuleKind::Ordered => Some(UnquotedListKind::Ol),
+            ListBlockRuleKind::Item => None,
+        }
+    }
+
+    pub(crate) fn is_list_rule(&self) -> bool {
+        self.list_rule_kind().is_some()
+    }
+
+    pub(crate) fn is_list_container(&self) -> bool {
+        matches!(
+            self.list_rule_kind(),
+            Some(ListBlockRuleKind::Unordered | ListBlockRuleKind::Ordered)
+        )
+    }
+
+    pub(crate) fn is_list_item(&self) -> bool {
+        self.list_rule_kind() == Some(ListBlockRuleKind::Item)
     }
 
     pub(crate) fn accepts_star(&self) -> bool {
@@ -146,5 +186,47 @@ mod tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
 
         let _ = blocks::BLOCK_DIV.rule().try_consume(&mut parser);
+    }
+
+    #[test]
+    fn block_rule_list_kind_helpers_classify_list_and_non_list_rules() {
+        assert_eq!(
+            blocks::BLOCK_UL.list_rule_kind(),
+            Some(ListBlockRuleKind::Unordered),
+        );
+        assert_eq!(
+            blocks::BLOCK_UL.unquoted_list_kind(),
+            Some(UnquotedListKind::Ul),
+        );
+        assert!(blocks::BLOCK_UL.is_list_rule());
+        assert!(blocks::BLOCK_UL.is_list_container());
+        assert!(!blocks::BLOCK_UL.is_list_item());
+
+        assert_eq!(
+            blocks::BLOCK_OL.list_rule_kind(),
+            Some(ListBlockRuleKind::Ordered),
+        );
+        assert_eq!(
+            blocks::BLOCK_OL.unquoted_list_kind(),
+            Some(UnquotedListKind::Ol),
+        );
+        assert!(blocks::BLOCK_OL.is_list_rule());
+        assert!(blocks::BLOCK_OL.is_list_container());
+        assert!(!blocks::BLOCK_OL.is_list_item());
+
+        assert_eq!(
+            blocks::BLOCK_LI.list_rule_kind(),
+            Some(ListBlockRuleKind::Item),
+        );
+        assert_eq!(blocks::BLOCK_LI.unquoted_list_kind(), None);
+        assert!(blocks::BLOCK_LI.is_list_rule());
+        assert!(!blocks::BLOCK_LI.is_list_container());
+        assert!(blocks::BLOCK_LI.is_list_item());
+
+        assert_eq!(blocks::BLOCK_DIV.list_rule_kind(), None);
+        assert_eq!(blocks::BLOCK_DIV.unquoted_list_kind(), None);
+        assert!(!blocks::BLOCK_DIV.is_list_rule());
+        assert!(!blocks::BLOCK_DIV.is_list_container());
+        assert!(!blocks::BLOCK_DIV.is_list_item());
     }
 }

@@ -454,7 +454,7 @@ pub(crate) fn compute_wikidot_block_pairs<'t>(
     page_info: &PageInfo<'t>,
 ) -> WikidotBlockPairs {
     let mut scanner = Scanner::new(tokens, source, page_info);
-    scanner.bib_ranges = scanner.bibliography_ranges();
+    scanner.index.bib_ranges = scanner.bibliography_ranges();
     scanner.scan_segment(0, tokens.len(), 0);
     scanner.finish()
 }
@@ -620,9 +620,7 @@ struct ScanOutput {
     iftags_elisions: Vec<Range<usize>>,
 }
 
-struct Scanner<'t> {
-    tokens: &'t [ExtractedToken<'t>],
-    source: &'t str,
+struct ScanIndex<'t> {
     tags: Vec<Cow<'t, str>>,
     zones: Vec<(usize, usize)>,
     code_candidates: BTreeMap<usize, WikidotCodeCandidate>,
@@ -640,6 +638,12 @@ struct Scanner<'t> {
     crossed_html_host_closers: BTreeSet<usize>,
     bib_ranges: Vec<(usize, usize)>,
     comment_literal_regions: LiteralRegionIndex,
+}
+
+struct Scanner<'t> {
+    tokens: &'t [ExtractedToken<'t>],
+    source: &'t str,
+    index: ScanIndex<'t>,
     memos: ScanMemos,
     walk: ScanWalkState,
     output: ScanOutput,
@@ -805,29 +809,32 @@ impl<'t> Scanner<'t> {
         let mut scanner = Scanner {
             tokens,
             source,
-            tags: page_info.tags.clone(),
-            zones,
-            code_candidates: crate::wikidot_code::candidates(source),
-            line_of,
-            line_first,
-            heading_line,
-            heading_line_end_bytes,
-            heading_ranges,
-            head_dropped,
-            surplus_div_heads: BTreeSet::new(),
-            vanishing_div_closers: BTreeSet::new(),
-            module_closers,
-            iftags_closers,
-            footnote_zones: Vec::new(),
-            crossed_html_host_closers: BTreeSet::new(),
-            bib_ranges: Vec::new(),
-            comment_literal_regions,
+            index: ScanIndex {
+                tags: page_info.tags.clone(),
+                zones,
+                code_candidates: crate::wikidot_code::candidates(source),
+                line_of,
+                line_first,
+                heading_line,
+                heading_line_end_bytes,
+                heading_ranges,
+                head_dropped,
+                surplus_div_heads: BTreeSet::new(),
+                vanishing_div_closers: BTreeSet::new(),
+                module_closers,
+                iftags_closers,
+                footnote_zones: Vec::new(),
+                crossed_html_host_closers: BTreeSet::new(),
+                bib_ranges: Vec::new(),
+                comment_literal_regions,
+            },
             memos: ScanMemos::default(),
             walk: ScanWalkState::new(line_count),
             output: ScanOutput::default(),
         };
-        scanner.footnote_zones = scanner.compute_footnote_zones();
-        scanner.crossed_html_host_closers = scanner.compute_crossed_html_host_closers();
+        scanner.index.footnote_zones = scanner.compute_footnote_zones();
+        scanner.index.crossed_html_host_closers =
+            scanner.compute_crossed_html_host_closers();
         scanner.output.iftags_elisions = scanner.compute_iftags_elisions();
         // Live forms a single-line div head inside an enclosing div when its
         // own-line closer is followed by two further closers separated only
@@ -889,7 +896,7 @@ impl<'t> Scanner<'t> {
             if surplus < 2 {
                 continue;
             }
-            scanner.surplus_div_heads.insert(index);
+            scanner.index.surplus_div_heads.insert(index);
             for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
                 if closer_token.span.start >= line_end {
                     break;
@@ -898,7 +905,7 @@ impl<'t> Scanner<'t> {
                     .read_kind_closer(closer, WikidotBlockKind::Div)
                     .is_some()
                 {
-                    scanner.vanishing_div_closers.insert(closer);
+                    scanner.index.vanishing_div_closers.insert(closer);
                 }
             }
         }
@@ -931,12 +938,12 @@ impl<'t> Scanner<'t> {
                     .read_kind_closer(closer, WikidotBlockKind::Div)
                     .is_some()
                 {
-                    scanner.vanishing_div_closers.insert(closer);
+                    scanner.index.vanishing_div_closers.insert(closer);
                     activated = true;
                 }
             }
             if activated {
-                scanner.surplus_div_heads.insert(index);
+                scanner.index.surplus_div_heads.insert(index);
             }
         }
         scanner
@@ -1080,9 +1087,10 @@ impl<'t> Scanner<'t> {
 
     fn in_footnote_first_line(&self, byte: usize) -> bool {
         let index = self
+            .index
             .footnote_zones
             .partition_point(|(start, _)| *start < byte);
-        index > 0 && byte < self.footnote_zones[index - 1].1
+        index > 0 && byte < self.index.footnote_zones[index - 1].1
     }
 
     fn compute_crossed_html_host_closers(&self) -> BTreeSet<usize> {
@@ -1130,11 +1138,11 @@ impl<'t> Scanner<'t> {
     }
 
     fn zone_end(&self, index: usize) -> Option<usize> {
-        let zone = self.zones.partition_point(|zone| zone.0 <= index);
+        let zone = self.index.zones.partition_point(|zone| zone.0 <= index);
         if zone == 0 {
             return None;
         }
-        let (_, end) = self.zones[zone - 1];
+        let (_, end) = self.index.zones[zone - 1];
         (index < end).then_some(end)
     }
 
@@ -1147,11 +1155,11 @@ impl<'t> Scanner<'t> {
     }
 
     fn on_heading_line(&self, index: usize) -> bool {
-        self.heading_line[self.line_of[index]]
+        self.index.heading_line[self.index.line_of[index]]
     }
 
     fn starts_line(&self, index: usize) -> bool {
-        let first = self.line_first[self.line_of[index]];
+        let first = self.index.line_first[self.index.line_of[index]];
         self.tokens[first..index].iter().all(|token| {
             matches!(
                 token.token,
@@ -1161,7 +1169,7 @@ impl<'t> Scanner<'t> {
     }
 
     fn starts_line_or_list_item(&self, index: usize) -> bool {
-        let first = self.line_first[self.line_of[index]];
+        let first = self.index.line_first[self.index.line_of[index]];
         self.tokens[first..index].iter().all(|token| {
             matches!(
                 token.token,
@@ -1194,6 +1202,7 @@ impl<'t> Scanner<'t> {
     fn skip_comment(&self, index: usize) -> Option<usize> {
         let tokens = self.tokens;
         if self
+            .index
             .comment_literal_regions
             .contains(tokens.get(index)?.span.start)
         {
@@ -1221,6 +1230,7 @@ impl<'t> Scanner<'t> {
                 let close_end = tokens[index + 1].span.end;
                 if close_end >= "--]".len()
                     && self
+                        .index
                         .comment_literal_regions
                         .contains(close_end - "--]".len())
                 {
@@ -1239,6 +1249,7 @@ impl<'t> Scanner<'t> {
                 let close_end = token.span.end;
                 if close_end >= "--]".len()
                     && self
+                        .index
                         .comment_literal_regions
                         .contains(close_end - "--]".len())
                 {
@@ -1310,15 +1321,19 @@ impl<'t> Scanner<'t> {
             crate::parsing::ElementCondition::parse_with_commas(spec)
         };
         let include_body = if conditions.is_empty() {
-            !self.tags.is_empty()
+            !self.index.tags.is_empty()
         } else {
-            crate::parsing::ElementCondition::check_for_tags(&conditions, &self.tags)
+            crate::parsing::ElementCondition::check_for_tags(
+                &conditions,
+                &self.index.tags,
+            )
         };
         let head_end_index = index + 1;
         let next_closer = self
+            .index
             .iftags_closers
             .partition_point(|closer| *closer < head_end_index);
-        self.iftags_closers.get(next_closer)?;
+        self.index.iftags_closers.get(next_closer)?;
         let body_start = tokens
             .get(head_end_index)
             .map_or(head_end_byte, |token| token.span.start);
@@ -1717,8 +1732,8 @@ impl<'t> Scanner<'t> {
     }
 
     fn line_quote_depth(&self, index: usize) -> usize {
-        let line = self.line_of[index];
-        let first = self.line_first[line];
+        let line = self.index.line_of[index];
+        let first = self.index.line_first[line];
         let mut depth = 0_usize;
         let mut t = first;
         while t < self.tokens.len() {
@@ -1822,7 +1837,7 @@ impl<'t> Scanner<'t> {
                         && self.bare_note_head_trailing_break(head_index))
                     && (self.followed_by_break(head.head_end)
                         || (kind == WikidotBlockKind::Div
-                            && self.surplus_div_heads.contains(&head_index)))
+                            && self.index.surplus_div_heads.contains(&head_index)))
             }
             WikidotBlockKind::Collapsible => true,
             WikidotBlockKind::AlignCenter
@@ -1838,8 +1853,8 @@ impl<'t> Scanner<'t> {
     }
 
     fn line_prefix_clean(&self, index: usize) -> bool {
-        let line = self.line_of[index];
-        let first = self.line_first[line];
+        let line = self.index.line_of[index];
+        let first = self.index.line_first[line];
         let mut previous_quote = false;
         for token in &self.tokens[first..index] {
             match token.token {
@@ -1855,8 +1870,8 @@ impl<'t> Scanner<'t> {
     }
 
     fn line_head_indented(&self, index: usize) -> bool {
-        let line = self.line_of[index];
-        let first = self.line_first[line];
+        let line = self.index.line_of[index];
+        let first = self.index.line_first[line];
         let mut previous_quote = false;
         for token in &self.tokens[first..index] {
             match token.token {
@@ -2217,16 +2232,18 @@ impl<'t> Scanner<'t> {
                     && !self.on_heading_line(self.output.pairs[a].closer);
                 if !body_after_heading_line {
                     let pos = self
+                        .index
                         .heading_line_end_bytes
                         .partition_point(|end| *end <= a_start);
                     flat = self
+                        .index
                         .heading_line_end_bytes
                         .get(pos)
                         .is_some_and(|end| *end < a_end);
                 }
             }
             if !flat {
-                flat = self.bib_ranges.first().is_some_and(|(start, end)| {
+                flat = self.index.bib_ranges.first().is_some_and(|(start, end)| {
                     let pair = &self.output.pairs[a];
                     pair.head < *start && *start < pair.closer && pair.closer < *end
                 });
@@ -2355,7 +2372,7 @@ impl<'t> Scanner<'t> {
             foster_heads,
             greedy_ranges,
             iftags_elisions: self.output.iftags_elisions,
-            heading_ranges: self.heading_ranges,
+            heading_ranges: self.index.heading_ranges,
             closer_end_bytes,
         }
     }
@@ -2588,7 +2605,7 @@ impl<'t> Scanner<'t> {
             ) {
                 continue;
             }
-            let line = self.line_of[ox_token];
+            let line = self.index.line_of[ox_token];
             // An exhibited closer on the same line is the classic shape,
             // but live also promotes an exhibited opener when no closer
             // shares its line and a later orphan closer exists (the
@@ -2601,7 +2618,7 @@ impl<'t> Scanner<'t> {
                 .find(|(_, event)| {
                     event.kind == WikidotBlockKind::Div
                         && event.is_close
-                        && self.line_of[event.closer] == line
+                        && self.index.line_of[event.closer] == line
                         && brace_span_covers(
                             self.source,
                             line_start,
@@ -2861,7 +2878,7 @@ impl<'t> Scanner<'t> {
     ) {
         let mut i = start;
         while i < end {
-            if self.head_dropped[i]
+            if self.index.head_dropped[i]
                 && matches!(
                     self.tokens[i].token,
                     Token::LeftBlock | Token::LeftBlockStar
@@ -2941,7 +2958,7 @@ impl<'t> Scanner<'t> {
     ) -> usize {
         let first = &self.tokens[i];
         if first.token == Token::LeftBlock {
-            if let Some(candidate) = self.code_candidates.get(&first.span.start)
+            if let Some(candidate) = self.index.code_candidates.get(&first.span.start)
                 && self.raw_name_is(i, "code")
             {
                 return self.token_at_or_after(candidate.owner_end);
@@ -3074,7 +3091,7 @@ impl<'t> Scanner<'t> {
                     {
                         first += 1;
                     }
-                    let line = self.line_of[first];
+                    let line = self.index.line_of[first];
                     let previous = self.walk.tabview_banned_lines[line];
                     self.walk.tabview_banned_lines[line] = true;
                     self.walk.footnote_body_depth += 1;
@@ -3092,7 +3109,7 @@ impl<'t> Scanner<'t> {
         let Some(head) = self.read_head(i, true) else {
             return i + 1;
         };
-        if self.vanishing_div_closers.contains(&i) {
+        if self.index.vanishing_div_closers.contains(&i) {
             return head.head_end;
         }
         let Some(rule_kind) = self.classify(&head) else {
@@ -3109,6 +3126,7 @@ impl<'t> Scanner<'t> {
         ) = Self::kind_of(rule_kind)
             && !(kind == WikidotBlockKind::Collapsible
                 && self
+                    .index
                     .crossed_html_host_closers
                     .contains(&self.tokens[i].span.start))
             && self.closer_valid(kind, i, head.head_end)
@@ -3191,7 +3209,7 @@ impl<'t> Scanner<'t> {
         match token.token {
             Token::LeftComment => self.skip_comment(i),
             Token::LeftBlock => {
-                if let Some(candidate) = self.code_candidates.get(&token.span.start)
+                if let Some(candidate) = self.index.code_candidates.get(&token.span.start)
                     && self.raw_name_is(i, "code")
                 {
                     return Some(self.token_at_or_after(candidate.owner_end));
@@ -3216,14 +3234,16 @@ impl<'t> Scanner<'t> {
     }
 
     fn in_bibliography_body(&self, index: usize) -> bool {
-        self.bib_ranges
+        self.index
+            .bib_ranges
             .first()
             .is_some_and(|(start, end)| *start < index && index < *end)
     }
 
     fn tabview_banned(&self, head_index: usize) -> bool {
-        self.walk.tabview_banned_lines[self.line_of[head_index]]
+        self.walk.tabview_banned_lines[self.index.line_of[head_index]]
             || self
+                .index
                 .bib_ranges
                 .iter()
                 .any(|(start, end)| *start < head_index && head_index < *end)
@@ -3749,9 +3769,11 @@ impl<'t> Scanner<'t> {
             return Some(head.head_end);
         }
         let next_closer = self
+            .index
             .module_closers
             .partition_point(|closer| *closer < head.head_end);
         if self
+            .index
             .module_closers
             .get(next_closer)
             .is_none_or(|closer| *closer >= limit)
@@ -3805,7 +3827,7 @@ impl<'t> Scanner<'t> {
     ) -> Option<usize> {
         let first = &self.tokens[j];
         if first.token == Token::LeftBlock {
-            if let Some(candidate) = self.code_candidates.get(&first.span.start)
+            if let Some(candidate) = self.index.code_candidates.get(&first.span.start)
                 && self.raw_name_is(j, "code")
             {
                 return Some(self.token_at_or_after(candidate.owner_end));
@@ -4772,7 +4794,7 @@ impl<'t> Scanner<'t> {
             Token::LeftComment => self.skip_comment(pos),
             Token::LeftBlock | Token::LeftBlockStar => {
                 if let Some(candidate) =
-                    self.code_candidates.get(&self.tokens[pos].span.start)
+                    self.index.code_candidates.get(&self.tokens[pos].span.start)
                     && self.raw_name_is(pos, "code")
                 {
                     return Some(self.token_at_or_after(candidate.owner_end));

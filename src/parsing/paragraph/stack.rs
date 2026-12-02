@@ -273,6 +273,30 @@ impl ExplicitPreState {
     }
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct CurrentRunLifecycle {
+    unwrapped: bool,
+    has_discarded_control: bool,
+    has_empty_line_control: bool,
+    complete_raw_line_occupied: bool,
+    complete_raw_run_after_block: bool,
+    demoted_comment_break: bool,
+    pending_unwrapped_separator: bool,
+    unwrapped_after_block_line: bool,
+    footnote_joined_math_break: bool,
+    literal_iftags_line: bool,
+    embed_error_residual: bool,
+    trim_unwrapped_trailing_line_break: bool,
+    suppress_next_line_break: bool,
+    suppressed_line_break_restarts_paragraph: bool,
+}
+
+impl CurrentRunLifecycle {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ParagraphStack<'t> {
     wikidot: bool,
@@ -281,30 +305,16 @@ pub struct ParagraphStack<'t> {
 
     wikidot_keep_chunk_trailing_space: bool,
 
-    current_unwrapped: bool,
+    current_run: CurrentRunLifecycle,
 
-    current_has_discarded_control: bool,
-    current_has_empty_line_control: bool,
-    wikidot_complete_raw_line_occupied: bool,
-    wikidot_complete_raw_run_after_block: bool,
-    wikidot_demoted_comment_break: bool,
-
-    pending_unwrapped_separator: bool,
     paragraph_break_since_element: bool,
 
     pending_aligned_image_separator: Option<usize>,
-    unwrapped_after_block_line: bool,
     suppression_seams: SuppressionSeamState<'t>,
     crossed_collapsible_tail: bool,
-    wikidot_footnote_joined_math_break: bool,
-    wikidot_literal_iftags_line: bool,
     literal_div_run: LiteralDivRunState,
     wikidot_post_list_follower_wrap_armed: bool,
-    trim_unwrapped_trailing_line_break: bool,
-    suppress_next_line_break: bool,
-    suppressed_line_break_restarts_paragraph: bool,
     wikidot_empty_list_break: bool,
-    wikidot_embed_error_residual: bool,
     next_element_started_line: bool,
     wikidot_simple_table_boundary: bool,
     wikidot_advanced_table_cell: bool,
@@ -344,7 +354,7 @@ impl<'t> ParagraphStack<'t> {
 
     #[inline]
     pub fn current_empty(&self) -> bool {
-        self.current.is_empty() && !self.current_has_discarded_control
+        self.current.is_empty() && !self.current_run.has_discarded_control
     }
 
     #[inline]
@@ -487,9 +497,9 @@ impl<'t> ParagraphStack<'t> {
     #[inline]
     pub(crate) fn mark_wikidot_footnote_joined_math_break(&mut self) {
         if self.wikidot {
-            self.current_unwrapped = true;
-            self.unwrapped_after_block_line = true;
-            self.wikidot_footnote_joined_math_break = true;
+            self.current_run.unwrapped = true;
+            self.current_run.unwrapped_after_block_line = true;
+            self.current_run.footnote_joined_math_break = true;
         }
     }
 
@@ -789,8 +799,8 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn clear_wikidot_paired_close_break_marks(&mut self) {
         if self.wikidot {
             self.wikidot_bare_after_explicit_list = false;
-            self.current_unwrapped = false;
-            self.trim_unwrapped_trailing_line_break = false;
+            self.current_run.unwrapped = false;
+            self.current_run.trim_unwrapped_trailing_line_break = false;
         }
     }
 
@@ -1101,7 +1111,7 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn wikidot_inline_residual_follows_collapsible(&self) -> bool {
         self.wikidot
             && self.current_empty()
-            && self.unwrapped_after_block_line
+            && self.current_run.unwrapped_after_block_line
             && matches!(self.finished.last(), Some(Element::Collapsible { .. }))
     }
 
@@ -1131,13 +1141,13 @@ impl<'t> ParagraphStack<'t> {
     #[inline]
     pub fn mark_current_unwrapped(&mut self) {
         if !self.current.is_empty() {
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         }
     }
 
     #[inline]
     pub fn mark_wikidot_terminal_backslash(&mut self) {
-        if self.wikidot && !self.current.is_empty() && !self.current_unwrapped {
+        if self.wikidot && !self.current.is_empty() && !self.current_run.unwrapped {
             let only_whitespace_and_break =
                 self.current.iter().all(|element| match element {
                     Element::LineBreak => true,
@@ -1149,7 +1159,7 @@ impl<'t> ParagraphStack<'t> {
             if only_whitespace_and_break {
                 self.current
                     .retain(|element| *element == Element::LineBreak);
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
                 return;
             }
             let separator = if self.finished.is_empty() {
@@ -1158,7 +1168,7 @@ impl<'t> ParagraphStack<'t> {
                 "\n"
             };
             self.current.insert(0, text!(separator));
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         }
     }
 
@@ -1166,14 +1176,14 @@ impl<'t> ParagraphStack<'t> {
     pub fn mark_wikidot_continued_block_boundary(&mut self) {
         if self.wikidot && !self.current.is_empty() {
             self.current.push(text!("\n"));
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         }
     }
 
     #[inline]
     pub(crate) fn mark_wikidot_vanished_div_boundary(&mut self) {
         if self.wikidot && !self.current.is_empty() {
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         }
     }
 
@@ -1215,20 +1225,20 @@ impl<'t> ParagraphStack<'t> {
     #[inline]
     pub(crate) fn mark_wikidot_vanished_div_residual(&mut self) {
         if self.wikidot {
-            self.current_unwrapped = true;
-            self.unwrapped_after_block_line = true;
+            self.current_run.unwrapped = true;
+            self.current_run.unwrapped_after_block_line = true;
         }
     }
 
     #[inline]
     pub(crate) fn mark_next_unwrapped(&mut self) {
-        self.current_unwrapped = true;
+        self.current_run.unwrapped = true;
     }
 
     #[inline]
     pub(crate) fn mark_next_unwrapped_after_block(&mut self) {
-        self.current_unwrapped = true;
-        self.unwrapped_after_block_line = true;
+        self.current_run.unwrapped = true;
+        self.current_run.unwrapped_after_block_line = true;
     }
 
     pub(crate) fn mark_crossed_collapsible_tail(&mut self) {
@@ -1245,8 +1255,8 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn mark_wikidot_same_line_div_residual(&mut self) {
         if self.wikidot {
             self.current.push(text!("\n"));
-            self.current_unwrapped = true;
-            self.unwrapped_after_block_line = true;
+            self.current_run.unwrapped = true;
+            self.current_run.unwrapped_after_block_line = true;
         }
     }
 
@@ -1261,23 +1271,23 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn mark_wikidot_same_line_code_residual(&mut self) {
         if self.wikidot {
             self.current.push(text!("\n"));
-            self.current_unwrapped = true;
-            self.unwrapped_after_block_line = true;
+            self.current_run.unwrapped = true;
+            self.current_run.unwrapped_after_block_line = true;
         }
     }
 
     pub(crate) fn mark_wikidot_same_line_embed_residual(&mut self) {
         if self.wikidot {
             self.current.push(text!("\n"));
-            self.current_unwrapped = true;
-            self.unwrapped_after_block_line = true;
-            self.wikidot_embed_error_residual = true;
+            self.current_run.unwrapped = true;
+            self.current_run.unwrapped_after_block_line = true;
+            self.current_run.embed_error_residual = true;
         }
     }
 
     #[inline]
     pub(crate) fn mark_wikidot_literal_div_line(&mut self) {
-        if self.wikidot && !self.wikidot_literal_iftags_line {
+        if self.wikidot && !self.current_run.literal_iftags_line {
             let continues_raw_text = matches!(
                 self.finished.last(),
                 Some(Element::Text(_) | Element::Raw(_))
@@ -1288,7 +1298,7 @@ impl<'t> ParagraphStack<'t> {
             {
                 self.current.insert(0, text!("\n"));
             }
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
             self.literal_div_run.mark_line();
         }
     }
@@ -1406,7 +1416,7 @@ impl<'t> ParagraphStack<'t> {
     #[inline]
     pub(crate) fn mark_wikidot_literal_iftags_line(&mut self) {
         if self.wikidot {
-            self.wikidot_literal_iftags_line = true;
+            self.current_run.literal_iftags_line = true;
         }
     }
 
@@ -1456,57 +1466,57 @@ impl<'t> ParagraphStack<'t> {
         if !matches!(self.current.last(), Some(Element::LineBreak)) {
             self.current.push(Element::LineBreak);
         }
-        self.current_unwrapped = true;
+        self.current_run.unwrapped = true;
     }
 
     #[inline]
     pub fn mark_discarded_control(&mut self, keep_empty: bool) {
         self.mark_wikidot_invisible_line_occupancy();
         if self.wikidot && keep_empty {
-            self.current_has_empty_line_control = true;
+            self.current_run.has_empty_line_control = true;
         }
     }
 
     #[inline]
     pub(crate) fn mark_control_only_line(&mut self) {
         self.mark_wikidot_invisible_line_occupancy();
-        self.current_has_empty_line_control = true;
+        self.current_run.has_empty_line_control = true;
     }
 
     #[inline]
     pub(crate) fn mark_wikidot_invisible_line_occupancy(&mut self) {
         if self.wikidot {
-            self.current_has_discarded_control = true;
+            self.current_run.has_discarded_control = true;
         }
     }
 
     #[inline]
     pub(crate) fn mark_wikidot_complete_raw_line_occupancy(&mut self) {
         self.mark_wikidot_invisible_line_occupancy();
-        self.wikidot_complete_raw_line_occupied = self.wikidot;
-        if self.current_unwrapped && self.unwrapped_after_block_line {
-            self.wikidot_complete_raw_run_after_block = true;
+        self.current_run.complete_raw_line_occupied = self.wikidot;
+        if self.current_run.unwrapped && self.current_run.unwrapped_after_block_line {
+            self.current_run.complete_raw_run_after_block = true;
         }
     }
 
     #[inline]
     pub(crate) fn wikidot_complete_raw_line_occupied(&self) -> bool {
-        self.wikidot_complete_raw_line_occupied
+        self.current_run.complete_raw_line_occupied
     }
 
     #[inline]
     pub(crate) fn clear_wikidot_complete_raw_line_occupancy(&mut self) {
-        self.wikidot_complete_raw_line_occupied = false;
+        self.current_run.complete_raw_line_occupied = false;
     }
 
     #[inline]
     pub(crate) fn mark_wikidot_demoted_comment_break(&mut self) {
-        self.wikidot_demoted_comment_break = self.wikidot;
+        self.current_run.demoted_comment_break = self.wikidot;
     }
 
     #[inline]
     pub(crate) fn take_wikidot_demoted_comment_break(&mut self) -> bool {
-        mem::take(&mut self.wikidot_demoted_comment_break)
+        mem::take(&mut self.current_run.demoted_comment_break)
     }
 
     #[inline]
@@ -1679,7 +1689,7 @@ impl<'t> ParagraphStack<'t> {
             if self.keep_lone_break_before_list {
                 self.keep_lone_break_before_list = false;
             } else if self.finished_ends_with_break_kept_block() {
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
             } else {
                 self.current.pop();
             }
@@ -1710,7 +1720,7 @@ impl<'t> ParagraphStack<'t> {
                     true
                 }
                 Some(Element::Text(text)) if wikidot_literal_div_line_text(&text) => {
-                    self.current_unwrapped = false;
+                    self.current_run.unwrapped = false;
                     self.current.push(Element::Text(
                         text.trim_start_matches('\n').to_owned().into(),
                     ));
@@ -1741,17 +1751,17 @@ impl<'t> ParagraphStack<'t> {
                 self.suppression_seams.flush_into(&mut self.finished);
             }
         }
-        if self.suppress_next_line_break {
-            self.suppress_next_line_break = false;
+        if self.current_run.suppress_next_line_break {
+            self.current_run.suppress_next_line_break = false;
             if element == Element::LineBreak {
-                if self.suppressed_line_break_restarts_paragraph {
-                    self.current_unwrapped = false;
-                    self.unwrapped_after_block_line = false;
-                    self.suppressed_line_break_restarts_paragraph = false;
+                if self.current_run.suppressed_line_break_restarts_paragraph {
+                    self.current_run.unwrapped = false;
+                    self.current_run.unwrapped_after_block_line = false;
+                    self.current_run.suppressed_line_break_restarts_paragraph = false;
                 }
                 return;
             }
-            self.suppressed_line_break_restarts_paragraph = false;
+            self.current_run.suppressed_line_break_restarts_paragraph = false;
         }
         if self.literal_div_run.pending
             && !paragraph_break_separated
@@ -1827,7 +1837,7 @@ impl<'t> ParagraphStack<'t> {
             && !self.current.is_empty()
             && !self.next_element_started_line
         {
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         }
 
         if self.wikidot
@@ -1844,19 +1854,19 @@ impl<'t> ParagraphStack<'t> {
                 )
             )
         {
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         }
 
         if self.wikidot && matches!(element, Element::DefinitionList(_)) {
             if !self.current.is_empty() {
                 self.trim_trailing_ascii_space();
                 self.current.push(Element::LineBreak);
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
             } else if !paragraph_break_separated
                 && self.wikidot_definition_list_break_follows_block()
             {
                 self.current.push(Element::LineBreak);
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
             }
         }
 
@@ -1868,7 +1878,7 @@ impl<'t> ParagraphStack<'t> {
             ) {
                 self.current.push(Element::LineBreak);
             }
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         }
 
         if wikidot_alignment
@@ -1947,17 +1957,17 @@ impl<'t> ParagraphStack<'t> {
             {
                 self.current.insert(0, text!("\n\n"));
             }
-            if self.pending_unwrapped_separator
+            if self.current_run.pending_unwrapped_separator
                 && matches!(self.finished.last(), Some(Element::Text(text)) if text == " ")
             {
                 self.finished.pop();
             }
-            self.pending_unwrapped_separator = false;
+            self.current_run.pending_unwrapped_separator = false;
             if !self.wikidot_current_has_run_content() {
                 self.wikidot_absorb_post_list_break_for_prose(!paragraph_break_separated);
             }
             self.current.push(element);
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         } else if paragraph_safe {
             if self.wikidot
                 && self.current.is_empty()
@@ -2000,7 +2010,7 @@ impl<'t> ParagraphStack<'t> {
                             )
                         })
                         .is_some_and(|element| matches!(element, Element::LineBreak))
-                    || (self.wikidot_embed_error_residual && self.current.len() == 1))
+                    || (self.current_run.embed_error_residual && self.current.len() == 1))
             {
                 return;
             }
@@ -2016,7 +2026,7 @@ impl<'t> ParagraphStack<'t> {
                 self.wikidot_absorb_post_list_break_for_prose(!paragraph_break_separated);
             }
             if self.wikidot && Self::wikidot_element_contains_unaligned_image(&element) {
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
             }
             // A CSS module leaves only a style element. Live keeps a footnote
             // glued to that module bare, and wraps a following word.
@@ -2042,7 +2052,7 @@ impl<'t> ParagraphStack<'t> {
                 )
             {
                 self.current.push(element);
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
                 return;
             }
             if self.current.is_empty() {
@@ -2067,10 +2077,10 @@ impl<'t> ParagraphStack<'t> {
                 self.wikidot && collapsible_has_direct_literal_nested_opener(&element);
             let literal_table_before_explicit_list =
                 self.wikidot_literal_table_opener_before_synthetic_list(&element);
-            let literal_table_block_boundary = self.current_unwrapped
+            let literal_table_block_boundary = self.current_run.unwrapped
                 && self.wikidot_current_line_is_literal_advanced_table_opener();
             if wikidot_section_marker
-                && self.current_unwrapped
+                && self.current_run.unwrapped
                 && !self.current.is_empty()
                 && !matches!(self.current.last(), Some(Element::LineBreak))
             {
@@ -2089,7 +2099,7 @@ impl<'t> ParagraphStack<'t> {
                     self.current.insert(0, text!("\n\n"));
                 }
                 self.current.push(Element::LineBreak);
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
             }
             let empty_list_break = if invisible_block_line {
                 if !self.wikidot_empty_list_break {
@@ -2100,9 +2110,9 @@ impl<'t> ParagraphStack<'t> {
                 false
             };
             if escaped_note_prefix {
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
             }
-            if self.wikidot_embed_error_residual && !self.current.is_empty() {
+            if self.current_run.embed_error_residual && !self.current.is_empty() {
                 self.trim_trailing_ascii_space();
                 self.current.push(text!("\n"));
             }
@@ -2132,7 +2142,7 @@ impl<'t> ParagraphStack<'t> {
                 {
                     self.current.push(Element::LineBreak);
                 }
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
             }
             // d446-neighbors: a div/blockquote in an item leaves the pre-list
             // line bare only when the item starts with it (inner-block pins);
@@ -2151,7 +2161,7 @@ impl<'t> ParagraphStack<'t> {
                                 &element,
                             )))))
             {
-                self.current_unwrapped = true;
+                self.current_run.unwrapped = true;
             }
             // ES79 (e-sub-1): a recovered bare-div literal is
             // paragraph-unsafe, so it goes straight to `finished` while a
@@ -2257,20 +2267,20 @@ impl<'t> ParagraphStack<'t> {
                 self.wikidot_note_explicit_pre_candidate(!paragraph_break_separated);
             }
             if wikidot_collapsible {
-                self.unwrapped_after_block_line =
+                self.current_run.unwrapped_after_block_line =
                     !wikidot_collapsible_ends_with_blockquote;
                 if wikidot_collapsible_ends_with_blockquote {
-                    self.suppress_next_line_break = true;
-                    self.suppressed_line_break_restarts_paragraph = true;
+                    self.current_run.suppress_next_line_break = true;
+                    self.current_run.suppressed_line_break_restarts_paragraph = true;
                 }
             }
             if invisible_block_line {
-                self.current_unwrapped = true;
-                self.trim_unwrapped_trailing_line_break = true;
+                self.current_run.unwrapped = true;
+                self.current_run.trim_unwrapped_trailing_line_break = true;
             } else if nested_literal_collapsible {
                 self.current.push(Element::LineBreak);
-                self.current_unwrapped = true;
-                self.suppress_next_line_break = true;
+                self.current_run.unwrapped = true;
+                self.current_run.suppress_next_line_break = true;
             }
         }
     }
@@ -2620,7 +2630,7 @@ impl<'t> ParagraphStack<'t> {
                 .iter()
                 .any(Self::wikidot_element_contains_unaligned_image)
         {
-            self.current_unwrapped = true;
+            self.current_run.unwrapped = true;
         }
         if self.wikidot
             && !keep_prose_absorb
@@ -2694,7 +2704,7 @@ impl<'t> ParagraphStack<'t> {
             if !matches!(self.current.last(), Some(Element::LineBreak)) {
                 self.current.push(Element::LineBreak);
             }
-            self.trim_unwrapped_trailing_line_break = false;
+            self.current_run.trim_unwrapped_trailing_line_break = false;
         } else if matches!(self.finished.last(), Some(Element::Text(_))) {
             self.finished.push(Element::LineBreak);
         }
@@ -2710,8 +2720,9 @@ impl<'t> ParagraphStack<'t> {
                 Element::Delayed(delayed) if delayed.is_discarded_control_boundary()
             )
         });
-        let control_only_paragraph =
-            self.wikidot && !has_visible_content && self.current_has_empty_line_control;
+        let control_only_paragraph = self.wikidot
+            && !has_visible_content
+            && self.current_run.has_empty_line_control;
         if !has_visible_content && !control_only_paragraph {
             return None;
         }
@@ -2758,7 +2769,7 @@ impl<'t> ParagraphStack<'t> {
         // keeps its paragraph wrapper. Leave the space for the root lowering,
         // which decides the wrapper and then ejects it.
         if self.wikidot
-            && !self.current_unwrapped
+            && !self.current_run.unwrapped
             && self.wikidot_trailing_space_after_scored_alias()
         {
             return;
@@ -2821,22 +2832,9 @@ impl<'t> ParagraphStack<'t> {
             }
             self.finished.push(chrome);
         }
-        self.current_unwrapped = false;
-        self.current_has_discarded_control = false;
-        self.current_has_empty_line_control = false;
+        self.current_run.reset();
         self.wikidot_stash_br = StashBrState::Unarmed;
-        self.wikidot_complete_raw_line_occupied = false;
-        self.wikidot_complete_raw_run_after_block = false;
-        self.wikidot_demoted_comment_break = false;
-        self.pending_unwrapped_separator = false;
-        self.unwrapped_after_block_line = false;
-        self.wikidot_footnote_joined_math_break = false;
-        self.wikidot_literal_iftags_line = false;
         self.literal_div_run.clear_line();
-        self.wikidot_embed_error_residual = false;
-        self.trim_unwrapped_trailing_line_break = false;
-        self.suppress_next_line_break = false;
-        self.suppressed_line_break_restarts_paragraph = false;
     }
 
     pub fn end_paragraph(&mut self) {
@@ -2852,14 +2850,14 @@ impl<'t> ParagraphStack<'t> {
             && !self.current.is_empty()
             && !wrap_paragraph
         {
-            self.current_unwrapped = true;
-            self.unwrapped_after_block_line = true;
+            self.current_run.unwrapped = true;
+            self.current_run.unwrapped_after_block_line = true;
             self.wikidot_bare_after_explicit_list = false;
-            self.trim_unwrapped_trailing_line_break = false;
+            self.current_run.trim_unwrapped_trailing_line_break = false;
         }
         let finished_before = self.finished.len();
         if self.pending_aligned_image_separator.is_some() && !self.current.is_empty() {
-            if self.current_unwrapped {
+            if self.current_run.unwrapped {
                 self.pending_aligned_image_separator = None;
             } else {
                 self.remove_pending_aligned_image_separator();
@@ -2868,7 +2866,7 @@ impl<'t> ParagraphStack<'t> {
         self.suppression_seams
             .flush_before_trailing_breaks(&mut self.current, &mut self.finished);
         let div_literal_flush = self.literal_div_run.wrap_enabled
-            && self.current_unwrapped
+            && self.current_run.unwrapped
             && self.literal_div_run.line
             && !self.current.is_empty();
         if self.literal_div_run.wrap_enabled
@@ -2878,11 +2876,11 @@ impl<'t> ParagraphStack<'t> {
             self.close_wikidot_div_literal_run(false);
         }
         let flush_start = self.finished.len();
-        if self.current_unwrapped {
-            if self.wikidot_embed_error_residual {
+        if self.current_run.unwrapped {
+            if self.current_run.embed_error_residual {
                 self.trim_trailing_ascii_space();
             }
-            if self.trim_unwrapped_trailing_line_break
+            if self.current_run.trim_unwrapped_trailing_line_break
                 && matches!(self.current.last(), Some(Element::LineBreak))
             {
                 self.current.pop();
@@ -2892,24 +2890,11 @@ impl<'t> ParagraphStack<'t> {
                 let flush_end = self.finished.len();
                 self.register_wikidot_div_literal_range(flush_start, flush_end);
             }
-            self.current_unwrapped = false;
         } else if let Some(paragraph) = self.build_paragraph() {
             self.finished.push(paragraph);
         }
-        self.current_has_discarded_control = false;
-        self.current_has_empty_line_control = false;
-        self.wikidot_complete_raw_line_occupied = false;
-        self.wikidot_complete_raw_run_after_block = false;
-        self.wikidot_demoted_comment_break = false;
-        self.pending_unwrapped_separator = false;
-        self.unwrapped_after_block_line = false;
-        self.wikidot_footnote_joined_math_break = false;
-        self.wikidot_literal_iftags_line = false;
+        self.current_run.reset();
         self.literal_div_run.clear_line();
-        self.wikidot_embed_error_residual = false;
-        self.trim_unwrapped_trailing_line_break = false;
-        self.suppress_next_line_break = false;
-        self.suppressed_line_break_restarts_paragraph = false;
         if self.finished.len() != finished_before {
             self.wikidot_reopen_for_footnote = false;
         }
@@ -2995,7 +2980,7 @@ impl<'t> ParagraphStack<'t> {
 
     pub fn end_paragraph_at_break(&mut self) {
         if !self.current.is_empty()
-            && self.current_unwrapped
+            && self.current_run.unwrapped
             && self.current.iter().all(|element| match element {
                 Element::Delayed(delayed) => delayed.is_suppression_seam(),
                 Element::Text(text) => text.trim().is_empty(),
@@ -3008,11 +2993,11 @@ impl<'t> ParagraphStack<'t> {
         if self.current.is_empty() {
             self.next_paragraph_leading_br.toc = false;
         }
-        let unwrapped = self.current_unwrapped && !self.current.is_empty();
+        let unwrapped = self.current_run.unwrapped && !self.current.is_empty();
         let literal_div_line = self.literal_div_run.line;
-        let unwrapped_after_block_line = self.unwrapped_after_block_line;
-        let footnote_joined_math_break = self.wikidot_footnote_joined_math_break;
-        let complete_raw_run_after_block = self.wikidot_complete_raw_run_after_block;
+        let unwrapped_after_block_line = self.current_run.unwrapped_after_block_line;
+        let footnote_joined_math_break = self.current_run.footnote_joined_math_break;
+        let complete_raw_run_after_block = self.current_run.complete_raw_run_after_block;
         let last_is_aligned_image = match self.finished.last() {
             Some(Element::Image {
                 alignment: Some(_), ..
@@ -3040,7 +3025,7 @@ impl<'t> ParagraphStack<'t> {
                 } else {
                     text!(" ")
                 });
-            self.pending_unwrapped_separator = true;
+            self.current_run.pending_unwrapped_separator = true;
         } else if aligned_image_boundary {
             self.finished.push(text!("\n"));
             self.pending_aligned_image_separator = Some(self.finished.len() - 1);
@@ -3372,7 +3357,7 @@ mod tests {
     fn paragraph_break_after_unwrapped_image_preserves_wikidot_separator() {
         let mut stack = ParagraphStack::new();
         stack.push_element(text!("alpha"), true);
-        stack.current_unwrapped = true;
+        stack.current_run.unwrapped = true;
         stack.end_paragraph_at_break();
         stack.push_element(text!("beta"), true);
 
@@ -3550,5 +3535,27 @@ mod tests {
         assert!(!pre.started_line);
         assert!(!pre.dissolved_candidate);
         assert!(pre.suppress_dissolve);
+    }
+
+    #[test]
+    fn current_run_lifecycle_reset_clears_all_per_run_flags() {
+        let mut run = CurrentRunLifecycle {
+            unwrapped: true,
+            has_discarded_control: true,
+            has_empty_line_control: true,
+            complete_raw_line_occupied: true,
+            complete_raw_run_after_block: true,
+            demoted_comment_break: true,
+            pending_unwrapped_separator: true,
+            unwrapped_after_block_line: true,
+            footnote_joined_math_break: true,
+            literal_iftags_line: true,
+            embed_error_residual: true,
+            trim_unwrapped_trailing_line_break: true,
+            suppress_next_line_break: true,
+            suppressed_line_break_restarts_paragraph: true,
+        };
+        run.reset();
+        assert_eq!(run, CurrentRunLifecycle::default());
     }
 }

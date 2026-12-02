@@ -317,6 +317,30 @@ thread_local! {
     static RULE_ATTEMPT_MEMO_DISABLED: Cell<bool> = const { Cell::new(false) };
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct QuoteBoundaryBodyMode {
+    pub(crate) shallower_li: bool,
+    pub(crate) shallower_text: bool,
+    pub(crate) blank_in_li_body: bool,
+    pub(crate) blank_in_li_body_quoted_close: bool,
+    pub(crate) evaporation: bool,
+}
+
+#[derive(Debug, Default)]
+struct QuoteBoundaryListState {
+    body_mode: Cell<QuoteBoundaryBodyMode>,
+    list_close: Cell<bool>,
+    li_auto_close: Cell<bool>,
+    pending_paired_list_close: Cell<bool>,
+    pending_paired_list_close_quoted_follower: Cell<bool>,
+    unquoted_close_text: Cell<bool>,
+    li_closed: Cell<bool>,
+    quoted_li_close: Cell<bool>,
+    li_close_remnant_quotes: Cell<u8>,
+    merge_follow: Cell<bool>,
+    pending_unquoted_evaporation_close: Cell<Option<UnquotedCloseAftermath>>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct BlockScanCache<'t> {
     peak_depth: Cell<usize>,
@@ -355,72 +379,7 @@ pub(super) struct BlockScanCache<'t> {
     pub(super) wikidot_li_cross_scan: Option<block_pairs::WikidotLiCrossScan>,
     wikidot_li_body_boundaries: Vec<usize>,
     wikidot_table_cut_boundary: Cell<bool>,
-    wikidot_quote_boundary_list_close: Cell<bool>,
-    /// UL/OL body is in shallower-`[[/li]]` auto-close mode: the UL must
-    /// soft-end before its quoted `[[ /ul]]`/`[[ /ol]]` row instead of
-    /// consuming that row as its own close (BRIEF-QR45 part (a)).
-    wikidot_quote_boundary_shallower_li: Cell<bool>,
-    /// UL/OL soft-ended at the shallower-`[[/li]]` boundary without
-    /// consuming the quoted close: blockquote ends its run here and the
-    /// fresh run renders the paired close as break/bare (BRIEF-QR45).
-    wikidot_quote_boundary_li_auto_close: Cell<bool>,
-    /// A paired quoted `[[ /ul]]`/`[[ /ol]]` awaits in the next quote run:
-    /// its row renders as an empty-list-style break (BRIEF-QR45 part (b)).
-    wikidot_pending_paired_list_close: Cell<bool>,
-    /// The pending paired close was set by a quoted-depth item close
-    /// (BL57c blank-in-li-body path): the fresh run's first content row
-    /// after the paired close renders as a paragraph on live (ulclose-y).
-    wikidot_pending_paired_list_close_quoted_follower: Cell<bool>,
-    /// UL/OL body is in shallower-text boundary mode (BRIEF-QT52): a
-    /// shallower non-`[[/li]]`-close line after an `[[li]]` head, with no
-    /// `[[/li]]` before the later quoted list close, soft-ends the UL at
-    /// that boundary instead of joining the next row. The LI outcome
-    /// (degraded vs paired) still comes from the ordinary LI pairing.
-    wikidot_quote_boundary_shallower_text: Cell<bool>,
-    /// A shallow text line was hoisted bare out of this explicit list's
-    /// body (or an item body in it) before its UNQUOTED list close
-    /// (BRIEF-UQ57d): the unquoted closer keeps its row but emits no
-    /// trailing break after the block; every text line carries its own.
-    wikidot_quote_boundary_unquoted_close_text: Cell<bool>,
-    /// An item body ended at a bare `[[/li]]` close in this row's list
-    /// attempt (BRIEF-UQ57d): the item paired, so the unquoted list close
-    /// keeps the trailing `<br />` live emits for the paired family.
-    wikidot_quote_boundary_li_closed: Cell<bool>,
-    /// Shallow text was hoisted out of an item body before its QUOTED
-    /// `[[/li]]` close (BRIEF-QC89 quoted-closer pairing): live pairs
-    /// the item cleanly WITHOUT the trailing break a directly-closed
-    /// quoted item carries, and the enclosing UL soft-ends with its
-    /// quoted close still ahead so the fresh quote run renders the
-    /// paired close as a break.
-    wikidot_quote_boundary_quoted_li_close: Cell<bool>,
-    /// A blank physical line was tolerated inside an LI body (BRIEF-BL57c):
-    /// a bare `[[/li]]` close comes before the enclosing list's close, so
-    /// the blank must not fail the LI. The UL/OL soft-ends at the line
-    /// boundary right after the LI closes (the same pending-close split as
-    /// the shallower-`[[/li]]` family). Set by the LI body consumer; taken
-    /// and restored alongside the shallower flags in
-    /// `get_body_elements_with_context_policy`.
-    wikidot_quote_boundary_blank_in_li_body: Cell<bool>,
-    wikidot_quote_boundary_blank_in_li_body_quoted_close: Cell<bool>,
-    /// Surplus quote markers on the blank-tolerated `[[/li]]` close line
-    /// (BRIEF-BL69b): a deeper close pairs on live but its extra leading
-    /// `>`s are not item text — they reappear as remnant text in the fresh
-    /// quote run. Set by the LI body consumer at the deeper close; taken
-    /// by the blockquote fresh run's paired-close row.
-    wikidot_li_close_remnant_quotes: Cell<u8>,
-    /// BRIEF-BH57a: shallow text was hoisted out of an explicit list body
-    /// before its unquoted `[[/li]]` close AND the next non-blank row after
-    /// that close is reachable unquoted text, so the hoisted run merges into
-    /// one paragraph with it instead of rendering bare. Blank lines between
-    /// the vanished close and that row are transparent until then.
-    wikidot_merge_follow: Cell<bool>,
-    /// UL/OL body never got going (BRIEF-UE57b): the first body line is
-    /// shallower than the required native blockquote depth, so no
-    /// `[[li]]` head was seen before the boundary. Live dissolves the
-    /// list entirely when a bare list close quoted at the required
-    /// depth is still ahead — the head line produces no output.
-    wikidot_quote_boundary_evaporation: Cell<bool>,
-    wikidot_pending_unquoted_evaporation_close: Cell<Option<UnquotedCloseAftermath>>,
+    quote_boundary_list: QuoteBoundaryListState,
     wikidot_inline_markers: inline_pairs::WikidotInlineMarkers,
     wikidot_heading_barrier: Option<usize>,
     wikidot_heading_reopen: Option<(usize, crate::tree::HeadingReopen<'t>)>,
@@ -1699,258 +1658,264 @@ impl<'r, 't> Parser<'r, 't> {
             .take()
     }
 
+    pub(crate) fn replace_wikidot_quote_boundary_body_mode(
+        &self,
+        next: QuoteBoundaryBodyMode,
+    ) -> QuoteBoundaryBodyMode {
+        self.block_end_scan_cache
+            .borrow()
+            .quote_boundary_list
+            .body_mode
+            .replace(next)
+    }
+
+    pub(crate) fn restore_wikidot_quote_boundary_body_mode(
+        &self,
+        previous: QuoteBoundaryBodyMode,
+    ) {
+        self.block_end_scan_cache
+            .borrow()
+            .quote_boundary_list
+            .body_mode
+            .set(previous);
+    }
+
     pub(crate) fn clear_wikidot_quote_boundary_list_close(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_list_close
+            .quote_boundary_list
+            .list_close
             .set(false);
     }
 
     pub(crate) fn set_wikidot_quote_boundary_list_close(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_list_close
+            .quote_boundary_list
+            .list_close
             .set(true);
     }
 
     pub(crate) fn take_wikidot_quote_boundary_list_close(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_list_close
-            .take()
-    }
-
-    pub(crate) fn set_wikidot_quote_boundary_shallower_li(&self) {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_quote_boundary_shallower_li
-            .set(true);
-    }
-
-    pub(crate) fn take_wikidot_quote_boundary_shallower_li(&self) -> bool {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_quote_boundary_shallower_li
+            .quote_boundary_list
+            .list_close
             .take()
     }
 
     pub(crate) fn wikidot_quote_boundary_shallower_li(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_shallower_li
+            .quote_boundary_list
+            .body_mode
             .get()
+            .shallower_li
     }
 
     pub(crate) fn set_wikidot_quote_boundary_li_auto_close(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_li_auto_close
+            .quote_boundary_list
+            .li_auto_close
             .set(true);
     }
 
     pub(crate) fn take_wikidot_quote_boundary_li_auto_close(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_li_auto_close
+            .quote_boundary_list
+            .li_auto_close
             .take()
     }
 
     pub(crate) fn set_wikidot_pending_paired_list_close(&self) {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_pending_paired_list_close
+        let cache = self.block_end_scan_cache.borrow();
+        cache
+            .quote_boundary_list
+            .pending_paired_list_close
             .set(true);
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_pending_paired_list_close_quoted_follower
+        cache
+            .quote_boundary_list
+            .pending_paired_list_close_quoted_follower
             .set(false);
     }
 
     pub(crate) fn set_wikidot_pending_paired_list_close_quoted_follower(&self) {
         let cache = self.block_end_scan_cache.borrow();
-        cache.wikidot_pending_paired_list_close.set(true);
         cache
-            .wikidot_pending_paired_list_close_quoted_follower
+            .quote_boundary_list
+            .pending_paired_list_close
+            .set(true);
+        cache
+            .quote_boundary_list
+            .pending_paired_list_close_quoted_follower
             .set(true);
     }
 
     pub(crate) fn take_wikidot_pending_paired_list_close(&self) -> bool {
         let cache = self.block_end_scan_cache.borrow();
         let _ = cache
-            .wikidot_pending_paired_list_close_quoted_follower
+            .quote_boundary_list
+            .pending_paired_list_close_quoted_follower
             .take();
-        cache.wikidot_pending_paired_list_close.take()
+        cache.quote_boundary_list.pending_paired_list_close.take()
     }
 
     pub(crate) fn take_wikidot_pending_paired_list_close_quoted_follower(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_pending_paired_list_close_quoted_follower
+            .quote_boundary_list
+            .pending_paired_list_close_quoted_follower
             .take()
     }
 
     pub(crate) fn wikidot_pending_paired_list_close(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_pending_paired_list_close
+            .quote_boundary_list
+            .pending_paired_list_close
             .get()
-    }
-
-    pub(crate) fn set_wikidot_quote_boundary_shallower_text(&self) {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_quote_boundary_shallower_text
-            .set(true);
-    }
-
-    pub(crate) fn take_wikidot_quote_boundary_shallower_text(&self) -> bool {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_quote_boundary_shallower_text
-            .take()
     }
 
     pub(crate) fn wikidot_quote_boundary_shallower_text(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_shallower_text
+            .quote_boundary_list
+            .body_mode
             .get()
+            .shallower_text
     }
 
     pub(crate) fn set_wikidot_quote_boundary_unquoted_close_text(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_unquoted_close_text
+            .quote_boundary_list
+            .unquoted_close_text
             .set(true);
     }
 
     pub(crate) fn take_wikidot_quote_boundary_unquoted_close_text(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_unquoted_close_text
+            .quote_boundary_list
+            .unquoted_close_text
             .take()
     }
 
     pub(crate) fn set_wikidot_quote_boundary_li_closed(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_li_closed
+            .quote_boundary_list
+            .li_closed
             .set(true);
     }
 
     pub(crate) fn take_wikidot_quote_boundary_li_closed(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_li_closed
+            .quote_boundary_list
+            .li_closed
             .take()
     }
 
     pub(crate) fn set_wikidot_quote_boundary_quoted_li_close(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_quoted_li_close
+            .quote_boundary_list
+            .quoted_li_close
             .set(true);
     }
 
     pub(crate) fn take_wikidot_quote_boundary_quoted_li_close(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_quoted_li_close
+            .quote_boundary_list
+            .quoted_li_close
             .take()
     }
 
     pub(crate) fn peek_wikidot_quote_boundary_quoted_li_close(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_quoted_li_close
+            .quote_boundary_list
+            .quoted_li_close
             .get()
     }
 
     pub(crate) fn set_wikidot_quote_boundary_blank_in_li_body(&self, quoted_close: bool) {
         let cache = self.block_end_scan_cache.borrow();
-        cache.wikidot_quote_boundary_blank_in_li_body.set(true);
-        cache
-            .wikidot_quote_boundary_blank_in_li_body_quoted_close
-            .set(quoted_close);
-    }
-
-    pub(crate) fn take_wikidot_quote_boundary_blank_in_li_body(&self) -> (bool, bool) {
-        let cache = self.block_end_scan_cache.borrow();
-        let quoted = cache
-            .wikidot_quote_boundary_blank_in_li_body_quoted_close
-            .take();
-        let set = cache.wikidot_quote_boundary_blank_in_li_body.take();
-        (set, quoted)
+        let mut mode = cache.quote_boundary_list.body_mode.get();
+        mode.blank_in_li_body = true;
+        mode.blank_in_li_body_quoted_close = quoted_close;
+        cache.quote_boundary_list.body_mode.set(mode);
     }
 
     pub(crate) fn wikidot_quote_boundary_blank_in_li_body(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_blank_in_li_body
+            .quote_boundary_list
+            .body_mode
             .get()
+            .blank_in_li_body
     }
 
     pub(crate) fn wikidot_quote_boundary_blank_in_li_body_quoted_close(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_blank_in_li_body_quoted_close
+            .quote_boundary_list
+            .body_mode
             .get()
+            .blank_in_li_body_quoted_close
     }
 
     pub(crate) fn set_wikidot_li_close_remnant_quotes(&self, quotes: u8) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_li_close_remnant_quotes
+            .quote_boundary_list
+            .li_close_remnant_quotes
             .set(quotes);
     }
 
     pub(crate) fn take_wikidot_li_close_remnant_quotes(&self) -> u8 {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_li_close_remnant_quotes
+            .quote_boundary_list
+            .li_close_remnant_quotes
             .take()
     }
 
     pub(crate) fn set_wikidot_merge_follow(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_merge_follow
+            .quote_boundary_list
+            .merge_follow
             .set(true);
     }
 
     pub(crate) fn wikidot_merge_follow(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_merge_follow
+            .quote_boundary_list
+            .merge_follow
             .get()
     }
 
     pub(crate) fn clear_wikidot_merge_follow(&self) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_merge_follow
+            .quote_boundary_list
+            .merge_follow
             .set(false);
-    }
-
-    pub(crate) fn set_wikidot_quote_boundary_evaporation(&self) {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_quote_boundary_evaporation
-            .set(true);
-    }
-
-    pub(crate) fn take_wikidot_quote_boundary_evaporation(&self) -> bool {
-        self.block_end_scan_cache
-            .borrow()
-            .wikidot_quote_boundary_evaporation
-            .take()
     }
 
     pub(crate) fn wikidot_quote_boundary_evaporation(&self) -> bool {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_quote_boundary_evaporation
+            .quote_boundary_list
+            .body_mode
             .get()
+            .evaporation
     }
 
     /// Arm the depth-0 evaporation aftermath (`1` = UL break, `2` = OL
@@ -1965,7 +1930,8 @@ impl<'r, 't> Parser<'r, 't> {
     ) {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_pending_unquoted_evaporation_close
+            .quote_boundary_list
+            .pending_unquoted_evaporation_close
             .set(aftermath);
     }
 
@@ -1974,7 +1940,8 @@ impl<'r, 't> Parser<'r, 't> {
     ) -> Option<UnquotedCloseAftermath> {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_pending_unquoted_evaporation_close
+            .quote_boundary_list
+            .pending_unquoted_evaporation_close
             .get()
     }
 
@@ -1983,7 +1950,8 @@ impl<'r, 't> Parser<'r, 't> {
     ) -> Option<UnquotedCloseAftermath> {
         self.block_end_scan_cache
             .borrow()
-            .wikidot_pending_unquoted_evaporation_close
+            .quote_boundary_list
+            .pending_unquoted_evaporation_close
             .take()
     }
 
@@ -6072,4 +6040,53 @@ fn typed_unquoted_close_aftermath_helpers_and_cache() {
         Some(CrossedFollowerBare::WithBr),
     );
     assert_eq!(parser.take_wikidot_a2_crossed_follower_bare(), None);
+}
+
+#[test]
+fn quote_boundary_body_mode_replace_and_restore_preserves_outbound_signals() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(
+        crate::settings::WikitextMode::Page,
+        crate::layout::Layout::Wikidot,
+    );
+    let tokenization = crate::tokenize("");
+    let parser = Parser::new(&tokenization, &page_info, &settings);
+
+    parser.set_wikidot_quote_boundary_blank_in_li_body(true);
+    parser.set_wikidot_quote_boundary_li_auto_close();
+    parser.set_wikidot_pending_paired_list_close();
+    parser.set_wikidot_li_close_remnant_quotes(2);
+    parser.set_wikidot_merge_follow();
+
+    let saved = parser.replace_wikidot_quote_boundary_body_mode(QuoteBoundaryBodyMode {
+        shallower_li: true,
+        shallower_text: false,
+        evaporation: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        saved,
+        QuoteBoundaryBodyMode {
+            shallower_li: false,
+            shallower_text: false,
+            blank_in_li_body: true,
+            blank_in_li_body_quoted_close: true,
+            evaporation: false,
+        }
+    );
+    assert!(parser.wikidot_quote_boundary_shallower_li());
+    assert!(!parser.wikidot_quote_boundary_shallower_text());
+    assert!(!parser.wikidot_quote_boundary_blank_in_li_body());
+    assert!(parser.wikidot_quote_boundary_evaporation());
+
+    parser.restore_wikidot_quote_boundary_body_mode(saved);
+    assert!(!parser.wikidot_quote_boundary_shallower_li());
+    assert!(parser.wikidot_quote_boundary_blank_in_li_body());
+    assert!(parser.wikidot_quote_boundary_blank_in_li_body_quoted_close());
+    assert!(!parser.wikidot_quote_boundary_evaporation());
+
+    assert!(parser.take_wikidot_quote_boundary_li_auto_close());
+    assert!(parser.take_wikidot_pending_paired_list_close());
+    assert_eq!(parser.take_wikidot_li_close_remnant_quotes(), 2);
+    assert!(parser.wikidot_merge_follow());
 }

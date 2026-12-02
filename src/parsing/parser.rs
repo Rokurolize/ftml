@@ -164,10 +164,19 @@ pub(crate) enum QuoteScanOutcome {
     Missing,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LostOwnerKind {
+    Quote,
+    BulletList,
+    NumberedList,
+    GenericList,
+    DefinitionList,
+}
+
 type QuoteScanKey = (&'static str, usize, bool, usize);
 type BlockEndScanKey = (&'static str, usize, bool);
 type ContextualBlockEndScanKey = (BlockEndScanKey, BlockEndScanContext);
-type LostOwnerScanKey = (&'static str, u8, usize, usize, bool);
+type LostOwnerScanKey = (&'static str, LostOwnerKind, usize, usize, bool);
 type PartialRejectionKey = (&'static str, &'static str, usize, u8);
 pub(crate) type WikidotTableRegionScanKey = (usize, usize, bool, Option<usize>);
 type WikidotCellRowScanKey = (usize, usize);
@@ -4396,7 +4405,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn cache_lost_owner_scan_outcomes(
         &self,
         close_name: &'static str,
-        owner_kind: u8,
+        owner_kind: LostOwnerKind,
         owner_depth: usize,
         token_states: &[(usize, bool)],
         outcome: bool,

@@ -164,14 +164,14 @@ pub fn render_footnote_block(
 
     if ctx.layout() == Layout::Wikidot {
         let title = (explicit_empty_title || !title.is_empty()).then_some(title);
-        let tiers: Vec<Vec<u8>> = ctx
+        let tiers: Vec<Vec<FootnoteRenderTier>> = ctx
             .footnotes()
             .iter()
             .map(|contents| {
                 if wrappers.is_empty() {
                     wikidot_footnote_tiers(contents)
                 } else {
-                    vec![0; contents.len()]
+                    vec![FootnoteRenderTier::InsideFooter; contents.len()]
                 }
             })
             .collect();
@@ -220,17 +220,25 @@ pub fn render_footnote_block(
                                     .attr_wikidot_attribute("onclick", &onclick)
                                     .contents(&id);
                                 ctx.push_raw('.');
-                                if tiers.contains(&0) {
+                                if tiers.contains(&FootnoteRenderTier::InsideFooter) {
                                     let first_is_block = contents
                                         .iter()
                                         .zip(tiers)
-                                        .find(|(_, element_tier)| **element_tier == 0)
+                                        .find(|(_, element_tier)| {
+                                            **element_tier
+                                                == FootnoteRenderTier::InsideFooter
+                                        })
                                         .is_some_and(|(element, _)| {
                                             wikidot_footnote_block(element)
                                         });
                                     ctx.push_raw(if first_is_block { '\n' } else { ' ' });
                                 }
-                                render_wikidot_footnote_tier(ctx, contents, tiers, 0);
+                                render_wikidot_footnote_tier(
+                                    ctx,
+                                    contents,
+                                    tiers,
+                                    FootnoteRenderTier::InsideFooter,
+                                );
                             };
                             if wrappers.is_empty() {
                                 body(ctx);
@@ -238,11 +246,21 @@ pub fn render_footnote_block(
                                 render_wikidot_wrapped(ctx, wrappers, &mut body);
                             }
                         });
-                    render_wikidot_footnote_tier(ctx, contents, tiers, 1);
+                    render_wikidot_footnote_tier(
+                        ctx,
+                        contents,
+                        tiers,
+                        FootnoteRenderTier::AfterFooter,
+                    );
                 }
             });
         for (index, contents) in ctx.footnotes().iter().enumerate() {
-            render_wikidot_footnote_tier(ctx, contents, &tiers[index], 2);
+            render_wikidot_footnote_tier(
+                ctx,
+                contents,
+                &tiers[index],
+                FootnoteRenderTier::AfterFootnotesBox,
+            );
         }
         return;
     }
@@ -313,11 +331,34 @@ fn wikidot_footnote_block(element: &Element) -> bool {
     }
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum FootnoteRenderTier {
+    InsideFooter,
+    AfterFooter,
+    AfterFootnotesBox,
+}
+
+impl FootnoteRenderTier {
+    fn next(self) -> Self {
+        match self {
+            Self::InsideFooter => Self::AfterFooter,
+            Self::AfterFooter | Self::AfterFootnotesBox => Self::AfterFootnotesBox,
+        }
+    }
+
+    fn at_least_after_footer(self) -> Self {
+        match self {
+            Self::InsideFooter | Self::AfterFooter => Self::AfterFooter,
+            Self::AfterFootnotesBox => Self::AfterFootnotesBox,
+        }
+    }
+}
+
 fn render_wikidot_footnote_tier(
     ctx: &mut HtmlContext,
     contents: &[Element],
-    tiers: &[u8],
-    tier: u8,
+    tiers: &[FootnoteRenderTier],
+    tier: FootnoteRenderTier,
 ) {
     let mut index = 0;
     let mut has_content = false;
@@ -372,8 +413,8 @@ fn render_wikidot_footnote_tier(
     }
 }
 
-fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<u8> {
-    let mut tiers = vec![0u8; contents.len()];
+fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<FootnoteRenderTier> {
+    let mut tiers = vec![FootnoteRenderTier::InsideFooter; contents.len()];
     let list_positions: Vec<usize> = contents
         .iter()
         .enumerate()
@@ -393,33 +434,32 @@ fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<u8> {
     let close_in_frame =
         items.len() == 1 || items.last().is_some_and(footnote_item_is_bare_marker);
     if close_in_frame {
-        let mut order = 0usize;
-        let mut preceding = 0u8;
+        let mut tier = FootnoteRenderTier::InsideFooter;
+        let mut preceding = FootnoteRenderTier::InsideFooter;
         for (index, element) in contents.iter().enumerate().skip(frame_index + 1) {
             if matches!(element, Element::List { .. }) {
-                order += 1;
-                let tier = order.min(2) as u8;
+                tier = tier.next();
                 tiers[index] = tier;
                 preceding = tier;
             } else {
-                tiers[index] = preceding.clamp(1, 2);
+                tiers[index] = preceding.at_least_after_footer();
             }
         }
     } else {
         let Some(&following_index) = list_positions.get(frame_order + 1) else {
             return tiers;
         };
-        let mut tier = 0u8;
-        let mut preceding = 0u8;
+        let mut tier = FootnoteRenderTier::InsideFooter;
+        let mut preceding = FootnoteRenderTier::InsideFooter;
         for (index, element) in contents.iter().enumerate().skip(following_index + 1) {
             if let Element::List { items, .. } = element {
                 if !footnote_list_is_all_bare(items) {
-                    tier = (tier + 1).min(2);
+                    tier = tier.next();
                 }
                 tiers[index] = tier;
                 preceding = tier;
             } else {
-                tiers[index] = preceding.clamp(1, 2);
+                tiers[index] = preceding.at_least_after_footer();
             }
         }
     }
@@ -514,5 +554,92 @@ fn render_wikidot_wrapped(
             }
             tag.inner(|ctx| render_wikidot_wrapped(ctx, rest, inner));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::AttributeMap;
+    use std::borrow::Cow;
+
+    #[test]
+    fn footnote_render_tier_transitions_saturate_and_clamp() {
+        assert_eq!(
+            FootnoteRenderTier::InsideFooter.next(),
+            FootnoteRenderTier::AfterFooter,
+        );
+        assert_eq!(
+            FootnoteRenderTier::AfterFooter.next(),
+            FootnoteRenderTier::AfterFootnotesBox,
+        );
+        assert_eq!(
+            FootnoteRenderTier::AfterFootnotesBox.next(),
+            FootnoteRenderTier::AfterFootnotesBox,
+        );
+
+        assert_eq!(
+            FootnoteRenderTier::InsideFooter.at_least_after_footer(),
+            FootnoteRenderTier::AfterFooter,
+        );
+        assert_eq!(
+            FootnoteRenderTier::AfterFooter.at_least_after_footer(),
+            FootnoteRenderTier::AfterFooter,
+        );
+        assert_eq!(
+            FootnoteRenderTier::AfterFootnotesBox.at_least_after_footer(),
+            FootnoteRenderTier::AfterFootnotesBox,
+        );
+    }
+
+    #[test]
+    fn wikidot_footnote_tiers_assign_footer_and_outer_tiers() {
+        let frame_list = Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![Element::WikidotBlockFrame {
+                    attributes: AttributeMap::new(),
+                    children: vec![],
+                    collapsible_link: None,
+                    omit_close: false,
+                    outer_close_eof: false,
+                }],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let empty_list = Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: vec![],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let contents = vec![
+            Element::Text(Cow::Borrowed("lead")),
+            frame_list,
+            Element::Text(Cow::Borrowed("between")),
+            empty_list.clone(),
+            Element::Text(Cow::Borrowed("outer-1")),
+            empty_list,
+            Element::Text(Cow::Borrowed("outer-2")),
+        ];
+
+        assert_eq!(
+            wikidot_footnote_tiers(&contents),
+            vec![
+                FootnoteRenderTier::InsideFooter,
+                FootnoteRenderTier::InsideFooter,
+                FootnoteRenderTier::AfterFooter,
+                FootnoteRenderTier::AfterFooter,
+                FootnoteRenderTier::AfterFooter,
+                FootnoteRenderTier::AfterFootnotesBox,
+                FootnoteRenderTier::AfterFootnotesBox,
+            ],
+        );
     }
 }

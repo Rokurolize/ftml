@@ -500,6 +500,31 @@ fn repair_quote_span_boundary_spaces(elements: &mut Vec<Element<'_>>) {
 fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
     join_paragraph_tail_with_next_explicit_list(elements);
     join_explicit_list_with_following_run(elements);
+    if !elements.iter().any(|element| {
+        is_segment_container(element)
+            || matches!(
+                element,
+                Element::Table(table) if table.table_type == TableType::Advanced
+            )
+    }) {
+        for element in elements.iter_mut() {
+            if matches!(
+                element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Monospace
+            ) {
+                visit_children_mut(element, &mut normalize_sequence_inside_monospace);
+            } else {
+                visit_children_mut(element, &mut normalize_sequence);
+            }
+            if let Element::Container(container) = element
+                && container.ctype() == ContainerType::Blockquote
+            {
+                repair_quote_span_boundary_spaces(container.elements_mut());
+            }
+        }
+        return;
+    }
     let defer = foster_deferral_indices(elements);
     let mut normalized = Vec::with_capacity(elements.len());
     let mut index = 0;
@@ -961,6 +986,9 @@ fn push_ellipsis_gap<'t>(
 
 fn repair_fifo_triples_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let candidates = outer_candidates(elements);
+    if candidates.iter().filter(|c| c.is_some()).count() < 2 {
+        return false;
+    }
     let next_candidates = next_candidate_indices(&candidates);
     let next_formatters = next_any_formatter_indices(elements);
     let mut input = take_elements(elements);
@@ -1096,6 +1124,12 @@ fn repair_fifo_triples_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
 
 fn repair_same_family_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let candidates = outer_candidates(elements);
+    if !candidates.iter().any(|c| {
+        c.as_ref()
+            .is_some_and(|o| o.shell.kind().same_family_recovery())
+    }) {
+        return false;
+    }
     let next_formatters = next_formatter_indices(elements);
     let mut input = take_elements(elements);
     let mut output = Vec::with_capacity(input.len());
@@ -1245,6 +1279,9 @@ fn trapped_candidate_orphaned(
 
 fn repair_crossed_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let candidates = outer_candidates(elements);
+    if !candidates.iter().any(Option::is_some) {
+        return false;
+    }
     let next_crossed = next_crossed_indices(elements);
     let mut input = take_elements(elements);
     let mut output = Vec::with_capacity(input.len());
@@ -1296,6 +1333,9 @@ fn repair_crossed_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
 }
 
 fn repair_raw_strike_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| is_exact_text(element, "--")) {
+        return false;
+    }
     let next_closes = next_valid_dash_closes(elements);
     let mut input = take_elements(elements);
     let mut output = Vec::with_capacity(input.len());
@@ -1396,6 +1436,15 @@ fn push_dash_split_text<'t>(output: &mut Vec<Element<'t>>, value: &str) {
 }
 
 fn repair_strike_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Strikethrough
+        )
+    }) {
+        return false;
+    }
     let mut output = Vec::with_capacity(elements.len());
     let mut changed = false;
 
@@ -1580,6 +1629,12 @@ fn strike_split_close(
 }
 
 fn repair_strike_shed_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| {
+        is_exact_text(element, "--")
+            || dash_run_len(element).is_some_and(|len| (3..=4).contains(&len))
+    }) {
+        return false;
+    }
     let mut input = take_elements(elements);
     let next_close = strike_shed_close_candidates(&input);
     let next_link =
@@ -1847,6 +1902,18 @@ fn script_shell<'t>(kind: FormatKind) -> FormatShell<'t> {
 }
 
 fn repair_script_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Superscript | ContainerType::Subscript
+                )
+        )
+    }) {
+        return false;
+    }
     let mut output = Vec::with_capacity(elements.len());
     let mut changed = false;
 
@@ -1925,6 +1992,12 @@ fn script_split_close(
 }
 
 fn repair_script_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements
+        .iter()
+        .any(|element| is_exact_text(element, "^^") || is_exact_text(element, ",,"))
+    {
+        return false;
+    }
     let mut input = take_elements(elements);
     let next_superscript = script_pair_candidates(&input, FormatKind::Superscript);
     let next_subscript = script_pair_candidates(&input, FormatKind::Subscript);
@@ -2043,6 +2116,15 @@ fn script_pair_close(
 }
 
 fn repair_monospace_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Monospace
+        )
+    }) {
+        return false;
+    }
     let mut output = Vec::with_capacity(elements.len());
     let mut changed = false;
 
@@ -2114,6 +2196,9 @@ fn monospace_split_close(children: &[Element<'_>]) -> Option<InlineSplitClose> {
 }
 
 fn repair_monospace_link_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| is_exact_text(element, "{{")) {
+        return false;
+    }
     let mut input = take_elements(elements);
     let links = taken_link_prefix_counts(&input);
     let next_close = next_matching_indices(&input, |_, element| {
@@ -3243,17 +3328,13 @@ fn repair_literal_marker_pairs_pass<'t>(
     if !sequence_has_pairing_material(elements) {
         return false;
     }
-    let original: Vec<Element<'t>> = take_elements(elements)
-        .into_iter()
-        .map(Option::unwrap)
-        .collect();
     let mut projection = Vec::new();
     let mut sink = ProjSink {
         projection: &mut projection,
         flags: None,
     };
     let ctx = ProjFlagCtx::default();
-    project_marker_sequence(&original, &mut sink, &ctx);
+    project_marker_sequence(elements, &mut sink, &ctx);
     let mut roles: Vec<Option<PairRole<'t>>> = Vec::new();
     roles.resize_with(projection.len(), || None);
     let mut found = false;
@@ -3279,10 +3360,11 @@ fn repair_literal_marker_pairs_pass<'t>(
         );
     }
     found |= pair_color_markers(&projection, &mut roles, PairSegmentCtx::default());
+    drop(projection);
     if !found {
-        *elements = original;
         return false;
     }
+    let original = mem::take(elements);
     let mut cursor = 0;
     let output = apply_marker_roles(original, &roles, &mut cursor);
     debug_assert_eq!(cursor, roles.len());
@@ -4494,6 +4576,15 @@ fn emit_dash_segments<'t>(
 }
 
 fn truncate_dash_run_containers<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Strikethrough
+        )
+    }) {
+        return false;
+    }
     let mut input = take_elements(elements);
     let mut output = Vec::with_capacity(input.len());
     let mut changed = false;
@@ -4966,6 +5057,15 @@ fn emit_dash_pairs<'t>(
 }
 
 fn pair_dash_run_stream<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| {
+        dash_run_len(element).is_some()
+            || matches!(
+                element,
+                Element::Text(value) if value.as_bytes().windows(2).any(|w| w == b"--")
+            )
+    }) {
+        return false;
+    }
     let mut input = take_elements(elements);
     let mut output = Vec::with_capacity(input.len());
     let mut changed = false;
@@ -5539,6 +5639,12 @@ pub(crate) fn lower_wikidot_root_dash_runs(elements: &mut Vec<Element<'_>>) {
 }
 
 fn lower_dash_runs(elements: &mut Vec<Element<'_>>) {
+    if !elements.iter().any(|element| {
+        dash_run_len(element).is_some()
+            || matches!(element, Element::Text(value) if value.as_bytes().windows(2).any(|w| w == b"--"))
+    }) {
+        return;
+    }
     let mut output = Vec::with_capacity(elements.len());
     for element in elements.drain(..) {
         if let Some(run_len) = dash_run_len(&element) {

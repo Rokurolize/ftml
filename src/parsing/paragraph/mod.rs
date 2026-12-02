@@ -23,7 +23,9 @@ mod stack;
 mod stack_orders;
 
 pub use self::stack::ParagraphStack;
-pub(crate) use self::stack::collapsible_has_direct_literal_nested_opener;
+pub(crate) use self::stack::{
+    WikidotAnchorCapture, collapsible_has_direct_literal_nested_opener,
+};
 
 use super::body_end::WikidotRowAbsorbStrayRun;
 use super::collect::{TokenWindow, comment_bridge_end};
@@ -1131,9 +1133,8 @@ where
             if list_follower_wrap == Some(PostListFollowerWrap::Stash) {
                 stack.arm_wikidot_stash_br();
             }
-            if let Some((chrome, blank, equation)) = parser.take_wikidot_anchor_capture()
-            {
-                stack.arm_wikidot_anchor_capture(chrome, blank, equation);
+            if let Some(capture) = parser.take_wikidot_anchor_capture() {
+                stack.arm_wikidot_anchor_capture(capture);
             }
             if parser.take_crossed_collapsible_tail() {
                 stack.mark_crossed_collapsible_tail();

@@ -413,7 +413,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_cell_row_scan: RefCell<HashMap<WikidotCellRowScanKey, bool>>,
     wikidot_table_scan_index: Option<Rc<WikidotTableScanIndex>>,
     wikidot_table_region_end_memo: RefCell<HashMap<WikidotTableRegionScanKey, usize>>,
-    wikidot_div_stream_marks: BTreeMap<usize, (u32, u32, u32, u32, u32)>,
+    wikidot_div_stream_marks: BTreeMap<usize, wikidot_state::WikidotDivStreamMark>,
     wikidot_block_pairs: block_pairs::WikidotBlockPairs,
     wikidot_line_runs: block_pairs::WikidotLineRuns,
     full_text_lowered: Option<Rc<str>>,
@@ -470,7 +470,7 @@ pub(super) struct ParseCursorState<'t> {
     boundary_ejection: BlockBoundaryEjectionState<'t>,
     wikidot_list_anchor_chromes: Vec<(usize, Element<'t>)>,
     wikidot_list_anchor_unstarred: Vec<(usize, bool)>,
-    wikidot_anchor_capture: Option<(Option<Element<'t>>, bool, bool)>,
+    wikidot_anchor_capture: Option<super::paragraph::WikidotAnchorCapture<'t>>,
     wikidot_tail_mode_start: Option<usize>,
     wikidot_pending_tail_chromes: Vec<Element<'t>>,
     wikidot_enclosing_list_numbered: Vec<bool>,
@@ -3291,12 +3291,14 @@ impl<'r, 't> Parser<'r, 't> {
         self.shared_parse_store
             .cursor
             .borrow_mut()
-            .wikidot_anchor_capture = Some((chrome, blank, equation));
+            .wikidot_anchor_capture = Some(super::paragraph::WikidotAnchorCapture::new(
+            chrome, blank, equation,
+        ));
     }
 
     pub(crate) fn take_wikidot_anchor_capture(
         &self,
-    ) -> Option<(Option<Element<'t>>, bool, bool)> {
+    ) -> Option<super::paragraph::WikidotAnchorCapture<'t>> {
         self.shared_parse_store
             .cursor
             .borrow_mut()

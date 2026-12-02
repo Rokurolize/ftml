@@ -2054,7 +2054,7 @@ fn join_continued_lines(
             } else if wikidot_compatibility
                 && (wikidot_continued_literal_block_opener(&text[index + 1..])
                     || (buffer.len() > 1
-                        && !buffer.as_bytes()[..buffer.len() - 1].ends_with(b"\\")
+                        && buffer.as_bytes().iter().rev().nth(1) != Some(&b'\\')
                         && wikidot_continued_math_opener_with_body(&text[index + 1..])))
             {
                 let removed = buffer.pop();

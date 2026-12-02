@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::id_prefix::{is_id_whitespace, isolate_ids};
+use crate::id_prefix::{isolate_ids, isolate_ids_filtered};
 use crate::parsing::rule::impls::contains_wikidot_code_token;
 use crate::parsing::{ParseError, ParseErrorKind, Parser, parse_boolean};
 use crate::settings::WikitextSettings;
@@ -201,48 +201,11 @@ fn replace_interior_anchor_href_controls<'t>(
 }
 
 fn isolate_ids_preserving_interior_c0(id_string: &str) -> String {
-    const PREFIX: &str = "u-";
-    if id_string.is_empty() {
-        return String::new();
-    }
-
-    let mut collapsed = String::with_capacity(id_string.len());
-    let mut pending_space = false;
-    let mut started = false;
-    for (index, ch) in id_string.char_indices() {
-        if is_id_whitespace(ch) {
-            if started {
-                pending_space = true;
-            }
-            continue;
-        }
-        if is_stripped_attribute_control(ch)
+    isolate_ids_filtered(id_string, |index, ch| {
+        !(is_stripped_attribute_control(ch)
             && !matches!(ch, '\u{001B}' | '\u{007F}')
-            && !is_interior_c0_control(id_string, index, ch)
-        {
-            continue;
-        }
-        if pending_space {
-            collapsed.push(' ');
-            pending_space = false;
-        }
-        started = true;
-        collapsed.push(ch);
-    }
-    if collapsed.is_empty() {
-        return PREFIX.to_owned();
-    }
-    if id_string.starts_with(PREFIX) {
-        return collapsed;
-    }
-
-    let mut isolated_ids = String::with_capacity(collapsed.len() + PREFIX.len() + 1);
-    isolated_ids.push_str(PREFIX);
-    if id_string.starts_with(is_id_whitespace) {
-        isolated_ids.push(' ');
-    }
-    isolated_ids.push_str(&collapsed);
-    isolated_ids
+            && !is_interior_c0_control(id_string, index, ch))
+    })
 }
 
 fn wikidot_block_attribute_control_preservation(

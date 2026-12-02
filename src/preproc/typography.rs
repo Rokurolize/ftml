@@ -533,7 +533,7 @@ fn typography_owner_ranges(text: &str) -> Vec<Range<usize>> {
     ranges.extend(wikidot_local_link_separator_ranges(text));
     let tokenization = crate::tokenize(text);
     collect_link_ranges(tokenization.tokens(), &mut ranges, false);
-    merge_ranges(ranges)
+    super::merge_sorted_ranges(ranges)
 }
 
 fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
@@ -547,7 +547,7 @@ fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
     if !wikidot {
         ranges.extend(native_head_value_ranges(text));
     }
-    merge_ranges(ranges)
+    super::merge_sorted_ranges(ranges)
 }
 
 fn wikidot_inline_math_ranges(text: &str) -> Vec<Range<usize>> {
@@ -869,11 +869,11 @@ fn substitute_wikidot_impl(text: &mut String, defer_conditionals: bool) {
         let digit_spaces = digit_space_positions(text);
         let mut protected_ranges = typography_protected_ranges(text, true);
         protected_ranges.extend(wikidot_url_boundary_space_ranges(text));
-        protected_ranges = merge_ranges(protected_ranges);
+        protected_ranges = super::merge_sorted_ranges(protected_ranges);
         if replace_number_spaces(text, &protected_ranges, &digit_spaces) {
             protected_ranges = typography_protected_ranges(text, true);
             protected_ranges.extend(wikidot_url_boundary_space_ranges(text));
-            protected_ranges = merge_ranges(protected_ranges);
+            protected_ranges = super::merge_sorted_ranges(protected_ranges);
         }
         replace_unit_spaces(text, &protected_ranges);
     }
@@ -1080,7 +1080,7 @@ fn replace_wikidot_ellipsis_deferring(text: &mut String, buffer: &mut String) {
             .into_iter()
             .filter(|range| text[range.start..].starts_with(['.', ' '])),
     );
-    let protected_ranges = merge_ranges(protected_ranges);
+    let protected_ranges = super::merge_sorted_ranges(protected_ranges);
     replace_ellipsis_outside_ranges(text, buffer, &protected_ranges);
 }
 
@@ -1393,25 +1393,10 @@ fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<
     }
 
     collect_link_ranges(tokens, &mut ranges, wikidot);
-    ranges = merge_ranges(ranges);
+    ranges = super::merge_sorted_ranges(ranges);
     let literal_ranges = ranges.clone();
     collect_math_ranges(tokens, text, &literal_ranges, &mut ranges, wikidot);
-    merge_ranges(ranges)
-}
-
-fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
-    ranges.sort_unstable_by_key(|range| (range.start, range.end));
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-    for range in ranges {
-        if let Some(previous) = merged.last_mut()
-            && range.start <= previous.end
-        {
-            previous.end = previous.end.max(range.end);
-        } else {
-            merged.push(range);
-        }
-    }
-    merged
+    super::merge_sorted_ranges(ranges)
 }
 
 fn collect_link_ranges(

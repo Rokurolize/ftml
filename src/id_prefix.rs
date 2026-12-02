@@ -22,7 +22,10 @@ pub(crate) fn is_id_whitespace(character: char) -> bool {
     character.is_ascii() && character.is_whitespace()
 }
 
-pub fn isolate_ids(id_string: &str) -> String {
+pub(crate) fn isolate_ids_filtered(
+    id_string: &str,
+    mut keep: impl FnMut(usize, char) -> bool,
+) -> String {
     const PREFIX: &str = "u-";
     if id_string.is_empty() {
         return String::new();
@@ -31,11 +34,14 @@ pub fn isolate_ids(id_string: &str) -> String {
     let mut collapsed = String::with_capacity(id_string.len());
     let mut pending_space = false;
     let mut started = false;
-    for ch in id_string.chars() {
+    for (index, ch) in id_string.char_indices() {
         if is_id_whitespace(ch) {
             if started {
                 pending_space = true;
             }
+            continue;
+        }
+        if !keep(index, ch) {
             continue;
         }
         if pending_space {
@@ -61,6 +67,10 @@ pub fn isolate_ids(id_string: &str) -> String {
     }
     isolated_ids.push_str(&collapsed);
     isolated_ids
+}
+
+pub fn isolate_ids(id_string: &str) -> String {
+    isolate_ids_filtered(id_string, |_, _| true)
 }
 
 #[test]

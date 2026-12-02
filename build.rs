@@ -99,26 +99,52 @@ fn env_commit_hash(variable: &str) -> Option<String> {
 }
 
 fn print_git_rerun_paths(manifest_dir: &Path) {
+    println!("cargo:rerun-if-changed=build.rs");
+
     let Some(git_dir) = git_dir(manifest_dir) else {
         return;
     };
 
+    let common_dir = git_common_dir(&git_dir);
     let head_path = git_dir.join("HEAD");
-    println!("cargo:rerun-if-changed={}", head_path.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        git_dir.join("packed-refs").display()
-    );
+    if head_path.exists() {
+        println!("cargo:rerun-if-changed={}", head_path.display());
+    }
+    let packed_refs = common_dir.join("packed-refs");
+    if packed_refs.exists() {
+        println!("cargo:rerun-if-changed={}", packed_refs.display());
+    }
 
     let Ok(head) = fs::read_to_string(head_path) else {
         return;
     };
 
     if let Some(reference) = head.trim().strip_prefix("ref: ") {
-        println!(
-            "cargo:rerun-if-changed={}",
-            git_dir.join(reference).display()
-        );
+        let common_ref = common_dir.join(reference);
+        if common_ref.exists() {
+            println!("cargo:rerun-if-changed={}", common_ref.display());
+        } else {
+            let local_ref = git_dir.join(reference);
+            if local_ref.exists() {
+                println!("cargo:rerun-if-changed={}", local_ref.display());
+            }
+        }
+    }
+}
+
+fn git_common_dir(git_dir: &Path) -> PathBuf {
+    let Ok(common) = fs::read_to_string(git_dir.join("commondir")) else {
+        return git_dir.to_path_buf();
+    };
+    let trimmed = common.trim();
+    if trimmed.is_empty() {
+        return git_dir.to_path_buf();
+    }
+    let path = PathBuf::from(trimmed);
+    if path.is_absolute() {
+        path
+    } else {
+        git_dir.join(path)
     }
 }
 

@@ -1,17 +1,19 @@
 """Shared helpers for the Text_Highlighter table transcribers.
 
 Reads tables_<LANG>.json (see parse_tables.py) for the 13 Wikidot code
-languages and validates/rewrites rule alternatives. The emitter transcribes
-the snapshot Wikidot vendors (see README.md):
-  E4: javascript gains the pre-2007 `regexp` region (removed upstream in 2007).
-  E5: css loses the `mlcomment` region (added upstream in 2008).
-Non-portable rule alternatives are replaced by never-matching placeholders
-with identical group counts and reimplemented as custom matchers in the
-Rust engine (see CUSTOM_RULES).
+languages and validates/rewrites rule alternatives. The transcribed PEAR
+snapshot predates upstream's javascript regexp-region removal and css
+mlcomment-region addition. Non-portable rule alternatives are replaced by
+never-matching placeholders with identical group counts and reimplemented as
+custom matchers in the Rust engine (see CUSTOM_RULES).
 """
 import json
 import os
 import re
+
+UPSTREAM_COMMIT = "0fab9c0"
+UPSTREAM_ARCHIVE_URL = "https://codeload.github.com/pear/Text_Highlighter/tar.gz/0fab9c0"
+UPSTREAM_ARCHIVE_SHA256 = "94986c7af5a2bd31501f3c47c39c4d3a2796e6115b1d2cf7e37c78e90fddad83"
 
 LANGS = ['PHP', 'HTML', 'JAVASCRIPT', 'XML', 'SQL', 'CPP', 'DIFF',
          'RUBY', 'PERL', 'PYTHON', 'JAVA', 'CSS', 'DTD']

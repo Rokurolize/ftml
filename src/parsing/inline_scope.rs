@@ -8926,8 +8926,8 @@ fn is_wikidot_heading(element: &Element<'_>) -> bool {
     )
 }
 
-/// A heading block start closes every open element but keeps the inline stack,
-/// so an inline scope crossing into
+/// A heading block start closes every open element but keeps the inline stack
+/// (docs/WikidotInlineNesting.md, stage 2), so an inline scope crossing into
 /// a heading is closed before the heading and the label reopens it inside the
 /// heading. Live's closed copy carries the scope's pending run plus two
 /// block-edge breaks (muse-probe-fu82b-li-cross-anchorline-text:

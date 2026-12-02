@@ -203,7 +203,7 @@ pub fn collect_consume_keep_split<'r, 't>(
     let collection = collect(parser, rule, closes, invalids, kind, |parser| {
         // A list marker that begins its source line is a block boundary: live
         // closes an open inline span/size scope there and reopens it for the
-        // next item (saved pages
+        // next item (docs/WikidotInlineNesting.md stage 2; saved pages
         // muse-probe-cop-b22-*). A gate consumed by this list-item or
         // definition-list value collect therefore joins its body item lines
         // into the surrounding run even while an inline scope is open.

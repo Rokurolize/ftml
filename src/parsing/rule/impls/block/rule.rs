@@ -24,12 +24,8 @@ use super::parser::{
     WikidotHeadSpaceRegion, head_seam_forms_block, head_word_never_resolves,
 };
 use super::{
-    BlockRule,
-    blocks::{
-        BLOCK_COLLAPSIBLE, BLOCK_DIV, BLOCK_EMBED, BLOCK_EMBED_AUDIO, BLOCK_EMBED_VIDEO,
-        BLOCK_HTML, BLOCK_IFTAGS, BLOCK_NOTE, BLOCK_SPAN, BLOCK_TABVIEW,
-        iftags_head_keeps_inline_body,
-    },
+    BlockKind, BlockRule,
+    blocks::{BLOCK_SPAN, iftags_head_keeps_inline_body},
 };
 use crate::parsing::inline_scope::WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE;
 use crate::parsing::parser::QuoteBodyLineStatus;
@@ -426,7 +422,7 @@ fn preserves_preceding_line_break<'r, 't>(
 where
     'r: 't,
 {
-    block_rule.name == BLOCK_IFTAGS.name && iftags_head_keeps_inline_body(parser)
+    block_rule.kind == BlockKind::IfTags && iftags_head_keeps_inline_body(parser)
 }
 
 fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
@@ -450,7 +446,11 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
             return Ok(false);
         }
 
-        let crate::parsing::rule::impls::block::BlockHeadName { name, had_segment: segment, .. } = parser.get_block_name(false)?;
+        let crate::parsing::rule::impls::block::BlockHeadName {
+            name,
+            had_segment: segment,
+            ..
+        } = parser.get_block_name(false)?;
 
         let block =
             block_for_head_word(parser, &name, matches!(name, Cow::Borrowed(_)), segment);
@@ -458,34 +458,37 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
             Some(block_rule) => Ok(block_rule.accepts_newlines_outside_body
                 && block_rule_enabled(parser, block_rule)
                 && !(parser.settings().layout.legacy()
-                    && (block_rule.name == BLOCK_EMBED.name
-                        || block_rule.name == BLOCK_EMBED_AUDIO.name))
+                    && matches!(
+                        block_rule.kind,
+                        BlockKind::Embed | BlockKind::EmbedAudio
+                    ))
                 // L85: a break before an explicit list survives (live keeps
                 // it: R1, l-ul-li-closein); native lists still skip.
                 && !(parser.settings().layout.legacy() && block_rule.is_list_container())
                 && !(parser.settings().layout.legacy()
                     && parser.wikidot_format_collection_body()
-                    && block_rule.name == BLOCK_DIV.name)
+                    && block_rule.kind == BlockKind::Div)
                 // L85 scope-5: live keeps the break before an align block in
                 // item bodies (li-align-contained; family-uniform per ruling
                 // treatment, only [[=]] directly probed).
                 && !(parser.settings().layout.legacy()
                     && parser.wikidot_li_inside_item_body()
                     && matches!(
-                        block_rule.name,
-                        "block-align-center"
-                            | "block-align-justify"
-                            | "block-align-left"
-                            | "block-align-right"
+                        block_rule.kind,
+                        BlockKind::AlignCenter
+                            | BlockKind::AlignJustify
+                            | BlockKind::AlignLeft
+                            | BlockKind::AlignRight
                     ))
                 // Live keeps the single separator newline before a tabview
                 // when a bare block precedes it (the break renders as a
                 // bare `<br>`; gather publishes the block-adjacency as
                 // `wikidot_line_follows_block`). Saved-page probes
                 // muse-probe-tvp-o3-ad, muse-probe-tfp-ad7/ad9/w14.
-                && !(block_rule.name == BLOCK_TABVIEW.name && parser.wikidot_line_follows_block())
+                && !(block_rule.kind == BlockKind::TabView
+                    && parser.wikidot_line_follows_block())
                 && !preserves_preceding_line_break(parser, block_rule)
-                && !(quote_body && block_rule.name != BLOCK_NOTE.name)),
+                && !(quote_body && block_rule.kind != BlockKind::Note)),
             None => Ok(false),
         }
     });
@@ -673,19 +676,20 @@ fn wikidot_literal_css_module(elements: &Elements<'_>) -> bool {
 }
 
 fn block_rule_enabled(parser: &Parser<'_, '_>, block_rule: &BlockRule) -> bool {
-    if block_rule.name == BLOCK_EMBED_VIDEO.name
-        || block_rule.name == BLOCK_EMBED_AUDIO.name
-    {
+    if matches!(
+        block_rule.kind,
+        BlockKind::EmbedVideo | BlockKind::EmbedAudio
+    ) {
         return parser.settings().layout.legacy();
     }
-    block_rule.name != BLOCK_HTML.name
+    block_rule.kind != BlockKind::Html
         || parser.settings().enable_html_blocks
         || parser.settings().layout.legacy()
 }
 
 fn wikidot_space_only_head_fails<'r, 't>(
     parser: &Parser<'r, 't>,
-    block_name: &str,
+    block_kind: BlockKind,
     opener_start: usize,
     flag_star: bool,
 ) -> bool
@@ -693,25 +697,25 @@ where
     'r: 't,
 {
     let single_separator = matches!(
-        block_name,
-        "block-span"
-            | "block-anchor"
-            | "block-list-unordered"
-            | "block-list-ordered"
-            | "block-list-item"
-            | "block-bibliography"
-            | "block-user"
-            | "block-footnote-block"
-            | "block-ruby"
+        block_kind,
+        BlockKind::Span
+            | BlockKind::Anchor
+            | BlockKind::ListUnordered
+            | BlockKind::ListOrdered
+            | BlockKind::ListItem
+            | BlockKind::Bibliography
+            | BlockKind::User
+            | BlockKind::FootnoteBlock
+            | BlockKind::Ruby
     );
     let any_whitespace = matches!(
-        block_name,
-        "block-footnote"
-            | "block-note"
-            | "block-align-left"
-            | "block-align-right"
-            | "block-align-center"
-            | "block-align-justify"
+        block_kind,
+        BlockKind::Footnote
+            | BlockKind::Note
+            | BlockKind::AlignLeft
+            | BlockKind::AlignRight
+            | BlockKind::AlignCenter
+            | BlockKind::AlignJustify
     );
     if !single_separator && !any_whitespace {
         return false;
@@ -760,19 +764,22 @@ where
 
 fn wikidot_scored_div_body_suppresses_block(
     parser: &Parser<'_, '_>,
-    block_name: &str,
+    block_kind: BlockKind,
     opener_start: usize,
 ) -> bool {
     if matches!(
-        block_name,
-        "block-align-left"
-            | "block-align-right"
-            | "block-align-center"
-            | "block-align-justify"
+        block_kind,
+        BlockKind::AlignLeft
+            | BlockKind::AlignRight
+            | BlockKind::AlignCenter
+            | BlockKind::AlignJustify
     ) {
         return parser.wikidot_in_scored_div_direct_body();
     }
-    if matches!(block_name, "block-tabview" | "block-tab" | "block-gallery") {
+    if matches!(
+        block_kind,
+        BlockKind::TabView | BlockKind::Tab | BlockKind::Gallery
+    ) {
         return parser.wikidot_scored_div_first_line_suppresses_at(opener_start);
     }
     false
@@ -879,12 +886,12 @@ where
     }
     if parser.settings().layout.legacy()
         && matches!(
-            block.name,
-            "block-tabview"
-                | "block-align-left"
-                | "block-align-right"
-                | "block-align-center"
-                | "block-align-justify"
+            block.kind,
+            BlockKind::TabView
+                | BlockKind::AlignLeft
+                | BlockKind::AlignRight
+                | BlockKind::AlignCenter
+                | BlockKind::AlignJustify
         )
         && parser.wikidot_scored_join_head(block_opener_start)
     {
@@ -892,15 +899,15 @@ where
     }
     if parser.settings().layout.legacy()
         && matches!(
-            block.name,
-            "block-div"
-                | "block-table"
-                | "block-tabview"
-                | "block-note"
-                | "block-align-left"
-                | "block-align-right"
-                | "block-align-center"
-                | "block-align-justify"
+            block.kind,
+            BlockKind::Div
+                | BlockKind::Table
+                | BlockKind::TabView
+                | BlockKind::Note
+                | BlockKind::AlignLeft
+                | BlockKind::AlignRight
+                | BlockKind::AlignCenter
+                | BlockKind::AlignJustify
         )
         && parser.fused_name_residual().is_some_and(|position| {
             position > opener_start && position <= parser.current().span.start
@@ -912,39 +919,39 @@ where
     if parser.settings().layout.legacy()
         && spaced_name
         && matches!(
-            block.name,
-            "block-bibliography"
-                | "block-button"
-                | "block-date"
-                | "block-equation-ref"
-                | "block-file"
-                | "block-footnote"
-                | "block-gallery"
-                | "block-iframe"
-                | "block-image"
-                | "block-math"
-                | "block-size"
-                | "block-toc"
+            block.kind,
+            BlockKind::Bibliography
+                | BlockKind::Button
+                | BlockKind::Date
+                | BlockKind::EquationRef
+                | BlockKind::File
+                | BlockKind::Footnote
+                | BlockKind::Gallery
+                | BlockKind::Iframe
+                | BlockKind::Image
+                | BlockKind::Math
+                | BlockKind::Size
+                | BlockKind::TableOfContents
         )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
-        && block.name == "block-embedvideo"
+        && block.kind == BlockKind::EmbedVideo
         && spaced_name
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
-        && block.name == "block-tab"
+        && block.kind == BlockKind::Tab
         && !parser.accepts_partial_here(crate::tree::AcceptsPartial::Tab)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
-        && block.name == "block-tabview"
+        && block.kind == BlockKind::TabView
         && parser.accepts_partial_here(crate::tree::AcceptsPartial::Tab)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -952,8 +959,8 @@ where
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
         && matches!(
-            block.name,
-            "block-table-cell-regular" | "block-table-cell-header"
+            block.kind,
+            BlockKind::TableCellRegular | BlockKind::TableCellHeader
         )
         && parser.in_wikidot_advanced_table_cell_body()
         && !parser.accepts_partial_here(crate::tree::AcceptsPartial::TableCell)
@@ -974,13 +981,13 @@ where
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
         && parent_rule.name() == "list"
-        && matches!(block.name, "block-div" | "block-collapsible")
+        && matches!(block.kind, BlockKind::Div | BlockKind::Collapsible)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
-        && block.name == "block-collapsible"
+        && block.kind == BlockKind::Collapsible
         && (spaced_name
             || parent_rule.name() == "block-collapsible"
             || parser.in_wikidot_collapsible())
@@ -989,12 +996,12 @@ where
     }
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
-        && block.name == "block-user"
+        && block.kind == BlockKind::User
         && spaced_name
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    if wikidot_scored_div_body_suppresses_block(parser, block.name, block_opener_start) {
+    if wikidot_scored_div_body_suppresses_block(parser, block.kind, block_opener_start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -1002,14 +1009,14 @@ where
         && in_head
         && wikidot_space_only_head_fails(
             parser,
-            block.name,
+            block.kind,
             block_opener_start,
             flag_star,
         )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    if block.name == "block-note"
+    if block.kind == BlockKind::Note
         && parser.settings().layout.legacy()
         && in_head
         && !parser.discarding_hidden_body()
@@ -1036,7 +1043,8 @@ where
     // The Wikidot [[html]] body is raw source captured from the byte after the
     // opener, so the space that follows a head-less opener belongs to the body
     // and must not be consumed by the generic block-head spacing rule.
-    let raw_opener_body = parser.settings().layout.legacy() && block.name == "block-html";
+    let raw_opener_body =
+        parser.settings().layout.legacy() && block.kind == BlockKind::Html;
     if !raw_opener_body {
         parser.get_optional_space()?;
     }
@@ -1063,15 +1071,15 @@ where
     );
     if result.is_ok()
         && matches!(
-            block.name,
-            "block-div"
-                | "block-table"
-                | "block-tabview"
-                | "block-note"
-                | "block-align-left"
-                | "block-align-right"
-                | "block-align-center"
-                | "block-align-justify"
+            block.kind,
+            BlockKind::Div
+                | BlockKind::Table
+                | BlockKind::TabView
+                | BlockKind::Note
+                | BlockKind::AlignLeft
+                | BlockKind::AlignRight
+                | BlockKind::AlignCenter
+                | BlockKind::AlignJustify
         )
         && let Some(position) = parser.fused_name_residual()
         && position > opener_start
@@ -1143,9 +1151,9 @@ impl BlockFailureMemoization {
             && parser.native_blockquote_depth().is_none();
         BlockFailureMemoization {
             wikijump_deterministic: !parser.settings().layout.legacy() && visible_body,
-            wikidot_tabview: wikidot_cache_context && block.name == BLOCK_TABVIEW.name,
+            wikidot_tabview: wikidot_cache_context && block.kind == BlockKind::TabView,
             wikidot_collapsible: wikidot_cache_context
-                && block.name == BLOCK_COLLAPSIBLE.name
+                && block.kind == BlockKind::Collapsible
                 && !parser.in_wikidot_collapsible(),
             depth: parser.depth(),
         }
@@ -1190,9 +1198,9 @@ impl BlockFailureMemoization {
         error: &ParseError,
     ) {
         let deterministic_failure = error.kind() == ParseErrorKind::EndOfInput
-            || block.name == "block-table-row"
+            || block.kind == BlockKind::TableRow
                 && error.kind() == ParseErrorKind::TableRowContainsNonCell
-            || block.name == BLOCK_TABVIEW.name
+            || block.kind == BlockKind::TabView
                 && matches!(
                     error.kind(),
                     ParseErrorKind::TabViewEmpty | ParseErrorKind::TabViewContainsNonTab
@@ -1227,19 +1235,19 @@ fn wikidot_block_has_physical_line_ownership(
 ) -> bool {
     let in_footnote = parser.in_footnote() || parent_rule.name() == "block-footnote";
     if parser.in_native_blockquote_line()
-        || (in_footnote && block.name != "block-tabview")
+        || (in_footnote && block.kind != BlockKind::TabView)
     {
         return true;
     }
 
     let needs_line_owner = matches!(
-        block.name,
-        "block-code"
-            | "block-math"
-            | "block-module"
-            | "block-bibliography"
-            | "block-tabview"
-            | "block-toc"
+        block.kind,
+        BlockKind::Code
+            | BlockKind::Math
+            | BlockKind::Module
+            | BlockKind::Bibliography
+            | BlockKind::TabView
+            | BlockKind::TableOfContents
     );
     if !needs_line_owner {
         return true;

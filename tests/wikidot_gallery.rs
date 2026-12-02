@@ -280,7 +280,7 @@ fn residual_opener_keeps_gallery_typed_and_owns_the_following_paragraph() {
         GallerySelection::CurrentPageFiles
     ));
     assert!(
-        extra_opener.body.ends_with("</div><p>]<br>\nAFTER</p>"),
+        extra_opener.body.ends_with("</div><p>]<br />\nAFTER</p>"),
         "{}",
         extra_opener.body,
     );

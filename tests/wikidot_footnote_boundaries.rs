@@ -52,12 +52,12 @@ fn render_for_layout(source: &str, layout: Layout) -> String {
 }
 
 const REFERENCE_1: &str = concat!(
-    r#"<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">"#,
+    r#"<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">"#,
     "1</a></sup>",
 );
 
 const REFERENCE_2: &str = concat!(
-    r#"<sup class="footnoteref"><a id="footnoteref-2" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-2&#39;)">"#,
+    r#"<sup class="footnoteref"><a id="footnoteref-2" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-2')">"#,
     "2</a></sup>",
 );
 
@@ -65,18 +65,18 @@ const FOOTER_START: &str =
     r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#;
 
 const FOOTER_1: &str = concat!(
-    r#"<div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">"#,
+    r#"<div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">"#,
     "1</a>. v7 body</div>",
 );
 
 const FOOTER_2: &str = concat!(
-    r#"<div class="footnote-footer" id="footnote-2"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-2&#39;)">"#,
+    r#"<div class="footnote-footer" id="footnote-2"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-2')">"#,
     "2</a>. end</div>",
 );
 
 fn single_footnote(body: &str) -> String {
     format!(
-        "<p>{REFERENCE_1}</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. {body}</div></div>",
+        "<p>{REFERENCE_1}</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. {body}</div></div>",
     )
 }
 
@@ -87,12 +87,12 @@ fn wikidot_footnote_drops_block_owned_trailing_break_after_code() {
     assert_eq!(
         render_wikidot("A[[footnote]]X[[/footnote]]").0,
         format!(
-            "<p>A{REFERENCE_1}</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. X</div></div>"
+            "<p>A{REFERENCE_1}</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. X</div></div>"
         ),
     );
     assert_eq!(
         render_for_layout("[[code]]\nX\n[[/code]]", Layout::Wikidot),
-        "<div class=\"code\"><pre><code>X</code></pre></div>",
+        "<div class=\"code\">\n<pre><code>X</code></pre></div>",
     );
     let wikijump = render_for_layout(source, Layout::Wikijump);
     assert!(wikijump.contains("<wj-code "), "{wikijump}");
@@ -106,7 +106,7 @@ fn wikidot_footnote_drops_block_owned_trailing_break_after_code() {
     assert_eq!(
         wikidot,
         format!(
-            "<p>A{REFERENCE_1}</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. <div class=\"code\"><pre><code>X</code></pre></div></div></div>"
+            "<p>A{REFERENCE_1}</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<div class=\"code\">\n<pre><code>X</code></pre></div></div></div>"
         ),
     );
 }
@@ -124,7 +124,7 @@ fn v7_case_variants_remain_literal_and_do_not_consume_numbering() {
     assert_eq!(
         html,
         format!(
-            "<p>[[FOOTNOTE]]v7 body[[/FOOTNOTE]]</p><p>[[FOOTNOTEBLOCK]]</p><p>lower{REFERENCE_1}</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. numbered</div></div>",
+            "<p>[[FOOTNOTE]]v7 body[[/FOOTNOTE]]</p><p>[[FOOTNOTEBLOCK]]</p><p>lower{REFERENCE_1}</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. numbered</div></div>",
         ),
     );
 }
@@ -195,7 +195,7 @@ fn complete_v7_footnote_family_matches_live_controls() {
             "footnote-nesting-same-feature",
             "[[footnote]][[footnote]]nested[[/footnote]][[/footnote]]",
             format!(
-                "<p>{REFERENCE_1}[[/footnote]]</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. [[footnote]]nested</div></div>",
+                "<p>{REFERENCE_1}[[/footnote]]</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. [[footnote]]nested</div></div>",
             ),
         ),
         (
@@ -207,7 +207,7 @@ fn complete_v7_footnote_family_matches_live_controls() {
             "footnote-invalid-overlap",
             "[[footnote]]outer [[bold]]inner[[/footnote]][[/bold]]",
             format!(
-                "<p>{REFERENCE_1}[[/bold]]</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. outer [[bold]]inner</div></div>",
+                "<p>{REFERENCE_1}[[/bold]]</p>{FOOTER_START}<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. outer [[bold]]inner</div></div>",
             ),
         ),
     ] {

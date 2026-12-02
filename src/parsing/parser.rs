@@ -202,6 +202,97 @@ impl std::hash::Hasher for FastUsizeHasher {
     }
 }
 
+#[derive(Debug, Default, Clone)]
+pub(super) struct FastMemoHasher(u64);
+
+impl FastMemoHasher {
+    #[inline]
+    fn mix(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl std::hash::Hasher for FastMemoHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        while bytes.len() >= 8 {
+            let (head, rest) = bytes.split_at(8);
+            self.mix(u64::from_le_bytes(head.try_into().unwrap()));
+            bytes = rest;
+        }
+        if bytes.len() >= 4 {
+            let (head, rest) = bytes.split_at(4);
+            self.mix(u64::from(u32::from_le_bytes(head.try_into().unwrap())));
+            bytes = rest;
+        }
+        if bytes.len() >= 2 {
+            let (head, rest) = bytes.split_at(2);
+            self.mix(u64::from(u16::from_le_bytes(head.try_into().unwrap())));
+            bytes = rest;
+        }
+        if let Some(&byte) = bytes.first() {
+            self.mix(u64::from(byte));
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, value: u8) {
+        self.mix(u64::from(value));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, value: u16) {
+        self.mix(u64::from(value));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, value: u32) {
+        self.mix(u64::from(value));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.mix(value);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.mix(value as u64);
+    }
+
+    #[inline]
+    fn write_i8(&mut self, value: i8) {
+        self.mix(value as u64);
+    }
+
+    #[inline]
+    fn write_i16(&mut self, value: i16) {
+        self.mix(value as u64);
+    }
+
+    #[inline]
+    fn write_i32(&mut self, value: i32) {
+        self.mix(value as u64);
+    }
+
+    #[inline]
+    fn write_i64(&mut self, value: i64) {
+        self.mix(value as u64);
+    }
+
+    #[inline]
+    fn write_isize(&mut self, value: isize) {
+        self.mix(value as u64);
+    }
+}
+
+pub(super) type FastMemoMap<K, V> =
+    HashMap<K, V, std::hash::BuildHasherDefault<FastMemoHasher>>;
 type FastUsizeMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<FastUsizeHasher>>;
 type BlockEndOutcomeBuckets =
     Vec<((&'static str, BlockEndScanContext), FastUsizeMap<u8>)>;
@@ -452,14 +543,14 @@ pub(super) struct SharedParseStore<'t> {
 #[derive(Debug, Default)]
 pub(super) struct ScanMemoCache<'t> {
     peak_depth: Cell<usize>,
-    rule_attempt_failures: HashMap<RuleAttemptKey, (ParseError, usize)>,
+    rule_attempt_failures: FastMemoMap<RuleAttemptKey, (ParseError, usize)>,
     rule_attempt_failure_positions: Vec<bool>,
     rule_attempt_successes:
-        HashMap<(RuleAttemptKey, u64), (RuleAttemptSuccess<'t>, usize, u64)>,
+        FastMemoMap<(RuleAttemptKey, u64), (RuleAttemptSuccess<'t>, usize, u64)>,
     rule_attempt_success_positions: Vec<bool>,
     rule_attempt_success_tokens: usize,
     rule_attempt_success_clock: u64,
-    body_walk_failures: HashMap<BodyWalkKey, usize>,
+    body_walk_failures: FastMemoMap<BodyWalkKey, usize>,
     body_walk_failure_positions: Vec<bool>,
     body_end_outcomes: BlockEndOutcomeBuckets,
     wikidot_composite_span_close: Vec<(BlockEndScanContext, FastUsizeMap<bool>)>,
@@ -467,7 +558,7 @@ pub(super) struct ScanMemoCache<'t> {
     composite_span_close_scan_token_visits: Cell<usize>,
     underclosed_block_failures: BTreeMap<(&'static str, usize), ()>,
     deterministic_block_failures: BTreeMap<(&'static str, usize), ParseError>,
-    recursion_depth_failures: HashMap<RecursionDepthFailureKey, ParseError>,
+    recursion_depth_failures: FastMemoMap<RecursionDepthFailureKey, ParseError>,
     partial_rejections: BTreeMap<PartialRejectionKey, ParseError>,
     wikidot_tabview_failures: BTreeMap<(usize, bool, bool), ParseError>,
     wikidot_collapsible_failures: BTreeMap<(usize, bool), ParseError>,
@@ -476,10 +567,10 @@ pub(super) struct ScanMemoCache<'t> {
     raw_escapes_cache: Option<Vec<crate::wikidot_raw_escape::RawEscape>>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
-    wikidot_cell_closer_reaches_row: RefCell<HashMap<usize, bool>>,
-    wikidot_cell_row_scan: RefCell<HashMap<WikidotCellRowScanKey, bool>>,
+    wikidot_cell_closer_reaches_row: RefCell<FastUsizeMap<bool>>,
+    wikidot_cell_row_scan: RefCell<FastMemoMap<WikidotCellRowScanKey, bool>>,
     wikidot_table_scan_index: Option<Rc<WikidotTableScanIndex>>,
-    wikidot_table_region_end_memo: RefCell<HashMap<WikidotTableRegionScanKey, usize>>,
+    wikidot_table_region_end_memo: RefCell<FastMemoMap<WikidotTableRegionScanKey, usize>>,
     wikidot_div_stream_marks: BTreeMap<usize, wikidot_state::WikidotDivStreamMark>,
     wikidot_block_pairs: block_pairs::WikidotBlockPairs,
     wikidot_line_runs: block_pairs::WikidotLineRuns,
@@ -491,8 +582,7 @@ pub(super) struct ScanMemoCache<'t> {
     literal_ranges: Option<Vec<Range<usize>>>,
     pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
-    pub(super) block_close_named_scans:
-        std::collections::HashMap<&'static str, (usize, Option<usize>)>,
+    pub(super) block_close_named_scans: FastMemoMap<&'static str, (usize, Option<usize>)>,
     pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
     pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
     pub(super) unmatched_close_scan: super::unmatched_close_scan::UnmatchedCloseScanCache,
@@ -4286,32 +4376,29 @@ impl<'r, 't> Parser<'r, 't> {
             self.success_boundary_key(rule),
         );
         let mut cache = self.shared_parse_store.memos.borrow_mut();
-        let plain = cache
+        let next_tick = cache.rule_attempt_success_clock + 1;
+        let max_depth = self.max_recursion_depth;
+        let depth = self.depth;
+        let (success, height) = if let Some(entry) = cache
             .rule_attempt_successes
-            .get(&key)
-            .filter(|(_, height, _)| self.depth + height <= self.max_recursion_depth)
-            .map(|_| key);
-        let found_key = plain.or_else(|| {
+            .get_mut(&key)
+            .filter(|(_, height, _)| depth + *height <= max_depth)
+        {
+            entry.2 = next_tick;
+            (entry.0.clone(), entry.1)
+        } else {
             let at_depth = (
                 RuleAttemptKey {
-                    depth: Some(self.depth),
+                    depth: Some(depth),
                     ..key.0
                 },
                 key.1,
             );
-            cache
-                .rule_attempt_successes
-                .contains_key(&at_depth)
-                .then_some(at_depth)
-        })?;
-        cache.rule_attempt_success_clock += 1;
-        let tick = cache.rule_attempt_success_clock;
-        let entry = cache
-            .rule_attempt_successes
-            .get_mut(&found_key)
-            .expect("success entry found above");
-        entry.2 = tick;
-        let (success, height) = (entry.0.clone(), entry.1);
+            let entry = cache.rule_attempt_successes.get_mut(&at_depth)?;
+            entry.2 = next_tick;
+            (entry.0.clone(), entry.1)
+        };
+        cache.rule_attempt_success_clock = next_tick;
         cache
             .peak_depth
             .set(cache.peak_depth.get().max(self.depth + height));

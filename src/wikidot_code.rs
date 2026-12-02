@@ -105,6 +105,18 @@ fn candidate_at_inner(
     None
 }
 
+#[inline]
+fn find_byte_pair(bytes: &[u8], b0: u8, b1: u8) -> Option<usize> {
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b0 && bytes[index + 1] == b1 {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
     #[derive(Debug)]
     struct OpenCode {
@@ -118,8 +130,9 @@ pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> 
     let mut stack = Vec::<OpenCode>::new();
     let mut ownership = LineOwnership::new();
     let mut close_brackets = CloseBracketCursor::new(source);
+    let bytes = source.as_bytes();
     let mut cursor = 0usize;
-    while let Some(relative_marker) = source[cursor..].find("[[") {
+    while let Some(relative_marker) = find_byte_pair(&bytes[cursor..], b'[', b'[') {
         let marker_start = cursor + relative_marker;
         if let Some(marker_end) =
             code_closer_marker_end(source, marker_start, &mut close_brackets)
@@ -189,9 +202,10 @@ pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> 
 pub(crate) fn active_ranges(source: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let candidates = candidates(source);
+    let bytes = source.as_bytes();
     let mut cursor = 0usize;
 
-    while let Some(relative_marker) = source[cursor..].find("[[") {
+    while let Some(relative_marker) = find_byte_pair(&bytes[cursor..], b'[', b'[') {
         let opener_start = cursor + relative_marker;
         if let Some(candidate) = candidates.get(&opener_start) {
             ranges.push(opener_start..candidate.owner_end);
@@ -207,9 +221,10 @@ pub(crate) fn active_ranges(source: &str) -> Vec<Range<usize>> {
 pub(crate) fn active_body_ranges(source: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let candidates = candidates(source);
+    let bytes = source.as_bytes();
     let mut cursor = 0usize;
 
-    while let Some(relative_marker) = source[cursor..].find("[[") {
+    while let Some(relative_marker) = find_byte_pair(&bytes[cursor..], b'[', b'[') {
         let opener_start = cursor + relative_marker;
         if let Some(candidate) = candidates.get(&opener_start) {
             ranges.push(candidate.body.clone());
@@ -239,12 +254,9 @@ impl<'a> CloseBracketCursor<'a> {
     }
 
     fn next_at(&mut self, position: usize) -> Option<usize> {
+        let tail = self.source.as_bytes().get(position..)?;
         if position < self.scanned_from {
-            return self
-                .source
-                .get(position..)?
-                .find("]]")
-                .map(|offset| position + offset);
+            return find_byte_pair(tail, b']', b']').map(|offset| position + offset);
         }
         if let Some(found) = self.found {
             if found >= position {
@@ -253,11 +265,7 @@ impl<'a> CloseBracketCursor<'a> {
         } else if self.scanned_from != 0 {
             return None;
         }
-        let found = self
-            .source
-            .get(position..)?
-            .find("]]")
-            .map(|offset| position + offset);
+        let found = find_byte_pair(tail, b']', b']').map(|offset| position + offset);
         self.scanned_from = position;
         self.found = found;
         found

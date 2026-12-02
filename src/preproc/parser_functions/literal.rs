@@ -310,10 +310,23 @@ fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) 
     }
 }
 
+#[inline]
+fn find_byte_pair(bytes: &[u8], b0: u8, b1: u8) -> Option<usize> {
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b0 && bytes[index + 1] == b1 {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 fn literal_block(lower: &str) -> Option<(&'static str, usize)> {
     let marker = lower.strip_prefix("[[")?.trim_start();
-    let (head, _) = marker.split_once("]]")?;
-    let opener_end = lower.find("]]")? + 2;
+    let close_rel = find_byte_pair(marker.as_bytes(), b']', b']')?;
+    let head = &marker[..close_rel];
+    let opener_end = find_byte_pair(lower.as_bytes(), b']', b']')? + 2;
     let close = match head.trim_end().split_ascii_whitespace().next()? {
         "code" => "[[/code]]",
         "html" => "[[/html]]",
@@ -329,18 +342,26 @@ fn collect_same_line_paired_ranges(
     closing: &str,
     ranges: &mut Vec<Range<usize>>,
 ) {
+    let open_bytes = opening.as_bytes();
+    let close_bytes = closing.as_bytes();
     let mut line_offset = 0usize;
     for line in source.split_inclusive('\n') {
         let bytes = line.as_bytes();
         let mut cursor = 0usize;
-        while let Some(relative_start) = line[cursor..].find(opening) {
+        while let Some(relative_start) = match open_bytes {
+            [b0, b1] => find_byte_pair(&bytes[cursor..], *b0, *b1),
+            _ => line[cursor..].find(opening),
+        } {
             let start = cursor + relative_start;
             if opening == "@<" && start > 0 && bytes[start - 1] == b'@' {
                 cursor = start + opening.len();
                 continue;
             }
             let body_start = start + opening.len();
-            let Some(relative_end) = line[body_start..].find(closing) else {
+            let Some(relative_end) = (match close_bytes {
+                [b0, b1] => find_byte_pair(&bytes[body_start..], *b0, *b1),
+                _ => line[body_start..].find(closing),
+            }) else {
                 break;
             };
             let end = body_start + relative_end + closing.len();
@@ -363,10 +384,10 @@ fn collect_cross_line_at_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
         let bytes = line.as_bytes();
         let mut cursor = 0usize;
         let mut unclosed = None;
-        while let Some(relative_start) = line[cursor..].find("@@") {
+        while let Some(relative_start) = find_byte_pair(&bytes[cursor..], b'@', b'@') {
             let start = cursor + relative_start;
             let body_start = start + 2;
-            if let Some(relative_end) = line[body_start..].find("@@") {
+            if let Some(relative_end) = find_byte_pair(&bytes[body_start..], b'@', b'@') {
                 cursor = body_start + relative_end + 2;
                 while cursor < bytes.len() && bytes[cursor] == b'@' {
                     cursor += 1;

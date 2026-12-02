@@ -10379,6 +10379,12 @@ struct WikidotCollapsibleClose<'t> {
     hide_text: Option<Cow<'t, str>>,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct FrameAssemblyConfig {
+    at_root: bool,
+    row_suffix: bool,
+}
+
 struct WikidotFrameAssembly<'t> {
     output: Vec<Element<'t>>,
     stack: Vec<WikidotFrameBuild<'t>>,
@@ -10387,11 +10393,8 @@ struct WikidotFrameAssembly<'t> {
     div_crossed_notes: BTreeSet<usize>,
     reopen: Option<WikidotReopenState>,
     forced_collapsible_closes: BTreeSet<usize>,
-    swallow_orphan_div_break: bool,
-    swallow_orphan_note_break: bool,
-    keep_popped_frame_break: bool,
-    at_root: bool,
-    row_suffix: bool,
+    swallow_next_orphan_break: bool,
+    config: FrameAssemblyConfig,
 }
 
 impl<'t> WikidotFrameAssembly<'t> {
@@ -10404,11 +10407,11 @@ impl<'t> WikidotFrameAssembly<'t> {
             div_crossed_notes: BTreeSet::new(),
             reopen: None,
             forced_collapsible_closes: BTreeSet::new(),
-            swallow_orphan_div_break: false,
-            swallow_orphan_note_break: false,
-            keep_popped_frame_break: false,
-            at_root,
-            row_suffix,
+            swallow_next_orphan_break: false,
+            config: FrameAssemblyConfig {
+                at_root,
+                row_suffix,
+            },
         }
     }
 
@@ -10420,14 +10423,8 @@ impl<'t> WikidotFrameAssembly<'t> {
     }
 
     fn push(&mut self, element: Element<'t>) {
-        if self.swallow_orphan_div_break {
-            self.swallow_orphan_div_break = false;
-            if matches!(element, Element::LineBreak) {
-                return;
-            }
-        }
-        if self.swallow_orphan_note_break {
-            self.swallow_orphan_note_break = false;
+        if self.swallow_next_orphan_break {
+            self.swallow_next_orphan_break = false;
             if matches!(element, Element::LineBreak) {
                 return;
             }
@@ -10457,7 +10454,7 @@ impl<'t> WikidotFrameAssembly<'t> {
         };
         self.distribute_empty_heading_reopen(state.start_depth);
         while self.stack.len() > state.start_depth {
-            self.pop_frame();
+            self.pop_frame(false);
         }
         self.forced_collapsible_closes.insert(state.head);
     }
@@ -10656,7 +10653,7 @@ impl<'t> WikidotFrameAssembly<'t> {
             } => {
                 if !scored && self.stack.is_empty() {
                     self.strip_paragraph_before_close(trailing_raw);
-                    self.swallow_orphan_div_break =
+                    self.swallow_next_orphan_break =
                         matches!(self.top().last(), Some(Element::LineBreak));
                     return;
                 }
@@ -10678,12 +10675,11 @@ impl<'t> WikidotFrameAssembly<'t> {
                 }
                 // g10res: a crossed-tail terminator keeps the frame's
                 // trailing break (u-second-frame probe).
-                self.keep_popped_frame_break = keep_break;
-                self.pop_frame();
+                self.pop_frame(keep_break);
             }
             WikidotBlockCloseKind::CollapsibleCrossedBottom { head, .. } => {
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
-                self.pop_frame();
+                self.pop_frame(false);
                 let close = self.collapsible_closes.remove(&head);
                 let (show_bottom, hide_text) = close
                     .map(|close| (close.show_bottom, close.hide_text))
@@ -10696,8 +10692,8 @@ impl<'t> WikidotFrameAssembly<'t> {
                         false,
                     );
                 }
-                self.pop_frame();
-                self.pop_frame();
+                self.pop_frame(false);
+                self.pop_frame(false);
             }
             WikidotBlockCloseKind::Collapsible { head } => {
                 if self.forced_collapsible_closes.remove(&head) {
@@ -10706,7 +10702,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                     return;
                 }
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
-                self.pop_frame();
+                self.pop_frame(false);
                 let close = self.collapsible_closes.remove(&head);
                 let (show_bottom, hide_text) = close
                     .map(|close| (close.show_bottom, close.hide_text))
@@ -10719,8 +10715,8 @@ impl<'t> WikidotFrameAssembly<'t> {
                         false,
                     );
                 }
-                self.pop_frame();
-                self.pop_frame();
+                self.pop_frame(false);
+                self.pop_frame(false);
             }
             WikidotBlockCloseKind::Note { head } => {
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
@@ -10731,20 +10727,20 @@ impl<'t> WikidotFrameAssembly<'t> {
                 let div_crossed =
                     self.div_crossed_notes.contains(&head) && self.stack.is_empty();
                 if self.note_opens.remove(&head) {
-                    self.pop_frame();
+                    self.pop_frame(false);
                 }
                 if div_crossed {
                     self.div_crossed_notes.remove(&head);
-                    self.swallow_orphan_note_break = true;
+                    self.swallow_next_orphan_break = true;
                 }
             }
             WikidotBlockCloseKind::Align { .. } => {
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
-                self.pop_frame();
+                self.pop_frame(false);
             }
             WikidotBlockCloseKind::BibliographyCrossed { frames, .. } => {
                 for _ in 0..frames {
-                    self.pop_frame();
+                    self.pop_frame(false);
                     if let Some(Element::WikidotBlockFrame { omit_close, .. }) =
                         self.top().last_mut()
                     {
@@ -10878,8 +10874,7 @@ impl<'t> WikidotFrameAssembly<'t> {
         children.push(wrapped);
     }
 
-    fn pop_frame(&mut self) {
-        let keep_break = mem::replace(&mut self.keep_popped_frame_break, false);
+    fn pop_frame(&mut self, keep_break: bool) {
         let Some(mut frame) = self.stack.pop() else {
             return;
         };
@@ -10919,7 +10914,7 @@ impl<'t> WikidotFrameAssembly<'t> {
     }
 
     fn take_row_suffix(&self, frame: &mut WikidotFrameBuild<'t>) -> Vec<Element<'t>> {
-        if !self.row_suffix || !frame_ejects_row_suffix(&frame.attributes) {
+        if !self.config.row_suffix || !frame_ejects_row_suffix(&frame.attributes) {
             return Vec::new();
         }
         let Some(index) = frame.children.iter().rposition(
@@ -10974,15 +10969,15 @@ impl<'t> WikidotFrameAssembly<'t> {
             if frame.scored_div {
                 unwrap_scored_frame_edges(&mut frame.children);
             }
-            if !self.at_root {
+            if !self.config.at_root {
                 while matches!(frame.children.last(), Some(Element::LineBreak)) {
                     frame.children.pop();
                 }
             }
-            if self.at_root && frame.outer_close_eof {
+            if self.config.at_root && frame.outer_close_eof {
                 fix_outer_close_eof_breaks(&mut frame.children, false);
             }
-            let omit_close = self.at_root && !frame.outer_close_eof;
+            let omit_close = self.config.at_root && !frame.outer_close_eof;
             Self::wrap_note_frame_children(&frame.attributes, &mut frame.children);
             let suffix = self.take_row_suffix(&mut frame);
             if frame.link.is_none() {

@@ -27,6 +27,29 @@ class WikidotParityTest(unittest.TestCase):
 
             self.assertEqual(parity.records(path), values)
 
+    def test_current_references_and_bindings_cover_the_same_preview_rows(self):
+        cases = parity.load_cases(ROOT)
+        current = {}
+        artifact_dir = ROOT / "tests/fixtures/wikidot-parity"
+        for path in sorted(artifact_dir.glob("references-*.jsonl")):
+            for reference in parity.records(path):
+                syntax_case = reference.get("syntax_case", {})
+                case_id = syntax_case.get("case_id")
+                case = cases.get(case_id)
+                if (
+                    case is None
+                    or reference.get("source_sha256") != case["source_sha256"]
+                ):
+                    continue
+                previous = current.get(case_id)
+                if previous is None or reference.get(
+                    "captured_at", ""
+                ) > previous.get("captured_at", ""):
+                    current[case_id] = reference
+
+        bindings = parity.load_bindings(artifact_dir / "bindings.json", cases, {})
+        self.assertEqual(set(current), set(bindings))
+
     def test_registered_block_names_are_observed_from_stable_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

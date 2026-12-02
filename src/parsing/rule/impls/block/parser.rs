@@ -8461,13 +8461,12 @@ where
 
         loop {
             let token_start = parser.current().span.start;
-            let exact_key = (block_rule.name, token_start, first);
-            let equivalent_key = (block_rule.name, token_start, !first);
-            let cached = self.block_end_scan_outcome(exact_key).or_else(|| {
-                (parser.current().token != Token::LineBreak)
-                    .then(|| self.block_end_scan_outcome(equivalent_key))
-                    .flatten()
-            });
+            let cached = self.block_end_scan_outcome_for_step(
+                block_rule.name,
+                token_start,
+                first,
+                parser.current().token != Token::LineBreak,
+            );
             // Item 88: a cached `false` may predate cross-type close
             // acceptance (the scan kept looking for same-name close only);
             // rescan when the flag is on.
@@ -8711,10 +8710,11 @@ where
 
         loop {
             let token_start = parser.current().span.start;
-            let key = (block_rule.name, token_start, first);
-            let cached = self.two_block_end_scan_outcome(key).or_else(|| {
-                self.two_block_end_scan_outcome((block_rule.name, token_start, !first))
-            });
+            let cached = self.two_block_end_scan_outcome_for_step(
+                block_rule.name,
+                token_start,
+                first,
+            );
             if let Some(suffix_matches) = cached {
                 let total_matches = (matches + suffix_matches).min(2);
                 self.cache_two_block_end_scan_outcomes(

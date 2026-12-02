@@ -7778,18 +7778,6 @@ fn empty_inline_scope_vanishes(element: &Element<'_>) -> bool {
     }
 }
 
-fn wikidot_break_only_span(element: &Element<'_>) -> bool {
-    let Element::Container(container) = element else {
-        return false;
-    };
-    container.ctype() == ContainerType::Span
-        && !container.elements().is_empty()
-        && container
-            .elements()
-            .iter()
-            .all(|child| matches!(child, Element::LineBreak | Element::LineBreaks(_)))
-}
-
 fn wikidot_class_style_only_retain_span(element: &Element<'_>) -> bool {
     let Element::Container(container) = element else {
         return false;
@@ -7817,9 +7805,9 @@ fn wikidot_colon_definition_shell_before(
         cursor -= 1;
     }
     (cursor >= 3
-        && wikidot_break_only_span(&elements[cursor - 1])
+        && is_break_only_span(&elements[cursor - 1])
         && matches!(elements[cursor - 2], Element::DefinitionList(_))
-        && wikidot_break_only_span(&elements[cursor - 3]))
+        && is_break_only_span(&elements[cursor - 3]))
     .then(|| cursor - 1)
 }
 
@@ -12343,5 +12331,23 @@ mod tests {
             !json.contains(crate::tree::WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER),
             "{json}",
         );
+    }
+
+    #[test]
+    fn is_break_only_span_matches_shallow_non_empty_break_spans_only() {
+        let span = |elements| {
+            Element::Container(Container::new(
+                ContainerType::Span,
+                elements,
+                AttributeMap::new(),
+            ))
+        };
+
+        assert!(is_break_only_span(&span(vec![Element::LineBreak])));
+        assert!(!is_break_only_span(&span(vec![])));
+        assert!(!is_break_only_span(&span(vec![text!(" ")])));
+        assert!(!is_break_only_span(&span(vec![span(vec![
+            Element::LineBreak
+        ])])));
     }
 }

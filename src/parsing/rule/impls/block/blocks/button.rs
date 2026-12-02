@@ -12,9 +12,6 @@
 
 use super::super::parser::wikidot_trim_argument_fragment;
 use super::prelude::*;
-use crate::parsing::collect::{
-    collect_text_resolved_head, consume_valid_comment, iftags_segment_fused,
-};
 use crate::parsing::discard_wikidot_controls;
 use crate::parsing::rule::impls::block::parser::parse_wikidot_attributes;
 use crate::tree::{
@@ -60,132 +57,47 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
     }
 
-    let start = parser.current().span.start;
-    let mut head_probe = parser.clone();
-    let mut saw_seam = false;
-    let mut fused_bracket_close = false;
-    let mut has_generated_input = false;
-    loop {
-        let current = parser.current();
-        if current.token == Token::LeftComment {
-            let mut probe = parser.clone();
-            if let Ok(range) = consume_valid_comment(&mut probe) {
-                saw_seam = true;
-                while parser.current().span.start < range.end
-                    && parser.current().token != Token::InputEnd
-                {
-                    parser.step()?;
-                }
-                continue;
-            }
-        }
-        if current.token == Token::LeftBlock
-            && let Some(segment) = iftags_segment_fused(parser)
-        {
-            saw_seam = true;
-            while parser.current().span.end <= segment.range.end
-                && parser.current().token != Token::InputEnd
-            {
-                if matches!(
-                    parser.current().token,
-                    Token::RuntimeText
-                        | Token::GeneratedPageLink
-                        | Token::GeneratedTagLinks
-                ) {
-                    has_generated_input = true;
-                }
-                parser.step()?;
-            }
-            if segment.fused_closer {
-                let completes = {
-                    let current = parser.current();
-                    current.span.start < segment.range.end
-                        && current.span.end > segment.range.end
-                        && matches!(parser.remaining().first(), Some(next) if next.token == Token::RightBracket && next.span.start == segment.range.end + 1)
-                };
-                if completes {
-                    parser.step()?;
-                    fused_bracket_close = true;
-                }
-            }
-            continue;
-        }
-        let fused_bracket_close = std::mem::take(&mut fused_bracket_close)
-            && current.token == Token::RightBracket;
-        let trailing_bracket = if fused_bracket_close {
-            false
-        } else {
-            match current.token {
-                Token::RightBlock => false,
-                Token::RightLink if current.slice == "]]]" => true,
-                Token::RuntimeText
-                | Token::GeneratedPageLink
-                | Token::GeneratedTagLinks => {
-                    has_generated_input = true;
-                    parser.step()?;
-                    continue;
-                }
-                Token::LineBreak | Token::ParagraphBreak => {
-                    let head = &parser.full_text().inner()[start..current.span.start];
-                    if parser.settings().layout.legacy() && head_prefix_is_set_tags(head)
-                    {
-                        parser.step()?;
-                        continue;
-                    }
-                    return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
-                }
-                Token::InputEnd => {
-                    return Err(parser.make_err(ParseErrorKind::EndOfInput));
-                }
-                _ => {
-                    parser.step()?;
-                    continue;
-                }
-            }
-        };
+    let scanned = super::scan_single_block_head(parser, |parser, head| {
+        parser.settings().layout.legacy() && head_prefix_is_set_tags(head)
+    })?;
+    let trailing_bracket = scanned.trailing_bracket;
+    let has_generated_input = scanned.has_generated_input;
+    let head = &parser.full_text().inner()[scanned.head_range.clone()];
+    if has_generated_input || head.len() > MAX_BUTTON_HEAD_BYTES {
+        return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
+    }
 
-        let head = &parser.full_text().inner()[start..current.span.start];
-        if has_generated_input || head.len() > MAX_BUTTON_HEAD_BYTES {
-            return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
-        }
+    let head = scanned.resolve_text(parser);
 
-        let head = if saw_seam {
-            collect_text_resolved_head(&mut head_probe, parser.rule(), current.span.start)
-                .unwrap_or(Cow::Borrowed(head))
-        } else {
-            Cow::Borrowed(head)
-        };
+    let legacy = parser.settings().layout.legacy();
+    let element = match head {
+        Cow::Borrowed(head) => match parse_button_head(head, legacy) {
+            Some(ParsedButton::Active(button)) => Element::StandaloneButton(button),
+            Some(ParsedButton::Unknown(action)) => unknown_button_error(action),
+            Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(),
+            None => {
+                return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
+            }
+        },
+        Cow::Owned(head) => match parse_button_head(&head, legacy) {
+            Some(ParsedButton::Active(button)) => {
+                Element::StandaloneButton(button.to_owned())
+            }
+            Some(ParsedButton::Unknown(action)) => {
+                unknown_button_error(Cow::Owned(action.into_owned()))
+            }
+            Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(),
+            None => {
+                return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
+            }
+        },
+    };
+    parser.step()?;
 
-        let legacy = parser.settings().layout.legacy();
-        let element = match head {
-            Cow::Borrowed(head) => match parse_button_head(head, legacy) {
-                Some(ParsedButton::Active(button)) => Element::StandaloneButton(button),
-                Some(ParsedButton::Unknown(action)) => unknown_button_error(action),
-                Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(),
-                None => {
-                    return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
-                }
-            },
-            Cow::Owned(head) => match parse_button_head(&head, legacy) {
-                Some(ParsedButton::Active(button)) => {
-                    Element::StandaloneButton(button.to_owned())
-                }
-                Some(ParsedButton::Unknown(action)) => {
-                    unknown_button_error(Cow::Owned(action.into_owned()))
-                }
-                Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(),
-                None => {
-                    return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
-                }
-            },
-        };
-        parser.step()?;
-
-        return if trailing_bracket {
-            ok!(Elements::Multiple(vec![element, text!("]")]))
-        } else {
-            success_elements(element)
-        };
+    if trailing_bracket {
+        ok!(Elements::Multiple(vec![element, text!("]")]))
+    } else {
+        success_elements(element)
     }
 }
 

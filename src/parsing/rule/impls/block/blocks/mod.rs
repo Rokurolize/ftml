@@ -215,6 +215,143 @@ pub(crate) fn wikidot_crossed_ol_open_element<'t>(with_break: bool) -> Element<'
     }
 }
 
+pub(super) struct ScannedSingleHead<'r, 't> {
+    pub head_range: std::ops::Range<usize>,
+    pub close_end: usize,
+    pub trailing_bracket: bool,
+    pub has_generated_input: bool,
+    saw_seam: bool,
+    head_probe: Parser<'r, 't>,
+}
+
+impl<'r: 't, 't> ScannedSingleHead<'r, 't> {
+    pub(super) fn resolve_text(
+        mut self,
+        parser: &Parser<'r, 't>,
+    ) -> std::borrow::Cow<'t, str> {
+        let head = &parser.full_text().inner()[self.head_range.clone()];
+        if self.saw_seam {
+            crate::parsing::collect::collect_text_resolved_head(
+                &mut self.head_probe,
+                parser.rule(),
+                self.head_range.end,
+            )
+            .unwrap_or(std::borrow::Cow::Borrowed(head))
+        } else {
+            std::borrow::Cow::Borrowed(head)
+        }
+    }
+}
+
+pub(super) fn scan_single_block_head<'r: 't, 't>(
+    parser: &mut Parser<'r, 't>,
+    allow_break: impl Fn(&Parser<'r, 't>, &str) -> bool,
+) -> Result<ScannedSingleHead<'r, 't>, crate::parsing::ParseError> {
+    let start = parser.current().span.start;
+    let head_probe = parser.clone();
+    let mut saw_seam = false;
+    let mut fused_bracket_close = false;
+    let mut has_generated_input = false;
+    loop {
+        let current = parser.current();
+        if current.token == crate::parsing::token::Token::LeftComment {
+            let mut probe = parser.clone();
+            if let Ok(range) = crate::parsing::collect::consume_valid_comment(&mut probe)
+            {
+                saw_seam = true;
+                while parser.current().span.start < range.end
+                    && parser.current().token != crate::parsing::token::Token::InputEnd
+                {
+                    parser.step()?;
+                }
+                continue;
+            }
+        }
+        if current.token == crate::parsing::token::Token::LeftBlock
+            && let Some(segment) = crate::parsing::collect::iftags_segment_fused(parser)
+        {
+            saw_seam = true;
+            while parser.current().span.end <= segment.range.end
+                && parser.current().token != crate::parsing::token::Token::InputEnd
+            {
+                if matches!(
+                    parser.current().token,
+                    crate::parsing::token::Token::RuntimeText
+                        | crate::parsing::token::Token::GeneratedPageLink
+                        | crate::parsing::token::Token::GeneratedTagLinks
+                ) {
+                    has_generated_input = true;
+                }
+                parser.step()?;
+            }
+            if segment.fused_closer {
+                let completes = {
+                    let current = parser.current();
+                    current.span.start < segment.range.end
+                        && current.span.end > segment.range.end
+                        && matches!(
+                            parser.remaining().first(),
+                            Some(next)
+                                if next.token == crate::parsing::token::Token::RightBracket
+                                    && next.span.start == segment.range.end + 1
+                        )
+                };
+                if completes {
+                    parser.step()?;
+                    fused_bracket_close = true;
+                }
+            }
+            continue;
+        }
+        let fused_bracket_close = std::mem::take(&mut fused_bracket_close)
+            && current.token == crate::parsing::token::Token::RightBracket;
+        let trailing_bracket = if fused_bracket_close {
+            false
+        } else {
+            match current.token {
+                crate::parsing::token::Token::RightBlock => false,
+                crate::parsing::token::Token::RightLink if current.slice == "]]]" => true,
+                crate::parsing::token::Token::RuntimeText
+                | crate::parsing::token::Token::GeneratedPageLink
+                | crate::parsing::token::Token::GeneratedTagLinks => {
+                    has_generated_input = true;
+                    parser.step()?;
+                    continue;
+                }
+                crate::parsing::token::Token::LineBreak
+                | crate::parsing::token::Token::ParagraphBreak => {
+                    let head = &parser.full_text().inner()[start..current.span.start];
+                    if allow_break(parser, head) {
+                        parser.step()?;
+                        continue;
+                    }
+                    return Err(parser.make_err(
+                        crate::parsing::ParseErrorKind::BlockMalformedArguments,
+                    ));
+                }
+                crate::parsing::token::Token::InputEnd => {
+                    return Err(
+                        parser.make_err(crate::parsing::ParseErrorKind::EndOfInput)
+                    );
+                }
+                _ => {
+                    parser.step()?;
+                    continue;
+                }
+            }
+        };
+
+        return Ok(ScannedSingleHead {
+            head_range: start..current.span.start,
+            close_end: current.span.end,
+            trailing_bracket,
+            has_generated_input,
+            saw_seam,
+            head_probe,
+        });
+    }
+}
+
 #[macro_use]
 mod align;
 

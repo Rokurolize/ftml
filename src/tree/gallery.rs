@@ -131,8 +131,11 @@ impl<'de, 't> serde::Deserialize<'de> for Gallery<'t> {
                 GallerySelection::CurrentPageFiles
             }
             GallerySelectionData::Explicit(entries) => {
-                let Some((expected, owner_end, residual)) =
-                    parse_explicit_gallery_entries(&data.source, head_end)
+                let Some(ExplicitGalleryBody {
+                    entries: expected,
+                    owner_end,
+                    residual_close_bracket: residual,
+                }) = parse_explicit_gallery_entries(&data.source, head_end)
                 else {
                     return Err(D::Error::custom(
                         "explicit gallery source has no valid entry body",
@@ -376,50 +379,103 @@ pub(crate) fn parse_gallery_head_arguments(
         .or_else(|| (recover_non_assignment && !tail.contains('=')).then(Vec::new))
 }
 
+pub(crate) struct ExplicitGalleryBody<'t> {
+    pub entries: Vec<GalleryEntry<'t>>,
+    pub owner_end: usize,
+    pub residual_close_bracket: bool,
+}
+
+#[derive(Copy, Clone)]
+pub(crate) struct GallerySourceLine<'t> {
+    pub start: usize,
+    pub end: usize,
+    pub text: &'t str,
+}
+
+#[derive(Copy, Clone)]
+pub(crate) enum GalleryLineCloser {
+    Normal { owner_end: usize },
+    Residual { owner_end: usize },
+}
+
+pub(crate) fn gallery_body_start(source: &str, head_end: usize) -> Option<usize> {
+    if source[head_end..].starts_with("\r\n") {
+        Some(head_end + 2)
+    } else if source[head_end..].starts_with('\n') {
+        Some(head_end + 1)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn next_gallery_line(
+    source: &str,
+    cursor: usize,
+) -> (GallerySourceLine<'_>, Option<usize>) {
+    let line_end = source[cursor..]
+        .find('\n')
+        .map_or(source.len(), |offset| cursor + offset);
+    let line = source[cursor..line_end]
+        .strip_suffix('\r')
+        .unwrap_or(&source[cursor..line_end]);
+    let next_cursor = (line_end < source.len()).then_some(line_end + 1);
+    (
+        GallerySourceLine {
+            start: cursor,
+            end: line_end,
+            text: line,
+        },
+        next_cursor,
+    )
+}
+
+pub(crate) fn match_gallery_closer_line(
+    line: GallerySourceLine<'_>,
+) -> Option<GalleryLineCloser> {
+    let trimmed = line.text.trim_matches([' ', '\t']);
+    let residual = trimmed
+        .get(.."[[/gallery]]]".len())
+        .is_some_and(|close| close.eq_ignore_ascii_case("[[/gallery]]]"))
+        && trimmed.len() == "[[/gallery]]]".len();
+    if residual {
+        return Some(GalleryLineCloser::Residual {
+            owner_end: line.start + line.text.len() - 1,
+        });
+    }
+    if trimmed.eq_ignore_ascii_case("[[/gallery]]") {
+        return Some(GalleryLineCloser::Normal {
+            owner_end: line.end,
+        });
+    }
+    None
+}
+
 pub(crate) fn parse_explicit_gallery_entries<'t>(
     source: &'t str,
     head_end: usize,
-) -> Option<(Vec<GalleryEntry<'t>>, usize, bool)> {
-    let mut cursor = if source[head_end..].starts_with("\r\n") {
-        head_end + 2
-    } else if source[head_end..].starts_with('\n') {
-        head_end + 1
-    } else {
-        return None;
-    };
+) -> Option<ExplicitGalleryBody<'t>> {
+    let mut cursor = gallery_body_start(source, head_end)?;
     let mut entries = Vec::new();
 
     loop {
-        let line_start = cursor;
-        let line_end = source[cursor..]
-            .find('\n')
-            .map_or(source.len(), |offset| cursor + offset);
-        let line = source[line_start..line_end]
-            .strip_suffix('\r')
-            .unwrap_or(&source[line_start..line_end]);
-        let trimmed = line.trim_matches([' ', '\t']);
-        let residual = trimmed
-            .get(.."[[/gallery]]]".len())
-            .is_some_and(|close| close.eq_ignore_ascii_case("[[/gallery]]]"))
-            && trimmed.len() == "[[/gallery]]]".len();
-        let normal = trimmed.eq_ignore_ascii_case("[[/gallery]]");
-        if normal || residual {
+        let (line, next_cursor) = next_gallery_line(source, cursor);
+        if let Some(closer) = match_gallery_closer_line(line) {
             if entries.is_empty() {
                 return None;
             }
-            let owner_end = if residual {
-                line_start + line.len() - 1
-            } else {
-                line_end
+            let (owner_end, residual_close_bracket) = match closer {
+                GalleryLineCloser::Normal { owner_end } => (owner_end, false),
+                GalleryLineCloser::Residual { owner_end } => (owner_end, true),
             };
-            return Some((entries, owner_end, residual));
+            return Some(ExplicitGalleryBody {
+                entries,
+                owner_end,
+                residual_close_bracket,
+            });
         }
 
-        entries.push(parse_raw_explicit_entry(line)?);
-        if line_end == source.len() {
-            return None;
-        }
-        cursor = line_end + 1;
+        entries.push(parse_raw_explicit_entry(line.text)?);
+        cursor = next_cursor?;
     }
 }
 

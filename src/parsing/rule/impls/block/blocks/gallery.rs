@@ -18,9 +18,11 @@ use crate::parsing::collect::{
 };
 use crate::parsing::condition::ParseCondition;
 use crate::tree::{
-    Gallery, GalleryArgument, GalleryEntry, GallerySelection, gallery_head_end,
-    parse_explicit_gallery_entries, parse_gallery_entry, parse_gallery_entry_owned,
-    parse_gallery_entry_strict, parse_gallery_head_arguments, parse_raw_explicit_entry,
+    ExplicitGalleryBody, Gallery, GalleryArgument, GalleryEntry, GalleryLineCloser,
+    GallerySelection, gallery_body_start, gallery_head_end, match_gallery_closer_line,
+    next_gallery_line, parse_explicit_gallery_entries, parse_gallery_entry,
+    parse_gallery_entry_owned, parse_gallery_entry_strict, parse_gallery_head_arguments,
+    parse_raw_explicit_entry,
 };
 use std::borrow::Cow;
 
@@ -304,7 +306,17 @@ fn finish_gallery<'r, 't>(
     let fused_opener = !known_unfused
         && (residual_opener_bracket || source[opener_start..head_end].ends_with("]]]"));
     let raw_explicit = parse_explicit_gallery_entries(source, head_end).map(
-        |(entries, owner_end, residual)| (entries, owner_end, residual, None, Vec::new()),
+        |ExplicitGalleryBody {
+             entries,
+             owner_end,
+             residual_close_bracket,
+         }| ExplicitGallery {
+            entries,
+            owner_end,
+            residual_close_bracket,
+            closer_fix: None,
+            splices: Vec::new(),
+        },
     );
     let mut explicit = if wikidot && fused_opener {
         None
@@ -313,7 +325,7 @@ fn finish_gallery<'r, 't>(
     };
     if wikidot
         && !fused_opener
-        && let Some((_, owner_end, _, _, _)) = &explicit
+        && let Some(ExplicitGallery { owner_end, .. }) = &explicit
     {
         let owner_end = *owner_end;
         if gallery_body_has_seamed_entries(source, head_end, owner_end)
@@ -323,8 +335,13 @@ fn finish_gallery<'r, 't>(
             explicit = Some(resolved);
         }
     }
-    if let Some((entries, owner_end, residual_close_bracket, closer_fix, splices)) =
-        explicit
+    if let Some(ExplicitGallery {
+        entries,
+        owner_end,
+        residual_close_bracket,
+        closer_fix,
+        splices,
+    }) = explicit
     {
         let non_authored = range_has_non_authored(parser, head_end..owner_end);
         if resolved_head.is_some() && non_authored {
@@ -542,13 +559,32 @@ fn consume_fused_gallery_entries(
     true
 }
 
-type ExplicitGallery<'t> = (
-    Vec<GalleryEntry<'t>>,
-    usize,
-    bool,
-    Option<(usize, usize, bool)>,
-    Vec<(usize, usize, String)>,
-);
+#[derive(Copy, Clone)]
+struct ResolvedGalleryCloserFix {
+    content_start: usize,
+    closer_end: usize,
+    keep_trailing: bool,
+}
+
+struct ResolvedGalleryCloser {
+    owner_end: usize,
+    residual_close_bracket: bool,
+    fix: ResolvedGalleryCloserFix,
+}
+
+struct GallerySplice {
+    start: usize,
+    end: usize,
+    replacement: String,
+}
+
+struct ExplicitGallery<'t> {
+    entries: Vec<GalleryEntry<'t>>,
+    owner_end: usize,
+    residual_close_bracket: bool,
+    closer_fix: Option<ResolvedGalleryCloserFix>,
+    splices: Vec<GallerySplice>,
+}
 
 fn parse_resolved_gallery_entries<'r: 't, 't>(
     parser: &Parser<'r, 't>,
@@ -556,69 +592,66 @@ fn parse_resolved_gallery_entries<'r: 't, 't>(
     head_end: usize,
 ) -> Option<ExplicitGallery<'t>> {
     let wikidot = parser.settings().layout.legacy();
-    let mut cursor = if source[head_end..].starts_with("\r\n") {
-        head_end + 2
-    } else if source[head_end..].starts_with('\n') {
-        head_end + 1
-    } else {
-        return None;
-    };
+    let mut cursor = gallery_body_start(source, head_end)?;
     let mut entries = Vec::new();
-    let mut splices: Vec<(usize, usize, String)> = Vec::new();
+    let mut splices: Vec<GallerySplice> = Vec::new();
 
     loop {
-        let line_start = cursor;
-        let line_end = source[cursor..]
-            .find('\n')
-            .map_or(source.len(), |offset| cursor + offset);
-        let line = source[line_start..line_end]
-            .strip_suffix('\r')
-            .unwrap_or(&source[line_start..line_end]);
-        let trimmed = line.trim_matches([' ', '\t']);
-        let residual = trimmed
-            .get(.."[[/gallery]]]".len())
-            .is_some_and(|close| close.eq_ignore_ascii_case("[[/gallery]]]"))
-            && trimmed.len() == "[[/gallery]]]".len();
-        let normal = trimmed.eq_ignore_ascii_case("[[/gallery]]");
-        if normal || residual {
+        let (line, next_cursor) = next_gallery_line(source, cursor);
+        if let Some(closer) = match_gallery_closer_line(line) {
             if entries.is_empty() {
                 return None;
             }
-            let owner_end = if residual {
-                line_start + line.len() - 1
-            } else {
-                line_end
+            let (owner_end, residual_close_bracket) = match closer {
+                GalleryLineCloser::Normal { owner_end } => (owner_end, false),
+                GalleryLineCloser::Residual { owner_end } => (owner_end, true),
             };
-            return Some((entries, owner_end, residual, None, splices));
+            return Some(ExplicitGallery {
+                entries,
+                owner_end,
+                residual_close_bracket,
+                closer_fix: None,
+                splices,
+            });
         }
-        if trimmed.starts_with("[[/") {
+        if line.text.trim_matches([' ', '\t']).starts_with("[[/") {
             if entries.is_empty() {
                 return None;
             }
-            let (owner_end, residual, closer_fix) =
-                resolved_gallery_closer(parser, source, line_start, line, line_end)?;
-            return Some((entries, owner_end, residual, Some(closer_fix), splices));
+            let closer =
+                resolved_gallery_closer(parser, source, line.start, line.text, line.end)?;
+            return Some(ExplicitGallery {
+                entries,
+                owner_end: closer.owner_end,
+                residual_close_bracket: closer.residual_close_bracket,
+                closer_fix: Some(closer.fix),
+                splices,
+            });
         }
 
-        if wikidot && gallery_comment_only_line(line) {
-            splices.push((line_start, (line_end + 1).min(source.len()), String::new()));
-            if line_end == source.len() {
-                return None;
-            }
-            cursor = line_end + 1;
+        if wikidot && gallery_comment_only_line(line.text) {
+            splices.push(GallerySplice {
+                start: line.start,
+                end: (line.end + 1).min(source.len()),
+                replacement: String::new(),
+            });
+            cursor = next_cursor?;
             continue;
         }
 
-        let entry = match parse_gallery_entry(line) {
-            Some(entry) if !gallery_entry_line_has_seam(line) => Some(entry),
-            _ => resolve_gallery_entry(parser, line, line_start, line_end, &mut splices)
-                .or_else(|| parse_gallery_entry_strict(line)),
+        let entry = match parse_gallery_entry(line.text) {
+            Some(entry) if !gallery_entry_line_has_seam(line.text) => Some(entry),
+            _ => resolve_gallery_entry(
+                parser,
+                line.text,
+                line.start,
+                line.end,
+                &mut splices,
+            )
+            .or_else(|| parse_gallery_entry_strict(line.text)),
         };
         entries.push(entry?);
-        if line_end == source.len() {
-            return None;
-        }
-        cursor = line_end + 1;
+        cursor = next_cursor?;
     }
 }
 
@@ -698,7 +731,7 @@ fn resolve_gallery_entry<'r: 't, 't>(
     line: &'t str,
     line_start: usize,
     line_end: usize,
-    splices: &mut Vec<(usize, usize, String)>,
+    splices: &mut Vec<GallerySplice>,
 ) -> Option<GalleryEntry<'t>> {
     if !parser.settings().layout.legacy() {
         return None;
@@ -746,7 +779,11 @@ fn resolve_gallery_entry<'r: 't, 't>(
         return parse_raw_explicit_entry(line);
     }
     let entry = parse_gallery_entry_owned(resolved_line.clone())?;
-    splices.push((line_start, line_end, resolved_line));
+    splices.push(GallerySplice {
+        start: line_start,
+        end: line_end,
+        replacement: resolved_line,
+    });
     Some(entry)
 }
 
@@ -755,27 +792,20 @@ fn gallery_body_has_seamed_entries(
     head_end: usize,
     owner_end: usize,
 ) -> bool {
-    let mut cursor = if source[head_end..].starts_with("\r\n") {
-        head_end + 2
-    } else if source[head_end..].starts_with('\n') {
-        head_end + 1
-    } else {
+    let Some(mut cursor) = gallery_body_start(source, head_end) else {
         return false;
     };
     while cursor < owner_end {
-        let line_end = source[cursor..]
-            .find('\n')
-            .map_or(source.len(), |offset| cursor + offset);
-        let line = source[cursor..line_end]
-            .strip_suffix('\r')
-            .unwrap_or(&source[cursor..line_end]);
-        if parse_gallery_entry(line).is_some() && gallery_entry_line_has_seam(line) {
+        let (line, next_cursor) = next_gallery_line(source, cursor);
+        if parse_gallery_entry(line.text).is_some()
+            && gallery_entry_line_has_seam(line.text)
+        {
             return true;
         }
-        if line_end == source.len() {
+        let Some(next) = next_cursor else {
             break;
-        }
-        cursor = line_end + 1;
+        };
+        cursor = next;
     }
     false
 }
@@ -786,7 +816,7 @@ fn resolved_gallery_closer<'r: 't, 't>(
     line_start: usize,
     line: &str,
     line_end: usize,
-) -> Option<(usize, bool, (usize, usize, bool))> {
+) -> Option<ResolvedGalleryCloser> {
     let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
     let content_start = line_start + leading;
     let mut probe = parser.clone();
@@ -808,9 +838,25 @@ fn resolved_gallery_closer<'r: 't, 't>(
     let closer_end = probe.current().span.start;
     let rest = source[closer_end..line_end].trim_matches([' ', '\t', '\r']);
     if rest.is_empty() {
-        Some((line_end, false, (content_start, closer_end, true)))
+        Some(ResolvedGalleryCloser {
+            owner_end: line_end,
+            residual_close_bracket: false,
+            fix: ResolvedGalleryCloserFix {
+                content_start,
+                closer_end,
+                keep_trailing: true,
+            },
+        })
     } else if rest == "]" {
-        Some((closer_end, true, (content_start, closer_end, false)))
+        Some(ResolvedGalleryCloser {
+            owner_end: closer_end,
+            residual_close_bracket: true,
+            fix: ResolvedGalleryCloserFix {
+                content_start,
+                closer_end,
+                keep_trailing: false,
+            },
+        })
     } else {
         None
     }
@@ -822,8 +868,8 @@ fn gallery_stored_source<'s>(
     head_end: usize,
     owner_end: usize,
     resolved_head: Option<&str>,
-    closer_fix: Option<(usize, usize, bool)>,
-    splices: &[(usize, usize, String)],
+    closer_fix: Option<ResolvedGalleryCloserFix>,
+    splices: &[GallerySplice],
 ) -> Cow<'s, str> {
     if resolved_head.is_none() && closer_fix.is_none() && splices.is_empty() {
         return Cow::Borrowed(&source[opener_start..owner_end]);
@@ -835,11 +881,11 @@ fn gallery_stored_source<'s>(
     }
     if owner_end > head_end {
         match closer_fix {
-            Some((content_start, closer_end, normal)) => {
-                push_spliced(&mut stored, source, head_end, content_start, splices);
+            Some(fix) => {
+                push_spliced(&mut stored, source, head_end, fix.content_start, splices);
                 stored.push_str("[[/gallery]]");
-                if normal {
-                    stored.push_str(&source[closer_end..owner_end]);
+                if fix.keep_trailing {
+                    stored.push_str(&source[fix.closer_end..owner_end]);
                 }
             }
             None => push_spliced(&mut stored, source, head_end, owner_end, splices),
@@ -853,16 +899,16 @@ fn push_spliced(
     source: &str,
     start: usize,
     end: usize,
-    splices: &[(usize, usize, String)],
+    splices: &[GallerySplice],
 ) {
     let mut cursor = start;
-    for (splice_start, splice_end, replacement) in splices {
-        if *splice_start < start || *splice_end > end || *splice_start < cursor {
+    for splice in splices {
+        if splice.start < start || splice.end > end || splice.start < cursor {
             continue;
         }
-        stored.push_str(&source[cursor..*splice_start]);
-        stored.push_str(replacement);
-        cursor = *splice_end;
+        stored.push_str(&source[cursor..splice.start]);
+        stored.push_str(&splice.replacement);
+        cursor = splice.end;
     }
     stored.push_str(&source[cursor..end]);
 }

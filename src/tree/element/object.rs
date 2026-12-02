@@ -434,7 +434,7 @@ impl WikidotFrameLink<'_> {
     }
 }
 
-impl Element<'_> {
+impl<'t> Element<'t> {
     #[inline]
     pub const fn is_content_separator(&self) -> bool {
         matches!(self, Self::ContentSeparator)
@@ -512,80 +512,64 @@ impl Element<'_> {
         }
     }
 
-    pub(crate) fn offset_footnote_indices(&mut self, offset: usize) {
-        if offset == 0 {
-            return;
-        }
-
-        let offset_elements = |elements: &mut [Element<'_>]| {
-            for element in elements {
-                element.offset_footnote_indices(offset);
-            }
-        };
-
+    pub(crate) fn visit_child_slices<'a>(
+        &'a self,
+        mut visit: impl FnMut(&'a [Element<'t>]),
+    ) {
         match self {
-            Element::Container(container) => offset_elements(container.elements_mut()),
+            Element::Container(container) => visit(container.elements()),
             Element::Table(table) => {
-                for row in &mut table.rows {
-                    for cell in &mut row.cells {
-                        offset_elements(&mut cell.elements);
+                for row in &table.rows {
+                    for cell in &row.cells {
+                        visit(&cell.elements);
                     }
                 }
             }
             Element::TabView(tabs) => {
                 for item in tabs {
-                    offset_elements(item.elements_mut());
+                    visit(item.elements());
                 }
             }
-            Element::StandaloneButton(_) => {}
-            Element::SocialButtons(_) => {}
-            Element::EmbedVideo(_) => {}
-            Element::Gallery(_) => {}
             Element::Anchor { elements, .. }
             | Element::Collapsible { elements, .. }
             | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => offset_elements(elements),
-            Element::WikidotBlockFrame { children, .. } => offset_elements(children),
+            | Element::Include { elements, .. } => visit(elements),
+            Element::WikidotBlockFrame { children, .. } => visit(children),
             Element::List { items, .. } => {
                 for item in items {
                     match item {
-                        ListItem::Elements { elements, .. } => offset_elements(elements),
+                        ListItem::Elements { elements, .. } => visit(elements),
                         ListItem::SubList { element } => {
-                            element.offset_footnote_indices(offset);
+                            visit(std::slice::from_ref(element));
                         }
                     }
                 }
             }
             Element::DefinitionList(items) => {
                 for item in items {
-                    offset_elements(&mut item.key_elements);
-                    offset_elements(&mut item.value_elements);
+                    visit(&item.key_elements);
+                    visit(&item.value_elements);
                 }
             }
-            Element::Footnote(reference) => reference.index += offset,
             Element::Partial(partial) => match partial {
                 PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
-                    offset_elements(elements);
+                    visit(elements);
                 }
                 PartialElement::ListItem(ListItem::SubList { element }) => {
-                    element.offset_footnote_indices(offset);
+                    visit(std::slice::from_ref(element));
                 }
                 PartialElement::TableRow(row) => {
-                    for cell in &mut row.cells {
-                        offset_elements(&mut cell.elements);
+                    for cell in &row.cells {
+                        visit(&cell.elements);
                     }
                 }
-                PartialElement::TableCell(cell) => offset_elements(&mut cell.elements),
-                PartialElement::WikidotFoster(elements) => offset_elements(elements),
-                PartialElement::WikidotCollapsibleTail(elements) => {
-                    offset_elements(elements)
-                }
-                PartialElement::WikidotCollapsibleHeadingEnd => {}
-                PartialElement::Tab(tab) => offset_elements(&mut tab.elements),
-                PartialElement::RubyText(ruby_text) => {
-                    offset_elements(&mut ruby_text.elements);
-                }
-                PartialElement::WikidotEmptyInlineOwner
+                PartialElement::TableCell(cell) => visit(&cell.elements),
+                PartialElement::WikidotFoster(elements) => visit(elements),
+                PartialElement::WikidotCollapsibleTail(elements) => visit(elements),
+                PartialElement::Tab(tab) => visit(&tab.elements),
+                PartialElement::RubyText(ruby_text) => visit(&ruby_text.elements),
+                PartialElement::WikidotCollapsibleHeadingEnd
+                | PartialElement::WikidotEmptyInlineOwner
                 | PartialElement::WikidotBlockOpen(_)
                 | PartialElement::WikidotBlockClose(_)
                 | PartialElement::InlineSizeOpen(..)
@@ -602,6 +586,97 @@ impl Element<'_> {
             },
             _ => {}
         }
+    }
+
+    pub(crate) fn visit_child_slices_mut(
+        &mut self,
+        mut visit: impl FnMut(&mut [Element<'t>]),
+    ) {
+        match self {
+            Element::Container(container) => visit(container.elements_mut()),
+            Element::Table(table) => {
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        visit(&mut cell.elements);
+                    }
+                }
+            }
+            Element::TabView(tabs) => {
+                for item in tabs {
+                    visit(item.elements_mut());
+                }
+            }
+            Element::Anchor { elements, .. }
+            | Element::Collapsible { elements, .. }
+            | Element::Color { elements, .. }
+            | Element::Include { elements, .. } => visit(elements),
+            Element::WikidotBlockFrame { children, .. } => visit(children),
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        ListItem::Elements { elements, .. } => visit(elements),
+                        ListItem::SubList { element } => {
+                            visit(std::slice::from_mut(element));
+                        }
+                    }
+                }
+            }
+            Element::DefinitionList(items) => {
+                for item in items {
+                    visit(&mut item.key_elements);
+                    visit(&mut item.value_elements);
+                }
+            }
+            Element::Partial(partial) => match partial {
+                PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
+                    visit(elements);
+                }
+                PartialElement::ListItem(ListItem::SubList { element }) => {
+                    visit(std::slice::from_mut(element));
+                }
+                PartialElement::TableRow(row) => {
+                    for cell in &mut row.cells {
+                        visit(&mut cell.elements);
+                    }
+                }
+                PartialElement::TableCell(cell) => visit(&mut cell.elements),
+                PartialElement::WikidotFoster(elements) => visit(elements),
+                PartialElement::WikidotCollapsibleTail(elements) => visit(elements),
+                PartialElement::Tab(tab) => visit(&mut tab.elements),
+                PartialElement::RubyText(ruby_text) => visit(&mut ruby_text.elements),
+                PartialElement::WikidotCollapsibleHeadingEnd
+                | PartialElement::WikidotEmptyInlineOwner
+                | PartialElement::WikidotBlockOpen(_)
+                | PartialElement::WikidotBlockClose(_)
+                | PartialElement::InlineSizeOpen(..)
+                | PartialElement::InlineSizeClose(_)
+                | PartialElement::InlineSpanOpen(..)
+                | PartialElement::InlineSpanClose(_)
+                | PartialElement::InlineFormatOpen(_)
+                | PartialElement::InlineFormatClose(_)
+                | PartialElement::InlineColorOpen(..)
+                | PartialElement::InlineColorClose
+                | PartialElement::InlineAnchorOpen(..)
+                | PartialElement::InlineAnchorClose(_)
+                | PartialElement::WikidotEquationNumber(..) => {}
+            },
+            _ => {}
+        }
+    }
+
+    pub(crate) fn offset_footnote_indices(&mut self, offset: usize) {
+        if offset == 0 {
+            return;
+        }
+        if let Element::Footnote(reference) = self {
+            reference.index += offset;
+            return;
+        }
+        self.visit_child_slices_mut(|elements| {
+            for element in elements {
+                element.offset_footnote_indices(offset);
+            }
+        });
     }
 
     /// Determines if this element type is able to be embedded in a paragraph.

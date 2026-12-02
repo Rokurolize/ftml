@@ -1,5 +1,5 @@
 use super::elements_contain_delayed;
-use crate::tree::{ContainerType, Element, ListItem, PartialElement, SyntaxTree};
+use crate::tree::{ContainerType, Element, ListItem, SyntaxTree};
 
 #[cfg(feature = "html")]
 use crate::data::PageInfo;
@@ -32,116 +32,26 @@ fn visit_headings<'a, 't>(
     visitor: &mut impl FnMut(&'a [Element<'t>]),
 ) {
     for element in elements {
-        match element {
-            Element::Container(container) => {
-                if matches!(
-                    container.ctype(),
-                    ContainerType::Header(heading) if heading.has_toc
-                ) {
-                    visitor(container.elements());
-                }
-                visit_headings(container.elements(), footnotes, visitor);
+        if let Element::Container(container) = element
+            && matches!(
+                container.ctype(),
+                ContainerType::Header(heading) if heading.has_toc
+            )
+        {
+            visitor(container.elements());
+        }
+        if let Element::Footnote(reference) = element {
+            if let Some(contents) = reference
+                .index
+                .checked_sub(1)
+                .and_then(|index| footnotes.get(index))
+            {
+                visit_headings(contents, footnotes, visitor);
             }
-            Element::Table(table) => {
-                for row in &table.rows {
-                    for cell in &row.cells {
-                        visit_headings(&cell.elements, footnotes, visitor);
-                    }
-                }
-            }
-            Element::TabView(tabs) => {
-                for item in tabs {
-                    visit_headings(item.elements(), footnotes, visitor);
-                }
-            }
-            Element::List { items, .. } => {
-                for item in items {
-                    match item {
-                        ListItem::Elements { elements, .. } => {
-                            visit_headings(elements, footnotes, visitor);
-                        }
-                        ListItem::SubList { element } => {
-                            visit_headings(
-                                std::slice::from_ref(element.as_ref()),
-                                footnotes,
-                                visitor,
-                            );
-                        }
-                    }
-                }
-            }
-            Element::DefinitionList(items) => {
-                for item in items {
-                    visit_headings(&item.key_elements, footnotes, visitor);
-                    visit_headings(&item.value_elements, footnotes, visitor);
-                }
-            }
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => {
-                visit_headings(elements, footnotes, visitor);
-            }
-            Element::WikidotBlockFrame { children, .. } => {
+        } else {
+            element.visit_child_slices(|children| {
                 visit_headings(children, footnotes, visitor);
-            }
-            Element::Partial(partial) => match partial {
-                PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
-                    visit_headings(elements, footnotes, visitor);
-                }
-                PartialElement::ListItem(ListItem::SubList { element }) => {
-                    visit_headings(
-                        std::slice::from_ref(element.as_ref()),
-                        footnotes,
-                        visitor,
-                    );
-                }
-                PartialElement::TableRow(row) => {
-                    for cell in &row.cells {
-                        visit_headings(&cell.elements, footnotes, visitor);
-                    }
-                }
-                PartialElement::TableCell(cell) => {
-                    visit_headings(&cell.elements, footnotes, visitor);
-                }
-                PartialElement::WikidotFoster(elements) => {
-                    visit_headings(elements, footnotes, visitor);
-                }
-                PartialElement::WikidotCollapsibleTail(elements) => {
-                    visit_headings(elements, footnotes, visitor);
-                }
-                PartialElement::WikidotCollapsibleHeadingEnd => {}
-                PartialElement::Tab(tab) => {
-                    visit_headings(&tab.elements, footnotes, visitor);
-                }
-                PartialElement::RubyText(text) => {
-                    visit_headings(&text.elements, footnotes, visitor);
-                }
-                PartialElement::WikidotEmptyInlineOwner
-                | PartialElement::WikidotBlockOpen(_)
-                | PartialElement::WikidotBlockClose(_)
-                | PartialElement::InlineSizeOpen(..)
-                | PartialElement::InlineSizeClose(_)
-                | PartialElement::InlineSpanOpen(..)
-                | PartialElement::InlineSpanClose(_)
-                | PartialElement::InlineFormatOpen(_)
-                | PartialElement::InlineFormatClose(_)
-                | PartialElement::InlineColorOpen(..)
-                | PartialElement::InlineColorClose
-                | PartialElement::InlineAnchorOpen(..)
-                | PartialElement::InlineAnchorClose(_)
-                | PartialElement::WikidotEquationNumber(..) => {}
-            },
-            Element::Footnote(reference) => {
-                if let Some(contents) = reference
-                    .index
-                    .checked_sub(1)
-                    .and_then(|index| footnotes.get(index))
-                {
-                    visit_headings(contents, footnotes, visitor);
-                }
-            }
-            _ => {}
+            });
         }
     }
 }

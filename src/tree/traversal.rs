@@ -10,7 +10,7 @@
  * (at your option) any later version.
  */
 
-use super::{Element, ListItem, PartialElement, SyntaxTree};
+use super::{Element, SyntaxTree};
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
 
@@ -89,94 +89,9 @@ fn tree_stack_depth_reaches_threshold<'a>(
         }
         let child_depth = depth + 1;
 
-        match element {
-            Element::Container(container) => {
-                push_tree_elements(stack, container.elements(), child_depth);
-            }
-            Element::Table(table) => {
-                for row in &table.rows {
-                    for cell in &row.cells {
-                        push_tree_elements(stack, &cell.elements, child_depth);
-                    }
-                }
-            }
-            Element::TabView(tabs) => {
-                for item in tabs {
-                    push_tree_elements(stack, item.elements(), child_depth);
-                }
-            }
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => {
-                push_tree_elements(stack, elements, child_depth)
-            }
-            Element::WikidotBlockFrame { children, .. } => {
-                push_tree_elements(stack, children, child_depth)
-            }
-            Element::List { items, .. } => {
-                for item in items {
-                    match item {
-                        ListItem::Elements { elements, .. } => {
-                            push_tree_elements(stack, elements, child_depth)
-                        }
-                        ListItem::SubList { element } => {
-                            stack.push((element, child_depth));
-                        }
-                    }
-                }
-            }
-            Element::DefinitionList(items) => {
-                for item in items {
-                    push_tree_elements(stack, &item.key_elements, child_depth);
-                    push_tree_elements(stack, &item.value_elements, child_depth);
-                }
-            }
-            Element::Partial(partial) => match partial {
-                PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
-                    push_tree_elements(stack, elements, child_depth);
-                }
-                PartialElement::ListItem(ListItem::SubList { element }) => {
-                    stack.push((element, child_depth));
-                }
-                PartialElement::TableRow(row) => {
-                    for cell in &row.cells {
-                        push_tree_elements(stack, &cell.elements, child_depth);
-                    }
-                }
-                PartialElement::TableCell(cell) => {
-                    push_tree_elements(stack, &cell.elements, child_depth)
-                }
-                PartialElement::WikidotFoster(elements) => {
-                    push_tree_elements(stack, elements, child_depth)
-                }
-                PartialElement::WikidotCollapsibleTail(elements) => {
-                    push_tree_elements(stack, elements, child_depth)
-                }
-                PartialElement::WikidotCollapsibleHeadingEnd => {}
-                PartialElement::Tab(tab) => {
-                    push_tree_elements(stack, &tab.elements, child_depth)
-                }
-                PartialElement::RubyText(ruby) => {
-                    push_tree_elements(stack, &ruby.elements, child_depth)
-                }
-                PartialElement::WikidotEmptyInlineOwner
-                | PartialElement::WikidotBlockOpen(_)
-                | PartialElement::WikidotBlockClose(_)
-                | PartialElement::InlineSizeOpen(..)
-                | PartialElement::InlineSizeClose(_)
-                | PartialElement::InlineSpanOpen(..)
-                | PartialElement::InlineSpanClose(_)
-                | PartialElement::InlineFormatOpen(_)
-                | PartialElement::InlineFormatClose(_)
-                | PartialElement::InlineColorOpen(..)
-                | PartialElement::InlineColorClose
-                | PartialElement::InlineAnchorOpen(..)
-                | PartialElement::InlineAnchorClose(_)
-                | PartialElement::WikidotEquationNumber(..) => {}
-            },
-            _ => {}
-        }
+        element.visit_child_slices(|children| {
+            push_tree_elements(stack, children, child_depth);
+        });
     }
     false
 }

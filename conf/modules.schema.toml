@@ -1,6 +1,6 @@
 # Schema for modules.toml
 #
-# This describes what properties modules can have, as mentioned in docs/Modules.md
+# This describes what properties modules can have.
 # Modules are a subset of blocks, specified with the block [[module XYZ]],
 # where "XYZ" is the module's name.
 #

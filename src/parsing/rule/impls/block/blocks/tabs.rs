@@ -1342,7 +1342,8 @@ where
     'r: 't,
 {
     let mut name_probe = parser.clone();
-    let (name, _, _) = name_probe.get_block_name(false).ok()?;
+    let crate::parsing::rule::impls::block::BlockHeadName { name, .. } =
+        name_probe.get_block_name(false).ok()?;
     let rule = get_block_rule_with_name_for_layout(&name, parser.settings().layout)?;
     let (closer_name, head_only) = match rule.name {
         "block-span" => (Some("span"), false),
@@ -1769,9 +1770,15 @@ fn tab_title_footnote_closes(
     false
 }
 
+struct TabLabel<'t> {
+    label: std::borrow::Cow<'t, str>,
+    leftover: Option<&'t str>,
+    saw_unit: bool,
+}
+
 fn collect_tab_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<(std::borrow::Cow<'t, str>, Option<&'t str>, bool), ParseError>
+) -> Result<TabLabel<'t>, ParseError>
 where
     'r: 't,
 {
@@ -1823,7 +1830,11 @@ where
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
                 parser.step()?;
-                return Ok((text, None, saw_unit));
+                return Ok(TabLabel {
+                    label: text,
+                    leftover: None,
+                    saw_unit,
+                });
             }
             Token::RightLink => {
                 let text = tab_label_finish(
@@ -1839,7 +1850,11 @@ where
                 }
                 let leftover = &source[current.span.start + 2..current.span.end];
                 parser.step()?;
-                return Ok((text, Some(leftover), saw_unit));
+                return Ok(TabLabel {
+                    label: text,
+                    leftover: Some(leftover),
+                    saw_unit,
+                });
             }
             Token::LeftComment => {
                 let range = consume_valid_comment(parser)?;
@@ -1869,7 +1884,11 @@ where
                         copied_until = parser.current().span.start;
                         if fused_end {
                             parser.step()?;
-                            return Ok((std::borrow::Cow::Borrowed(""), None, saw_unit));
+                            return Ok(TabLabel {
+                                label: std::borrow::Cow::Borrowed(""),
+                                leftover: None,
+                                saw_unit,
+                            });
                         }
                         continue;
                     }
@@ -1905,7 +1924,11 @@ where
                                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
                             }
                             parser.step()?;
-                            return Ok((text, None, saw_unit));
+                            return Ok(TabLabel {
+                                label: text,
+                                leftover: None,
+                                saw_unit,
+                            });
                         }
                         continue;
                     }
@@ -1935,7 +1958,11 @@ where
                                 segment.range.end,
                             );
                             parser.step()?;
-                            return Ok((text, None, saw_unit));
+                            return Ok(TabLabel {
+                                label: text,
+                                leftover: None,
+                                saw_unit,
+                            });
                         }
                     }
                     continue;
@@ -1947,7 +1974,11 @@ where
                     copied_until = parser.current().span.start;
                     if fused_end {
                         parser.step()?;
-                        return Ok((std::borrow::Cow::Borrowed(""), None, saw_unit));
+                        return Ok(TabLabel {
+                            label: std::borrow::Cow::Borrowed(""),
+                            leftover: None,
+                            saw_unit,
+                        });
                     }
                     continue;
                 }
@@ -1968,7 +1999,11 @@ where
                 {
                     parser.step()?;
                     parser.step()?;
-                    return Ok((std::borrow::Cow::Borrowed(""), None, saw_unit));
+                    return Ok(TabLabel {
+                        label: std::borrow::Cow::Borrowed(""),
+                        leftover: None,
+                        saw_unit,
+                    });
                 }
                 if in_argument_value {
                     previous_token = Some(current.token);
@@ -2017,7 +2052,7 @@ fn finish_tab_label_at_construct<'r, 't>(
     output: Option<String>,
     copied_until: usize,
     saw_unit: bool,
-) -> Result<(std::borrow::Cow<'t, str>, Option<&'t str>, bool), ParseError> {
+) -> Result<TabLabel<'t>, ParseError> {
     let cur = parser.current();
     let rem = parser.remaining();
     for token in std::iter::once(cur).chain(rem) {
@@ -2033,7 +2068,11 @@ fn finish_tab_label_at_construct<'r, 't>(
                 while parser.current().span.start < token.span.end {
                     parser.step()?;
                 }
-                return Ok((text, None, saw_unit));
+                return Ok(TabLabel {
+                    label: text,
+                    leftover: None,
+                    saw_unit,
+                });
             }
             Token::RightLink => {
                 let text = tab_label_finish(
@@ -2047,7 +2086,11 @@ fn finish_tab_label_at_construct<'r, 't>(
                 while parser.current().span.start < token.span.end {
                     parser.step()?;
                 }
-                return Ok((text, Some(leftover), saw_unit));
+                return Ok(TabLabel {
+                    label: text,
+                    leftover: Some(leftover),
+                    saw_unit,
+                });
             }
             Token::LineBreak | Token::ParagraphBreak => {
                 return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
@@ -2391,7 +2434,11 @@ fn parse_tab<'r, 't>(
         let checkpoint = parser.clone();
         let records_before = parser.degraded_title_record_count();
         match collect_tab_label(parser) {
-            Ok((label, leftover, saw_unit)) => {
+            Ok(TabLabel {
+                label,
+                leftover,
+                saw_unit,
+            }) => {
                 if leftover.is_none() && parser.current().token == Token::LineBreak {
                     parser.step()?;
                 }

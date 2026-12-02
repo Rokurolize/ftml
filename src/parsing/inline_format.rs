@@ -1412,7 +1412,12 @@ fn repair_strike_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         let (shell, mut children) =
             FormatShell::into_parts(element).expect("formatter index has a shell");
         match strike_split_close(&children, preceded_by_link) {
-            Some((child_index, prefix, suffix, emit_close_marker)) => {
+            Some(StrikeSplitClose {
+                child_index,
+                prefix,
+                suffix,
+                emit_close_marker,
+            }) => {
                 let mut tail: Vec<Element<'t>> =
                     children.drain(child_index + 1..).collect();
                 children.truncate(child_index);
@@ -1468,17 +1473,29 @@ fn trailing_dash_residual_start(children: &[Element<'_>]) -> Option<usize> {
     (index > 0 && total >= 2).then_some(index)
 }
 
+struct StrikeSplitClose {
+    child_index: usize,
+    prefix: String,
+    suffix: String,
+    emit_close_marker: bool,
+}
+
 fn strike_split_close(
     children: &[Element<'_>],
     preceded_by_link: bool,
-) -> Option<(usize, String, String, bool)> {
+) -> Option<StrikeSplitClose> {
     if unicode_whitespace_opener_tail(children)
         && let Some(child_index) = trailing_dash_residual_start(children)
     {
         let Element::Text(value) = &children[child_index] else {
             return None;
         };
-        return Some((child_index, String::new(), value.to_string(), false));
+        return Some(StrikeSplitClose {
+            child_index,
+            prefix: String::new(),
+            suffix: value.to_string(),
+            emit_close_marker: false,
+        });
     }
     if children.len() == 2
         && matches!(&children[0], Element::LineBreak)
@@ -1487,7 +1504,12 @@ fn strike_split_close(
     {
         let run_len = rest.bytes().take_while(|byte| *byte == b'-').count();
         if run_len >= 4 || (preceded_by_link && run_len >= 2) {
-            return Some((1, "\n".to_string(), rest[2..].to_string(), true));
+            return Some(StrikeSplitClose {
+                child_index: 1,
+                prefix: "\n".to_string(),
+                suffix: rest[2..].to_string(),
+                emit_close_marker: true,
+            });
         }
     }
     if children.len() >= 2 {
@@ -1497,7 +1519,12 @@ fn strike_split_close(
             let newline_before = matches!(&children[last - 1], Element::LineBreak)
                 || matches!(&children[last - 1], Element::Text(text) if text.ends_with('\n'));
             if newline_before && (run_len >= 4 || (preceded_by_link && run_len >= 2)) {
-                return Some((last, String::new(), value[2..].to_string(), true));
+                return Some(StrikeSplitClose {
+                    child_index: last,
+                    prefix: String::new(),
+                    suffix: value[2..].to_string(),
+                    emit_close_marker: true,
+                });
             }
         }
     }
@@ -1513,7 +1540,12 @@ fn strike_split_close(
             && matches!(&children[child_index - 1], Element::LineBreak)
             && (run_len >= 4 || (preceded_by_link && run_len >= 2))
         {
-            return Some((child_index, String::new(), value[2..].to_string(), true));
+            return Some(StrikeSplitClose {
+                child_index,
+                prefix: String::new(),
+                suffix: value[2..].to_string(),
+                emit_close_marker: true,
+            });
         }
     }
     let links = link_prefix_counts(children);
@@ -1531,7 +1563,12 @@ fn strike_split_close(
         if links[child_index] == links[0] {
             continue;
         }
-        return Some((child_index, prefix.to_string(), suffix.to_string(), true));
+        return Some(StrikeSplitClose {
+            child_index,
+            prefix: prefix.to_string(),
+            suffix: suffix.to_string(),
+            emit_close_marker: true,
+        });
     }
     None
 }
@@ -3911,7 +3948,11 @@ fn pair_color_markers<'t>(
         if pending.is_none() {
             if event_depth == 0
                 && edge_depth == 0
-                && let Some((color, background, len)) = color_head_at(projection, index)
+                && let Some(ColorHeadMatch {
+                    color,
+                    background,
+                    len,
+                }) = color_head_at(projection, index)
             {
                 pending =
                     Some((index, index + len, ColorHead::Literal(color, background)));
@@ -3995,10 +4036,16 @@ fn pair_color_markers<'t>(
     found
 }
 
+struct ColorHeadMatch<'t> {
+    color: Cow<'t, str>,
+    background: bool,
+    len: usize,
+}
+
 fn color_head_at<'t>(
     projection: &[ProjItem<'_>],
     start: usize,
-) -> Option<(Cow<'t, str>, bool, usize)> {
+) -> Option<ColorHeadMatch<'t>> {
     if !matches!(projection.get(start), Some(ProjItem::Text(value)) if *value == "##") {
         return None;
     }
@@ -4009,7 +4056,11 @@ fn color_head_at<'t>(
         };
         if *value == "|" {
             let color = normalize_wikidot_color(&color)?.into_owned();
-            return Some((Cow::Owned(color), false, offset + 2));
+            return Some(ColorHeadMatch {
+                color: Cow::Owned(color),
+                background: false,
+                len: offset + 2,
+            });
         }
         color.push_str(value);
     }

@@ -117,8 +117,12 @@ fn try_consume_fn<'r, 't>(
 
     if parser.settings().layout.legacy()
         && terminator.token == Token::RightMonospace
-        && let Some((shed_index, prefix, suffix, trailing_space)) =
-            wikidot_shed_close(&elements)
+        && let Some(MonospaceShedClose {
+            shed_index,
+            prefix,
+            suffix,
+            trailing_space,
+        }) = wikidot_shed_close(&elements)
     {
         let mut container_elements: Vec<Element<'t>> =
             elements.drain(..shed_index).collect();
@@ -320,7 +324,14 @@ fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     true
 }
 
-fn wikidot_shed_close(elements: &[Element<'_>]) -> Option<(usize, String, String, bool)> {
+struct MonospaceShedClose {
+    shed_index: usize,
+    prefix: String,
+    suffix: String,
+    trailing_space: bool,
+}
+
+fn wikidot_shed_close(elements: &[Element<'_>]) -> Option<MonospaceShedClose> {
     let (shed_index, trailing_space) = match elements.last() {
         Some(Element::Text(value)) if value.as_ref() == " " => {
             (elements.len().checked_sub(2)?, true)
@@ -335,12 +346,12 @@ fn wikidot_shed_close(elements: &[Element<'_>]) -> Option<(usize, String, String
     if !elements[..shed_index].iter().any(element_contains_link) {
         return None;
     }
-    Some((
+    Some(MonospaceShedClose {
         shed_index,
-        prefix.to_string(),
-        suffix.to_string(),
+        prefix: prefix.to_string(),
+        suffix: suffix.to_string(),
         trailing_space,
-    ))
+    })
 }
 
 fn strip_seam_edge_spaces(elements: &mut Vec<Element<'_>>, leading: bool) -> bool {

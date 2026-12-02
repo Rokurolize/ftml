@@ -2430,7 +2430,11 @@ where
         match scan.current().token {
             Token::LeftBlock => {
                 let mut probe = scan.clone();
-                if let Ok((name, _, _)) = probe.get_block_name(false) {
+                if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                    name,
+                    ..
+                }) = probe.get_block_name(false)
+                {
                     let name = name.strip_suffix('_').unwrap_or(&name);
                     if name.eq_ignore_ascii_case(kind) {
                         nested += 1;
@@ -4645,7 +4649,9 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
         }
         {
             let mut probe = parser.clone();
-            let Ok((name, _, _)) = probe.get_block_name(false) else {
+            let Ok(crate::parsing::rule::impls::block::BlockHeadName { name, .. }) =
+                probe.get_block_name(false)
+            else {
                 break;
             };
             let name = name.strip_suffix('_').unwrap_or(&name);
@@ -4654,7 +4660,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
             }
         }
         let head_pos = parser.current().span.start;
-        let (_, in_head, _) = parser
+        let crate::parsing::rule::impls::block::BlockHeadName { in_head, .. } = parser
             .get_block_name(false)
             .map_err(|_| parser.make_err(ParseErrorKind::RuleFailed))?;
         let arguments = parser.get_head_map_wikidot(&BLOCK_LI, in_head)?;

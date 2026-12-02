@@ -281,8 +281,11 @@ where
         return success_elements(Element::Text(literal));
     }
 
-    let (url, authored_prefix_has_link_authority, target_end) =
-        collect_wikidot_target(parser)?;
+    let WikidotTarget {
+        url,
+        authored_prefix_has_link_authority,
+        target_end,
+    } = collect_wikidot_target(parser)?;
     let preserve_leading_space = url.ends_with('|');
     wikidot_link_from_target(
         parser,
@@ -795,8 +798,11 @@ fn link_end_block<'r, 't>(
     }
 
     let target_start = parser.current().span.start + 2;
-    let (url, authored_prefix_has_link_authority, target_end) =
-        collect_wikidot_target_from(parser, target_start)?;
+    let WikidotTarget {
+        url,
+        authored_prefix_has_link_authority,
+        target_end,
+    } = collect_wikidot_target_from(parser, target_start)?;
     let wide_separator = parser
         .full_text()
         .inner()
@@ -1150,9 +1156,15 @@ fn wikidot_interwiki_path_label<'t>(url: &Cow<'t, str>) -> Cow<'t, str> {
     }
 }
 
+struct WikidotTarget<'t> {
+    url: Cow<'t, str>,
+    authored_prefix_has_link_authority: bool,
+    target_end: usize,
+}
+
 fn collect_wikidot_target<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<(Cow<'t, str>, bool, usize), ParseError>
+) -> Result<WikidotTarget<'t>, ParseError>
 where
     'r: 't,
 {
@@ -1162,7 +1174,7 @@ where
 fn collect_wikidot_target_from<'r, 't>(
     parser: &mut Parser<'r, 't>,
     start: usize,
-) -> Result<(Cow<'t, str>, bool, usize), ParseError>
+) -> Result<WikidotTarget<'t>, ParseError>
 where
     'r: 't,
 {
@@ -1175,7 +1187,7 @@ fn collect_wikidot_target_inner<'r, 't>(
     start: Option<usize>,
     line_break_separator: bool,
     link_memo: bool,
-) -> Result<(Cow<'t, str>, bool, usize), ParseError>
+) -> Result<WikidotTarget<'t>, ParseError>
 where
     'r: 't,
 {
@@ -1229,7 +1241,11 @@ where
     if target.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES {
         return Err(parser.make_err(ParseErrorKind::InvalidUrl));
     }
-    Ok((target, authored_prefix_has_link_authority, target_end))
+    Ok(WikidotTarget {
+        url: target,
+        authored_prefix_has_link_authority,
+        target_end,
+    })
 }
 
 fn collect_wikidot_label<'r, 't>(
@@ -1436,7 +1452,12 @@ where
             }
             Token::LeftBlock => {
                 let mut opener = scan.clone();
-                if let Ok((name, in_head, segment)) = opener.get_block_name(false) {
+                if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                    name,
+                    in_head,
+                    had_segment: segment,
+                }) = opener.get_block_name(false)
+                {
                     let mut head_complete = !in_head;
                     let mut head_has_content = false;
                     if in_head {

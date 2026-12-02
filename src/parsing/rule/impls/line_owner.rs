@@ -123,7 +123,11 @@ where
     let mut candidate = parser.clone();
     let opener_start = candidate.current().span.start;
     let parsed: Result<Option<Element<'t>>, ParseError> = (|| {
-        let (name, in_head, segment) = candidate.get_block_name(false)?;
+        let crate::parsing::rule::impls::block::BlockHeadName {
+            name,
+            in_head,
+            had_segment: segment,
+        } = candidate.get_block_name(false)?;
         let Some((block_rule, _, close_name)) = alignment_rule(&name) else {
             return Ok(None);
         };
@@ -730,7 +734,11 @@ where
 {
     let entry_parser = parser.clone();
     let head_byte = entry_parser.current().span.start;
-    let (name, in_head, segment) = parser.get_block_name(false)?;
+    let crate::parsing::rule::impls::block::BlockHeadName {
+        name,
+        in_head,
+        had_segment: segment,
+    } = parser.get_block_name(false)?;
     if !parser.head_word_is_actionable(&name, matches!(name, Cow::Borrowed(_)), segment) {
         return Ok(None);
     }
@@ -2328,7 +2336,8 @@ mod tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().unwrap();
-        let (name, in_head, _) = parser.get_block_name(false).unwrap();
+        let crate::parsing::rule::impls::block::BlockHeadName { name, in_head, .. } =
+            parser.get_block_name(false).unwrap();
         assert!(name.eq_ignore_ascii_case("div"));
         parser.set_block(&BLOCK_DIV);
         let (_, body_start) = parser

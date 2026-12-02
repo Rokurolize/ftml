@@ -14,7 +14,7 @@ use super::prelude::*;
 use crate::delayed::DelayedElement;
 use crate::parsing::ParagraphSplitKind;
 use crate::parsing::collect::{
-    collect_text_resolved, collect_text_resolved_fused_tracked,
+    ResolvedText, collect_text_resolved, collect_text_resolved_fused_tracked,
 };
 use crate::parsing::condition::ParseCondition;
 use crate::tree::{
@@ -179,7 +179,11 @@ fn parse_segmented_arg_gallery<'r, 't>(
                 &invalids,
                 Some(ParseErrorKind::BlockMalformedArguments),
             ) {
-                Ok((text, last, true)) if !text.contains("[[") => (text, last),
+                Ok(ResolvedText {
+                    text,
+                    last,
+                    had_segment: true,
+                }) if !text.contains("[[") => (text, last),
                 _ => return None,
             }
         }
@@ -718,7 +722,7 @@ fn resolve_gallery_entry<'r: 't, 't>(
         ParseCondition::current(Token::LineBreak),
     ];
     let invalids = [ParseCondition::current(Token::ParagraphBreak)];
-    let (resolved, _, _) = collect_text_resolved_fused_tracked(
+    let ResolvedText { text: resolved, .. } = collect_text_resolved_fused_tracked(
         &mut probe,
         parser.rule(),
         &closes,

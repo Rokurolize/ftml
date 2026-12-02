@@ -1796,7 +1796,11 @@ where
         scan.get_end_block().is_ok()
     } else {
         match scan.get_block_name(false) {
-            Ok((name, _, segment)) => {
+            Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                name,
+                had_segment: segment,
+                ..
+            }) => {
                 second_opener_name = Some((name, segment));
                 true
             }
@@ -2367,15 +2371,21 @@ fn wikidot_upcoming_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
     if probe.current().token != Token::LeftBlock {
         return false;
     }
-    probe.get_block_name(false).is_ok_and(|(name, _, segment)| {
-        let view = name.strip_suffix('_').unwrap_or(&name);
-        (view.eq_ignore_ascii_case("ol") || view.eq_ignore_ascii_case("ul"))
-            && probe.head_word_view_is_actionable(
-                matches!(name, Cow::Borrowed(_)),
-                segment,
-                view,
-            )
-    })
+    probe.get_block_name(false).is_ok_and(
+        |crate::parsing::rule::impls::block::BlockHeadName {
+             name,
+             had_segment: segment,
+             ..
+         }| {
+            let view = name.strip_suffix('_').unwrap_or(&name);
+            (view.eq_ignore_ascii_case("ol") || view.eq_ignore_ascii_case("ul"))
+                && probe.head_word_view_is_actionable(
+                    matches!(name, Cow::Borrowed(_)),
+                    segment,
+                    view,
+                )
+        },
+    )
 }
 
 fn upcoming_block_ends_with_single_bracket(parser: &Parser<'_, '_>) -> bool {
@@ -2781,7 +2791,7 @@ where
                 let mut probe = parser.clone();
                 let is_li = matches!(
                     probe.get_block_name(false),
-                    Ok((name, _, _))
+                    Ok(crate::parsing::rule::impls::block::BlockHeadName { name, .. })
                         if name
                             .strip_suffix('_')
                             .unwrap_or(&name)

@@ -789,7 +789,12 @@ where
     'r: 't,
 {
     let mut block = parser.clone();
-    let Ok((name, _, segment)) = block.get_block_name(false) else {
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+        name,
+        had_segment: segment,
+        ..
+    }) = block.get_block_name(false)
+    else {
         return false;
     };
 

@@ -366,7 +366,11 @@ where
     'r: 't,
 {
     let mut opener = parser.clone();
-    let (name, in_head, segment) = opener.get_block_name(false).ok()?;
+    let crate::parsing::rule::impls::block::BlockHeadName {
+        name,
+        in_head,
+        had_segment: segment,
+    } = opener.get_block_name(false).ok()?;
     let name_owned = name.into_owned();
     let borrowed = matches!(
         name_owned.as_str(),

@@ -22,7 +22,7 @@ use super::BlockRule;
 use super::arguments::{Arguments, wikidot_attribute_control_only_is_preserved};
 use crate::layout::Layout;
 use crate::parsing::collect::{
-    CommentElidedText, collect_comment_elided_keep, collect_text_keep,
+    CommentElidedText, ResolvedText, collect_comment_elided_keep, collect_text_keep,
     collect_text_resolved_fused, collect_text_resolved_fused_tracked,
     collect_text_resolved_fused_tracked_asserted,
     collect_text_resolved_fused_tracked_quoted, consume_iftags_segment,
@@ -52,6 +52,13 @@ static ARGUMENT_KEY: LazyLock<Regex> =
 pub(crate) enum BlockBodyStart {
     Inline,
     NextPhysicalLine,
+}
+
+#[derive(Debug)]
+pub struct BlockHeadName<'t> {
+    pub name: Cow<'t, str>,
+    pub in_head: bool,
+    pub had_segment: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1913,13 +1920,13 @@ where
     pub fn get_block_name(
         &mut self,
         flag_star: bool,
-    ) -> Result<(Cow<'t, str>, bool, bool), ParseError> {
+    ) -> Result<BlockHeadName<'t>, ParseError> {
         self.get_block_name_bracketed(flag_star, true)
     }
 
     pub(crate) fn get_block_name_after_end_marker(
         &mut self,
-    ) -> Result<(Cow<'t, str>, bool, bool), ParseError> {
+    ) -> Result<BlockHeadName<'t>, ParseError> {
         self.get_block_name_bracketed(false, false)
     }
 
@@ -1927,7 +1934,7 @@ where
         &mut self,
         flag_star: bool,
         consume_bracket: bool,
-    ) -> Result<(Cow<'t, str>, bool, bool), ParseError> {
+    ) -> Result<BlockHeadName<'t>, ParseError> {
         if consume_bracket {
             if flag_star {
                 self.get_optional_token(Token::LeftBlockStar)?;
@@ -1953,8 +1960,11 @@ where
         // rewind the parser to the control token.
         let checkpoint = self.clone();
         let start_offset = self.current().span.start;
-        let (name, in_head, segment_consumed) =
-            self.get_head_word_tracked(ParseErrorKind::BlockMissingName)?;
+        let BlockHeadName {
+            name,
+            in_head,
+            had_segment,
+        } = self.get_head_word_tracked(ParseErrorKind::BlockMissingName)?;
         if let Some((split, _)) = name
             .char_indices()
             .find(|(_, character)| matches!(*character, '\u{000B}' | '\u{000C}'))
@@ -1969,10 +1979,18 @@ where
                 while self.current().span.start < split {
                     self.step()?;
                 }
-                return Ok((Cow::Borrowed(prefix), true, segment_consumed));
+                return Ok(BlockHeadName {
+                    name: Cow::Borrowed(prefix),
+                    in_head: true,
+                    had_segment,
+                });
             }
         }
-        Ok((name, in_head, segment_consumed))
+        Ok(BlockHeadName {
+            name,
+            in_head,
+            had_segment,
+        })
     }
 
     pub(crate) fn head_word_is_actionable(
@@ -2043,14 +2061,14 @@ where
         &mut self,
         kind: ParseErrorKind,
     ) -> Result<(Cow<'t, str>, bool), ParseError> {
-        let (name, in_head, _) = self.get_head_word_impl(kind, true)?;
+        let BlockHeadName { name, in_head, .. } = self.get_head_word_impl(kind, true)?;
         Ok((name, in_head))
     }
 
     fn get_head_word_tracked(
         &mut self,
         kind: ParseErrorKind,
-    ) -> Result<(Cow<'t, str>, bool, bool), ParseError> {
+    ) -> Result<BlockHeadName<'t>, ParseError> {
         self.get_head_word_impl(kind, false)
     }
 
@@ -2058,7 +2076,7 @@ where
         &mut self,
         kind: ParseErrorKind,
         skip_leading_comments: bool,
-    ) -> Result<(Cow<'t, str>, bool, bool), ParseError> {
+    ) -> Result<BlockHeadName<'t>, ParseError> {
         if skip_leading_comments && !self.settings().layout.legacy() {
             while self.current().token == Token::LeftComment {
                 let mut probe = self.clone();
@@ -2090,7 +2108,11 @@ where
                 && source[start..].starts_with('a')
                 && source.as_bytes().get(start + 1) == Some(&b']')
         };
-        let (name, last, segment_consumed) = if bare_anchor_fused {
+        let ResolvedText {
+            text: name,
+            last,
+            had_segment,
+        } = if bare_anchor_fused {
             collect_text_resolved_fused_tracked_asserted(
                 self,
                 rule,
@@ -2142,7 +2164,11 @@ where
             Token::RightBlock | Token::RightBracket | Token::RightLink
         );
 
-        Ok((name, in_head, segment_consumed))
+        Ok(BlockHeadName {
+            name,
+            in_head,
+            had_segment,
+        })
     }
 
     pub(crate) fn get_wikidot_block_name_with_residual_opener(
@@ -2218,7 +2244,11 @@ where
             self.get_optional_space()?;
         }
 
-        let (name, in_head, segment) = self.get_block_name_after_end_marker()?;
+        let BlockHeadName {
+            name,
+            in_head,
+            had_segment: segment,
+        } = self.get_block_name_after_end_marker()?;
         if matches!(name, Cow::Owned(_))
             && !self.head_word_is_actionable(
                 &name,
@@ -2977,7 +3007,8 @@ where
                 Token::LeftBlock | Token::LeftBlockStar => {
                     let mut probe = scan.clone();
                     if !scan.wikidot_byte_on_list_item_line(scan.current().span.start)
-                        && let Ok((name, _, _)) = probe.get_block_name(false)
+                        && let Ok(BlockHeadName { name, .. }) =
+                            probe.get_block_name(false)
                     {
                         let name = name.strip_suffix('_').unwrap_or(&name);
                         if name.eq_ignore_ascii_case("li") {
@@ -3165,7 +3196,7 @@ where
             match scan.current().token {
                 Token::LeftBlock => {
                     let mut probe = scan.clone();
-                    if let Ok((name, _, _)) = probe.get_block_name(false) {
+                    if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) {
                         let name = name.strip_suffix('_').unwrap_or(&name);
                         if name.eq_ignore_ascii_case("ul")
                             || name.eq_ignore_ascii_case("ol")
@@ -3228,7 +3259,7 @@ where
                 Token::LeftBlock => {
                     let start = scan.current().span.start;
                     let mut probe = scan.clone();
-                    if let Ok((name, _, _)) = probe.get_block_name(false) {
+                    if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) {
                         let name = name.strip_suffix('_').unwrap_or(&name);
                         if name.eq_ignore_ascii_case("ul")
                             || name.eq_ignore_ascii_case("ol")
@@ -3433,7 +3464,7 @@ where
                     Token::LeftBlock | Token::LeftBlockStar => {
                         let mut probe = scan.clone();
                         let is_li = match probe.get_block_name(false) {
-                            Ok((name, _, _)) => name
+                            Ok(BlockHeadName { name, .. }) => name
                                 .strip_suffix('_')
                                 .unwrap_or(&name)
                                 .eq_ignore_ascii_case("li"),
@@ -3531,7 +3562,7 @@ where
                 Token::LeftBlock => {
                     let start = scan.current().span.start;
                     let mut probe = scan.clone();
-                    if let Ok((name, _, _)) = probe.get_block_name(false) {
+                    if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) {
                         let name = name.strip_suffix('_').unwrap_or(&name);
                         let opaque = self.wikidot_li_cross_byte_opaque(start);
                         if name.eq_ignore_ascii_case("footnote") {
@@ -4589,7 +4620,7 @@ where
         if probe.step().is_err() {
             return false;
         }
-        let Ok((name, _, _)) = probe.get_block_name(false) else {
+        let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) else {
             return false;
         };
         let name = name.strip_suffix('_').unwrap_or(&name);
@@ -4728,7 +4759,7 @@ where
                     .is_some_and(|byte| byte <= self.current().span.start)
             {
                 let mut probe = self.clone();
-                if let Ok((name, _, _)) = probe.get_block_name(false)
+                if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false)
                     && name.eq_ignore_ascii_case("li")
                 {
                     return Ok(crate::parsing::ParseSuccess::new(
@@ -6075,7 +6106,7 @@ where
                 }
                 let mut head_probe = walk.clone();
                 let is_iftags = match head_probe.get_block_name(false) {
-                    Ok((name, _, _)) => name.eq_ignore_ascii_case("iftags"),
+                    Ok(BlockHeadName { name, .. }) => name.eq_ignore_ascii_case("iftags"),
                     Err(_) => false,
                 };
                 if is_iftags {
@@ -7735,9 +7766,9 @@ where
             probe.current().token,
             Token::LeftBlock | Token::LeftBlockStar
         ) {
-            return probe
-                .get_block_name(false)
-                .is_ok_and(|(name, _, _)| name.eq_ignore_ascii_case("tab"));
+            return probe.get_block_name(false).is_ok_and(
+                |BlockHeadName { name, .. }| name.eq_ignore_ascii_case("tab"),
+            );
         }
         if probe.current().token == Token::LeftBlockEnd {
             return probe.get_end_block().is_ok_and(|name| {
@@ -8576,13 +8607,22 @@ where
                         .and_then(|source| source.get(.."[[span_]]]".len()))
                         .is_some_and(|source| source.eq_ignore_ascii_case("[[span_]]]"));
                 let parsed_name = if scored_span_residual_opener {
-                    opener
-                        .get_wikidot_block_name_with_residual_opener()
-                        .map(|(name, in_head)| (Cow::Borrowed(name), in_head, false))
+                    opener.get_wikidot_block_name_with_residual_opener().map(
+                        |(name, in_head)| BlockHeadName {
+                            name: Cow::Borrowed(name),
+                            in_head,
+                            had_segment: false,
+                        },
+                    )
                 } else {
                     opener.get_block_name(false)
                 };
-                if let Ok((name, in_head, segment)) = parsed_name {
+                if let Ok(BlockHeadName {
+                    name,
+                    in_head,
+                    had_segment: segment,
+                }) = parsed_name
+                {
                     let scored = name.ends_with('_');
                     let base_name = name.strip_suffix('_').unwrap_or(&name);
                     let scored_span_empty_spaced_head =
@@ -9051,7 +9091,7 @@ where
         while !token_is_body_boundary(scan.current().token) {
             if scan.current().token == Token::LeftBlock {
                 let mut head = scan.clone();
-                if let Ok((name, _, _)) = head.get_block_name(false)
+                if let Ok(BlockHeadName { name, .. }) = head.get_block_name(false)
                     && name
                         .strip_suffix('_')
                         .unwrap_or(&name)
@@ -10149,11 +10189,13 @@ where
                             && scan_line.current().token == Token::LeftBlock
                         {
                             let mut head = scan_line.clone();
-                            if head.get_block_name(false).is_ok_and(|(name, _, _)| {
-                                name.strip_suffix('_')
-                                    .unwrap_or(&name)
-                                    .eq_ignore_ascii_case("li")
-                            }) {
+                            if head.get_block_name(false).is_ok_and(
+                                |BlockHeadName { name, .. }| {
+                                    name.strip_suffix('_')
+                                        .unwrap_or(&name)
+                                        .eq_ignore_ascii_case("li")
+                                },
+                            ) {
                                 let mut end_scan = scan_line.clone();
                                 loop {
                                     match end_scan.current().token {
@@ -11461,7 +11503,7 @@ where
         let start = self.current().span.start;
         let mut probe = self.clone();
         probe.get_optional_space()?;
-        let Ok((name, in_head, _)) = probe.get_block_name(false) else {
+        let Ok(BlockHeadName { name, in_head, .. }) = probe.get_block_name(false) else {
             return Ok(None);
         };
         if !name.eq_ignore_ascii_case("footnote") {
@@ -11695,7 +11737,11 @@ where
             let fused_name_close = self.head_had_segment();
             let quoted_head =
                 self.settings().layout.legacy() && block_rule.name() == "block-math";
-            let (slice, last, segment_consumed) = if quoted_head {
+            let ResolvedText {
+                text: slice,
+                last,
+                had_segment: segment_consumed,
+            } = if quoted_head {
                 collect_text_resolved_fused_tracked_quoted(
                     self,
                     rule,

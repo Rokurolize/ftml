@@ -37,8 +37,9 @@ pub use self::arguments::Arguments;
 pub(crate) use self::mapping::{
     get_block_rule_with_name, get_block_rule_with_name_for_layout,
 };
-pub(crate) use self::parser::BlockBodyStart;
-pub(crate) use self::parser::{head_seam_forms_block, head_word_never_resolves};
+pub(crate) use self::parser::{
+    BlockBodyStart, BlockHeadName, head_seam_forms_block, head_word_never_resolves,
+};
 pub use self::rule::{RULE_BLOCK, RULE_BLOCK_SKIP_NEWLINE, RULE_BLOCK_STAR};
 pub(crate) use self::rule::{
     head_word_names_known_block, wikidot_extra_bracket_block_opener,

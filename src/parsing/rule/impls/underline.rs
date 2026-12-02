@@ -19,10 +19,9 @@
  */
 
 use super::inline_delimiter::{
-    ReachableCloseMode, append_wikidot_line_close_space, assert_unpadded_open,
-    complete_triple_run_close, inline_body_padded_through_seams,
-    legacy_format_body_code_preceded_by_content, legacy_format_body_contains_table,
-    triple_run_close, validate_reachable_close,
+    InlineFinishContext, InlineFormatChecks, PostCollectInlineFormat, ReachableCloseMode,
+    append_wikidot_line_close_space, assert_unpadded_open, complete_triple_run_close,
+    triple_run_close, validate_and_clean_inline_format, validate_reachable_close,
 };
 use super::prelude::*;
 
@@ -70,46 +69,27 @@ fn try_consume_fn<'r, 't>(
     if let Some(close) = triple {
         complete_triple_run_close(parser, &mut collected, close, '_')?;
     }
-    let (mut elements, errors, paragraph_safe) = collected.into();
-    if parser.settings().layout.legacy()
-        && matches!(
-            &elements,
-            Elements::Single(Element::Container(container))
-                if inline_body_padded_through_seams(container.elements())
-        )
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy()
-        && super::bold::bold_body_crosses_flow_block(&elements)
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy()
-        && inside_note
-        && super::bold::body_contains_literal_note_region(&elements)
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy() && legacy_format_body_contains_table(&elements) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy()
-        && legacy_format_body_code_preceded_by_content(&elements)
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    super::inline_delimiter::retain_control_only_format(&mut elements, body_has_control);
-    if parser.settings().layout.legacy()
-        && !body_has_control
-        && matches!(
-            &elements,
-            Elements::Single(Element::Container(container)) if container.elements().is_empty()
-        )
-    {
-        super::inline_delimiter::note_vanished_empty_pair(parser);
-        return ok!(paragraph_safe; Elements::None, errors);
-    }
+    let (elements, errors, paragraph_safe) = collected.into();
+    let (elements, _) = match validate_and_clean_inline_format(
+        parser,
+        elements,
+        InlineFinishContext {
+            in_anchor_body,
+            inside_note,
+            body_has_control,
+        },
+        None,
+        InlineFormatChecks {
+            flow_block_and_note: true,
+            table: true,
+            keep_empty_footnote_owner: false,
+        },
+    )? {
+        PostCollectInlineFormat::Vanished(elements) => {
+            return ok!(paragraph_safe; elements, errors);
+        }
+        PostCollectInlineFormat::Continue(elements, leftover) => (elements, leftover),
+    };
     let elements =
         super::bold::mark_format_stop_at_list(parser, in_anchor_body, elements);
     let elements =

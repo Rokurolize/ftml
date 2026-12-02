@@ -26,7 +26,7 @@ use crate::parsing::parser::closer_scan::count_scan_token_visit;
 use crate::parsing::parser::{
     closer_whitespace_is_quote_row_prefix, wikidot_quoted_own_line_prefix,
 };
-use crate::tree::{AcceptsPartial, Container, Element, ListItem};
+use crate::tree::{AcceptsPartial, Container, Element, ListItem, PartialElement};
 use std::borrow::Cow;
 
 /// Wikidot's table rule runs before inline pairing and splits a glued marker
@@ -1126,6 +1126,76 @@ pub(super) struct InlineFinishContext {
     pub in_anchor_body: bool,
     pub inside_note: bool,
     pub body_has_control: bool,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) struct InlineFormatChecks {
+    pub flow_block_and_note: bool,
+    pub table: bool,
+    pub keep_empty_footnote_owner: bool,
+}
+
+pub(super) enum PostCollectInlineFormat<'t> {
+    Vanished(Elements<'t>),
+    Continue(Elements<'t>, Option<String>),
+}
+
+pub(super) fn validate_and_clean_inline_format<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    mut elements: Elements<'t>,
+    ctx: InlineFinishContext,
+    leftover: Option<String>,
+    checks: InlineFormatChecks,
+) -> Result<PostCollectInlineFormat<'t>, ParseError> {
+    let legacy = parser.settings().layout.legacy();
+    if legacy
+        && matches!(
+            &elements,
+            Elements::Single(Element::Container(container))
+                if inline_body_padded_through_seams(container.elements())
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if legacy && checks.flow_block_and_note {
+        if super::bold::bold_body_crosses_flow_block(&elements) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        if ctx.inside_note && super::bold::body_contains_literal_note_region(&elements) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+    }
+    if legacy && checks.table && legacy_format_body_contains_table(&elements) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if legacy && legacy_format_body_code_preceded_by_content(&elements) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    retain_control_only_format(&mut elements, ctx.body_has_control);
+    if legacy
+        && !ctx.body_has_control
+        && matches!(
+            &elements,
+            Elements::Single(Element::Container(container)) if container.elements().is_empty()
+        )
+    {
+        let base = if checks.keep_empty_footnote_owner
+            && super::footnote_first::starts_footnote(parser)
+        {
+            Elements::Single(Element::Partial(PartialElement::WikidotEmptyInlineOwner))
+        } else {
+            Elements::None
+        };
+        let elements = match leftover {
+            Some(leftover) => append_split_close_leftover(base, leftover),
+            None => base,
+        };
+        if matches!(elements, Elements::None) {
+            note_vanished_empty_pair(parser);
+        }
+        return Ok(PostCollectInlineFormat::Vanished(elements));
+    }
+    Ok(PostCollectInlineFormat::Continue(elements, leftover))
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

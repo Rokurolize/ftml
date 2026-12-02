@@ -19,11 +19,10 @@
  */
 
 use super::inline_delimiter::{
-    ReachableCloseMode, append_split_close_leftover, append_wikidot_line_close_space,
-    assert_unpadded_open, block_name_at, complete_triple_run_close,
-    inline_body_padded_through_seams, is_block_name,
-    legacy_format_body_code_preceded_by_content, legacy_format_body_contains_table,
-    link_name_at, prepend_split_close_leftover, triple_run_close,
+    InlineFinishContext, InlineFormatChecks, PostCollectInlineFormat, ReachableCloseMode,
+    append_split_close_leftover, append_wikidot_line_close_space, assert_unpadded_open,
+    block_name_at, complete_triple_run_close, is_block_name, link_name_at,
+    prepend_split_close_leftover, triple_run_close, validate_and_clean_inline_format,
     validate_reachable_close,
 };
 use super::prelude::*;
@@ -184,62 +183,27 @@ fn try_consume_split_delimiter<'r, 't>(
 fn finish_collected<'r, 't>(
     parser: &mut Parser<'r, 't>,
     collected: ParseSuccess<Elements<'t>>,
-    ctx: super::inline_delimiter::InlineFinishContext,
+    ctx: InlineFinishContext,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    let super::inline_delimiter::InlineFinishContext {
-        in_anchor_body,
-        inside_note,
-        body_has_control,
-    } = ctx;
+    let in_anchor_body = ctx.in_anchor_body;
     let leftover = collected.split_close_leftover.clone();
-    let (mut elements, errors, paragraph_safe) = collected.into();
-    if parser.settings().layout.legacy()
-        && matches!(
-            &elements,
-            Elements::Single(Element::Container(container))
-                if inline_body_padded_through_seams(container.elements())
-        )
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy()
-        && super::bold::bold_body_crosses_flow_block(&elements)
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy()
-        && inside_note
-        && super::bold::body_contains_literal_note_region(&elements)
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy() && legacy_format_body_contains_table(&elements) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if parser.settings().layout.legacy()
-        && legacy_format_body_code_preceded_by_content(&elements)
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    super::inline_delimiter::retain_control_only_format(&mut elements, body_has_control);
-    if parser.settings().layout.legacy()
-        && !body_has_control
-        && matches!(
-            &elements,
-            Elements::Single(Element::Container(container)) if container.elements().is_empty()
-        )
-    {
-        return match leftover {
-            Some(leftover) => {
-                let elements = append_split_close_leftover(Elements::None, leftover);
-                ok!(paragraph_safe; elements, errors)
-            }
-            None => {
-                super::inline_delimiter::note_vanished_empty_pair(parser);
-                ok!(paragraph_safe; Elements::None, errors)
-            }
-        };
-    }
+    let (elements, errors, paragraph_safe) = collected.into();
+    let (elements, leftover) = match validate_and_clean_inline_format(
+        parser,
+        elements,
+        ctx,
+        leftover,
+        InlineFormatChecks {
+            flow_block_and_note: true,
+            table: true,
+            keep_empty_footnote_owner: false,
+        },
+    )? {
+        PostCollectInlineFormat::Vanished(elements) => {
+            return ok!(paragraph_safe; elements, errors);
+        }
+        PostCollectInlineFormat::Continue(elements, leftover) => (elements, leftover),
+    };
     let elements =
         append_wikidot_line_close_space(elements, parser.settings().layout.legacy());
     let elements = match leftover {

@@ -172,6 +172,7 @@ fn include_argument_key_end(source: &str) -> usize {
                 && (bytes[index].is_ascii_alphanumeric()
                     || matches!(bytes[index], b'-' | b'_'))
             {
+                crate::work::record_work(1);
                 index += 1;
             }
             if index == name_start || bytes.get(index) != Some(&b'}') {
@@ -198,6 +199,7 @@ fn trim_include_space_start(source: &str) -> &str {
         bytes.get(index),
         Some(b' ' | b'\n' | b'\t' | b'\r' | b'\0' | b'\x0b')
     ) {
+        crate::work::record_work(1);
         index += 1;
     }
 

@@ -148,7 +148,7 @@ fn repeated_wikidot_size_scopes_crossing_structural_blocks_stay_bounded() {
         "[[size larger]]\n",
         "[[div_ class=\"colmod-block\"]]\n",
         "[[ul]][[li]][[ul]]header[[/ul]][[/li]][[/ul]]\n",
-        "[[div class=\"foldable-list-container\"]]link[[/div]]\n",
+        "[[div class=\"foldable-list-container\"]]\nlink\n[[/div]]\n",
         "[[/div]][[div class=\"colmod-content\"]]\n",
         "[[/size]]\n",
         "body\n",
@@ -244,7 +244,7 @@ fn long_block_bodies_without_closers_stay_linear() {
     );
     assert!(errors.is_empty(), "{errors:#?}");
     assert!(
-        html.starts_with("<div><p>plain words on a line<br>"),
+        html.starts_with("<div><p>plain words on a line<br />"),
         "{html}"
     );
     assert_eq!(html.matches("plain words on a line").count(), LINE_COUNT);

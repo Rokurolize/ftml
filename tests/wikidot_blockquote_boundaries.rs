@@ -93,7 +93,7 @@ fn wikidot_blockquote_boundary_matrix_matches_live_dom() {
             r#"> [[code]]
 A
 [[/code]]"#,
-            r#"<blockquote><p>[[code]]</p></blockquote><p>A<br>
+            r#"<blockquote><p>[[code]]</p></blockquote><p>A<br />
 [[/code]]</p>"#,
         ),
         (
@@ -101,8 +101,8 @@ A
             r#"> [[code]]
 > A
 > [[/code]]"#,
-            r#"<blockquote><p>[[code]]<br>
-A<br>
+            r#"<blockquote><p>[[code]]<br />
+A<br />
 [[/code]]</p></blockquote>"#,
         ),
         (
@@ -159,7 +159,7 @@ A
             r#"> [[module CSS]]
 x{}
 [[/module]]"#,
-            r#"<blockquote><p>[[module CSS]]</p></blockquote><p>x{}<br>
+            r#"<blockquote><p>[[module CSS]]</p></blockquote><p>x{}<br />
 [[/module]]</p>"#,
         ),
         (
@@ -167,8 +167,8 @@ x{}
             r#"> [[module CSS]]
 > x{}
 > [[/module]]"#,
-            r#"<blockquote><p>[[module CSS]]<br>
-x{}<br>
+            r#"<blockquote><p>[[module CSS]]<br />
+x{}<br />
 [[/module]]</p></blockquote>"#,
         ),
         (
@@ -261,7 +261,7 @@ A
             r#">> [[code]]
 A
 [[/code]]"#,
-            r#"<blockquote><blockquote><p>[[code]]</p></blockquote></blockquote><p>A<br>
+            r#"<blockquote><blockquote><p>[[code]]</p></blockquote></blockquote><p>A<br />
 [[/code]]</p>"#,
         ),
         (
@@ -269,8 +269,8 @@ A
             r#">> [[code]]
 >> A
 >> [[/code]]"#,
-            r#"<blockquote><blockquote><p>[[code]]<br>
-A<br>
+            r#"<blockquote><blockquote><p>[[code]]<br />
+A<br />
 [[/code]]</p></blockquote></blockquote>"#,
         ),
         (
@@ -327,7 +327,7 @@ A
             r#">> [[module CSS]]
 x{}
 [[/module]]"#,
-            r#"<blockquote><blockquote><p>[[module CSS]]</p></blockquote></blockquote><p>x{}<br>
+            r#"<blockquote><blockquote><p>[[module CSS]]</p></blockquote></blockquote><p>x{}<br />
 [[/module]]</p>"#,
         ),
         (
@@ -335,8 +335,8 @@ x{}
             r#">> [[module CSS]]
 >> x{}
 >> [[/module]]"#,
-            r#"<blockquote><blockquote><p>[[module CSS]]<br>
-x{}<br>
+            r#"<blockquote><blockquote><p>[[module CSS]]<br />
+x{}<br />
 [[/module]]</p></blockquote></blockquote>"#,
         ),
         (
@@ -431,7 +431,7 @@ A
 [[/code]]"#,
             r#"<ul>
 <li>[[code]]</li>
-</ul><p>A<br>
+</ul><p>A<br />
 [[/code]]</p>"#,
         ),
         (
@@ -515,7 +515,7 @@ x{}
 [[/module]]"#,
             r#"<ul>
 <li>[[module CSS]]</li>
-</ul><p>x{}<br>
+</ul><p>x{}<br />
 [[/module]]</p>"#,
         ),
         (
@@ -568,7 +568,7 @@ A
 [[/=]]"#,
             r#"<ul>
 <li>[[=]]</li>
-</ul><p>A<br>
+</ul><p>A<br />
 [[/=]]</p>"#,
         ),
         (
@@ -642,7 +642,7 @@ A
 [[/code]]"#,
             r#"<ol>
 <li>[[code]]</li>
-</ol><p>A<br>
+</ol><p>A<br />
 [[/code]]</p>"#,
         ),
         (
@@ -726,7 +726,7 @@ x{}
 [[/module]]"#,
             r#"<ol>
 <li>[[module CSS]]</li>
-</ol><p>x{}<br>
+</ol><p>x{}<br />
 [[/module]]</p>"#,
         ),
         (
@@ -779,7 +779,7 @@ A
 [[/=]]"#,
             r#"<ol>
 <li>[[=]]</li>
-</ol><p>A<br>
+</ol><p>A<br />
 [[/=]]</p>"#,
         ),
         (
@@ -998,7 +998,7 @@ fn wikidot_list_owner_extended_matrix_matches_live_dom() {
             "issue-305-nested-ul-div",
             "* outer\n * [[div]]\n * inner\n * [[/div]]\n* after",
             concat!(
-                "<ul>\n<li>outer</li>\n</ul><p>* inner<br>\n*</p>",
+                "<ul>\n<li>outer</li>\n</ul><p>* inner<br />\n*</p>",
                 "<ul>\n<li>after</li>\n</ul>",
             ),
         ),
@@ -1014,7 +1014,7 @@ fn wikidot_list_owner_extended_matrix_matches_live_dom() {
             concat!(
                 "<ul>\n<li>outer\n<ol>\n<li>",
                 r#"<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div>"#,
-                "</li>\n</ol>\n</li>\n</ul><p># inner<br>\n#</p>",
+                "</li>\n</ol>\n</li>\n</ul><p># inner<br />\n#</p>",
                 "<ul>\n<li>after</li>\n</ul>",
             ),
         ),
@@ -1072,7 +1072,7 @@ fn wikidot_list_owner_extended_matrix_matches_live_dom() {
                 "* after",
             ),
             concat!(
-                "<ul>\n<li>root</li>\n</ul><p>* deep<br>\n*</p>",
+                "<ul>\n<li>root</li>\n</ul><p>* deep<br />\n*</p>",
                 "<ul>\n<li>after</li>\n</ul>",
             ),
         ),
@@ -1120,7 +1120,7 @@ fn included_and_runtime_generated_text_cannot_bypass_list_authority() {
     assert_eq!(
         render(&expanded),
         concat!(
-            "<ul>\n<li>outer</li>\n</ul><p>* inner<br>\n*</p>",
+            "<ul>\n<li>outer</li>\n</ul><p>* inner<br />\n*</p>",
             "<ul>\n<li>after</li>\n</ul>",
         ),
     );
@@ -1215,6 +1215,6 @@ fn repeated_max_depth_list_compositions_stay_bounded() {
         ftml::work_units(),
         ftml::input_bytes(),
     );
-    assert_eq!(html.matches("<p>* deep<br>\n*</p>").count(), COUNT);
+    assert_eq!(html.matches("<p>* deep<br />\n*</p>").count(), COUNT);
     assert!(!html.contains("<div>"), "nested div acquired authority");
 }

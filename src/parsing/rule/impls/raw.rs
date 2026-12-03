@@ -336,6 +336,33 @@ fn try_consume_fn<'r, 't>(
             return success_elements(with_residue(Element::Raw(Cow::Owned(raw))));
         }
 
+        if parser.settings().layout.legacy()
+            && ending_token == Token::Raw
+            && token == Token::Quote
+            && parser.current_generated().is_none()
+            && parser.look_ahead(0).is_some_and(|trailing| {
+                trailing.token == Token::Raw
+                    && trailing.slice == "@@"
+                    && parser.generated_for(trailing).is_none()
+            })
+        {
+            let content = parser
+                .full_text()
+                .slice_range(start.span.start, parser.current().span.end);
+            if let Some(inner) = content
+                .strip_prefix("<<")
+                .and_then(|content| content.strip_suffix(">>"))
+            {
+                parser.step_n(2)?;
+                let raw = format!("<{inner}>");
+                return ok!(Elements::Multiple(vec![
+                    text!("@"),
+                    Element::Raw(Cow::Owned(raw)),
+                    text!("@"),
+                ]));
+            }
+        }
+
         // Live Wikidot closes a double-at raw at a final `>` when the
         // `@@` closer overlaps it (`@@ >@@` is raw ` >`): the tokenizer
         // emits the `>@` as a RightRaw token and the closer's second `@`
@@ -773,9 +800,12 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_double_at_raw_keeps_angle_runs_in_its_body() {
+    fn wikidot_double_at_raw_angle_overlap_uses_the_angle_raw_owner() {
         with_raw_elements("@@<<A>>@@", |result| {
-            assert_eq!(result.unwrap(), Elements::Single(raw!("<<A>>")),);
+            assert_eq!(
+                result.unwrap(),
+                Elements::Multiple(vec![text!("@"), raw!("<A>"), text!("@")]),
+            );
         });
     }
 

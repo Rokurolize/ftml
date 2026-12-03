@@ -17,6 +17,7 @@ env:
   # its cache on the ephemeral local disk and every run misses (measured
   # 2026-11-26: 228 compile requests executed, 0 hits).
   SCCACHE_GHA_ENABLED: "true"
+  CARGO_INCREMENTAL: "0"
 
 on:
   schedule:

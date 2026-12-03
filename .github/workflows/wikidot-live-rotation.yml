@@ -5,6 +5,9 @@ on:
     - cron: "41 18 * * *"
   workflow_dispatch:
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 permissions:
   contents: read
 

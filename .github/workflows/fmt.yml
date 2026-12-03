@@ -3,6 +3,9 @@ name: Format and Clippy
 on:
   pull_request:
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 permissions:
   contents: read
 
@@ -30,6 +33,13 @@ jobs:
 
       - name: Run agent text policy tests
         run: python3 -m unittest scripts/check_agent_text_test.py
+
+  cargo-target-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/check_cargo_target_policy.py
+      - run: python3 -m unittest scripts/check_cargo_target_policy_test.py
 
   fmt:
     runs-on: ubuntu-latest

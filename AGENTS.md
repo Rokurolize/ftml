@@ -27,7 +27,7 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 - `FTML_UPDATE_TESTS=1` rewrites unrelated fixtures (a known `rel="noopener"` drift); revert every rewrite outside the fixtures the change owns before committing.
 - Prefer simple local invariants over one-off abstraction. Split large modules when their responsibilities no longer fit clearly in one place.
 - Remove task-owned branches, worktrees, target directories, and build artifacts when they are no longer useful.
-- Cargo targets: normal development uses the canonical `target/` and compact profiles in `Cargo.toml`; candidate and one-shot CI builds use revision/role-specific `CARGO_TARGET_DIR` with `CARGO_INCREMENTAL=0`. Read `docs/development/cargo-target-policy.md` before changing build or cleanup behavior.
+- Cargo targets: use the canonical `target/` for normal development and `CARGO_INCREMENTAL=0` for one-shot CI; `scripts/check_cargo_target_policy.py` enforces the mechanical invariants. Read `docs/development/cargo-target-policy.md` before changing candidate identity or cleanup behavior.
 
 ## Comments in code
 

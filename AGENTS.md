@@ -31,19 +31,17 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 
 ## Comments in code
 
-- Do not add explanatory comments to code you write. Narration of what the code does, restatements of the code, step or phase narration, and section banners are not kept, in code, tests, fixtures, and scripts. Write the code, the assertion, or the log string so it says the thing itself. Commented-out code is deleted, never preserved inside a comment; git remembers it.
-- Before recording a constraint in a comment, encode the constraint in a form the toolchain enforces: a type, a runtime check, a test, or a lint. Prose is the last resort, not the record.
-- A comment is kept only when it states a reason the code itself cannot show, in one of these forms: a constraint imposed from outside the code (an external dependency, platform, vendor, or protocol whose behavior the code must match), stated as the bare constraint with no justification essay; an issue or RFC link explaining such a constraint; or measured behavior that looks wrong but is deliberate, when that behavior is imposed from outside. Surprise at this codebase's own behavior is encoded as a test or a type, never explained in a comment.
-- Doc comments that define a public API contract, and legal or license headers, are kept. A lint suppression carries a comment only when the suppressed rule itself is faulty; a suppression for any other reason is fixed in the code instead.
-- When your diff touches code carrying comments that fail this standard from earlier work, remove them in the same change.
+- Do not add explanatory comments. High-confidence forbidden shapes are enforced in CI; beyond that lint, write the code, assertion, or log string so it says the thing itself, and delete commented-out code. Encode constraints in types, runtime checks, tests, or lints before recording them in prose.
+- Keep a comment only when it states a bare externally imposed constraint (with an issue or RFC link when that explains it) or measured behavior that looks wrong but is deliberate because it is imposed from outside. Surprise at this codebase's own behavior belongs in a test or type, not a comment.
+- Public-API doc comments and legal or license headers are kept. A lint suppression carries a comment only when the suppressed rule itself is faulty; otherwise fix the code. When a diff touches older comments that fail this standard, remove them in the same change.
 
 ## Decisions and documentation
 
-- Do not add architecture decision records or documentation files to this repository. Code is the memory: a decision lives in the code, its types, and its tests, and its reasoning lives in the pull request or issue that carried the change. Working notes, investigations, and reports belong outside the repository.
+- Do not add architecture decision records or documentation files. New-file lint allows legal, attribution, and skill-manifest exceptions; everything else belongs in code, types, tests, the carrying PR or issue, or working notes outside the repository.
 
 ## Writing prose
 
-- Do not hard-wrap prose. In pull-request and issue bodies, comments, commit-message bodies, and Markdown documents, write each paragraph as a single line and let the renderer wrap it; a line break in the middle of a sentence fragments the text for machine translation and for anyone copying it. Lists, code blocks, and tables keep their own line structure.
+- Do not hard-wrap prose in pull-request or issue bodies, comments, commit-message bodies, or Markdown documents. CI checks adjacent prose lines; write each paragraph as one line and let the renderer wrap it, while lists, code blocks, and tables keep their own structure.
 
 ## Code Review Rules
 

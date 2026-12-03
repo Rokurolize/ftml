@@ -1,0 +1,72 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.check_agent_text import lint_change_set, parse_diff, parse_name_status, prose_wrap_violations
+
+
+def patch(path, lines):
+    body = "\n".join(f"+{line}" for line in lines)
+    return parse_diff(f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{body}\n")
+
+
+class AgentTextTest(unittest.TestCase):
+    def test_added_documentation_is_rejected_and_attribution_is_allowed(self):
+        rows = [
+            {"status": "A", "path": "docs/new-guide.md"},
+            {"status": "A", "path": "tests/ATTRIBUTION.md"},
+        ]
+        violations = lint_change_set(rows, [])
+        self.assertTrue(any("docs/new-guide.md" in violation.get("path", "") for violation in violations))
+        self.assertFalse(any("tests/ATTRIBUTION.md" in violation.get("path", "") for violation in violations))
+
+    def test_adjacent_added_markdown_prose_is_rejected(self):
+        violations = lint_change_set([], patch("AGENTS.md", ["one line of a paragraph", "the wrapped continuation"]))
+        self.assertTrue(any("hard-wrapped" in violation["message"] for violation in violations))
+
+    def test_single_line_markdown_paragraph_is_allowed(self):
+        violations = lint_change_set([], patch("AGENTS.md", ["one complete paragraph"]))
+        self.assertFalse(any("hard-wrapped" in violation["message"] for violation in violations))
+
+    def test_narration_comment_is_rejected(self):
+        violations = lint_change_set([], patch("src/lib.rs", ["// Then we parse the input", "fn parse() {}"]))
+        self.assertTrue(any("narration" in violation["message"] for violation in violations))
+
+    def test_external_constraint_comment_is_allowed(self):
+        violations = lint_change_set([], patch("src/lib.rs", ["// Wikidot emits this attribute verbatim", "fn render() {}"]))
+        self.assertFalse(any("comment" in violation["message"] for violation in violations))
+
+    def test_bulk_wikidot_content_is_rejected(self):
+        lines = ["[[div]]", "[[module ListPages]]", "[[include component:x]]", "[[span]]", "[[table]]", "[[tabview]]", "[[collapsible]]", "[[iftags]]", "x" * 21000]
+        violations = lint_change_set([], patch("tests/fixtures/live.jsonl", lines))
+        self.assertTrue(any("bulk Wikidot" in violation["message"] for violation in violations))
+
+    def test_harvest_fixture_requires_attribution_update(self):
+        rows = [{"status": "A", "path": "test/harvest-example/input.ftml"}]
+        violations = lint_change_set(rows, [])
+        self.assertTrue(any("LICENSES/ATTRIBUTION-test-corpus.md" in violation["message"] for violation in violations))
+
+    def test_harvest_fixture_with_attribution_update_is_allowed(self):
+        rows = [
+            {"status": "A", "path": "test/harvest-example/input.ftml"},
+            {"status": "M", "path": "LICENSES/ATTRIBUTION-test-corpus.md"},
+        ]
+        violations = lint_change_set(rows, [])
+        self.assertFalse(any("wiki-derived" in violation["message"] for violation in violations))
+
+    def test_instruction_reference_to_missing_path_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            violations = lint_change_set([], patch("AGENTS.md", ["Read `scripts/missing.py` first."]), root=Path(directory))
+        self.assertTrue(any("missing repository path" in violation["message"] for violation in violations))
+
+    def test_pr_body_hardwrap_is_rejected(self):
+        violations = prose_wrap_violations("A paragraph starts here\nand continues here\n", "pull request body")
+        self.assertEqual(len(violations), 1)
+
+    def test_name_status_parser_reads_nul_rows(self):
+        rows = parse_name_status("A\0src/lib.rs\0M\0AGENTS.md\0")
+        self.assertEqual(rows, [{"status": "A", "path": "src/lib.rs"}, {"status": "M", "path": "AGENTS.md"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

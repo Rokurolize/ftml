@@ -66,9 +66,9 @@ jobs:
       - name: Install cargo-nextest
         run: |
           set -euo pipefail
-          nextest="cargo-nextest-0.9.150-x86_64-unknown-linux-gnu"
-          curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/${nextest}.tar.gz"
-          curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/${nextest}.sha256"
+          nextest="cargo-nextest-0.9.152-x86_64-unknown-linux-gnu"
+          curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.tar.gz"
+          curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.sha256"
           test "$(cut -d ' ' -f 1 < "${nextest}.sha256")" = "$(sha256sum "${nextest}.tar.gz" | cut -d ' ' -f 1)"
           mkdir -p /tmp/nextest-bin
           tar -xzf "${nextest}.tar.gz" -C /tmp/nextest-bin

@@ -1209,12 +1209,12 @@ fn repeated_max_depth_list_compositions_stay_bounded() {
     let source = unit.repeat(COUNT);
     ftml::reset_work();
     let html = render(&source);
-    assert_eq!(html.matches("<p>* deep<br>\n*</p>").count(), COUNT);
-    assert!(!html.contains("<div>"), "nested div acquired authority");
     assert!(
         ftml::work_within_linear_bound(256, 4096),
         "work {} exceeded linear bound for {} input bytes",
         ftml::work_units(),
         ftml::input_bytes(),
     );
+    assert_eq!(html.matches("<p>* deep<br>\n*</p>").count(), COUNT);
+    assert!(!html.contains("<div>"), "nested div acquired authority");
 }

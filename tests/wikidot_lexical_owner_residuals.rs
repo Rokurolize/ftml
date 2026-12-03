@@ -99,6 +99,12 @@ fn dense_angle_owner_scanning_stays_bounded() {
     let source = unit.repeat(2_048);
     ftml::reset_work();
     let html = render(&source);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert_eq!(html.matches('«').count(), 2_048, "{html}");
     assert_eq!(
         html.matches("&lt;&lt;LINK&gt;&gt;").count(),
@@ -106,10 +112,4 @@ fn dense_angle_owner_scanning_stays_bounded() {
         "{html}"
     );
     assert_eq!(html.matches("&lt;RAW&gt;").count(), 2_048, "{html}");
-    assert!(
-        ftml::work_within_linear_bound(256, 4096),
-        "work {} exceeded linear bound for {} input bytes",
-        ftml::work_units(),
-        ftml::input_bytes(),
-    );
 }

@@ -236,16 +236,16 @@ fn long_block_bodies_without_closers_stay_linear() {
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
-    assert!(errors.is_empty(), "{errors:#?}");
-    assert!(
-        html.starts_with("<div><p>plain words on a line<br>"),
-        "{html}"
-    );
-    assert_eq!(html.matches("plain words on a line").count(), LINE_COUNT);
     assert!(
         ftml::work_within_linear_bound(256, 4096),
         "work {} exceeded linear bound for {} input bytes",
         ftml::work_units(),
         ftml::input_bytes(),
     );
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(
+        html.starts_with("<div><p>plain words on a line<br>"),
+        "{html}"
+    );
+    assert_eq!(html.matches("plain words on a line").count(), LINE_COUNT);
 }

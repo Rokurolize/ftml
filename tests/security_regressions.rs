@@ -811,17 +811,13 @@ fn empty_page_includes_are_rejected() {
 fn malformed_include_prefixes_are_skipped_once() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
     let input = "[[include :scp-wiki:]]\n[[include component:ok]]";
-    let (output, pages) = ftml::include(
+    let (control_output, control_pages) = ftml::include(
         input,
         &settings,
         DebugIncluder::first_missing(),
         || -> Infallible { unreachable!("debug includer should match include requests") },
     )
     .expect("include preprocessing should not fail");
-
-    assert!(output.contains("[[include :scp-wiki:]]"));
-    assert!(output.contains("<INCLUDED-PAGE component:ok {}>"));
-    assert_eq!(pages, vec![PageRef::page_only("component:ok")]);
 
     let repeated = "[[include page\n".repeat(6_400);
     ftml::reset_work();
@@ -841,6 +837,10 @@ fn malformed_include_prefixes_are_skipped_once() {
         ftml::work_units(),
         ftml::input_bytes(),
     );
+
+    assert!(control_output.contains("[[include :scp-wiki:]]"));
+    assert!(control_output.contains("<INCLUDED-PAGE component:ok {}>"));
+    assert_eq!(control_pages, vec![PageRef::page_only("component:ok")]);
 }
 
 #[test]

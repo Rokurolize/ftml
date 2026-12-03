@@ -7,6 +7,30 @@ permissions:
   contents: read
 
 jobs:
+
+  agent-text:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Collect pull-request prose for the agent text policy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --jq '.[].commit.message + "\n---\n"' > /tmp/pr-commit-messages.txt
+
+      - name: Fetch the pull-request base for the agent text policy
+        run: git fetch --depth=1 origin "+${{ github.event.pull_request.base.sha }}:refs/remotes/ci/pr-base"
+
+      - name: Check the agent text policy
+        run: python3 scripts/check_agent_text.py --base refs/remotes/ci/pr-base --github-event "$GITHUB_EVENT_PATH" --prose-file /tmp/pr-commit-messages.txt --no-commit-messages
+
+      - name: Run agent text policy tests
+        run: python3 -m unittest scripts/check_agent_text_test.py
+
   fmt:
     runs-on: ubuntu-latest
     steps:

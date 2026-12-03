@@ -2,7 +2,6 @@ use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -24,12 +23,13 @@ fn bracket_run_lines_do_not_reprobe_every_bracket_pair() {
     let line = "[".repeat(1100);
     let source = vec![line.as_str(); 48].join("\n");
     let tokenization = ftml::tokenize(&source);
-    let started = Instant::now();
+    ftml::reset_work();
     let _ = ftml::parse(&tokenization, &page_info, &settings);
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "bracket-run lines took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }
 
@@ -39,11 +39,12 @@ fn unclosed_tab_lines_with_bib_openers_stay_bounded() {
     let settings = WikitextSettings::from_mode(WikitextMode::PageNav, Layout::Wikijump);
     let source = "[[tab x]]--[[bib[[/row] x\n".repeat(700);
     let tokenization = ftml::tokenize(&source);
-    let started = Instant::now();
+    ftml::reset_work();
     let _ = ftml::parse(&tokenization, &page_info, &settings);
     assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "unclosed tab/bib lines took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

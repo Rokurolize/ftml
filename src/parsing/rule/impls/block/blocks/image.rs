@@ -623,7 +623,6 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::Render;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use std::time::{Duration, Instant};
 
     fn render_image(
         source: &str,
@@ -999,10 +998,15 @@ mod tests {
             "\n",
         );
         let source = candidate.repeat(CANDIDATE_COUNT);
-        let started = Instant::now();
+        crate::reset_work();
         let (html, errors) = render_image(&source, Layout::Wikidot);
 
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert!(!errors.is_empty());
         assert_eq!(html.matches("[[image ").count(), CANDIDATE_COUNT);
         assert_eq!(html.matches("<img").count(), 0);
@@ -1477,10 +1481,15 @@ mod tests {
         const CANDIDATE_COUNT: usize = 512;
         let source =
             "[[=image srcset=\"javascript:alert(1) 1x\"]]\n".repeat(CANDIDATE_COUNT);
-        let started = Instant::now();
+        crate::reset_work();
         let (html, errors) = render_wikidot_preview(&source);
 
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(
             html.matches("local--resized-images").count(),

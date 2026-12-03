@@ -15,7 +15,6 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::num::NonZeroU32;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -812,7 +811,7 @@ fn empty_page_includes_are_rejected() {
 fn malformed_include_prefixes_are_skipped_once() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
     let input = "[[include :scp-wiki:]]\n[[include component:ok]]";
-    let (output, pages) = ftml::include(
+    let (control_output, control_pages) = ftml::include(
         input,
         &settings,
         DebugIncluder::first_missing(),
@@ -820,12 +819,8 @@ fn malformed_include_prefixes_are_skipped_once() {
     )
     .expect("include preprocessing should not fail");
 
-    assert!(output.contains("[[include :scp-wiki:]]"));
-    assert!(output.contains("<INCLUDED-PAGE component:ok {}>"));
-    assert_eq!(pages, vec![PageRef::page_only("component:ok")]);
-
     let repeated = "[[include page\n".repeat(6_400);
-    let started = Instant::now();
+    ftml::reset_work();
     let (output, pages) = ftml::include(
         &repeated,
         &settings,
@@ -836,7 +831,16 @@ fn malformed_include_prefixes_are_skipped_once() {
 
     assert_eq!(output, repeated);
     assert!(pages.is_empty());
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
+
+    assert!(control_output.contains("[[include :scp-wiki:]]"));
+    assert!(control_output.contains("<INCLUDED-PAGE component:ok {}>"));
+    assert_eq!(control_pages, vec![PageRef::page_only("component:ok")]);
 }
 
 #[test]
@@ -1211,14 +1215,18 @@ fn false_iftags_deep_nested_conditionals_parse_within_budget() {
     input.push_str(&"[[/iftags]]\n".repeat(DEPTH));
     input.push_str("[[/iftags]]\nvisible");
 
-    let started = Instant::now();
+    ftml::reset_work();
     let tree = parse(&input, Layout::Wikidot);
-    let elapsed = started.elapsed();
     let output = render_html(&tree, Layout::Wikidot);
 
     assert!(output.contains("visible"), "{output}");
     assert!(!output.contains("hidden"), "{output}");
-    assert!(elapsed < Duration::from_secs(3), "parse took {elapsed:?}");
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
 }
 
 #[test]
@@ -1252,14 +1260,14 @@ fn wikidot_false_iftags_sparse_closer_scans_scale_linearly() {
             "[[iftags +missing]]\n{}hidden\n[[/iftags]]\nvisible",
             "[[iftags +missing]]\n".repeat(nested_count),
         );
-        let started = Instant::now();
+        ftml::reset_work();
         let (tree, _) = parse_with_errors(&input, Layout::Wikidot);
-        let elapsed = started.elapsed();
-
         assert_eq!(render_text(&tree, Layout::Wikidot), "visible");
         assert!(
-            elapsed < Duration::from_secs(3),
-            "{nested_count} nested candidates took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
     }
 }
@@ -1292,38 +1300,48 @@ fn hostile_wikidot_lookahead_families_remain_bounded() {
         ("unterminated code candidates", "[[code]]\n".repeat(2_048)),
     ];
 
-    for (name, input) in parse_cases {
-        let started = Instant::now();
+    for (_name, input) in parse_cases {
+        ftml::reset_work();
         let _ = parse_with_errors(&input, Layout::Wikidot);
-        let elapsed = started.elapsed();
-        assert!(elapsed < Duration::from_secs(3), "{name} took {elapsed:?}");
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
+        );
     }
 }
 
 #[test]
 fn hostile_wikidot_preprocessing_and_tokenization_remain_bounded() {
     let mut angle_run = format!("x{}", ">".repeat(100_000));
-    let started = Instant::now();
+    ftml::reset_work();
     ftml::preprocess_for_layout(&mut angle_run, Layout::Wikidot);
     assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "right-angle quote preprocessing exceeded budget"
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 
     let mut math_closers = format!("<<x>>\n[[math]]\n{}", "[[/math\n".repeat(4_096));
-    let started = Instant::now();
+    ftml::reset_work();
     ftml::preprocess_for_layout(&mut math_closers, Layout::Wikidot);
     assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "malformed math closer preprocessing exceeded budget"
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 
     let brackets = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
-    let started = Instant::now();
+    ftml::reset_work();
     let _ = ftml::tokenize(&brackets);
     assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "bracket-run tokenization exceeded budget"
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }
 

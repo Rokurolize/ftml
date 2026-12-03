@@ -32,11 +32,13 @@ pub fn render_elements(ctx: &mut TextContext, elements: &[Element]) {
     debug!("Rendering elements (length {})", elements.len());
 
     for element in elements {
+        crate::work::record_work(1);
         render_element(ctx, element);
     }
 }
 
 pub fn render_element(ctx: &mut TextContext, element: &Element) {
+    crate::work::record_work(1);
     debug!("Rendering element {}", element.name());
 
     match element {

@@ -4,7 +4,6 @@ use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::Element;
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -29,15 +28,18 @@ fn padded_inline_openers_inside_list_items_stay_literal_in_bounded_time() {
         let page_info = page_info();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
 
-        let started = Instant::now();
+        ftml::reset_work();
         let mut input = input;
         ftml::preprocess_for_layout(&mut input, settings.layout);
         let tokenization = ftml::tokenize(&input);
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
-        let elapsed = started.elapsed();
-
-        assert!(elapsed < Duration::from_secs(5), "{marker:?}: {elapsed:?}");
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
+        );
         assert_eq!(tree.elements.len(), 1, "{marker:?}: {:#?}", tree.elements);
         let Element::List { items, .. } = &tree.elements[0] else {
             panic!("{marker:?}: expected one list, got {:#?}", tree.elements);
@@ -55,14 +57,19 @@ fn repeated_underline_spacer_run_stays_linear_and_invisible() {
     let mut input = format!("{} ", "__".repeat(MARKER_COUNT));
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
 
     ftml::preprocess_for_layout(&mut input, settings.layout);
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert!(html.is_empty(), "{html}");
 }
@@ -81,14 +88,19 @@ fn quoted_multiline_inline_delimiter_pairs_stay_bounded() {
         let mut input = format!("> {marker}\n> quoted text{marker}\n").repeat(PAIR_COUNT);
         let page_info = page_info();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let started = Instant::now();
+        ftml::reset_work();
 
         ftml::preprocess_for_layout(&mut input, settings.layout);
         let tokenization = ftml::tokenize(&input);
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-        assert!(started.elapsed() < Duration::from_secs(5), "{marker}");
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
+        );
         assert!(errors.is_empty(), "{marker}: {errors:#?}");
         assert_eq!(html.matches(opening).count(), PAIR_COUNT, "{marker}");
         assert_eq!(html.matches("quoted text").count(), PAIR_COUNT);
@@ -107,13 +119,18 @@ fn email_after_block_closer_does_not_hide_the_closer() {
     let input = row.repeat(ROW_COUNT);
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
 
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(
         html.matches("<span style=\"color: red;\">name</span>")
@@ -140,13 +157,18 @@ fn repeated_wikidot_size_scopes_crossing_structural_blocks_stay_bounded() {
     let input = row.repeat(ROW_COUNT);
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
 
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(html.matches("font-size:larger;").count(), ROW_COUNT * 3);
     assert_eq!(html.matches("colmod-content").count(), ROW_COUNT);
@@ -162,14 +184,19 @@ fn crossed_color_monospace_prompts_in_blocks_stay_bounded() {
         "[[>]]\n##63ff54|{{@@ >  @@boot##}}\n[[/>]]\n{{TEXT}}\n".repeat(PROMPT_COUNT);
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
 
     ftml::preprocess_for_layout(&mut input, settings.layout);
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert_eq!(
         html.matches(concat!(
             r#"<div style="text-align: right;"><p><span style="color: #63ff54"><tt>"#,
@@ -203,19 +230,22 @@ fn long_block_bodies_without_closers_stay_linear() {
     );
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
 
     ftml::preprocess_for_layout(&mut input, settings.layout);
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
-    let elapsed = started.elapsed();
-
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert!(
         html.starts_with("<div><p>plain words on a line<br>"),
         "{html}"
     );
     assert_eq!(html.matches("plain words on a line").count(), LINE_COUNT);
-    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }

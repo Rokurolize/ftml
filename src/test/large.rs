@@ -23,7 +23,6 @@ use crate::layout::Layout;
 use crate::parsing::{DEEP_MAX_RECURSION_DEPTH, ParseErrorKind, Token};
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tree::{Element, SyntaxTree};
-use std::time::{Duration, Instant};
 
 fn run_on_bounded_test_stack(name: &str, test: fn()) {
     std::thread::Builder::new()
@@ -59,9 +58,14 @@ fn recursion_depth_on_bounded_test_stack() {
 
     crate::preprocess(&mut input);
     let tokens = crate::tokenize(&input);
-    let started = Instant::now();
+    crate::reset_work();
     let (tree, errors) = crate::parse(&tokens, &page_info, &wikidot).into();
-    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(
+        crate::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
+    );
 
     let error = errors.first().expect("No errors produced");
     assert_eq!(error.token(), Token::LeftBlock);
@@ -138,10 +142,15 @@ fn corpus_colmod_tree_on_bounded_stack() {
 
     crate::preprocess(&mut input);
     let tokens = crate::tokenize(&input);
-    let started = Instant::now();
+    crate::reset_work();
     let (_, errors) = crate::parse(&tokens, &page_info, &settings).into();
 
-    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(
+        crate::work_within_quadratic_bound(64, 4096),
+        "work {} exceeded quadratic bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
+    );
     assert!(
         !errors
             .iter()
@@ -164,10 +173,15 @@ fn nested_unclosed_divs() {
 
     crate::preprocess(&mut input);
     let tokens = crate::tokenize(&input);
-    let started = Instant::now();
+    crate::reset_work();
     let (tree, errors) = crate::parse(&tokens, &page_info, &settings).into();
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        crate::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
+    );
     assert_eq!(errors.len(), ITERATIONS * 3);
     assert_eq!(tree.elements.len(), 1);
 }

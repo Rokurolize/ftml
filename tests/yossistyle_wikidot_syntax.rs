@@ -8,7 +8,6 @@ use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
 use std::convert::Infallible;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -180,12 +179,15 @@ fn targetless_include_stays_literal_in_quoted_and_literal_regions() {
 fn repeated_targetless_includes_parse_within_a_bounded_budget() {
     const COUNT: usize = 4_096;
     let source = "[[include]]".repeat(COUNT);
-    let started = Instant::now();
+    ftml::reset_work();
     let (text, _html, errors, pages) = expand_parse_render(&source);
-    let elapsed = started.elapsed();
-
     assert!(errors.is_empty(), "{errors:?}");
     assert!(pages.is_empty());
     assert_eq!(text.matches("[[include]]").count(), COUNT);
-    assert!(elapsed < Duration::from_secs(3), "parse took {elapsed:?}");
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
 }

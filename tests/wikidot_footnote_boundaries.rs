@@ -16,7 +16,6 @@ use ftml::parsing::ParseError;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -344,15 +343,15 @@ fn issue_326_is_wikidot_only_and_keeps_wikijump_activation() {
 fn rejected_case_variants_stay_bounded_and_leave_numbering_untouched() {
     let rejected = "[[FOOTNOTE]]x[[/FOOTNOTE]]\n\n".repeat(512);
     let source = format!("{rejected}valid[[footnote]]body[[/footnote]]");
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, errors) = render_wikidot(&source);
-    let elapsed = started.elapsed();
-
     assert!(!errors.is_empty());
     assert_eq!(html.matches("id=\"footnoteref-1\"").count(), 1);
     assert!(!html.contains("id=\"footnoteref-2\""), "{html}");
     assert!(
-        elapsed < Duration::from_secs(2),
-        "case rejection took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str, layout: Layout) -> String {
     let page_info = PageInfo {
@@ -131,15 +130,15 @@ fn long_anchors_and_malformed_bracket_runs_stay_bounded() {
     let source =
         format!("[#{long_anchor} Label] [#toc1 Label{bracket_run}] {invalid_dense}",);
 
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render_wikidot(&source);
-    let elapsed = started.elapsed();
-
     assert!(html.starts_with(r##"<p><a href="#AAAA"##), "{html:.200}");
     assert!(html.contains(">Label</a>"), "{html:.200}");
     assert!(html.len() <= source.len() * 2, "{}", html.len());
     assert!(
-        elapsed < Duration::from_secs(3),
-        "anchor-link parsing took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

@@ -22,6 +22,7 @@ pub(crate) fn repair_wikidot_footnote_list_chrome<'t>(
 ) -> bool {
     let mut changed = false;
     for element in elements.iter_mut() {
+        crate::work::record_work(1);
         changed |= repair_footnote_list_element(element);
     }
     changed |= merge_trailing_one_item_list(elements);
@@ -39,6 +40,7 @@ fn repair_footnote_list_element<'t>(element: &mut Element<'t>) -> bool {
     let mut changed = lift_footnote_list_items(items);
     changed |= drop_empty_footnote_list_items(items);
     for item in items.iter_mut() {
+        crate::work::record_work(1);
         match item {
             ListItem::Elements { elements, .. } => {
                 changed |= repair_wikidot_footnote_list_chrome(elements);
@@ -55,6 +57,7 @@ fn lift_footnote_list_items<'t>(items: &mut Vec<ListItem<'t>>) -> bool {
     let original = std::mem::take(items);
     let mut changed = false;
     for item in original {
+        crate::work::record_work(1);
         let ListItem::Elements {
             mut elements,
             attributes,
@@ -84,6 +87,7 @@ fn lift_footnote_list_items<'t>(items: &mut Vec<ListItem<'t>>) -> bool {
 
 pub(crate) fn drop_empty_footnote_list_items_deep<'t>(elements: &mut Vec<Element<'t>>) {
     for element in elements.iter_mut() {
+        crate::work::record_work(1);
         drop_empty_footnote_list_items_in_element(element);
     }
 }
@@ -93,6 +97,7 @@ fn drop_empty_footnote_list_items_in_element<'t>(element: &mut Element<'t>) {
         Element::List { items, .. } => {
             drop_empty_footnote_list_items(items);
             for item in items.iter_mut() {
+                crate::work::record_work(1);
                 match item {
                     ListItem::Elements { elements, .. } => {
                         drop_empty_footnote_list_items_deep(elements);
@@ -180,6 +185,7 @@ fn merge_trailing_one_item_list<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let original = std::mem::take(elements);
     let mut changed = false;
     for element in original {
+        crate::work::record_work(1);
         let can_merge = matches!(
             (&element, elements.last()),
             (
@@ -215,6 +221,7 @@ pub(crate) fn restore_wikidot_literal_div_line_breaks<'t>(
 ) {
     let mut index = 0;
     while index < elements.len() {
+        crate::work::record_work(1);
         crate::parsing::inline_scope::visit_children_mut(
             &mut elements[index],
             &mut restore_wikidot_literal_div_line_breaks,
@@ -254,6 +261,7 @@ pub(crate) fn restore_wikidot_literal_div_line_breaks<'t>(
         }
     }
     for element in elements.iter_mut() {
+        crate::work::record_work(1);
         let Element::Container(container) = element else {
             continue;
         };
@@ -277,6 +285,7 @@ pub(crate) fn restore_wikidot_literal_div_line_breaks<'t>(
     }
     let mut index = 0;
     while index + 1 < elements.len() {
+        crate::work::record_work(1);
         let marked = matches!(
             &elements[index],
             Element::Container(container)
@@ -299,6 +308,7 @@ pub(crate) fn merge_wikidot_split_inline_marker_paragraphs(
 ) {
     let mut index = 0;
     while index + 1 < elements.len() {
+        crate::work::record_work(1);
         let marker = match &elements[index] {
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph
@@ -335,6 +345,7 @@ fn text_run_before(elements: &[Element<'_>], end: usize) -> (usize, String) {
     let mut start = end;
     let mut run = String::new();
     while start > 0 {
+        crate::work::record_work(1);
         let Element::Text(text) = &elements[start - 1] else {
             break;
         };
@@ -348,6 +359,7 @@ fn text_run_after(elements: &[Element<'_>], start: usize) -> (usize, String) {
     let mut end = start;
     let mut run = String::new();
     while let Some(Element::Text(text)) = elements.get(end) {
+        crate::work::record_work(1);
         run.push_str(text);
         end += 1;
     }
@@ -383,6 +395,7 @@ fn strip_one_trailing_newline(elements: &mut Vec<Element<'_>>, index: usize) {
 pub(crate) fn repair_wikidot_literal_real_div_geometry(elements: &mut Vec<Element<'_>>) {
     let mut index = 0;
     while index < elements.len() {
+        crate::work::record_work(1);
         if matches!(elements.get(index), Some(Element::Code(_))) {
             let (_, before) = text_run_before(elements, index);
             let opens_literal_div = literal_div_open_at_end(&before);
@@ -446,12 +459,14 @@ fn strip_blank_span_marker(container: &mut Container<'_>) {
 pub(crate) fn repair_wikidot_blank_footnote_spans(elements: &mut Vec<Element<'_>>) {
     let mut index = 0;
     while index < elements.len() {
+        crate::work::record_work(1);
         let mut duplicate_before = None;
         if let Element::Container(container) = &mut elements[index]
             && container.ctype() == ContainerType::Paragraph
         {
             let mut remove_positions = Vec::new();
             for (child_index, child) in container.elements_mut().iter_mut().enumerate() {
+                crate::work::record_work(1);
                 let Some(has_id) = marked_blank_footnote_span(child) else {
                     continue;
                 };
@@ -468,6 +483,7 @@ pub(crate) fn repair_wikidot_blank_footnote_spans(elements: &mut Vec<Element<'_>
                 }
             }
             for child_index in remove_positions.into_iter().rev() {
+                crate::work::record_work(1);
                 container.elements_mut().remove(child_index);
             }
         }
@@ -491,6 +507,7 @@ pub(crate) fn repair_wikidot_blank_footnote_spans(elements: &mut Vec<Element<'_>
         index += 1;
     }
     for element in elements.iter_mut() {
+        crate::work::record_work(1);
         crate::parsing::inline_scope::visit_children_mut(
             element,
             &mut repair_wikidot_blank_footnote_spans,
@@ -529,6 +546,7 @@ pub(crate) fn normalize_wikidot_blocks(
     let mut stack = vec![ElementFrame::new(None, root)];
 
     while let Some(frame) = stack.last_mut() {
+        crate::work::record_work(1);
         if let Some(element) = frame.input.next() {
             match element {
                 Element::Container(container)
@@ -599,6 +617,7 @@ pub(crate) fn normalize_wikidot_blocks(
             parent_frame.output.push(Element::Text(Cow::Borrowed(open)));
             parent_frame.contains.push(false);
             for (element, contains) in output.into_iter().zip(contains) {
+                crate::work::record_work(1);
                 parent_frame.output.push(element);
                 parent_frame.contains.push(contains);
             }
@@ -650,6 +669,7 @@ pub(crate) fn normalize_wikidot_blocks(
 fn drop_post_list_break_before_empty_footnote_block(elements: &mut Vec<Element<'_>>) {
     let mut index = 0;
     while index + 2 < elements.len() {
+        crate::work::record_work(1);
         let is_post_list_break = matches!(elements[index], Element::List { .. })
             && matches!(elements[index + 1], Element::LineBreak)
             && matches!(elements[index + 2], Element::FootnoteBlock { .. });
@@ -740,6 +760,7 @@ fn normalize_paragraph<'t>(
     let mut fragment = Vec::new();
     let mut after_suffix_inline = false;
     for child in children {
+        crate::work::record_work(1);
         if let Element::FootnoteBlock {
             wikidot_inline_suffix,
             wikidot_inline_prefix,
@@ -808,6 +829,7 @@ fn push_after_fragment<'t>(
 fn subtree_contains_footnote_block(element: &Element<'_>) -> bool {
     let mut stack = vec![element];
     while let Some(element) = stack.pop() {
+        crate::work::record_work(1);
         match element {
             Element::FootnoteBlock { .. } => return true,
             Element::Container(container) => stack.extend(container.elements().iter()),
@@ -850,6 +872,7 @@ fn dissolve_footnote_block_containers<'t>(
         .map(DissolveStep::Process)
         .collect();
     while let Some(step) = steps.pop() {
+        crate::work::record_work(1);
         match step {
             DissolveStep::PushText(text) => {
                 out_stack
@@ -957,6 +980,7 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
     let mut output_contains = Vec::with_capacity(input.len());
     let mut iter = input.into_iter().zip(input_contains).peekable();
     while let Some((element, contains)) = iter.next() {
+        crate::work::record_work(1);
         let Element::FootnoteBlock {
             wikidot_inline_prefix,
             wikidot_inline_suffix,
@@ -1004,6 +1028,7 @@ fn remove_empty_inline_blocks(elements: &mut Vec<Element<'_>>) {
     let mut footnote_after_hyphen = false;
 
     for mut element in elements.drain(..) {
+        crate::work::record_work(1);
         if matches!(element, Element::FootnoteBlock { .. }) {
             footnote_after_hyphen =
                 matches!(output.last(), Some(Element::Text(text)) if text.ends_with('-'));
@@ -1036,7 +1061,9 @@ fn remove_empty_inline_blocks(elements: &mut Vec<Element<'_>>) {
 fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
     let mut stack: Vec<&[Element<'_>]> = vec![elements];
     while let Some(elements) = stack.pop() {
+        crate::work::record_work(1);
         for element in elements {
+            crate::work::record_work(1);
             match element {
                 Element::Container(container)
                     if hoistable_line_container(container.ctype()) =>
@@ -1056,6 +1083,7 @@ fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
                     ..
                 } => {
                     for item in items {
+                        crate::work::record_work(1);
                         let ListItem::Elements { elements, .. } = item else {
                             continue;
                         };
@@ -1075,6 +1103,7 @@ fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
                 | Element::Include { elements, .. } => stack.push(elements),
                 Element::List { items, .. } => {
                     for item in items {
+                        crate::work::record_work(1);
                         match item {
                             ListItem::Elements { elements, .. } => stack.push(elements),
                             ListItem::SubList { element } => {
@@ -1103,6 +1132,7 @@ fn hoist_wikidot_footnote_blocks(elements: &mut Vec<Element<'_>>) {
 fn hoist_block_sequence<'t>(elements: Vec<Element<'t>>) -> Vec<Element<'t>> {
     let mut output = Vec::with_capacity(elements.len());
     for element in elements {
+        crate::work::record_work(1);
         match element {
             Element::Container(mut container)
                 if hoistable_line_container(container.ctype()) =>
@@ -1246,6 +1276,7 @@ fn hoist_list_footnote_block<'t>(
 
     let mut found = None;
     for (index, item) in items.iter_mut().enumerate() {
+        crate::work::record_work(1);
         let ListItem::Elements { elements, .. } = item else {
             continue;
         };
@@ -1474,10 +1505,9 @@ mod tests {
         const DEPTH: usize = 2_048;
 
         let mut elements = deep_footnote_shape(DEPTH);
-        let start = std::time::Instant::now();
+        crate::reset_work();
+        crate::work::observe_input(DEPTH);
         normalize_wikidot_blocks(&mut elements, false);
-        let elapsed = start.elapsed();
-
         for _ in 0..DEPTH {
             let Element::Container(container) = elements.pop().expect("nested div")
             else {
@@ -1491,8 +1521,10 @@ mod tests {
         assert!(matches!(elements[1], Element::FootnoteBlock { .. }));
         assert!(matches!(elements[2], Element::Container(_)));
         assert!(
-            elapsed < std::time::Duration::from_secs(10),
-            "deep footnote normalization took {elapsed:?}"
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
     }
 }

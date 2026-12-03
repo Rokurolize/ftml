@@ -7,7 +7,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -239,10 +238,15 @@ fn dense_nested_alignment_is_bounded_and_keeps_every_wrapper() {
         source.push_str(&format!("[[/{marker}]]\n"));
     }
 
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render_wikidot(&source);
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert_eq!(html.matches("text-align:").count(), DEPTH, "{html}");
     assert!(html.contains("DEEPEST"), "{html}");
     for depth in 0..DEPTH {
@@ -259,10 +263,15 @@ fn dense_wrong_alignment_closers_fail_closed_in_bounded_time() {
     }
     source.push_str("OUTSIDE-SENTINEL");
 
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render_wikidot(&source);
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(!html.contains("text-align:"), "{html}");
     assert_eq!(html.matches("[[=]]").count(), ROW_COUNT, "{html}");
     assert_eq!(html.matches("[[/&lt;]]").count(), ROW_COUNT, "{html}");

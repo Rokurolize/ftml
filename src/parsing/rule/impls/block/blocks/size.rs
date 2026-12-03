@@ -148,7 +148,6 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use std::time::{Duration, Instant};
 
     fn render_wikidot(source: &str) -> String {
         let page_info = PageInfo::dummy();
@@ -311,11 +310,14 @@ mod tests {
     fn rejected_size_closer_preservation_stays_bounded() {
         const ROW_COUNT: usize = 2_048;
         let source = "[[SIZE]]body[[/SiZe]]\n".repeat(ROW_COUNT);
-        let started = Instant::now();
+        crate::reset_work();
         let html = render_wikidot(&source);
-        let elapsed = started.elapsed();
-
-        assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert_eq!(html.matches("[[SIZE]]body[[/SiZe]]").count(), ROW_COUNT);
     }
 }

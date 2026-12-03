@@ -8,7 +8,6 @@ use ftml::parsing::{ParseError, ParseErrorKind};
 use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -494,7 +493,7 @@ fn long_and_dense_inline_math_stays_bounded() {
     let comment_dense = format!("[[$ {} $]]", "x[!--hidden--]".repeat(4_096));
     let bracket_dense = format!("[[$A{}$]]", "]".repeat(4_096));
     let unclosed = format!("[[$A{}", "x".repeat(512 * 1024));
-    let started = Instant::now();
+    ftml::reset_work();
 
     let (long_html, _, long_errors) = render(&long);
     let (dense_html, _, dense_errors) = render(&dense);
@@ -515,8 +514,9 @@ fn long_and_dense_inline_math_stays_bounded() {
     assert!(unclosed_html.contains("[[$A"), "{unclosed_html}");
     assert_error(&unclosed_errors, ParseErrorKind::EndOfInput, &unclosed);
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "inline-math parsing took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

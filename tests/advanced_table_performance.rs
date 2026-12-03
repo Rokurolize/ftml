@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -26,13 +25,18 @@ fn repeated_wikidot_header_cell_closers_stay_bounded() {
     let input = table.repeat(TABLE_COUNT);
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
 
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(html.matches("<table").count(), TABLE_COUNT);
     assert_eq!(html.matches("<td").count(), TABLE_COUNT);
@@ -46,16 +50,17 @@ fn repeated_rows_in_one_wikidot_table_stay_bounded() {
     let input = format!("[[table]]\n{}[[/table]]", row.repeat(ROW_COUNT));
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
 
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "repeated rows in one table took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(html.matches("<tr>").count(), ROW_COUNT);
@@ -77,13 +82,18 @@ fn quoted_advanced_tables_stay_bounded() {
     let input = table.repeat(TABLE_COUNT);
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
 
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(html.matches("<table").count(), TABLE_COUNT);
     assert_eq!(html.matches("<td").count(), TABLE_COUNT * 2);
@@ -105,15 +115,16 @@ fn crossed_and_extra_cell_closer_runs_stay_bounded() {
 
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
     let tokenization = ftml::tokenize(&input);
     let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "crossed/extra closer run took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert_eq!(html.matches("[[/cell]]").count(), RESIDUAL_COUNT / 2);
     assert_eq!(html.matches("[[/hcell]]").count(), RESIDUAL_COUNT / 2);
@@ -131,15 +142,16 @@ fn large_malformed_advanced_table_body_stays_bounded() {
     );
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
     let tokenization = ftml::tokenize(&input);
     let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "large malformed table took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(!html.contains("<table>"), "{html}");
     assert!(
@@ -160,15 +172,16 @@ fn deeply_unclosed_advanced_table_owners_fail_before_recursive_body_parsing() {
 
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "unclosed nested table owners took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(!errors.is_empty());
     assert!(!html.contains("<table>"), "{html}");
@@ -186,15 +199,16 @@ fn partially_closed_wikidot_advanced_table_owners_reuse_failure_cache() {
 
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
     let tokenization = ftml::tokenize(&source);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "partially closed Wikidot advanced tables took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(!errors.is_empty());
     assert!(!tree.elements.is_empty());
@@ -223,14 +237,15 @@ fn underclosed_wikijump_advanced_table_owners_reuse_failure_cache() {
     source.push('X');
     source.push_str(&"[[/cell]][[/row]][[/table]]".repeat(CLOSED));
     let tokenization = ftml::tokenize(&source);
-    let started = Instant::now();
+    ftml::reset_work();
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "underclosed Wikijump advanced tables took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(!errors.is_empty());
     assert!(!tree.elements.is_empty());
@@ -256,15 +271,16 @@ fn many_paragraphs_and_nested_tables_stay_bounded() {
 
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
     let tokenization = ftml::tokenize(&input);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "paragraph/table run took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(html.matches("<p>").count(), PARAGRAPH_COUNT);

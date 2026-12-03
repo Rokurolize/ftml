@@ -57,6 +57,7 @@ where
     I: Includer<'t, Error = E>,
     F: FnOnce() -> E,
 {
+    crate::work::observe_input(input.len());
     if !settings.enable_page_syntax {
         debug!("Includes are disabled for this input, skipping");
 
@@ -73,7 +74,11 @@ where
 
     let mut search_start = 0;
 
-    while let Some(mtch) = INCLUDE_REGEX.find_at(input, search_start) {
+    loop {
+        crate::work::record_work(1);
+        let Some(mtch) = INCLUDE_REGEX.find_at(input, search_start) else {
+            break;
+        };
         let start = mtch.start();
 
         let slice = mtch.as_str();
@@ -131,6 +136,7 @@ where
     let mut pages = Vec::new();
 
     for (range, (include, fetched)) in replacements.into_iter().rev() {
+        crate::work::record_work(1);
         let (page_ref, arguments): (PageRef, IncludeArguments<'t>) = include.into();
 
         let range_start = range.start;
@@ -202,6 +208,7 @@ fn find_include_end(input: &str, start: usize, end_bound: usize) -> Option<usize
     let mut index = start;
 
     while index + 2 <= end_bound {
+        crate::work::record_work(1);
         let end = index + 2;
         if bytes[index] == b']'
             && bytes[index + 1] == b']'
@@ -221,6 +228,7 @@ fn find_include_end(input: &str, start: usize, end_bound: usize) -> Option<usize
 
 fn replace_variables(content: &mut String, arguments: &IncludeArguments<'_>) {
     for (key, value) in arguments {
+        crate::work::record_work(1);
         let placeholder = format!("{{${key}}}");
         if content.contains(&placeholder) {
             *content = content.replace(&placeholder, value);

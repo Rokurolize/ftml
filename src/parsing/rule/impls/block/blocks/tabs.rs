@@ -2698,8 +2698,6 @@ mod tests {
 
     #[test]
     fn underclosed_wikidot_tabviews_reuse_semantic_failure_cache() {
-        use std::time::{Duration, Instant};
-
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = format!(
@@ -2708,14 +2706,15 @@ mod tests {
             "[[/tabview]]".repeat(64),
         );
         let tokenization = crate::tokenize(&source);
-        let started = Instant::now();
+        crate::reset_work();
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
         assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "underclosed Wikidot tabviews took {:?}",
-            started.elapsed(),
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
         assert_eq!(errors.len(), 512);
         assert!(html.contains("[[tabview]]"), "{html}");
@@ -2723,8 +2722,6 @@ mod tests {
 
     #[test]
     fn tabviews_reuse_unclosed_collapsible_failures() {
-        use std::time::{Duration, Instant};
-
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = format!(
@@ -2734,14 +2731,15 @@ mod tests {
             "[[/tabview]]".repeat(128),
         );
         let tokenization = crate::tokenize(&source);
-        let started = Instant::now();
+        crate::reset_work();
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
         assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "tabview/collapsible recovery took {:?}",
-            started.elapsed(),
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
         assert!(!errors.is_empty());
         assert!(html.contains("[[tabview]]"), "{html}");

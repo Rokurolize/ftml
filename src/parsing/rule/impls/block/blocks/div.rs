@@ -2955,14 +2955,15 @@ mod tests {
             let mut input = "[[div]]\n".repeat(256);
             input.push_str(&"[[/div]]\n".repeat(closer_count));
             let tokenization = crate::tokenize(&input);
-            let started = std::time::Instant::now();
+            crate::reset_work();
             let (tree, errors) =
                 crate::parse(&tokenization, &page_info, &settings).into();
 
             assert!(
-                started.elapsed() < std::time::Duration::from_secs(2),
-                "{closer_count} closers took {:?}",
-                started.elapsed(),
+                crate::work_within_linear_bound(256, 4096),
+                "work {} exceeded linear bound for {} input bytes",
+                crate::work_units(),
+                crate::input_bytes(),
             );
             assert!(!errors.is_empty());
             assert!(!tree.elements.is_empty());
@@ -2986,13 +2987,14 @@ mod tests {
         input.push_str(&"[[/div]]\n".repeat(13));
 
         let tokenization = crate::tokenize(&input);
-        let started = std::time::Instant::now();
+        crate::reset_work();
         let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "fuzz-derived malformed div retry took {:?}",
-            started.elapsed(),
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
         assert!(!errors.is_empty());
     }

@@ -6,7 +6,6 @@ use ftml::render::html::HtmlRender;
 use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -406,10 +405,8 @@ fn dense_long_and_adversarial_anchor_inputs_stay_bounded() {
     let long_brackets = "]".repeat(20_000);
     let source = format!("{dense}[[# {long_name}]]X[[# a{long_brackets}");
 
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, text, errors) = render(&source);
-    let elapsed = started.elapsed();
-
     assert_eq!(html.matches("<a name=").count(), 4_098, "{html}");
     assert_eq!(text, format!("X{}", "]".repeat(long_brackets.len() - 2)));
     assert!(
@@ -420,19 +417,22 @@ fn dense_long_and_adversarial_anchor_inputs_stay_bounded() {
         errors.len(),
     );
     assert!(
-        elapsed < Duration::from_secs(3),
-        "named-anchor parsing took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 
     let malformed_owners = "[[# ".repeat(16 * 1024);
     let explicit = format!("[https://example.com {malformed_owners}Label]");
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, _, _) = render(&explicit);
-    let elapsed = started.elapsed();
     assert_eq!(html.matches(r#"href="https://example.com""#).count(), 1);
     assert!(!html.contains("<a name"), "{html}");
     assert!(
-        elapsed < Duration::from_secs(3),
-        "named-anchor owner scan took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

@@ -745,14 +745,15 @@ mod tests {
                 "[[/span]]".repeat(closers),
             );
             let tokenization = crate::tokenize(&source);
-            let started = std::time::Instant::now();
+            crate::reset_work();
             let (tree, errors) =
                 crate::parse(&tokenization, &page_info, &settings).into();
 
             assert!(
-                started.elapsed() < std::time::Duration::from_secs(2),
-                "{openers} openers / {closers} closers took {:?}",
-                started.elapsed(),
+                crate::work_within_linear_bound(256, 4096),
+                "work {} exceeded linear bound for {} input bytes",
+                crate::work_units(),
+                crate::input_bytes(),
             );
             assert!(!tree.elements.is_empty());
             if closers == 0 {

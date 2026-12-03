@@ -179,6 +179,7 @@ fn first_matching_close_is_unprefixed(
     };
     let source = &parser.full_text().inner()[parser.current().span.start..];
     for line in source.lines() {
+        crate::work::record_work(1);
         let line = line.trim_end_matches([' ', '\t', '\r']);
         if line_matches_close(line, close_name) {
             return true;
@@ -205,6 +206,7 @@ fn is_deep_marker_line(line: &str) -> bool {
     let mut depth = 0usize;
     let mut rest = line.trim_start_matches([' ', '\t']);
     while let Some(first) = rest.bytes().next() {
+        crate::work::record_work(1);
         if first != b'*' && first != b'#' {
             break;
         }
@@ -234,6 +236,7 @@ pub(crate) fn body_has_deep_marker(
     }
     let mut pos = source[..from].rfind('\n').map_or(0, |offset| offset + 1);
     while let Some(rel_end) = source[pos..to].find('\n') {
+        crate::work::record_work(1);
         let line = &source[pos..pos + rel_end];
         if is_deep_marker_line(line.trim()) {
             return true;
@@ -257,6 +260,7 @@ pub(crate) fn own_line_li_close_after(source: &str, from_byte: usize) -> Option<
         .map_or(0, |offset| offset + 1);
     let mut pos = from_byte;
     while pos < source.len() {
+        crate::work::record_work(1);
         let line_end = source[pos..]
             .find('\n')
             .map_or(source.len(), |offset| pos + offset);
@@ -386,6 +390,7 @@ pub(crate) fn wikidot_anchor_follower_kind(
     let mut depth = 1usize;
     let mut pos = line_start;
     while pos < source.len() {
+        crate::work::record_work(1);
         let line_end = source[pos..]
             .find('\n')
             .map_or(source.len(), |offset| pos + offset);
@@ -552,6 +557,7 @@ pub(crate) fn wikidot_list_follower_kind(
     let mut pos = line_end + 1;
     let mut line_start = pos;
     while pos < source.len() {
+        crate::work::record_work(1);
         let line_end = source[pos..]
             .find('\n')
             .map_or(source.len(), |offset| pos + offset);
@@ -612,6 +618,7 @@ pub(crate) fn wikidot_list_contains_footnote_open(
     let mut depth = 1usize;
     let mut line_start = list_start;
     while line_start < source.len() {
+        crate::work::record_work(1);
         let line_end = source[line_start..]
             .find('\n')
             .map_or(source.len(), |offset| line_start + offset);
@@ -1154,6 +1161,7 @@ pub(crate) fn closer_for_block_in_range(
     let _ = name;
     let mut pos = 0;
     while let Some(rel) = lowered[pos..].find(&needle) {
+        crate::work::record_work(1);
         let at = pos + rel;
         let after = range.get(at + needle.len()..);
         if after.is_some_and(|rest| {
@@ -1203,9 +1211,11 @@ pub(crate) fn consumed_closer_line_marker(
     };
     let mut closer_head: Option<usize> = None;
     for needle_name in names {
+        crate::work::record_work(1);
         let needle = format!("[[/{}", needle_name.to_ascii_lowercase());
         let mut pos = 0;
         while let Some(rel) = lowered[pos..].find(&needle) {
+            crate::work::record_work(1);
             let at = pos + rel;
             let after = range.get(at + needle.len()..);
             if after.is_some_and(|rest| {
@@ -1281,12 +1291,14 @@ fn hoisted_split_lists<'t>(element: Element<'t>, ltype: ListType) -> Vec<Element
     let mut current: Vec<ListItem<'t>> = Vec::new();
     let mut armed = false;
     for item in items {
+        crate::work::record_work(1);
         collect_hoisted_chunk_item(item, &mut parts, &mut current, &mut armed);
     }
     if !current.is_empty() {
         parts.push(HoistPart::Items(current));
     }
     for part in &mut parts {
+        crate::work::record_work(1);
         if let HoistPart::Items(items) = part {
             items.retain(|item| !hoisted_item_is_empty(item));
         }
@@ -1346,6 +1358,7 @@ fn push_hoisted_seq<'t>(out: &mut Vec<HoistedSeq<'t>>, element: Element<'t>) {
             ..
         })) => {
             for element in elements {
+                crate::work::record_work(1);
                 push_hoisted_seq(out, element);
             }
         }
@@ -1379,6 +1392,7 @@ fn collect_hoisted_chunk_item<'t>(
                     *armed = true;
                 }
                 for sub in items {
+                    crate::work::record_work(1);
                     let frame = hoisted_item_contains_frame(&sub);
                     collect_hoisted_chunk_item(sub, parts, current, armed);
                     if frame {
@@ -1403,6 +1417,7 @@ fn collect_hoisted_chunk_item<'t>(
         } => {
             let mut sequence = Vec::new();
             for element in elements {
+                crate::work::record_work(1);
                 push_hoisted_seq(&mut sequence, element);
             }
             if !sequence
@@ -1424,6 +1439,7 @@ fn collect_hoisted_chunk_item<'t>(
             }
             let mut rest_run: Vec<Element<'t>> = Vec::new();
             for part in sequence {
+                crate::work::record_work(1);
                 match part {
                     HoistedSeq::List(list) => {
                         seal_hoisted_bare(parts, current, &mut rest_run);
@@ -1440,6 +1456,7 @@ fn collect_hoisted_chunk_item<'t>(
                                     *armed = true;
                                 }
                                 for sub in items {
+                                    crate::work::record_work(1);
                                     let frame = hoisted_item_contains_frame(&sub);
                                     collect_hoisted_chunk_item(
                                         sub, parts, current, armed,
@@ -1451,6 +1468,7 @@ fn collect_hoisted_chunk_item<'t>(
                             }
                             Element::List { items, .. } => {
                                 for sub in items {
+                                    crate::work::record_work(1);
                                     collect_hoisted_leaf_items(sub, current);
                                 }
                             }
@@ -1535,6 +1553,7 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
         ListItem::SubList { element } => {
             if let Element::List { items, .. } = *element {
                 for sub in items {
+                    crate::work::record_work(1);
                     collect_hoisted_leaf_items(sub, leaves);
                 }
             }
@@ -1563,8 +1582,10 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
                 });
             }
             for list in lists {
+                crate::work::record_work(1);
                 if let Element::List { items, .. } = list {
                     for sub in items {
+                        crate::work::record_work(1);
                         collect_hoisted_leaf_items(sub, leaves);
                     }
                 }
@@ -1579,6 +1600,7 @@ fn partition_hoisted_elements<'t>(
     rest: &mut Vec<Element<'t>>,
 ) {
     for element in elements {
+        crate::work::record_work(1);
         match element {
             Element::List { .. } => lists.push(element),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
@@ -1738,6 +1760,7 @@ where
     );
     if flipped_numbered {
         while matches!(elements.last(), Some(Element::LineBreak)) {
+            crate::work::record_work(1);
             elements.pop();
         }
         if let Some(Element::List {

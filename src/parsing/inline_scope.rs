@@ -12193,7 +12193,6 @@ mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use std::time::{Duration, Instant};
 
     fn render_wikidot(source: &str) -> String {
         use crate::render::{Render, html::HtmlRender};
@@ -12294,15 +12293,15 @@ mod tests {
     fn repeated_separator_scope_restarts_stay_bounded() {
         let unit = "[[size 120%]]A\n====\nB[[/size]]\n";
         let source = unit.repeat(1_024);
-        let started = Instant::now();
+        crate::reset_work();
         let html = render_wikidot(&source);
-        let elapsed = started.elapsed();
-
         assert_eq!(html.matches("content-separator").count(), 1_024, "{html}");
         assert_eq!(html.matches("font-size:120%").count(), 2_048, "{html}");
         assert!(
-            elapsed < Duration::from_secs(3),
-            "separator scope lowering took {elapsed:?}",
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
     }
 

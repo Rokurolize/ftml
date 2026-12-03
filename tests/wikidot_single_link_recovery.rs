@@ -5,7 +5,6 @@ use ftml::settings::{WikitextMode, WikitextSettings};
 use regex::Regex;
 use std::borrow::Cow;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Anchor {
@@ -551,15 +550,15 @@ fn bibcite_link_recovery_escapes_invalid_html_labels() {
 fn malformed_bibcite_owner_candidates_stay_bounded() {
     let malformed = "((bibcite a(".repeat(8 * 1024);
     let source = format!("[https://example.com {malformed}]");
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, _) = render(&source);
-    let elapsed = started.elapsed();
-
     assert_eq!(html.matches("href=\"https://example.com\"").count(), 1);
     assert!(!html.contains("error-inline"), "{html}");
     assert!(
-        elapsed < Duration::from_secs(5),
-        "bibcite owner scan took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }
 
@@ -594,15 +593,15 @@ fn long_and_dense_single_link_scans_stay_bounded() {
         "[{long_target} Label] {} [https://example.com {malformed_owners}]",
         unit.repeat(2_048),
     );
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, _) = render(&source);
-    let elapsed = started.elapsed();
-
     assert!(html.contains("https://example.com/aaaa"), "{html}");
     assert_eq!(html.matches(">Label</a>").count(), 4_097, "{html}");
     assert!(html.contains("@&lt;@&lt;"), "{html}");
     assert!(
-        elapsed < Duration::from_secs(5),
-        "single-link recovery took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

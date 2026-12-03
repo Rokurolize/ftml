@@ -955,7 +955,6 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender, text::TextRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use std::time::{Duration, Instant};
 
     #[test]
     fn collapsible_hide_location_controls_visible_handles() {
@@ -1064,11 +1063,14 @@ mod tests {
         }
         input.push_str("following-page-content\n");
 
-        let started = Instant::now();
+        crate::reset_work();
         let (html, text, errors) = render(&input);
-        let elapsed = started.elapsed();
-
-        assert!(elapsed < Duration::from_secs(5), "elapsed {elapsed:?}");
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html.matches("class=\"collapsible-block\"").count(), 24);
         assert_eq!(html.matches("<blockquote>").count(), 24);
@@ -1092,11 +1094,14 @@ mod tests {
             ));
         }
 
-        let started = Instant::now();
+        crate::reset_work();
         let (html, _, _) = render(&input);
-        let elapsed = started.elapsed();
-
-        assert!(elapsed < Duration::from_secs(5), "elapsed {elapsed:?}");
+        assert!(
+            crate::work_within_quadratic_bound(64, 4096),
+            "work {} exceeded quadratic bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert_eq!(html.matches("class=\"collapsible-block\"").count(), 0);
         assert!(html.contains("[[collapsible"), "{html}");
         assert!(html.contains("readable-0"), "{html}");
@@ -1552,11 +1557,14 @@ mod tests {
         }
         input.push_str("> [[/collapsible]]\n");
 
-        let started = Instant::now();
+        crate::reset_work();
         let (html, _, _errors) = render(&input);
-        let elapsed = started.elapsed();
-
-        assert!(elapsed < Duration::from_secs(5), "elapsed {elapsed:?}");
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert_eq!(html.matches("class=\"collapsible-block\"").count(), 1);
         assert!(html.contains("[[code]]"), "{html}");
         assert!(html.contains("readable-code-0"), "{html}");

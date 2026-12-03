@@ -4,7 +4,6 @@ use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{Element, PartialElement};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> (String, Vec<ftml::parsing::ParseError>) {
     let page_info = PageInfo {
@@ -101,13 +100,14 @@ fn repeated_span_heading_sections_stay_within_interaction_budget() {
         "[[/=]]\n[[/div]]\n\n",
     );
     let source = section.repeat(128);
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, errors) = render(&source);
     assert!(errors.is_empty(), "{errors:#?}");
     assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        started.elapsed()
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert_eq!(
         html.matches("<span style=\"color:#bf0000\"><span>2002</span></span>")
@@ -140,12 +140,13 @@ fn adversarial_interleaved_size_and_span_scopes_stay_within_budget() {
         source.push_str("[[/span]]");
     }
 
-    let started = Instant::now();
+    ftml::reset_work();
     let (_html, errors) = render(&source);
     assert!(errors.is_empty(), "{errors:#?}");
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

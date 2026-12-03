@@ -67,6 +67,7 @@ fn candidate_at_inner(
     let mut end_blocks_to_skip = 0usize;
 
     while let Some(relative_marker) = source[cursor..].find("[[") {
+        crate::work::record_work(1);
         let marker_start = cursor + relative_marker;
         if let Some(marker_end) =
             code_closer_end(source, marker_start, &mut close_brackets)
@@ -109,6 +110,7 @@ fn candidate_at_inner(
 fn find_byte_pair(bytes: &[u8], b0: u8, b1: u8) -> Option<usize> {
     let mut index = 0;
     while index + 1 < bytes.len() {
+        crate::work::record_work(1);
         if bytes[index] == b0 && bytes[index + 1] == b1 {
             return Some(index);
         }
@@ -133,6 +135,7 @@ pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> 
     let bytes = source.as_bytes();
     let mut cursor = 0usize;
     while let Some(relative_marker) = find_byte_pair(&bytes[cursor..], b'[', b'[') {
+        crate::work::record_work(1);
         let marker_start = cursor + relative_marker;
         if let Some(marker_end) =
             code_closer_marker_end(source, marker_start, &mut close_brackets)
@@ -179,6 +182,7 @@ pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> 
     }
 
     while let Some(open) = stack.pop() {
+        crate::work::record_work(1);
         let Some((closer_start, closer_end)) = open.fallback_closer else {
             continue;
         };
@@ -213,6 +217,7 @@ pub(crate) fn active_ranges_from_candidates(
     let mut cursor = 0usize;
 
     while let Some(relative_marker) = find_byte_pair(&bytes[cursor..], b'[', b'[') {
+        crate::work::record_work(1);
         let opener_start = cursor + relative_marker;
         if let Some(candidate) = candidates.get(&opener_start) {
             ranges.push(opener_start..candidate.owner_end);
@@ -232,6 +237,7 @@ pub(crate) fn active_body_ranges(source: &str) -> Vec<Range<usize>> {
     let mut cursor = 0usize;
 
     while let Some(relative_marker) = find_byte_pair(&bytes[cursor..], b'[', b'[') {
+        crate::work::record_work(1);
         let opener_start = cursor + relative_marker;
         if let Some(candidate) = candidates.get(&opener_start) {
             ranges.push(candidate.body.clone());

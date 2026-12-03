@@ -2,6 +2,7 @@ use super::{ExtractedToken, Token};
 use crate::parsing::wikidot_text::is_discarded_control_byte as is_discarded_control;
 
 pub fn extract_all(text: &str) -> Vec<ExtractedToken<'_>> {
+    crate::work::observe_input(text.len());
     extract_all_with_trailing_comment_closer(text, false)
 }
 
@@ -70,6 +71,7 @@ fn extract_all_with_comment_scan_visits(
         if token == Token::LeftComment {
             comment_active = true;
         }
+        crate::work::record_work(1);
         push(&mut tokens, text, token, start, end);
         index = end;
     }
@@ -767,6 +769,7 @@ fn is_email_label_byte(byte: u8) -> bool {
 fn scan_email_dotted(bytes: &[u8], start: usize, part: fn(u8) -> bool) -> usize {
     let mut end = start;
     while bytes.get(end).copied().is_some_and(part) {
+        crate::work::record_work(1);
         end += 1;
         if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).copied().is_some_and(part)
         {
@@ -779,6 +782,7 @@ fn scan_email_dotted(bytes: &[u8], start: usize, part: fn(u8) -> bool) -> usize 
 fn scan_identifier(bytes: &[u8], start: usize) -> usize {
     let mut end = start;
     while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+        crate::work::record_work(1);
         end += 1;
     }
     end
@@ -966,7 +970,7 @@ mod tests {
     #[test]
     fn many_urls_in_a_long_input_tokenize_in_linear_time() {
         let input = "see https://scp-wiki.wikidot.com/scp-173 and more\n".repeat(32_768);
-        let started = std::time::Instant::now();
+        crate::reset_work();
         let tokens = extract_all(&input);
 
         assert_eq!(
@@ -977,9 +981,10 @@ mod tests {
             32_768,
         );
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
-            "{:?}",
-            started.elapsed(),
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
     }
 

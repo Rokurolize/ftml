@@ -2423,6 +2423,7 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 
     fn scan_segment(&mut self, start: usize, end: usize, depth: usize) {
+        crate::work::record_work(1);
         if depth > MAX_SCAN_DEPTH {
             return;
         }
@@ -2923,6 +2924,7 @@ impl<'a, 't> Scanner<'a, 't> {
     ) {
         let mut i = start;
         while i < end {
+            crate::work::record_work(1);
             if self.index.head_dropped[i]
                 && matches!(
                     self.tokens[i].token,
@@ -3001,6 +3003,7 @@ impl<'a, 't> Scanner<'a, 't> {
         depth: usize,
         events: &mut Vec<Event>,
     ) -> usize {
+        crate::work::record_work(1);
         let first = &self.tokens[i];
         if first.token == Token::LeftBlock {
             if let Some(candidate) = self.index.code_candidates.get(&first.span.start)
@@ -3151,6 +3154,7 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 
     fn scan_closer(&mut self, i: usize, events: &mut Vec<Event>) -> usize {
+        crate::work::record_work(1);
         let Some(head) = self.read_head(i, true) else {
             return i + 1;
         };
@@ -3652,16 +3656,20 @@ impl NestTree {
 }
 
 fn pair_nest(evs: &[&Event]) -> Vec<(usize, usize)> {
+    crate::work::record_work(evs.len());
     let mut tree = NestTree::new(evs);
     let mut out = Vec::new();
     let mut stack: Vec<(usize, usize)> = vec![(0, evs.len())];
     while let Some((mut lo, mut hi)) = stack.pop() {
+        crate::work::record_work(1);
         while let Some(h) = tree.first_head(lo, hi) {
+            crate::work::record_work(1);
             let heads = tree.range_heads(h, hi);
             let closers = tree.range_closers(h, hi);
             if heads > closers {
                 let mut to_kill = heads - closers;
                 for k in (h..hi).rev() {
+                    crate::work::record_work(1);
                     if to_kill == 0 {
                         break;
                     }
@@ -4867,7 +4875,6 @@ mod tests {
     use crate::tree::SyntaxTree;
     use std::collections::BTreeSet;
     use std::path::PathBuf;
-    use std::time::Instant;
 
     const FINDINGS_TEXT: &str = include_str!("block_pairs_findings.txt");
 
@@ -4998,7 +5005,7 @@ mod tests {
     }
 
     #[test]
-    fn block_pairs_hostile_timing() {
+    fn block_pairs_hostile_scanning_stays_bounded() {
         let info = PageInfo::dummy();
         let cases: Vec<(String, String)> = vec![
             ("unclosed-div-20000".into(), "[[div]]\n".repeat(20000)),
@@ -5020,14 +5027,17 @@ mod tests {
             ),
         ];
         for (name, source) in &cases {
+            crate::reset_work();
+            crate::work::observe_input(source.len());
             let tokenization = crate::tokenize(source);
-            let start = Instant::now();
             let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
-            println!(
-                "hostile {name}: {:?} pairs={}",
-                start.elapsed(),
-                pairs.pairs().len()
+            assert!(
+                crate::work::work_within_linear_bound(256, 4096),
+                "hostile {name}: work {} exceeded linear bound for {} input bytes",
+                crate::work::work_units(),
+                crate::work::input_bytes(),
             );
+            assert!(pairs.pairs().len() <= source.len());
         }
     }
 

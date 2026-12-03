@@ -5481,6 +5481,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn step_to_remaining(&mut self, index: usize) {
+        crate::work::record_work(1);
         let previous = index
             .checked_sub(1)
             .map_or(self.current, |before| &self.remaining[before]);
@@ -5500,6 +5501,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub fn step(&mut self) -> Result<&'r ExtractedToken<'t>, ParseError> {
+        crate::work::record_work(1);
         self.start_of_line = token_starts_line(self.current.token);
 
         if matches!(self.current.token, Token::LineBreak | Token::ParagraphBreak)

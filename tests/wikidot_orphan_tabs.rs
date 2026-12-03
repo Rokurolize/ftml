@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -112,10 +111,15 @@ fn malformed_orphan_tabs_and_closers_do_not_capture_later_tabviews() {
 #[test]
 fn orphan_tab_recovery_is_bounded() {
     let source = "[[tab]]\nbody\n[[/tab]]\n".repeat(512);
-    let started = Instant::now();
+    ftml::reset_work();
     let (text, html, _) = render(&source);
 
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert_eq!(text.matches("[[tab]]").count(), 512, "{html}");
     assert_eq!(text.matches("[[/tab]]").count(), 512, "{html}");
 }

@@ -7,7 +7,6 @@ use crate::layout::Layout;
 use crate::render::PageExistenceResolver;
 use crate::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_link_input(source: &str) -> DelayedInput<'_> {
     let marker = "%%title_linked%%";
@@ -1054,7 +1053,7 @@ fn delayed_underclosed_div_suffix_parses_within_a_bounded_budget() {
     )
     .expect("valid delayed timeout regression fixture");
     let page_info = PageInfo::dummy();
-    let started = Instant::now();
+    crate::reset_work();
     for layout in [Layout::Wikidot, Layout::Wikijump] {
         for inline in [false, true] {
             let mut settings = WikitextSettings::from_mode(WikitextMode::List, layout);
@@ -1063,9 +1062,10 @@ fn delayed_underclosed_div_suffix_parses_within_a_bounded_budget() {
         }
     }
     assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "delayed underclosed div parsing exceeded budget: {:?}",
-        started.elapsed(),
+        crate::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
     );
 }
 
@@ -1078,7 +1078,7 @@ fn delayed_underclosed_span_suffix_parses_within_a_bounded_budget() {
     )
     .expect("valid delayed underclosed span fixture");
     let page_info = PageInfo::dummy();
-    let started = Instant::now();
+    crate::reset_work();
     for layout in [Layout::Wikidot, Layout::Wikijump] {
         for inline in [false, true] {
             let mut settings = WikitextSettings::from_mode(WikitextMode::List, layout);
@@ -1087,9 +1087,10 @@ fn delayed_underclosed_span_suffix_parses_within_a_bounded_budget() {
         }
     }
     assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "delayed underclosed span parsing exceeded budget: {:?}",
-        started.elapsed(),
+        crate::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
     );
 }
 
@@ -1922,7 +1923,7 @@ fn many_adjacent_suppressed_delayed_nodes_resolve_within_a_bounded_budget() {
     let bindings = SlotBindings::new(bindings).expect("unique dense bindings");
     let page_info = PageInfo::dummy();
     let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
-    let started = Instant::now();
+    crate::reset_work();
     let delayed = parse_delayed_list(&input, &page_info, &settings)
         .expect("dense delayed input parses");
     let bound = delayed.bind(&bindings).expect("dense delayed input binds");
@@ -1930,9 +1931,10 @@ fn many_adjacent_suppressed_delayed_nodes_resolve_within_a_bounded_budget() {
 
     assert_eq!(body.body(), "<p>left&#8212;right</p>");
     assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "dense delayed suppression exceeded its bounded budget: {:?}",
-        started.elapsed(),
+        crate::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
     );
 }
 

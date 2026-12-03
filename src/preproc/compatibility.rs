@@ -52,6 +52,7 @@ pub(crate) enum WikidotCrossedCloseSentinel {
 fn find_byte_pair(bytes: &[u8], b0: u8, b1: u8) -> Option<usize> {
     let mut index = 0;
     while index + 1 < bytes.len() {
+        crate::work::record_work(1);
         if bytes[index] == b0 && bytes[index + 1] == b1 {
             return Some(index);
         }
@@ -65,6 +66,7 @@ fn quote_prefix_marker_start(body: &str) -> Option<usize> {
     let bytes = body.as_bytes();
     let mut index = 0;
     while index < bytes.len() && matches!(bytes[index], b'>' | b' ' | b'\t') {
+        crate::work::record_work(1);
         index += 1;
     }
     if bytes.get(index..index + 2) == Some(b"[[".as_slice()) {
@@ -154,6 +156,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
     ) -> usize {
         let mut p = pos;
         while p < limit && literal.contains(p) {
+            crate::work::record_work(1);
             let idx = literal.ranges().partition_point(|r| r.start <= p);
             if idx == 0 {
                 return limit;
@@ -227,8 +230,10 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
     let mut before = 0usize;
     let mut before_collapsible = 0usize;
     while before < head_line_start {
+        crate::work::record_work(1);
         before = skip_past_literal(literal, before, head_line_start);
         while !source.is_char_boundary(before) {
+            crate::work::record_work(1);
             before += 1;
         }
         if before >= head_line_start {
@@ -282,8 +287,10 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
     let mut saw_same_line_div = false;
 
     while pos < limit {
+        crate::work::record_work(1);
         pos = skip_past_literal(literal, pos, limit);
         while !source.is_char_boundary(pos) {
+            crate::work::record_work(1);
             pos += 1;
         }
         if pos >= limit {
@@ -376,8 +383,10 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
         let mut crossing = false;
         let tail_limit = source.len();
         while pos < tail_limit {
+            crate::work::record_work(1);
             pos = skip_past_literal(literal, pos, tail_limit);
             while !source.is_char_boundary(pos) {
+                crate::work::record_work(1);
                 pos += 1;
             }
             if pos >= tail_limit {
@@ -424,6 +433,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
 fn split_merged_div_close_opener_lines(lines: &mut Vec<String>, literal_lines: &[bool]) {
     let mut out: Vec<String> = Vec::with_capacity(lines.len() + 4);
     for (line, &literal) in lines.iter().zip(literal_lines.iter()) {
+        crate::work::record_work(1);
         if literal {
             out.push(line.clone());
             continue;
@@ -457,6 +467,7 @@ fn centered_collapsible_opener(
     let mut wrapper_divs = 0;
     let required_quote_depth = prefix.bytes().filter(|&byte| byte == b'>').count();
     while index < lines.len() && !literal_lines[index] {
+        crate::work::record_work(1);
         let (body, _) = split_line(&lines[index]);
         let (line_quote_depth, _) = quote_depth_and_body(body);
         if line_quote_depth < required_quote_depth {
@@ -493,6 +504,7 @@ fn crossed_center_close_insertion_line(
     let mut extra_div_depth = 0usize;
     let mut index = collapsible_close + 1;
     while index < lines.len() {
+        crate::work::record_work(1);
         if literal_lines[index] {
             return None;
         }
@@ -531,6 +543,7 @@ fn substitute(text: &mut String) {
 }
 
 pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
+    crate::work::observe_input(text.len());
     let mut lines = text
         .split_inclusive('\n')
         .map(str::to_owned)
@@ -3353,7 +3366,6 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use std::time::{Duration, Instant};
 
     #[test]
     fn wikidot_div_prefilter_joins_closer_and_next_opener() {
@@ -3858,7 +3870,7 @@ mod tests {
                 )
             })
             .collect::<String>();
-        let started = Instant::now();
+        crate::reset_work();
 
         substitute(&mut source);
         let page_info = PageInfo::dummy();
@@ -3867,7 +3879,12 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html.matches("class=\"blockquote\"").count(), 64);
         assert_eq!(html.matches("text-align: center").count(), 64);
@@ -3940,7 +3957,7 @@ mod tests {
                 )
             })
             .collect::<String>();
-        let started = Instant::now();
+        crate::reset_work();
 
         substitute(&mut source);
         let page_info = PageInfo::dummy();
@@ -3949,7 +3966,12 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html.matches("class=\"collapsible-block\"").count(), 32);
         assert_eq!(html.matches("class=\"episode\"").count(), 32);
@@ -4085,7 +4107,7 @@ mod tests {
         const COUNT: usize = 128;
         let mut source =
             "[[=]]\n[[collapsible]]\nBODY\n[[/=]]\n[[/collapsible]]\n".repeat(COUNT);
-        let started = Instant::now();
+        crate::reset_work();
 
         crate::preprocess_for_layout(&mut source, Layout::Wikidot);
         let page_info = PageInfo::dummy();
@@ -4095,9 +4117,10 @@ mod tests {
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "empty-head crossed siblings took {:?}",
-            started.elapsed(),
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html.matches("class=\"collapsible-block\"").count(), COUNT);
@@ -4208,7 +4231,7 @@ mod tests {
                 )
             })
             .collect::<String>();
-        let started = Instant::now();
+        crate::reset_work();
 
         substitute(&mut source);
         let page_info = PageInfo::dummy();
@@ -4217,7 +4240,12 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html.matches("class=\"collapsible-block\"").count(), 32);
     }
@@ -4314,11 +4342,16 @@ mod tests {
             "> End log.[[/collapsible]]\n",
         );
         let mut source = section.repeat(128);
-        let started = std::time::Instant::now();
+        crate::reset_work();
 
         substitute(&mut source);
 
-        assert!(started.elapsed() < std::time::Duration::from_millis(100));
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert_eq!(source.matches("> End log.\n[[/collapsible]]").count(), 128);
 
         let page_info = PageInfo::dummy();
@@ -4590,14 +4623,15 @@ mod tests {
             quoted_iftags.repeat(MARKERS),
         ] {
             let original = source.clone();
-            let started = std::time::Instant::now();
+            crate::reset_work();
 
             substitute(&mut source);
 
             assert!(
-                started.elapsed() < std::time::Duration::from_secs(5),
-                "compatibility scan took {:?}",
-                started.elapsed(),
+                crate::work_within_linear_bound(256, 4096),
+                "work {} exceeded linear bound for {} input bytes",
+                crate::work_units(),
+                crate::input_bytes(),
             );
             assert_eq!(source, original);
         }

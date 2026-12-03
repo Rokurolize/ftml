@@ -4,7 +4,6 @@ use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{Element, SyntaxTree};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -305,9 +304,8 @@ fn advanced_table_long_colspan_lexemes_have_bounded_numeric_work() {
     const DIGITS: usize = 128 * 1024;
     let value = "9".repeat(DIGITS);
     let source = advanced_cell(&format!(r#" colspan="{value}""#));
-    let started = Instant::now();
+    ftml::reset_work();
     let tree = parse(&source, Layout::Wikidot);
-    let elapsed = started.elapsed();
     let cell = only_cell(&tree);
 
     assert_eq!(cell.column_span.get(), 1);
@@ -318,7 +316,12 @@ fn advanced_table_long_colspan_lexemes_have_bounded_numeric_work() {
             .map(|lexeme| lexeme.len()),
         Some(DIGITS),
     );
-    assert!(elapsed < Duration::from_secs(5), "elapsed: {elapsed:?}");
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
 
     let (html, text) = render_tree(&tree, Layout::Wikidot);
     assert_eq!(text, "A");

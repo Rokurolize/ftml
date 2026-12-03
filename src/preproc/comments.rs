@@ -2,6 +2,7 @@ use super::parser_functions::LiteralRegionIndex;
 use std::collections::BTreeSet;
 
 pub(super) fn substitute_wikidot(text: &mut String) {
+    crate::work::observe_input(text.len());
     if !text.contains("[!--") {
         return;
     }
@@ -23,6 +24,7 @@ pub(super) fn substitute_wikidot(text: &mut String) {
     let mut break_drops: Vec<std::ops::Range<usize>> = Vec::new();
 
     while let Some(relative_open) = text[scan..].find("[!--") {
+        crate::work::record_work(1);
         let open = scan + relative_open;
         if literal_regions.contains(open)
             || block_name_comments.contains(&open)
@@ -105,6 +107,7 @@ fn elide_comment_only_lines(text: &mut String) {
     let mut scan = 0usize;
     let mut removed = false;
     while let Some(relative_open) = text[scan..].find("[!--") {
+        crate::work::record_work(1);
         let open = scan + relative_open;
         if literal_regions.contains(open)
             || block_name_comments.contains(&open)
@@ -168,6 +171,7 @@ fn comment_close_end(
 ) -> Option<usize> {
     let mut cursor = search_start;
     while let Some(relative_close) = source[cursor..].find("--]") {
+        crate::work::record_work(1);
         let close_start = cursor + relative_close;
         if literal_regions.contains(close_start) {
             cursor = close_start + "--]".len();
@@ -181,6 +185,7 @@ fn comment_close_end(
 fn has_raw_escape(comment: &str) -> bool {
     let mut cursor = 0;
     while let Some(relative) = comment[cursor..].find("@@") {
+        crate::work::record_work(1);
         let start = cursor + relative;
         let body_start = start + 2;
         let Some(relative_close) = comment[body_start..].find("@@") else {
@@ -261,9 +266,11 @@ fn collapse_comment_seams(output: &mut String, seams: &[usize]) {
     let mut ranges = Vec::new();
     let mut index = 0;
     while index < bytes.len() {
+        crate::work::record_work(1);
         if matches!(bytes[index], b' ' | b'\t') {
             let start = index;
             while index < bytes.len() && matches!(bytes[index], b' ' | b'\t') {
+                crate::work::record_work(1);
                 index += 1;
             }
             if index - start > 1
@@ -280,6 +287,7 @@ fn collapse_comment_seams(output: &mut String, seams: &[usize]) {
         }
     }
     for range in ranges.into_iter().rev() {
+        crate::work::record_work(1);
         let replacement = if end_block_link_comment_separator(output, range.start) {
             "  "
         } else {
@@ -307,6 +315,7 @@ fn block_head_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut search = 0usize;
     while let Some(relative_open) = text[search..].find("[[") {
+        crate::work::record_work(1);
         let open = search + relative_open;
         if literal_regions.contains(open) {
             search = open + "[[".len();
@@ -344,6 +353,7 @@ fn hidden_iftags_opener_closer(text: &str, open: usize, close: usize) -> Option<
     }
     let mut start = close - 1;
     while start > open && bytes[start - 1] == b'-' {
+        crate::work::record_work(1);
         start -= 1;
     }
     Some(start)
@@ -358,6 +368,7 @@ fn line_remainder_splices(
     let bytes = source.as_bytes();
     loop {
         while pos < source.len() && matches!(bytes[pos], b' ' | b'\t') {
+            crate::work::record_work(1);
             pos += 1;
         }
         if pos >= source.len() {
@@ -423,6 +434,7 @@ fn push_copied_range(
 ) {
     let mut cursor = range.start;
     for drop in break_drops {
+        crate::work::record_work(1);
         if drop.end <= cursor {
             continue;
         }
@@ -458,6 +470,7 @@ fn line_start_break_drop(source: &str, open: usize) -> Option<std::ops::Range<us
     let mut latest_start = line_start;
     let mut drop_start = line_start;
     while pos > 0 {
+        crate::work::record_work(1);
         let start = if bytes[pos - 1] == b'\n' {
             if pos >= 2 && bytes[pos - 2] == b'\r' {
                 pos - 2
@@ -523,6 +536,7 @@ fn code_closer_comment_starts(source: &str) -> BTreeSet<usize> {
     let mut comments = BTreeSet::new();
     let mut cursor = 0usize;
     while let Some(relative_open) = source[cursor..].find("[!--") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         cursor = open + "[!--".len();
         let before = &source[..open];
@@ -558,6 +572,7 @@ fn iftags_spec_comment_starts(source: &str) -> BTreeSet<usize> {
     let mut comments = BTreeSet::new();
     let mut cursor = 0usize;
     while let Some(relative_open) = source[cursor..].find("[[") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         let mut at = open + 2;
         if source.as_bytes().get(at) == Some(&b'[') {
@@ -565,6 +580,7 @@ fn iftags_spec_comment_starts(source: &str) -> BTreeSet<usize> {
             continue;
         }
         while matches!(source.as_bytes().get(at), Some(b' ' | b'\t')) {
+            crate::work::record_work(1);
             at += 1;
         }
         let mut name = String::new();
@@ -597,6 +613,7 @@ fn iftags_spec_comment_starts(source: &str) -> BTreeSet<usize> {
                 .unwrap_or(source.len());
             let mut pos = at;
             while pos < region_end {
+                crate::work::record_work(1);
                 let Some(relative) = source[pos..region_end].find("[!--") else {
                     break;
                 };
@@ -614,6 +631,7 @@ fn regular_block_name_comment_starts(source: &str) -> BTreeSet<usize> {
     let mut comments = BTreeSet::new();
     let mut cursor = 0usize;
     while let Some(relative_open) = source[cursor..].find("[[") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         let mut at = open + 2;
         if source.as_bytes().get(at) == Some(&b'[') {
@@ -621,6 +639,7 @@ fn regular_block_name_comment_starts(source: &str) -> BTreeSet<usize> {
             continue;
         }
         while matches!(source.as_bytes().get(at), Some(b' ' | b'\t')) {
+            crate::work::record_work(1);
             at += 1;
         }
         if matches!(source.as_bytes().get(at), Some(b'#' | b'/' | b'*')) {

@@ -8,7 +8,6 @@ use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{ContentSegment, Element, SyntaxTree};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 const SEPARATOR_HTML: &str =
     r#"<div class="content-separator" style="display: none:"></div>"#;
@@ -395,10 +394,8 @@ fn boundary_serialization_to_owned_and_spoof_resistance_are_stable() {
 fn dense_separator_parsing_is_linear_and_bounded() {
     let mut source = " \t====\t \r\n".repeat(8_192);
     source.push_str(&"=".repeat(16_384));
-    let started = Instant::now();
+    ftml::reset_work();
     let tree = parse(&source, Layout::Wikidot);
-    let elapsed = started.elapsed();
-
     assert_eq!(
         tree.elements
             .iter()
@@ -407,7 +404,9 @@ fn dense_separator_parsing_is_linear_and_bounded() {
         1,
     );
     assert!(
-        elapsed < Duration::from_secs(5),
-        "dense separator parse took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

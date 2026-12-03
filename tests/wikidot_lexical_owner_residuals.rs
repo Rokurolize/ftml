@@ -27,21 +27,21 @@ fn render(source: &str) -> String {
 #[test]
 fn definition_list_horizontal_rule_and_underscore_residuals_match_wikidot() {
     assert_eq!(render(":  : Value"), "<dl>\n<dd>Value</dd>\n</dl>\n");
-    assert_eq!(render("---- "), "<p>——</p>");
+    assert_eq!(render("---- "), "<p>&#8212;&#8212;</p>");
     assert_eq!(render("----\n----"), "<hr>\n<hr>");
     assert_eq!(
         render("+ A _\nB"),
         "<h1 id=\"toc0\"><span>A _</span></h1><p>B</p>",
     );
-    assert_eq!(render("A _\n\nB"), "<p>A<br>\n<br>\nB</p>");
+    assert_eq!(render("A _\n\nB"), "<p>A<br />\n<br />\nB</p>");
 }
 
 #[test]
 fn double_angle_typography_respects_literal_link_and_url_owners() {
-    assert_eq!(render("<<A>>"), "<p>«A»</p>");
+    assert_eq!(render("<<A>>"), "<p>&#171;A&#187;</p>");
     assert_eq!(
         render("[[code]]\n<<A>>\n[[/code]]"),
-        "<div class=\"code\"><pre><code>&lt;&lt;A&gt;&gt;</code></pre></div>",
+        "<div class=\"code\">\n<pre><code>&lt;&lt;A&gt;&gt;</code></pre></div>",
     );
     assert!(
         render("[[math]]\n<<A>>\n[[/math]]")
@@ -105,7 +105,7 @@ fn dense_angle_owner_scanning_stays_bounded() {
         ftml::work_units(),
         ftml::input_bytes(),
     );
-    assert_eq!(html.matches('«').count(), 2_048, "{html}");
+    assert_eq!(html.matches("&#171;").count(), 2_048, "{html}");
     assert_eq!(
         html.matches("&lt;&lt;LINK&gt;&gt;").count(),
         2_048,

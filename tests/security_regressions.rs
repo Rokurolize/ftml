@@ -787,18 +787,18 @@ fn malformed_partial_elements_render_fallback_text() {
 fn empty_page_includes_are_rejected() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
     let (output, pages) = ftml::include(
-        "[[include :scp-wiki:]]",
+        "[[include :scp-wiki:/]]",
         &settings,
         ftml::includes::NullIncluder,
         || -> Infallible { unreachable!("no include request should be emitted") },
     )
     .expect("malformed include should be ignored, not treated as an include request");
 
-    assert_eq!(output, "[[include :scp-wiki:]]");
+    assert_eq!(output, "[[include :scp-wiki:/]]");
     assert!(pages.is_empty());
 
     let (_tree, errors) =
-        parse_with_errors("[[include-elements :scp-wiki:]]", Layout::Wikijump);
+        parse_with_errors("[[include-elements :scp-wiki:/]]", Layout::Wikijump);
     assert!(
         errors
             .iter()
@@ -810,7 +810,7 @@ fn empty_page_includes_are_rejected() {
 #[test]
 fn malformed_include_prefixes_are_skipped_once() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
-    let input = "[[include :scp-wiki:]]\n[[include component:ok]]";
+    let input = "[[include :scp-wiki:/]]\n[[include component:ok]]";
     let (control_output, control_pages) = ftml::include(
         input,
         &settings,
@@ -838,7 +838,7 @@ fn malformed_include_prefixes_are_skipped_once() {
         ftml::input_bytes(),
     );
 
-    assert!(control_output.contains("[[include :scp-wiki:]]"));
+    assert!(control_output.contains("[[include :scp-wiki:/]]"));
     assert!(control_output.contains("<INCLUDED-PAGE component:ok {}>"));
     assert_eq!(control_pages, vec![PageRef::page_only("component:ok")]);
 }

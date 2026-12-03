@@ -8,7 +8,6 @@ use regex::Regex;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
 
 const LIVE_FIXTURE: &str =
     include_str!("fixtures/wikidot-simple-table-precedence-live-20260730.json");
@@ -422,9 +421,14 @@ fn crlf_rows_keep_one_simple_table() {
 fn dense_delimiter_and_inline_rows_remain_bounded_and_non_recursive() {
     const CELLS: usize = 4_096;
     let source = format!("||{}", "**A||B** ||".repeat(CELLS));
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, _, errors) = render(&source);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(html.matches("<strong>A</strong>").count(), CELLS);
     assert_eq!(html.matches("<td>B</td>").count(), CELLS);

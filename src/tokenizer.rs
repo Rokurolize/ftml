@@ -129,6 +129,7 @@ impl<'t> From<Tokenization<'t>> for Vec<ExtractedToken<'t>> {
 /// Take an input string and produce a list of tokens for consumption by the parser.
 #[track_caller]
 pub fn tokenize(text: &str) -> Tokenization<'_> {
+    crate::work::observe_input(text.len());
     debug!(
         "Running lexer on text ({} bytes) to produce tokens",
         text.len(),
@@ -149,6 +150,7 @@ pub(crate) fn tokenize_delayed_segments<'t>(
     text: &'t str,
     segments: &[InputSegment],
 ) -> Tokenization<'t> {
+    crate::work::observe_input(text.len());
     let mut tokens = vec![ExtractedToken {
         token: Token::InputStart,
         slice: &text[..0],

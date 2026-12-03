@@ -1,21 +1,9 @@
-//! Timing regressions for parsed shapes that once grew super-linearly
-//! (quadratically) or exponentially in the input size.
-//!
-//! Every input here is a bounded, deterministic wikitext document; the
-//! assertion is only that the full preprocess + tokenize + parse + render
-//! pipeline stays inside a generous wall-clock budget. Before the matching
-//! parser fix each case took tens of seconds (or did not finish at all) at
-//! these sizes, so a regression is unambiguous even on a loaded machine.
-//!
-//! Budgets are sized for unoptimized `cargo test` builds.
-
 use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
 use ftml::render::Render;
 use ftml::render::html::HtmlRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -30,16 +18,16 @@ fn page_info() -> PageInfo<'static> {
     }
 }
 
-fn render_timed(input: &str) -> (String, Duration) {
+fn render_counted(input: &str) -> (String, usize) {
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let started = Instant::now();
+    ftml::reset_work();
     let mut text = input.to_owned();
     ftml::preprocess_for_layout(&mut text, Layout::Wikidot);
     let tokens = ftml::tokenize(&text);
     let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
-    (html, started.elapsed())
+    (html, ftml::work_units())
 }
 
 #[test]
@@ -62,10 +50,10 @@ fn repeated_unclosed_body_block_openers_stay_bounded() {
     for unit in units {
         let count = 512;
         let input = unit.repeat(count);
-        let (html, elapsed) = render_timed(&input);
+        let (html, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{unit:?} x {count} took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{unit:?} x {count} used {work} work units",
         );
         assert!(
             html.contains(unit.split('\n').next().unwrap()),
@@ -90,10 +78,10 @@ fn unclosed_body_blocks_render_literally_without_closers() {
         "[[ul]][[li]]x",
         "[[quote]]\nx",
     ] {
-        let (html, elapsed) = render_timed(input);
+        let (html, work) = render_counted(input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{input:?} took {elapsed:?}"
+            ftml::work_within_linear_bound(256, 4096),
+            "{input:?} used {work} work units"
         );
         let head = &input[..input.find("]]").unwrap() + 2];
         assert!(
@@ -115,10 +103,10 @@ fn closed_body_blocks_are_unchanged() {
     ];
     for input in cases {
         let opener = &input[..input.find("]]").unwrap() + 2];
-        let (html, elapsed) = render_timed(input);
+        let (html, work) = render_counted(input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{input:?} took {elapsed:?}"
+            ftml::work_within_linear_bound(256, 4096),
+            "{input:?} used {work} work units"
         );
         assert!(
             !html.contains(opener),
@@ -150,10 +138,10 @@ fn iftags_gate_pairing_stays_linear_in_gate_count() {
     for (name, unit, visible) in families {
         for count in [512usize, 1024] {
             let input = unit.repeat(count);
-            let (html, elapsed) = render_timed(&input);
+            let (html, work) = render_counted(&input);
             assert!(
-                elapsed < Duration::from_secs(5),
-                "{name} x {count} ({} bytes) took {elapsed:?}",
+                ftml::work_within_linear_bound(256, 4096),
+                "{name} x {count} ({} bytes) used {work} work units",
                 input.len(),
             );
             if !visible.is_empty() {
@@ -172,8 +160,11 @@ fn nested_iftags_gates_keep_their_balanced_end_head() {
     // the outer body keeps the content after a nested gate closes, so both
     // gates render their bodies and nothing leaks past the final end head.
     let input = "[[iftags -x]]outer[[iftags -y]]inner[[/iftags]]tail[[/iftags]]";
-    let (html, elapsed) = render_timed(input);
-    assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
+    let (html, work) = render_counted(input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "used {work} work units"
+    );
     assert!(html.contains("outer"), "{html:?}");
     assert!(
         html.contains("tail"),
@@ -187,10 +178,10 @@ fn nested_iftags_gates_keep_their_balanced_end_head() {
         "[[iftags -x]]outer[[iftags -y]]inner",
         "[[iftags -x]]outer",
     ] {
-        let (html, elapsed) = render_timed(input);
+        let (html, work) = render_counted(input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{input:?} took {elapsed:?}"
+            ftml::work_within_linear_bound(256, 4096),
+            "{input:?} used {work} work units"
         );
         assert!(
             html.contains("outer"),
@@ -211,10 +202,10 @@ fn bracket_run_repair_probes_stay_bounded() {
     // The run must still render literally.
     for (unit, count) in [("[", 16384usize), ("[[", 8192)] {
         let input = unit.repeat(count);
-        let (html, elapsed) = render_timed(&input);
+        let (html, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{unit:?} x {count} took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{unit:?} x {count} used {work} work units",
         );
         assert_eq!(
             html.matches('[').count(),
@@ -234,10 +225,10 @@ fn comment_unclosed_link_probe_stays_bounded() {
     let unit = "[!-- a ";
     let count = 32768usize;
     let input = unit.repeat(count);
-    let (html, elapsed) = render_timed(&input);
+    let (html, work) = render_counted(&input);
     assert!(
-        elapsed < Duration::from_secs(5),
-        "{unit:?} x {count} took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "{unit:?} x {count} used {work} work units",
     );
     assert_eq!(
         html.matches('[').count(),
@@ -270,10 +261,10 @@ fn link_target_fast_paths_keep_links_and_raw_spans() {
             r#"href="https://example.com""#,
         ),
     ] {
-        let (html, elapsed) = render_timed(input);
+        let (html, work) = render_counted(input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{input:?} took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{input:?} used {work} work units",
         );
         assert!(html.contains(expected), "{input:?} rendered {html:?}");
     }
@@ -284,10 +275,10 @@ fn bracket_run_repair_positive_controls_are_unchanged() {
     // A closed block, and the two live-Wikidot readings the repair exists
     // for: a comment-seamed head and an iftags-seamed head. These must
     // still commit, not fall back to literal text.
-    let (html, elapsed) = render_timed("[[div]]\nx\n[[/div]]");
+    let (html, work) = render_counted("[[div]]\nx\n[[/div]]");
     assert!(
-        elapsed < Duration::from_secs(5),
-        "closed div took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "closed div used {work} work units",
     );
     assert!(html.contains("<div>"), "closed div did not form: {html:?}");
     for (input, expected) in [
@@ -297,10 +288,10 @@ fn bracket_run_repair_positive_controls_are_unchanged() {
             "<span class=\"c\">x</span>",
         ),
     ] {
-        let (html, elapsed) = render_timed(input);
+        let (html, work) = render_counted(input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{input:?} took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{input:?} used {work} work units",
         );
         assert!(
             html.contains(expected),
@@ -316,10 +307,10 @@ fn unclosed_anchor_label_scans_stay_bounded() {
     // the opener count. The failed attempts still render literally.
     for count in [4096usize, 8192, 16384] {
         let input = "[# x ".repeat(count);
-        let (html, elapsed) = render_timed(&input);
+        let (html, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{count} unclosed anchor openers took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{count} unclosed anchor openers used {work} work units",
         );
         assert!(
             html.contains("[# x "),
@@ -332,21 +323,21 @@ fn unclosed_anchor_label_scans_stay_bounded() {
 fn anchor_labels_that_close_still_form_anchors() {
     // Positive control for the anchor-label fast path: a label that really
     // closes must still be collected, including a long one.
-    let (html, elapsed) = render_timed("[#name Label]");
-    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    let (html, work) = render_counted("[#name Label]");
+    assert!(ftml::work_within_linear_bound(256, 4096), "{work:?}");
     assert_eq!(html, r##"<p><a href="#name">Label</a></p>"##);
 
     let long = format!("[#name {}]", "x ".repeat(4096));
-    let (html, elapsed) = render_timed(&long);
+    let (html, work) = render_counted(&long);
     assert!(
-        elapsed < Duration::from_secs(5),
-        "long closed anchor label took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "long closed anchor label used {work} work units",
     );
     assert!(html.contains(r##"href="#name""##), "{html:.80}");
     assert!(html.ends_with("x</a></p>"), "{html:.80}");
 
     // No label and no closer: `[#` keeps rendering literally.
-    let (html, _) = render_timed("[#");
+    let (html, _) = render_counted("[#");
     assert_eq!(html, "<p>[#</p>");
 }
 
@@ -357,10 +348,10 @@ fn div_line_scans_stay_linear_in_opener_count() {
     // end of the input for every opener.
     for count in [512usize, 1024, 2048] {
         let input = "[[div]][[/div]]".repeat(count);
-        let (_, elapsed) = render_timed(&input);
+        let (_, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{count} inline div pairs took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{count} inline div pairs used {work} work units",
         );
     }
 }
@@ -380,10 +371,10 @@ fn unclosed_inline_marker_walls_stay_bounded() {
     ];
     for (unit, count) in cases {
         let input = unit.repeat(count);
-        let (html, elapsed) = render_timed(&input);
+        let (html, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{unit:?} x {count} took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{unit:?} x {count} used {work} work units",
         );
         assert!(!html.is_empty(), "{unit:?} x {count} rendered nothing");
     }
@@ -395,10 +386,10 @@ fn nested_monospace_brace_walls_stay_bounded() {
     // to rescan the whole child prefix for a link once per candidate closer.
     for count in [1024usize, 2048, 4096] {
         let input = format!("{}x\n{}", "{{".repeat(count), "}}".repeat(count));
-        let (html, elapsed) = render_timed(&input);
+        let (html, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{count} brace pairs took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{count} brace pairs used {work} work units",
         );
         assert!(
             html.contains("<tt>"),
@@ -419,10 +410,10 @@ fn closed_inline_markers_are_unchanged() {
         ("**--bold strike--**", "<strong>"),
     ];
     for (input, expected) in cases {
-        let (html, elapsed) = render_timed(input);
+        let (html, work) = render_counted(input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{input:?} took {elapsed:?}"
+            ftml::work_within_linear_bound(256, 4096),
+            "{input:?} used {work} work units"
         );
         assert!(
             html.contains(expected),
@@ -443,10 +434,10 @@ fn unmatched_inline_openers_do_not_rescan_the_document() {
     for (unit, opener) in [("{", "{"), ("[[$ a ", "[[$")] {
         for count in [4096usize, 8192] {
             let input = unit.repeat(count);
-            let (html, elapsed) = render_timed(&input);
+            let (html, work) = render_counted(&input);
             assert!(
-                elapsed < Duration::from_secs(5),
-                "{unit:?} x {count} took {elapsed:?}",
+                ftml::work_within_linear_bound(256, 4096),
+                "{unit:?} x {count} used {work} work units",
             );
             assert_eq!(
                 html.matches(opener).count(),
@@ -479,10 +470,10 @@ fn closed_inline_delimiters_and_math_render_unchanged() {
         ),
     ];
     for (input, expected) in cases {
-        let (html, elapsed) = render_timed(input);
+        let (html, work) = render_counted(input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{input:?} took {elapsed:?}"
+            ftml::work_within_linear_bound(256, 4096),
+            "{input:?} used {work} work units"
         );
         assert_eq!(html, expected, "{input:?}");
     }
@@ -497,10 +488,10 @@ fn triple_link_runs_keep_the_local_link_scan_linear() {
     // output (and therefore the rendered HTML) must stay unchanged.
     for count in [4096usize, 8192, 16384] {
         let input = "[[[x]]] ".repeat(count);
-        let (html, elapsed) = render_timed(&input);
+        let (html, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{count} triple links took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{count} triple links used {work} work units",
         );
         assert!(
             html.matches("href=\"/x\"").count() >= count / 2,
@@ -513,18 +504,21 @@ fn triple_link_runs_keep_the_local_link_scan_linear() {
     // line-end cursor has to keep this shape linear too.
     for count in [4096usize, 8192, 16384] {
         let input = "[//a] ".repeat(count);
-        let (_, elapsed) = render_timed(&input);
+        let (_, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{count} local-link candidates took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{count} local-link candidates used {work} work units",
         );
     }
 }
 
 #[test]
 fn triple_links_still_render_as_links() {
-    let (html, elapsed) = render_timed("[[[x]]] [[[some-page|Label]]]");
-    assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
+    let (html, work) = render_counted("[[[x]]] [[[some-page|Label]]]");
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "used {work} work units"
+    );
     assert!(
         html.contains("href=\"/x\""),
         "triple link target lost, got {html:?}",
@@ -877,10 +871,10 @@ l]][[ul]]  # [[/li]]* [[/ol]]* [[/ul]][[ul]]# [[/ul]] *
 [[UL]][[/OL]][[/LI]][[OL]] *  * [[OL]][[LI]][[OL]]  # *  * * [[/OL]]  # [[/LI]]  # [[/LI]][[OL]][[/UL]]  # [[LI]] * # [[/OL]][[UL]][[OL]] * *   # [[LI]]
 
 #   # [[UL]][[UL]]# [[UL]] *  *   # [[UL]][[/OL]]* [[/LI]][[/OL]] * [[/LI]]"####;
-    let (_html, elapsed) = render_timed(source);
+    let (_html, work) = render_counted(source);
     assert!(
-        elapsed < Duration::from_secs(10),
-        "crossed list/collapsible prefix took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "crossed list/collapsible prefix used {work} work units",
     );
 }
 
@@ -894,10 +888,10 @@ fn unclosed_anchor_head_walls_keep_the_head_scan_linear() {
     // must stay identical.
     for count in [4096usize, 8192, 16384] {
         let input = "[# x ".repeat(count);
-        let (html, elapsed) = render_timed(&input);
+        let (html, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{count} unclosed anchor heads took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{count} unclosed anchor heads used {work} work units",
         );
         assert!(
             !html.is_empty(),
@@ -908,10 +902,10 @@ fn unclosed_anchor_head_walls_keep_the_head_scan_linear() {
     // A closed `[#` head also takes the scan; keep that shape bounded too.
     for count in [2048usize, 4096, 8192] {
         let input = "[# page 1 2] ".repeat(count);
-        let (_, elapsed) = render_timed(&input);
+        let (_, work) = render_counted(&input);
         assert!(
-            elapsed < Duration::from_secs(5),
-            "{count} closed anchor heads took {elapsed:?}",
+            ftml::work_within_linear_bound(256, 4096),
+            "{count} closed anchor heads used {work} work units",
         );
     }
 }

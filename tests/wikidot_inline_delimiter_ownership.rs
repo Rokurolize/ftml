@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{PageExistenceResolver, Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> String {
     let page_info = PageInfo {
@@ -342,14 +341,14 @@ fn repeated_crossed_formats_scale_with_document_size() {
     let source = std::iter::repeat_n("**OUTER //INNER** TAIL//", 2_048)
         .collect::<Vec<_>>()
         .join(" ");
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render(&source);
-    let elapsed = started.elapsed();
-
     assert_eq!(html.matches("<strong>").count(), 2_048, "{html}");
     assert_eq!(html.matches("<em>").count(), 4_096, "{html}");
     assert!(
-        elapsed < Duration::from_secs(3),
-        "crossed formatter normalization took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

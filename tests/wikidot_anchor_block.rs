@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> (String, String) {
     let page_info = PageInfo {
@@ -244,9 +243,14 @@ fn wikidot_rejected_anchor_candidates_create_no_attributes() {
 #[test]
 fn wikidot_literal_anchor_rollback_is_bounded() {
     let source = "[[anchor class=\"x\"]]body[[/anchor]]".repeat(2_000);
-    let started = Instant::now();
+    ftml::reset_work();
     let (_, html) = render(&source);
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert_eq!(html.matches("[[anchor class=&quot;x&quot;]]").count(), 1);
     assert_eq!(
         html.matches("<a href=\"/anchor]][[anchor\">").count(),

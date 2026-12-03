@@ -6,7 +6,6 @@ use ftml::render::html::HtmlRender;
 use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 struct Case {
     name: &'static str,
@@ -428,14 +427,19 @@ fn repeated_malformed_explicit_list_recovery_stays_bounded() {
     let source = (0..512)
         .map(|index| format!("[[ul]]\nrow-{index} [[bold]]inner\n[[/ul]][[/bold]]\n"))
         .collect::<String>();
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, text, errors) = render(&source);
 
     assert_eq!(html.matches("<ul>").count(), 512);
     assert_eq!(html.matches("[[/bold]]").count(), 512);
     assert!(text.contains("row-511"));
     assert!(!errors.is_empty());
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
 }
 
 #[test]

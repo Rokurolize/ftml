@@ -13,7 +13,6 @@ use ftml::tree::{
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
 
 const LIVE_EVIDENCE: &str =
     include_str!("fixtures/wikidot-standalone-buttons-live-20260730.json");
@@ -465,9 +464,14 @@ fn runtime_include_and_parser_values_cannot_forge_button_syntax_or_data() {
 #[test]
 fn very_long_button_heads_remain_bounded_without_a_syntax_cliff() {
     let source = format!("[[button edit text=\"{}\"]]", "x".repeat(256 * 1024));
-    let started = Instant::now();
+    ftml::reset_work();
     let output = render(&source, Layout::Wikidot);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(!output.resource_requirements.is_empty());
     assert!(output.body.contains("wiki-standalone-button"));
     assert!(!output.body.contains("[[button edit"));

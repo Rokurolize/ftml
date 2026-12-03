@@ -6,7 +6,6 @@ use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{ContainerType, Element, SyntaxTree};
 use serde_json::Value;
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -341,13 +340,13 @@ fn repeated_empty_key_candidates_stay_bounded() {
     const CANDIDATE_COUNT: usize = 1_024;
     let unit = "[[span =\"value\"]]**literal**[[/span]] ";
     let source = unit.repeat(CANDIDATE_COUNT);
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, text, errors) = render_wikidot(&source);
-    let elapsed = started.elapsed();
-
     assert!(
-        elapsed < Duration::from_secs(5),
-        "empty-key recovery took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(malformed_errors(&errors).is_empty(), "{errors:#?}");
     assert_eq!(html.matches("<span>").count(), CANDIDATE_COUNT);
@@ -359,13 +358,13 @@ fn repeated_empty_key_candidates_stay_bounded() {
 
     let unclosed_unit = "[[span =\"value\"]] ";
     let unclosed_source = unclosed_unit.repeat(CANDIDATE_COUNT);
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, text, errors) = render_wikidot(&unclosed_source);
-    let elapsed = started.elapsed();
-
     assert!(
-        elapsed < Duration::from_secs(5),
-        "unclosed empty-key recovery took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert_eq!(malformed_errors(&errors).len(), CANDIDATE_COUNT);
     assert_eq!(text, unclosed_source.trim_end());

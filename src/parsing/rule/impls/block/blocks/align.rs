@@ -322,7 +322,6 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use std::time::{Duration, Instant};
 
     #[test]
     fn alignment_block_wraps_body_in_align_container() {
@@ -403,12 +402,17 @@ mod tests {
         input.push_str("outside-sentinel\n");
         crate::preprocess(&mut input);
 
-        let started = Instant::now();
+        crate::reset_work();
         let tokenization = crate::tokenize(&input);
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html.matches("text-align: right;").count(), BLOCK_COUNT);
         for index in 0..BLOCK_COUNT {
@@ -440,12 +444,17 @@ mod tests {
         }
         input.push_str("outside-sentinel\n");
 
-        let started = Instant::now();
+        crate::reset_work();
         let tokenization = crate::tokenize(&input);
         let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
+        );
         for index in 0..BLOCK_COUNT {
             assert!(html.contains(&format!("malformed-{index}")), "{html}");
         }

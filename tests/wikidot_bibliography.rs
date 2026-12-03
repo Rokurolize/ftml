@@ -4,7 +4,6 @@ use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::SyntaxTree;
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -217,12 +216,13 @@ fn dense_valid_crossed_and_unclosed_candidates_stay_bounded() {
         );
     }
 
-    let started = Instant::now();
+    ftml::reset_work();
     let tree = parse(&dense);
-    let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(5),
-        "dense parse took {elapsed:?}"
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert_eq!(tree.bibliographies.next_index(), 1, "{tree:#?}");
 
@@ -230,12 +230,13 @@ fn dense_valid_crossed_and_unclosed_candidates_stay_bounded() {
     for index in 0..512 {
         unclosed.push_str(&format!("[[bibliography]]\nunterminated-{index}\n"));
     }
-    let started = Instant::now();
+    ftml::reset_work();
     let tree = parse(&unclosed);
-    let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(5),
-        "unclosed parse took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(tree.bibliographies.is_empty(), "{tree:#?}");
 }

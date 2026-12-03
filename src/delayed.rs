@@ -116,6 +116,7 @@ impl<'t> DelayedInput<'t> {
         source: &'t str,
         segments: Vec<InputSegment>,
     ) -> Result<Self, DelayedError> {
+        crate::work::observe_input(source.len());
         if segments.is_empty() {
             return Err(DelayedError::InvalidSegments);
         }

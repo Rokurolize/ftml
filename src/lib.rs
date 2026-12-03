@@ -135,6 +135,15 @@ pub mod settings;
 pub mod tokenizer;
 pub mod tree;
 
+#[doc(hidden)]
+pub mod work;
+
+#[doc(hidden)]
+pub use work::{
+    input_bytes, reset_work, work_units, work_within_linear_bound,
+    work_within_quadratic_bound,
+};
+
 pub use self::includes::include;
 pub use self::parsing::parse;
 pub use self::preproc::{

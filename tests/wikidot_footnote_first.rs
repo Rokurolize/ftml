@@ -4,7 +4,6 @@ use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{Element, ListItem, PartialElement};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> String {
     let page_info = PageInfo {
@@ -566,10 +565,8 @@ fn long_invisible_prefixes_before_footnotes_stay_bounded() {
     let source = format!(
         "> {comments}[[footnote]]quoted[[/footnote]]\n* {comments}[[footnote]]listed[[/footnote]]",
     );
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render(&source);
-    let elapsed = started.elapsed();
-
     assert!(!html.contains("<blockquote>"), "{html}");
     assert!(!html.contains("<ul>"), "{html}");
     assert_eq!(
@@ -578,7 +575,9 @@ fn long_invisible_prefixes_before_footnotes_stay_bounded() {
         "{html}"
     );
     assert!(
-        elapsed < Duration::from_secs(3),
-        "footnote-first prefix scan took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

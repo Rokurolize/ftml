@@ -4,7 +4,6 @@ use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::Element;
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -196,18 +195,28 @@ fn dense_valid_and_malformed_color_runs_remain_bounded() {
     let valid = std::iter::repeat_n("##rgb(1, 2, 3)|A##", RUNS)
         .collect::<Vec<_>>()
         .join(" ");
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render(&valid);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert_eq!(
         html.matches("<span style=\"color: rgb(1, 2, 3)\">").count(),
         RUNS
     );
 
     let malformed = format!("##rgb({}|A##", "1,".repeat(8_192));
-    let started = Instant::now();
+    ftml::reset_work();
     let tree = parse(&malformed);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let html = HtmlRender.render(&tree, &page_info, &settings).body;

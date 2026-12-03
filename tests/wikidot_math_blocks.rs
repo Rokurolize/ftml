@@ -5,7 +5,6 @@ use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::Element;
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -259,11 +258,16 @@ fn dense_valid_and_crossed_math_candidates_stay_bounded() {
         source.push_str("[[math]]\n[[bold]]crossed\n[[/math]][[/bold]]\n");
         source.push_str("[[math probe='malformed value']]\nliteral\n[[/math]]\n");
     }
-    let started = Instant::now();
+    ftml::reset_work();
 
     let (html, _) = render(&source);
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     let expected = ROW_COUNT * 2;
     assert_eq!(html.matches("math-equation").count(), expected, "{html}");
     assert!(

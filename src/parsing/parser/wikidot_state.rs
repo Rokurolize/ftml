@@ -1140,6 +1140,7 @@ fn div_stream_skip_segment(tokens: &[ExtractedToken<'_>], index: usize) -> Optio
     let mut in_end_head = false;
     let mut index = index;
     while let Some(token) = tokens.get(index) {
+        crate::work::record_work(1);
         match token.token {
             Token::LeftBlock => depth += 1,
             Token::LeftBlockEnd => {
@@ -1169,6 +1170,7 @@ fn div_stream_skip_comment(tokens: &[ExtractedToken<'_>], index: usize) -> Optio
     let mut index = index + 1;
     let mut hyphens = 0_usize;
     while let Some(token) = tokens.get(index) {
+        crate::work::record_work(1);
         if token.token == Token::InputEnd {
             return None;
         }
@@ -1207,6 +1209,7 @@ fn div_stream_resolved_name<'a>(
     let mut name = std::borrow::Cow::Borrowed("");
     let mut index = index + 1;
     while let Some(token) = tokens.get(index) {
+        crate::work::record_work(1);
         match token.token {
             Token::Identifier => {
                 name.to_mut().push_str(token.slice);
@@ -1251,6 +1254,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     let mut in_color_body = false;
     let mut index = 0;
     while index < tokens.len() {
+        crate::work::record_work(1);
         let token = &tokens[index];
         if literal.contains(token.span.start) {
             index += 1;
@@ -1271,6 +1275,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
             let mut scan = index + 1;
             let mut opens = false;
             while scan < tokens.len() && scan <= index + 32 {
+                crate::work::record_work(1);
                 match tokens[scan].token {
                     Token::Pipe => {
                         opens = true;
@@ -1295,6 +1300,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
             let mut scan = index + 1;
             let mut closed = false;
             while scan < tokens.len() {
+                crate::work::record_work(1);
                 let current = &tokens[scan];
                 if current.token == Token::InputEnd {
                     break;
@@ -1331,6 +1337,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
                 {
                     let mut scan = index + 1;
                     while scan < tokens.len() {
+                        crate::work::record_work(1);
                         if tokens[scan].token == Token::LeftBlockEnd
                             && block_name(tokens, scan)
                                 .is_some_and(|end| end.eq_ignore_ascii_case(name))
@@ -1362,6 +1369,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
             balance -= 1;
             if balance == 0 {
                 for (span, balance_before, ends_before) in region.drain(..) {
+                    crate::work::record_work(1);
                     resolved.push((span, balance_before, region_ends - ends_before));
                 }
                 region_ends = 0;
@@ -1370,6 +1378,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
         index += 1;
     }
     for (span, balance_before, ends_before) in region {
+        crate::work::record_work(1);
         resolved.push((span, balance_before, region_ends - ends_before));
     }
     // A head's own-line closers belong to its ancestors, not to the head
@@ -1379,6 +1388,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     // given back to the ancestors.
     let mut line_starts: Vec<usize> = vec![0];
     for (offset, byte) in source.bytes().enumerate() {
+        crate::work::record_work(1);
         if byte == b'\n' {
             line_starts.push(offset + 1);
         }
@@ -1391,6 +1401,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     };
     let mut closers_by_line: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for &closer in &all_closers {
+        crate::work::record_work(1);
         closers_by_line
             .entry(line_start_of(closer))
             .or_default()
@@ -1408,6 +1419,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
         .collect();
     let mut marks = BTreeMap::new();
     for (span, balance_before, ends_after) in resolved {
+        crate::work::record_work(1);
         let own_line_closers = closers_by_line
             .get(&line_start_of(span))
             .map_or(0, |closers| {

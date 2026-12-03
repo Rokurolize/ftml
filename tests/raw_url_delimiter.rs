@@ -4,7 +4,6 @@ use ftml::parsing::ParseError;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -129,11 +128,16 @@ fn repeated_nested_raw_url_delimiters_parse_in_bounded_time() {
     const ROW_COUNT: usize = 4_096;
     let row = "**{{@import url(@<https://scpwiki.com/theme:yossistyle/code/1>@);}}**\n";
     let input = row.repeat(ROW_COUNT);
-    let started = Instant::now();
+    ftml::reset_work();
 
     let (html, errors) = render_wikidot(&input);
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(html.matches("white-space: pre-wrap;").count(), ROW_COUNT);
     assert_eq!(html.matches("<strong>").count(), ROW_COUNT);

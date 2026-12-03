@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> (String, Vec<String>, String) {
     let page_info = PageInfo {
@@ -220,15 +219,15 @@ fn repeated_literal_and_empty_css_recovery_stays_bounded() {
         "[[module CSS]]inline{}[[/module]]\n",
     );
     let source = unit.repeat(1_024);
-    let started = Instant::now();
+    ftml::reset_work();
     let (body, styles, _) = render(&source);
-    let elapsed = started.elapsed();
-
     assert_eq!(body.matches("[[module CSS]]]x{}[[/module]]").count(), 1_024);
     assert_eq!(body.matches("[[/module]]").count(), 3_072);
     assert!(styles.is_empty());
     assert!(
-        elapsed < Duration::from_secs(3),
-        "CSS recovery took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

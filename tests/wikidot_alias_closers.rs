@@ -13,7 +13,6 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
 
 const SIGNED_LIVE_MATRIX: &str =
     include_str!("fixtures/wikidot-alias-closers-live-20260730.json");
@@ -274,13 +273,14 @@ fn rejected_deep_alias_nesting_is_bounded_and_non_recursive() {
         source.push_str("[[/span_]]\n");
     }
 
-    let started = Instant::now();
+    ftml::reset_work();
     let (_, html, _, errors) = parse_render(&source);
     assert!(!errors.is_empty());
     assert!(!html.contains("<span"), "alias unexpectedly activated");
     assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "iterative alias recovery exceeded its bounded budget: {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

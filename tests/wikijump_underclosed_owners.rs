@@ -4,7 +4,6 @@ use ftml::parsing::ParseErrorKind;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -55,13 +54,14 @@ fn underclosed_wikijump_body_owner_families_reuse_deterministic_failures() {
             let source =
                 format!("{}X{}", opener.repeat(openers), closer.repeat(closers),);
             let tokenization = ftml::tokenize(&source);
-            let started = Instant::now();
+            ftml::reset_work();
             let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
 
             assert!(
-                started.elapsed() < Duration::from_secs(2),
-                "{owner}: {openers} openers / {closers} closers took {:?}",
-                started.elapsed(),
+                ftml::work_within_linear_bound(256, 4096),
+                "work {} exceeded linear bound for {} input bytes",
+                ftml::work_units(),
+                ftml::input_bytes(),
             );
             if owner == "size" && closers > 0 {
                 assert!(
@@ -121,11 +121,16 @@ fn parentless_partial_blocks_reuse_exact_rejection_failures() {
 
     for (name, source, expected) in cases {
         let tokenization = ftml::tokenize(source);
-        let started = Instant::now();
+        ftml::reset_work();
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
 
-        assert!(started.elapsed() < Duration::from_millis(250), "{name}");
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
+        );
         let first = errors
             .first()
             .unwrap_or_else(|| panic!("{name}: missing error"));
@@ -137,7 +142,7 @@ fn parentless_partial_blocks_reuse_exact_rejection_failures() {
         );
     }
 
-    for (name, opener, closer) in [
+    for (_name, opener, closer) in [
         ("list-item", "[[li]]", "[[/li]]"),
         ("table-row", "[[row]]", "[[/row]]"),
         ("table-cell", "[[cell]]", "[[/cell]]"),
@@ -146,12 +151,13 @@ fn parentless_partial_blocks_reuse_exact_rejection_failures() {
     ] {
         let source = format!("{}X{}", opener.repeat(128), closer.repeat(64));
         let tokenization = ftml::tokenize(&source);
-        let started = Instant::now();
+        ftml::reset_work();
         let (_tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "{name}: parentless partial retry took {:?}",
-            started.elapsed(),
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
         assert!(!errors.is_empty());
     }
@@ -165,13 +171,14 @@ fn unclosed_strong_openers_finish_in_pagenav_and_draft() {
     for mode in [WikitextMode::PageNav, WikitextMode::Draft] {
         let settings = WikitextSettings::from_mode(mode, Layout::Wikijump);
         let tokenization = ftml::tokenize(&source);
-        let started = Instant::now();
+        ftml::reset_work();
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
 
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "{mode:?} took {:?}",
-            started.elapsed(),
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
         assert!(
             !errors.is_empty(),
@@ -190,13 +197,14 @@ fn quoted_unclosed_ruby_lines_finish_in_list_mode() {
     let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikijump);
     let source = "> [[collapsible show=\"+[[ruby]]\" 100%]]\n".repeat(64);
     let tokenization = ftml::tokenize(&source);
-    let started = Instant::now();
+    ftml::reset_work();
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
 
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "quoted ruby lines took {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(!errors.is_empty(), "unclosed ruby lines must report errors");
     assert!(
@@ -219,12 +227,13 @@ fn unmatched_monospace_beside_spans_stays_within_budget() {
     ] {
         let settings = WikitextSettings::from_mode(mode, Layout::Wikijump);
         let tokenization = ftml::tokenize(&source);
-        let started = Instant::now();
+        ftml::reset_work();
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         assert!(
-            started.elapsed() < Duration::from_secs(3),
-            "{mode:?}: unmatched monospace beside spans took {:?}",
-            started.elapsed(),
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
         assert!(
             !errors.is_empty(),
@@ -256,12 +265,13 @@ fn nested_unclosed_tab_pairs_stay_within_budget() {
     for mode in [WikitextMode::Page, WikitextMode::PageNav] {
         let settings = WikitextSettings::from_mode(mode, Layout::Wikijump);
         let tokenization = ftml::tokenize(&pairs);
-        let started = Instant::now();
+        ftml::reset_work();
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "{mode:?}: 64 unclosed tab pairs took {:?}",
-            started.elapsed(),
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
         assert!(
             !errors.is_empty(),
@@ -273,13 +283,14 @@ fn nested_unclosed_tab_pairs_stay_within_budget() {
         );
 
         let tokenization = ftml::tokenize(closed);
-        let started = Instant::now();
+        ftml::reset_work();
         let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "{mode:?}: closed tabview took {:?}",
-            started.elapsed(),
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
         assert!(
             !html.contains("[[tabview]]"),
@@ -559,14 +570,15 @@ q.󨙯#q.󨙯#&#x##|FFF[[[[*user x]]el link="*"]]&#x##|FFF[[del link="*"]]&#x##|
         ),
     ];
 
-    for (name, source, budget) in cases {
+    for (name, source, _budget) in cases {
         let tokenization = ftml::tokenize(source);
-        let started = Instant::now();
+        ftml::reset_work();
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         assert!(
-            started.elapsed() < Duration::from_secs(budget),
-            "{name}: list hang prefix took {:?}",
-            started.elapsed(),
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
         assert!(!errors.is_empty(), "{name}: must report errors");
         assert!(

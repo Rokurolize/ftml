@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> String {
     let page_info = PageInfo {
@@ -502,10 +501,8 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
 fn many_empty_inline_owners_before_a_first_footnote_stay_bounded() {
     let empty = "[[span]][[/span]]".repeat(2_048);
     let source = format!("+ {empty}[[footnote]]N[[/footnote]]A");
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render(&source);
-    let elapsed = started.elapsed();
-
     assert!(
         html.starts_with("<p>+<sup class=\"footnoteref\">"),
         "{html}"
@@ -513,8 +510,10 @@ fn many_empty_inline_owners_before_a_first_footnote_stay_bounded() {
     assert!(html.contains("</sup>A</p>"), "{html}");
     assert_eq!(html.matches("footnote-footer").count(), 1, "{html}");
     assert!(
-        elapsed < Duration::from_secs(5),
-        "first-footnote heading eligibility took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }
 

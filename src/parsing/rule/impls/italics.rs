@@ -372,7 +372,6 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use std::time::{Duration, Instant};
 
     #[test]
     fn split_italics_opener_with_kept_segment_body_stays_literal() {
@@ -437,10 +436,8 @@ mod tests {
         const ITEM_COUNT: usize = 200;
         let input = "* //**Title**// by author\n".repeat(ITEM_COUNT);
 
-        let started = Instant::now();
+        crate::reset_work();
         let (html, errors) = render(&input);
-        let elapsed = started.elapsed();
-
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html.matches("<li>").count(), ITEM_COUNT, "{html}");
         assert_eq!(
@@ -450,8 +447,10 @@ mod tests {
             "{html}",
         );
         assert!(
-            elapsed < Duration::from_millis(500),
-            "italic bold list parse took {elapsed:?}",
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
     }
 

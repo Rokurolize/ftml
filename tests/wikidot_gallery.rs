@@ -11,7 +11,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
 
 const LIVE_EVIDENCE: &str = include_str!("fixtures/wikidot-gallery-live-20260807.json");
 
@@ -501,12 +500,13 @@ fn malformed_and_dense_gallery_inputs_remain_bounded() {
     }
 
     let source = "A[[gallery]]B\n".repeat(4_096);
-    let started = Instant::now();
+    ftml::reset_work();
     let output = render(&source);
     assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(gallery_requirements(&output).is_empty());
 
@@ -517,12 +517,13 @@ fn malformed_and_dense_gallery_inputs_remain_bounded() {
         ));
     }
     explicit.push_str("[[/gallery]]");
-    let started = Instant::now();
+    ftml::reset_work();
     let output = render(&explicit);
     assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     let gallery = gallery_requirements(&output)[0].gallery();
     assert!(

@@ -4,7 +4,6 @@ use ftml::parsing::{ParseError, ParseErrorKind};
 use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 const V7_RENDERER_SHA256: &str =
     "c2b4ee78c5b37e7c8eb1c5800426ed0249b3346347c0d05007b6ecff0df6ee11";
@@ -534,9 +533,14 @@ fn adversarial_collapsible_argument_scans_are_bounded() {
     }
     complete.push_str(" folded=\"no\"]]B[[/collapsible]]");
 
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, text, errors) = render(&complete, Layout::Wikidot);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(
         html,
@@ -556,9 +560,14 @@ fn adversarial_collapsible_argument_scans_are_bounded() {
         unclosed.push_str(" folded=\"");
     }
     unclosed.push_str("tail");
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, text, errors) = render(&unclosed, Layout::Wikidot);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(!errors.is_empty());
     assert!(html.starts_with("<p>[[collapsible"), "{html}");
     assert_eq!(text, unclosed);

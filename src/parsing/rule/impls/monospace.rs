@@ -421,7 +421,6 @@ mod tests {
     use crate::parsing::token::ExtractedToken;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use std::time::{Duration, Instant};
 
     fn render(input: &str) -> (String, Vec<ParseError>) {
         let page_info = PageInfo::dummy();
@@ -566,15 +565,15 @@ mod tests {
             input.push_str("> FROM: <{{person@scp.foundation}}>\n> \n");
         }
 
-        let started = Instant::now();
+        crate::reset_work();
         let (html, errors) = render(&input);
-        let elapsed = started.elapsed();
-
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html.matches("<tt>").count(), 32, "{html}");
         assert!(
-            elapsed < Duration::from_millis(500),
-            "repeated monospace email parse took {elapsed:?}",
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
     }
 

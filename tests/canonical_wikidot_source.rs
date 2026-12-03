@@ -5,7 +5,6 @@ use ftml::render::html::HtmlRender;
 use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -346,11 +345,16 @@ fn repeated_sibling_native_list_runs_stay_bounded() {
     let source = (0..2_048)
         .map(|index| format!("* OMEGA_LIST_{index}\n\n"))
         .collect::<String>();
-    let started = Instant::now();
+    ftml::reset_work();
     let (_, html) = render_text_and_html(&source);
 
     assert_eq!(html.matches("<ul>").count(), 2_048);
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
 }
 
 #[test]

@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> String {
     let page_info = PageInfo {
@@ -98,10 +97,8 @@ fn dense_angle_owner_scanning_stays_bounded() {
         "@@<<RAW>>@@ ",
     );
     let source = unit.repeat(2_048);
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render(&source);
-    let elapsed = started.elapsed();
-
     assert_eq!(html.matches('«').count(), 2_048, "{html}");
     assert_eq!(
         html.matches("&lt;&lt;LINK&gt;&gt;").count(),
@@ -110,7 +107,9 @@ fn dense_angle_owner_scanning_stays_bounded() {
     );
     assert_eq!(html.matches("&lt;RAW&gt;").count(), 2_048, "{html}");
     assert!(
-        elapsed < Duration::from_secs(5),
-        "angle owner scan took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

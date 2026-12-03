@@ -219,6 +219,7 @@ pub fn preprocess_for_layout(text: &mut String, layout: Layout) {
 }
 
 fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
+    crate::work::observe_input(text.len());
     debug!("Beginning preprocessing of text ({} bytes)", text.len());
     if wikidot_compatibility {
         modulepre::rewrite(text);

@@ -3,7 +3,6 @@ use ftml::includes::DebugIncluder;
 use ftml::layout::Layout;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 const HANG_25_PREFIX: &str = r#",, @@a//**é[!--
 __a__ [[span]]a[[[[[span]]
@@ -204,7 +203,7 @@ fn hang_25_prefix_parses_within_budget() {
     settings.use_true_ids = true;
     settings.isolate_user_ids = true;
 
-    let started = Instant::now();
+    ftml::reset_work();
     let mut text = ftml::include(
         HANG_25_PREFIX,
         &settings,
@@ -216,8 +215,11 @@ fn hang_25_prefix_parses_within_budget() {
     ftml::preprocess(&mut text);
     let tokenization = ftml::tokenize(&text);
     let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
-    let elapsed = started.elapsed();
-
     assert!(!tree.elements.is_empty());
-    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
 }

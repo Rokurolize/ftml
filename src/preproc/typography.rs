@@ -108,10 +108,12 @@ fn wikidot_quote_boundary_lines(text: &str) -> Vec<Range<usize>> {
     let mut lines = Vec::new();
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
+        crate::work::record_work(1);
         let content = line.strip_suffix('\n').unwrap_or(line);
         let content = content.strip_suffix('\r').unwrap_or(content);
         let mut body = content;
         while let Some(rest) = body.strip_prefix('>') {
+            crate::work::record_work(1);
             body = rest.trim_start_matches([' ', '\t']);
         }
         let plus_count = body.bytes().take_while(|byte| *byte == b'+').count();
@@ -154,6 +156,7 @@ fn replace_within_paragraphs(
     let mut output = String::with_capacity(text.len());
     let mut paragraph_start = 0;
     for paragraph in text.split_inclusive("\n\n") {
+        crate::work::record_work(1);
         let source_len = paragraph.len();
         let mut paragraph = paragraph.to_owned();
         replace_surround_outside_closed_iftags(
@@ -185,6 +188,7 @@ fn replace_low_quotes_within_paragraphs(text: &mut String, buffer: &mut String) 
     let mut output = String::with_capacity(text.len());
     let mut paragraph_start = 0;
     for paragraph in text.split_inclusive("\n\n") {
+        crate::work::record_work(1);
         let positions = paragraph
             .match_indices(",,")
             .map(|(index, _)| index)
@@ -228,6 +232,7 @@ fn replace_surround_outside_closed_iftags(
     buffer.clear();
     buffer.reserve(text.len());
     for captures in regex.captures_iter(text.as_str()) {
+        crate::work::record_work(1);
         let full = captures.get(0).unwrap();
         if literal_regions.contains(source_offset + full.start())
             || ranges_contain(protected_ranges, source_offset + full.start())
@@ -275,6 +280,7 @@ fn contains_closed_conditional(
         let closer = format!("[[/{name}");
         let mut search_start = 0;
         while let Some(relative_open) = lower[search_start..].find(&opener) {
+            crate::work::record_work(1);
             let open = search_start + relative_open;
             let open_tail = &lower[open + opener.len()..];
             let valid_head = open_tail.chars().next().is_some_and(|character| {
@@ -311,6 +317,7 @@ fn wikidot_local_link_separator_ranges(text: &str) -> Vec<Range<usize>> {
     let mut cursor = 0usize;
     let mut line_end_hint = Some(0usize);
     while let Some(relative_open) = text[cursor..].find('[') {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         let body_start = open + '['.len_utf8();
         if text[body_start..].starts_with('[') {
@@ -361,6 +368,7 @@ pub(crate) fn wikidot_date_head_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
     while let Some(relative_open) = text[cursor..].find("[[") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         let Some(head_end) = wikidot_nested_head_end(text, open) else {
             break;
@@ -388,6 +396,7 @@ fn wikidot_nested_head_end(text: &str, open: usize) -> Option<usize> {
     let mut depth = 1usize;
     let mut index = open + 2;
     while index + 1 < bytes.len() {
+        crate::work::record_work(1);
         if bytes[index] == b'[' && bytes[index + 1] == b'[' {
             depth += 1;
             index += 2;
@@ -426,6 +435,7 @@ fn wikidot_head_value_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
     while let Some(relative_open) = text[cursor..].find("[[") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         let Some(relative_close) = text[open + 2..].find("]]") else {
             break;
@@ -461,6 +471,7 @@ fn wikidot_head_value_ranges(text: &str) -> Vec<Range<usize>> {
     let mut name_delimiter_hint: Option<usize> = None;
     let mut close_bracket_hint: Option<usize> = None;
     while let Some(relative_open) = text[cursor..].find("[#") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         if open > 0 && text.as_bytes()[open - 1] == b'[' {
             cursor = open + 2;
@@ -468,6 +479,7 @@ fn wikidot_head_value_ranges(text: &str) -> Vec<Range<usize>> {
         }
         let mut name_start = open + 2;
         while matches!(text.as_bytes().get(name_start), Some(b' ' | b'\t')) {
+            crate::work::record_work(1);
             name_start += 1;
         }
         let name_end = next_index_at_or_after(
@@ -501,6 +513,7 @@ fn native_head_value_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
     while let Some(relative_open) = text[cursor..].find("[[") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         let Some(relative_close) = text[open + 2..].find("]]") else {
             break;
@@ -555,6 +568,7 @@ fn wikidot_inline_math_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut start = None;
     for token in tokenization.tokens() {
+        crate::work::record_work(1);
         match token.token {
             Token::LeftMath if start.is_none() => start = Some(token.span.start),
             Token::RightMath => {
@@ -580,6 +594,7 @@ fn wikidot_block_attribute_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
     while let Some(relative_open) = text[cursor..].find("[[") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         let head_end = text[open + 2..]
             .find("]]")
@@ -587,6 +602,7 @@ fn wikidot_block_attribute_ranges(text: &str) -> Vec<Range<usize>> {
         let head = &text[open..head_end];
         let mut value_cursor = 0usize;
         while let Some(relative_delimiter) = head[value_cursor..].find("=\"") {
+            crate::work::record_work(1);
             let value_start = value_cursor + relative_delimiter + 2;
             let Some(relative_quote) = head[value_start..].find('"') else {
                 break;
@@ -622,6 +638,7 @@ fn replace_number_spaces(
 ) -> bool {
     let mut spaces = Vec::new();
     for &space_index in digit_spaces {
+        crate::work::record_work(1);
         if !text
             .as_bytes()
             .get(space_index + 1)
@@ -641,6 +658,7 @@ fn replace_number_spaces(
     let mut buffer = String::with_capacity(text.len() + spaces.len());
     let mut last_copied = 0;
     for space_index in spaces {
+        crate::work::record_work(1);
         buffer.push_str(&text[last_copied..space_index]);
         buffer.push('\u{a0}');
         last_copied = space_index + 1;
@@ -655,6 +673,7 @@ fn replace_unit_spaces(text: &mut String, protected: &[Range<usize>]) {
     let mut last_copied = 0;
 
     for captures in NUMBER_UNITS.captures_iter(text) {
+        crate::work::record_work(1);
         let full_match = captures.get(0).unwrap();
         let following = text[full_match.end()..].chars().next();
         if following.is_some_and(|character| character.is_ascii_alphanumeric()) {
@@ -682,6 +701,7 @@ fn wikidot_url_boundary_space_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let tokenization = crate::tokenize(text);
     for token in tokenization.tokens() {
+        crate::work::record_work(1);
         if matches!(token.token, Token::Url | Token::UrlStar)
             && text.as_bytes().get(token.span.end) == Some(&b' ')
         {
@@ -694,6 +714,7 @@ fn wikidot_url_boundary_space_ranges(text: &str) -> Vec<Range<usize>> {
 pub(crate) fn wikidot_nbsp_space_positions(text: &str) -> Vec<usize> {
     let mut positions = Vec::new();
     for space_index in digit_space_positions(text) {
+        crate::work::record_work(1);
         if text
             .as_bytes()
             .get(space_index + 1)
@@ -703,6 +724,7 @@ pub(crate) fn wikidot_nbsp_space_positions(text: &str) -> Vec<usize> {
         }
     }
     for captures in NUMBER_UNITS.captures_iter(text) {
+        crate::work::record_work(1);
         let full_match = captures.get(0).unwrap();
         let following = text[full_match.end()..].chars().next();
         if following.is_some_and(|character| character.is_ascii_alphanumeric()) {
@@ -717,6 +739,7 @@ pub(crate) fn wikidot_nbsp_space_positions(text: &str) -> Vec<usize> {
 }
 
 pub fn substitute(text: &mut String) {
+    crate::work::observe_input(text.len());
     let mut buffer = String::new();
     replace_native_quotes(&NATIVE_DOUBLE_QUOTES, text, &mut buffer);
     replace_native_quotes(&NATIVE_LOW_DOUBLE_QUOTES, text, &mut buffer);
@@ -742,6 +765,7 @@ fn replace_native_quotes(replacer: &Replacer, text: &mut String, buffer: &mut St
     buffer.clear();
     buffer.reserve(text.len());
     for captures in regex.captures_iter(text.as_str()) {
+        crate::work::record_work(1);
         let full = captures.get(0).unwrap();
         if literal_regions.contains(full.start())
             || literal_regions.contains(full.end() - 1)
@@ -788,6 +812,7 @@ pub fn substitute_wikidot(text: &mut String) {
 }
 
 pub(crate) fn substitute_wikidot_deferring_conditionals(text: &mut String) {
+    crate::work::observe_input(text.len());
     substitute_wikidot_impl(text, true);
 }
 
@@ -808,6 +833,7 @@ fn remove_empty_inline_tokens_in_typography_runs(text: &mut String) {
     let mut cursor = 0usize;
     let mut index = 0usize;
     while index + 4 <= bytes.len() {
+        crate::work::record_work(1);
         let token = &bytes[index..index + 4];
         if token != b"{{}}"
             && token != b"****"
@@ -894,6 +920,7 @@ fn conditional_deferral_spans(text: &str) -> Vec<Range<usize>> {
     let mut stack: Vec<usize> = Vec::new();
     let mut cursor = 0usize;
     while cursor < lower.len() {
+        crate::work::record_work(1);
         let opener = lower[cursor..].find("[[iftags").map(|rel| cursor + rel);
         let closer = lower[cursor..].find("[[/iftags").map(|rel| cursor + rel);
         let (start, is_closer, name_len) = match (opener, closer) {
@@ -928,6 +955,7 @@ fn conditional_deferral_spans(text: &str) -> Vec<Range<usize>> {
 
     let mut spans: Vec<Range<usize>> = Vec::new();
     for edge in edges {
+        crate::work::record_work(1);
         let rest = &text[edge..];
         if rest.starts_with('<') {
             let len = rest.bytes().take_while(|byte| *byte == b'<').count();
@@ -975,6 +1003,7 @@ fn replace_wikidot_angle_quotes_deferring(text: &mut String, buffer: &mut String
     let mut output = String::with_capacity(source.len());
     let mut cursor = 0;
     for range in protected {
+        crate::work::record_work(1);
         replace_angle_quotes_in_segment_deferring(
             &source[cursor..range.start],
             cursor,
@@ -1012,6 +1041,7 @@ fn replace_angle_quotes_in_segment_deferring(
     let segment_end = segment_start + segment.len();
     let mut cursor = 0usize;
     for range in left_deferred {
+        crate::work::record_work(1);
         if range.end <= segment_start || range.start >= segment_end {
             continue;
         }
@@ -1046,6 +1076,7 @@ fn replace_angle_quotes_in_segment_deferring(
     };
     let mut cursor = 0usize;
     for range in right_deferred {
+        crate::work::record_work(1);
         if range.end <= segment_start || range.start >= segment_end {
             continue;
         }
@@ -1120,14 +1151,17 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
     );
 
     for candidate in LEFT_ANGLE_QUOTES.regex().find_iter(text) {
+        crate::work::record_work(1);
         let range = candidate.range();
         let bytes = text.as_bytes();
         let mut run_start = range.start;
         while run_start > 0 && bytes[run_start - 1] == b'<' {
+            crate::work::record_work(1);
             run_start -= 1;
         }
         let mut run_end = range.end;
         while run_end < bytes.len() && bytes[run_end] == b'<' {
+            crate::work::record_work(1);
             run_end += 1;
         }
         if seam_touches_run(run_start, run_end, seams) {
@@ -1140,12 +1174,14 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
     let bytes = text.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
+        crate::work::record_work(1);
         if bytes[index] != b'>' {
             index += 1;
             continue;
         }
         let start = index;
         while index < bytes.len() && bytes[index] == b'>' {
+            crate::work::record_work(1);
             index += 1;
         }
         let end = index;
@@ -1163,6 +1199,7 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
         };
         if touches {
             for pair in 0..(end - start) / 2 {
+                crate::work::record_work(1);
                 edits.push(WikidotSeamEdit {
                     range: start + pair * 2..start + pair * 2 + 2,
                     replacement: "\u{bb}",
@@ -1171,15 +1208,18 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
         }
     }
     for captures in HORIZONTAL_ELLIPSIS.regex().captures_iter(text) {
+        crate::work::record_work(1);
         let candidate = captures.name("repl").unwrap();
         let range = candidate.range();
         let bytes = text.as_bytes();
         let mut run_start = range.start;
         while run_start > 0 && matches!(bytes[run_start - 1], b'.' | b' ') {
+            crate::work::record_work(1);
             run_start -= 1;
         }
         let mut run_end = range.end;
         while run_end < bytes.len() && matches!(bytes[run_end], b'.' | b' ') {
+            crate::work::record_work(1);
             run_end += 1;
         }
         if seam_touches_run(run_start, run_end, seams) {
@@ -1229,6 +1269,7 @@ pub(crate) fn native_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeamE
         &mut edits,
     );
     for captures in HORIZONTAL_ELLIPSIS.regex().captures_iter(text) {
+        crate::work::record_work(1);
         let candidate = captures.name("repl").unwrap();
         let range = candidate.range();
         if range_crosses_seam(&range, seams) {
@@ -1253,6 +1294,7 @@ fn collect_surround_seam_edits(
 ) {
     let regex = replacer.regex();
     for captures in regex.captures_iter(text) {
+        crate::work::record_work(1);
         let full = captures.get(0).unwrap().range();
         if paired_ranges
             .iter()
@@ -1295,6 +1337,7 @@ fn replace_wikidot_angle_quotes_outside_owners(text: &mut String, buffer: &mut S
     let mut output = String::with_capacity(source.len());
     let mut cursor = 0;
     for range in protected {
+        crate::work::record_work(1);
         replace_angle_quotes_in_segment(
             &source[cursor..range.start],
             cursor == 0 || source.as_bytes()[cursor - 1] == b'\n',
@@ -1339,6 +1382,7 @@ fn replace_right_angle_quotes(
     let bytes = text.as_bytes();
     let mut cursor = 0;
     while cursor < bytes.len() {
+        crate::work::record_work(1);
         if bytes[cursor] != b'>' {
             let end = cursor
                 + text[cursor..]
@@ -1353,6 +1397,7 @@ fn replace_right_angle_quotes(
 
         let start = cursor;
         while cursor < bytes.len() && bytes[cursor] == b'>' {
+            crate::work::record_work(1);
             cursor += 1;
         }
         let count = cursor - start;
@@ -1363,6 +1408,7 @@ fn replace_right_angle_quotes(
         };
         if eligible && count >= 2 {
             for _ in 0..count / 2 {
+                crate::work::record_work(1);
                 buffer.push('\u{00bb}');
             }
             if count % 2 != 0 {
@@ -1383,9 +1429,11 @@ fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<
     let tokens = tokenization.tokens();
 
     for token in tokens {
+        crate::work::record_work(1);
         if matches!(token.token, Token::Url | Token::UrlStar) {
             let mut end = token.span.end;
             while end > token.span.start && text.as_bytes()[end - 1] == b'>' {
+                crate::work::record_work(1);
                 end -= 1;
             }
             ranges.push(token.span.start..end);
@@ -1408,6 +1456,7 @@ fn collect_link_ranges(
     let mut single_start = None;
     let mut bracketed_scheme_start = None;
     for (index, token) in tokens.iter().enumerate() {
+        crate::work::record_work(1);
         match token.token {
             Token::LeftLink | Token::LeftLinkStar if triple_start.is_none() => {
                 triple_start = Some(token.span.start);
@@ -1460,6 +1509,7 @@ fn wikidot_colon_target_after(
 ) -> bool {
     let mut previous_end = tokens[opener].span.end;
     for token in &tokens[opener + 1..] {
+        crate::work::record_work(1);
         if token.span.start != previous_end {
             return false;
         }
@@ -1490,6 +1540,7 @@ fn collect_math_ranges(
     let mut next_right_block = vec![None; tokens.len() + 1];
     let mut next = None;
     for index in (0..tokens.len()).rev() {
+        crate::work::record_work(1);
         if tokens[index].token == Token::RightBlock {
             next = Some(index);
         }
@@ -1499,6 +1550,7 @@ fn collect_math_ranges(
     let mut active = None;
     let mut index = 0;
     while index < tokens.len() {
+        crate::work::record_work(1);
         let token = &tokens[index];
         if token.token == Token::LeftBlock
             && active.is_none()
@@ -1577,6 +1629,7 @@ fn math_head_chunks(head: &str) -> Vec<&str> {
     let mut start = None;
     let mut quoted = false;
     for (index, byte) in head.bytes().enumerate() {
+        crate::work::record_work(1);
         if byte == b'"' {
             quoted = !quoted;
         }
@@ -1599,6 +1652,7 @@ fn block_name_after<'t>(
     mut index: usize,
 ) -> Option<&'t str> {
     while tokens.get(index)?.token == Token::Whitespace {
+        crate::work::record_work(1);
         index += 1;
     }
     let token = tokens.get(index)?;
@@ -1624,6 +1678,7 @@ fn replace_ellipsis_outside_ranges(
     let mut output = String::with_capacity(source.len());
     let mut cursor = 0;
     for range in protected_ranges {
+        crate::work::record_work(1);
         let mut authored = source[cursor..range.start].to_owned();
         HORIZONTAL_ELLIPSIS.replace(&mut authored, buffer);
         output.push_str(&authored);

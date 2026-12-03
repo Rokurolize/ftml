@@ -4,7 +4,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -302,24 +301,26 @@ fn deep_owners_and_long_bracket_runs_remain_bounded() {
     nested.push('X');
     nested.push_str(&"]]]".repeat(depth));
 
-    let start = Instant::now();
+    ftml::reset_work();
     let nested_html = render(&nested);
-    let nested_elapsed = start.elapsed();
     assert_eq!(nested_html.matches("href=\"/page\"").count(), 1);
     assert!(
-        nested_elapsed < Duration::from_secs(5),
-        "deep owner recovery took {nested_elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 
     let run = 20_000;
     let brackets = format!("[[[start|A{}", "]".repeat(run));
-    let start = Instant::now();
+    ftml::reset_work();
     let bracket_html = render(&brackets);
-    let bracket_elapsed = start.elapsed();
     assert_eq!(bracket_html.matches(r#"href="/start""#).count(), 1);
     assert_eq!(bracket_html.matches(']').count(), run - 3);
     assert!(
-        bracket_elapsed < Duration::from_secs(5),
-        "long bracket run took {bracket_elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

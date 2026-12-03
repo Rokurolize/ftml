@@ -865,7 +865,7 @@ fn quoted_include_scanner_handles_many_one_line_includes_in_bounded_time() {
         input.push_str(">[[include component:box]]\n");
     }
 
-    let started = std::time::Instant::now();
+    crate::reset_work();
     let (output, pages) = include(
         &input,
         &settings,
@@ -877,9 +877,10 @@ fn quoted_include_scanner_handles_many_one_line_includes_in_bounded_time() {
     assert!(pages.is_empty());
     assert_eq!(output, input);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
-        "quoted one-line include scan took {:?}",
-        started.elapsed(),
+        crate::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
     );
 }
 

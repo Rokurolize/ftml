@@ -140,6 +140,7 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
         wikidot_list_line_marker(&characters, 0).map(|marker| (2, marker));
 
     while index < characters.len() {
+        crate::work::record_work(1);
         if characters[index] != '\u{fffd}' {
             let character = characters[index];
             if character == '\r' || character == '\n' {
@@ -151,6 +152,7 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                 let mut newline_end = logical_newline_end(&characters, index);
                 let mut newline_count = 1;
                 while matches!(characters.get(newline_end), Some('\r' | '\n')) {
+                    crate::work::record_work(1);
                     newline_end = logical_newline_end(&characters, newline_end);
                     newline_count += 1;
                 }
@@ -202,6 +204,7 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
 
         let run_start = index;
         while characters.get(index) == Some(&'\u{fffd}') {
+            crate::work::record_work(1);
             index += 1;
         }
         if replacement_marker_in_ranges(
@@ -277,9 +280,11 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                         output.push_str(&(start + 2).to_string());
                         let mut consume = first_end;
                         while matches!(characters.get(consume), Some(' ' | '\t')) {
+                            crate::work::record_work(1);
                             consume += 1;
                         }
                         while characters.get(consume) == Some(&marker.0) {
+                            crate::work::record_work(1);
                             consume += 1;
                         }
                         if matches!(characters.get(consume), Some(' ' | '\t')) {
@@ -325,6 +330,7 @@ fn wikidot_heading_line_before(characters: &[char], end: usize) -> bool {
     let mut index = line_start;
     let mut plus_count = 0usize;
     while characters.get(index) == Some(&'+') {
+        crate::work::record_work(1);
         plus_count += 1;
         index += 1;
     }
@@ -337,6 +343,7 @@ fn replacement_marker_in_ranges(
     offset: usize,
 ) -> bool {
     while ranges.get(*cursor).is_some_and(|range| range.end <= offset) {
+        crate::work::record_work(1);
         *cursor += 1;
     }
     ranges
@@ -350,6 +357,7 @@ fn wikidot_list_line_marker(
 ) -> Option<(char, usize)> {
     let mut index = line_start;
     while matches!(characters.get(index), Some(' ' | '\t')) {
+        crate::work::record_work(1);
         index += 1;
     }
     let marker = characters.get(index).copied()?;
@@ -358,6 +366,7 @@ fn wikidot_list_line_marker(
     }
     let mut depth = 0usize;
     while characters.get(index) == Some(&marker) {
+        crate::work::record_work(1);
         index += 1;
         depth += 1;
     }
@@ -371,6 +380,7 @@ fn wikidot_bold_close(characters: &[char], start: usize) -> Option<usize> {
     let mut index = start;
     let mut has_content = false;
     while let Some(&character) = characters.get(index) {
+        crate::work::record_work(1);
         if character == '\r' || character == '\n' {
             return None;
         }
@@ -444,6 +454,7 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
     let mut cursor = 0usize;
     let mut open_references = 0usize;
     while cursor < text.len() {
+        crate::work::record_work(1);
         let rest = &text[cursor..];
         let next_open = rest.find(FOOTNOTE).map(|index| cursor + index);
         let next_close = rest.find(FOOTNOTE_CLOSE).map(|index| cursor + index);
@@ -520,6 +531,7 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
     let mut output = String::with_capacity(text.len());
     let mut last_copied = 0;
     for removal in removals {
+        crate::work::record_work(1);
         output.push_str(&text[last_copied..removal.start]);
         last_copied = removal.end;
     }
@@ -535,6 +547,7 @@ pub(crate) fn wikidot_marked_backslash_head(line: &str) -> bool {
     let mut marker = None;
     let mut depth = 0usize;
     while let Some(&byte) = rest.first() {
+        crate::work::record_work(1);
         if !matches!(byte, b'>' | b'*' | b'#')
             || marker.is_some_and(|value| value != byte)
         {
@@ -573,6 +586,7 @@ fn wikidot_space_before_footnote_in_link_label(text: &str, space_start: usize) -
     let bytes = text.as_bytes();
     let mut index = space_start;
     while index > line_start {
+        crate::work::record_work(1);
         index -= 1;
         match bytes[index] {
             b']' => return false,
@@ -617,6 +631,7 @@ fn wikidot_line_end_required_closer(text: &str) -> bool {
     let trimmed = text.trim_end_matches([' ', '\t', '\r', '\n']);
     let mut end = trimmed.len();
     while let Some(comment) = trimmed[..end].rfind("[!--") {
+        crate::work::record_work(1);
         if !trimmed[comment..end].ends_with("--]") {
             break;
         }
@@ -684,6 +699,7 @@ fn rewrite_bibliography_first_dash_line(text: &mut String) {
     let mut cursor = 0usize;
     let mut changed = false;
     while let Some(relative_open) = text[cursor..].find("[[bibliography") {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         output.push_str(&text[cursor..open]);
         let Some(relative_close) = text[open..].find("]]") else {
@@ -714,6 +730,7 @@ fn mark_self_removing_first_line_occupancy(text: &mut String) {
     let mut cursor = 0usize;
     let mut changed = false;
     for line in text.split_inclusive('\n') {
+        crate::work::record_work(1);
         let content = line.strip_suffix('\n').unwrap_or(line);
         let whitespace_token = matches!(content, "{{ }}" | "{{  }}" | "{{\t}}");
         if whitespace_token && line.ends_with('\n') && cursor == 0 {
@@ -735,6 +752,7 @@ fn quote_marker_width(line: &str) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut index = 0usize;
     while bytes.get(index) == Some(&b'>') {
+        crate::work::record_work(1);
         index += 1;
         if bytes.get(index) == Some(&b' ') {
             index += 1;
@@ -751,6 +769,7 @@ fn rewrite_truly_empty_first_quote_token(text: &mut String) {
     let mut output = String::with_capacity(text.len() + 1);
     let mut changed = false;
     for (index, line) in lines.iter().enumerate() {
+        crate::work::record_work(1);
         let content = line.strip_suffix('\n').unwrap_or(line);
         let Some(marker_width) = quote_marker_width(content) else {
             output.push_str(line);
@@ -797,6 +816,7 @@ pub fn normalize_wikidot_whitespace_only_lines(text: &mut String) {
 }
 
 fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
+    crate::work::observe_input(text.len());
     let mut buffer = String::new();
 
     macro_rules! replace {
@@ -879,6 +899,7 @@ fn normalize_wikidot_code_body_bytes(text: &mut String) {
     let mut raw_index = 0usize;
     let mut html_index = 0usize;
     for (index, character) in text.char_indices() {
+        crate::work::record_work(1);
         while code_ranges
             .get(code_index)
             .is_some_and(|range| range.end <= index)
@@ -931,6 +952,7 @@ fn wikidot_rawold_body_ranges(source: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
     while let Some(relative) = source[cursor..].find("``") {
+        crate::work::record_work(1);
         let start = cursor + relative;
         if start > 0 && bytes[start - 1] == b'`' {
             cursor = start + 1;
@@ -940,6 +962,7 @@ fn wikidot_rawold_body_ranges(source: &str) -> Vec<Range<usize>> {
         let mut close_cursor = body_start;
         let mut accepted = None;
         while let Some(relative_close) = source[close_cursor..].find("``") {
+            crate::work::record_work(1);
             let body_end = close_cursor + relative_close;
             let body = &source[body_start..body_end];
             if !body.is_empty()
@@ -969,6 +992,7 @@ fn wikidot_html_body_ranges(source: &str) -> Vec<Range<usize>> {
     let mut bibliography_depth = 0usize;
     let mut index = 0usize;
     while index < source.len() {
+        crate::work::record_work(1);
         let line_start = index == 0 || bytes[index - 1] == b'\n';
         if line_start
             && bibliography_depth == 0
@@ -1029,6 +1053,7 @@ fn wikidot_html_opener_end(source: &str, index: usize) -> Option<usize> {
 fn wikidot_html_closer_at(source: &str, from: usize) -> Option<usize> {
     let mut cursor = from;
     while let Some(relative) = source[cursor..].find("[[/") {
+        crate::work::record_work(1);
         let at = cursor + relative;
         let rest = &source[at..];
         if rest
@@ -1049,8 +1074,10 @@ fn wikidot_inline_raw_body_ranges(source: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut line_offset = 0usize;
     for line in source.split_inclusive('\n') {
+        crate::work::record_work(1);
         let mut cursor = 0usize;
         while let Some(relative_open) = line[cursor..].find("@@") {
+            crate::work::record_work(1);
             let open = cursor + relative_open;
             let body_start = open + 2;
             let Some(relative_close) = line[body_start..].find("@@") else {
@@ -1084,6 +1111,7 @@ fn expand_wikidot_list_indentation_tabs(text: &mut String) {
     let mut output = String::with_capacity(source.len());
     let mut line_start = 0;
     while line_start < source.len() {
+        crate::work::record_work(1);
         let line_end = source[line_start..]
             .find('\n')
             .map_or(source.len(), |offset| line_start + offset);
@@ -1099,6 +1127,7 @@ fn expand_wikidot_list_indentation_tabs(text: &mut String) {
 
         if list_marker && !protected && line[..indent_len].contains('\t') {
             for character in line[..indent_len].chars() {
+                crate::work::record_work(1);
                 if character == '\t' {
                     output.push_str("    ");
                 } else {
@@ -1139,6 +1168,7 @@ fn preserve_adjacent_wikidot_tab_link_spacing(text: &mut String) {
     let mut insertions = BTreeSet::new();
     let mut cursor = 0;
     while let Some(relative_open) = text[cursor..].find('[') {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         cursor = open + 1;
         if index_in_ranges(&merged_ranges, open) || text[open..].starts_with("[[") {
@@ -1156,6 +1186,7 @@ fn preserve_adjacent_wikidot_tab_link_spacing(text: &mut String) {
         let mut target_end = target_start;
         let mut tab = None;
         while target_end < text.len() {
+            crate::work::record_work(1);
             let character = text[target_end..]
                 .chars()
                 .next()
@@ -1202,6 +1233,7 @@ fn preserve_adjacent_wikidot_tab_link_spacing(text: &mut String) {
     let mut output = String::with_capacity(text.len() + insertions.len());
     let mut copied = 0;
     for insertion in insertions {
+        crate::work::record_work(1);
         output.push_str(&text[copied..insertion]);
         output.push(' ');
         copied = insertion;
@@ -1224,6 +1256,7 @@ fn preserve_wikidot_tab_empty_label_link_spacing(text: &mut String) {
     let mut insertions = BTreeSet::new();
     let mut cursor = 0;
     while let Some(relative_open) = text[cursor..].find('[') {
+        crate::work::record_work(1);
         let open = cursor + relative_open;
         cursor = open + 1;
         if index_in_ranges(&merged_ranges, open) || text[open..].starts_with("[[") {
@@ -1234,6 +1267,7 @@ fn preserve_wikidot_tab_empty_label_link_spacing(text: &mut String) {
         }
         let mut back = open;
         while back > 0 && bytes[back - 1] == b' ' {
+            crate::work::record_work(1);
             back -= 1;
         }
         if back >= 2 && bytes[back - 2] == b'[' && bytes[back - 1] == b'[' {
@@ -1247,6 +1281,7 @@ fn preserve_wikidot_tab_empty_label_link_spacing(text: &mut String) {
         };
         let mut target_end = target_start;
         while target_end < text.len() {
+            crate::work::record_work(1);
             let character = text[target_end..]
                 .chars()
                 .next()
@@ -1260,6 +1295,7 @@ fn preserve_wikidot_tab_empty_label_link_spacing(text: &mut String) {
         let mut run_end = target_end;
         let mut has_tab = false;
         while run_end < text.len() && matches!(bytes[run_end], b' ' | b'\t') {
+            crate::work::record_work(1);
             if bytes[run_end] == b'\t' {
                 has_tab = true;
             }
@@ -1294,6 +1330,7 @@ fn preserve_wikidot_tab_empty_label_link_spacing(text: &mut String) {
     let mut output = String::with_capacity(text.len() + insertions.len());
     let mut copied = 0;
     for insertion in insertions {
+        crate::work::record_work(1);
         output.push_str(&text[copied..insertion]);
         output.push(' ');
         copied = insertion;
@@ -1306,6 +1343,7 @@ fn wikidot_comment_ranges(source: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0;
     while let Some(relative_start) = source[cursor..].find("[!--") {
+        crate::work::record_work(1);
         let start = cursor + relative_start;
         let body_start = start + "[!--".len();
         let end = source[body_start..]
@@ -1324,6 +1362,7 @@ fn wikidot_comment_ranges(source: &str) -> Vec<Range<usize>> {
 
 fn append_replaced_tabs(output: &mut String, input: &str, width: usize) {
     for ch in input.chars() {
+        crate::work::record_work(1);
         if ch == '\t' {
             output.extend(std::iter::repeat_n(' ', width));
         } else {
@@ -1335,6 +1374,7 @@ fn append_replaced_tabs(output: &mut String, input: &str, width: usize) {
 fn append_wikidot_prose_tabs(output: &mut String, input: &str) {
     let mut cursor = 0;
     while let Some(offset) = input[cursor..].find('[') {
+        crate::work::record_work(1);
         let open = cursor + offset;
         output.push_str(&input[cursor..open]);
         let Some(close_offset) = input[open + 1..].find(']') else {
@@ -1345,6 +1385,7 @@ fn append_wikidot_prose_tabs(output: &mut String, input: &str) {
         output.push('[');
         let mut saw_separator = false;
         for ch in input[open + 1..close].chars() {
+            crate::work::record_work(1);
             if ch == '\t' {
                 output
                     .extend(std::iter::repeat_n(' ', if saw_separator { 4 } else { 1 }));
@@ -1378,6 +1419,7 @@ fn append_wikidot_block_head_tabs(output: &mut String, head: &str) {
     let mut value_ranges = Vec::with_capacity(delimiters.len());
 
     for (index, delimiter) in delimiters.iter().copied().enumerate() {
+        crate::work::record_work(1);
         let value_start = delimiter + 2;
         let segment_end = delimiters.get(index + 1).copied().unwrap_or(head.len());
         let segment = &head[value_start..segment_end];
@@ -1388,6 +1430,7 @@ fn append_wikidot_block_head_tabs(output: &mut String, head: &str) {
 
     let mut range_index = 0;
     for (index, ch) in head.char_indices() {
+        crate::work::record_work(1);
         while value_ranges
             .get(range_index)
             .is_some_and(|range| range.end <= index)
@@ -1470,6 +1513,7 @@ fn double_tabs_after_wikidot_math_closer_lines(text: &mut String) {
     let mut offset = 0usize;
 
     for line in source.split_inclusive('\n') {
+        crate::work::record_work(1);
         let trailing_nl = line.ends_with('\n');
         let content_len = line.len() - usize::from(trailing_nl);
         let content = &line[..content_len];
@@ -1486,6 +1530,7 @@ fn double_tabs_after_wikidot_math_closer_lines(text: &mut String) {
                 let prefix_end = content.len() - suffix.len();
                 output.push_str(&content[..prefix_end]);
                 for ch in suffix.chars() {
+                    crate::work::record_work(1);
                     if ch == '\t' {
                         output.push('\t');
                         output.push('\t');
@@ -1522,6 +1567,7 @@ fn replace_tabs(text: &mut String, buffer: &mut String, wikidot_compatibility: b
 
     let mut cursor = 0;
     while let Some(open_offset) = text[cursor..].find("[[") {
+        crate::work::record_work(1);
         let open = cursor + open_offset;
         append_wikidot_prose_tabs(buffer, &text[cursor..open]);
 
@@ -1553,9 +1599,11 @@ fn preserve_wikidot_quote_tab_separator(text: &mut String) {
 
     let mut output = String::with_capacity(text.len() + 8);
     for line in text.split_inclusive('\n') {
+        crate::work::record_work(1);
         let bytes = line.as_bytes();
         let mut markers = 0;
         while bytes.get(markers) == Some(&b'>') {
+            crate::work::record_work(1);
             markers += 1;
         }
         if markers > 0 && bytes.get(markers) == Some(&b'\t') {
@@ -1583,6 +1631,7 @@ fn preserve_wikidot_bibcite_tab_separator(text: &mut String) {
     let mut insertions = Vec::new();
     let mut index = 0usize;
     while index + 9 < bytes.len() {
+        crate::work::record_work(1);
         if bytes[index] == b'('
             && bytes[index + 1] == b'('
             && bytes[index + 2..index + 9].eq_ignore_ascii_case(b"bibcite")
@@ -1600,6 +1649,7 @@ fn preserve_wikidot_bibcite_tab_separator(text: &mut String) {
     let mut output = String::with_capacity(text.len() + insertions.len());
     let mut cursor = 0usize;
     for insertion in insertions {
+        crate::work::record_work(1);
         output.push_str(&text[cursor..insertion]);
         output.push(' ');
         cursor = insertion;
@@ -1621,6 +1671,7 @@ fn preserve_wikidot_bibliography_tab_gap(text: &mut String) {
     let mut insertions = Vec::new();
     let mut line_start = 0usize;
     for line in text.split_inclusive('\n') {
+        crate::work::record_work(1);
         let bytes = line.as_bytes();
         let mut index = 0usize;
         if bytes.get(index) == Some(&b':') {
@@ -1630,6 +1681,7 @@ fn preserve_wikidot_bibliography_tab_gap(text: &mut String) {
             }
             let label_start = index;
             while bytes.get(index).is_some_and(u8::is_ascii_alphanumeric) {
+                crate::work::record_work(1);
                 index += 1;
             }
             if index > label_start
@@ -1649,6 +1701,7 @@ fn preserve_wikidot_bibliography_tab_gap(text: &mut String) {
     let mut output = String::with_capacity(text.len() + insertions.len());
     let mut cursor = 0usize;
     for insertion in insertions {
+        crate::work::record_work(1);
         output.push_str(&text[cursor..insertion]);
         output.push(' ');
         cursor = insertion;
@@ -1677,6 +1730,7 @@ fn preserve_wikidot_bibliography_tab_prefix(text: &mut String) {
     let mut insertions = Vec::new();
     let mut line_start = 0usize;
     for line in text.split_inclusive('\n') {
+        crate::work::record_work(1);
         if line_start >= first_body_line
             && line_start <= closer_line
             && bytes.get(line_start) == Some(&b':')
@@ -1685,6 +1739,7 @@ fn preserve_wikidot_bibliography_tab_prefix(text: &mut String) {
             let mut index = line_start + 2;
             let label_start = index;
             while bytes.get(index).is_some_and(u8::is_ascii_alphanumeric) {
+                crate::work::record_work(1);
                 index += 1;
             }
             let after_separator = if index == label_start {
@@ -1720,6 +1775,7 @@ fn preserve_wikidot_bibliography_tab_prefix(text: &mut String) {
     let mut output = String::with_capacity(text.len() + insertions.len());
     let mut cursor = 0usize;
     for insertion in insertions {
+        crate::work::record_work(1);
         output.push_str(&text[cursor..insertion]);
         output.push(' ');
         cursor = insertion;
@@ -1742,6 +1798,7 @@ fn preserve_wikidot_definition_list_colon_tab(text: &mut String) {
     let mut insertions = Vec::new();
     let mut line_start = 0usize;
     for line in text.split_inclusive('\n') {
+        crate::work::record_work(1);
         if let Some(offset) = colon_led_tab_offset(line.as_bytes())
             && !index_in_ranges(&protected_ranges, line_start + offset)
             && !bibliography_region.is_some_and(|(first_body_line, closer_line)| {
@@ -1759,6 +1816,7 @@ fn preserve_wikidot_definition_list_colon_tab(text: &mut String) {
     let mut output = String::with_capacity(text.len() + insertions.len());
     let mut cursor = 0usize;
     for insertion in insertions {
+        crate::work::record_work(1);
         output.push_str(&text[cursor..insertion]);
         output.push(' ');
         cursor = insertion;
@@ -1771,6 +1829,7 @@ fn colon_led_tab_offset(bytes: &[u8]) -> Option<usize> {
     let mut index = 0usize;
     if bytes.first() == Some(&b'>') {
         while bytes.get(index) == Some(&b'>') {
+            crate::work::record_work(1);
             index += 1;
         }
         if bytes.get(index) != Some(&b' ') {
@@ -1799,6 +1858,7 @@ fn wikidot_bibliography_region(
     let bytes = text.as_bytes();
     let mut line_start = 0usize;
     while line_start < bytes.len() {
+        crate::work::record_work(1);
         let line_end = text[line_start..]
             .find('\n')
             .map_or(bytes.len(), |offset| line_start + offset);
@@ -1808,6 +1868,7 @@ fn wikidot_bibliography_region(
         {
             let mut search_from = head_end;
             while let Some(offset) = text[search_from..].find("[[/bibliography]]") {
+                crate::work::record_work(1);
                 let closer = search_from + offset;
                 if !index_in_ranges(protected_ranges, closer) {
                     let closer_line =
@@ -1902,6 +1963,7 @@ pub(super) fn filter_characters(text: &mut String, preserve_terminal_marker: boo
             let mut filtered = String::with_capacity(text.len());
             let mut code_index = 0usize;
             for (offset, character) in text.char_indices() {
+                crate::work::record_work(1);
                 if character == '\u{fffd}'
                     && !replacement_marker_in_ranges(
                         &code_ranges,
@@ -1928,6 +1990,7 @@ fn wikidot_continuation_inside_double_at(source: &str, newline: usize) -> bool {
     let mut count = 0usize;
     let mut cursor = 0usize;
     while let Some(relative) = before[cursor..].find("@@") {
+        crate::work::record_work(1);
         count += 1;
         cursor += relative + 2;
     }
@@ -1985,6 +2048,7 @@ fn join_continued_lines(
     let mut previous: Option<char> = None;
 
     for (index, character) in text.char_indices() {
+        crate::work::record_work(1);
         let paired = character == '\n'
             && if wikidot_compatibility {
                 previous == Some('\\')
@@ -2158,6 +2222,7 @@ fn wikidot_truncate_iframe_url_continuations(text: &mut String) {
     let mut deletions: Vec<Range<usize>> = Vec::new();
     let mut cursor = 0usize;
     while cursor + 8 <= bytes.len() {
+        crate::work::record_work(1);
         let Some(relative) = bytes[cursor..]
             .windows(8)
             .position(|window| window.eq_ignore_ascii_case(b"[[iframe"))
@@ -2175,10 +2240,12 @@ fn wikidot_truncate_iframe_url_continuations(text: &mut String) {
         }
         let mut index = name_end;
         while matches!(bytes.get(index), Some(b' ' | b'\t')) {
+            crate::work::record_work(1);
             index += 1;
         }
         let mut first_continuation = None::<usize>;
         while index < bytes.len() {
+            crate::work::record_work(1);
             if bytes[index] == b'\\' && bytes.get(index + 1) == Some(&b'\n') {
                 if first_continuation.is_none() {
                     first_continuation = Some(index + 1);
@@ -2203,6 +2270,7 @@ fn wikidot_truncate_iframe_url_continuations(text: &mut String) {
     let mut output = String::with_capacity(text.len());
     let mut copied = 0usize;
     for range in deletions {
+        crate::work::record_work(1);
         output.push_str(&text[copied..range.start]);
         copied = range.end;
     }
@@ -2230,6 +2298,7 @@ fn wikidot_math_body_ranges(source: &str) -> Vec<Range<usize>> {
     let mut line_offset = 0usize;
 
     for line in source.split_inclusive('\n') {
+        crate::work::record_work(1);
         let line_start = line_offset;
         line_offset += line.len();
         while code_ranges
@@ -2307,6 +2376,7 @@ fn replace_leading_spaces(text: &mut String) {
     let mut last_copied = 0;
 
     for capture in std::iter::once(first_capture).chain(captures) {
+        crate::work::record_work(1);
         let mtch = capture
             .get(0)
             .expect("Regular expression lacks a full match");

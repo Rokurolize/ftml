@@ -57,6 +57,7 @@ where
     I: Includer<'t, Error = E>,
     F: FnOnce() -> E,
 {
+    crate::work::observe_input(input.len());
     if !settings.enable_page_syntax {
         debug!("Includes are disabled for this input, skipping");
 

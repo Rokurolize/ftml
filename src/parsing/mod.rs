@@ -106,44 +106,54 @@ pub fn parse<'r, 't>(
 where
     'r: 't,
 {
+    crate::work::observe_input(tokenization.full_text().len());
     std::thread::scope(|scope| {
-        let handle =
-            match std::thread::Builder::new()
-                .name("ftml-parse".to_owned())
-                .stack_size(DEEP_PARSE_STACK_BYTES)
-                .spawn_scoped(scope, || {
-                    let ordinary = parse_on_current_stack(
-                        tokenization,
-                        page_info,
-                        settings,
-                        DEFAULT_MAX_RECURSION_DEPTH,
-                    );
+        let handle = match std::thread::Builder::new()
+            .name("ftml-parse".to_owned())
+            .stack_size(DEEP_PARSE_STACK_BYTES)
+            .spawn_scoped(scope, || {
+                let started_work = crate::work::work_units();
+                let ordinary = parse_on_current_stack(
+                    tokenization,
+                    page_info,
+                    settings,
+                    DEFAULT_MAX_RECURSION_DEPTH,
+                );
+                let outcome =
                     if !ordinary.errors().iter().any(|error| {
                         error.kind() == ParseErrorKind::RecursionDepthExceeded
                     }) {
-                        return ordinary;
-                    }
-                    parse_on_current_stack(
-                        tokenization,
-                        page_info,
-                        settings,
-                        DEEP_MAX_RECURSION_DEPTH,
-                    )
-                }) {
-                Ok(handle) => handle,
-                Err(error) => {
-                    warn!("Unable to start bounded parser worker: {error}");
-                    return parse_on_current_stack(
-                        tokenization,
-                        page_info,
-                        settings,
-                        DEFAULT_MAX_RECURSION_DEPTH,
-                    );
-                }
-            };
+                        ordinary
+                    } else {
+                        parse_on_current_stack(
+                            tokenization,
+                            page_info,
+                            settings,
+                            DEEP_MAX_RECURSION_DEPTH,
+                        )
+                    };
+                (
+                    outcome,
+                    crate::work::work_units().saturating_sub(started_work),
+                )
+            }) {
+            Ok(handle) => handle,
+            Err(error) => {
+                warn!("Unable to start bounded parser worker: {error}");
+                return parse_on_current_stack(
+                    tokenization,
+                    page_info,
+                    settings,
+                    DEFAULT_MAX_RECURSION_DEPTH,
+                );
+            }
+        };
 
         match handle.join() {
-            Ok(outcome) => outcome,
+            Ok((outcome, worker_work)) => {
+                crate::work::record_work(worker_work);
+                outcome
+            }
             Err(payload) => std::panic::resume_unwind(payload),
         }
     })
@@ -713,6 +723,7 @@ fn repair_bracket_run_tokenization<'t>(
     let mut head_gate = BracketRunHeadGate::default();
     let mut name_gate = BracketRunNameGate::default();
     while index + 1 < tokens.len() {
+        crate::work::record_work(1);
         let split_fused_open = tokens[index].token == Token::LeftBlock
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Identifier

@@ -4,7 +4,6 @@ use ftml::parsing::{ParseError, ParseErrorKind};
 use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -222,12 +221,17 @@ fn incomplete_raw_marker_inside_math_does_not_gain_owner_authority() {
 fn long_closed_runs_and_unclosed_candidates_remain_bounded() {
     let closed_run = "@".repeat(65_536);
     let unclosed = format!("@@{}", "A@".repeat(32_768));
-    let started = Instant::now();
+    ftml::reset_work();
 
     let (closed_html, _, _) = render(&closed_run);
     let (unclosed_html, unclosed_text, errors) = render(&unclosed);
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(closed_html.len() <= closed_run.len() + 16);
     assert_eq!(unclosed_text, unclosed);
     assert!(unclosed_html.len() <= unclosed.len() * 2 + 16);

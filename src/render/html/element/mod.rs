@@ -131,6 +131,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
 
     let mut index = 0;
     while index < elements.len() {
+        crate::work::record_work(1);
         match &elements[index] {
             Element::Text(_) => {
                 let legacy = ctx.layout().legacy();
@@ -309,6 +310,7 @@ fn wikidot_root_collapsible_does_not_emit_trailing_br_at_eof() {
 }
 
 pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
+    crate::work::record_work(1);
     macro_rules! ref_cow {
         ($input:expr) => {
             $input.ref_map(|s| s.as_ref())

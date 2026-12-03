@@ -6,7 +6,6 @@ use ftml::settings::{WikitextMode, WikitextSettings};
 use regex::Regex;
 use std::borrow::Cow;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Anchor {
@@ -655,10 +654,8 @@ fn long_unicode_colon_slash_and_mailto_targets_stay_bounded() {
     let source = format!(
         "[[[{unicode}|Unicode]]] [[[{colon}|Colon]]] [[[{slash}|Slash]]] [[[{mailto}|Mail]]]",
     );
-    let started = Instant::now();
+    ftml::reset_work();
     let (html, text, errors) = render_wikidot(&source);
-    let elapsed = started.elapsed();
-
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(anchors(&html).len(), 4, "{html:.400}");
     assert_eq!(text, "Unicode Colon Slash Mail");
@@ -669,7 +666,9 @@ fn long_unicode_colon_slash_and_mailto_targets_stay_bounded() {
         source.len() * 2
     );
     assert!(
-        elapsed < Duration::from_secs(5),
-        "special-target parsing took {elapsed:?}"
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

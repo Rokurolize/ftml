@@ -12,7 +12,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
 
 const LIVE_EVIDENCE: &str =
     include_str!("fixtures/wikidot-embedvideo-live-20260807.json");
@@ -474,12 +473,13 @@ fn malformed_recovery_reports_stable_error_kinds_and_linear_work() {
     );
 
     let source = "[[embedvideo]]".repeat(512);
-    let started = Instant::now();
+    ftml::reset_work();
     let output = render(&source, Layout::Wikidot);
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        started.elapsed()
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(embed_requirements(&output).is_empty());
 }

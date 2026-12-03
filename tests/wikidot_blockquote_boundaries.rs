@@ -7,7 +7,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> String {
     render_details(source).html
@@ -1180,10 +1179,8 @@ fn repeated_lost_owner_sections_stay_bounded() {
         "* [[collapsible]]\n* L\n* [[/collapsible]]\n",
     );
     let source = unit.repeat(2_048);
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render(&source);
-    let elapsed = started.elapsed();
-
     assert_eq!(html.matches("<p>Q</p>").count(), 2_048, "{html}");
     assert_eq!(
         html.matches("collapsible-block-folded").count(),
@@ -1192,8 +1189,10 @@ fn repeated_lost_owner_sections_stay_bounded() {
     );
     assert_eq!(html.matches("<li>L</li>").count(), 2_048, "{html}");
     assert!(
-        elapsed < Duration::from_secs(3),
-        "lost-owner parsing took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }
 
@@ -1208,14 +1207,14 @@ fn repeated_max_depth_list_compositions_stay_bounded() {
         "* after\n\n",
     );
     let source = unit.repeat(COUNT);
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render(&source);
-    let elapsed = started.elapsed();
-
     assert_eq!(html.matches("<p>* deep<br>\n*</p>").count(), COUNT);
     assert!(!html.contains("<div>"), "nested div acquired authority");
     assert!(
-        elapsed < Duration::from_secs(3),
-        "max-depth list composition parsing took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

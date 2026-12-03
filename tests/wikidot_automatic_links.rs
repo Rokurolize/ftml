@@ -3,7 +3,6 @@ use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn render(source: &str) -> String {
     let page_info = PageInfo {
@@ -628,10 +627,8 @@ fn repeated_automatic_link_boundaries_stay_bounded() {
         "support@wikidot.com\n",
     );
     let source = unit.repeat(2_048);
-    let started = Instant::now();
+    ftml::reset_work();
     let html = render(&source);
-    let elapsed = started.elapsed();
-
     assert_eq!(html.matches("http://example.com/path|END").count(), 4_096);
     assert_eq!(html.matches("https://example.com/path").count(), 2_048);
     assert_eq!(html.matches("mailto:User@example.com|END").count(), 4_096);
@@ -641,7 +638,9 @@ fn repeated_automatic_link_boundaries_stay_bounded() {
         2_048,
     );
     assert!(
-        elapsed < Duration::from_secs(5),
-        "automatic-link boundary scan took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

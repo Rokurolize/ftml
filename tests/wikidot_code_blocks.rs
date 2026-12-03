@@ -4,7 +4,6 @@ use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::SyntaxTree;
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
 
 fn page_info() -> PageInfo<'static> {
     PageInfo {
@@ -264,12 +263,13 @@ fn dense_and_unclosed_code_candidates_stay_bounded() {
     }
     dense.push_str("[[/code]]");
 
-    let started = Instant::now();
+    ftml::reset_work();
     let (tree, errors) = parse(&dense);
-    let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(5),
-        "dense parse took {elapsed:?}"
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(tree.code_blocks.len(), 1, "{tree:#?}");
@@ -279,12 +279,13 @@ fn dense_and_unclosed_code_candidates_stay_bounded() {
     for index in 0..512 {
         unclosed.push_str(&format!("[[code]]\nunclosed-{index}\n"));
     }
-    let started = Instant::now();
+    ftml::reset_work();
     let (tree, _) = parse(&unclosed);
-    let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(5),
-        "unclosed parse took {elapsed:?}",
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(tree.code_blocks.is_empty(), "{tree:#?}");
 }

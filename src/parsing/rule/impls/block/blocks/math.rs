@@ -52,6 +52,7 @@ fn parse_fn<'r, 't>(
         && parser.in_footnote()
         && math_opener_starts_line(parser, opener_start)
         && wikidot_math_adjacent_footnote_close(parser, opener_start)
+        && !wikidot_math_has_later_own_line_close(parser, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -148,6 +149,43 @@ fn wikidot_math_adjacent_footnote_close(
     after
         .get(..FOOTNOTE_CLOSER.len())
         .is_some_and(|tail| tail.eq_ignore_ascii_case(FOOTNOTE_CLOSER))
+}
+
+fn wikidot_math_has_later_own_line_close(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    const CLOSER: &str = "[[/math]]";
+    let source = parser.full_text().inner();
+    let Some(rest) = source.get(opener_start + "[[math".len()..) else {
+        return false;
+    };
+    let lowered = rest.to_ascii_lowercase();
+    let Some(offset) = lowered.find(CLOSER) else {
+        return false;
+    };
+    let after_adjacent = offset + CLOSER.len();
+    let Some(tail) = lowered.get(after_adjacent..) else {
+        return false;
+    };
+    let mut pos = 0;
+    while let Some(rel) = tail[pos..].find(CLOSER) {
+        let idx = pos + rel;
+        let at_line_start = idx == 0 || tail.as_bytes().get(idx - 1) == Some(&b'\n');
+        if at_line_start {
+            let after = &tail[idx + CLOSER.len()..];
+            let after = after.strip_prefix('\r').unwrap_or(after);
+            if after.is_empty()
+                || after.starts_with('\n')
+                || after.starts_with(' ')
+                || after.starts_with('\t')
+            {
+                return true;
+            }
+        }
+        pos = idx + CLOSER.len();
+    }
+    false
 }
 
 fn wikidot_math_opener_line_has_body(

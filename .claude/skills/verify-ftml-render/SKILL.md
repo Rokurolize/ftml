@@ -98,32 +98,7 @@ Four specs, plus tree tests and two property tests. `extract.py` reads the ancho
 
 ## Did my change touch the verified code?
 
-It did if the diff touches any of these:
-
-- `src/render/html/context.rs`, the footnote, bibliography, equation, and tabview stack methods
-- `src/render/html/element/footnotes.rs`, `render_footnote`
-- `src/render/html/element/bibliography.rs`, `render_bibcite`
-- `src/render/html/element/math.rs`, `preregister_wikidot_equations`, `render_math_block`, `sanitize_mathml`
-- `src/render/html/element/tabs.rs`, `simulate_tabview_navs`, `render_wikidot_tabview`, `flush_wikidot_tabview_lifts`
-- `src/render/html/element/highlight.rs`, `tokenize`, `highlight_code`
-- `src/render/html/mod.rs`, only the `verify_walks` test module
-- `verification/render/`
-
-To list the covered files changed since the last sync:
-
-```bash
-git diff --stat "$(git log -1 --format=%h -- .claude/skills/verify-ftml-render/SKILL.md)" -- \
-  src/render/html/context.rs \
-  src/render/html/element/footnotes.rs \
-  src/render/html/element/bibliography.rs \
-  src/render/html/element/math.rs \
-  src/render/html/element/tabs.rs \
-  src/render/html/element/highlight.rs \
-  src/render/html/mod.rs \
-  verification/render
-```
-
-If this lists anything, run both checks.
+`scripts/verification-checks.json` owns the covered-path trigger list. Pull-request CI selects the walk and emission checks from that manifest, so a covered source change runs the plain checks without consulting this skill.
 
 ## Reading a result
 
@@ -150,13 +125,9 @@ Counterexamples in the code's words:
 
 ## Updating the verification on an intended change
 
-1. Change the model, the extractor, or the property so it matches the new code. Keep the promises as they are.
-2. Prove that it can still fail. Run `verification/render/walk/check.sh scratches` and `verification/render/emission/check.sh mutations`. Each broken variant must be caught. The scratches are the footnote contains-check replaced by `false`, the footnote `exit_footnote_ref` call removed, the bibliography `enter_bibliography_ref` guard replaced by `false`, the equation footnote `stack.push` removed, the duplicate-view `return None` removed, the lift take replaced by `0`, the MathML close arm changed to `if true`, and the highlight final `emit` end changed to `pos`.
-3. Confirm both plain checks match the expected result above. The scratch runners restore from a copy. If you scratch by hand, restore from that copy too.
-4. `walk/check.sh mutations` repeats the stack, equation, nav, flush, and depth breaks as constant overrides, without editing Rust. Use it when you cannot edit the source tree. It does not replace the Rust scratches.
-5. Move the sync commit forward by committing an edit to this record, but only after you have confirmed that the verification describes the code at the new commit.
-
-Bring the verification back in line with `/maintain-formal-verification-skill` when the covered code changed and this check was not rerun.
+- Change the model, extractor, harness, or property so it matches the intended code. Keep the promises unless the behavior change intentionally changes them.
+- Pull-request CI runs the plain checks for covered product changes and runs the mutation or scratch proof owned by a changed verification harness. A change to this skill selects both harnesses' proofs.
+- If a mutation or scratch break does not fail, treat the verification as broken and strengthen it before relying on a pass.
 
 ## Coverage record
 

@@ -1,0 +1,31 @@
+{
+  "schema": "ftml.verification-checks.v1",
+  "checks": [
+    {
+      "id": "render-walk",
+      "script": "verification/render/walk/check.sh",
+      "paths": [
+        "src/render/html/context.rs",
+        "src/render/html/element/footnotes.rs",
+        "src/render/html/element/bibliography.rs",
+        "src/render/html/element/math.rs",
+        "src/render/html/element/tabs.rs",
+        "src/render/html/mod.rs"
+      ],
+      "formalDirs": ["verification/render/walk/"],
+      "proofs": ["mutations", "scratches"],
+      "skill": ".claude/skills/verify-ftml-render/SKILL.md"
+    },
+    {
+      "id": "render-emission",
+      "script": "verification/render/emission/check.sh",
+      "paths": [
+        "src/render/html/element/math.rs",
+        "src/render/html/element/highlight.rs"
+      ],
+      "formalDirs": ["verification/render/emission/"],
+      "proofs": ["mutations"],
+      "skill": ".claude/skills/verify-ftml-render/SKILL.md"
+    }
+  ]
+}

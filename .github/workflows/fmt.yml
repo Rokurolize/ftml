@@ -34,6 +34,36 @@ jobs:
       - name: Run agent text policy tests
         run: python3 -m unittest scripts/check_agent_text_test.py
 
+  verification-formal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select verification checks
+        id: select
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
+          selection="$(python3 scripts/select_verification_checks.py --paths-file /tmp/pr-changed-files.txt)"
+          echo "selection=$selection"
+          if [ "$selection" != '{"checks":[],"proofs":[]}' ]; then echo selected=1 >> "$GITHUB_OUTPUT"; fi
+
+      - name: Run verification selection tests
+        run: python3 -m unittest scripts/select_verification_checks_test.py
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        if: steps.select.outputs.selected == '1'
+
+      - name: Run selected verification checks
+        if: steps.select.outputs.selected == '1'
+        run: python3 scripts/run_selected_verification.py --paths-file /tmp/pr-changed-files.txt
+
   cargo-target-policy:
     runs-on: ubuntu-latest
     steps:

@@ -174,9 +174,7 @@ fn wikidot_math_has_later_own_line_close(
         let at_line_start = idx == 0 || tail.as_bytes().get(idx - 1) == Some(&b'\n');
         if at_line_start {
             let after = &tail[idx + CLOSER.len()..];
-            let line_end = after
-                .find(|character| character == '\n' || character == '\r')
-                .unwrap_or(after.len());
+            let line_end = after.find(['\n', '\r']).unwrap_or(after.len());
             if after[..line_end]
                 .chars()
                 .all(|character| character == ' ' || character == '\t')

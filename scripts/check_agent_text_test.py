@@ -44,12 +44,12 @@ class AgentTextTest(unittest.TestCase):
     def test_harvest_fixture_requires_attribution_update(self):
         rows = [{"status": "A", "path": "test/harvest-example/input.ftml"}]
         violations = lint_change_set(rows, [])
-        self.assertTrue(any("LICENSES/ATTRIBUTION-test-corpus.md" in violation["message"] for violation in violations))
+        self.assertTrue(any("LICENSES/ATTRIBUTION-test-corpus.json" in violation["message"] for violation in violations))
 
     def test_harvest_fixture_with_attribution_update_is_allowed(self):
         rows = [
             {"status": "A", "path": "test/harvest-example/input.ftml"},
-            {"status": "M", "path": "LICENSES/ATTRIBUTION-test-corpus.md"},
+            {"status": "M", "path": "LICENSES/ATTRIBUTION-test-corpus.json"},
         ]
         violations = lint_change_set(rows, [])
         self.assertFalse(any("wiki-derived" in violation["message"] for violation in violations))

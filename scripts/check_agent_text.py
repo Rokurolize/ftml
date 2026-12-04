@@ -17,7 +17,7 @@ DOCUMENTATION_ALLOWLIST = [
     re.compile(r"^\.claude/skills/[^/]+/SKILL\.md$"),
 ]
 ATTRIBUTION_ZONES = [
-    ("test/harvest-", "LICENSES/ATTRIBUTION-test-corpus.md", lambda path: True),
+    ("test/harvest-", "LICENSES/ATTRIBUTION-test-corpus.json", lambda path: True),
     ("tests/fixtures/", "tests/ATTRIBUTION.md", lambda path: bool(re.search(r"(?:^|/)(?:scp\d+|[^/]*-live-[^/]*|parity-gaps/)", path))),
     ("verification/", "verification/ATTRIBUTION.md", lambda path: "/evidence/" in path or path.endswith((".json", ".jsonl")) and not path.endswith(".schema.json")),
 ]

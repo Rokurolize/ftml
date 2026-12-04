@@ -71,6 +71,42 @@ jobs:
       - run: python3 scripts/check_cargo_target_policy.py
       - run: python3 -m unittest scripts/check_cargo_target_policy_test.py
 
+  parity-metadata:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch the pull-request base for parity selection
+        run: git fetch --depth=1 origin "+${{ github.event.pull_request.base.sha }}:refs/remotes/ci/pr-base"
+
+      - name: Select cross-repository parity validation
+        id: select
+        run: |
+          git diff --name-only refs/remotes/ci/pr-base HEAD > /tmp/pr-changed-files.txt
+          needed="$(python3 scripts/check_parity_metadata.py --paths-file /tmp/pr-changed-files.txt --print-wikijump-needed)"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+      - name: Check out Wikijump contract sources
+        if: steps.select.outputs.needed == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: Rokurolize/wikijump
+          ref: develop
+          path: wikijump
+
+      - name: Validate parity metadata
+        run: |
+          arguments=()
+          if [ "${{ steps.select.outputs.needed }}" = "true" ]; then
+            arguments+=(--wikijump-root wikijump)
+          fi
+          python3 scripts/check_parity_metadata.py "${arguments[@]}"
+
+      - name: Run parity metadata tests
+        run: python3 -m unittest scripts/check_parity_metadata_test.py
+
   fmt:
     runs-on: ubuntu-latest
     steps:

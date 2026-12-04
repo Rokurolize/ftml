@@ -1,0 +1,145 @@
+{
+  "schema": "ftml.wikidot_parity.legacy_acquisition_references.v1",
+  "references": [
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--code--closer-first-suffixed-wins"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--code--closer-whitespace-then-text"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--code--nested-suffixed-outer-closer"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--code--two-codes-suffixed-first-closer"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--div--list-item-end"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--footnote--block-scope-wrapped"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--footnote--code-in-footnote-suffixed-closer"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--footnote--heading-end"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--footnote--list-item-end"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--list--explicit-crossed-pre-trailing-dissolves"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--list--explicit-post-table-literal"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--list--explicit-pre-kept-before-prose"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--list--explicit-scope-break-inside-paragraph"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--list--explicit-scope-break-paragraph"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--list--nested-multi-item-partial-close"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--list--nested-partial-close-in-item"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--list--zombie-pair-fired-scope-not-reopened"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--misc--dash-line-fusion"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--span--basic"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--strikethrough--end-block-closes-scope"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--eof-stray-root"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--paragraph-after-table-scope"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--simple-cell-carry-in"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--simple-unterminated-row-advanced-body"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--simple-unterminated-row-table-opener"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--t-d-before-closein"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--t-d-before-closein2"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--t-d-cell"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--tf-block-after"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--tf-coll-open-in-outer-cell"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--tf-first-in-cell"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--tf-inline-before-cell"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--tf-nested-table"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--tf-next-row"
+    },
+    {
+      "artifact": "tests/fixtures/wikidot-parity/references-20261107-01.jsonl",
+      "case_id": "test--table--tf-second-close"
+    }
+  ]
+}

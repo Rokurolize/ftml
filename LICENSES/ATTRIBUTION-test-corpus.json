@@ -1,0 +1,604 @@
+{
+  "schema": "ftml.test-corpus-attribution.v1",
+  "license": {
+    "spdx": "CC-BY-SA-3.0",
+    "text": "LICENSES/CC-BY-SA-3.0.txt",
+    "url": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "communities": [
+      "scp-wiki",
+      "scp-jp"
+    ],
+    "community_urls": {
+      "scp-wiki": "https://scp-wiki.wikidot.com/",
+      "scp-jp": "https://scp-jp.wikidot.com/"
+    }
+  },
+  "entries": [
+    {
+      "id": "harvested-page-reductions",
+      "evidence": {
+        "kind": "wiki-page-harvest",
+        "communities": [
+          "scp-wiki",
+          "scp-jp"
+        ]
+      },
+      "reduction": "reduced-page-fragments",
+      "expected_output": "live-wikidot-rendering",
+      "qualification": "Harvested fixtures were cut down to the fragments that exercise the behavior under test.",
+      "prefixes": [
+        "test--harvest-"
+      ]
+    },
+    {
+      "id": "explicit-list-and-table-boundaries",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "records": [
+          "6a23608dcca5",
+          "9f5d4ae61d25",
+          "94756254068f",
+          "058cd6dbf85e"
+        ],
+        "probes": [
+          "muse-probe-f3rem-d-div-alone",
+          "muse-probe-f3rem-foot-list-boundary",
+          "muse-probe-f3rem-e2e-quote-marker-head"
+        ]
+      },
+      "reduction": "structural-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "No page prose was carried into the fixtures.",
+      "cases": [
+        "test--footnote--explicit-list-ends-body-run",
+        "test--list--explicit-item-ends-at-barrier",
+        "test--list--explicit-list-before-marker-list-no-break",
+        "test--table--quote-row-cell-blank-item-merge"
+      ]
+    },
+    {
+      "id": "form-block-probes",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-r2formraw-form-basic",
+          "muse-probe-r2formraw-form-no-data",
+          "muse-probe-r2formraw-form-empty",
+          "muse-probe-r2formraw-form-no-sep",
+          "muse-probe-r2formraw-form-unterm",
+          "muse-probe-r2formraw-form-in-code",
+          "muse-probe-r2formraw3-formindent1"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "cases": [
+        "test--form--basic",
+        "test--form--empty-body",
+        "test--form--in-code",
+        "test--form--indent",
+        "test--form--no-data",
+        "test--form--no-separator",
+        "test--form--unterminated"
+      ]
+    },
+    {
+      "id": "advanced-table-stray-closers",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sigma10-jp-test"
+        ],
+        "probes": [
+          "muse-probe4d-tableadv"
+        ]
+      },
+      "reduction": "structural-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "cases": [
+        "test--table--cell-stray-table-closer",
+        "test--table--rowless-nested-table-literal"
+      ]
+    },
+    {
+      "id": "iframe-backslash-normalization",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sigma10-jp-test"
+        ],
+        "probes": [
+          "muse-probe4d-nbsp-iframe"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "cases": [
+        "test--iframe--backslash-normalized"
+      ]
+    },
+    {
+      "id": "fake-local-footnote-controls",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sigma10-jp-test",
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe31-fake-footnote-link",
+          "muse-probe-hunt-blockopen-stray-matrix-a"
+        ],
+        "captured_on": "2026-11-26",
+        "reference_snapshot": "snapshot-75"
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "The div pair, div close, and foo pair controls use the fresher REFCORR51 saved-page evidence and isolated stray-div discriminators.",
+      "cases": [
+        "test--footnote--fake-local-control-bibitem",
+        "test--footnote--fake-local-control-bibliography-close",
+        "test--footnote--fake-local-control-div-close",
+        "test--footnote--fake-local-control-div-pair",
+        "test--footnote--fake-local-control-div-pair-newline",
+        "test--footnote--fake-local-control-div-pair-two-spaces",
+        "test--footnote--fake-local-control-div-pair-uppercase",
+        "test--footnote--fake-local-control-foo-pair",
+        "test--footnote--fake-local-control-lone-stray-close",
+        "test--footnote--fake-local-control-span-close",
+        "test--footnote--fake-local-link-repeated-label",
+        "test--footnote--fake-local-link-stray-close",
+        "test--footnote--fake-local-link-with-real-footnote"
+      ]
+    },
+    {
+      "id": "fake-local-labelled-span-close",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          1163
+        ],
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-hunt-blockopen-stray-matrix-a"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "reference-rendering",
+      "qualification": "Corroborated by the settled saved-page capture block/stray-close-nondiv-controls-fake-anchor.",
+      "cases": [
+        "test--footnote--fake-local-span-close-labelled-token"
+      ]
+    },
+    {
+      "id": "refcorr40-id-shapes",
+      "evidence": {
+        "kind": "live-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-hunt-spanid-id-unicode-a",
+          "muse-probe-hunt-spanid-id-unicode-b",
+          "muse-probe-hunt-spanid-id-ascii",
+          "muse-probe-hunt-spanid-id-edges",
+          "muse-probe-hunt-div-attrs",
+          "muse-probe-hunt-anchor-attrs"
+        ],
+        "reference_snapshot": "REFCORR40"
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "live-wikidot-rendering",
+      "qualification": "No page prose was carried into the fixtures.",
+      "cases": [
+        "test--anchor--refcorr40-id-ascii-runs",
+        "test--anchor--refcorr40-id-nbsp-interior",
+        "test--anchor--refcorr40-id-u2003-interior",
+        "test--div--refcorr40-id-c0-with-u2003",
+        "test--div--refcorr40-id-nbsp-leading",
+        "test--div--refcorr40-id-u2005-run",
+        "test--div--refcorr40-id-u3000-interior",
+        "test--span--refcorr40-id-ascii-runs",
+        "test--span--refcorr40-id-nbsp-interior",
+        "test--span--refcorr40-id-nbsp-only",
+        "test--span--refcorr40-id-u2003-interior",
+        "test--span--refcorr40-id-u2003-leading"
+      ]
+    },
+    {
+      "id": "artex31-link-and-inline-findings",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          669,
+          715,
+          775,
+          784,
+          788,
+          797,
+          798,
+          918,
+          920,
+          923,
+          924,
+          925
+        ],
+        "reference_snapshot": "snapshot-59",
+        "reference_commit": "0e1e83c209ad0d8056fee67360390643322a3c2f"
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "reference-rendering",
+      "cases": [
+        "test--italics--double-bracket-adjacent-italic",
+        "test--line-breaks--inline-host-across-clear-float",
+        "test--link--double-bracket-nonallowlisted-scheme",
+        "test--link--fake-local-label-first-close",
+        "test--link--freelink-adjacent-double-open",
+        "test--link--freelink-tail-guillemet",
+        "test--link--freelink-terminal-bracket-before-quote",
+        "test--link--label-leading-pipe-space",
+        "test--link--label-tab-expands-four",
+        "test--link--local-label-ellipsis-raw",
+        "test--link--nul-fallback-label",
+        "test--link--rawold-token-veto-label"
+      ]
+    },
+    {
+      "id": "bibliography-self-token-links",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-hunt-bib-main-matrix",
+          "muse-probe-hunt-bib-boundary-matrix"
+        ],
+        "capture_sha256": [
+          "cfc4cf13315653bb008db143b5cf90749fc4598fdfe7a56f947e659bce9c46ab",
+          "7b82a0eb3ca77e9d2c3643d458d01cc8f54374cb41479b31b51842823d49cc3e"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "qualification": "Family variants beyond the decisive first cell are corroborated by the snapshot-82 PHP reference.",
+      "cases": [
+        "test--bibliography--self-token-link-attributed-opens",
+        "test--bibliography--self-token-link-bibitem-content",
+        "test--bibliography--self-token-link-four-adjacent",
+        "test--bibliography--self-token-link-minimal-space",
+        "test--bibliography--self-token-link-mixed-separator",
+        "test--bibliography--self-token-link-nested-in-div",
+        "test--bibliography--self-token-link-newline-control",
+        "test--bibliography--self-token-link-no-separator-control",
+        "test--bibliography--self-token-link-prefix",
+        "test--bibliography--self-token-link-tab-separator",
+        "test--bibliography--self-token-link-tail",
+        "test--bibliography--self-token-link-three-adjacent",
+        "test--bibliography--self-token-link-x-in-body"
+      ]
+    },
+    {
+      "id": "selfpair-empty-cells",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-hunt-anchor2-parity-selfpair"
+        ],
+        "source_sha256": "54e677b19d55b5da833805110d2b9786bfed12e42eb8924086914198baf65d23",
+        "html_sha256": "75c1691340dd987c55ed9e5ae04b31b017f7bfc18b139d5bada7918ecea16152"
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "Label lines, separators, and the footnote footer were dropped.",
+      "cases": [
+        "test--collapsible--selfpair-empty-spaced",
+        "test--collapsible--selfpair-empty-unspaced",
+        "test--footnote--selfpair-empty-spaced",
+        "test--footnote--selfpair-empty-unspaced"
+      ]
+    },
+    {
+      "id": "single-interwiki-right-block-close",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-r2in1-x-x27"
+        ],
+        "records": [
+          "x27"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "measured-behavior-applied-to-reduction",
+      "cases": [
+        "test--link--single-interwiki-right-block-close"
+      ]
+    },
+    {
+      "id": "artex31-autolink-and-div-pair-findings",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          1099,
+          1116
+        ],
+        "reference_snapshot": "snapshot-59",
+        "reference_commit": "0e1e83c209ad0d8056fee67360390643322a3c2f"
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "reference-rendering",
+      "cases": [
+        "test--div--fake-link-div-pair-close-before-code",
+        "test--link--autolink-bare-terminal-at"
+      ]
+    },
+    {
+      "id": "t5-link-probes",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sigma10-jp-test"
+        ],
+        "probes": [
+          "muse-probe-t5-link-needs-probe-a",
+          "muse-probe-t5-link-needs-probe-b"
+        ],
+        "captured_on": "2026-11-29"
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "cases": [
+        "test--link--autolink-bracketed-doubled-pipe-nbsp-continuation",
+        "test--link--autolink-starred-close-run-sentence-boundary",
+        "test--link--triple-doubled-pipe-label-separator",
+        "test--link--triple-scheme-empty-host-delimiter",
+        "test--link--triple-starred-absolute-path-label"
+      ]
+    },
+    {
+      "id": "attributed-href-trailing-typography",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          1191
+        ],
+        "reference_snapshot": "snapshot-59",
+        "reference_commit": "0e1e83c209ad0d8056fee67360390643322a3c2f"
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "reference-rendering",
+      "qualification": "The trailing typography token is substituted in a sibling text node.",
+      "cases": [
+        "test--link--attributed-href-trailing-typography"
+      ]
+    },
+    {
+      "id": "artex31-format-pairing-findings",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          994,
+          986,
+          1034,
+          1086,
+          1089
+        ],
+        "reference_snapshot": "snapshot-59",
+        "reference_commit": "0e1e83c209ad0d8056fee67360390643322a3c2f"
+      },
+      "reduction": "structural-syntax-only",
+      "expected_output": "reference-rendering",
+      "qualification": "No page prose was carried into the fixtures.",
+      "cases": [
+        "test--anchor--nonbreaking-space-bold-body",
+        "test--bibliography--format-marker-across-joined-line",
+        "test--bold--newline-only-raw-body-declined",
+        "test--bold--unbalanced-code-head-format-crossing",
+        "test--italics--crossing-empty-footnote-line"
+      ]
+    },
+    {
+      "id": "freelink-close-run-findings",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          1185,
+          1186
+        ],
+        "reference_snapshot": "snapshot-59",
+        "reference_commit": "0e1e83c209ad0d8056fee67360390643322a3c2f"
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "reference-rendering",
+      "qualification": "No page prose was carried into the fixtures.",
+      "cases": [
+        "test--link--freelink-close-run-absorbable-tails",
+        "test--link--freelink-close-run-bold-tail",
+        "test--link--freelink-close-run-hold-equals",
+        "test--link--freelink-close-run-hosts",
+        "test--link--freelink-close-run-run-lengths",
+        "test--link--freelink-close-run-tail"
+      ]
+    },
+    {
+      "id": "double-bracket-scheme-ellipsis-findings",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          1189
+        ],
+        "reference_snapshot": "snapshot-59",
+        "reference_commit": "0e1e83c209ad0d8056fee67360390643322a3c2f"
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "reference-rendering",
+      "qualification": "No page prose was carried into the fixtures.",
+      "cases": [
+        "test--link--double-bracket-scheme-ellipsis-attributed-inverse",
+        "test--link--double-bracket-scheme-ellipsis-bare-autolink",
+        "test--link--double-bracket-scheme-ellipsis-label-only",
+        "test--link--double-bracket-scheme-ellipsis-plain-text",
+        "test--link--double-bracket-scheme-ellipsis-raw",
+        "test--link--double-bracket-scheme-ellipsis-raw-div",
+        "test--link--double-bracket-scheme-ellipsis-raw-ftp",
+        "test--link--double-bracket-scheme-ellipsis-raw-heading",
+        "test--link--double-bracket-scheme-ellipsis-raw-https",
+        "test--link--double-bracket-scheme-ellipsis-raw-list",
+        "test--link--double-bracket-scheme-ellipsis-raw-mailto",
+        "test--link--double-bracket-scheme-ellipsis-raw-no-pipe",
+        "test--link--double-bracket-scheme-ellipsis-raw-quote",
+        "test--link--double-bracket-scheme-ellipsis-raw-start"
+      ]
+    },
+    {
+      "id": "bracket-freelink-close-pair",
+      "evidence": {
+        "kind": "triage-probe31",
+        "findings": [
+          1023,
+          1026
+        ],
+        "captured_on": "2026-11-29"
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "reference-rendering",
+      "cases": [
+        "test--bold--bracket-freelink-close-pair"
+      ]
+    },
+    {
+      "id": "anchor-surplus-close-bracket-body",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          1045
+        ],
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-t31-f"
+        ],
+        "captured_on": "2026-11-29",
+        "source_sha256": "16af0091a4d8aaf5acbaa2cf50abe53d60417c3a9addf7356d1f43a258a45947"
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "reference-rendering",
+      "cases": [
+        "test--anchor--surplus-close-bracket-body"
+      ]
+    },
+    {
+      "id": "footnote-first-wrapped-headings",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          999
+        ],
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-t31-i"
+        ],
+        "captured_on": "2026-11-29",
+        "nodes": [
+          21525
+        ]
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "The bold and span cells record observed output; the span-empty, anchor, and bare-footnote cells pin gate behavior beyond the observed cells.",
+      "cases": [
+        "test--heading--footnote-first-wrapped-heading",
+        "test--heading--footnote-first-wrapped-heading-anchor-body",
+        "test--heading--footnote-first-wrapped-heading-anchor-empty",
+        "test--heading--footnote-first-wrapped-heading-bare-control",
+        "test--heading--footnote-first-wrapped-heading-bold-body",
+        "test--heading--footnote-first-wrapped-heading-span-body",
+        "test--heading--footnote-first-wrapped-heading-span-empty",
+        "test--heading--footnote-first-wrapped-heading-toc-order"
+      ]
+    },
+    {
+      "id": "atrun-href-placeholder-findings",
+      "evidence": {
+        "kind": "triage-probe31",
+        "findings": [
+          1097,
+          1110
+        ],
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-t31-b"
+        ],
+        "captured_on": "2026-11-29",
+        "source_sha256": [
+          "de5ceb4f781158ffe592091a548ef06969e54dc984813600e5acc51ae3467dd4",
+          "39bfb3ca57a6caff2241fd118932e69574b43d1866691bc33f3161f96c4f72b2"
+        ]
+      },
+      "reduction": "minimal-syntax-only",
+      "expected_output": "reference-rendering",
+      "qualification": "Expected output preserves document-ordered placeholder ordinals.",
+      "cases": [
+        "test--at-literal-run--href-two-escapes-one-placeholder",
+        "test--at-literal-run--href-unrecognized-empty-run",
+        "test--link--atrun-href-placeholder",
+        "test--link--atrun-href-placeholder-class-attribute",
+        "test--link--atrun-href-placeholder-counter-one",
+        "test--link--atrun-href-placeholder-counter-two",
+        "test--link--atrun-href-placeholder-counter-zero"
+      ]
+    },
+    {
+      "id": "anchor-fake-link-family",
+      "evidence": {
+        "kind": "artex-task31",
+        "findings": [
+          1284
+        ],
+        "reference_snapshot": "snapshot-59",
+        "reference_commit": "0e1e83c209ad0d8056fee67360390643322a3c2f",
+        "nodes": [
+          24879
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "reference-rendering",
+      "cases": [
+        "test--anchor--fake-link-bare-close-in-label",
+        "test--anchor--fake-link-code-close-in-label",
+        "test--anchor--fake-link-foo-close-in-label",
+        "test--anchor--fake-link-math-close-in-label",
+        "test--anchor--fake-link-math-close-in-label-spaced-opener",
+        "test--anchor--fake-link-span-close-in-label",
+        "test--anchor--hold-fake-link-bare-footnoteblock",
+        "test--anchor--hold-fake-link-plain-label",
+        "test--anchor--hold-fake-link-real-span-pair",
+        "test--link--fake-link-close-in-anchor-label-no-spaces",
+        "test--link--fake-link-close-in-anchor-label-tail",
+        "test--link--fake-link-close-in-anchor-label-url-opener",
+        "test--math--fake-link-close-in-anchor-label-attributed",
+        "test--math--hold-fake-link-no-closer"
+      ]
+    }
+  ]
+}

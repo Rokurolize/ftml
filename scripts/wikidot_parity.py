@@ -48,7 +48,7 @@ def is_sha256(value):
         character in "0123456789abcdef" for character in value)
 
 
-def validate_provenance(reference, case_id):
+def validate_provenance(reference, case_id, allow_unrecorded_tool_identity=False):
     captured_at = reference.get("captured_at")
     try:
         captured = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
@@ -63,12 +63,20 @@ def validate_provenance(reference, case_id):
             provenance.get("authenticated") is not False or
             provenance.get("mutated") is not False or
             any(not isinstance(provenance.get(name), str) or not provenance[name]
-                for name in ("site", "site_domain", "wikidot_py_version")) or
+                for name in ("site", "site_domain"))):
+        fail(f"invalid acquisition provenance for {case_id}")
+    tool_fields = {"wikidot_py_version", "wikidot_py_commit", "requirements_sha256"}
+    present = {name for name in tool_fields if name in provenance}
+    if present != tool_fields:
+        if present or not allow_unrecorded_tool_identity:
+            fail(f"invalid acquisition provenance for {case_id}")
+        return
+    if (not isinstance(provenance.get("wikidot_py_version"), str) or
+            not provenance["wikidot_py_version"] or
             not isinstance(provenance.get("wikidot_py_commit"), str) or
             not re.fullmatch(r"[0-9a-f]{40}", provenance["wikidot_py_commit"]) or
             not is_sha256(provenance.get("requirements_sha256"))):
         fail(f"invalid acquisition provenance for {case_id}")
-
 
 def records(path):
     try:
@@ -124,30 +132,36 @@ def projected_case(case):
     }
 
 
+def validate_reference_shape(reference, case, allow_unrecorded_tool_identity=False):
+    case_id = case["case_id"]
+    syntax_case = reference.get("syntax_case") if isinstance(reference, dict) else None
+    if (not isinstance(reference, dict) or reference.get("schema") != REFERENCE_SCHEMA or
+            not isinstance(syntax_case, dict) or
+            syntax_case.get("schema") != CASE_SCHEMA or
+            syntax_case.get("case_id") != case_id or
+            not isinstance(syntax_case.get("source"), str) or
+            syntax_case.get("title") != case_id or
+            syntax_case.get("wikidot_observation_tier") != "page-preview" or
+            syntax_case.get("local_execution_tier") != "ftml"):
+        fail(f"invalid reference syntax case for {case_id}")
+    raw_html = reference.get("raw_html")
+    if reference.get("source_sha256") != sha256(syntax_case["source"]):
+        fail(f"invalid source hash for {case_id}")
+    if not isinstance(raw_html, str) or reference.get("raw_html_sha256") != sha256(raw_html):
+        fail(f"invalid raw HTML hash for {case_id}")
+    validate_provenance(reference, case_id, allow_unrecorded_tool_identity)
+
+
 def load_references(paths, cases):
     values = [value for path in paths for value in records(path)]
     current = []
     for reference in values:
-        syntax_case = reference.get("syntax_case") if isinstance(reference, dict) else None
-        case_id = syntax_case.get("case_id") if isinstance(syntax_case, dict) else None
-        if (not isinstance(reference, dict) or reference.get("schema") != REFERENCE_SCHEMA or
-                not isinstance(syntax_case, dict) or
-                syntax_case.get("schema") != CASE_SCHEMA or
-                not isinstance(case_id, str) or not case_id or
-                not isinstance(syntax_case.get("source"), str) or
-                syntax_case.get("title") != case_id or
-                syntax_case.get("wikidot_observation_tier") != "page-preview" or
-                syntax_case.get("local_execution_tier") != "ftml"):
-            fail(f"invalid reference syntax case for {case_id}")
+        syntax_case = reference.get("syntax_case") if isinstance(reference, dict) else {}
+        case_id = syntax_case.get("case_id")
         case = cases.get(case_id)
         if case is None:
             fail(f"reference has unknown case {case_id}")
-        raw_html = reference.get("raw_html")
-        if reference.get("source_sha256") != sha256(syntax_case["source"]):
-            fail(f"invalid source hash for {case_id}")
-        if not isinstance(raw_html, str) or reference.get("raw_html_sha256") != sha256(raw_html):
-            fail(f"invalid raw HTML hash for {case_id}")
-        validate_provenance(reference, case_id)
+        validate_reference_shape(reference, case)
         if syntax_case["source"] != case["source"]:
             continue
         if syntax_case != projected_case(case):

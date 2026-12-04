@@ -37,6 +37,9 @@ mod wikidot_cross_owner_boundaries;
 #[path = "coverage_public_api.rs"]
 mod coverage_public_api;
 
+#[path = "typed_boundary.rs"]
+mod typed_boundary;
+
 #[path = "include_variables.rs"]
 mod include_variables;
 

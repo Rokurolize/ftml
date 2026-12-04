@@ -24,11 +24,36 @@ use crate::settings::WikitextSettings;
 use crate::tree::{FileSource, ImageSize, LinkLabel, LinkLocation, Module};
 use crate::url::BuildSiteUrl;
 use std::borrow::Cow;
+use std::fmt;
 use std::num::NonZeroUsize;
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug)]
 pub struct Handle;
+
+pub(crate) static SHARED_HANDLE: Handle = Handle;
+
+#[derive(Copy, Clone)]
+pub(crate) struct UserInfoResolverRef<'r> {
+    resolver: &'r dyn UserInfoResolver,
+}
+
+impl<'r> UserInfoResolverRef<'r> {
+    pub(crate) fn new(resolver: &'r dyn UserInfoResolver) -> Self {
+        Self { resolver }
+    }
+
+    pub(crate) fn get(self) -> &'r dyn UserInfoResolver {
+        self.resolver
+    }
+}
+
+impl fmt::Debug for UserInfoResolverRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("UserInfoResolverRef")
+            .finish_non_exhaustive()
+    }
+}
 
 /// Resolves whether an internal page reference names an existing page.
 ///

@@ -24,7 +24,7 @@ mod elements;
 use self::context::TextContext;
 use self::elements::render_elements;
 use crate::data::PageInfo;
-use crate::render::{Handle, Render};
+use crate::render::{Handle, Render, UserInfoResolver};
 use crate::settings::WikitextSettings;
 use crate::tree::{
     BibliographyList, Element, SyntaxTree, elements_require_bounded_tree_stack,
@@ -42,7 +42,14 @@ impl TextRender {
         settings: &WikitextSettings,
         wikitext_len: usize,
     ) -> String {
-        self.render_partial_mode(elements, page_info, settings, wikitext_len, false)
+        self.render_partial_mode(
+            elements,
+            page_info,
+            settings,
+            wikitext_len,
+            false,
+            &Handle,
+        )
     }
 
     /// Render elements as a heading title, as used for table-of-contents
@@ -55,8 +62,31 @@ impl TextRender {
         settings: &WikitextSettings,
         wikitext_len: usize,
     ) -> String {
-        let rendered =
-            self.render_partial_mode(elements, page_info, settings, wikitext_len, true);
+        self.render_partial_title_with_user_info(
+            elements,
+            page_info,
+            settings,
+            wikitext_len,
+            &Handle,
+        )
+    }
+
+    pub fn render_partial_title_with_user_info(
+        &self,
+        elements: &[Element],
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        wikitext_len: usize,
+        user_info: &dyn UserInfoResolver,
+    ) -> String {
+        let rendered = self.render_partial_mode(
+            elements,
+            page_info,
+            settings,
+            wikitext_len,
+            true,
+            user_info,
+        );
         // Live Wikidot builds the table-of-contents entry from the heading's
         // rendered text with whitespace collapsed and the ends trimmed, so
         // element boundaries do not leave doubled or trailing spaces.
@@ -74,6 +104,7 @@ impl TextRender {
         settings: &WikitextSettings,
         wikitext_len: usize,
         title: bool,
+        user_info: &dyn UserInfoResolver,
     ) -> String {
         let bibliographies = BibliographyList::new();
         let partial = RenderPartial {
@@ -88,14 +119,18 @@ impl TextRender {
         };
         if elements_require_bounded_tree_stack(elements) {
             run_on_bounded_tree_stack("ftml-text-render", || {
-                self.render_partial_direct(partial)
+                self.render_partial_direct(partial, user_info)
             })
         } else {
-            self.render_partial_direct(partial)
+            self.render_partial_direct(partial, user_info)
         }
     }
 
-    fn render_partial_direct(&self, partial: RenderPartial) -> String {
+    fn render_partial_direct(
+        &self,
+        partial: RenderPartial,
+        user_info: &dyn UserInfoResolver,
+    ) -> String {
         debug!(
             "Rendering text (site {}, page {}, category {})",
             partial.page_info.site.as_ref(),
@@ -105,7 +140,7 @@ impl TextRender {
 
         let mut ctx = TextContext::new(
             partial.page_info,
-            &Handle,
+            user_info,
             partial.settings,
             partial.table_of_contents,
             partial.footnotes,
@@ -166,10 +201,10 @@ impl Render for TextRender {
         let partial = RenderPartial::tree(tree, page_info, settings);
         if tree_requires_bounded_tree_stack(tree) {
             run_on_bounded_tree_stack("ftml-text-render", || {
-                self.render_partial_direct(partial)
+                self.render_partial_direct(partial, &Handle)
             })
         } else {
-            self.render_partial_direct(partial)
+            self.render_partial_direct(partial, &Handle)
         }
     }
 }

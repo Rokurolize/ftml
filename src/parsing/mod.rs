@@ -72,6 +72,7 @@ use self::rule::impls::RULE_PAGE;
 use self::strip::{strip_newlines, strip_whitespace};
 use crate::data::PageInfo;
 use crate::next_index::{Incrementer, NextIndex};
+use crate::render::{SHARED_HANDLE, UserInfoResolver};
 use crate::settings::WikitextSettings;
 use crate::tokenizer::Tokenization;
 use crate::tree::{
@@ -106,6 +107,19 @@ pub fn parse<'r, 't>(
 where
     'r: 't,
 {
+    parse_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn parse_with_user_info<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>>
+where
+    'r: 't,
+{
     crate::work::observe_input(tokenization.full_text().len());
     std::thread::scope(|scope| {
         let handle = match std::thread::Builder::new()
@@ -117,6 +131,7 @@ where
                     tokenization,
                     page_info,
                     settings,
+                    user_info,
                     DEFAULT_MAX_RECURSION_DEPTH,
                 );
                 let outcome =
@@ -129,6 +144,7 @@ where
                             tokenization,
                             page_info,
                             settings,
+                            user_info,
                             DEEP_MAX_RECURSION_DEPTH,
                         )
                     };
@@ -144,6 +160,7 @@ where
                     tokenization,
                     page_info,
                     settings,
+                    user_info,
                     DEFAULT_MAX_RECURSION_DEPTH,
                 );
             }
@@ -172,6 +189,7 @@ where
         tokenization,
         page_info,
         settings,
+        &SHARED_HANDLE,
         DEFAULT_MAX_RECURSION_DEPTH,
     )
 }
@@ -195,10 +213,24 @@ pub fn parse<'r, 't>(
 where
     'r: 't,
 {
+    parse_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn parse_with_user_info<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>>
+where
+    'r: 't,
+{
     parse_on_current_stack(
         tokenization,
         page_info,
         settings,
+        user_info,
         DEFAULT_MAX_RECURSION_DEPTH,
     )
 }
@@ -209,6 +241,7 @@ fn parse_on_current_stack<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
 ) -> ParseOutcome<SyntaxTree<'t>>
 where
@@ -219,6 +252,7 @@ where
             repaired,
             page_info,
             settings,
+            user_info,
             max_recursion_depth,
         ),
         None => {
@@ -231,6 +265,7 @@ where
                     end,
                     page_info,
                     settings,
+                    user_info,
                     max_recursion_depth,
                 );
             }
@@ -244,10 +279,17 @@ where
                     end,
                     page_info,
                     settings,
+                    user_info,
                     max_recursion_depth,
                 );
             }
-            parse_and_convert(tokenization, page_info, settings, max_recursion_depth)
+            parse_and_convert(
+                tokenization,
+                page_info,
+                settings,
+                user_info,
+                max_recursion_depth,
+            )
         }
     }
 }
@@ -336,6 +378,7 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
     end: usize,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let source = tokenization.full_text().inner();
@@ -363,7 +406,8 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
     let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
     owned.set_footnote_block_consumed();
     let (tree, errors) =
-        parse_and_convert(&owned, page_info, settings, max_recursion_depth).into();
+        parse_and_convert(&owned, page_info, settings, user_info, max_recursion_depth)
+            .into();
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
@@ -423,6 +467,7 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
     end: usize,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let source = tokenization.full_text().inner();
@@ -430,14 +475,16 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
     let mut owned = crate::tokenize(&stripped);
     owned.set_footnote_block_consumed();
     let (tree, errors) =
-        parse_and_convert(&owned, page_info, settings, max_recursion_depth).into();
+        parse_and_convert(&owned, page_info, settings, user_info, max_recursion_depth)
+            .into();
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
-fn parse_repaired_tokenization<'t>(
+fn parse_repaired_tokenization<'r, 't>(
     repaired: Tokenization<'t>,
-    page_info: &PageInfo<'t>,
-    settings: &WikitextSettings,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let source: String = repaired.full_text().inner().into();
@@ -452,7 +499,8 @@ fn parse_repaired_tokenization<'t>(
         .collect();
     let owned = crate::tokenize(&source).with_tokens(remapped);
     let (tree, errors) =
-        parse_and_convert(&owned, page_info, settings, max_recursion_depth).into();
+        parse_and_convert(&owned, page_info, settings, user_info, max_recursion_depth)
+            .into();
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
@@ -460,16 +508,18 @@ fn parse_and_convert<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
 ) -> ParseOutcome<SyntaxTree<'t>>
 where
     'r: 't,
 {
-    let parsed = parse_internal_with_recursion_limit(
+    let parsed = parse_internal_with_recursion_limit_and_user_info(
         page_info,
         settings,
         tokenization,
         max_recursion_depth,
+        user_info,
     );
     let result = parsed.result;
     let html_blocks = parsed.html_blocks;
@@ -480,6 +530,7 @@ where
         &mut table_of_contents_depths,
         page_info,
         settings,
+        user_info,
     );
     let mut footnotes = parsed.footnotes;
     let mut has_footnote_block = parsed.has_footnote_block;
@@ -1573,33 +1624,44 @@ pub fn parse_internal<'r, 't>(
 where
     'r: 't,
 {
-    parse_internal_with_recursion_limit(
-        page_info,
-        settings,
-        tokenization,
-        DEFAULT_MAX_RECURSION_DEPTH,
-    )
+    parse_internal_with_user_info(page_info, settings, tokenization, &SHARED_HANDLE)
 }
 
-fn parse_internal_with_recursion_limit<'r, 't>(
+pub fn parse_internal_with_user_info<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     tokenization: &'r Tokenization<'t>,
-    max_recursion_depth: usize,
+    user_info: &'r dyn UserInfoResolver,
 ) -> UnstructuredParseResult<'r, 't>
 where
     'r: 't,
 {
-    let mut parser = if max_recursion_depth == DEFAULT_MAX_RECURSION_DEPTH {
-        Parser::new(tokenization, page_info, settings)
-    } else {
-        Parser::new_with_recursion_limit(
-            tokenization,
-            page_info,
-            settings,
-            max_recursion_depth,
-        )
-    };
+    parse_internal_with_recursion_limit_and_user_info(
+        page_info,
+        settings,
+        tokenization,
+        DEFAULT_MAX_RECURSION_DEPTH,
+        user_info,
+    )
+}
+
+fn parse_internal_with_recursion_limit_and_user_info<'r, 't>(
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    tokenization: &'r Tokenization<'t>,
+    max_recursion_depth: usize,
+    user_info: &'r dyn UserInfoResolver,
+) -> UnstructuredParseResult<'r, 't>
+where
+    'r: 't,
+{
+    let mut parser = Parser::new_with_recursion_limit_and_user_info(
+        tokenization,
+        page_info,
+        settings,
+        max_recursion_depth,
+        user_info,
+    );
 
     debug!("Running parser on {} tokens", tokenization.tokens().len());
     let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());

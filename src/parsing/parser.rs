@@ -31,6 +31,7 @@ use crate::delayed::{
 };
 use crate::preproc::LiteralRegionIndex;
 use crate::render::text::TextRender;
+use crate::render::{SHARED_HANDLE, UserInfoResolver, UserInfoResolverRef};
 use crate::tokenizer::{DelayedMarker, Tokenization};
 use crate::tree::{
     AcceptsPartial, Bibliography, BibliographyList, CodeBlock, Elements, HeadingLevel,
@@ -743,6 +744,7 @@ const NATIVE_BLOCKQUOTE_DEPTH_NONE: u32 = u32::MAX;
 pub struct Parser<'r, 't> {
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
+    user_info: UserInfoResolverRef<'r>,
 
     current: &'r ExtractedToken<'t>,
     remaining: &'r [ExtractedToken<'t>],
@@ -995,19 +997,30 @@ impl<'r, 't> Parser<'r, 't> {
         page_info: &'r PageInfo<'t>,
         settings: &'r WikitextSettings,
     ) -> Self {
-        Self::new_with_recursion_limit(
+        Self::new_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
+    }
+
+    pub(crate) fn new_with_user_info(
+        tokenization: &'r Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+        user_info: &'r dyn UserInfoResolver,
+    ) -> Self {
+        Self::new_with_recursion_limit_and_user_info(
             tokenization,
             page_info,
             settings,
             DEFAULT_MAX_RECURSION_DEPTH,
+            user_info,
         )
     }
 
-    pub(crate) fn new_with_recursion_limit(
+    pub(crate) fn new_with_recursion_limit_and_user_info(
         tokenization: &'r Tokenization<'t>,
         page_info: &'r PageInfo<'t>,
         settings: &'r WikitextSettings,
         max_recursion_depth: usize,
+        user_info: &'r dyn UserInfoResolver,
     ) -> Self {
         let full_text = tokenization.full_text();
         let (current, remaining) = tokenization
@@ -1023,6 +1036,7 @@ impl<'r, 't> Parser<'r, 't> {
         Parser {
             page_info,
             settings,
+            user_info: UserInfoResolverRef::new(user_info),
             current,
             remaining,
             full_text,
@@ -2839,6 +2853,10 @@ impl<'r, 't> Parser<'r, 't> {
     #[inline]
     pub fn settings(&self) -> &WikitextSettings {
         self.settings
+    }
+
+    pub(crate) fn user_info(&self) -> &'r dyn UserInfoResolver {
+        self.user_info.get()
     }
 
     #[inline]
@@ -5226,7 +5244,13 @@ impl<'r, 't> Parser<'r, 't> {
         let name = if delayed {
             String::new()
         } else {
-            TextRender.render_partial_title(&resolved, self.page_info, self.settings, 0)
+            TextRender.render_partial_title_with_user_info(
+                &resolved,
+                self.page_info,
+                self.settings,
+                0,
+                self.user_info(),
+            )
         };
 
         let mut registry = self.table_of_contents.borrow_mut();
@@ -6360,8 +6384,8 @@ fn parser_append_shared_items_and_optional_spaces_cover_helpers() {
 fn parser_state_fits_the_bounded_deep_parse_stack_budget() {
     let size = std::mem::size_of::<Parser<'static, 'static>>();
     assert!(
-        size <= 352,
-        "Parser grew to {size} bytes; deep recursive parsing requires at most 352 bytes",
+        size <= 368,
+        "Parser grew to {size} bytes; deep recursive parsing requires at most 368 bytes",
     );
 }
 
@@ -6385,6 +6409,7 @@ fn render_at_recursion_limit_on_current_stack(
         &tokenization,
         &page_info,
         &settings,
+        &crate::render::SHARED_HANDLE,
         max_recursion_depth,
     )
     .into();

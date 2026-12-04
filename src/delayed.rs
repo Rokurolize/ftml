@@ -14,7 +14,7 @@ use crate::parsing::{ParseError, decode_semicolon_entities, parse};
 #[cfg(feature = "html")]
 use crate::render::html::{HtmlOutput, HtmlRender};
 #[cfg(feature = "html")]
-use crate::render::{PageExistenceResolver, Render};
+use crate::render::{PageExistenceResolver, Render, SHARED_HANDLE, UserInfoResolver};
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tokenizer::{Tokenization, tokenize_delayed_segments};
 use crate::tree::{
@@ -679,7 +679,13 @@ impl BoundDelayedSyntaxTree {
         settings: &WikitextSettings,
     ) -> SealedFragment {
         let mut tree = self.tree.clone();
-        toc::bind_labels(&mut tree, &self.delayed_toc_entries, page_info, settings);
+        toc::bind_labels(
+            &mut tree,
+            &self.delayed_toc_entries,
+            page_info,
+            settings,
+            &SHARED_HANDLE,
+        );
         SealedFragment {
             output: HtmlRender.render(&tree, page_info, settings),
             html_blocks: tree.html_blocks,
@@ -692,14 +698,45 @@ impl BoundDelayedSyntaxTree {
         settings: &WikitextSettings,
         page_existence: &dyn PageExistenceResolver,
     ) -> SealedFragment {
+        self.render_html_with_resolvers(
+            page_info,
+            settings,
+            page_existence,
+            &SHARED_HANDLE,
+        )
+    }
+
+    pub fn render_html_with_user_info(
+        &self,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        user_info: &dyn UserInfoResolver,
+    ) -> SealedFragment {
+        self.render_html_with_resolvers(page_info, settings, &SHARED_HANDLE, user_info)
+    }
+
+    pub fn render_html_with_resolvers(
+        &self,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        page_existence: &dyn PageExistenceResolver,
+        user_info: &dyn UserInfoResolver,
+    ) -> SealedFragment {
         let mut tree = self.tree.clone();
-        toc::bind_labels(&mut tree, &self.delayed_toc_entries, page_info, settings);
+        toc::bind_labels(
+            &mut tree,
+            &self.delayed_toc_entries,
+            page_info,
+            settings,
+            user_info,
+        );
         SealedFragment {
-            output: HtmlRender.render_with_page_existence(
+            output: HtmlRender.render_with_resolvers(
                 &tree,
                 page_info,
                 settings,
                 page_existence,
+                user_info,
             ),
             html_blocks: tree.html_blocks,
         }

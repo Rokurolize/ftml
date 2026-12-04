@@ -37,6 +37,7 @@ mod messages;
 
 use self::handle::Handle;
 pub use self::handle::{PageExistenceResolver, UserInfoResolver};
+pub(crate) use self::handle::{SHARED_HANDLE, UserInfoResolverRef};
 use crate::data::PageInfo;
 use crate::settings::WikitextSettings;
 use crate::tree::SyntaxTree;

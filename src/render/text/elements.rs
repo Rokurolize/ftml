@@ -326,11 +326,9 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
 }
 
 fn render_user_title(ctx: &mut TextContext, name: &str) {
-    use crate::render::UserInfoResolver as _;
-
     if name.eq_ignore_ascii_case("anonymous") {
         ctx.push_str("Anonymous");
-    } else if ctx.handle().user_info(name).is_none() {
+    } else if ctx.user_info(name).is_none() {
         let language = ctx.info().language.clone();
         ctx.push_str(ctx.handle().get_message(&language, "user-missing-pre"));
         ctx.push_str(name);

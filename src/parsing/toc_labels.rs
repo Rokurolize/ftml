@@ -1,4 +1,5 @@
 use crate::data::PageInfo;
+use crate::render::UserInfoResolver;
 use crate::render::text::TextRender;
 use crate::settings::WikitextSettings;
 use crate::tree::Element;
@@ -23,6 +24,7 @@ pub(crate) fn derive_labels<'t>(
     depths: &mut [(usize, String)],
     page_info: &PageInfo,
     settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
 ) {
     if !settings.layout.legacy() || raw.is_empty() || raw.len() != depths.len() {
         return;
@@ -41,7 +43,9 @@ pub(crate) fn derive_labels<'t>(
     }
 
     crate::parsing::inline_format::normalize_wikidot_inline_formats(&mut combined);
-    let rendered = TextRender.render_partial_title(&combined, page_info, settings, 0);
+    let rendered = TextRender.render_partial_title_with_user_info(
+        &combined, page_info, settings, 0, user_info,
+    );
     let pieces = rendered.split(LABEL_BOUNDARY).collect::<Vec<_>>();
     if pieces.len() != raw.len() {
         return;

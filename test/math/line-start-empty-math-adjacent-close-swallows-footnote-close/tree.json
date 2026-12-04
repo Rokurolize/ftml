@@ -7,12 +7,34 @@
                 "attributes": {},
                 "elements": [
                     {
+                        "element": "footnote",
+                        "data": 1
+                    },
+                    {
+                        "element": "line-break"
+                    },
+                    {
                         "element": "text",
                         "data": "[["
                     },
                     {
                         "element": "text",
-                        "data": "footnote"
+                        "data": "math"
+                    },
+                    {
+                        "element": "text",
+                        "data": "]]"
+                    },
+                    {
+                        "element": "line-break"
+                    },
+                    {
+                        "element": "text",
+                        "data": "[[/"
+                    },
+                    {
+                        "element": "text",
+                        "data": "math"
                     },
                     {
                         "element": "text",
@@ -20,13 +42,38 @@
                     }
                 ]
             }
-        },
-        {
-            "element": "math",
-            "data": {
-                "name": null,
-                "latex-source": "[[/math]][[/footnote]]\n[[math]]"
-            }
         }
-    ]
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "text",
+                "data": "[["
+            },
+            {
+                "element": "text",
+                "data": "math"
+            },
+            {
+                "element": "text",
+                "data": "]]"
+            },
+            {
+                "element": "line-break"
+            },
+            {
+                "element": "text",
+                "data": "[[/"
+            },
+            {
+                "element": "text",
+                "data": "math"
+            },
+            {
+                "element": "text",
+                "data": "]]"
+            }
+        ]
+    ],
+    "needs-footnote-block": true
 }

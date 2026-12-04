@@ -7,16 +7,8 @@
                 "attributes": {},
                 "elements": [
                     {
-                        "element": "text",
-                        "data": "[["
-                    },
-                    {
-                        "element": "text",
-                        "data": "footnote"
-                    },
-                    {
-                        "element": "text",
-                        "data": "]]"
+                        "element": "footnote",
+                        "data": 1
                     }
                 ]
             }
@@ -25,8 +17,20 @@
             "element": "math",
             "data": {
                 "name": null,
-                "latex-source": "i\n[[/math]][[/footnote]]\n[[math]]\ny"
+                "latex-source": "y"
             }
         }
-    ]
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "math",
+                "data": {
+                    "name": null,
+                    "latex-source": "i"
+                }
+            }
+        ]
+    ],
+    "needs-footnote-block": true
 }

@@ -4,6 +4,8 @@ use crate::tree::{ContainerType, Element, ListItem, SyntaxTree};
 #[cfg(feature = "html")]
 use crate::data::PageInfo;
 #[cfg(feature = "html")]
+use crate::render::UserInfoResolver;
+#[cfg(feature = "html")]
 use crate::render::text::TextRender;
 #[cfg(feature = "html")]
 use crate::settings::WikitextSettings;
@@ -62,6 +64,7 @@ pub(super) fn bind_labels(
     delayed_entries: &[usize],
     page_info: &PageInfo,
     settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
 ) {
     if delayed_entries.is_empty() {
         return;
@@ -74,7 +77,9 @@ pub(super) fn bind_labels(
         if targets.contains(&entry_index) {
             labels.insert(
                 entry_index,
-                TextRender.render_partial_title(elements, page_info, settings, 0),
+                TextRender.render_partial_title_with_user_info(
+                    elements, page_info, settings, 0, user_info,
+                ),
             );
         }
         entry_index += 1;

@@ -20,7 +20,7 @@
 
 use crate::data::PageInfo;
 use crate::non_empty_vec::NonEmptyVec;
-use crate::render::Handle;
+use crate::render::{Handle, SHARED_HANDLE, UserInfoResolver};
 use crate::settings::WikitextSettings;
 use crate::tree::{Bibliography, BibliographyList, Element, VariableScopes};
 use std::fmt::{self, Write};
@@ -36,14 +36,14 @@ fn advance_list_index(index: &mut usize) -> usize {
     mem::replace(index, *index + 1)
 }
 
-#[derive(Debug)]
 pub struct TextContext<'i, 'h, 'e, 't>
 where
     'e: 't,
 {
     output: String,
     info: &'i PageInfo<'i>,
-    handle: &'h Handle,
+    handle: &'static Handle,
+    user_info: &'h dyn UserInfoResolver,
     settings: &'e WikitextSettings,
 
     variables: VariableScopes,
@@ -72,7 +72,7 @@ where
     #[inline]
     pub fn new(
         info: &'i PageInfo<'i>,
-        handle: &'h Handle,
+        user_info: &'h dyn UserInfoResolver,
         settings: &'e WikitextSettings,
         table_of_contents: &'e [Element<'t>],
         footnotes: &'e [Vec<Element<'t>>],
@@ -82,7 +82,8 @@ where
         TextContext {
             output: String::with_capacity(wikitext_len),
             info,
-            handle,
+            handle: &SHARED_HANDLE,
+            user_info,
             settings,
             variables: VariableScopes::new(),
             table_of_contents,
@@ -127,8 +128,13 @@ where
     }
 
     #[inline]
-    pub fn handle(&self) -> &'h Handle {
+    pub fn handle(&self) -> &'static Handle {
         self.handle
+    }
+
+    #[inline]
+    pub fn user_info(&self, name: &str) -> Option<crate::data::UserInfo<'static>> {
+        self.user_info.user_info(name)
     }
 
     #[inline]
@@ -248,6 +254,16 @@ where
     }
 }
 
+impl fmt::Debug for TextContext<'_, '_, '_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("TextContext")
+            .field("info", self.info)
+            .field("handle", self.handle)
+            .field("settings", self.settings)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'i, 'h, 'e, 't> From<TextContext<'i, 'h, 'e, 't>> for String {
     #[inline]
     fn from(ctx: TextContext<'i, 'h, 'e, 't>) -> String {
@@ -273,7 +289,6 @@ fn text_context_tracks_state_and_buffering() {
     use crate::tree::{Bibliography, Element, VariableMap};
 
     let info = PageInfo::dummy();
-    let handle = Handle;
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
     let table_of_contents = vec![Element::Text(cow!("toc"))];
     let footnotes = vec![vec![Element::Text(cow!("footnote"))]];
@@ -287,7 +302,7 @@ fn text_context_tracks_state_and_buffering() {
 
     let mut ctx = TextContext::new(
         &info,
-        &handle,
+        &SHARED_HANDLE,
         &settings,
         &table_of_contents,
         &footnotes,
@@ -298,7 +313,7 @@ fn text_context_tracks_state_and_buffering() {
     assert_eq!(ctx.info().page, "some-page");
     assert_eq!(ctx.settings(), &settings);
     assert_eq!(ctx.language(), "default");
-    assert!(std::ptr::eq(ctx.handle(), &handle));
+    assert!(std::ptr::eq(ctx.handle(), &SHARED_HANDLE));
     assert_eq!(ctx.table_of_contents(), table_of_contents.as_slice());
     assert_eq!(ctx.footnotes(), footnotes.as_slice());
     assert_eq!(

@@ -9,6 +9,10 @@ env:
 permissions:
   contents: read
 
+concurrency:
+  group: fmt-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
 
   agent-text:
@@ -90,6 +94,12 @@ jobs:
       - uses: actions/checkout@v7
       - run: python3 scripts/check_cargo_target_policy.py
       - run: python3 -m unittest scripts/check_cargo_target_policy_test.py
+
+  workflow-concurrency-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m unittest scripts/check_workflow_concurrency_test.py
 
   parity-metadata:
     runs-on: ubuntu-latest

@@ -340,8 +340,7 @@ fn comment_contains_iftags_head(comment: &str) -> bool {
 }
 
 fn hidden_iftags_opener_closer(text: &str, open: usize, close: usize) -> Option<usize> {
-    let comment = &text[open..close];
-    if !comment.to_ascii_lowercase().contains("[[iftags") {
+    if !comment_leaves_iftags_opener_unmatched(&text[open..close]) {
         return None;
     }
     if !text[close..].to_ascii_lowercase().contains("[[/iftags]]") {
@@ -357,6 +356,33 @@ fn hidden_iftags_opener_closer(text: &str, open: usize, close: usize) -> Option<
         start -= 1;
     }
     Some(start)
+}
+
+fn comment_leaves_iftags_opener_unmatched(comment: &str) -> bool {
+    let lower = comment.to_ascii_lowercase();
+    let mut depth = 0usize;
+    let mut cursor = 0usize;
+    while cursor < lower.len() {
+        crate::work::record_work(1);
+        let rest = &lower[cursor..];
+        let opener_at = rest.find("[[iftags");
+        let closer_at = rest.find("[[/iftags]]");
+        let (at, marker_len, opener) = match (opener_at, closer_at) {
+            (None, None) => break,
+            (Some(opener), Some(closer)) if closer < opener => {
+                (closer, "[[/iftags]]".len(), false)
+            }
+            (Some(opener), _) => (opener, "[[iftags".len(), true),
+            (None, Some(closer)) => (closer, "[[/iftags]]".len(), false),
+        };
+        if opener {
+            depth += 1;
+        } else {
+            depth = depth.saturating_sub(1);
+        }
+        cursor += at + marker_len;
+    }
+    depth > 0
 }
 
 fn line_remainder_splices(
@@ -684,6 +710,11 @@ fn regular_block_name_comment_starts(source: &str) -> BTreeSet<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
 
     #[test]
     fn comments_elide_outside_canonical_literal_owners() {
@@ -755,5 +786,118 @@ mod tests {
         assert!(source.contains("mo[!--x--]dule"), "{source}");
         assert!(source.contains("inc[!--x--]lude"), "{source}");
         assert!(source.contains("[[#if 1 | yes | no ]]"), "{source}");
+    }
+
+    fn balanced_hidden_iftags_comment(label: &str) -> String {
+        format!("[!-- {label}\n[[iftags -component]]\nhidden css\n[[/iftags]]\n--]\n")
+    }
+
+    fn preprocess_and_render(source: &str) -> (String, String) {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut preprocessed = source.to_owned();
+        crate::preprocess_for_layout(&mut preprocessed, Layout::Wikidot);
+        let tokenization = crate::tokenize(&preprocessed);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}\n{preprocessed}");
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        (preprocessed, html)
+    }
+
+    #[test]
+    fn repeated_balanced_hidden_iftags_comments_keep_the_body() {
+        let source = format!(
+            "{}BODY-SENTINEL\n{}TAIL-SENTINEL\n",
+            balanced_hidden_iftags_comment("first"),
+            balanced_hidden_iftags_comment("second"),
+        );
+        let (preprocessed, html) = preprocess_and_render(&source);
+        let closers: Vec<usize> = preprocessed
+            .match_indices("--]")
+            .map(|(index, _)| index)
+            .collect();
+        let body = preprocessed.find("BODY-SENTINEL").expect(&preprocessed);
+        let tail = preprocessed.find("TAIL-SENTINEL").expect(&preprocessed);
+        assert_eq!(closers.len(), 2, "{preprocessed}");
+        assert!(
+            closers[0] < body && body < closers[1] && closers[1] < tail,
+            "{preprocessed}",
+        );
+        let body_html = html.find("BODY-SENTINEL").expect(&html);
+        let tail_html = html.find("TAIL-SENTINEL").expect(&html);
+        assert!(body_html < tail_html, "{html}");
+        assert!(!html.contains("hidden css"), "{html}");
+    }
+
+    #[test]
+    fn single_balanced_hidden_iftags_comment_keeps_the_body() {
+        let source = format!(
+            "{}BODY-SENTINEL\nTAIL-SENTINEL\n",
+            balanced_hidden_iftags_comment("only"),
+        );
+        let (preprocessed, html) = preprocess_and_render(&source);
+        let closer = preprocessed.find("--]").expect(&preprocessed);
+        let body = preprocessed.find("BODY-SENTINEL").expect(&preprocessed);
+        let tail = preprocessed.find("TAIL-SENTINEL").expect(&preprocessed);
+        assert!(closer < body && body < tail, "{preprocessed}");
+        assert_eq!(preprocessed.matches("--]").count(), 1, "{preprocessed}");
+        let body_html = html.find("BODY-SENTINEL").expect(&html);
+        let tail_html = html.find("TAIL-SENTINEL").expect(&html);
+        assert!(body_html < tail_html, "{html}");
+        assert!(!html.contains("hidden css"), "{html}");
+    }
+
+    #[test]
+    fn balanced_hidden_iftags_comment_keeps_its_closer_before_a_later_gate() {
+        let source = format!(
+            "{}BODY-SENTINEL\n[[iftags +zz-no-such-tag]]\nsecret\n[[/iftags]]\n",
+            balanced_hidden_iftags_comment("note"),
+        );
+        let (preprocessed, html) = preprocess_and_render(&source);
+        let closer = preprocessed.find("--]").expect(&preprocessed);
+        let body = preprocessed.find("BODY-SENTINEL").expect(&preprocessed);
+        assert!(closer < body, "{preprocessed}");
+        assert!(html.contains("BODY-SENTINEL"), "{html}");
+        assert!(!html.contains("secret"), "{html}");
+        assert!(!html.contains("hidden css"), "{html}");
+    }
+
+    #[test]
+    fn unmatched_hidden_iftags_opener_still_drops_the_comment_closer() {
+        let mut source =
+            "[!--\n[[iftags +beta]]\n--]\nkept-out\n[[/iftags]]\n".to_owned();
+
+        substitute_wikidot(&mut source);
+
+        assert!(!source.contains("--]"), "{source}");
+        let opener = source.find("[!--").expect(&source);
+        let body = source.find("kept-out").expect(&source);
+        assert!(opener < body, "{source}");
+        assert!(source.contains("[[/iftags]]"), "{source}");
+    }
+
+    #[test]
+    fn iftags_balance_is_measured_at_the_comment_close() {
+        assert!(!comment_leaves_iftags_opener_unmatched(
+            "[!-- [[iftags -component]]\nhidden css\n[[/iftags]]\n--]",
+        ));
+        assert!(!comment_leaves_iftags_opener_unmatched(
+            "[!-- [[IFTAGS -x]][[/IfTags]] --]",
+        ));
+        assert!(!comment_leaves_iftags_opener_unmatched(
+            "[!-- [[iftags]][[iftags]][[/iftags]][[/iftags]] --]",
+        ));
+        assert!(comment_leaves_iftags_opener_unmatched(
+            "[!-- [[iftags +beta]] --]",
+        ));
+        assert!(comment_leaves_iftags_opener_unmatched(
+            "[!-- [[iftags]][[iftags]][[/iftags]] --]",
+        ));
+        assert!(comment_leaves_iftags_opener_unmatched(
+            "[!-- [[iftags]][[/iftags]][[/iftags]][[iftags +x]] --]",
+        ));
+        assert!(!comment_leaves_iftags_opener_unmatched(
+            "[!-- [[/iftags]] note --]",
+        ));
     }
 }

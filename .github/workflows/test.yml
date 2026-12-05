@@ -3,6 +3,8 @@ name: Full test suite
 # The full test suite runs here as an informational signal only:
 # nightly on main and on manual dispatch. Merge evidence is targeted
 # tests on the changed part, run locally; nothing here is a merge gate.
+# Clippy runs in this release-tier workflow (and at the wikijump pin-bump /
+# Standing promotion boundaries), not on per-PR checks.
 # The suite is deliberately red: the six live-capture pins diverged when #1419
 # dropped the newline before a closing tag (item 93); one footnote-normalization
 # case (explicit_block_normalization_handles_deep_container_trees_iteratively) is
@@ -85,3 +87,36 @@ jobs:
         env:
           RUSTC_WRAPPER: sccache
         run: cargo test --doc
+
+  clippy:
+    name: Clippy (release tier)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the head
+        uses: actions/checkout@v7
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --component clippy
+          rustup default "$channel"
+          rustup show active-toolchain
+
+      - name: Start sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Cache the Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ hashFiles('rust-toolchain.toml') }}
+          restore-keys: cargo-registry-
+
+      - name: Run Clippy
+        env:
+          RUSTC_WRAPPER: sccache
+        run: cargo clippy --all-targets -- -D warnings

@@ -56,6 +56,10 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 ## Validation and delivery
 
 - Choose validation in proportion to the changed surface. Typical commands are `cargo fmt --check`, focused `cargo test`, the full suite for general parser or renderer changes, and `RUSTFLAGS='-D warnings' cargo clippy --tests --no-deps`.
+- For PRs touching `src/preproc/` or `src/parsing/`, run the offline snapshot-107+ PHP-reference differential check as a discovery signal when the needed local tooling/corpus is available.
+- Never commit PHP output as a test expectation without a live or corpus-backed Wikidot pin.
+- Comment/include/iftags fixes require repeated-construct and post-expansion regression cases.
+- The PR note must record the FTML commit and PHP-reference snapshot tag used for the differential check.
 
 ## Agent skills
 

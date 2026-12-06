@@ -352,3 +352,52 @@ fn wikijump_advanced_table_attribute_behavior_stays_unchanged() {
     );
     assert_eq!(only_cell(&tree).column_span.get(), 1);
 }
+
+#[test]
+fn advanced_table_leading_nested_opener_keeps_outer_attributes() {
+    let source = concat!(
+        "[[table style=\"width: 100%; border: none;\"]]\n",
+        "[[table style=\"width: 100%; border: 1px dashed #000;\"]]\n",
+        "[[row]]\n",
+        "[[cell style=\"text-align: left; width: 50%;\"]]\n",
+        "left\n\n",
+        "[[/cell]]\n",
+        "[[cell style=\"text-align: right; width: 50%;\"]]\n",
+        "right\n",
+        "[[/cell]]\n",
+        "[[/row]]\n",
+        "[[/table]]",
+    );
+    let tree = parse(source, Layout::Wikidot);
+    let [Element::Table(table)] = tree.elements.as_slice() else {
+        panic!("expected one advanced table: {:?}", tree.elements);
+    };
+
+    assert_eq!(
+        table.attributes.get().get("style").map(Cow::as_ref),
+        Some("width: 100%; border: none;"),
+    );
+    let [row] = table.rows.as_slice() else {
+        panic!("expected one row: {:?}", table.rows);
+    };
+    let [left, right] = row.cells.as_slice() else {
+        panic!("expected two cells: {:?}", row.cells);
+    };
+    assert_eq!(
+        left.attributes.get().get("style").map(Cow::as_ref),
+        Some("text-align: left; width: 50%;"),
+    );
+    assert_eq!(
+        right.attributes.get().get("style").map(Cow::as_ref),
+        Some("text-align: right; width: 50%;"),
+    );
+    for cell in [left, right] {
+        assert!(
+            cell.elements
+                .iter()
+                .all(|element| !matches!(element, Element::Table(_))),
+            "{:?}",
+            cell.elements,
+        );
+    }
+}

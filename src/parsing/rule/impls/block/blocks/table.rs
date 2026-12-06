@@ -1283,6 +1283,15 @@ fn parse_table<'r, 't>(
     flag_score: bool,
     in_head: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.settings().layout.legacy()
+        && parser.wikidot_demoted_table_lead_at(opener_start)
+    {
+        parser.get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)?;
+        if parser.current().token == Token::LineBreak {
+            parser.step()?;
+        }
+        return ok!(false; Elements::None);
+    }
     // Live Wikidot cannot start a table block on a native list-item line: the
     // markers stay literal text in the item.
     if parser.settings().layout.legacy() && parser.in_wikidot_single_line_content() {

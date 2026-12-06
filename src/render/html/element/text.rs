@@ -21,6 +21,7 @@
 use super::prelude::*;
 use crate::render::html::context::valid_code_link_name;
 use crate::render::html::escape::escape_wikidot_raw;
+use crate::settings::WikitextMode;
 use crate::tree::AttributeMap;
 use crate::url::normalize_href;
 
@@ -185,6 +186,10 @@ fn code_link_url(
     show_link: bool,
 ) -> Option<String> {
     let name = name.filter(|name| valid_code_link_name(name))?;
+
+    if ctx.settings().mode == WikitextMode::List {
+        return None;
+    }
 
     if !show_link || ctx.info().page.is_empty() {
         return None;
@@ -525,7 +530,8 @@ fn render_code_span_contents(
 mod tests {
     use super::valid_code_link_name;
     use super::wikidot_obfuscated_email;
-    use crate::data::{PageInfo, ScoreValue};
+    use crate::data::{PageInfo, PageRef, ScoreValue};
+    use crate::includes::{FetchedPage, IncludeRef, Includer};
     use crate::layout::Layout;
     use crate::render::Render;
     use crate::render::html::HtmlRender;
@@ -552,8 +558,18 @@ mod tests {
         category: Option<&str>,
         layout: Layout,
     ) -> String {
+        render_code_page_in_mode(source, page, category, WikitextMode::Page, layout)
+    }
+
+    fn render_code_page_in_mode(
+        source: &str,
+        page: &str,
+        category: Option<&str>,
+        mode: WikitextMode,
+        layout: Layout,
+    ) -> String {
         let info = page_info(page, category);
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let settings = WikitextSettings::from_mode(mode, layout);
         let tokenization = crate::tokenize(source);
         let (tree, errors) = crate::parse(&tokenization, &info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
@@ -824,5 +840,87 @@ mod tests {
         );
 
         assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn named_code_link_is_suppressed_in_list_mode() {
+        let html = render_code_page_in_mode(
+            "[[code name=\"alpha\"]]x[[/code]]",
+            "some-page",
+            None,
+            WikitextMode::List,
+            Layout::Wikijump,
+        );
+
+        assert!(html.contains("wj-code-panel"), "{html}");
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn named_code_link_is_emitted_in_page_mode() {
+        let html = render_code_page_in_mode(
+            "[[code name=\"alpha\"]]x[[/code]]",
+            "some-page",
+            None,
+            WikitextMode::Page,
+            Layout::Wikijump,
+        );
+
+        assert!(
+            html.contains(r#"href="/local--code/some-page/alpha""#),
+            "{html}",
+        );
+    }
+
+    struct NamedCodeIncluder;
+
+    impl<'t> Includer<'t> for NamedCodeIncluder {
+        type Error = std::convert::Infallible;
+
+        fn include_pages(
+            &mut self,
+            includes: &[IncludeRef<'t>],
+        ) -> Result<Vec<FetchedPage<'t>>, Self::Error> {
+            Ok(includes
+                .iter()
+                .map(|include| FetchedPage {
+                    page_ref: include.page_ref().clone(),
+                    content: Some(Cow::Borrowed("[[code name=\"inc\"]]x[[/code]]")),
+                })
+                .collect())
+        }
+
+        fn no_such_include(
+            &mut self,
+            page_ref: &PageRef,
+        ) -> Result<Cow<'t, str>, Self::Error> {
+            Ok(Cow::Owned(format!("<MISSING-PAGE {page_ref}>")))
+        }
+    }
+
+    fn expand_named_code_include(source: &str) -> String {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let (expanded, pages) =
+            crate::include(source, &settings, NamedCodeIncluder, || unreachable!())
+                .unwrap();
+        assert_eq!(pages.len(), 1);
+        expanded
+    }
+
+    #[test]
+    fn page_mode_include_keeps_named_code_link() {
+        let source = expand_named_code_include("[[include component:code]]");
+        let html = render_code_page_in_mode(
+            &source,
+            "some-page",
+            None,
+            WikitextMode::Page,
+            Layout::Wikijump,
+        );
+
+        assert!(
+            html.contains(r#"href="/local--code/some-page/inc""#),
+            "{html}",
+        );
     }
 }

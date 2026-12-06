@@ -107,7 +107,7 @@ fn wikidot_vertical_whitespace_before_unlabeled_footnote(
             .is_some_and(|head| head.eq_ignore_ascii_case("[[footnote]]"))
 }
 
-fn wikidot_center_line_trailing_div_close<'r, 't>(
+fn wikidot_center_line_enclosing_div_close<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> Option<usize>
 where
@@ -128,38 +128,20 @@ where
     {
         let _ = scan.step();
     }
-    let mut saw_content = false;
     while scan.current().span.start < line_end {
         match scan.current().token {
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return None,
             Token::LeftBlockEnd => {
                 let closer_byte = scan.current().span.start;
-                if !saw_content {
-                    return None;
-                }
-                let mut probe = scan.clone();
-                let name = probe.get_end_block().ok()?;
-                if !name.eq_ignore_ascii_case("div") {
-                    return None;
-                }
-                probe.get_optional_space().ok()?;
-                if !matches!(
-                    probe.current().token,
-                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-                ) {
-                    return None;
-                }
-                let pair = parser.wikidot_block_pair_at_closer_byte(closer_byte)?;
-                if pair.kind != WikidotBlockKind::Div
-                    || pair.scored
-                    || pair.head_byte >= line_start
+                if let Some(pair) = parser.wikidot_block_pair_at_closer_byte(closer_byte)
+                    && pair.kind == WikidotBlockKind::Div
+                    && !pair.scored
+                    && pair.head_byte < line_start
                 {
-                    return None;
+                    return Some(closer_byte);
                 }
-                return Some(closer_byte);
             }
-            Token::Whitespace => {}
-            _ => saw_content = true,
+            _ => {}
         }
         if scan.step().is_err() {
             return None;
@@ -209,7 +191,7 @@ fn try_consume_fn<'r, 't>(
 
     let legacy_inline_div_close = (parser.settings().layout.legacy()
         && parser.in_wikidot_div_body())
-    .then(|| wikidot_center_line_trailing_div_close(parser))
+    .then(|| wikidot_center_line_enclosing_div_close(parser))
     .flatten();
 
     step_expected(parser, Token::Equals)?;
@@ -318,5 +300,55 @@ mod tests {
 
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html, r#"<p style="text-align: center;">centered</p>"#);
+    }
+
+    fn render_wikidot(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = source.to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn wikidot_center_line_inline_div_close_across_glued_and_nested_tokens() {
+        let glued = render_wikidot(
+            "[[div class=\"nav\"]]\n= alpha [[/div]]\n\n\n[[div class=\"next\"]]\nbody\n[[/div]]\n",
+        );
+        assert_eq!(
+            glued,
+            "<div class=\"nav\"><p style=\"text-align: center;\">alpha</p></div>\n\n<div class=\"next\"><p>body</p></div>"
+        );
+
+        let with_footnote = render_wikidot(
+            "[[div class=\"a\"]]\n= alpha[[footnote]]fn[[/footnote]] [[/div]]\n\n[[div class=\"b\"]]\nbody\n[[/div]]\n",
+        );
+        assert!(!with_footnote.contains("[[/div]]"), "{with_footnote}");
+        assert!(
+            with_footnote.contains("<div class=\"b\"><p>body</p></div>"),
+            "{with_footnote}"
+        );
+
+        let nested = render_wikidot(
+            "[[div class=\"a\"]]\n[[div class=\"b\"]]\n= alpha [[/div]][[/div]]\nafter\n",
+        );
+        assert_eq!(
+            nested,
+            "<div class=\"a\"><div class=\"b\"><p style=\"text-align: center;\">alpha</p></div></div><br />\nafter"
+        );
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut unowned_text =
+            "= alpha [[/div]]\n\n[[div class=\"b\"]]\nbody\n[[/div]]\n".to_owned();
+        crate::preprocess_for_layout(&mut unowned_text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&unowned_text);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let unowned = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(!errors.is_empty());
+        assert!(unowned.contains("[[/div]]"), "{unowned}");
     }
 }

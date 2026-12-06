@@ -196,128 +196,180 @@ pub fn collect_consume_keep_split<'r, 't>(
         Option<CollectSplitEscape<'t>>,
     ),
 > {
+    collect_consume_keep_split_with_terminator(parser, rule, closes, invalids, kind, true)
+}
+
+pub(crate) fn collect_consume_before_keep_split<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    rule: Rule,
+    closes: &[ParseCondition],
+    invalids: &[ParseCondition],
+    kind: Option<ParseErrorKind>,
+) -> ParseResult<
+    'r,
+    't,
+    (
+        Vec<Element<'t>>,
+        &'r ExtractedToken<'t>,
+        Option<CollectSplitEscape<'t>>,
+    ),
+> {
+    collect_consume_keep_split_with_terminator(
+        parser, rule, closes, invalids, kind, false,
+    )
+}
+
+fn collect_consume_keep_split_with_terminator<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    rule: Rule,
+    closes: &[ParseCondition],
+    invalids: &[ParseCondition],
+    kind: Option<ParseErrorKind>,
+    consume_terminator: bool,
+) -> ParseResult<
+    'r,
+    't,
+    (
+        Vec<Element<'t>>,
+        &'r ExtractedToken<'t>,
+        Option<CollectSplitEscape<'t>>,
+    ),
+> {
     let mut item_elements = Vec::new();
     let mut escape: Option<Vec<CollectSplitSegment<'t>>> = None;
 
     let mut comment_line_break_pending = false;
-    let collection = collect(parser, rule, closes, invalids, kind, |parser| {
-        // A list marker that begins its source line is a block boundary: live
-        // closes an open inline span/size scope there and reopens it for the
-        // next item (saved pages muse-probe-cop-b22-*). A gate consumed by
-        // this list-item or definition-list value collect therefore joins
-        // its body item lines into the surrounding run even while an inline
-        // scope is open.
-        parser.set_gate_items_allowed(true);
-        let drop_line_break = comment_line_break_pending;
-        comment_line_break_pending = false;
-        let comment_line = parser.settings().layout.legacy()
-            && parser.current().token == Token::LeftComment
-            && parser.start_of_line();
-        let success = match delimiter_inert_block_head(parser, rule) {
-            Some(element) => {
-                ParseSuccess::new(Elements::Single(element), Vec::new(), true)
-            }
-            None => consume(parser)?,
-        };
-        if comment_line
-            && matches!(
-                parser.current().token,
-                Token::LineBreak | Token::ParagraphBreak
-            )
-        {
-            comment_line_break_pending = true;
-        }
-        let ParseSuccess {
-            item: elements,
-            errors,
-            paragraph_safe: step_safe,
-            paragraph_split,
-            ..
-        } = success;
-        let single_line_break = matches!(elements, Elements::Single(Element::LineBreak));
-        match &mut escape {
-            Some(segments) => {
-                let tail = segments.last_mut().expect("escape has a last segment");
-                tail.paragraph_safe &= step_safe;
-                if !(drop_line_break
-                    && single_line_break
-                    && matches!(tail.elements.last(), Some(Element::LineBreak)))
-                {
-                    append_elements(&mut tail.elements, elements);
+    let collection = {
+        let step = |parser: &mut Parser<'r, 't>| {
+            // A list marker that begins its source line is a block boundary: live
+            // closes an open inline span/size scope there and reopens it for the
+            // next item (saved pages muse-probe-cop-b22-*). A gate consumed by
+            // this list-item or definition-list value collect therefore joins
+            // its body item lines into the surrounding run even while an inline
+            // scope is open.
+            parser.set_gate_items_allowed(true);
+            let drop_line_break = comment_line_break_pending;
+            comment_line_break_pending = false;
+            let comment_line = parser.settings().layout.legacy()
+                && parser.current().token == Token::LeftComment
+                && parser.start_of_line();
+            let success = match delimiter_inert_block_head(parser, rule) {
+                Some(element) => {
+                    ParseSuccess::new(Elements::Single(element), Vec::new(), true)
                 }
+                None => consume(parser)?,
+            };
+            if comment_line
+                && matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak
+                )
+            {
+                comment_line_break_pending = true;
             }
-            None => {
-                let split = paragraph_split.filter(|split| {
-                    split.len() >= 2
-                        && split.iter().map(|(count, _, _)| count).sum::<usize>()
-                            == elements.len()
-                });
-                match split {
-                    Some(split) => {
-                        let flat = elements_into_vec(elements);
-                        let mut iter = flat.into_iter();
-                        let mut segments = Vec::new();
-                        for (index, (count, segment_safe, kind)) in
-                            split.into_iter().enumerate()
-                        {
-                            let mut segment: Vec<Element<'t>> =
-                                iter.by_ref().take(count).collect();
-                            if index == 0 {
-                                while matches!(segment.last(), Some(Element::LineBreak)) {
-                                    segment.pop();
-                                }
-                                item_elements.append(&mut segment);
-                            } else {
-                                segments.push(CollectSplitSegment {
-                                    elements: segment,
-                                    paragraph_safe: segment_safe,
-                                    kind,
-                                });
-                            }
-                        }
-                        escape = Some(segments);
+            let ParseSuccess {
+                item: elements,
+                errors,
+                paragraph_safe: step_safe,
+                paragraph_split,
+                ..
+            } = success;
+            let single_line_break =
+                matches!(elements, Elements::Single(Element::LineBreak));
+            match &mut escape {
+                Some(segments) => {
+                    let tail = segments.last_mut().expect("escape has a last segment");
+                    tail.paragraph_safe &= step_safe;
+                    if !(drop_line_break
+                        && single_line_break
+                        && matches!(tail.elements.last(), Some(Element::LineBreak)))
+                    {
+                        append_elements(&mut tail.elements, elements);
                     }
-                    None => {
-                        let break_at = {
-                            let flat: &[Element<'t>] = elements.as_ref();
-                            flat.iter()
-                                .position(|element| matches!(element, Element::LineBreak))
-                                .filter(|&index| {
-                                    flat[index + 1..].iter().any(|element| {
-                                        !matches!(element, Element::Delayed(_))
-                                    })
-                                })
-                        };
-                        match break_at {
-                            Some(index) => {
-                                let flat = elements_into_vec(elements);
-                                let mut iter = flat.into_iter();
-                                item_elements.extend(iter.by_ref().take(index));
-                                let rest: Vec<Element<'t>> = iter.skip(1).collect();
-                                escape = Some(vec![CollectSplitSegment {
-                                    elements: rest,
-                                    paragraph_safe: step_safe,
-                                    kind: ParagraphSplitKind::Paragraph,
-                                }]);
-                            }
-                            None => {
-                                if !(drop_line_break
-                                    && single_line_break
-                                    && matches!(
-                                        item_elements.last(),
+                }
+                None => {
+                    let split = paragraph_split.filter(|split| {
+                        split.len() >= 2
+                            && split.iter().map(|(count, _, _)| count).sum::<usize>()
+                                == elements.len()
+                    });
+                    match split {
+                        Some(split) => {
+                            let flat = elements_into_vec(elements);
+                            let mut iter = flat.into_iter();
+                            let mut segments = Vec::new();
+                            for (index, (count, segment_safe, kind)) in
+                                split.into_iter().enumerate()
+                            {
+                                let mut segment: Vec<Element<'t>> =
+                                    iter.by_ref().take(count).collect();
+                                if index == 0 {
+                                    while matches!(
+                                        segment.last(),
                                         Some(Element::LineBreak)
-                                    ))
-                                {
-                                    item_elements.extend(elements);
+                                    ) {
+                                        segment.pop();
+                                    }
+                                    item_elements.append(&mut segment);
+                                } else {
+                                    segments.push(CollectSplitSegment {
+                                        elements: segment,
+                                        paragraph_safe: segment_safe,
+                                        kind,
+                                    });
+                                }
+                            }
+                            escape = Some(segments);
+                        }
+                        None => {
+                            let break_at = {
+                                let flat: &[Element<'t>] = elements.as_ref();
+                                flat.iter()
+                                    .position(|element| {
+                                        matches!(element, Element::LineBreak)
+                                    })
+                                    .filter(|&index| {
+                                        flat[index + 1..].iter().any(|element| {
+                                            !matches!(element, Element::Delayed(_))
+                                        })
+                                    })
+                            };
+                            match break_at {
+                                Some(index) => {
+                                    let flat = elements_into_vec(elements);
+                                    let mut iter = flat.into_iter();
+                                    item_elements.extend(iter.by_ref().take(index));
+                                    let rest: Vec<Element<'t>> = iter.skip(1).collect();
+                                    escape = Some(vec![CollectSplitSegment {
+                                        elements: rest,
+                                        paragraph_safe: step_safe,
+                                        kind: ParagraphSplitKind::Paragraph,
+                                    }]);
+                                }
+                                None => {
+                                    if !(drop_line_break
+                                        && single_line_break
+                                        && matches!(
+                                            item_elements.last(),
+                                            Some(Element::LineBreak)
+                                        ))
+                                    {
+                                        item_elements.extend(elements);
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            Ok(ParseSuccess::new((), errors, step_safe))
+        };
+        if consume_terminator {
+            collect(parser, rule, closes, invalids, kind, step)?
+        } else {
+            super::generic::collect_before(parser, rule, closes, invalids, kind, step)?
         }
-        Ok(ParseSuccess::new((), errors, step_safe))
-    })?;
+    };
     let split_close_leftover = collection.split_close_leftover.clone();
     let (last, errors, paragraph_safe) = collection.into();
     if parser.settings().layout.legacy() {

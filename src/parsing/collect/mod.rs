@@ -41,6 +41,7 @@ pub(crate) use self::comment::{
     comment_bridge_end, comment_closer_token_count_at, consume_valid_comment,
     elide_comments_from_literal,
 };
+pub(crate) use self::consume::collect_consume_before_keep_split;
 pub use self::consume::{
     CollectSplitEscape, CollectSplitSegment, SplitEscapeLayout, collect_consume,
     collect_consume_before, collect_consume_keep, collect_consume_keep_split,

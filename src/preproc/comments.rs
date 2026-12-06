@@ -119,7 +119,12 @@ fn elide_comment_only_lines(text: &mut String) {
         }
         let line_start = text[..open].rfind('\n').map_or(0, |newline| newline + 1);
         if open != line_start {
-            scan = open + "[!--".len();
+            let Some(close) =
+                comment_close_end(text, open + "[!--".len(), &literal_regions)
+            else {
+                break;
+            };
+            scan = close;
             continue;
         }
         let close_search = open + "[!--".len();
@@ -1061,5 +1066,42 @@ mod tests {
         substitute_wikidot(&mut source);
 
         assert_eq!(source, "x\n[!-- c --] \nz");
+    }
+
+    #[test]
+    fn non_column_zero_comment_skips_inner_column_zero_comment() {
+        let mut inline_source = "Hello [!--\nHidden\n[!-- --]\nWorld\n".to_owned();
+        substitute_wikidot(&mut inline_source);
+        assert_eq!(inline_source, "Hello \nWorld\n");
+
+        let repeated = concat!(
+            "[[div class=\"outer\"]]\n",
+            ">[!--\n",
+            "[[div class=\"hidden\"]]\n",
+            "[[/div]]\n",
+            "[!-- --]\n",
+            ">[!-!\n",
+            "Body one\n",
+            "[[/div]]\n",
+            "[[div class=\"outer\"]]\n",
+            ">[!--\n",
+            "[[div class=\"hidden\"]]\n",
+            "[[/div]]\n",
+            "[!-- --]\n",
+            ">[!-!\n",
+            "Body two\n",
+            "[[/div]]\n",
+            "[[collapsible show=\"S\" hide=\"H\"]]\n",
+            "Inside\n",
+            "[[/collapsible]]\n",
+            "[!-- trailing --]\n",
+        );
+        let (_, html) = preprocess_and_render(repeated);
+        assert!(!html.contains("blockquote"), "{html}");
+        assert!(!html.contains("hidden"), "{html}");
+        assert!(html.contains("Body one"), "{html}");
+        assert!(html.contains("Body two"), "{html}");
+        assert!(html.contains("collapsible-block"), "{html}");
+        assert!(html.contains("Inside"), "{html}");
     }
 }

@@ -105,6 +105,7 @@ where
     code_block_names: HashSet<String>,
     code_block_owners: HashMap<String, &'e CodeBlock<'t>>,
     has_code_block_registry: bool,
+    allowed_code_link_names: Option<&'e HashSet<String>>,
     table_of_contents_index: Incrementer,
     equation_index: NonZeroUsize,
     rendering_wikidot_bibliography: bool,
@@ -194,6 +195,38 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         code_blocks: &'e [CodeBlock<'t>],
         wikitext_len: usize,
     ) -> Self {
+        Self::with_resolvers_and_code_link_allowlist(
+            info,
+            resolvers,
+            settings,
+            table_of_contents,
+            footnotes,
+            bibliographies,
+            code_blocks,
+            wikitext_len,
+            None,
+        )
+    }
+
+    /// Builds a context with a caller-supplied allowlist of normalized
+    /// code-link names.
+    ///
+    /// `None` preserves standalone source-order ownership. For `Some`, the
+    /// caller is responsible for omitting include-contributed or
+    /// collision-unsafe names; omitting a collided name fails closed and
+    /// suppresses the link on every copy.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_resolvers_and_code_link_allowlist(
+        info: &'i PageInfo<'i>,
+        resolvers: (&'h dyn PageExistenceResolver, &'h dyn UserInfoResolver),
+        settings: &'e WikitextSettings,
+        table_of_contents: &'e [Element<'t>],
+        footnotes: &'e [Vec<Element<'t>>],
+        bibliographies: &'e BibliographyList<'t>,
+        code_blocks: &'e [CodeBlock<'t>],
+        wikitext_len: usize,
+        allowed_code_link_names: Option<&'e HashSet<String>>,
+    ) -> Self {
         let (page_existence, user_info) = resolvers;
         let estimated_capacity = wikitext_len.saturating_add(wikitext_len / 8);
         let capacity = estimated_capacity.clamp(MIN_BODY_CAPACITY, MAX_BODY_CAPACITY);
@@ -221,6 +254,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             code_block_names: HashSet::new(),
             code_block_owners,
             has_code_block_registry: !code_blocks.is_empty(),
+            allowed_code_link_names,
             table_of_contents_index: settings.id_indexer(),
             equation_index: NonZeroUsize::new(1).unwrap(),
             rendering_wikidot_bibliography: false,
@@ -405,6 +439,14 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     #[inline]
     pub(crate) fn has_code_block_registry(&self) -> bool {
         self.has_code_block_registry
+    }
+
+    #[inline]
+    pub(crate) fn code_link_name_allowed(&self, name: &str) -> bool {
+        match self.allowed_code_link_names {
+            Some(allowed) => allowed.contains(name),
+            None => true,
+        }
     }
 
     #[inline]

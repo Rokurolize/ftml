@@ -178,6 +178,12 @@ pub struct CodeDisplay<'a> {
     pub show_link: bool,
 }
 
+/// Resolves the store link for a named code block.
+///
+/// The caller-supplied allowlist is a provenance boundary: callers must omit
+/// include-contributed and collision-unsafe normalized names. FTML cannot
+/// recover that provenance from an expanded tree, so omitting a collided name
+/// fails closed and suppresses the link on every copy.
 fn code_link_url(
     ctx: &mut HtmlContext,
     name: Option<&str>,
@@ -204,6 +210,10 @@ fn code_link_url(
         {
             return None;
         }
+    }
+
+    if !ctx.code_link_name_allowed(name) {
+        return None;
     }
 
     if !ctx.claim_code_block_name(name) {
@@ -538,6 +548,7 @@ mod tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{CodeBlock, Element, SyntaxTree};
     use std::borrow::Cow;
+    use std::collections::HashSet;
 
     fn page_info<'a>(page: &'a str, category: Option<&'a str>) -> PageInfo<'a> {
         PageInfo {
@@ -568,12 +579,49 @@ mod tests {
         mode: WikitextMode,
         layout: Layout,
     ) -> String {
+        render_code_page_in_mode_with_allowlist(
+            source, page, category, mode, layout, None,
+        )
+    }
+
+    fn render_code_page_with_allowlist(
+        source: &str,
+        page: &str,
+        category: Option<&str>,
+        layout: Layout,
+        allowed_code_link_names: Option<&HashSet<String>>,
+    ) -> String {
+        render_code_page_in_mode_with_allowlist(
+            source,
+            page,
+            category,
+            WikitextMode::Page,
+            layout,
+            allowed_code_link_names,
+        )
+    }
+
+    fn render_code_page_in_mode_with_allowlist(
+        source: &str,
+        page: &str,
+        category: Option<&str>,
+        mode: WikitextMode,
+        layout: Layout,
+        allowed_code_link_names: Option<&HashSet<String>>,
+    ) -> String {
         let info = page_info(page, category);
         let settings = WikitextSettings::from_mode(mode, layout);
         let tokenization = crate::tokenize(source);
         let (tree, errors) = crate::parse(&tokenization, &info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
-        HtmlRender.render(&tree, &info, &settings).body
+        HtmlRender
+            .render_with_code_link_allowlist(
+                &tree,
+                &info,
+                &settings,
+                allowed_code_link_names,
+            )
+            .body
     }
 
     fn render_named_code(name: &str, category: Option<&str>) -> String {
@@ -922,5 +970,125 @@ mod tests {
             html.contains(r#"href="/local--code/some-page/inc""#),
             "{html}",
         );
+    }
+
+    #[test]
+    fn some_allowlist_suppresses_nonlisted_include_name() {
+        let source = expand_named_code_include("[[include component:code]]");
+        let allowed = HashSet::<String>::new();
+        let html = render_code_page_with_allowlist(
+            &source,
+            "some-page",
+            None,
+            Layout::Wikijump,
+            Some(&allowed),
+        );
+
+        assert!(html.contains("wj-code-panel"), "{html}");
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn some_allowlist_suppresses_collided_name_on_all_copies() {
+        let included = expand_named_code_include("[[include component:code]]");
+        let own_collision = "[[code name=\"inc\"]]own copy[[/code]]";
+        let uncollided_own = "[[code name=\"own\"]]mine[[/code]]";
+        let allowed = HashSet::from([String::from("own")]);
+
+        for source in [
+            format!("{included}\n{own_collision}\n{uncollided_own}"),
+            format!("{own_collision}\n{included}\n{uncollided_own}"),
+        ] {
+            let html = render_code_page_with_allowlist(
+                &source,
+                "some-page",
+                None,
+                Layout::Wikijump,
+                Some(&allowed),
+            );
+
+            assert_eq!(html.matches("wj-code-panel").count(), 3, "{html}");
+            assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+            assert!(
+                html.contains(r#"href="/local--code/some-page/own""#),
+                "{html}",
+            );
+            assert!(
+                !html.contains(r#"href="/local--code/some-page/inc""#),
+                "{html}",
+            );
+        }
+    }
+
+    #[test]
+    fn none_allowlist_preserves_source_order_owner_linking() {
+        let html = render_code_page_with_allowlist(
+            "[[footnote]]\n[[code name=\"dup\"]]\nA\n[[/code]]\n[[/footnote]]\n[[code name=\"dup\"]]\nB\n[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikijump,
+            None,
+        );
+
+        assert_eq!(html.matches("wj-code-panel").count(), 2, "{html}");
+        assert_single_link_inside_footnote_list(&html);
+    }
+
+    #[test]
+    fn allowlist_does_not_override_list_mode_suppression() {
+        let allowed = HashSet::from([String::from("alpha")]);
+        let html = render_code_page_in_mode_with_allowlist(
+            "[[code name=\"alpha\"]]x[[/code]]",
+            "some-page",
+            None,
+            WikitextMode::List,
+            Layout::Wikijump,
+            Some(&allowed),
+        );
+
+        assert!(html.contains("wj-code-panel"), "{html}");
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn allowlist_does_not_override_owner_link_false() {
+        let allowed = HashSet::from([String::from("dup")]);
+        let html = render_code_page_with_allowlist(
+            "[[footnote]]\n[[code name=\"dup\" link=\"false\"]]\nA\n[[/code]]\n[[/footnote]]\n[[code name=\"dup\"]]\nB\n[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikijump,
+            Some(&allowed),
+        );
+
+        assert_eq!(html.matches("wj-code-panel").count(), 2, "{html}");
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn allowlist_matches_normalized_code_link_names() {
+        let source = "[[code name=\"Alpha Block\"]]x[[/code]]";
+        let normalized = HashSet::from([String::from("alpha-block")]);
+        let html = render_code_page_with_allowlist(
+            source,
+            "some-page",
+            None,
+            Layout::Wikijump,
+            Some(&normalized),
+        );
+        assert!(
+            html.contains(r#"href="/local--code/some-page/alpha-block""#),
+            "{html}",
+        );
+
+        let unnormalized = HashSet::from([String::from("Alpha Block")]);
+        let html = render_code_page_with_allowlist(
+            source,
+            "some-page",
+            None,
+            Layout::Wikijump,
+            Some(&unnormalized),
+        );
+        assert!(!html.contains("wj-code-link"), "{html}");
     }
 }

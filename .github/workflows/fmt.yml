@@ -61,6 +61,12 @@ jobs:
       - name: Run verification selection tests
         run: python3 -m unittest scripts/select_verification_checks_test.py
 
+      - name: Install mold linker
+        if: steps.select.outputs.selected == '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mold
+
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         if: steps.select.outputs.selected == '1'
 

@@ -54,6 +54,11 @@ jobs:
           rustup default "$channel"
           rustup show active-toolchain
 
+      - name: Install mold linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mold
+
       - name: Start sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
@@ -103,6 +108,11 @@ jobs:
           rustup toolchain install "$channel" --component clippy
           rustup default "$channel"
           rustup show active-toolchain
+
+      - name: Install mold linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mold
 
       - name: Start sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11

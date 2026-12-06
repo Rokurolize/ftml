@@ -26,6 +26,11 @@ jobs:
           ref: develop
           path: wikijump
 
+      - name: Install mold linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mold
+
       - name: Verify Python quality-gate tests
         run: python3 -m unittest discover -s scripts -p '*_test.py'
 

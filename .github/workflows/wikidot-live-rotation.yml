@@ -26,6 +26,11 @@ jobs:
           ref: develop
           path: wikijump
 
+      - name: Install mold linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mold
+
       - name: Set up pinned Wikidot client
         shell: bash
         run: wikijump/install/local/wikidot-verification/scripts/setup-python-env.sh

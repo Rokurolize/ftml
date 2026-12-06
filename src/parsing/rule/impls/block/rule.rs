@@ -253,7 +253,7 @@ where
             label: Cow::Borrowed(label),
             claimed_placeholder: None,
         }
-    } else if target.contains(':') {
+    } else if target.contains(':') && !target.contains(']') {
         match parser.settings().interwiki.build_ignore_ascii_case(target) {
             Some(expanded) => Element::Link {
                 ltype: crate::tree::LinkType::Interwiki,

@@ -80,6 +80,59 @@ fn single_footnote(body: &str) -> String {
 }
 
 #[test]
+fn wikidot_footnote_survives_after_malformed_no_space_image() {
+    let source = concat!(
+        "[[collapsible hideLocation=\"both\" show=\"s\" hide=\"h\"]]\n",
+        "[[image https://scp-wiki.wikidot.com/local--files/x/a.png]]\n",
+        "\n",
+        "[[imagehttps://scp-wiki.wikidot.com/local--files/x/b.png]]\n",
+        "\n",
+        "[[footnote]] note text [[/footnote]]\n",
+        "\n",
+        "[[/collapsible]]\n",
+    );
+    let (html, _) = render_wikidot(source);
+
+    assert!(
+        html.contains(
+            "<p>[[imagehttps://scp-wiki.wikidot.com/local&#8212;files/x/b.png]]<sup class=\"footnoteref\">"
+        ),
+        "{html}",
+    );
+    assert_eq!(html.matches("id=\"footnoteref-1\"").count(), 1, "{html}");
+    assert_eq!(html.matches("id=\"footnote-1\"").count(), 1, "{html}");
+    assert!(html.contains("1</a>. note text</div>"), "{html}");
+    assert!(!html.contains("<p>[note text"), "{html}");
+    assert!(!html.contains("[[/footnote]"), "{html}");
+    assert_eq!(
+        html.matches("collapsible-block-folded").count(),
+        1,
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("collapsible-block-unfolded-link").count(),
+        2,
+        "{html}"
+    );
+}
+
+#[test]
+fn wikidot_footnote_survives_after_malformed_colon_head() {
+    let (html, _) = render_wikidot("[[a:b]][[footnote]]note text[[/footnote]]");
+    assert!(
+        html.contains("<p>[[a:b]]<sup class=\"footnoteref\">"),
+        "{html}"
+    );
+    assert!(!html.contains("[[/footnote]"), "{html}");
+    assert!(html.contains("1</a>. note text</div>"), "{html}");
+
+    let (one_word, _) = render_wikidot("[[a:b]][[footnote]]note[[/footnote]]");
+    assert!(one_word.contains("1</a>. note</div>"), "{one_word}");
+
+    assert_eq!(render_wikidot("[[a:b x]]").0, "<p>[x]</p>");
+}
+
+#[test]
 fn wikidot_footnote_drops_block_owned_trailing_break_after_code() {
     let source = "A[[footnote]]\n[[code]]\nX\n[[/code]]\n[[/footnote]]\n";
 

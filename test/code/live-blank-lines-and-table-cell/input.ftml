@@ -1,0 +1,16 @@
+[[code]]
+LINE1
+
+
+LINE2
+[[/code]]
+
+[[table]]
+[[row]]
+[[cell]]
+[[code]]
+TABLE_CODE
+[[/code]]
+[[/cell]]
+[[/row]]
+[[/table]]

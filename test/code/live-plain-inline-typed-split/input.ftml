@@ -1,0 +1,9 @@
+[[code]]
+PLAIN_CODE <escaped> & text
+[[/code]]
+
+inline @@INLINE_CODE <x>@@ code
+
+[[code type="css"]]
+body { color: red; }
+[[/code]]

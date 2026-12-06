@@ -36,8 +36,8 @@ use crate::next_index::{Incrementer, NextIndex, TableOfContentsIndex};
 use crate::render::{Handle, PageExistenceResolver, UserInfoResolver};
 use crate::settings::WikitextSettings;
 use crate::tree::{
-    AttributeMap, Bibliography, BibliographyList, Element, EmbedVideo, Gallery,
-    LinkLocation, SocialButtons, StandaloneButtonAction, VariableScopes,
+    AttributeMap, Bibliography, BibliographyList, CodeBlock, Element, EmbedVideo,
+    Gallery, LinkLocation, SocialButtons, StandaloneButtonAction, VariableScopes,
 };
 use crate::url::{HrefKind, classify_href, normalize_href};
 use std::borrow::Cow;
@@ -48,6 +48,33 @@ use std::ops::Range;
 
 const MIN_BODY_CAPACITY: usize = 4096;
 const MAX_BODY_CAPACITY: usize = 1024 * 1024;
+
+/// Returns whether `name` may address a stored code block.
+pub(crate) fn valid_code_link_name(name: &str) -> bool {
+    const MAX_CODE_LINK_NAME_CHARS: usize = 32;
+
+    !name.is_empty()
+        && name.chars().count() <= MAX_CODE_LINK_NAME_CHARS
+        && !name.chars().all(|c| c.is_ascii_digit())
+}
+
+fn code_block_owner_map<'e, 't>(
+    code_blocks: &'e [CodeBlock<'t>],
+) -> HashMap<String, &'e CodeBlock<'t>> {
+    let mut owners = HashMap::new();
+
+    for block in code_blocks {
+        let Some(name) = block.name.as_deref() else {
+            continue;
+        };
+
+        if valid_code_link_name(name) {
+            owners.entry(name.to_owned()).or_insert(block);
+        }
+    }
+
+    owners
+}
 
 pub struct HtmlContext<'i, 'h, 'e, 't>
 where
@@ -76,6 +103,8 @@ where
 
     code_snippet_index: NonZeroUsize,
     code_block_names: HashSet<String>,
+    code_block_owners: HashMap<String, &'e CodeBlock<'t>>,
+    has_code_block_registry: bool,
     table_of_contents_index: Incrementer,
     equation_index: NonZeroUsize,
     rendering_wikidot_bibliography: bool,
@@ -149,10 +178,12 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             table_of_contents,
             footnotes,
             bibliographies,
+            &[],
             wikitext_len,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn with_resolvers(
         info: &'i PageInfo<'i>,
         resolvers: (&'h dyn PageExistenceResolver, &'h dyn UserInfoResolver),
@@ -160,11 +191,13 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         table_of_contents: &'e [Element<'t>],
         footnotes: &'e [Vec<Element<'t>>],
         bibliographies: &'e BibliographyList<'t>,
+        code_blocks: &'e [CodeBlock<'t>],
         wikitext_len: usize,
     ) -> Self {
         let (page_existence, user_info) = resolvers;
         let estimated_capacity = wikitext_len.saturating_add(wikitext_len / 8);
         let capacity = estimated_capacity.clamp(MIN_BODY_CAPACITY, MAX_BODY_CAPACITY);
+        let code_block_owners = code_block_owner_map(code_blocks);
 
         HtmlContext {
             body: String::with_capacity(capacity),
@@ -186,6 +219,8 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             table_of_contents_html_range: None,
             code_snippet_index: NonZeroUsize::new(1).unwrap(),
             code_block_names: HashSet::new(),
+            code_block_owners,
+            has_code_block_registry: !code_blocks.is_empty(),
             table_of_contents_index: settings.id_indexer(),
             equation_index: NonZeroUsize::new(1).unwrap(),
             rendering_wikidot_bibliography: false,
@@ -355,14 +390,21 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         std::mem::replace(&mut self.code_snippet_index, next)
     }
 
-    /// Returns whether this is the first rendered code block to claim `name`.
-    ///
-    /// The page-scoped code block store keeps the first block with a given
-    /// name and drops later duplicates, so only the first claimant may emit a
-    /// link. Blocks hidden from the render still occupy the store's name, so
-    /// render-order claiming is an approximation of the store's source order.
+    /// Returns whether this is the first rendered code block to emit a link
+    /// for `name`.
     pub fn claim_code_block_name(&mut self, name: &str) -> bool {
         self.code_block_names.insert(name.to_owned())
+    }
+
+    /// The first code block in source order carrying `name`, when the tree
+    /// supplied a code-block registry.
+    pub(crate) fn code_block_owner(&self, name: &str) -> Option<&'e CodeBlock<'t>> {
+        self.code_block_owners.get(name).copied()
+    }
+
+    #[inline]
+    pub(crate) fn has_code_block_registry(&self) -> bool {
+        self.has_code_block_registry
     }
 
     #[inline]

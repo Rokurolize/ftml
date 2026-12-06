@@ -1932,6 +1932,15 @@ impl<'a, 't> Scanner<'a, 't> {
         false
     }
 
+    fn line_head_space_indented(&self, index: usize) -> bool {
+        let start = self.tokens[index].span.start;
+        let line_start = self.source[..start]
+            .rfind('\n')
+            .map_or(0, |offset| offset + 1);
+        let prefix = &self.source[line_start..start];
+        !prefix.is_empty() && prefix.bytes().all(|byte| byte == b' ')
+    }
+
     fn followed_immediately_by_break(&self, index: usize) -> bool {
         match self.tokens.get(index) {
             None => true,
@@ -4758,10 +4767,19 @@ impl<'a, 't> Scanner<'a, 't> {
                 measure.end = close.head_end;
                 return Some(measure);
             }
-            if self.line_head_indented(pos) || self.quote_depth_outside(pos, head_depth) {
+            let tab_head = self.read_kind_head(pos, WikidotBlockKind::Tab);
+            let indented_plain_tab = self.line_head_space_indented(pos)
+                && tab_head.as_ref().is_some_and(|head| {
+                    !self.tab_head_failed_title(head)
+                        && !self.tab_head_footnote_first(pos, head)
+                        && !self.tab_head_footnoteblock_first(pos, head)
+                });
+            if (self.line_head_indented(pos) && !indented_plain_tab)
+                || self.quote_depth_outside(pos, head_depth)
+            {
                 return None;
             }
-            let tab_head = match self.read_kind_head(pos, WikidotBlockKind::Tab) {
+            let tab_head = match tab_head {
                 Some(tab_head) => tab_head,
                 None => {
                     if self.tab_leading_space_head(pos) {

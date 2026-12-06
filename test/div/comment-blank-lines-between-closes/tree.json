@@ -1,0 +1,41 @@
+{
+  "elements": [
+    {
+      "element": "container",
+      "data": {
+        "type": "div",
+        "attributes": {
+          "class": "wrapper"
+        },
+        "elements": [
+          {
+            "element": "container",
+            "data": {
+              "type": "div",
+              "attributes": {
+                "class": "block"
+              },
+              "elements": [
+                {
+                  "element": "container",
+                  "data": {
+                    "type": "div",
+                    "attributes": {
+                      "class": "source"
+                    },
+                    "elements": [
+                      {
+                        "element": "text",
+                        "data": "x"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -39,10 +39,15 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy() && parser.current().token == Token::InputEnd {
         return ok!(false; ModuleParseOutput::None);
     }
-    if let Some(element) = take_css_through_quoted_closer(parser)? {
+    if !parser.settings().layout.legacy() {
+        if let Some(element) = take_css_through_quoted_closer(parser)? {
+            return success_value(element.into(), Vec::new(), false);
+        }
+        let css = parser.get_body_text(&BLOCK_MODULE)?;
+        let element = Element::Style(css);
         return success_value(element.into(), Vec::new(), false);
     }
-    let css = parser.get_body_text(&BLOCK_MODULE)?;
+    let css = get_css_body_text(parser)?;
     let element = Element::Style(css);
     success_value(element.into(), Vec::new(), false)
 }
@@ -78,12 +83,12 @@ fn parse_with_wikidot_boundary<'r, 't>(
 
         let body_start = parser.current().span.start;
         let source = parser.full_text().inner();
-        let mut body_probe = parser.clone();
+        let mut body_probe = wikidot_css_body_probe(parser);
         match body_probe.get_body_text(&BLOCK_MODULE) {
             Ok(body) => {
                 if body.chars().all(char::is_whitespace) {
                     parser.mark_wikidot_module_line_vanished();
-                    let _ = parser.get_body_text(&BLOCK_MODULE)?;
+                    let _ = get_css_body_text(parser)?;
                     let owner_end = parser.current().span.start;
                     let closer = wikidot_css_closer(source, body_start, owner_end)
                         .expect("empty closed CSS body has a module closer");
@@ -100,8 +105,8 @@ fn parse_with_wikidot_boundary<'r, 't>(
                             return ok!(false; ModuleParseOutput::None);
                         }
                         Some(CssListPagesBoundary::Closed { nested_end_blocks }) => {
-                            let css = parser.get_body_text_after_skipping_end_blocks(
-                                &BLOCK_MODULE,
+                            let css = get_css_body_text_after_skipping_end_blocks(
+                                parser,
                                 nested_end_blocks,
                             )?;
                             return success_value(
@@ -122,6 +127,39 @@ fn parse_with_wikidot_boundary<'r, 't>(
     }
 
     parse_fn(parser, name, arguments)
+}
+
+fn get_css_body_text<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<std::borrow::Cow<'t, str>, ParseError>
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy() {
+        return parser.get_body_text(&BLOCK_MODULE);
+    }
+    let mut probe = wikidot_css_body_probe(parser);
+    let css = probe.get_body_text(&BLOCK_MODULE);
+    parser.update(&probe);
+    Ok(css?)
+}
+
+fn get_css_body_text_after_skipping_end_blocks<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    end_blocks_to_skip: usize,
+) -> Result<std::borrow::Cow<'t, str>, ParseError>
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy() {
+        return parser
+            .get_body_text_after_skipping_end_blocks(&BLOCK_MODULE, end_blocks_to_skip);
+    }
+    let mut probe = wikidot_css_body_probe(parser);
+    let css =
+        probe.get_body_text_after_skipping_end_blocks(&BLOCK_MODULE, end_blocks_to_skip);
+    parser.update(&probe);
+    Ok(css?)
 }
 
 fn take_css_through_quoted_closer<'r, 't>(
@@ -226,6 +264,15 @@ fn css_module_closer_at(bytes: &[u8], index: usize) -> Option<CssModuleCloser> {
     None
 }
 
+fn wikidot_css_body_probe<'r, 't>(parser: &Parser<'r, 't>) -> Parser<'r, 't>
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    probe.module_line_start_closer = true;
+    probe
+}
+
 fn wikidot_css_closer(source: &str, body_start: usize, owner_end: usize) -> Option<&str> {
     let body = &source[body_start..owner_end];
     let mut cursor = 0;
@@ -271,7 +318,7 @@ fn wikidot_css_list_pages_boundary<'r, 't>(
 where
     'r: 't,
 {
-    let mut body_probe = parser.clone();
+    let mut body_probe = wikidot_css_body_probe(parser);
     let mut scan = CssListPagesScan::new();
 
     loop {

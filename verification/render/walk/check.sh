@@ -198,9 +198,9 @@ if [[ "${1:-}" == "scratches" ]]; then
   if [[ $step -gt $status ]]; then status=$step; fi
   step=0
   scratch_tree "equation footnote walk removed" \
-    "$REPO/src/render/html/element/math.rs" \
-    'stack.push((ctx.footnotes()[number - 1].as_slice(), 0));' \
-    'let _ = ctx.footnotes()[number - 1].as_slice();' \
+    "$REPO/src/tree/equation_order.rs" \
+    'stack.push((footnotes[number - 1].as_slice(), 0));' \
+    'let _ = footnotes[number - 1].as_slice();' \
     legacy_equation_numbers_follow_footnote_references \
     || step=$?
   if [[ $step -gt $status ]]; then status=$step; fi

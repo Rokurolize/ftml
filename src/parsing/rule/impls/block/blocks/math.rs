@@ -255,7 +255,7 @@ where
         });
     }
 
-    parser.get_head_value_resolved(&BLOCK_MATH, in_head, |_, value| {
+    parser.get_head_value_resolved_multiline(&BLOCK_MATH, in_head, |_, value| {
         let Some(source) = value else {
             return Ok(MathHead {
                 name: None,
@@ -291,12 +291,17 @@ where
 /// Parse a resolved legacy `[[math ...]]` head.
 ///
 /// The head holds an optional bare equation name followed by
-/// double-quoted `key="value"` arguments separated by spaces or tabs.
-/// Unknown arguments are ignored. The `type` argument selects the math
-/// environment only when it is the last item in the head. Anything else
-/// (a second bare word, a quoted or unquoted name, spaces around `=`,
-/// single-quoted or bare values) leaves the whole opener literal, so the
-/// caller is told the raw text and rejects it as a name instead.
+/// double-quoted `key="value"` arguments separated by whitespace
+/// (spaces, tabs, newlines or carriage returns). Unknown arguments are
+/// ignored. The `type` argument selects the math environment only when
+/// it is the last item in the head. Anything else (a second bare word, a
+/// quoted or unquoted name, spaces around `=`, single-quoted or bare
+/// values) leaves the whole opener literal, so the caller is told the
+/// raw text and rejects it as a name instead.
+fn is_math_head_whitespace(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\n' | '\r')
+}
+
 fn parse_wikidot_math_head(text: &str) -> Option<(Option<&str>, Option<&str>)> {
     let text = text.trim();
     if text.is_empty() {
@@ -322,14 +327,14 @@ fn parse_wikidot_math_head(text: &str) -> Option<(Option<&str>, Option<&str>)> {
         if after.is_empty() {
             return Some((Some(word), None));
         }
-        if after.starts_with(' ') || after.starts_with('\t') {
+        if after.starts_with(is_math_head_whitespace) {
             name = Some(word);
             rest = after;
         }
     }
 
     loop {
-        rest = rest.trim_start_matches([' ', '\t']);
+        rest = rest.trim_start_matches(is_math_head_whitespace);
         if rest.is_empty() {
             break;
         }
@@ -353,7 +358,7 @@ fn parse_wikidot_math_head(text: &str) -> Option<(Option<&str>, Option<&str>)> {
         let end = rest.find('"')?;
         let value = &rest[..end];
         rest = &rest[end + 1..];
-        if !rest.is_empty() && !(rest.starts_with(' ') || rest.starts_with('\t')) {
+        if !rest.is_empty() && !rest.starts_with(is_math_head_whitespace) {
             return None;
         }
         last_key = Some(key);
@@ -439,6 +444,18 @@ mod head_tests {
         );
         assert_eq!(
             parse_wikidot_math_head("  a   type=\"align\"  "),
+            Some((Some("a"), Some("align"))),
+        );
+        assert_eq!(
+            parse_wikidot_math_head("a\n type=\"align\""),
+            Some((Some("a"), Some("align"))),
+        );
+        assert_eq!(
+            parse_wikidot_math_head("\n type=\"gather\""),
+            Some((None, Some("gather"))),
+        );
+        assert_eq!(
+            parse_wikidot_math_head("a\r\n\r\n type=\"align\""),
             Some((Some("a"), Some("align"))),
         );
         assert_eq!(
@@ -580,6 +597,28 @@ mod tests {
         );
         assert!(html.contains("<p>y</p>"), "{html}");
         assert!(html.contains("<p>z</p>"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_math_head_accepts_newline_before_type() {
+        let (html, errors) =
+            render_wikidot("[[math a\n type=\"align\"]]\nx\n[[/math]]\n\n[[eref a]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(html.contains("\\begin{align} x \\end{align}"), "{html}");
+        assert!(html.contains(">1</a>"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_unnamed_math_registers_for_empty_eref() {
+        let (html, errors) = render_wikidot("[[math]]\nx\n[[/math]]\n\n[[eref ]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            html.contains(
+                "<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div>"
+            ),
+            "{html}"
+        );
+        assert!(html.contains(">1</a>"), "{html}");
     }
 
     #[test]

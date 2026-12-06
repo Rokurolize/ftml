@@ -45,6 +45,16 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
                 .all(|byte| matches!(byte, b'>' | b' ' | b'\t')))
 }
 
+fn wikidot_toc_greedy_head_end(parser: &Parser<'_, '_>) -> Option<usize> {
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start;
+    let line = &source[start..];
+    let line_end = line.find(['\r', '\n']).unwrap_or(line.len());
+    line[..line_end]
+        .rfind("]]")
+        .map(|offset| start + offset + 2)
+}
+
 fn wikidot_toc_tail_begins_bare_footnote<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlock {
         return false;
@@ -98,11 +108,14 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && arguments.has_source()
         && body_start == BlockBodyStart::Inline
+        && let Some(end) = wikidot_toc_greedy_head_end(parser)
     {
-        while !matches!(
-            parser.current().token,
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        ) && !wikidot_toc_tail_begins_bare_footnote(parser)
+        while parser.current().span.start < end
+            && !matches!(
+                parser.current().token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            )
+            && !wikidot_toc_tail_begins_bare_footnote(parser)
         {
             parser.step()?;
         }
@@ -142,8 +155,45 @@ mod tests {
     use super::*;
     use crate::data::PageInfo;
     use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::Alignment;
+
+    fn render(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = crate::tokenize(&source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{source}: {errors:?}");
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn attributed_toc_keeps_trailing_prose() {
+        let html = render(r#"[[toc title="x"]] trailing"#);
+        assert!(html.contains("<p>trailing</p>"), "{html}");
+
+        let html = render(r#"[[toc title="x"]] trailing ]] more"#);
+        assert!(!html.contains("trailing"), "{html}");
+        assert!(html.contains("<p>more</p>"), "{html}");
+
+        let html = render("[[toc x]]y[[/toc]]");
+        assert!(!html.contains("<p>y"), "{html}");
+    }
+
+    #[test]
+    fn toc_labels_resolve_equation_and_bibliography_references() {
+        let html = render("+ A [[eref e]] B\n\n[[math e]]\nx\n[[/math]]\n\n[[toc]]");
+        assert!(html.contains(">A 1 B</a>"), "{html}");
+
+        let html = render(
+            "+ A ((bibcite b)) B\n\n[[bibliography]]\n: b : Bee.\n[[/bibliography]]\n\n[[toc]]",
+        );
+        assert!(html.contains(">A 1 B</a>"), "{html}");
+    }
 
     #[test]
     fn table_of_contents_block_carries_title_attribute() {

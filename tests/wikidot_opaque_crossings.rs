@@ -97,4 +97,12 @@ fn span_size_and_anchor_suppress_inline_math_when_paired() {
         render("[[$[[size 120%]]x[[/size]]$]]"),
         "<p><span class=\"math-inline\">$$</span></p>",
     );
+    assert_eq!(
+        render("[[a href=\"/target\"]]A [[$x[[/a]]y$]]"),
+        "<p><a href=\"/target\">A <span class=\"math-inline\">$$</span></a></p>",
+    );
+    assert_eq!(
+        render("[[$[[a href=\"/target\"]]x[[/a]]$]]"),
+        "<p><span class=\"math-inline\">$$</span></p>",
+    );
 }

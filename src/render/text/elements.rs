@@ -255,9 +255,23 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                 ctx.push_str(&index.index.to_string());
             }
         }
-        Element::FootnoteBlock { .. }
-        | Element::BibliographyCite { .. }
-        | Element::BibliographyBlock { .. } => {}
+        Element::BibliographyCite {
+            label, brackets, ..
+        } => {
+            if ctx.title_mode()
+                && ctx.settings().layout.legacy()
+                && let Some((index, _)) = ctx.get_bibliography_ref(label)
+            {
+                if *brackets {
+                    ctx.push('[');
+                }
+                str_write!(ctx, "{index}");
+                if *brackets {
+                    ctx.push(']');
+                }
+            }
+        }
+        Element::FootnoteBlock { .. } | Element::BibliographyBlock { .. } => {}
         Element::User { name, .. } => {
             if ctx.title_mode() && ctx.settings().layout.legacy() {
                 render_user_title(ctx, name);
@@ -293,7 +307,11 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             }
         }
         Element::EquationReference(name) => {
-            if !(ctx.title_mode() && ctx.settings().layout.legacy()) {
+            if ctx.title_mode() && ctx.settings().layout.legacy() {
+                if let Some(index) = ctx.title_equation_number(name) {
+                    str_write!(ctx, "{index}");
+                }
+            } else {
                 str_write!(ctx, "[{name}]");
             }
         }

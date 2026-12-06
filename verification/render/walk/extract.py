@@ -32,8 +32,8 @@ bib_return = need(
     "bibliography legacy return",
 )
 walk_fn = need(
-    "src/render/html/element/math.rs",
-    "stack.push((ctx.footnotes()[number - 1].as_slice(), 0));",
+    "src/tree/equation_order.rs",
+    "stack.push((footnotes[number - 1].as_slice(), 0));",
     "equation footnote walk",
 )
 abort_dup = need(

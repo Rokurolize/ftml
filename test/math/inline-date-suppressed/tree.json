@@ -1,0 +1,64 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "math-inline",
+                        "data": {
+                            "latex-source": "x [[date 0]] y"
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "math-inline",
+                        "data": {
+                            "latex-source": "x [[date ]] y"
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "math-inline",
+                        "data": {
+                            "latex-source": "x [[date 2020-01-01]] y"
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "math-inline",
+                        "data": {
+                            "latex-source": "x [[date]] y"
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -91,8 +91,8 @@ fn parse_fn<'r, 't>(
         normalize(name.to_mut());
     }
 
-    let show_lines = arguments.get_bool(parser, "lines")?;
-    let show_link = arguments.get_bool(parser, "link")?;
+    let show_lines = code_bool_argument(parser, &mut arguments, "lines")?;
+    let show_link = code_bool_argument(parser, &mut arguments, "link")?;
 
     let has_delayed_input = wikidot_candidate.as_ref().map_or_else(
         || {
@@ -170,6 +170,23 @@ fn parse_fn<'r, 't>(
 
     let element = parser.push_code_block_element(code_block);
     ok!(element)
+}
+
+fn code_bool_argument<'t>(
+    parser: &Parser<'_, 't>,
+    arguments: &mut Arguments<'t>,
+    key: &'t str,
+) -> Result<Option<bool>, ParseError> {
+    match arguments.get_bool(parser, key) {
+        Ok(value) => Ok(value),
+        Err(error)
+            if parser.settings().layout.legacy()
+                && error.kind() == ParseErrorKind::BlockMalformedArguments =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Trims a legacy code body the way Wikidot does: leading blank lines are
@@ -385,6 +402,43 @@ mod tests {
             assert!(errors.is_empty(), "{source}: {errors:#?}");
             assert_eq!(html, r#"<div class="code"></div>"#, "{source}");
         }
+    }
+
+    #[test]
+    fn wikidot_code_ignores_malformed_boolean_arguments() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[code lines=\"maybe\"]]x[[/code]]",
+            "[[code link=\"maybe\"]]x[[/code]]",
+            "[[code lines=\"1\" link=\"0\"]]x[[/code]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+            assert!(errors.is_empty(), "{source}: {errors:#?}");
+            assert_eq!(
+                html, "<div class=\"code\">\n<pre><code>x</code></pre></div>",
+                "{source}",
+            );
+        }
+    }
+
+    #[test]
+    fn wikijump_code_rejects_malformed_boolean_arguments() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("[[code lines=\"maybe\"]]x[[/code]]");
+        let (_, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.kind() == ParseErrorKind::BlockMalformedArguments),
+            "{errors:#?}",
+        );
     }
 
     #[test]

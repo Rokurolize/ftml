@@ -66,6 +66,22 @@ fn wikidot_raw_heading_prefix_only(parser: &Parser<'_, '_>, opener_start: usize)
     rest.trim_matches([' ', '\t']).is_empty()
 }
 
+fn wikidot_raw_closes_on_opener_line(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let bytes = source.as_bytes();
+    let mut run_end = opener_start;
+    while bytes.get(run_end) == Some(&b'@') {
+        run_end += 1;
+    }
+    let Some(relative_close) = source[run_end..].find("@@") else {
+        return false;
+    };
+    !source[run_end..run_end + relative_close].contains(['\r', '\n'])
+}
+
 fn wikidot_linebreak_raw_folds_dash_pair(
     parser: &Parser<'_, '_>,
     line_break: &ExtractedToken<'_>,
@@ -424,6 +440,7 @@ fn try_consume_fn<'r, 't>(
             && token == Token::LeftBlock
             && wikidot_raw_has_preceding_content(parser, opener_start)
             && !wikidot_raw_heading_prefix_only(parser, opener_start)
+            && !wikidot_raw_closes_on_opener_line(parser, opener_start)
             && !parser.in_footnote()
             && super::footnote_first::starts_footnote(parser)
             && wikidot_footnote_claimable(parser)
@@ -438,13 +455,6 @@ fn try_consume_fn<'r, 't>(
                 let content_range = start.span.start..parser.current().span.start;
                 let slice = parser.full_text().slice_partial(start, end);
                 parser.step()?;
-
-                if parser.settings().layout.legacy()
-                    && ending_token == Token::Raw
-                    && saw_nested_raw_pair
-                {
-                    return ok!(Elements::None);
-                }
 
                 if parser.settings().layout.legacy()
                     && ending_token == Token::Raw
@@ -743,9 +753,9 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_discards_double_at_raw_containing_a_complete_angle_raw() {
+    fn wikidot_double_at_raw_keeps_a_complete_angle_raw_as_content() {
         with_raw_elements("@@foo @< >@ bar@@", |result| {
-            assert_eq!(result.unwrap(), Elements::None);
+            assert_eq!(result.unwrap(), Elements::Single(raw!("foo @< >@ bar")));
         });
         with_raw_elements("@@a >@ b@@", |result| {
             assert_eq!(result.unwrap(), Elements::Single(raw!("a >@ b")));
@@ -807,6 +817,23 @@ mod tests {
                 Elements::Multiple(vec![text!("@"), raw!("<A>"), text!("@")]),
             );
         });
+    }
+
+    #[test]
+    fn wikidot_double_at_raw_keeps_a_paired_footnote_after_text() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x @@text [[footnote]]f[[/footnote]]@@");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while !matches!(parser.current().token, Token::Raw | Token::LeftRaw) {
+            parser.step().unwrap();
+        }
+        let result = try_consume_fn(&mut parser).map(|success| success.item);
+
+        assert_eq!(
+            result.unwrap(),
+            Elements::Single(raw!("text [[footnote]]f[[/footnote]]")),
+        );
     }
 
     #[test]

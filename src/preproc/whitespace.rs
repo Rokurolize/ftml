@@ -520,6 +520,19 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
             .last()
             .is_some_and(|previous| previous.end >= space_start)
         {
+            if let Some(newline) = text[space_start..start].find('\n') {
+                let line_start = text[..space_start + newline]
+                    .rfind('\n')
+                    .map_or(0, |index| index + 1);
+                let line = &text[line_start..space_start + newline];
+                if line.matches("@@").count() % 2 == 1 {
+                    let removal_start = space_start + newline + 1;
+                    if removal_start < start {
+                        removals.push(removal_start..start);
+                    }
+                    continue;
+                }
+            }
             removals.push(space_start..start);
         }
     }

@@ -144,42 +144,49 @@ fn try_consume_link<'r, 't>(
     } else {
         &native_url_invalid[..]
     };
-    let (url, last, authored) = if parser.settings().layout.legacy() {
-        if parser.link_target_reaches_input_end(parser.current().span.start, true) {
-            return Err(parser.make_end_of_input_err());
-        }
-        let (url, last) =
-            collect_comment_elided_keep(parser, url_close, url_invalid, None, None)?;
-        let prefix = url.prefix_before_first_comment().trim_start();
-        let authored = AuthoredUrlFlags {
-            is_url: is_url(prefix),
-            is_freelink: is_freelink_url(prefix),
+    let (url, last, authored, label_source, authored_empty) =
+        if parser.settings().layout.legacy() {
+            if parser.link_target_reaches_input_end(parser.current().span.start, true) {
+                return Err(parser.make_end_of_input_err());
+            }
+            let (url, last) =
+                collect_comment_elided_keep(parser, url_close, url_invalid, None, None)?;
+            let prefix = url.prefix_before_first_comment().trim_start();
+            let authored = AuthoredUrlFlags {
+                is_url: is_url(prefix),
+                is_freelink: is_freelink_url(prefix),
+            };
+            let authored_empty = url.elide_range(url.span()).is_empty();
+            let folded = fold_slug_characters(url.into_cow(), authored);
+            (
+                folded.target,
+                last,
+                authored,
+                Some(folded.label),
+                authored_empty,
+            )
+        } else {
+            let (url, last) = collect_text_resolved_fused(
+                parser,
+                rule,
+                url_close,
+                url_invalid,
+                None,
+                false,
+            )?;
+            let prefix = url.trim_start();
+            let authored = AuthoredUrlFlags {
+                is_url: is_url(prefix),
+                is_freelink: is_freelink_url(prefix),
+            };
+            let authored_empty = url.is_empty();
+            (url, last, authored, None, authored_empty)
         };
-        (
-            fold_slug_characters(url.into_cow(), authored),
-            last,
-            authored,
-        )
-    } else {
-        let (url, last) = collect_text_resolved_fused(
-            parser,
-            rule,
-            url_close,
-            url_invalid,
-            None,
-            false,
-        )?;
-        let prefix = url.trim_start();
-        let authored = AuthoredUrlFlags {
-            is_url: is_url(prefix),
-            is_freelink: is_freelink_url(prefix),
-        };
-        (url, last, authored)
-    };
 
     let collected_empty = url.is_empty();
     let leading_space = url.trim_start_matches([' ', '\t']).len() != url.len();
     let url = trim_wikidot_ascii_cow(url);
+    let label_source = label_source.map(trim_wikidot_ascii_cow);
 
     if url.is_empty()
         && parser.settings().layout.legacy()
@@ -202,21 +209,25 @@ fn try_consume_link<'r, 't>(
             },
         );
     }
-    if url.is_empty() {
+    if url.is_empty() && (!parser.settings().layout.legacy() || authored_empty) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     let mut spare_openers = 0usize;
-    let url = if parser.settings().layout.legacy() {
+    let (url, label_source) = if parser.settings().layout.legacy() {
         let stripped = url.trim_start_matches('[');
         spare_openers = url.len() - stripped.len();
         if spare_openers > 0 {
-            Cow::Owned(stripped.to_owned())
+            (
+                Cow::Owned(stripped.to_owned()),
+                label_source
+                    .map(|label| Cow::Owned(label.trim_start_matches('[').to_owned())),
+            )
         } else {
-            url
+            (url, label_source)
         }
     } else {
-        url
+        (url, label_source)
     };
 
     if parser.settings().layout.legacy()
@@ -234,7 +245,9 @@ fn try_consume_link<'r, 't>(
     }
 
     let result = match last.token {
-        Token::RightLink => build_same(parser, url, leading_space, authored, target),
+        Token::RightLink => {
+            build_same(parser, url, label_source, leading_space, authored, target)
+        }
 
         Token::Pipe | Token::TableColumn => build_separate(
             parser,
@@ -291,13 +304,15 @@ fn is_freelink_target(
 fn build_same<'r, 't>(
     parser: &mut Parser<'r, 't>,
     url: Cow<'t, str>,
+    label_source: Option<Cow<'t, str>>,
     leading_space: bool,
     authored: AuthoredUrlFlags,
     target: Option<AnchorTarget>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let freelink = parser.settings().layout.legacy()
         && is_freelink_target(&url, leading_space, authored);
-    let label = match url.clone() {
+    let label_source = label_source.unwrap_or_else(|| url.clone());
+    let label = match label_source {
         Cow::Borrowed(url) => Cow::Borrowed(if freelink {
             strip_fragment(url)
         } else {
@@ -831,19 +846,32 @@ fn transliterate_triple_target(url: &str) -> String {
     transliterated
 }
 
-fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> Cow<'_, str> {
+struct FoldedSlug<'a> {
+    target: Cow<'a, str>,
+    label: Cow<'a, str>,
+}
+
+fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> FoldedSlug<'_> {
     if !url
         .chars()
         .any(|character| is_discarded_control(character) || character == '\u{2019}')
     {
-        return url;
+        return FoldedSlug {
+            target: url.clone(),
+            label: url,
+        };
     }
 
     if authored.is_url || authored.is_freelink || url.starts_with('/') {
-        return discard_wikidot_controls(url);
+        let target = discard_wikidot_controls(url);
+        return FoldedSlug {
+            label: target.clone(),
+            target,
+        };
     }
 
     let mut folded = String::with_capacity(url.len());
+    let mut label = String::with_capacity(url.len());
     let mut in_fragment = false;
     for character in url.chars() {
         if character == '#' {
@@ -852,14 +880,22 @@ fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> Cow<'_
         if in_fragment {
             if !is_discarded_control(character) {
                 folded.push(character);
+                label.push(character);
             }
         } else if is_discarded_control(character) {
             folded.push('-');
-        } else if character != '\u{2019}' {
+            label.push('-');
+        } else if character == '\u{2019}' {
+            label.push(character);
+        } else {
             folded.push(character);
+            label.push(character);
         }
     }
-    Cow::Owned(folded)
+    FoldedSlug {
+        target: Cow::Owned(folded),
+        label: Cow::Owned(label),
+    }
 }
 
 /// Normalizes a transliterated triple-link slug the way live does. With at
@@ -867,6 +903,16 @@ fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> Cow<'_
 /// pipeline already matches live; multi-category targets follow their own
 /// derived rule (`normalize_triple_slug_multi`).
 fn normalize_triple_slug(text: &str) -> String {
+    let stripped = text.trim_start_matches('\u{1b}');
+    let text = if stripped.len() != text.len()
+        && stripped
+            .get(..9)
+            .is_some_and(|prefix| prefix == "_default:")
+    {
+        stripped
+    } else {
+        text
+    };
     if text.matches(':').count() > 1 {
         return normalize_triple_slug_multi(text);
     }
@@ -1228,6 +1274,20 @@ fn parse_link_location<'r, 't>(
     }
 
     if url.starts_with('/') || is_url(&url) {
+        if parser.settings().layout.legacy() && url.starts_with('/') {
+            let (page, anchor) = match url.split_once('#') {
+                Some((page, anchor)) => (page, Some(anchor)),
+                None => (url.as_ref(), None),
+            };
+            if page.contains(':') {
+                let mut lowered = page.to_ascii_lowercase();
+                if let Some(anchor) = anchor {
+                    lowered.push('#');
+                    lowered.push_str(anchor);
+                }
+                url = Cow::Owned(lowered);
+            }
+        }
         if url.contains(' ') {
             url = Cow::Owned(url.replace(' ', "%20"));
         }

@@ -506,6 +506,7 @@ where
     if url.is_empty()
         || url.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES
         || wikidot_link_disposition(&url) != WikidotLinkDisposition::LabelOnly
+        || !wikidot_interwiki_source_valid(&url)
     {
         return None;
     }
@@ -996,6 +997,16 @@ where
         WikidotLinkDisposition::LabelOnly => wikidot_interwiki_url(parser, &url),
         WikidotLinkDisposition::Link | WikidotLinkDisposition::Literal => None,
     };
+    if disposition == WikidotLinkDisposition::LabelOnly
+        && interwiki_url.is_none()
+        && parser
+            .settings()
+            .interwiki
+            .build_ignore_ascii_case(&url)
+            .is_some()
+    {
+        return Err(parser.make_err(ParseErrorKind::InvalidUrl));
+    }
 
     if interwiki_url.is_some() && wikidot_label_has_autolink(parser) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -1027,6 +1038,9 @@ where
         text: label,
         residual_closer,
     } = collect_wikidot_label(parser, link_memo, label_start)?;
+    if disposition == WikidotLinkDisposition::LabelOnly && label.contains('[') {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let label = discard_wikidot_link_label_controls(label);
     let label = if label_start.is_some() {
         trim_wikidot_ascii_end_cow(label)
@@ -1104,6 +1118,9 @@ fn discard_wikidot_link_label_controls<'a>(value: Cow<'a, str>) -> Cow<'a, str> 
 }
 
 fn wikidot_interwiki_url(parser: &Parser<'_, '_>, url: &str) -> Option<String> {
+    if !wikidot_interwiki_source_valid(url) {
+        return None;
+    }
     parser.settings().interwiki.build_ignore_ascii_case(url)
 }
 
@@ -2075,6 +2092,35 @@ fn wikidot_scheme_target_rest_is_visible(rest: &str) -> bool {
                     | b'~'
             )
     })
+}
+
+pub(crate) fn wikidot_interwiki_source_valid(url: &str) -> bool {
+    let Some((prefix, path)) = url.split_once(':') else {
+        return false;
+    };
+    if prefix.is_empty() || path.is_empty() || path.starts_with(':') {
+        return false;
+    }
+    prefix
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.'))
+        && path.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'_' | b'/'
+                        | b'='
+                        | b'&'
+                        | b'~'
+                        | b'#'
+                        | b'.'
+                        | b':'
+                        | b';'
+                        | b'-'
+                        | b'+'
+                        | b'('
+                )
+        })
 }
 
 fn valid_bounded_scheme(scheme: &str) -> bool {

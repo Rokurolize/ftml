@@ -184,6 +184,15 @@ fn try_consume_strikethrough<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if token == Token::DoubleDash
+        && parser.in_wikidot_span_body()
+        && parser
+            .look_ahead(0)
+            .is_some_and(|next| next.token == Token::LeftBlockEnd)
+        && block_name_at(parser.remaining(), 0).eq_ignore_ascii_case("span")
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let in_anchor_body = parser.in_wikidot_anchor_body();
     let vtff_run = if token == Token::DoubleDash && parser.settings().layout.legacy() {
         vertical_control_dash_run_close(parser)

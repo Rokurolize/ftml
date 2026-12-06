@@ -108,7 +108,14 @@ fn push_cell<'t>(
     pending_scopes: &mut PendingInlineScopes,
 ) {
     clip_wikidot_inline_scopes_at_cell_boundary(elements, pending_scopes);
-    let cell = take_cell(elements, cell_start);
+    let mut cell = take_cell(elements, cell_start);
+    if pending_scopes.edge_lead {
+        cell.attributes.insert(
+            crate::tree::WIKIDOT_CELL_EDGE_LEAD_MARKER,
+            Cow::Borrowed(""),
+        );
+        pending_scopes.edge_lead = false;
+    }
     cells.push(cell);
 }
 
@@ -117,6 +124,7 @@ struct PendingInlineScopes {
     spans: usize,
     sizes: usize,
     anchors: usize,
+    edge_lead: bool,
 }
 
 fn clip_wikidot_inline_scopes_at_cell_boundary<'t>(
@@ -1790,6 +1798,13 @@ fn try_consume_inner<'r, 't>(
                             (_, true) => break 'cell std::convert::identity(()),
                             _ => unreachable!("cell boundary must finish row or cell"),
                         }
+                    }
+
+                    (Token::Whitespace, Some(next)) if elements.is_empty() => {
+                        if matches!(next, Token::DoubleDash | Token::Subscript) {
+                            pending_inline_scopes.edge_lead = true;
+                        }
+                        parser.step()?;
                     }
 
                     (Token::Whitespace, _) if elements.is_empty() => {

@@ -254,6 +254,12 @@ where
             claimed_placeholder: None,
         }
     } else if target.contains(':') && !target.contains(']') {
+        if !crate::parsing::rule::impls::link_single::wikidot_interwiki_source_valid(
+            target,
+        ) || label.contains('[')
+        {
+            return None;
+        }
         match parser.settings().interwiki.build_ignore_ascii_case(target) {
             Some(expanded) => Element::Link {
                 ltype: crate::tree::LinkType::Interwiki,
@@ -335,10 +341,7 @@ where
     if url.is_empty() {
         return None;
     }
-    if url
-        .split_once(':')
-        .is_some_and(|(_, path)| path.starts_with(':'))
-    {
+    if !crate::parsing::rule::impls::link_single::wikidot_interwiki_source_valid(&url) {
         return None;
     }
     let expanded = attempt.settings().interwiki.build(&url)?;

@@ -1,0 +1,54 @@
+{
+  "elements": [
+    {
+      "element": "table",
+      "data": {
+        "type": "simple",
+        "attributes": {},
+        "rows": [
+          {
+            "attributes": {},
+            "cells": [
+              {
+                "header": false,
+                "column-span": 1,
+                "align": null,
+                "attributes": {
+                  "data-ftml-cell-edge-lead": ""
+                },
+                "elements": [
+                  {
+                    "element": "text",
+                    "data": ",,"
+                  },
+                  {
+                    "element": "text",
+                    "data": "a"
+                  }
+                ]
+              },
+              {
+                "header": false,
+                "column-span": 1,
+                "align": null,
+                "attributes": {
+                  "data-ftml-cell-edge-lead": ""
+                },
+                "elements": [
+                  {
+                    "element": "text",
+                    "data": ",,"
+                  },
+                  {
+                    "element": "text",
+                    "data": "b"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

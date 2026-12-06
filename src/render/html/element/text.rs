@@ -170,16 +170,44 @@ fn escape_wikidot_email(text: &str) -> String {
     escaped
 }
 
-pub struct CodeDisplay {
+pub struct CodeDisplay<'a> {
+    pub name: Option<&'a str>,
     pub show_lines: bool,
     pub show_link: bool,
+}
+
+fn valid_code_link_name(name: &str) -> bool {
+    const MAX_CODE_LINK_NAME_CHARS: usize = 32;
+
+    !name.is_empty()
+        && name.chars().count() <= MAX_CODE_LINK_NAME_CHARS
+        && !name.chars().all(|c| c.is_ascii_digit())
+}
+
+fn code_link_url(ctx: &mut HtmlContext, name: Option<&str>) -> Option<String> {
+    let name = name.filter(|name| valid_code_link_name(name))?;
+
+    if ctx.info().page.is_empty() || !ctx.claim_code_block_name(name) {
+        return None;
+    }
+
+    let info = ctx.info();
+    let page = info.page.as_ref();
+    let full_slug = match info.category.as_deref() {
+        Some(category) if !category.is_empty() && category != "_default" => {
+            format!("{category}:{page}")
+        }
+        _ => page.to_owned(),
+    };
+
+    Some(normalize_href(&format!("/local--code/{full_slug}/{name}"), None).into_owned())
 }
 
 pub fn render_code(
     ctx: &mut HtmlContext,
     language: Option<&str>,
     contents: &str,
-    display: CodeDisplay,
+    display: CodeDisplay<'_>,
     open_elements: &[Element],
     label_spans: &[AttributeMap],
     format_wrappers: &[crate::tree::InlineFormatKind],
@@ -188,8 +216,6 @@ pub fn render_code(
         "Rendering code block (language {})",
         language.unwrap_or("<none>"),
     );
-    let index = ctx.next_code_snippet_index();
-    let code_url = ctx.handle().post_code(index, contents);
 
     if ctx.layout().legacy() {
         render_wikidot_code(
@@ -203,7 +229,7 @@ pub fn render_code(
         return;
     }
 
-    let code_url = normalize_href(&code_url, None);
+    let code_url = code_link_url(ctx, display.name).filter(|_| display.show_link);
 
     let class = {
         let mut class = format!("wj-code wj-language-{}", language.unwrap_or("none"));
@@ -244,14 +270,14 @@ pub fn render_code(
                         ))
                         .contents(language.unwrap_or(""));
 
-                    if display.show_link {
+                    if let Some(code_url) = &code_url {
                         ctx.html()
                             .a()
                             .attr(attr!(
                                 "class" => "wj-code-link",
-                                "href" => &code_url,
+                                "href" => code_url,
                             ))
-                            .contents(&code_url);
+                            .contents(code_url);
                     }
                 });
 
@@ -482,7 +508,46 @@ fn render_code_span_contents(
 
 #[cfg(test)]
 mod tests {
+    use super::valid_code_link_name;
     use super::wikidot_obfuscated_email;
+    use crate::data::{PageInfo, ScoreValue};
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use std::borrow::Cow;
+
+    fn render_code_page(
+        source: &str,
+        page: &str,
+        category: Option<&str>,
+        layout: Layout,
+    ) -> String {
+        let info = PageInfo {
+            page: Cow::Borrowed(page),
+            category: category.map(Cow::Borrowed),
+            site: Cow::Borrowed("sandbox"),
+            title: Cow::Borrowed("Title"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("default"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &info, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+        HtmlRender.render(&tree, &info, &settings).body
+    }
+
+    fn render_named_code(name: &str, category: Option<&str>) -> String {
+        render_code_page(
+            &format!("[[code name=\"{name}\"]]x[[/code]]"),
+            "some-page",
+            category,
+            Layout::Wikijump,
+        )
+    }
 
     #[test]
     fn wikidot_email_obfuscation_reverses_local_and_domain_independently() {
@@ -491,5 +556,139 @@ mod tests {
             "moc.todikiw|troppus#moc.todikiw|troppus",
         );
         assert_eq!(wikidot_obfuscated_email("not-an-email"), "not-an-email");
+    }
+
+    #[test]
+    fn named_code_link_uses_uncategorized_page_slug() {
+        let html = render_named_code("Alpha Block", None);
+
+        assert!(
+            html.contains(
+                r#"<a class="wj-code-link" href="/local--code/some-page/alpha-block">/local--code/some-page/alpha-block</a>"#
+            ),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn named_code_link_uses_real_category_full_slug() {
+        let html = render_named_code("Alpha Block", Some("scp"));
+
+        assert!(
+            html.contains(r#"href="/local--code/scp:some-page/alpha-block""#),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn named_code_link_treats_default_category_as_uncategorized() {
+        let html = render_named_code("Alpha Block", Some("_default"));
+
+        assert!(
+            html.contains(r#"href="/local--code/some-page/alpha-block""#),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn unnamed_code_block_has_no_link() {
+        let html =
+            render_code_page("[[code]]x[[/code]]", "some-page", None, Layout::Wikijump);
+
+        assert!(html.contains("wj-code-panel"), "{html}");
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn code_link_suppressed_when_show_link_is_false() {
+        let html = render_code_page(
+            "[[code name=\"alpha\" link=\"false\"]]x[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikijump,
+        );
+
+        assert!(html.contains("wj-code-panel"), "{html}");
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn ineligible_code_link_names_have_no_link() {
+        for name in ["", "12345", &"a".repeat(33)] {
+            let html = render_named_code(name, None);
+            assert!(!html.contains("wj-code-link"), "{name:?}: {html}");
+        }
+    }
+
+    #[test]
+    fn code_link_name_accepts_thirty_two_characters() {
+        let name = "a".repeat(32);
+        let html = render_named_code(&name, None);
+
+        assert!(
+            html.contains(&format!(r#"href="/local--code/some-page/{name}""#)),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn code_link_name_length_counts_unicode_characters() {
+        assert!(valid_code_link_name(&"é".repeat(32)));
+        assert!(!valid_code_link_name(&"é".repeat(33)));
+    }
+
+    #[test]
+    fn duplicate_code_link_names_only_first_block_links() {
+        let html = render_code_page(
+            "[[code name=\"dup\"]]a[[/code]]\n[[code name=\"dup\"]]b[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikijump,
+        );
+
+        assert_eq!(html.matches("wj-code-panel").count(), 2, "{html}");
+        assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+        assert!(
+            html.contains(r#"href="/local--code/some-page/dup""#),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn linkless_first_duplicate_code_link_name_suppresses_later_link() {
+        let html = render_code_page(
+            "[[code name=\"dup\" link=\"false\"]]a[[/code]]\n[[code name=\"dup\"]]b[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikijump,
+        );
+
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn legacy_code_block_has_no_native_link() {
+        let html = render_code_page(
+            "[[code name=\"alpha\"]]x[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikidot,
+        );
+
+        assert!(html.contains("<div class=\"code\">"), "{html}");
+        assert!(!html.contains("wj-code-panel"), "{html}");
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn named_code_link_requires_a_page_slug() {
+        let html = render_code_page(
+            "[[code name=\"alpha\"]]x[[/code]]",
+            "",
+            None,
+            Layout::Wikijump,
+        );
+
+        assert!(!html.contains("wj-code-link"), "{html}");
     }
 }

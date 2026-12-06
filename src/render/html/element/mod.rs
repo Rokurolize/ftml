@@ -491,7 +491,7 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::Code(CodeBlock {
             contents,
             language,
-            name: _,
+            name,
             show_lines,
             show_link,
             wikidot_block_open_elements,
@@ -502,6 +502,7 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             ref_cow!(language),
             contents,
             CodeDisplay {
+                name: ref_cow!(name),
                 show_lines: show_lines.unwrap_or(true),
                 show_link: show_link.unwrap_or(true),
             },

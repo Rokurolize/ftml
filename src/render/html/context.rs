@@ -41,7 +41,7 @@ use crate::tree::{
 };
 use crate::url::{HrefKind, classify_href, normalize_href};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -75,6 +75,7 @@ where
     table_of_contents_html_range: Option<Range<usize>>,
 
     code_snippet_index: NonZeroUsize,
+    code_block_names: HashSet<String>,
     table_of_contents_index: Incrementer,
     equation_index: NonZeroUsize,
     rendering_wikidot_bibliography: bool,
@@ -184,6 +185,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             pages_exists: HashMap::new(),
             table_of_contents_html_range: None,
             code_snippet_index: NonZeroUsize::new(1).unwrap(),
+            code_block_names: HashSet::new(),
             table_of_contents_index: settings.id_indexer(),
             equation_index: NonZeroUsize::new(1).unwrap(),
             rendering_wikidot_bibliography: false,
@@ -351,6 +353,16 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     pub fn next_code_snippet_index(&mut self) -> NonZeroUsize {
         let next = NonZeroUsize::new(self.code_snippet_index.get() + 1).unwrap();
         std::mem::replace(&mut self.code_snippet_index, next)
+    }
+
+    /// Returns whether this is the first rendered code block to claim `name`.
+    ///
+    /// The page-scoped code block store keeps the first block with a given
+    /// name and drops later duplicates, so only the first claimant may emit a
+    /// link. Blocks hidden from the render still occupy the store's name, so
+    /// render-order claiming is an approximation of the store's source order.
+    pub fn claim_code_block_name(&mut self, name: &str) -> bool {
+        self.code_block_names.insert(name.to_owned())
     }
 
     #[inline]

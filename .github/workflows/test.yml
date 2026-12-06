@@ -88,6 +88,40 @@ jobs:
           RUSTC_WRAPPER: sccache
         run: cargo test --doc
 
+  docs:
+    name: Documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the head
+        uses: actions/checkout@v7
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel"
+          rustup default "$channel"
+          rustup show active-toolchain
+
+      - name: Start sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Cache the Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ hashFiles('rust-toolchain.toml') }}
+          restore-keys: cargo-registry-
+
+      - name: Build the documentation
+        env:
+          RUSTC_WRAPPER: sccache
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps
+
   clippy:
     name: Clippy (release tier)
     runs-on: ubuntu-latest

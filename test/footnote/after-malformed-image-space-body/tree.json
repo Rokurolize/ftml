@@ -1,0 +1,164 @@
+{
+    "elements": [
+        {
+            "element": "collapsible",
+            "data": {
+                "elements": [
+                    {
+                        "element": "image",
+                        "data": {
+                            "source": {
+                                "type": "direct",
+                                "data": {
+                                    "type": "url",
+                                    "data": "https://scp-wiki.wikidot.com/local--files/x/a.png"
+                                }
+                            },
+                            "link": null,
+                            "alignment": null,
+                            "attributes": {},
+                            "target": null
+                        }
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "[["
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "imagehttps"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": ":"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "//"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "scp"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "-"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "wiki"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "."
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "wikidot"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "."
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "com"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "/"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "local"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "—"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "files"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "/"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "x"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "/"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "b"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "."
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "png"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "]]"
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "footnote",
+                                    "data": 1
+                                }
+                            ]
+                        }
+                    }
+                ],
+                "attributes": {},
+                "start-open": false,
+                "show-text": "s",
+                "hide-text": "h",
+                "show-top": true,
+                "show-bottom": true
+            }
+        }
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "text",
+                "data": "note"
+            },
+            {
+                "element": "text",
+                "data": " "
+            },
+            {
+                "element": "text",
+                "data": "text"
+            }
+        ]
+    ],
+    "needs-footnote-block": true
+}

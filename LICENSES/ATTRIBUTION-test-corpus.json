@@ -599,6 +599,24 @@
         "test--math--fake-link-close-in-anchor-label-attributed",
         "test--math--hold-fake-link-no-closer"
       ]
+    },
+    {
+      "id": "footnote-after-malformed-image-boundary",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "muse-probe-lv01-04-20261206-lv03-batch"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "The fixture input is the synthetic probe source; no page prose was carried into it.",
+      "cases": [
+        "test--footnote--after-malformed-image-space-body"
+      ]
     }
   ]
 }

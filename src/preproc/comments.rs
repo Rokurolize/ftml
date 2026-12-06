@@ -133,6 +133,26 @@ fn elide_comment_only_lines(text: &mut String) {
             continue;
         }
 
+        if let Some(run) = table_comment_run(
+            text,
+            line_start,
+            &literal_regions,
+            &block_name_comments,
+            &spec_comments,
+            &code_closer_comments,
+        ) && copied_until <= run.break_before_start
+        {
+            output.push_str(&text[copied_until..run.break_before_start]);
+            for remainder in &run.remainders {
+                output.push_str(&text[remainder.clone()]);
+            }
+            output.push_str(&text[run.trailing_break.clone()]);
+            copied_until = run.resume;
+            scan = run.resume;
+            removed = true;
+            continue;
+        }
+
         let bytes = text.as_bytes();
         let mut end = close;
         if bytes.get(end) == Some(&b'\r') {
@@ -161,6 +181,94 @@ fn elide_comment_only_lines(text: &mut String) {
     if removed {
         output.push_str(&text[copied_until..]);
         *text = output;
+    }
+}
+
+struct TableCommentRun {
+    break_before_start: usize,
+    remainders: Vec<std::ops::Range<usize>>,
+    trailing_break: std::ops::Range<usize>,
+    resume: usize,
+}
+
+fn table_comment_run(
+    text: &str,
+    run_start: usize,
+    literal_regions: &LiteralRegionIndex,
+    block_name_comments: &BTreeSet<usize>,
+    spec_comments: &BTreeSet<usize>,
+    code_closer_comments: &BTreeSet<usize>,
+) -> Option<TableCommentRun> {
+    let previous_start = previous_line_start(text, run_start)?;
+    if !text[previous_start..].starts_with("||") {
+        return None;
+    }
+    let break_before_start = line_break_start(text, run_start)?;
+    let mut remainders = Vec::new();
+    let mut cursor = run_start;
+    let (trailing_break, resume) = loop {
+        if !text[cursor..].starts_with("[!--")
+            || literal_regions.contains(cursor)
+            || block_name_comments.contains(&cursor)
+            || spec_comments.contains(&cursor)
+            || code_closer_comments.contains(&cursor)
+        {
+            return None;
+        }
+        let close = comment_close_end(text, cursor + "[!--".len(), literal_regions)?;
+        if comment_contains_iftags_head(&text[cursor..close])
+            || has_raw_escape(&text[cursor..close])
+        {
+            return None;
+        }
+        let content_end = text[close..]
+            .find('\n')
+            .map_or(text.len(), |offset| close + offset);
+        let mut remainder_end = content_end;
+        if remainder_end > close && text.as_bytes()[remainder_end - 1] == b'\r' {
+            remainder_end -= 1;
+        }
+        if !text[close..remainder_end]
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t'))
+        {
+            return None;
+        }
+        remainders.push(close..remainder_end);
+        if content_end == text.len() {
+            return None;
+        }
+        let next = content_end + 1;
+        if text[next..].starts_with("||") {
+            break (content_end..next, next);
+        }
+        cursor = next;
+    };
+    if remainders.iter().all(std::ops::Range::is_empty) {
+        return None;
+    }
+    Some(TableCommentRun {
+        break_before_start,
+        remainders,
+        trailing_break,
+        resume,
+    })
+}
+
+fn previous_line_start(text: &str, line_start: usize) -> Option<usize> {
+    let before = text.get(..line_start.checked_sub(1)?)?;
+    Some(before.rfind('\n').map_or(0, |newline| newline + 1))
+}
+
+fn line_break_start(text: &str, line_start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if line_start >= 2 && bytes[line_start - 2] == b'\r' && bytes[line_start - 1] == b'\n'
+    {
+        Some(line_start - 2)
+    } else if line_start >= 1 && bytes[line_start - 1] == b'\n' {
+        Some(line_start - 1)
+    } else {
+        None
     }
 }
 
@@ -899,5 +1007,59 @@ mod tests {
         assert!(!comment_leaves_iftags_opener_unmatched(
             "[!-- [[/iftags]] note --]",
         ));
+    }
+
+    #[test]
+    fn table_comment_trailing_space_line_joins_the_previous_row() {
+        let mut source =
+            "||~ A ||~ B ||\n|| x || y ||\n[!-- hidden --] \n|| q || r ||\n".to_owned();
+
+        substitute_wikidot(&mut source);
+
+        assert_eq!(source, "||~ A ||~ B ||\n|| x || y || \n|| q || r ||\n",);
+    }
+
+    #[test]
+    fn table_comment_trailing_tab_line_joins_the_previous_row() {
+        let mut source =
+            "||~ A ||~ B ||\n|| x || y ||\n[!-- hidden --]\t\n|| q || r ||\n".to_owned();
+
+        substitute_wikidot(&mut source);
+
+        assert_eq!(source, "||~ A ||~ B ||\n|| x || y ||\t\n|| q || r ||\n",);
+    }
+
+    #[test]
+    fn table_comment_run_joins_through_repeated_comment_lines() {
+        let mut source = concat!(
+            "|| a ||\n",
+            "[!-- first --]\n",
+            "[!-- second --] \n",
+            "[!-- third --]\n",
+            "|| b ||\n",
+        )
+        .to_owned();
+
+        substitute_wikidot(&mut source);
+
+        assert_eq!(source, "|| a || \n|| b ||\n");
+    }
+
+    #[test]
+    fn table_comment_trailing_space_without_a_following_row_stays_for_the_parser() {
+        let mut source = "|| a ||\n[!-- c --] \nplain\n".to_owned();
+
+        substitute_wikidot(&mut source);
+
+        assert_eq!(source, "|| a ||\n[!-- c --] \nplain\n");
+    }
+
+    #[test]
+    fn paragraph_comment_trailing_space_stays_for_the_parser() {
+        let mut source = "x\n[!-- c --] \nz".to_owned();
+
+        substitute_wikidot(&mut source);
+
+        assert_eq!(source, "x\n[!-- c --] \nz");
     }
 }

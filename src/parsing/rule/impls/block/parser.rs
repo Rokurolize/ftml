@@ -2395,10 +2395,17 @@ where
     /// physical line, allowing indentation and blockquote prefixes. A closer
     /// wrapped in inline markup is literal body text on live Wikidot.
     fn wikidot_module_closer_starts_line(&self) -> bool {
-        if self.current().token != Token::LeftBlockEnd {
+        let closer = if self.current().token == Token::LeftBlockEnd {
+            self.current()
+        } else if self.current().token == Token::LineBreak {
+            match self.look_ahead(0) {
+                Some(token) if token.token == Token::LeftBlockEnd => token,
+                _ => return false,
+            }
+        } else {
             return false;
-        }
-        let start = self.current().span.start;
+        };
+        let start = closer.span.start;
         let source = self.full_text().inner();
         let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
         source[line_start..start]

@@ -31,7 +31,6 @@ mod depth;
 mod element_condition;
 mod error;
 mod footnote;
-mod heading;
 mod hidden_body;
 mod inline_format;
 mod inline_scope;
@@ -602,12 +601,6 @@ where
                         Some(&mut bibliographies),
                         parsed.wikidot_row_suffix,
                     );
-                if inline_scope::scan_tree_features(&elements)
-                    & inline_scope::TREE_FEAT_HEADER
-                    != 0
-                {
-                    heading::normalize_wikidot_headings(&mut elements);
-                }
                 inline_format::lower_wikidot_root_dash_runs(&mut elements);
                 for footnote in &mut footnotes {
                     inline_scope::lower_wikidot_inline_size_scopes_inline(

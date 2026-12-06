@@ -10,7 +10,8 @@
         "src/render/html/element/bibliography.rs",
         "src/render/html/element/math.rs",
         "src/render/html/element/tabs.rs",
-        "src/render/html/mod.rs"
+        "src/render/html/mod.rs",
+        "src/tree/equation_order.rs"
       ],
       "formalDirs": ["verification/render/walk/"],
       "proofs": ["mutations", "scratches"],

@@ -23,6 +23,7 @@ use crate::non_empty_vec::NonEmptyVec;
 use crate::render::{Handle, SHARED_HANDLE, UserInfoResolver};
 use crate::settings::WikitextSettings;
 use crate::tree::{Bibliography, BibliographyList, Element, VariableScopes};
+use std::collections::HashMap;
 use std::fmt::{self, Write};
 use std::mem;
 use std::num::NonZeroUsize;
@@ -63,6 +64,8 @@ where
     footnote_index: NonZeroUsize,
 
     title_mode: bool,
+
+    title_equation_numbers: Option<&'e HashMap<String, NonZeroUsize>>,
 }
 
 impl<'i, 'h, 'e, 't> TextContext<'i, 'h, 'e, 't>
@@ -95,7 +98,21 @@ where
             equation_index: NonZeroUsize::new(1).unwrap(),
             footnote_index: NonZeroUsize::new(1).unwrap(),
             title_mode: false,
+            title_equation_numbers: None,
         }
+    }
+
+    #[inline]
+    pub fn set_title_equation_numbers(
+        &mut self,
+        numbers: &'e HashMap<String, NonZeroUsize>,
+    ) {
+        self.title_equation_numbers = Some(numbers);
+    }
+
+    #[inline]
+    pub fn title_equation_number(&self, name: &str) -> Option<NonZeroUsize> {
+        self.title_equation_numbers?.get(name).copied()
     }
 
     #[inline]

@@ -19,7 +19,7 @@
  */
 
 use super::prelude::*;
-use crate::tree::{AnchorTarget, AttributeMap, ListItem, PartialElement, SyntaxTree};
+use crate::tree::{AnchorTarget, AttributeMap, PartialElement, SyntaxTree};
 use cfg_if::cfg_if;
 use std::num::NonZeroUsize;
 
@@ -66,10 +66,9 @@ pub fn render_math_block(ctx: &mut HtmlContext, block: MathBlockRender<'_, '_>) 
 
     let index = assigned_index.unwrap_or_else(|| ctx.next_equation_index());
     if ctx.layout().legacy() {
-        if let Some(name) = name
-            && ctx.get_named_equation(name).is_none()
-        {
-            ctx.register_named_equation(name, index);
+        let equation_name = name.unwrap_or("");
+        if ctx.get_named_equation(equation_name).is_none() {
+            ctx.register_named_equation(equation_name, index);
         }
         render_wikidot_math_block(
             ctx,
@@ -342,7 +341,7 @@ pub fn render_math_inline(ctx: &mut HtmlContext, latex_source: &str) {
             .attr(attr!("class" => "math-inline"))
             .inner(|ctx| {
                 ctx.push_raw('$');
-                ctx.push_escaped_text(latex_source);
+                ctx.push_escaped(latex_source);
                 ctx.push_raw('$');
             });
         return;
@@ -688,189 +687,26 @@ pub fn render_equation_reference(ctx: &mut HtmlContext, name: &str) {
         });
 }
 
-/// Pre-register every named Wikidot equation in render order.
+/// Pre-register every Wikidot equation in render order so forward
+/// `[[eref]]` references resolve to the numbers the renderer assigns.
 ///
-/// Rendering numbers equations as they are visited, so an `[[eref]]`
-/// placed before its `[[math]]` cannot resolve in a single pass. This
-/// walk visits the tree in exactly the order the renderer does (including
-/// footnote and bibliography bodies at their blocks) and records each
-/// name, so forward references resolve to the same numbers the renderer
-/// then assigns. Later rendering re-registers the same values.
 /// Live Wikidot numbers `[[math]]` blocks in source order: its math rule runs
 /// before the footnote rule moves footnote bodies to the footer, so a body's
 /// equations take their numbers at the footnote reference.
 pub fn preregister_wikidot_equations(ctx: &mut HtmlContext, tree: &SyntaxTree) {
-    let mut index = NonZeroUsize::new(1).unwrap();
-    let mut footnote_walked = vec![false; ctx.footnotes().len()];
-    preregister_wikidot_equation_slices(
-        ctx,
-        tree,
-        &[&tree.elements],
-        &mut index,
-        &mut footnote_walked,
+    let order = crate::tree::wikidot_equation_order(
+        &tree.elements,
+        ctx.footnotes(),
+        &tree.bibliographies,
+        tree.needs_footnote_block,
     );
-    if tree.needs_footnote_block {
-        let bodies: Vec<&[Element]> = ctx
-            .footnotes()
-            .iter()
-            .zip(&footnote_walked)
-            .filter(|(_, walked)| !**walked)
-            .map(|(body, _)| body.as_slice())
-            .collect();
-        preregister_wikidot_equation_slices(
-            ctx,
-            tree,
-            &bodies,
-            &mut index,
-            &mut footnote_walked,
-        );
+    for (name, index) in order.named {
+        ctx.register_named_equation(&name, index);
     }
-    ctx.continue_equation_index_at(index);
-}
-
-fn preregister_wikidot_equation_slices(
-    ctx: &mut HtmlContext,
-    tree: &SyntaxTree,
-    initial: &[&[Element<'_>]],
-    index: &mut NonZeroUsize,
-    footnote_walked: &mut [bool],
-) {
-    let mut stack: Vec<(&[Element], usize)> =
-        initial.iter().rev().map(|slice| (*slice, 0)).collect();
-    while let Some((elements, position)) = stack.pop() {
-        let Some(element) = elements.get(position) else {
-            continue;
-        };
-        stack.push((elements, position + 1));
-        match element {
-            Element::Container(container) => stack.push((container.elements(), 0)),
-            Element::Table(table) => {
-                let mut cells = Vec::new();
-                for row in &table.rows {
-                    for cell in &row.cells {
-                        cells.push(cell.elements.as_slice());
-                    }
-                }
-                for slice in cells.into_iter().rev() {
-                    stack.push((slice, 0));
-                }
-            }
-            Element::TabView(tabs) => {
-                for tab in tabs.iter().rev() {
-                    stack.push((tab.elements(), 0));
-                }
-            }
-            Element::Anchor { elements, .. } => stack.push((elements.as_slice(), 0)),
-            Element::List { items, .. } => {
-                for item in items.iter().rev() {
-                    match item {
-                        ListItem::Elements { elements, .. } => {
-                            stack.push((elements.as_slice(), 0));
-                        }
-                        ListItem::SubList { element } => {
-                            stack.push((std::slice::from_ref(&**element), 0));
-                        }
-                    }
-                }
-            }
-            Element::DefinitionList(items) => {
-                for item in items.iter().rev() {
-                    stack.push((item.value_elements.as_slice(), 0));
-                    stack.push((item.key_elements.as_slice(), 0));
-                }
-            }
-            Element::Collapsible {
-                elements,
-                unfolded_tail_start,
-                wikidot_block_open_elements,
-                ..
-            } => {
-                let (elements, unfolded_tail) =
-                    super::collapsible::wikidot_collapsible_body_slices(
-                        elements,
-                        *unfolded_tail_start,
-                    );
-                stack.push((unfolded_tail, 0));
-                stack.push((elements, 0));
-                stack.push((wikidot_block_open_elements.as_slice(), 0));
-            }
-            Element::WikidotBlockFrame { children, .. } => {
-                stack.push((children.as_slice(), 0))
-            }
-            Element::Color { elements, .. } => stack.push((elements.as_slice(), 0)),
-            Element::Include { elements, .. } => stack.push((elements.as_slice(), 0)),
-            Element::Footnote(reference) => {
-                let number = reference.index;
-                if let Some(walked) = number
-                    .checked_sub(1)
-                    .and_then(|slot| footnote_walked.get_mut(slot))
-                    && !*walked
-                {
-                    *walked = true;
-                    stack.push((ctx.footnotes()[number - 1].as_slice(), 0));
-                }
-            }
-            Element::FootnoteBlock { .. } => {
-                for (body, walked) in
-                    ctx.footnotes().iter().zip(footnote_walked.iter_mut()).rev()
-                {
-                    if !*walked {
-                        *walked = true;
-                        stack.push((body.as_slice(), 0));
-                    }
-                }
-            }
-            Element::BibliographyBlock {
-                index: block_index, ..
-            } => {
-                if let Some(bibliography) = tree.bibliographies.slice().get(*block_index)
-                {
-                    for (_, elements) in bibliography.slice().iter().rev() {
-                        stack.push((elements.as_slice(), 0));
-                    }
-                }
-            }
-            Element::Math { name, .. } => {
-                if let Some(name) = name {
-                    ctx.register_named_equation(name, *index);
-                }
-                ctx.assign_wikidot_equation_number(
-                    std::ptr::from_ref(element) as usize,
-                    *index,
-                );
-                *index = NonZeroUsize::new(index.get() + 1).unwrap();
-            }
-            Element::Partial(partial) => match partial {
-                PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
-                    stack.push((elements.as_slice(), 0));
-                }
-                PartialElement::ListItem(ListItem::SubList { element }) => {
-                    stack.push((std::slice::from_ref(&**element), 0));
-                }
-                PartialElement::TableRow(row) => {
-                    let mut cells = Vec::new();
-                    for cell in &row.cells {
-                        cells.push(cell.elements.as_slice());
-                    }
-                    for slice in cells.into_iter().rev() {
-                        stack.push((slice, 0));
-                    }
-                }
-                PartialElement::TableCell(cell) => {
-                    stack.push((cell.elements.as_slice(), 0))
-                }
-                PartialElement::WikidotFoster(elements) => {
-                    stack.push((elements.as_slice(), 0))
-                }
-                PartialElement::Tab(tab) => stack.push((tab.elements.as_slice(), 0)),
-                PartialElement::RubyText(ruby_text) => {
-                    stack.push((ruby_text.elements.as_slice(), 0));
-                }
-                _ => {}
-            },
-            _ => {}
-        }
+    for (element, index) in order.assigned {
+        ctx.assign_wikidot_equation_number(element, index);
     }
+    ctx.continue_equation_index_at(order.next);
 }
 
 #[cfg(all(test, feature = "mathml"))]

@@ -266,6 +266,8 @@ where
                 if wikidot_image_block_opens(parser) {
                     suppress_formula = true;
                     parser.mark_wikidot_math_image_occupied();
+                } else if wikidot_date_block_opens(parser) {
+                    suppress_formula = true;
                 } else if let Some((name, actionable)) =
                     wikidot_math_inline_block_open(parser)
                     && actionable
@@ -402,6 +404,34 @@ where
     Some((name_owned, actionable))
 }
 
+fn wikidot_date_block_opens(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let Some(rest) = source[parser.current().span.start..].strip_prefix("[[date") else {
+        return false;
+    };
+    let trimmed =
+        rest.trim_start_matches(|character: char| character.is_ascii_whitespace());
+    if trimmed.len() == rest.len() {
+        return false;
+    }
+    if trimmed.starts_with("]]") {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut index = usize::from(bytes.first() == Some(&b'-'));
+    let digits_start = index;
+    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        index += 1;
+    }
+    if index == digits_start {
+        return false;
+    }
+    let after_number = &trimmed[index..];
+    after_number.starts_with("]]")
+        || (after_number.starts_with(|character: char| character.is_ascii_whitespace())
+            && after_number.contains("]]"))
+}
+
 fn wikidot_image_block_opens<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
@@ -474,6 +504,46 @@ mod tests {
     use crate::render::Render;
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn date_block_inside_inline_math_suppresses_formula() {
+        for source in [
+            "[[$x [[date 0]] y$]]",
+            "[[$x [[date ]] y$]]",
+            "[[$x [[date -5 format=\"%Y\"]] y$]]",
+        ] {
+            assert_eq!(
+                render(source),
+                "<p><span class=\"math-inline\">$$</span></p>",
+                "{source}",
+            );
+        }
+
+        for source in [
+            "[[$x [[date]] y$]]",
+            "[[$x [[date 2020-01-01]] y$]]",
+            "[[$x [[date abc]] y$]]",
+        ] {
+            let html = render(source);
+            assert!(!html.contains("$$"), "{source}: {html}");
+        }
+    }
+
+    #[test]
+    fn inline_math_escapes_apostrophe() {
+        assert_eq!(
+            render("[[$ a'b $]]"),
+            "<p><span class=\"math-inline\">$a&#39;b$</span></p>",
+        );
+    }
 
     #[test]
     fn unclosed_math_in_discarded_iftags_does_not_poison_outer_math() {

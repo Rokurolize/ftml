@@ -525,12 +525,28 @@ where
     let html_blocks = parsed.html_blocks;
     let code_blocks = parsed.code_blocks;
     let mut table_of_contents_depths = parsed.table_of_contents_depths;
+    let equation_numbers = match &result {
+        Ok(success) => {
+            let needs_footnote_block =
+                !parsed.footnotes.is_empty() && !parsed.has_footnote_block;
+            crate::tree::wikidot_equation_order(
+                &success.item,
+                &parsed.footnotes,
+                &parsed.bibliographies,
+                needs_footnote_block,
+            )
+            .named
+        }
+        Err(_) => std::collections::HashMap::new(),
+    };
     toc_labels::derive_labels(
         parsed.toc_label_elements,
         &mut table_of_contents_depths,
         page_info,
         settings,
         user_info,
+        &equation_numbers,
+        &parsed.bibliographies,
     );
     let mut footnotes = parsed.footnotes;
     let mut has_footnote_block = parsed.has_footnote_block;

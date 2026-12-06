@@ -1,9 +1,11 @@
 use crate::data::PageInfo;
 use crate::render::UserInfoResolver;
-use crate::render::text::TextRender;
+use crate::render::text::{TextRender, TitleRefs};
 use crate::settings::WikitextSettings;
-use crate::tree::Element;
+use crate::tree::{BibliographyList, Element};
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::num::NonZeroUsize;
 
 const LABEL_BOUNDARY: char = '\u{ffff}';
 
@@ -25,6 +27,8 @@ pub(crate) fn derive_labels<'t>(
     page_info: &PageInfo,
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
+    equation_numbers: &HashMap<String, NonZeroUsize>,
+    bibliographies: &BibliographyList<'t>,
 ) {
     if !settings.layout.legacy() || raw.is_empty() || raw.len() != depths.len() {
         return;
@@ -43,8 +47,16 @@ pub(crate) fn derive_labels<'t>(
     }
 
     crate::parsing::inline_format::normalize_wikidot_inline_formats(&mut combined);
-    let rendered = TextRender.render_partial_title_with_user_info(
-        &combined, page_info, settings, 0, user_info,
+    let rendered = TextRender.render_partial_title_with_refs(
+        &combined,
+        page_info,
+        settings,
+        0,
+        user_info,
+        TitleRefs {
+            equation_numbers,
+            bibliographies,
+        },
     );
     let pieces = rendered.split(LABEL_BOUNDARY).collect::<Vec<_>>();
     if pieces.len() != raw.len() {

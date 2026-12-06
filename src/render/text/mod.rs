@@ -30,9 +30,22 @@ use crate::tree::{
     BibliographyList, Element, SyntaxTree, elements_require_bounded_tree_stack,
     run_on_bounded_tree_stack, tree_requires_bounded_tree_stack,
 };
+use std::collections::HashMap;
+use std::num::NonZeroUsize;
 
 #[derive(Debug)]
 pub struct TextRender;
+
+#[derive(Debug)]
+pub struct TitleRefs<'a, 't> {
+    pub equation_numbers: &'a HashMap<String, NonZeroUsize>,
+    pub bibliographies: &'a BibliographyList<'t>,
+}
+
+enum TextRenderMode<'a, 't> {
+    Plain,
+    Title(TitleRefs<'a, 't>),
+}
 
 impl TextRender {
     pub fn render_partial(
@@ -47,8 +60,8 @@ impl TextRender {
             page_info,
             settings,
             wikitext_len,
-            false,
             &Handle,
+            TextRenderMode::Plain,
         )
     }
 
@@ -79,13 +92,37 @@ impl TextRender {
         wikitext_len: usize,
         user_info: &dyn UserInfoResolver,
     ) -> String {
+        let equation_numbers = HashMap::new();
+        let bibliographies = BibliographyList::new();
+        self.render_partial_title_with_refs(
+            elements,
+            page_info,
+            settings,
+            wikitext_len,
+            user_info,
+            TitleRefs {
+                equation_numbers: &equation_numbers,
+                bibliographies: &bibliographies,
+            },
+        )
+    }
+
+    pub fn render_partial_title_with_refs(
+        &self,
+        elements: &[Element],
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        wikitext_len: usize,
+        user_info: &dyn UserInfoResolver,
+        refs: TitleRefs<'_, '_>,
+    ) -> String {
         let rendered = self.render_partial_mode(
             elements,
             page_info,
             settings,
             wikitext_len,
-            true,
             user_info,
+            TextRenderMode::Title(refs),
         );
         // Live Wikidot builds the table-of-contents entry from the heading's
         // rendered text with whitespace collapsed and the ends trimmed, so
@@ -103,17 +140,24 @@ impl TextRender {
         page_info: &PageInfo,
         settings: &WikitextSettings,
         wikitext_len: usize,
-        title: bool,
         user_info: &dyn UserInfoResolver,
+        mode: TextRenderMode<'_, '_>,
     ) -> String {
         let bibliographies = BibliographyList::new();
+        let (title, equation_numbers, bibliographies) = match mode {
+            TextRenderMode::Plain => (false, None, &bibliographies),
+            TextRenderMode::Title(refs) => {
+                (true, Some(refs.equation_numbers), refs.bibliographies)
+            }
+        };
         let partial = RenderPartial {
             elements,
             page_info,
             settings,
             table_of_contents: &[],
             footnotes: &[],
-            bibliographies: &bibliographies,
+            bibliographies,
+            equation_numbers,
             wikitext_len,
             title,
         };
@@ -148,6 +192,9 @@ impl TextRender {
             partial.wikitext_len,
         );
         ctx.set_title_mode(partial.title);
+        if let Some(numbers) = partial.equation_numbers {
+            ctx.set_title_equation_numbers(numbers);
+        }
         render_elements(&mut ctx, partial.elements);
 
         trim_outer_newlines(ctx.buffer());
@@ -221,6 +268,7 @@ struct RenderPartial<'a> {
     table_of_contents: &'a [Element<'a>],
     footnotes: &'a [Vec<Element<'a>>],
     bibliographies: &'a BibliographyList<'a>,
+    equation_numbers: Option<&'a HashMap<String, NonZeroUsize>>,
     wikitext_len: usize,
     title: bool,
 }
@@ -238,6 +286,7 @@ impl<'a> RenderPartial<'a> {
             table_of_contents: &tree.table_of_contents,
             footnotes: &tree.footnotes,
             bibliographies: &tree.bibliographies,
+            equation_numbers: None,
             wikitext_len: tree.wikitext_len,
             title: false,
         }

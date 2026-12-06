@@ -1445,6 +1445,12 @@ fn collect_list_item_elements<'r, 't>(
             false,
         ));
     }
+    if parser.settings().layout.legacy()
+        && parser.native_blockquote_depth().is_some()
+        && !parser.in_note()
+    {
+        return collect_wikidot_quoted_list_item_elements(parser);
+    }
     let result =
         collect_consume_keep_split(parser, RULE_LIST, &close_conditions, &[], None);
     if let Some(previous) = restore_line {
@@ -1457,6 +1463,161 @@ fn collect_list_item_elements<'r, 't>(
             matches!(last.token, Token::LineBreak | Token::ParagraphBreak);
         (elements, ends_run, ends_at_break, escape)
     }))
+}
+
+fn collect_wikidot_quoted_list_item_elements<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> ParseResult<
+    'r,
+    't,
+    (
+        Vec<Element<'t>>,
+        bool,
+        bool,
+        Option<crate::parsing::collect::CollectSplitEscape<'t>>,
+    ),
+> {
+    let source = parser.full_text().inner();
+    let here = parser.current().span.start.min(source.len());
+    let line_start = source[..here].rfind('\n').map_or(0, |index| index + 1);
+    let physical_depth = source[line_start..]
+        .bytes()
+        .take_while(|byte| *byte == b'>')
+        .count();
+    let required_depth = if physical_depth > 0 {
+        physical_depth
+    } else {
+        parser.native_blockquote_depth().unwrap_or(0)
+    };
+
+    let mut elements = Vec::new();
+    let mut errors = Vec::new();
+    let mut paragraph_safe = true;
+    let mut escape = None;
+    let mut continued = false;
+
+    loop {
+        let (line_end, line_end_token) = std::iter::once(parser.current())
+            .chain(parser.remaining().iter())
+            .find(|token| {
+                matches!(
+                    token.token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                )
+            })
+            .map(|token| (token.span.end, token.token))
+            .expect("tokenization always ends with input-end");
+        let close_conditions = [
+            ParseCondition::current(Token::LineBreak),
+            ParseCondition::current(Token::ParagraphBreak),
+            ParseCondition::current(Token::InputEnd),
+            ParseCondition::source_line_start(Token::BulletItem),
+            ParseCondition::source_line_start(Token::NumberedItem),
+            ParseCondition::QuotePreparedListMarker,
+            ParseCondition::AtSourceByte(line_end),
+        ];
+
+        let previous = parser.in_wikidot_single_line_content();
+        parser.set_in_wikidot_single_line_content(true);
+        let step = crate::parsing::collect::collect_consume_before_keep_split(
+            parser,
+            RULE_LIST,
+            &close_conditions,
+            &[],
+            None,
+        );
+        parser.set_in_wikidot_single_line_content(previous);
+        let ParseSuccess {
+            item: (step_elements, last, step_escape),
+            errors: step_errors,
+            paragraph_safe: step_safe,
+            ..
+        } = step?;
+        elements.extend(step_elements);
+        errors.extend(step_errors);
+        paragraph_safe &= step_safe;
+        if escape.is_none() {
+            escape = step_escape;
+        }
+
+        if parser.current().span.start >= line_end {
+            if line_end_token == Token::LineBreak
+                && escape.is_none()
+                && matches!(elements.last(), Some(Element::LineBreak))
+                && advance_wikidot_quoted_list_continuation(parser, required_depth)?
+            {
+                continued = true;
+                continue;
+            }
+            return Ok(ParseSuccess::new(
+                (elements, true, false, escape),
+                errors,
+                paragraph_safe,
+            ));
+        }
+
+        match last.token {
+            Token::LineBreak => {
+                parser.step()?;
+                return Ok(ParseSuccess::new(
+                    (elements, false, true, escape),
+                    errors,
+                    paragraph_safe,
+                ));
+            }
+            Token::ParagraphBreak => {
+                if !continued {
+                    parser.step()?;
+                }
+                return Ok(ParseSuccess::new(
+                    (elements, true, true, escape),
+                    errors,
+                    paragraph_safe,
+                ));
+            }
+            _ => {
+                let ends_run = last.token == Token::InputEnd;
+                return Ok(ParseSuccess::new(
+                    (elements, ends_run, false, escape),
+                    errors,
+                    paragraph_safe,
+                ));
+            }
+        }
+    }
+}
+
+fn advance_wikidot_quoted_list_continuation<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    required_depth: usize,
+) -> Result<bool, ParseError> {
+    let mut probe = parser.clone();
+    while probe.current().token == Token::Quote
+        && probe
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::LineBreak)
+    {
+        probe.step_n(2)?;
+    }
+    if probe.current().token != Token::Quote
+        || probe.current().slice.len() != required_depth
+    {
+        return Ok(false);
+    }
+    probe.step()?;
+    if probe.current().token != Token::Whitespace {
+        return Ok(false);
+    }
+    probe.get_optional_space()?;
+    if matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+    ) {
+        return Ok(false);
+    }
+    parser.update(&probe);
+    parser.clear_start_of_line();
+    Ok(true)
 }
 
 /// Live Wikidot removes the line break that follows a paired scored inline
@@ -2413,5 +2574,71 @@ mod tests {
             panic!("expected one list, got {elements:?}");
         };
         assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn wikidot_quoted_list_underscore_continuation_stays_at_same_depth() {
+        fn render(source: &str) -> String {
+            use crate::render::Render;
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        }
+
+        let same_depth =
+            render("> Intro\n> # Item 1 _\n> Cont 1 _\n> Cont 2\n> # Item 2\n> Outro\n");
+        assert_eq!(
+            same_depth.matches("<blockquote>").count(),
+            1,
+            "{same_depth}"
+        );
+        assert_eq!(same_depth.matches("<ol>").count(), 1, "{same_depth}");
+        assert_eq!(
+            same_depth,
+            "<blockquote><p>Intro</p><ol>\n<li>Item 1<br />\nCont 1<br />\nCont 2</li>\n<li>Item 2</li>\n</ol><p>Outro</p></blockquote>"
+        );
+
+        let depth_two = render(">> # Item 1 _\n>> Cont 1\n>> # Item 2\n");
+        assert_eq!(depth_two.matches("<blockquote>").count(), 2, "{depth_two}");
+        assert_eq!(depth_two.matches("<ol>").count(), 1, "{depth_two}");
+
+        let shallower = render(">> # Item 1 _\n> Shallower\n");
+        assert_eq!(
+            shallower,
+            "<blockquote><blockquote><ol>\n<li>Item 1<br /></li>\n</ol></blockquote><p>Shallower</p></blockquote>"
+        );
+
+        let deeper = render("> # Item 1 _\n>> Deeper\n");
+        assert_eq!(
+            deeper,
+            "<blockquote><ol>\n<li>Item 1<br /></li>\n</ol><blockquote><p>Deeper</p></blockquote></blockquote>"
+        );
+
+        let unquoted = render("> # Item 1 _\nUnquoted\n");
+        assert_eq!(
+            unquoted,
+            "<blockquote><ol>\n<li>Item 1<br /></li>\n</ol></blockquote><p>Unquoted</p>"
+        );
+
+        let across_bare_quote = render("> * Item 1 _\n>\n> * Item 2\n");
+        assert_eq!(
+            across_bare_quote,
+            "<blockquote><ul>\n<li>Item 1<br />\n* Item 2</li>\n</ul></blockquote>"
+        );
+
+        let blank_after_continued = render("> # Item 1 _\n> Cont 1\n\n> Separate\n");
+        assert_eq!(
+            blank_after_continued,
+            "<blockquote><ol>\n<li>Item 1<br />\nCont 1</li>\n</ol></blockquote><blockquote><p>Separate</p></blockquote>"
+        );
     }
 }

@@ -2981,8 +2981,9 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
     let mut block: Option<LiteralBlock> = None;
     let mut in_comment = false;
     let mut mask = Vec::with_capacity(lines.len());
+    let last_comment_close_line = lines.iter().rposition(|line| line.contains("--]"));
 
-    for line in lines {
+    for (line_index, line) in lines.iter().enumerate() {
         let (body, _) = split_line(line);
         let (quote_depth, logical) = quote_depth_and_body(body);
         let lower = logical.to_ascii_lowercase();
@@ -3027,7 +3028,9 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
                     mask.push(true);
                     continue;
                 }
-                None => {
+                None if last_comment_close_line
+                    .is_some_and(|close_line| close_line > line_index) =>
+                {
                     mask.push(true);
                     in_comment = true;
                     continue;
@@ -4975,5 +4978,23 @@ mod tests {
             split_wikidot_bibliography_footnoteblock(&mut text);
             assert_eq!(text, source);
         }
+    }
+
+    #[test]
+    fn tight_quote_unclosed_comment_is_stripped_without_latching_in_comment() {
+        let mut source = "Before\n>[!--\n>[!-!\nAfter\n".to_owned();
+        substitute_for_layout(&mut source, true);
+        let tokenization = crate::tokenize(&source);
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+        assert_eq!(html, "<p>Before</p><p>After</p>");
     }
 }

@@ -51,6 +51,7 @@ use crate::settings::WikitextSettings;
 use crate::tree::{
     Element, SyntaxTree, run_on_bounded_tree_stack, tree_requires_bounded_tree_stack,
 };
+use std::collections::HashSet;
 
 #[derive(Debug)]
 pub struct HtmlRender;
@@ -66,6 +67,28 @@ impl HtmlRender {
         self.render_with_resolvers(tree, page_info, settings, page_existence, &Handle)
     }
 
+    /// Renders HTML with page-existence resolution and a code-link allowlist.
+    ///
+    /// See [`Self::render_with_resolvers_and_code_link_allowlist`] for the
+    /// allowlist contract.
+    pub fn render_with_page_existence_and_code_link_allowlist(
+        &self,
+        tree: &SyntaxTree,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        page_existence: &dyn PageExistenceResolver,
+        allowed_code_link_names: Option<&HashSet<String>>,
+    ) -> HtmlOutput {
+        self.render_with_resolvers_and_code_link_allowlist(
+            tree,
+            page_info,
+            settings,
+            page_existence,
+            &Handle,
+            allowed_code_link_names,
+        )
+    }
+
     pub fn render_with_user_info(
         &self,
         tree: &SyntaxTree,
@@ -76,6 +99,50 @@ impl HtmlRender {
         self.render_with_resolvers(tree, page_info, settings, &Handle, user_info)
     }
 
+    /// Renders HTML with user resolution and a code-link allowlist.
+    ///
+    /// See [`Self::render_with_resolvers_and_code_link_allowlist`] for the
+    /// allowlist contract.
+    pub fn render_with_user_info_and_code_link_allowlist(
+        &self,
+        tree: &SyntaxTree,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        user_info: &dyn UserInfoResolver,
+        allowed_code_link_names: Option<&HashSet<String>>,
+    ) -> HtmlOutput {
+        self.render_with_resolvers_and_code_link_allowlist(
+            tree,
+            page_info,
+            settings,
+            &Handle,
+            user_info,
+            allowed_code_link_names,
+        )
+    }
+
+    /// Renders HTML with a caller-supplied allowlist of normalized code-link
+    /// names.
+    ///
+    /// See [`Self::render_with_resolvers_and_code_link_allowlist`] for the
+    /// allowlist contract.
+    pub fn render_with_code_link_allowlist(
+        &self,
+        tree: &SyntaxTree,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        allowed_code_link_names: Option<&HashSet<String>>,
+    ) -> HtmlOutput {
+        self.render_with_resolvers_and_code_link_allowlist(
+            tree,
+            page_info,
+            settings,
+            &Handle,
+            &Handle,
+            allowed_code_link_names,
+        )
+    }
+
     pub fn render_with_resolvers(
         &self,
         tree: &SyntaxTree,
@@ -83,6 +150,34 @@ impl HtmlRender {
         settings: &WikitextSettings,
         page_existence: &dyn PageExistenceResolver,
         user_info: &dyn UserInfoResolver,
+    ) -> HtmlOutput {
+        self.render_with_resolvers_and_code_link_allowlist(
+            tree,
+            page_info,
+            settings,
+            page_existence,
+            user_info,
+            None,
+        )
+    }
+
+    /// Renders HTML with caller-supplied resolvers and an allowlist of
+    /// normalized code-link names.
+    ///
+    /// `None` preserves standalone source-order ownership exactly. For `Some`,
+    /// the existing validity, mode, link-argument, page-slug, and ownership
+    /// gates remain in force; when they permit a link, the allowlist is checked
+    /// before the name is claimed. The caller is responsible for omitting
+    /// include-contributed or collision-unsafe names; omitting a collided name
+    /// fails closed and suppresses the link on every copy.
+    pub fn render_with_resolvers_and_code_link_allowlist(
+        &self,
+        tree: &SyntaxTree,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        page_existence: &dyn PageExistenceResolver,
+        user_info: &dyn UserInfoResolver,
+        allowed_code_link_names: Option<&HashSet<String>>,
     ) -> HtmlOutput {
         if tree_requires_bounded_tree_stack(tree) {
             run_on_bounded_tree_stack("ftml-html-render", || {
@@ -92,6 +187,7 @@ impl HtmlRender {
                     settings,
                     page_existence,
                     user_info,
+                    allowed_code_link_names,
                 )
             })
         } else {
@@ -101,6 +197,7 @@ impl HtmlRender {
                 settings,
                 page_existence,
                 user_info,
+                allowed_code_link_names,
             )
         }
     }
@@ -112,6 +209,7 @@ impl HtmlRender {
         settings: &WikitextSettings,
         page_existence: &dyn PageExistenceResolver,
         user_info: &dyn UserInfoResolver,
+        allowed_code_link_names: Option<&HashSet<String>>,
     ) -> HtmlOutput {
         debug!(
             "Rendering HTML (site {}, page {}, category {})",
@@ -123,7 +221,7 @@ impl HtmlRender {
             },
         );
 
-        let mut ctx = HtmlContext::with_resolvers(
+        let mut ctx = HtmlContext::with_resolvers_and_code_link_allowlist(
             page_info,
             (page_existence, user_info),
             settings,
@@ -132,6 +230,7 @@ impl HtmlRender {
             &tree.bibliographies,
             &tree.code_blocks,
             tree.wikitext_len,
+            allowed_code_link_names,
         );
 
         if settings.layout.legacy() {

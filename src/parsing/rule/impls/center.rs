@@ -19,6 +19,8 @@
  */
 
 use super::prelude::*;
+use crate::parsing::collect::QuoteBodyCursorInstallation;
+use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::tree::{Alignment, AttributeMap, Container};
 
 pub const RULE_CENTER: Rule = Rule {
@@ -105,6 +107,94 @@ fn wikidot_vertical_whitespace_before_unlabeled_footnote(
             .is_some_and(|head| head.eq_ignore_ascii_case("[[footnote]]"))
 }
 
+fn wikidot_center_line_trailing_div_close<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<usize>
+where
+    'r: 't,
+{
+    let line_start = parser.current().span.start;
+    let source = parser.full_text().inner();
+    let line_end = source[line_start..]
+        .find(['\n', '\r'])
+        .map_or(source.len(), |offset| line_start + offset);
+    if !source[line_start..line_end].contains("[[/") {
+        return None;
+    }
+    let mut scan = parser.clone();
+    if scan.current().token == Token::Equals
+        && scan.step().is_ok()
+        && scan.current().token == Token::Whitespace
+    {
+        let _ = scan.step();
+    }
+    let mut saw_content = false;
+    while scan.current().span.start < line_end {
+        match scan.current().token {
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return None,
+            Token::LeftBlockEnd => {
+                let closer_byte = scan.current().span.start;
+                if !saw_content {
+                    return None;
+                }
+                let mut probe = scan.clone();
+                let name = probe.get_end_block().ok()?;
+                if !name.eq_ignore_ascii_case("div") {
+                    return None;
+                }
+                probe.get_optional_space().ok()?;
+                if !matches!(
+                    probe.current().token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                ) {
+                    return None;
+                }
+                let pair = parser.wikidot_block_pair_at_closer_byte(closer_byte)?;
+                if pair.kind != WikidotBlockKind::Div
+                    || pair.scored
+                    || pair.head_byte >= line_start
+                {
+                    return None;
+                }
+                return Some(closer_byte);
+            }
+            Token::Whitespace => {}
+            _ => saw_content = true,
+        }
+        if scan.step().is_err() {
+            return None;
+        }
+    }
+    None
+}
+
+fn collect_legacy_center_paragraph_before<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    close_byte: usize,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    let conditions = [
+        ParseCondition::current(Token::LineBreak),
+        ParseCondition::current(Token::ParagraphBreak),
+        ParseCondition::current(Token::InputEnd),
+        ParseCondition::AtSourceByte(close_byte),
+    ];
+    let cursor = QuoteBodyCursorInstallation::install_for_container(
+        parser,
+        ContainerType::Paragraph,
+    );
+    let collected = collect_consume_before(parser, RULE_CENTER, &conditions, &[], None);
+    cursor.uninstall(parser);
+    let ((mut elements, _), errors, paragraph_safe) = collected?.into();
+    crate::delayed::trim_trailing_ascii_space(&mut elements);
+    let container =
+        Container::new(ContainerType::Paragraph, elements, AttributeMap::new());
+    let safe = paragraph_safe && ContainerType::Paragraph.paragraph_safe();
+    ok!(safe; Elements::Single(Element::Container(container)), errors)
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -116,6 +206,11 @@ fn try_consume_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+
+    let legacy_inline_div_close = (parser.settings().layout.legacy()
+        && parser.in_wikidot_div_body())
+    .then(|| wikidot_center_line_trailing_div_close(parser))
+    .flatten();
 
     step_expected(parser, Token::Equals)?;
     step_expected(parser, Token::Whitespace)?;
@@ -136,14 +231,19 @@ fn try_consume_fn<'r, 't>(
     ];
     if parser.settings().layout.legacy() {
         let body_start = parser.current().span.start;
-        let collected = collect_container(
-            parser,
-            RULE_CENTER,
-            ContainerType::Paragraph,
-            &close,
-            &[],
-            None,
-        )?;
+        let collected = match legacy_inline_div_close {
+            Some(close_byte) => {
+                collect_legacy_center_paragraph_before(parser, close_byte)?
+            }
+            None => collect_container(
+                parser,
+                RULE_CENTER,
+                ContainerType::Paragraph,
+                &close,
+                &[],
+                None,
+            )?,
+        };
         let (mut elements, errors, _) = collected.into();
         let Elements::Single(Element::Container(paragraph)) = &mut elements else {
             unreachable!("center rule always creates one container");

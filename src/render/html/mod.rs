@@ -130,6 +130,7 @@ impl HtmlRender {
             &tree.table_of_contents,
             &tree.footnotes,
             &tree.bibliographies,
+            &tree.code_blocks,
             tree.wikitext_len,
         );
 

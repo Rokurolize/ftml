@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::render::html::context::valid_code_link_name;
 use crate::render::html::escape::escape_wikidot_raw;
 use crate::tree::AttributeMap;
 use crate::url::normalize_href;
@@ -176,18 +177,31 @@ pub struct CodeDisplay<'a> {
     pub show_link: bool,
 }
 
-fn valid_code_link_name(name: &str) -> bool {
-    const MAX_CODE_LINK_NAME_CHARS: usize = 32;
-
-    !name.is_empty()
-        && name.chars().count() <= MAX_CODE_LINK_NAME_CHARS
-        && !name.chars().all(|c| c.is_ascii_digit())
-}
-
-fn code_link_url(ctx: &mut HtmlContext, name: Option<&str>) -> Option<String> {
+fn code_link_url(
+    ctx: &mut HtmlContext,
+    name: Option<&str>,
+    contents: &str,
+    language: Option<&str>,
+    show_link: bool,
+) -> Option<String> {
     let name = name.filter(|name| valid_code_link_name(name))?;
 
-    if ctx.info().page.is_empty() || !ctx.claim_code_block_name(name) {
+    if !show_link || ctx.info().page.is_empty() {
+        return None;
+    }
+
+    if ctx.has_code_block_registry() {
+        let owner = ctx.code_block_owner(name)?;
+
+        if owner.show_link == Some(false)
+            || owner.contents != contents
+            || owner.language.as_deref() != language
+        {
+            return None;
+        }
+    }
+
+    if !ctx.claim_code_block_name(name) {
         return None;
     }
 
@@ -229,7 +243,8 @@ pub fn render_code(
         return;
     }
 
-    let code_url = code_link_url(ctx, display.name).filter(|_| display.show_link);
+    let code_url =
+        code_link_url(ctx, display.name, contents, language, display.show_link);
 
     let class = {
         let mut class = format!("wj-code wj-language-{}", language.unwrap_or("none"));
@@ -515,15 +530,11 @@ mod tests {
     use crate::render::Render;
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{CodeBlock, Element, SyntaxTree};
     use std::borrow::Cow;
 
-    fn render_code_page(
-        source: &str,
-        page: &str,
-        category: Option<&str>,
-        layout: Layout,
-    ) -> String {
-        let info = PageInfo {
+    fn page_info<'a>(page: &'a str, category: Option<&'a str>) -> PageInfo<'a> {
+        PageInfo {
             page: Cow::Borrowed(page),
             category: category.map(Cow::Borrowed),
             site: Cow::Borrowed("sandbox"),
@@ -532,7 +543,16 @@ mod tests {
             score: ScoreValue::Integer(0),
             tags: Vec::new(),
             language: Cow::Borrowed("default"),
-        };
+        }
+    }
+
+    fn render_code_page(
+        source: &str,
+        page: &str,
+        category: Option<&str>,
+        layout: Layout,
+    ) -> String {
+        let info = page_info(page, category);
         let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
         let tokenization = crate::tokenize(source);
         let (tree, errors) = crate::parse(&tokenization, &info, &settings).into();
@@ -663,6 +683,120 @@ mod tests {
             Layout::Wikijump,
         );
 
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    fn assert_single_link_inside_footnote_list(html: &str) {
+        assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+        let link = html.find("wj-code-link").expect("one code link");
+        let footnote_list = html.find("wj-footnote-list").expect("footnote list");
+        assert!(link > footnote_list, "{html}");
+        assert!(
+            html.contains(r#"href="/local--code/some-page/dup""#),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn footnote_duplicate_links_source_owner() {
+        for source in [
+            "[[footnote]]\n[[code name=\"dup\"]]\nA\n[[/code]]\n[[/footnote]]\n[[code name=\"dup\"]]\nB\n[[/code]]",
+            "[[footnote]][[code name=\"dup\"]]A[[/code]][[/footnote]]\n[[code name=\"dup\"]]B[[/code]]",
+        ] {
+            let html = render_code_page(source, "some-page", None, Layout::Wikijump);
+
+            assert_eq!(html.matches("wj-code-panel").count(), 2, "{source}: {html}");
+            assert_single_link_inside_footnote_list(&html);
+        }
+    }
+
+    #[test]
+    fn footnote_duplicate_owner_link_false_suppresses_all() {
+        let html = render_code_page(
+            "[[footnote]]\n[[code name=\"dup\" link=\"false\"]]\nA\n[[/code]]\n[[/footnote]]\n[[code name=\"dup\"]]\nB\n[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikijump,
+        );
+
+        assert_eq!(html.matches("wj-code-panel").count(), 2, "{html}");
+        assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    #[test]
+    fn identical_duplicate_code_link_names_link_once() {
+        let html = render_code_page(
+            "[[code name=\"dup\"]]x[[/code]]\n[[code name=\"dup\"]]x[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikijump,
+        );
+
+        assert_eq!(html.matches("wj-code-panel").count(), 2, "{html}");
+        assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+        assert!(
+            html.contains(r#"href="/local--code/some-page/dup""#),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn linkfalse_nonowner_does_not_consume_owner_link() {
+        let html = render_code_page(
+            "[[footnote]]\n[[code name=\"dup\"]]\nA\n[[/code]]\n[[/footnote]]\n[[code name=\"dup\" link=\"false\"]]\nA\n[[/code]]",
+            "some-page",
+            None,
+            Layout::Wikijump,
+        );
+
+        assert_eq!(html.matches("wj-code-panel").count(), 2, "{html}");
+        assert_single_link_inside_footnote_list(&html);
+    }
+
+    fn named_code(contents: &'static str, name: &'static str) -> CodeBlock<'static> {
+        CodeBlock {
+            contents: Cow::Borrowed(contents),
+            name: Some(Cow::Borrowed(name)),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn hand_built_tree_without_code_blocks_keeps_first_render_claim() {
+        let info = page_info("some-page", None);
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tree = SyntaxTree {
+            elements: vec![
+                Element::Code(named_code("a", "dup")),
+                Element::Code(named_code("b", "dup")),
+            ],
+            ..Default::default()
+        };
+
+        let html = HtmlRender.render(&tree, &info, &settings).body;
+
+        assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+        let link = html.find("wj-code-link").expect("one code link");
+        let first_body = html.find("<code>a</code>").expect("first body");
+        assert!(link < first_body, "{html}");
+    }
+
+    #[test]
+    fn code_block_identity_must_match_its_registry_entry() {
+        let info = page_info("some-page", None);
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let block = named_code("a", "dup");
+        let mut tree = SyntaxTree {
+            elements: vec![Element::Code(block.clone())],
+            code_blocks: vec![block],
+            ..Default::default()
+        };
+
+        let html = HtmlRender.render(&tree, &info, &settings).body;
+        assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+
+        tree.code_blocks[0].contents = Cow::Borrowed("elsewhere");
+        let html = HtmlRender.render(&tree, &info, &settings).body;
         assert!(!html.contains("wj-code-link"), "{html}");
     }
 

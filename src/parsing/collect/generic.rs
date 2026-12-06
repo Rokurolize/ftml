@@ -275,7 +275,26 @@ where
     let mut raw = false;
     let mut alternate_raw = false;
     let mut triple_link_depth = 0usize;
+    let mut edge_pending = true;
+    let mut edge_space = false;
     loop {
+        if edge_pending {
+            match scan.current().token {
+                Token::Whitespace => edge_space = true,
+                token
+                    if edge_space
+                        && token == closer
+                        && matches!(closer, Token::DoubleDash | Token::Subscript) =>
+                {
+                    return false;
+                }
+                token if is_table_column_token(token) => edge_space = false,
+                _ => {
+                    edge_pending = false;
+                    edge_space = false;
+                }
+            }
+        }
         if matches!(
             scan.current().token,
             Token::ParagraphBreak | Token::InputEnd

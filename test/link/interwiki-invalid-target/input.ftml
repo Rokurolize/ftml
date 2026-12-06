@@ -1,0 +1,6 @@
+[google:bar)x label]
+[google:bar?x label]
+[[google:bar)x label]]
+[[google:bar?x label]]
+[[google:bar)x]]
+[[google:bar?x]]

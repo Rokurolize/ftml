@@ -5,7 +5,8 @@ use crate::parsing::rule::impls::{
 use crate::tree::{
     AnchorTarget, AttributeMap, Bibliography, Container, ContainerType, Element,
     InlineFormatKind, LinkLabel, LinkLocation, ListItem, PartialElement, TableType,
-    WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER, WikidotBlockCloseKind, WikidotBlockShell,
+    WIKIDOT_CELL_EDGE_LEAD_MARKER, WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER,
+    WikidotBlockCloseKind, WikidotBlockShell,
 };
 use std::borrow::Cow;
 use std::mem;
@@ -618,10 +619,11 @@ fn normalize_segment_container_with_run<'t>(
         return false;
     }
 
+    let padded = take_table_cell_edge_pads(container, 1);
     let mut run = preceding.split_off(run_start);
     let mut segments: Vec<&mut Vec<Element<'t>>> = vec![&mut run];
     segments.extend(segment_vecs_mut(container));
-    normalize_segments(&mut segments, 0);
+    normalize_segments_padded(&mut segments, 0, &padded);
     preceding.append(&mut run);
     true
 }
@@ -1403,10 +1405,15 @@ fn repair_raw_strike_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         let valid_open = input[index].as_ref().is_some_and(|element| {
             is_exact_text(element, "--")
                 && !dash_marker_occupies_its_line_at(&input, index)
-        }) && input
-            .get(index + 1)
-            .and_then(Option::as_ref)
-            .is_none_or(|element| !element_starts_with_ascii_space(element));
+        }) && input.get(index + 1).and_then(Option::as_ref).is_none_or(
+            |element| {
+                !element_starts_with_ascii_space(element)
+                    && !matches!(
+                        element,
+                        Element::Partial(PartialElement::InlineSpanClose(_))
+                    )
+            },
+        );
         let Some(close) = valid_open.then(|| next_closes[index]).flatten() else {
             output.push(take_element(&mut input, index));
             index += 1;
@@ -2457,8 +2464,36 @@ fn normalize_segment_container<'t>(element: &mut Element<'t>) {
         } => 1,
         _ => 0,
     };
+    if matches!(element, Element::Table(_)) {
+        let padded = take_table_cell_edge_pads(element, 0);
+        let mut segments = segment_vecs_mut(element);
+        normalize_segments_padded(&mut segments, seed_scope, &padded);
+        return;
+    }
     let mut segments = segment_vecs_mut(element);
     normalize_segments(&mut segments, seed_scope);
+}
+
+fn take_table_cell_edge_pads(element: &mut Element<'_>, offset: usize) -> Vec<usize> {
+    let Element::Table(table) = element else {
+        return Vec::new();
+    };
+    let mut padded = Vec::new();
+    let mut index = offset;
+    for row in &mut table.rows {
+        for cell in &mut row.cells {
+            if cell
+                .attributes
+                .get()
+                .contains_key(WIKIDOT_CELL_EDGE_LEAD_MARKER)
+            {
+                cell.attributes.remove(WIKIDOT_CELL_EDGE_LEAD_MARKER);
+                padded.push(index);
+            }
+            index += 1;
+        }
+    }
+    padded
 }
 
 /// When an advanced table's fostered tail (the text a cell splice ejects in
@@ -2524,7 +2559,7 @@ fn normalize_segment_container_with_foster<'t>(
 }
 
 fn normalize_segments<'t>(segments: &mut [&mut Vec<Element<'t>>], seed_scope: usize) {
-    normalize_segments_inner(segments, None, seed_scope, None);
+    normalize_segments_inner(segments, None, seed_scope, &[]);
 }
 
 fn normalize_segments_with_tail_pad<'t>(
@@ -2532,21 +2567,30 @@ fn normalize_segments_with_tail_pad<'t>(
     seed_scope: usize,
     tail_pad_segment: Option<usize>,
 ) {
-    normalize_segments_inner(segments, None, seed_scope, tail_pad_segment);
+    let padded: Vec<usize> = tail_pad_segment.into_iter().collect();
+    normalize_segments_inner(segments, None, seed_scope, &padded);
+}
+
+fn normalize_segments_padded<'t>(
+    segments: &mut [&mut Vec<Element<'t>>],
+    seed_scope: usize,
+    padded_segments: &[usize],
+) {
+    normalize_segments_inner(segments, None, seed_scope, padded_segments);
 }
 
 fn normalize_segments_foster_join<'t>(
     segments: &mut [&mut Vec<Element<'t>>],
     cell_count: usize,
 ) {
-    normalize_segments_inner(segments, Some(cell_count), 0, None);
+    normalize_segments_inner(segments, Some(cell_count), 0, &[]);
 }
 
 fn normalize_segments_inner<'t>(
     segments: &mut [&mut Vec<Element<'t>>],
     foster_first_segment: Option<usize>,
     seed_scope: usize,
-    tail_pad_segment: Option<usize>,
+    padded_segments: &[usize],
 ) {
     for _ in 0..MAX_NORMALIZATION_PASSES {
         let mut changed = match foster_first_segment {
@@ -2557,10 +2601,10 @@ fn normalize_segments_inner<'t>(
                 segments,
                 false,
                 seed_scope,
-                tail_pad_segment,
+                padded_segments,
             ),
         };
-        changed |= repair_dash_runs_segments(segments);
+        changed |= repair_dash_runs_segments(segments, padded_segments);
         for segment in segments.iter_mut() {
             changed |= normalize_sequence_passes(segment, false);
         }
@@ -2818,6 +2862,8 @@ fn stream_marker_text_family(element: &Element<'_>) -> bool {
     matches!(element, Element::Text(value) if matches!(value.as_ref(), "--" | ",," | "^^"))
 }
 
+const DASH_SEGMENT_GUARD: char = '\u{2}';
+
 fn dash_segment_placeholder<'t>() -> Element<'t> {
     Element::Container(Container::new(
         ContainerType::Italics,
@@ -2826,8 +2872,13 @@ fn dash_segment_placeholder<'t>() -> Element<'t> {
     ))
 }
 
+fn dash_segment_guard<'t>() -> Element<'t> {
+    Element::Text(Cow::Borrowed("\u{2}"))
+}
+
 fn is_dash_segment_placeholder(element: &Element<'_>) -> bool {
     match element {
+        Element::Text(text) => text.as_ref() == "\u{2}",
         Element::Container(container) => {
             container.ctype() == ContainerType::Italics
                 && container.attributes().get().is_empty()
@@ -2840,7 +2891,10 @@ fn is_dash_segment_placeholder(element: &Element<'_>) -> bool {
     }
 }
 
-fn repair_dash_runs_segments<'t>(segments: &mut [&mut Vec<Element<'t>>]) -> bool {
+fn repair_dash_runs_segments<'t>(
+    segments: &mut [&mut Vec<Element<'t>>],
+    padded_segments: &[usize],
+) -> bool {
     if segments.len() < 2
         || !segments
             .iter()
@@ -2854,7 +2908,11 @@ fn repair_dash_runs_segments<'t>(segments: &mut [&mut Vec<Element<'t>>]) -> bool
     for (index, segment) in segments.iter_mut().enumerate() {
         if index > 0 {
             placeholders.push(joined.len());
-            joined.push(dash_segment_placeholder());
+            if padded_segments.binary_search(&index).is_ok() {
+                joined.push(dash_segment_guard());
+            } else {
+                joined.push(dash_segment_placeholder());
+            }
         }
         joined.append(segment);
     }
@@ -2968,6 +3026,11 @@ fn pair_crossing_dash_runs<'t>(
                 DashScanUnit::Atom { element, pos } if placeholders.contains(element) => {
                     Some(*pos)
                 }
+                DashScanUnit::Text { element, start, .. }
+                    if placeholders.contains(element) =>
+                {
+                    Some(*start)
+                }
                 _ => None,
             })
             .collect();
@@ -3050,7 +3113,7 @@ fn repair_literal_marker_pairs_segments<'t>(
     segments: &mut [&mut Vec<Element<'t>>],
     inside_monospace: bool,
     seed_scope: usize,
-    tail_pad_segment: Option<usize>,
+    padded_segments: &[usize],
 ) -> bool {
     if !segments
         .iter()
@@ -3090,9 +3153,10 @@ fn repair_literal_marker_pairs_segments<'t>(
     }
     let segment_starts: Vec<usize> =
         ranges.iter().skip(1).map(|(start, _)| *start).collect();
-    let padded_start = tail_pad_segment
-        .and_then(|segment| ranges.get(segment))
-        .and_then(|(start, end)| {
+    let padded_starts: Vec<usize> = padded_segments
+        .iter()
+        .filter_map(|&segment| ranges.get(segment))
+        .filter_map(|(start, end)| {
             let mut index = *start;
             while index < *end
                 && matches!(&projection[index], ProjItem::Text(value) if value.trim().is_empty())
@@ -3100,10 +3164,11 @@ fn repair_literal_marker_pairs_segments<'t>(
                 index += 1;
             }
             (index < *end).then_some(index)
-        });
+        })
+        .collect();
     let segment_ctx = PairSegmentCtx {
         starts: &segment_starts,
-        padded_start,
+        padded_starts: &padded_starts,
     };
     let mut roles: Vec<Option<PairRole<'t>>> = Vec::new();
     roles.resize_with(projection.len(), || None);
@@ -3781,14 +3846,14 @@ fn projection_has_content(items: &[ProjItem<'_>]) -> bool {
 /// pair that crosses an explicit-list item boundary (live substitutes the
 /// block before inline pairing). Live consumes an EMPTY such pair: both
 /// markers vanish and nothing is styled (`a __` / `__b`), unlike the
-/// same-item empty body which stays literal. `padded_start` marks the first
-/// real content of a segment whose source whitespace after a list close cannot
-/// be seen by the projection: a closer there is padded on live and cannot
-/// close a symmetric format pair.
+/// same-item empty body which stays literal. `padded_starts` marks the first
+/// real content of a segment whose source whitespace cannot be seen by the
+/// projection: a closer there is padded on live and cannot close a symmetric
+/// format pair.
 #[derive(Clone, Copy, Default)]
 struct PairSegmentCtx<'a> {
     starts: &'a [usize],
-    padded_start: Option<usize>,
+    padded_starts: &'a [usize],
 }
 
 impl PairSegmentCtx<'_> {
@@ -3797,7 +3862,7 @@ impl PairSegmentCtx<'_> {
     }
 
     fn padded_at(&self, index: usize) -> bool {
-        self.padded_start == Some(index)
+        self.padded_starts.binary_search(&index).is_ok()
     }
 }
 
@@ -3912,6 +3977,7 @@ fn pair_symmetric_markers<'t>(
                     projection[index],
                     ProjItem::EdgeOpen(_) | ProjItem::EdgeClose(_)
                 );
+
                 // On the foster path a raw `--` closer in the fostered
                 // tail still pairs with a raw `--` opener in the cells
                 // (live pairs across the splice before dash conversion
@@ -4522,6 +4588,17 @@ fn build_dash_scan<'t>(
                     start: start_pos,
                     end: scan.stream.len(),
                 });
+                if value.ends_with("--")
+                    && get(index + 1).is_some_and(|next| {
+                        matches!(
+                            next,
+                            Element::Partial(PartialElement::InlineSpanClose(_))
+                        )
+                    })
+                {
+                    scan.stream.push(DASH_SEGMENT_GUARD);
+                    scan.char_offsets.push(0);
+                }
             }
             DashUnit::Atom(ch) => {
                 scan.units.push(DashScanUnit::Atom {
@@ -4550,7 +4627,7 @@ fn build_dash_scan<'t>(
 /// break renders `<br />` inside the span) and a closer preceded by
 /// one. A space or tab still disqualifies the edge.
 fn dash_stream_edge_adjacent(ch: char) -> bool {
-    !ch.is_whitespace() || ch == '\n'
+    ch != DASH_SEGMENT_GUARD && (!ch.is_whitespace() || ch == '\n')
 }
 
 fn dash_stream_close(stream: &[char], content_start: usize) -> Option<usize> {

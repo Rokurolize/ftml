@@ -222,6 +222,11 @@ pub(crate) const WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER: &str =
 /// bare segment). Consumed by inline-scope lowering; never rendered (all
 /// `data-ftml-*` keys are omitted by the HTML builder).
 pub(crate) const WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER: &str = "data-ftml-block-chunk-prefix";
+/// Marks a simple-table cell whose first content is preceded by source
+/// whitespace and is a `--`/`,,` marker. Live's pairing sees that pad, so the
+/// marker cannot close a scope opened in an earlier cell. Consumed by
+/// inline-format segment normalization; never rendered.
+pub(crate) const WIKIDOT_CELL_EDGE_LEAD_MARKER: &str = "data-ftml-cell-edge-lead";
 pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER: &str =
     "data-ftml-understrike-list-close-tail-break";
 pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER: &str =

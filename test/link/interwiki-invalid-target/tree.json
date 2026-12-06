@@ -1,0 +1,178 @@
+{
+  "elements": [
+    {
+      "element": "container",
+      "data": {
+        "type": "paragraph",
+        "attributes": {},
+        "elements": [
+          {
+            "element": "link",
+            "data": {
+              "type": "interwiki",
+              "link": "https://google.com/search?q=bar)x",
+              "label": {
+                "text": "label"
+              },
+              "target": null
+            }
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "link",
+            "data": {
+              "type": "interwiki",
+              "link": "https://google.com/search?q=bar?x",
+              "label": {
+                "text": "label"
+              },
+              "target": null
+            }
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "[["
+          },
+          {
+            "element": "text",
+            "data": "google"
+          },
+          {
+            "element": "text",
+            "data": ":"
+          },
+          {
+            "element": "text",
+            "data": "bar"
+          },
+          {
+            "element": "text",
+            "data": ")"
+          },
+          {
+            "element": "text",
+            "data": "x"
+          },
+          {
+            "element": "text",
+            "data": " "
+          },
+          {
+            "element": "text",
+            "data": "label"
+          },
+          {
+            "element": "text",
+            "data": "]]"
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "[["
+          },
+          {
+            "element": "text",
+            "data": "google"
+          },
+          {
+            "element": "text",
+            "data": ":"
+          },
+          {
+            "element": "text",
+            "data": "bar"
+          },
+          {
+            "element": "text",
+            "data": "?"
+          },
+          {
+            "element": "text",
+            "data": "x"
+          },
+          {
+            "element": "text",
+            "data": " "
+          },
+          {
+            "element": "text",
+            "data": "label"
+          },
+          {
+            "element": "text",
+            "data": "]]"
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "[["
+          },
+          {
+            "element": "text",
+            "data": "google"
+          },
+          {
+            "element": "text",
+            "data": ":"
+          },
+          {
+            "element": "text",
+            "data": "bar"
+          },
+          {
+            "element": "text",
+            "data": ")"
+          },
+          {
+            "element": "text",
+            "data": "x"
+          },
+          {
+            "element": "text",
+            "data": "]]"
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "[["
+          },
+          {
+            "element": "text",
+            "data": "google"
+          },
+          {
+            "element": "text",
+            "data": ":"
+          },
+          {
+            "element": "text",
+            "data": "bar"
+          },
+          {
+            "element": "text",
+            "data": "?"
+          },
+          {
+            "element": "text",
+            "data": "x"
+          },
+          {
+            "element": "text",
+            "data": "]]"
+          }
+        ]
+      }
+    }
+  ]
+}

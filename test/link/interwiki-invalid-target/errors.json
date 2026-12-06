@@ -1,0 +1,110 @@
+[
+  {
+    "token": "identifier",
+    "rule": "block",
+    "span": [
+      57,
+      62
+    ],
+    "kind": "no-such-block"
+  },
+  {
+    "token": "left-block",
+    "rule": "fallback",
+    "span": [
+      42,
+      44
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-block",
+    "rule": "fallback",
+    "span": [
+      62,
+      64
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "identifier",
+    "rule": "block",
+    "span": [
+      80,
+      85
+    ],
+    "kind": "no-such-block"
+  },
+  {
+    "token": "left-block",
+    "rule": "fallback",
+    "span": [
+      65,
+      67
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-block",
+    "rule": "fallback",
+    "span": [
+      85,
+      87
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "line-break",
+    "rule": "block",
+    "span": [
+      104,
+      105
+    ],
+    "kind": "no-such-block"
+  },
+  {
+    "token": "left-block",
+    "rule": "fallback",
+    "span": [
+      88,
+      90
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-block",
+    "rule": "fallback",
+    "span": [
+      102,
+      104
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "input-end",
+    "rule": "block",
+    "span": [
+      121,
+      121
+    ],
+    "kind": "no-such-block"
+  },
+  {
+    "token": "left-block",
+    "rule": "fallback",
+    "span": [
+      105,
+      107
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-block",
+    "rule": "fallback",
+    "span": [
+      119,
+      121
+    ],
+    "kind": "no-rules-match"
+  }
+]

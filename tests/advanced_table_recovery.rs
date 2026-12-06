@@ -282,6 +282,37 @@ fn advanced_table_matching_controls_stay_unchanged() {
 }
 
 #[test]
+fn advanced_table_attributed_nested_table_still_nests() {
+    let source = concat!(
+        "[[table style=\"width: 100%; border: none;\"]]\n",
+        "[[row]]\n",
+        "[[cell]]\n",
+        "[[table style=\"width: 100%; border: 1px dashed #000;\"]]\n",
+        "[[row]]\n",
+        "[[cell]]\n",
+        "inner\n",
+        "[[/cell]]\n",
+        "[[/row]]\n",
+        "[[/table]]\n",
+        "[[/cell]]\n",
+        "[[/row]]\n",
+        "[[/table]]",
+    );
+    let html = render(source);
+
+    assert_eq!(html.matches("<table").count(), 2, "{html}");
+    assert!(
+        html.contains("<table style=\"width: 100%; border: none;\">"),
+        "{html}",
+    );
+    assert!(
+        html.contains("<table style=\"width: 100%; border: 1px dashed #000;\">"),
+        "{html}",
+    );
+    assert!(!html.contains("[[table"), "{html}");
+}
+
+#[test]
 fn advanced_table_wikijump_layout_does_not_adopt_legacy_crossed_recovery() {
     let source = "[[table]][[row]][[cell]]A[[/hcell]][[/row]][[/table]]";
     let html = render_with_layout(source, Layout::Wikijump);

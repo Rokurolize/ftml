@@ -1,0 +1,12 @@
+[[table style="width: 100%; border: none;"]]
+[[table style="width: 100%; border: 1px dashed #000;"]]
+[[row]]
+[[cell style="text-align: left; width: 50%;"]]
+left
+
+[[/cell]]
+[[cell style="text-align: right; width: 50%;"]]
+right
+[[/cell]]
+[[/row]]
+[[/table]]

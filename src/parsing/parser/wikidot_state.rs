@@ -1297,36 +1297,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
             continue;
         }
         if token.token == Token::LeftComment {
-            let mut scan = index + 1;
-            let mut closed = false;
-            while scan < tokens.len() {
-                crate::work::record_work(1);
-                let current = &tokens[scan];
-                if current.token == Token::InputEnd {
-                    break;
-                }
-                let trailing_hyphens = current
-                    .slice
-                    .bytes()
-                    .rev()
-                    .take_while(|byte| *byte == b'-')
-                    .count();
-                if trailing_hyphens >= 2
-                    && trailing_hyphens < current.slice.len()
-                    && tokens.get(scan + 1).is_some_and(|next| {
-                        next.token == Token::RightBracket && next.slice == "]"
-                    })
-                {
-                    index = scan + 1;
-                    closed = true;
-                    break;
-                }
-                scan += 1;
-            }
-            if !closed {
-                index = scan;
-            }
-            index += 1;
+            index = div_stream_skip_comment(tokens, index).unwrap_or(tokens.len());
             continue;
         }
         if token.token == Token::LeftBlock {

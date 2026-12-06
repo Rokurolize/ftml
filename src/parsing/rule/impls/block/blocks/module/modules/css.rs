@@ -99,12 +99,12 @@ fn parse_with_wikidot_boundary<'r, 't>(
                     );
                 }
 
-                if !wikidot_list_pages_head_offsets(&body).is_empty() {
-                    match wikidot_css_list_pages_boundary(parser) {
-                        Some(CssListPagesBoundary::Unclosed) => {
+                if !wikidot_module_head_offsets(&body).is_empty() {
+                    match wikidot_css_module_boundary(parser) {
+                        Some(CssModuleBoundary::Unclosed) => {
                             return ok!(false; ModuleParseOutput::None);
                         }
-                        Some(CssListPagesBoundary::Closed { nested_end_blocks }) => {
+                        Some(CssModuleBoundary::Closed { nested_end_blocks }) => {
                             let css = get_css_body_text_after_skipping_end_blocks(
                                 parser,
                                 nested_end_blocks,
@@ -307,85 +307,85 @@ fn wikidot_css_body_starts_on_new_line(parser: &Parser<'_, '_>) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CssListPagesBoundary {
+enum CssModuleBoundary {
     Unclosed,
     Closed { nested_end_blocks: usize },
 }
 
-fn wikidot_css_list_pages_boundary<'r, 't>(
+fn wikidot_css_module_boundary<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<CssListPagesBoundary>
+) -> Option<CssModuleBoundary>
 where
     'r: 't,
 {
     let mut body_probe = wikidot_css_body_probe(parser);
-    let mut scan = CssListPagesScan::new();
+    let mut scan = CssModuleScan::new();
 
     loop {
         match scan.advance(&mut body_probe) {
-            CssListPagesStep::Continue => {}
-            CssListPagesStep::Boundary(boundary) => return boundary,
+            CssModuleStep::Continue => {}
+            CssModuleStep::Boundary(boundary) => return boundary,
         }
     }
 }
 
-struct CssListPagesScan {
+struct CssModuleScan {
     first: bool,
-    open_list_pages: usize,
+    open_modules: usize,
     nested_end_blocks: usize,
 }
 
-impl CssListPagesScan {
+impl CssModuleScan {
     fn new() -> Self {
-        CssListPagesScan {
+        CssModuleScan {
             first: true,
-            open_list_pages: 0,
+            open_modules: 0,
             nested_end_blocks: 0,
         }
     }
 }
 
-enum CssListPagesStep {
+enum CssModuleStep {
     Continue,
-    Boundary(Option<CssListPagesBoundary>),
+    Boundary(Option<CssModuleBoundary>),
 }
 
-impl CssListPagesScan {
-    fn advance<'r, 't>(&mut self, body_probe: &mut Parser<'r, 't>) -> CssListPagesStep
+impl CssModuleScan {
+    fn advance<'r, 't>(&mut self, body_probe: &mut Parser<'r, 't>) -> CssModuleStep
     where
         'r: 't,
     {
         if self.nested_end_blocks > 0
-            && self.open_list_pages == 0
+            && self.open_modules == 0
             && wikidot_parser_starts_module(body_probe, "css")
         {
-            return CssListPagesStep::Boundary(Some(CssListPagesBoundary::Unclosed));
+            return CssModuleStep::Boundary(Some(CssModuleBoundary::Unclosed));
         }
 
-        if wikidot_parser_starts_module(body_probe, "listpages") {
-            self.open_list_pages += 1;
+        if wikidot_parser_starts_any_module(body_probe) {
+            self.open_modules += 1;
         }
 
         if body_probe.consume_body_end_block(self.first, &BLOCK_MODULE) {
-            if self.open_list_pages > 0 {
-                self.open_list_pages -= 1;
+            if self.open_modules > 0 {
+                self.open_modules -= 1;
                 self.nested_end_blocks += 1;
                 self.first = false;
-                return CssListPagesStep::Continue;
+                return CssModuleStep::Continue;
             }
-            return CssListPagesStep::Boundary(Some(CssListPagesBoundary::Closed {
+            return CssModuleStep::Boundary(Some(CssModuleBoundary::Closed {
                 nested_end_blocks: self.nested_end_blocks,
             }));
         }
 
         if body_probe.step().is_err() {
-            return CssListPagesStep::Boundary(
-                (self.open_list_pages == 0 && self.nested_end_blocks > 0)
-                    .then_some(CssListPagesBoundary::Unclosed),
+            return CssModuleStep::Boundary(
+                (self.open_modules == 0 && self.nested_end_blocks > 0)
+                    .then_some(CssModuleBoundary::Unclosed),
             );
         }
         self.first = false;
-        CssListPagesStep::Continue
+        CssModuleStep::Continue
     }
 }
 
@@ -401,12 +401,24 @@ fn wikidot_parser_starts_module(parser: &Parser<'_, '_>, module_name: &str) -> b
     wikidot_line_starts_module(line, module_name)
 }
 
-fn wikidot_list_pages_head_offsets(body: &str) -> Vec<usize> {
+fn wikidot_parser_starts_any_module(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start;
+    if start > 0 && !source[..start].ends_with('\n') {
+        return false;
+    }
+    let line = source[start..]
+        .split_once('\n')
+        .map_or(&source[start..], |(line, _)| line);
+    wikidot_line_starts_any_module(line)
+}
+
+fn wikidot_module_head_offsets(body: &str) -> Vec<usize> {
     let mut offset = 0;
     let mut offsets = Vec::new();
 
     for line in body.split_inclusive('\n') {
-        if wikidot_line_starts_module(line, "listpages") {
+        if wikidot_line_starts_any_module(line) {
             offsets.push(offset);
         }
         offset += line.len();
@@ -435,6 +447,30 @@ fn wikidot_line_starts_module(line: &str, module_name: &str) -> bool {
     }
     let rest = &head[module_name.len()..];
     rest.starts_with([']', ' ', '\t'])
+}
+
+fn wikidot_line_starts_any_module(line: &str) -> bool {
+    let Some(head) = line.get(.."[[module".len()) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case("[[module") {
+        return false;
+    }
+    let head = &line["[[module".len()..];
+    if !head.starts_with([' ', '\t']) {
+        return false;
+    }
+    let head = head.trim_start_matches([' ', '\t']);
+    let name_len = head
+        .bytes()
+        .take_while(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'/')
+        })
+        .count();
+    if name_len == 0 {
+        return false;
+    }
+    head[name_len..].starts_with([']', ' ', '\t'])
 }
 
 #[cfg(test)]
@@ -719,9 +755,14 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_unclosed_css_recovery_requires_a_root_list_pages_head() {
-        for body in ["[[module ListPages]]", "[[MODULE \t LISTPAGES name=\"=\"]]"] {
-            assert_eq!(wikidot_list_pages_head_offsets(body), [0], "{body:?}");
+    fn wikidot_unclosed_css_recovery_requires_a_root_module_head() {
+        for body in [
+            "[[module ListPages]]",
+            "[[MODULE \t LISTPAGES name=\"=\"]]",
+            "[[module Rate]]",
+            "[[module CountPages category=\"*\"]]",
+        ] {
+            assert_eq!(wikidot_module_head_offsets(body), [0], "{body:?}");
         }
         for body in [
             " [[module ListPages]]",
@@ -729,10 +770,37 @@ mod tests {
             "> [[module ListPages]]",
             "text [[module ListPages]]",
             "[[moduleListPages]]",
-            "[[module ListPagesExample]]",
         ] {
-            assert!(wikidot_list_pages_head_offsets(body).is_empty(), "{body:?}");
+            assert!(wikidot_module_head_offsets(body).is_empty(), "{body:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_unclosed_css_yields_to_any_nested_module() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(concat!(
+            "[[module CSS]]\n",
+            "[[module Rate]]\n",
+            "RATE BODY\n",
+            "[[/module]]\n",
+            "TAIL",
+        ));
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            !tree
+                .elements
+                .iter()
+                .any(|element| matches!(element, Element::Style(_)))
+        );
+        assert!(tree.elements.iter().any(|element| matches!(
+            element,
+            Element::Module(crate::tree::Module::Rate)
+        )));
+        assert!(output.body.contains("TAIL"));
     }
 
     #[test]

@@ -233,7 +233,7 @@ fn scan_segment_ctx<'a, 't>(
                 index += 1;
                 break;
             }
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return None,
+            Token::InputEnd => return None,
             _ => index += 1,
         }
     }
@@ -474,4 +474,28 @@ pub(crate) fn split_delimiter_end<'a, 't>(
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn iftags_head_spans_line_breaks_like_the_php_regex() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[iftags\n+tale]]body[[/iftags]]");
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("reach the iftags opener");
+        }
+        let segment =
+            iftags_segment(&parser).expect("multiline iftags head is a segment");
+        assert!(segment.include_body);
+        assert_eq!(&parser.full_text().inner()[segment.body.clone()], "body");
+    }
 }

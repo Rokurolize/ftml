@@ -114,12 +114,47 @@ fn parse_fn<'r, 't>(
             }
             if has_body_end && body_start == BlockBodyStart::NextPhysicalLine {
                 let mut probe = parser.clone();
-                let mut body = probe.get_body_text(&BLOCK_MODULE)?;
-                if wikidot_module_body_has_nested_opener(&body) {
-                    while wikidot_module_extra_closer_ahead(&probe) {
-                        let extra = probe.get_body_text(&BLOCK_MODULE)?;
-                        body = Cow::Owned(format!("{body}{extra}"));
+                probe.module_line_start_closer = true;
+                let body = match probe.get_body_text(&BLOCK_MODULE) {
+                    Ok(body) => body,
+                    Err(error) if error.kind() == ParseErrorKind::EndOfInput => {
+                        return ok!(false; Element::Module(Module::Runtime {
+                            name: cow!(subname),
+                            arguments: arguments.into_raw_vec(),
+                            body: Cow::Borrowed(""),
+                        }));
                     }
+                    Err(error) => return Err(error),
+                };
+                if body.is_empty() {
+                    return ok!(false; Element::Module(Module::Runtime {
+                        name: cow!(subname),
+                        arguments: arguments.into_raw_vec(),
+                        body,
+                    }));
+                }
+                let mut body = body;
+                if wikidot_module_body_has_nested_opener(&body) {
+                    let mut extra = Cow::Borrowed("");
+                    let mut consumed_extra = false;
+                    while wikidot_module_extra_closer_ahead(&probe) {
+                        let mut next_probe = probe.clone();
+                        let next = match next_probe.get_body_text(&BLOCK_MODULE) {
+                            Ok(next) => next,
+                            Err(_) => break,
+                        };
+                        probe = next_probe;
+                        extra = Cow::Owned(format!("{extra}{next}"));
+                        consumed_extra = true;
+                    }
+                    if !consumed_extra {
+                        return ok!(false; Element::Module(Module::Runtime {
+                            name: cow!(subname),
+                            arguments: arguments.into_raw_vec(),
+                            body: Cow::Borrowed(""),
+                        }));
+                    }
+                    body = Cow::Owned(format!("{body}{extra}"));
                 }
                 parser.update(&probe);
                 return ok!(false; Element::Module(Module::Runtime {
@@ -372,17 +407,30 @@ mod tests {
     fn wikidot_empty_unknown_module_body_is_a_runtime_element() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let tokenization = crate::tokenize("[[module Nosuch]]\n[[/module]]");
+        let mut source = String::from("[[module Nosuch]]\n[[/module]]");
+        crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = crate::tokenize(&source);
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
-        assert!(errors.is_empty(), "{errors:#?}");
-        assert_eq!(tree.elements.len(), 1, "{tree:#?}");
+        assert!(
+            errors
+                .iter()
+                .all(|error| error.kind() == ParseErrorKind::NoRulesMatch),
+            "{errors:#?}",
+        );
         assert!(
             matches!(
                 &tree.elements[0],
                 Element::Module(Module::Runtime { name, body, .. })
                     if name == "Nosuch" && body.is_empty()
             ),
+            "{tree:#?}",
+        );
+        assert!(
+            HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+                .ends_with("<p>[[/module]]</p>"),
             "{tree:#?}",
         );
     }
@@ -438,6 +486,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn wikidot_runtime_module_does_not_consume_a_nested_module_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = String::from(concat!(
+            "[[module Members]]\n",
+            "INTERVENING\n",
+            "[[div class=\"licensebox\"]]\n",
+            "[[collapsible show=\"open\" hide=\"close\"]]\n",
+            "COLLAPSIBLE\n",
+            "[[module ListPages range=\".\"]]\n",
+            "LISTBODY\n",
+            "[[/module]]\n",
+            "AFTER\n",
+            "[[/collapsible]]\n",
+            "[[/div]]\n",
+            "TAIL\n",
+        ));
+        crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = crate::tokenize(&source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            matches!(
+                &tree.elements[0],
+                Element::Module(Module::Runtime { name, body, .. })
+                    if name == "Members" && body.is_empty()
+            ),
+            "{tree:#?}",
+        );
+        assert!(
+            output.body.contains("TODO: module ListPages"),
+            "{}",
+            output.body
+        );
+        assert!(output.body.contains("INTERVENING"));
+        assert!(output.body.contains("AFTER"));
+        assert!(output.body.contains("TAIL"));
     }
 
     #[test]

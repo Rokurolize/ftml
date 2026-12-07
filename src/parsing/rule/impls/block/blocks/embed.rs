@@ -185,7 +185,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
             if bytes.get(pos) != Some(&quote) {
                 return WikidotEmbedBody::NoMatch;
             }
-            let value = text[value_start..pos].to_owned();
+            let value = text[value_start..pos].trim().to_owned();
             pos += 1;
             Some((char::from(quote), value))
         } else {

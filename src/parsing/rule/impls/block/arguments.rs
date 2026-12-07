@@ -667,25 +667,11 @@ impl<'t> Arguments<'t> {
         settings: &WikitextSettings,
     ) -> AttributeMap<'t> {
         let mut map = self.attribute_map_from_entries(settings, |_, _| true);
-        if settings.layout.legacy() {
-            for argument in &self.raw {
-                let name = argument.name.as_ref();
-                if self.case_sensitive
-                    && name.bytes().any(|byte| byte.is_ascii_uppercase())
-                {
-                    continue;
-                }
-                let key = self.key_cow(argument.name.clone());
-                let Some(value) = self.inner.get(&key) else {
-                    continue;
-                };
-                let value = if self.explicit_empty.contains(&key) {
-                    Cow::Borrowed("")
-                } else {
-                    value.clone()
-                };
-                map.insert_wikidot_iframe_attribute(name, value);
-            }
+        if settings.layout.legacy()
+            && let Some(value) = self.inner.get(&self.key("scrolling"))
+        {
+            let value = normalize_wikidot_html_attribute_value(value);
+            map.insert_wikidot_iframe_attribute("scrolling", value);
         }
         map.isolate_id(settings);
         map

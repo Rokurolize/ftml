@@ -314,7 +314,7 @@ fn try_consume_fn<'r, 't>(
 
     if parser.settings().layout.legacy()
         && ending_token == Token::Raw
-        && wikidot_double_at_body_has_continuation_marker(parser)
+        && wikidot_double_at_body_has_joined_continuation_marker(parser)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -527,6 +527,12 @@ fn try_consume_fn<'r, 't>(
 
                 let raw = match ending_token {
                     Token::RightRaw => decode_semicolon_entities(slice),
+                    Token::Raw
+                        if parser.settings().layout.legacy()
+                            && slice.contains('\u{001f}') =>
+                    {
+                        Cow::Owned(slice.replace('\u{001f}', ""))
+                    }
                     Token::Raw => cow!(slice),
                     _ => unreachable!(),
                 };
@@ -590,13 +596,17 @@ fn try_consume_fn<'r, 't>(
     }
 }
 
-fn wikidot_double_at_body_has_continuation_marker(parser: &Parser<'_, '_>) -> bool {
+fn wikidot_double_at_body_has_joined_continuation_marker(
+    parser: &Parser<'_, '_>,
+) -> bool {
     let source = parser.full_text().inner();
     let body_start = parser.current().span.start + 2;
     let Some(relative_close) = source[body_start..].find("@@") else {
         return false;
     };
-    source[body_start..body_start + relative_close].contains('\u{001f}')
+    source[body_start..body_start + relative_close]
+        .match_indices('\u{001f}')
+        .any(|(index, _)| !source[body_start + index + 1..].starts_with('\n'))
 }
 
 fn wikidot_fold_crossed_break_at_residue<'t>(item: Elements<'t>) -> Elements<'t> {

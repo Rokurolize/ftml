@@ -384,3 +384,16 @@ fn protected_closers_fallback_pairing_matches_live_page_preview() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+#[test]
+fn continuation_interrupted_code_names_stay_literal() {
+    for (case_id, source) in [
+        ("opener", "[[co\\\nde]]x[[/code]]"),
+        ("closer", "[[code]]x[[/co\\\nde]]"),
+    ] {
+        let (html, text, tree) = render(source);
+        assert_eq!(html, "<p>[[code]]x[[/code]]</p>", "{case_id}");
+        assert_eq!(text, "[[code]]x[[/code]]", "{case_id}");
+        assert!(tree.code_blocks.is_empty(), "{case_id}: {tree:#?}");
+    }
+}

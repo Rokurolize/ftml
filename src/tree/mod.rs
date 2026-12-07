@@ -135,6 +135,41 @@ pub(crate) const WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER: &str =
 /// empty value that falls back to the default label). Never reaches output.
 pub(crate) const WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER: &str = "\u{E002}";
 
+pub(crate) fn wikidot_collapsible_label_text(text: Option<&str>, show: bool) -> &str {
+    let default = if show {
+        "+ show block"
+    } else {
+        "\u{2013} hide block"
+    };
+    if text == Some(WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER) {
+        return "";
+    }
+    if text.is_some_and(|text| {
+        text.split_once("[[[")
+            .is_some_and(|(_, rest)| rest.contains("]]]"))
+    }) {
+        return "";
+    }
+    text.filter(|text| !text.is_empty() && *text != "0")
+        .unwrap_or(default)
+}
+
+pub(crate) fn normalize_wikidot_collapsible_label(label: &str) -> String {
+    let mut output = String::new();
+    for character in label.chars() {
+        match character {
+            ' ' | '\u{00a0}' => output.push('\u{00a0}'),
+            '\t' => output.push_str("\u{00a0}\u{00a0}\u{00a0}\u{00a0}"),
+            '\n' | '\r' => output.push(' '),
+            '\0'..='\u{001f}' | '\u{007f}' => {}
+            _ => output.push(character),
+        }
+    }
+    output
+}
+
+pub(crate) const WIKIDOT_TOC_COLLAPSIBLE_NBSP_MARKER: &str = "\u{E010}";
+
 pub(crate) const WIKIDOT_HTML_SCOPE_ARTIFACT_MARKER: &str = "\u{E003}";
 pub(crate) const WIKIDOT_HTML_LINE_BOUNDARY_MARKER: &str = "data-ftml-html-line-boundary";
 pub(crate) const WIKIDOT_HTML_CROSSED_INLINE_MARKER: &str =

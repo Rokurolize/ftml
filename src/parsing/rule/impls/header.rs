@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::block::blocks::parse_collapsible_head;
 use super::prelude::*;
 use crate::parsing::ParseSuccess;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
@@ -428,6 +429,48 @@ fn collect_deleting_list_closers<'r, 't>(
     ))
 }
 
+fn collect_collapsible_toc<'r, 't>(
+    parser: &Parser<'r, 't>,
+    closer: Option<usize>,
+) -> Option<Vec<Element<'t>>>
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    scan.step().ok()?;
+    if scan.current().token != Token::Identifier
+        || !scan.current().slice.eq_ignore_ascii_case("collapsible")
+    {
+        return None;
+    }
+    scan.step().ok()?;
+    let (head, _) = parse_collapsible_head(&mut scan, "collapsible", true).ok()?;
+    let mut conditions = vec![
+        ParseCondition::current(Token::LineBreak),
+        ParseCondition::current(Token::ParagraphBreak),
+        ParseCondition::current(Token::InputEnd),
+    ];
+    if let Some(closer) = closer {
+        conditions.push(ParseCondition::AtSourceByte(closer));
+    }
+    let collected =
+        collect_consume_before(&mut scan, RULE_HEADER, &conditions, &[], None).ok()?;
+    let ((body, _last), _, _) = collected.into();
+
+    let mut elements = Vec::new();
+    for (text, show) in [(head.show_text(), true), (head.hide_text(), false)] {
+        let label = crate::tree::normalize_wikidot_collapsible_label(
+            crate::tree::wikidot_collapsible_label_text(text, show),
+        )
+        .replace('\u{00a0}', crate::tree::WIKIDOT_TOC_COLLAPSIBLE_NBSP_MARKER);
+        if !label.is_empty() {
+            elements.push(Element::Text(Cow::Owned(label)));
+        }
+    }
+    elements.extend(body);
+    Some(elements)
+}
+
 fn collect_split_wikidot_heading<'r, 't>(
     parser: &mut Parser<'r, 't>,
     ctype: ContainerType,
@@ -517,9 +560,16 @@ fn collect_split_wikidot_heading<'r, 't>(
                 .bytes()
                 .last()
                 .is_some_and(|byte| matches!(byte, b' ' | b'\t'));
-        if label_empty
-            && let Some(closer) = parser.wikidot_heading_pair_same_line_closer(head)
-        {
+        let same_line_closer = parser.wikidot_heading_pair_same_line_closer(head);
+        if let Some(collapsible_toc) = collect_collapsible_toc(parser, same_line_closer) {
+            if label_empty && same_line_closer.is_some() {
+                toc.clear();
+            }
+            if label_had_trailing_space {
+                toc.push(Element::Text(Cow::Borrowed(" ")));
+            }
+            toc.extend(collapsible_toc);
+        } else if label_empty && let Some(closer) = same_line_closer {
             toc.clear();
             toc.push(Element::Text(Cow::Borrowed(&source[head..closer])));
         }

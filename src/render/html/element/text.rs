@@ -20,7 +20,7 @@
 
 use super::prelude::*;
 use crate::render::html::context::valid_code_link_name;
-use crate::render::html::escape::escape_wikidot_raw;
+use crate::render::html::escape::{escape_wikidot_angle_raw, escape_wikidot_raw};
 use crate::settings::WikitextMode;
 use crate::tree::AttributeMap;
 use crate::url::normalize_href;
@@ -66,6 +66,29 @@ pub fn render_wikitext_raw(ctx: &mut HtmlContext, text: &str) {
                 .span()
                 .attr(attr!("style" => "white-space: pre-wrap;"))
                 .inner(|ctx| ctx.push_escaped_wikidot_raw(text));
+        }
+        Layout::Wikijump => {
+            ctx.html()
+                .span()
+                .attr(attr!("class" => "wj-raw"))
+                .contents(text);
+        }
+    }
+}
+
+pub fn render_wikitext_angle_raw(ctx: &mut HtmlContext, text: &str) {
+    debug!("Escaping angle raw string '{text}'");
+
+    match ctx.layout() {
+        Layout::Wikidot => {
+            ctx.html()
+                .span()
+                .attr(attr!("style" => "white-space: pre-wrap;"))
+                .inner(|ctx| {
+                    let mut escaped = String::new();
+                    escape_wikidot_angle_raw(&mut escaped, text);
+                    ctx.push_raw_str(&escaped);
+                });
         }
         Layout::Wikijump => {
             ctx.html()

@@ -46,6 +46,16 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
     }
 }
 
+pub fn escape_wikidot_angle_raw(buffer: &mut String, s: &str) {
+    let start = buffer.len();
+    escape_wikidot_raw(buffer, s);
+    if buffer[start..].contains('\u{a0}') {
+        let escaped = buffer[start..].replace('\u{a0}', "&nbsp;");
+        buffer.truncate(start);
+        buffer.push_str(&escaped);
+    }
+}
+
 fn escape_with_apostrophe_mode(
     buffer: &mut String,
     s: &str,

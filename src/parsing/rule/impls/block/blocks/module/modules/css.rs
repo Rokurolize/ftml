@@ -141,7 +141,7 @@ where
     let mut probe = wikidot_css_body_probe(parser);
     let css = probe.get_body_text(&BLOCK_MODULE);
     parser.update(&probe);
-    Ok(css?)
+    css
 }
 
 fn get_css_body_text_after_skipping_end_blocks<'r, 't>(
@@ -159,7 +159,7 @@ where
     let css =
         probe.get_body_text_after_skipping_end_blocks(&BLOCK_MODULE, end_blocks_to_skip);
     parser.update(&probe);
-    Ok(css?)
+    css
 }
 
 fn take_css_through_quoted_closer<'r, 't>(

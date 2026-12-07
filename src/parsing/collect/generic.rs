@@ -256,6 +256,7 @@ fn simple_table_inline_closer(rule: Rule) -> Option<Token> {
         "superscript" => Some(Token::Superscript),
         "subscript" => Some(Token::Subscript),
         "monospace" => Some(Token::RightMonospace),
+        "color" => Some(Token::Color),
         _ => None,
     }
 }

@@ -18,6 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::anchor::RULE_ANCHOR;
+use super::bibcite::RULE_BIBCITE;
 use super::block::{RULE_BLOCK, get_block_rule_with_name_for_layout};
 use super::link_triple::{RULE_LINK_TRIPLE, RULE_LINK_TRIPLE_NEW_TAB};
 use super::prelude::*;
@@ -245,8 +247,25 @@ where
             }
 
             Token::LineBreak => {
-                suppress_formula = true;
-                parser.step()?;
+                let break_start = parser.current().span.start;
+                let explicit_break = break_start > start
+                    && source.as_bytes().get(break_start - 1) == Some(&b'_');
+                if explicit_break {
+                    let mut cutoff = break_start - 1;
+                    while cutoff > segment_start
+                        && matches!(source.as_bytes()[cutoff - 1], b' ' | b'\t')
+                    {
+                        cutoff -= 1;
+                    }
+                    comment_elided
+                        .get_or_insert_with(String::new)
+                        .push_str(&source[segment_start..cutoff]);
+                    parser.step()?;
+                    segment_start = parser.current().span.start;
+                } else {
+                    suppress_formula = true;
+                    parser.step()?;
+                }
             }
 
             Token::LeftLink | Token::LeftLinkStar => {
@@ -263,6 +282,19 @@ where
             }
 
             Token::LeftBlock => {
+                let construct_start = parser.current().span.start;
+                let mut placeholder = parser.clone();
+                if wikidot_math_placeholder_block(source, construct_start)
+                    && RULE_BLOCK.try_consume(&mut placeholder).is_ok()
+                {
+                    comment_elided
+                        .get_or_insert_with(String::new)
+                        .push_str(&source[segment_start..construct_start]);
+                    parser.update(&placeholder);
+                    segment_start = parser.current().span.start;
+                    saw_jump = true;
+                    continue;
+                }
                 if wikidot_image_block_opens(parser) {
                     suppress_formula = true;
                     parser.mark_wikidot_math_image_occupied();
@@ -282,6 +314,9 @@ where
             Token::LeftBlockEnd => {
                 let mut close = parser.clone();
                 if let Ok((name, _)) = close.get_wikidot_end_block_with_residual() {
+                    if parser.in_footnote() && name.eq_ignore_ascii_case("footnote") {
+                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    }
                     if !span_open && in_span && name.eq_ignore_ascii_case("span") {
                         suppress_formula = true;
                         closed_outer_span = true;
@@ -323,7 +358,37 @@ where
                 });
             }
 
-            Token::Raw => {
+            Token::LeftBlockAnchor => {
+                let construct_start = parser.current().span.start;
+                let mut anchor = parser.clone();
+                if RULE_ANCHOR.try_consume(&mut anchor).is_ok() {
+                    comment_elided
+                        .get_or_insert_with(String::new)
+                        .push_str(&source[segment_start..construct_start]);
+                    parser.update(&anchor);
+                    segment_start = parser.current().span.start;
+                    saw_jump = true;
+                } else {
+                    parser.step()?;
+                }
+            }
+
+            Token::LeftParentheses => {
+                let construct_start = parser.current().span.start;
+                let mut bibcite = parser.clone();
+                if RULE_BIBCITE.try_consume(&mut bibcite).is_ok() {
+                    comment_elided
+                        .get_or_insert_with(String::new)
+                        .push_str(&source[segment_start..construct_start]);
+                    parser.update(&bibcite);
+                    segment_start = parser.current().span.start;
+                    saw_jump = true;
+                } else {
+                    parser.step()?;
+                }
+            }
+
+            Token::Raw | Token::LeftRaw => {
                 saw_jump = true;
                 let mut raw = parser.clone();
                 if RULE_RAW.try_consume(&mut raw).is_err() {
@@ -359,6 +424,21 @@ where
             }
         }
     }
+}
+
+fn wikidot_math_placeholder_block(source: &str, start: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut end = start + 2;
+    while bytes
+        .get(end)
+        .is_some_and(|byte| byte.is_ascii_alphabetic())
+    {
+        end += 1;
+    }
+    let name = &source[start + 2..end];
+    ["footnote", "eref", "user", "button"]
+        .iter()
+        .any(|accepted| name.eq_ignore_ascii_case(accepted))
 }
 
 fn wikidot_math_inline_block_open<'r, 't>(

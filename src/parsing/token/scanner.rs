@@ -268,7 +268,199 @@ pub(super) fn rewrite_pest_math_closers<'t>(
             span: start + 1..bracket.span.end,
         });
     }
+    rewrite_pest_raw_overlap_tokens(text, rewritten)
+}
+
+#[cfg(test)]
+fn push_rewritten_at_run<'t>(
+    tokens: &mut Vec<ExtractedToken<'t>>,
+    text: &'t str,
+    start: usize,
+    end: usize,
+) {
+    let bytes = text.as_bytes();
+    let mut cursor = start;
+    while cursor < end {
+        if has(bytes, cursor, b"@@")
+            && !(has(bytes, cursor + 1, b"@<")
+                && complete_angle_raw_at(bytes, cursor + 1)
+                && !ordinary_double_raw_closer_exists(bytes, cursor + 2)
+                && !double_raw_close_owned_before(bytes, cursor))
+        {
+            push(tokens, text, Token::Raw, cursor, cursor + 2);
+            cursor += 2;
+        } else if has(bytes, cursor, b"@<") {
+            push(tokens, text, Token::LeftRaw, cursor, cursor + 2);
+            cursor += 2;
+        } else {
+            push(tokens, text, Token::Other, cursor, cursor + 1);
+            cursor += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+fn rewrite_pest_raw_overlap_tokens<'t>(
+    text: &'t str,
+    tokens: Vec<ExtractedToken<'t>>,
+) -> Vec<ExtractedToken<'t>> {
+    let bytes = text.as_bytes();
+    let mut rewritten = Vec::with_capacity(tokens.len() + 4);
+    let mut position = 0;
+    for token in tokens {
+        if token.span.start < position {
+            continue;
+        }
+        let start = token.span.start;
+        if token.token == Token::Other
+            && token.slice == "@"
+            && has(bytes, start + 1, b"@<")
+            && complete_angle_raw_at(bytes, start + 1)
+            && !ordinary_double_raw_closer_exists(bytes, start + 2)
+            && double_raw_close_owned_before(bytes, start)
+        {
+            push(&mut rewritten, text, Token::Raw, start, start + 2);
+            let mut cursor = start + 2;
+            let end = (start + 3).min(bytes.len());
+            while cursor < end {
+                if has(bytes, cursor, b"<<") {
+                    push(
+                        &mut rewritten,
+                        text,
+                        Token::LeftDoubleAngle,
+                        cursor,
+                        cursor + 2,
+                    );
+                    cursor += 2;
+                    position = cursor;
+                } else {
+                    push(&mut rewritten, text, Token::Other, cursor, cursor + 1);
+                    cursor += 1;
+                }
+            }
+            if position != start + 4 {
+                position = start + 3;
+            }
+            continue;
+        }
+        if token.token == Token::Raw
+            && has(bytes, start + 1, b"@<")
+            && complete_angle_raw_at(bytes, start + 1)
+            && !ordinary_double_raw_closer_exists(bytes, start + 2)
+            && !double_raw_close_owned_before(bytes, start)
+        {
+            push(&mut rewritten, text, Token::Other, start, start + 1);
+            push(&mut rewritten, text, Token::LeftRaw, start + 1, start + 3);
+            position = start + 3;
+            continue;
+        }
+        if bytes.get(start) == Some(&b'>')
+            && bytes.get(start + 1) == Some(&b'@')
+            && has(bytes, start + 2, b"@@")
+        {
+            let mut at_end = start + 1;
+            while bytes.get(at_end) == Some(&b'@') {
+                at_end += 1;
+            }
+            if angle_raw_open_before(bytes, start) {
+                push(&mut rewritten, text, Token::RightRaw, start, start + 2);
+                push_rewritten_at_run(&mut rewritten, text, start + 2, at_end);
+            } else {
+                push(&mut rewritten, text, Token::Quote, start, start + 1);
+                push_rewritten_at_run(&mut rewritten, text, start + 1, at_end);
+            }
+            position = at_end;
+            continue;
+        }
+        position = token.span.end;
+        rewritten.push(token);
+    }
     rewritten
+}
+
+fn angle_raw_open_before(bytes: &[u8], start: usize) -> bool {
+    let mut index = start;
+    while index >= 2 {
+        if bytes[index - 1] == b'<' && bytes[index - 2] == b'@' {
+            return true;
+        }
+        if bytes[index - 1] == b'@' && bytes[index - 2] == b'>' {
+            return false;
+        }
+        if matches!(bytes[index - 1], b'\r' | b'\n') {
+            return false;
+        }
+        index -= 1;
+    }
+    false
+}
+
+fn double_raw_close_owned_before(bytes: &[u8], close: usize) -> bool {
+    for open in (0..close).rev() {
+        if bytes[open] != b'@' || bytes[open + 1] != b'@' {
+            continue;
+        }
+        if bytes.get(open.wrapping_sub(1)) == Some(&b'@')
+            || bytes.get(open + 2) == Some(&b'@')
+        {
+            continue;
+        }
+        let body = &bytes[open + 2..close];
+        if !body.contains(&b'\n') && !body.contains(&b'\r') {
+            return true;
+        }
+        if body.last() == Some(&b'\n')
+            && body[..body.len() - 1]
+                .iter()
+                .all(|byte| *byte != b'\n' && *byte != b'\r')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn complete_angle_raw_at(bytes: &[u8], start: usize) -> bool {
+    if !has(bytes, start, b"@<") {
+        return false;
+    }
+    let mut index = start + 2;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b'\n' || bytes[index] == b'\r' {
+            return false;
+        }
+        if has(bytes, index, b">@") {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn ordinary_double_raw_closer_exists(bytes: &[u8], body_start: usize) -> bool {
+    let mut search = body_start;
+    while search + 3 < bytes.len() {
+        let Some(relative) = bytes[search..]
+            .windows(2)
+            .position(|window| window == b"@@")
+        else {
+            return false;
+        };
+        let close = search + relative;
+        let body = &bytes[body_start..close];
+        if !body.contains(&b'\n') && !body.contains(&b'\r') {
+            return true;
+        }
+        if body.last() == Some(&b'\n')
+            && body[..body.len() - 1]
+                .iter()
+                .all(|byte| *byte != b'\n' && *byte != b'\r')
+        {
+            return true;
+        }
+        search = close + 2;
+    }
+    false
 }
 
 fn scan_literal(
@@ -279,11 +471,20 @@ fn scan_literal(
     bracket_run_offset: usize,
 ) -> Option<(Token, usize)> {
     let result = match bytes[start] {
-        b'@' if has(bytes, start, b"@@") => (Token::Raw, start + 2),
+        b'@' if has(bytes, start, b"@@")
+            && !(has(bytes, start + 1, b"@<")
+                && complete_angle_raw_at(bytes, start + 1)
+                && !ordinary_double_raw_closer_exists(bytes, start + 2)
+                && !double_raw_close_owned_before(bytes, start)) =>
+        {
+            (Token::Raw, start + 2)
+        }
         b'@' if has(bytes, start, b"@<") => (Token::LeftRaw, start + 2),
         b'>' if has(bytes, start, b">@")
             && (bytes.get(start + 2) != Some(&b'@')
-                || bytes.get(start + 3) == Some(&b'<')) =>
+                || bytes.get(start + 3) == Some(&b'<')
+                || (has(bytes, start + 2, b"@@")
+                    && angle_raw_open_before(bytes, start))) =>
         {
             (Token::RightRaw, start + 2)
         }

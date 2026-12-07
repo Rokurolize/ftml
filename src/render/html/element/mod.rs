@@ -95,7 +95,7 @@ pub(crate) use self::tabs::preregister_wikidot_tabview_navs;
 use self::tabs::render_tabview;
 use self::text::{
     CodeDisplay, render_code, render_email, render_email_described, render_form_line,
-    render_wikitext_raw,
+    render_wikitext_angle_raw, render_wikitext_raw,
 };
 use self::toc::render_table_of_contents;
 use self::user::render_user;
@@ -324,6 +324,7 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::Module(module) => render_module(ctx, module),
         Element::Text(text) | Element::LiteralText(text) => ctx.push_escaped_text(text),
         Element::Raw(text) => render_wikitext_raw(ctx, text),
+        Element::AngleRaw(text) => render_wikitext_angle_raw(ctx, text),
         Element::Form(text) => render_form_line(ctx, text),
         Element::Variable(name) => render_variable(ctx, name),
         Element::Email(email) => render_email(ctx, email),

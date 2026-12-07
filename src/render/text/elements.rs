@@ -100,6 +100,7 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
         Element::Text(text)
         | Element::LiteralText(text)
         | Element::Raw(text)
+        | Element::AngleRaw(text)
         | Element::Form(text) => {
             ctx.push_str(text);
         }
@@ -258,16 +259,17 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
         Element::BibliographyCite {
             label, brackets, ..
         } => {
-            if ctx.title_mode()
-                && ctx.settings().layout.legacy()
-                && let Some((index, _)) = ctx.get_bibliography_ref(label)
-            {
-                if *brackets {
-                    ctx.push('[');
-                }
-                str_write!(ctx, "{index}");
-                if *brackets {
-                    ctx.push(']');
+            if ctx.title_mode() && ctx.settings().layout.legacy() {
+                if let Some((index, _)) = ctx.get_bibliography_ref(label) {
+                    if *brackets {
+                        ctx.push('[');
+                    }
+                    str_write!(ctx, "{index}");
+                    if *brackets {
+                        ctx.push(']');
+                    }
+                } else {
+                    str_write!(ctx, "Bibliography item {label} not found.");
                 }
             }
         }

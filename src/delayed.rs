@@ -1076,6 +1076,7 @@ fn element_contains_delayed(element: &Element<'_>) -> bool {
         | Element::ContentSeparator
         | Element::Text(_)
         | Element::Raw(_)
+        | Element::AngleRaw(_)
         | Element::Form(_)
         | Element::Variable(_)
         | Element::Email(_)

@@ -102,6 +102,9 @@ pub enum Element<'t> {
     /// produce a `&nbsp;`.
     Raw(Cow<'t, str>),
 
+    /// Body text of a Wikidot angle-bracket raw span.
+    AngleRaw(Cow<'t, str>),
+
     Form(Cow<'t, str>),
 
     /// A wikitext variable.
@@ -462,6 +465,7 @@ impl<'t> Element<'t> {
             Element::Module(module) => module.name(),
             Element::Text(_) | Element::LiteralText(_) => "Text",
             Element::Raw(_) => "Raw",
+            Element::AngleRaw(_) => "AngleRaw",
             Element::Form(_) => "Form",
             Element::Variable(_) => "Variable",
             Element::Email(_) => "Email",
@@ -695,6 +699,7 @@ impl<'t> Element<'t> {
             Element::Text(_)
             | Element::LiteralText(_)
             | Element::Raw(_)
+            | Element::AngleRaw(_)
             | Element::Form(_)
             | Element::Variable(_)
             | Element::Email(_)
@@ -767,6 +772,7 @@ impl<'t> Element<'t> {
             Element::Text(text) => Element::Text(string_to_owned(text)),
             Element::LiteralText(text) => Element::LiteralText(string_to_owned(text)),
             Element::Raw(text) => Element::Raw(string_to_owned(text)),
+            Element::AngleRaw(text) => Element::AngleRaw(string_to_owned(text)),
             Element::Form(text) => Element::Form(string_to_owned(text)),
             Element::Variable(name) => Element::Variable(string_to_owned(name)),
             Element::Email(email) => Element::Email(string_to_owned(email)),

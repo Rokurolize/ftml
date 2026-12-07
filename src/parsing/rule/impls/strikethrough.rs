@@ -93,8 +93,8 @@ impl VtffDashRunClose {
         TripleRunClose {
             open_end: self.open_end,
             run_start: self.run_start,
+            run_end: self.run_start + self.dash_count,
             close_byte: self.close_byte,
-            odd: self.dash_count % 2 == 1,
         }
     }
 }

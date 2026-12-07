@@ -36,6 +36,14 @@ pub const RULE_RAW: Rule = Rule {
     try_consume_fn,
 };
 
+fn angle_raw_element<'t>(parser: &Parser<'_, 't>, raw: Cow<'t, str>) -> Element<'t> {
+    if parser.settings().layout.legacy() {
+        Element::AngleRaw(raw)
+    } else {
+        Element::Raw(raw)
+    }
+}
+
 fn wikidot_raw_has_preceding_content(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -156,6 +164,34 @@ fn try_consume_fn<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Consuming tokens until end of raw");
     let opener_start = parser.current().span.start;
+
+    if parser.settings().layout.legacy() && parser.current().token == Token::Raw {
+        let source = parser.full_text().inner();
+        let bytes = source.as_bytes();
+        let mut run_end = opener_start;
+        while bytes.get(run_end) == Some(&b'@') {
+            run_end += 1;
+        }
+        if run_end - opener_start >= 4 && bytes.get(run_end) == Some(&b'<') {
+            let mut close = run_end + 1;
+            while close + 1 < bytes.len() {
+                if matches!(bytes[close], b'\r' | b'\n') {
+                    break;
+                }
+                if bytes[close] == b'>' && bytes[close + 1] == b'@' {
+                    while parser.current().span.start < close + 2 {
+                        parser.step()?;
+                    }
+                    let body = decode_semicolon_entities(&source[run_end + 1..close]);
+                    return ok!(Elements::Multiple(vec![
+                        Element::Text(Cow::Owned("@".repeat(run_end - opener_start - 1))),
+                        angle_raw_element(parser, Cow::Owned(body.into_owned())),
+                    ]));
+                }
+                close += 1;
+            }
+        }
+    }
 
     let ending_token = match parser.current().token {
         Token::Raw => Token::Raw,
@@ -349,7 +385,10 @@ fn try_consume_fn<'r, 't>(
             }
 
             let raw = decode_semicolon_entities(&content).into_owned();
-            return success_elements(with_residue(Element::Raw(Cow::Owned(raw))));
+            return success_elements(with_residue(angle_raw_element(
+                parser,
+                Cow::Owned(raw),
+            )));
         }
 
         if parser.settings().layout.legacy()
@@ -491,7 +530,11 @@ fn try_consume_fn<'r, 't>(
                     Token::Raw => cow!(slice),
                     _ => unreachable!(),
                 };
-                let element = Element::Raw(raw);
+                let element = if ending_token == Token::RightRaw {
+                    angle_raw_element(parser, raw)
+                } else {
+                    Element::Raw(raw)
+                };
                 return if ending_token == Token::Raw {
                     let result = finish_double_at_raw(parser, element);
                     if crossed_break {
@@ -748,7 +791,10 @@ mod tests {
             assert_eq!(result.unwrap(), Elements::Single(raw!("a >@ b")));
         });
         with_raw_elements("@<a @@ b>@", |result| {
-            assert_eq!(result.unwrap(), Elements::Single(raw!("a @@ b")));
+            assert_eq!(
+                result.unwrap(),
+                Elements::Single(Element::AngleRaw(cow!("a @@ b")))
+            );
         });
     }
 
@@ -848,7 +894,9 @@ mod tests {
         with_raw_elements("@<&copy; &#252; &#8212; &#x2014;>@", |result| {
             assert_eq!(
                 result.unwrap(),
-                Elements::Single(raw!("\u{a9} \u{fc} \u{2014} \u{2014}")),
+                Elements::Single(Element::AngleRaw(cow!(
+                    "\u{a9} \u{fc} \u{2014} \u{2014}"
+                ))),
             );
         });
     }
@@ -858,7 +906,7 @@ mod tests {
         with_raw_elements("@<&copy &not-an-entity; &copy>@", |result| {
             assert_eq!(
                 result.unwrap(),
-                Elements::Single(raw!("&copy &not-an-entity; &copy")),
+                Elements::Single(Element::AngleRaw(cow!("&copy &not-an-entity; &copy"))),
             );
         });
     }

@@ -335,19 +335,6 @@ fn parse_wikidot_image_source<'t>(
             size: explicit_attachment_size.unwrap_or(ImageSize::Medium),
         });
     }
-    if source.starts_with("data:") {
-        let alt = source
-            .rsplit('/')
-            .next()
-            .unwrap_or(source.as_ref())
-            .to_owned();
-        return Some(ImageSource::ImplicitAttachment {
-            file: source,
-            page: None,
-            alt: Cow::Owned(alt),
-            size: ImageSize::Medium,
-        });
-    }
     let quoted_inner = match source.as_bytes().first() {
         Some(b'\'') => source
             .strip_prefix('\'')

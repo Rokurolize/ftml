@@ -1,0 +1,4 @@
+[[image data:image/png;base64,x]]
+[[image foo:bar/baz.jpg]]
+[[image https://e.com/x.jpg]]
+[[image page/x.jpg]]

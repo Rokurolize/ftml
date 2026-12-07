@@ -854,7 +854,7 @@ enum WikidotHeadScan {
     QuotedLinksPass,
 }
 
-fn wikidot_collapsible_drop_head_footnote_shadowed_attributes<'t>(
+fn wikidot_purify_head_footnote_attributes<'t>(
     head: &CommentElidedText<'t>,
     footnote_elisions: &[std::ops::Range<usize>],
     arguments: &mut Arguments<'t>,
@@ -877,21 +877,20 @@ fn wikidot_collapsible_drop_head_footnote_shadowed_attributes<'t>(
             masked[start..end].fill(true);
         }
     }
-    let rel = |range: &std::ops::Range<usize>| {
-        (
-            range.start.saturating_sub(span.start),
-            range.end.saturating_sub(span.start),
-        )
-    };
     let footnotes: Vec<(usize, usize)> = footnote_elisions
         .iter()
-        .map(rel)
+        .map(|range| {
+            (
+                range.start.saturating_sub(span.start),
+                range.end.saturating_sub(span.start),
+            )
+        })
         .filter(|(start, end)| *end <= text.len() && start < end)
         .collect();
     if footnotes.is_empty() {
         return;
     }
-    let mut candidates: Vec<(usize, &str)> = Vec::new();
+    let mut candidates: Vec<(usize, usize, usize, &str)> = Vec::new();
     let mut i = 0usize;
     while i + 1 < text.len() {
         if text[i] == b'=' && text[i + 1] == b'"' && !masked[i] && !masked[i + 1] {
@@ -909,28 +908,60 @@ fn wikidot_collapsible_drop_head_footnote_shadowed_attributes<'t>(
                     break;
                 }
             }
+            let value_start = i + 2;
+            let mut value_end = value_start;
+            while value_end < text.len() {
+                if text[value_end] == b'"' && !masked[value_end] {
+                    break;
+                }
+                value_end += 1;
+            }
             if key_end > key_start
+                && value_end < text.len()
                 && let Ok(key) = std::str::from_utf8(&text[key_start..key_end])
             {
-                candidates.push((key_start, key));
+                candidates.push((key_start, value_start, value_end, key));
             }
+            i = value_end;
         }
         i += 1;
     }
-    let mut dropped_delimiters = Vec::new();
-    for (_footnote_start, footnote_end) in &footnotes {
-        if let Some((index, (_, key))) =
-            candidates
-                .iter()
-                .enumerate()
-                .find(|(index, (key_start, _))| {
-                    *key_start >= *footnote_end && !dropped_delimiters.contains(index)
-                })
+    let mut dropped = Vec::new();
+    for (footnote_start, footnote_end) in &footnotes {
+        let mut contained = false;
+        for (index, (_, value_start, value_end, key)) in candidates.iter().enumerate() {
+            if footnote_start >= value_start && footnote_start < value_end {
+                contained = true;
+                if !dropped.contains(&index) {
+                    arguments.insert_explicit_empty(key);
+                    dropped.push(index);
+                }
+            }
+        }
+        if !contained
+            && let Some((index, _)) =
+                candidates
+                    .iter()
+                    .enumerate()
+                    .find(|(index, (key_start, _, _, _))| {
+                        key_start >= footnote_end && !dropped.contains(index)
+                    })
         {
-            dropped_delimiters.push(index);
-            arguments.remove(key);
+            arguments.remove(candidates[index].3);
+            dropped.push(index);
         }
     }
+}
+
+fn wikidot_head_at_footnote(parser: &Parser<'_, '_>) -> bool {
+    parser.current().token == Token::LeftBlock
+        && parser.look_ahead(0).is_some_and(|token| {
+            token.token == Token::Identifier
+                && token.slice.eq_ignore_ascii_case("footnote")
+        })
+        && parser
+            .look_ahead(1)
+            .is_some_and(|token| token.token == Token::RightBlock)
 }
 
 fn consume_wikidot_head_raw(parser: &mut Parser<'_, '_>) -> Result<bool, ParseError> {
@@ -11417,8 +11448,12 @@ where
                                 _ => {}
                             },
                         }
-                        if block_rule.kind == BlockKind::Collapsible
-                            && current.token == Token::LeftBlock
+                        if block_rule.kind == BlockKind::Image
+                            && wikidot_head_at_footnote(self)
+                        {
+                            return Err(self.make_err(ParseErrorKind::RuleFailed));
+                        }
+                        if current.token == Token::LeftBlock
                             && let Some((range, head_closed)) =
                                 self.try_consume_collapsible_head_footnote()?
                         {
@@ -11466,8 +11501,12 @@ where
                     if current.token == Token::DoubleQuote {
                         in_quote = !in_quote;
                     }
-                    if block_rule.kind == BlockKind::Collapsible
-                        && current.token == Token::LeftBlock
+                    if block_rule.kind == BlockKind::Image
+                        && wikidot_head_at_footnote(self)
+                    {
+                        return Err(self.make_err(ParseErrorKind::RuleFailed));
+                    }
+                    if current.token == Token::LeftBlock
                         && let Some((range, head_closed)) =
                             self.try_consume_collapsible_head_footnote()?
                     {
@@ -11557,13 +11596,11 @@ where
                     self.step()?;
                 }
                 let mut arguments = parse_arguments(&head);
-                if block_rule.kind == BlockKind::Collapsible {
-                    wikidot_collapsible_drop_head_footnote_shadowed_attributes(
-                        &head,
-                        &footnote_elisions,
-                        &mut arguments,
-                    );
-                }
+                wikidot_purify_head_footnote_attributes(
+                    &head,
+                    &footnote_elisions,
+                    &mut arguments,
+                );
                 (arguments, fused_close)
             }
         } else {

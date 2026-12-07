@@ -190,6 +190,9 @@ mod wikidot_footnote_first;
 #[path = "wikidot_footnote_boundaries.rs"]
 mod wikidot_footnote_boundaries;
 
+#[path = "wikidot_deflist_footnote_parity.rs"]
+mod wikidot_deflist_footnote_parity;
+
 #[path = "wikidot_blockquote_boundaries.rs"]
 mod wikidot_blockquote_boundaries;
 

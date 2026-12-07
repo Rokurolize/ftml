@@ -84,6 +84,15 @@ fn parse_definition_list<'r, 't>(
     }
 
     if !in_wikidot_bibliography_body(parser)
+        && wikidot_explicit_li_first_line_suppresses_at(
+            parser,
+            parser.current().span.start,
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if !in_wikidot_bibliography_body(parser)
         && !parser.bibliography_split_tail()
         && let Some(body) = try_consume_definition_list_block(parser)?
     {
@@ -542,6 +551,24 @@ fn in_wikidot_bibliography_body(parser: &Parser<'_, '_>) -> bool {
     parser.settings().layout.legacy() && parser.in_wikidot_bibliography_body()
 }
 
+fn wikidot_explicit_li_first_line_suppresses_at(
+    parser: &Parser<'_, '_>,
+    position: usize,
+) -> bool {
+    if !parser.settings().layout.legacy() {
+        return false;
+    }
+    let Some(head) = parser.wikidot_li_collect_head() else {
+        return false;
+    };
+    let source = parser.full_text().inner();
+    let Some(relative_close) = source[head..].find("]]") else {
+        return false;
+    };
+    let head_end = head + relative_close + 2;
+    matches!(source.get(head_end..position), Some("\n") | Some("\r\n"))
+}
+
 fn starts_wikidot_bibliography_item(parser: &Parser<'_, '_>) -> bool {
     in_wikidot_bibliography_body(parser)
         && parser.current().token == Token::Colon
@@ -793,6 +820,152 @@ enum KeyScan<'t> {
     Residue(Box<ResidueElements<'t>>),
 }
 
+fn append_collected_elements<'t>(
+    all_elements: &mut Vec<Element<'t>>,
+    elements: Elements<'t>,
+) {
+    match elements {
+        Elements::None => {}
+        Elements::Single(element) => all_elements.push(element),
+        Elements::Multiple(elements) => all_elements.extend(elements),
+    }
+}
+
+fn wikidot_definition_separator_byte(source: &str, start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let line_end = bytes[start..]
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(bytes.len(), |offset| start + offset);
+    let mut index = start;
+    let mut raw = false;
+    let mut freelink_depth = 0usize;
+    let mut comment = false;
+    while index + 2 < line_end {
+        if comment {
+            if bytes[index..].starts_with(b"--]") {
+                comment = false;
+                index += 3;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if raw {
+            if bytes[index..].starts_with(b"@@") {
+                raw = false;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if freelink_depth > 0 {
+            if bytes[index..].starts_with(b"]]]") {
+                freelink_depth -= 1;
+                index += 3;
+            } else if bytes[index..].starts_with(b"[[[") {
+                freelink_depth += 1;
+                index += 3;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if bytes[index..].starts_with(b"[!--") {
+            comment = true;
+            index += 4;
+            continue;
+        }
+        if bytes[index..].starts_with(b"@@") {
+            raw = true;
+            index += 2;
+            continue;
+        }
+        if bytes[index..].starts_with(b"[[[") {
+            freelink_depth = 1;
+            index += 3;
+            continue;
+        }
+        if bytes[index] == b' ' && bytes[index + 1] == b':' && bytes[index + 2] == b' ' {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn wikidot_crossing_inline_before_separator(
+    source: &str,
+    start: usize,
+    end: usize,
+) -> bool {
+    let text = &source[start..end];
+    let count = |needle: &str| text.matches(needle).count();
+    count("**") % 2 == 1
+        || count("//") % 2 == 1
+        || count("__") % 2 == 1
+        || count("--") % 2 == 1
+        || count("~~") % 2 == 1
+        || count("{{") > count("}}")
+        || count("##") % 2 == 1
+        || text.matches('[').count() > text.matches(']').count()
+        || count("[[$") > count("$]]")
+}
+
+fn wikidot_literal_key_opener(token: Token) -> bool {
+    matches!(
+        token,
+        Token::Bold
+            | Token::Italics
+            | Token::Underline
+            | Token::DoubleDash
+            | Token::DoubleTilde
+            | Token::LeftMonospace
+            | Token::Color
+            | Token::LeftBracket
+            | Token::LeftMath
+    )
+}
+
+fn collect_forced_key<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    separator_byte: usize,
+    errors: &mut Vec<ParseError>,
+    paragraph_safe: &mut bool,
+) -> Result<(Vec<Element<'t>>, ExtractedToken<'t>), ParseError>
+where
+    'r: 't,
+{
+    let mut key_elements = Vec::new();
+    loop {
+        let current = parser.current();
+        if current.span.start >= separator_byte {
+            return Ok((key_elements, current.clone()));
+        }
+        if matches!(
+            current.token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+        ) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        if wikidot_literal_key_opener(current.token) {
+            key_elements.push(Element::Text(current.slice.into()));
+            parser.step()?;
+            continue;
+        }
+        let old_remaining = parser.remaining();
+        let collected = crate::parsing::consume::consume(parser)?;
+        append_collected_elements(
+            &mut key_elements,
+            collected.chain(errors, paragraph_safe),
+        );
+        if parser.same_pointer(old_remaining) {
+            parser.step()?;
+        }
+    }
+}
+
 fn collect_key_scanning<'r, 't>(
     parser: &mut Parser<'r, 't>,
     prefix_ws_extra: bool,
@@ -806,6 +979,35 @@ where
     let mut key_elements = Vec::new();
     let mut skipped_breaks: Vec<(usize, usize)> = Vec::new();
     let mut crossed = false;
+
+    if parser.settings().layout.legacy()
+        && let Some(separator_byte) = wikidot_definition_separator_byte(
+            parser.full_text().inner(),
+            start_token.span.start,
+        )
+        && wikidot_crossing_inline_before_separator(
+            parser.full_text().inner(),
+            start_token.span.start,
+            separator_byte,
+        )
+    {
+        let (mut forced_elements, end_token) =
+            collect_forced_key(parser, separator_byte, errors, paragraph_safe)?;
+        let key_string = build_key_string(parser, start_token, &end_token, &[], false);
+        trim_key_elements(parser, &mut forced_elements, false);
+        if parser.current().token == Token::Whitespace
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::Colon)
+        {
+            parser.step_n(2)?;
+            return Ok(KeyScan::Separator {
+                key_elements: forced_elements,
+                key_string,
+            });
+        }
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
 
     if prefix_ws_extra && parser.current().token == Token::Colon {
         let mut peek = parser.clone();

@@ -554,7 +554,7 @@ fn parse_fn<'r, 't>(
         })
         .flatten();
 
-    if wikidot_candidate {
+    if wikidot_candidate && body_start == opener_end {
         lift_same_line_bibliography_entry(source, body_start, &mut elements);
     }
 

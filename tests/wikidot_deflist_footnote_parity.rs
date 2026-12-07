@@ -77,6 +77,23 @@ fn bibliography_accepts_first_entry_on_opener_line_and_lenient_hide() {
 }
 
 #[test]
+fn bibliography_requires_opener_adjacent_colon_for_same_line_entry() {
+    for separator in [" ", "\t", "  "] {
+        let html = render_wikidot(&format!(
+            "[[bibliography]]{separator}: a : Entry A\n[[/bibliography]]"
+        ));
+        assert!(!html.contains("class=\"bibitem\""), "{separator:?}: {html}");
+        assert!(html.contains(": a : Entry A"), "{separator:?}: {html}");
+    }
+
+    let html = render_wikidot("[[bibliography]]: a : Entry A\n[[/bibliography]]");
+    assert!(
+        html.contains("<div class=\"bibitem\" id=\"bibitem-1\">1. Entry A</div>"),
+        "{html}"
+    );
+}
+
+#[test]
 fn footnoteblock_keeps_unknown_legacy_attributes() {
     let html = render_wikidot(
         "A[[footnote]]one[[/footnote]]\n\n[[footnoteblock title=\"Custom\" foo=\"bar\"]]\n\nAfter",

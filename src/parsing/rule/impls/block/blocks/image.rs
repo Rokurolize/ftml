@@ -83,7 +83,7 @@ fn parse_fn<'r, 't>(
                 Ok((source, arguments)) => {
                     parser.update(&probe);
                     let source_prefix_is_url =
-                        is_url(source.prefix_before_first_comment());
+                        is_wikidot_image_source_url(source.prefix_before_first_comment());
                     (
                         split_wikidot_image_head_field(discard_wikidot_controls(
                             source.into_cow(),
@@ -99,7 +99,8 @@ fn parse_fn<'r, 't>(
                     match raw_image_head(parser) {
                         Some((source, arguments)) => {
                             let source = discard_wikidot_controls(source);
-                            let source_prefix_is_url = is_url(&source);
+                            let source_prefix_is_url =
+                                is_wikidot_image_source_url(&source);
                             (source, source_prefix_is_url, arguments)
                         }
                         None => return Err(error),
@@ -128,11 +129,8 @@ fn parse_fn<'r, 't>(
             None => (None, None),
             Some(value) => {
                 let value = discard_wikidot_controls(value);
-                let location = value.strip_prefix('*').unwrap_or(&value);
-                if location.starts_with(char::is_whitespace) {
-                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
-                }
-                let (value, target) = split_image_link_target(value);
+                let (value, target) = split_wikidot_image_link_target(value)
+                    .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
                 let link = parse_wikidot_image_link_target(value)
                     .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
                 (Some(link), target)
@@ -161,6 +159,12 @@ fn parse_fn<'r, 't>(
         None
     };
 
+    let (source, source_target) = if parser.settings().layout.legacy() {
+        split_wikidot_image_source_target(source)
+    } else {
+        (source, None)
+    };
+    let target = target.or(source_target);
     if is_url(&source) && !source_prefix_is_url {
         return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
     }
@@ -525,6 +529,45 @@ fn parse_direct_image_source<'t>(source: Cow<'t, str>) -> Option<ImageSource<'t>
             .map(|source| source.to_owned())
             .map(ImageSource::Direct),
     }
+}
+
+fn is_wikidot_image_source_url(source: &str) -> bool {
+    is_url(source.strip_prefix('*').unwrap_or(source))
+}
+
+fn split_wikidot_image_source_target<'t>(
+    source: Cow<'t, str>,
+) -> (Cow<'t, str>, Option<AnchorTarget>) {
+    if !source.starts_with('*') {
+        return (source, None);
+    }
+    let source = match source {
+        Cow::Borrowed(text) => Cow::Borrowed(&text[1..]),
+        Cow::Owned(text) => Cow::Owned(text[1..].to_owned()),
+    };
+    (source, Some(AnchorTarget::NewTab))
+}
+
+fn split_wikidot_image_link_target<'t>(
+    value: Cow<'t, str>,
+) -> Option<(Cow<'t, str>, Option<AnchorTarget>)> {
+    let starred = value.starts_with('*');
+    let mut start = usize::from(starred);
+    while matches!(value.as_bytes().get(start), Some(b'\r' | b'\n')) {
+        start += 1;
+    }
+    if value[start..].starts_with(char::is_whitespace) {
+        return None;
+    }
+    let target = starred.then_some(AnchorTarget::NewTab);
+    if start == 0 {
+        return Some((value, target));
+    }
+    let value = match value {
+        Cow::Borrowed(text) => Cow::Borrowed(&text[start..]),
+        Cow::Owned(text) => Cow::Owned(text[start..].to_owned()),
+    };
+    Some((value, target))
 }
 
 fn split_image_link_target(value: Cow<'_, str>) -> (Cow<'_, str>, Option<AnchorTarget>) {

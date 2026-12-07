@@ -689,7 +689,15 @@ fn block_rule_end_names(
     block_rule: &BlockRule,
     wikidot: bool,
 ) -> &'static [&'static str] {
-    if wikidot && matches!(block_rule.kind, BlockKind::Anchor | BlockKind::Module) {
+    if wikidot
+        && matches!(
+            block_rule.kind,
+            BlockKind::Embed | BlockKind::EmbedAudio | BlockKind::EmbedVideo
+        )
+    {
+        &["embed", "embedaudio", "embedvideo"]
+    } else if wikidot && matches!(block_rule.kind, BlockKind::Anchor | BlockKind::Module)
+    {
         &block_rule.accepts_names[..1]
     } else {
         block_rule.accepts_names
@@ -744,6 +752,8 @@ fn wikidot_body_requires_end_head(block_rule: &BlockRule) -> bool {
             | BlockKind::Code
             | BlockKind::Raw
             | BlockKind::Embed
+            | BlockKind::EmbedAudio
+            | BlockKind::EmbedVideo
             | BlockKind::Footnote
             | BlockKind::Ruby
             | BlockKind::Paragraph
@@ -12332,6 +12342,31 @@ mod tests {
         assert!(super::wikidot_body_requires_end_head(&BLOCK_COLLAPSIBLE));
         assert!(!super::wikidot_body_requires_end_head(&BLOCK_TAB));
         assert!(!super::wikidot_body_requires_end_head(&BLOCK_LI));
+    }
+
+    #[test]
+    fn repeated_unclosed_embedvideo_scan_stays_bounded() {
+        use crate::parsing::rule::impls::block::RULE_BLOCK;
+
+        let source = "[[embedvideo]]\nX\n".repeat(128);
+        let tokenization = crate::tokenize(&source);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+
+        while parser.current().token != Token::InputEnd {
+            if parser.current().token == Token::LeftBlock {
+                let _ = RULE_BLOCK.try_consume(&mut parser);
+            }
+            parser.step().expect("input end remains available");
+        }
+
+        assert!(
+            parser.block_end_scan_token_visits() <= tokenization.tokens().len() * 2,
+            "visited {} tokens for {} input tokens",
+            parser.block_end_scan_token_visits(),
+            tokenization.tokens().len(),
+        );
     }
 
     #[test]

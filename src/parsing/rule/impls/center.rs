@@ -107,6 +107,114 @@ fn wikidot_vertical_whitespace_before_unlabeled_footnote(
             .is_some_and(|head| head.eq_ignore_ascii_case("[[footnote]]"))
 }
 
+fn wikidot_opener_ends_line(line: &str, name: &str, scored: bool) -> bool {
+    let line = line.trim_end_matches([' ', '\t']);
+    let Some(head) = line.strip_suffix("]]") else {
+        return false;
+    };
+    let Some(open) = head.rfind("[[") else {
+        return false;
+    };
+    let inner = &head[open + 2..];
+    let name_len = name.len() + usize::from(scored);
+    if inner.len() < name_len
+        || !inner
+            .get(..name.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(name))
+    {
+        return false;
+    }
+    if scored && inner.as_bytes().get(name.len()) != Some(&b'_') {
+        return false;
+    }
+    let suffix = &inner[name_len..];
+    suffix.is_empty()
+        || suffix
+            .bytes()
+            .next()
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+            && suffix.bytes().any(|byte| !matches!(byte, b' ' | b'\t'))
+}
+
+fn wikidot_previous_line_bounds(
+    source: &str,
+    line_start: usize,
+) -> Option<(usize, usize)> {
+    if line_start == 0 || source.as_bytes().get(line_start - 1) != Some(&b'\n') {
+        return None;
+    }
+    let mut end = line_start - 1;
+    if end > 0 && source.as_bytes().get(end - 1) == Some(&b'\r') {
+        end -= 1;
+    }
+    let start = source[..end].rfind('\n').map_or(0, |newline| newline + 1);
+    Some((start, end))
+}
+
+fn wikidot_previous_line(source: &str, line_start: usize) -> Option<&str> {
+    let (start, end) = wikidot_previous_line_bounds(source, line_start)?;
+    Some(&source[start..end])
+}
+
+fn wikidot_list_item_scaffold_suppresses_center_line(
+    source: &str,
+    line_start: usize,
+) -> bool {
+    let mut cursor = line_start;
+    while let Some((start, end)) = wikidot_previous_line_bounds(source, cursor) {
+        let line = &source[start..end];
+        if line.is_empty() {
+            cursor = start;
+            continue;
+        }
+        let trailing_space = matches!(line.as_bytes().last(), Some(b' ' | b'\t'));
+        return wikidot_opener_ends_line(line, "li", false) && !trailing_space;
+    }
+    false
+}
+
+fn wikidot_center_line_suppressed_after_scaffold(parser: &Parser<'_, '_>) -> bool {
+    if !parser.settings().layout.legacy() {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let Some(previous) = wikidot_previous_line(source, parser.current().span.start)
+    else {
+        return false;
+    };
+    (parser.wikidot_in_scored_div_direct_body()
+        && wikidot_opener_ends_line(previous, "div", true))
+        || (parser.wikidot_li_inside_item_body()
+            && wikidot_list_item_scaffold_suppresses_center_line(
+                source,
+                parser.current().span.start,
+            ))
+}
+
+fn wikidot_center_line_followed_by_list_item_close(
+    source: &str,
+    line_start: usize,
+) -> bool {
+    let bytes = source.as_bytes();
+    let mut line_end = line_start;
+    while line_end < bytes.len() && !matches!(bytes[line_end], b'\r' | b'\n') {
+        line_end += 1;
+    }
+    let mut next = line_end;
+    if bytes.get(next) == Some(&b'\r') {
+        next += 1;
+    }
+    if bytes.get(next) == Some(&b'\n') {
+        next += 1;
+    }
+    while matches!(bytes.get(next), Some(b' ' | b'\t')) {
+        next += 1;
+    }
+    source
+        .get(next..)
+        .is_some_and(|tail| tail.len() >= 7 && tail[..7].eq_ignore_ascii_case("[[/li]]"))
+}
+
 fn wikidot_center_line_enclosing_div_close<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> Option<usize>
@@ -133,9 +241,19 @@ where
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return None,
             Token::LeftBlockEnd => {
                 let closer_byte = scan.current().span.start;
+                let mut end_probe = scan.clone();
+                if let Ok(raw_name) = end_probe.get_end_block() {
+                    let bare = raw_name.strip_suffix('_').unwrap_or(raw_name.as_ref());
+                    if (bare.eq_ignore_ascii_case("li")
+                        && parser.wikidot_li_inside_item_body())
+                        || (bare.eq_ignore_ascii_case("div")
+                            && parser.wikidot_in_scored_div_direct_body())
+                    {
+                        return Some(closer_byte);
+                    }
+                }
                 if let Some(pair) = parser.wikidot_block_pair_at_closer_byte(closer_byte)
                     && pair.kind == WikidotBlockKind::Div
-                    && !pair.scored
                     && pair.head_byte < line_start
                 {
                     return Some(closer_byte);
@@ -197,9 +315,15 @@ fn try_consume_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if wikidot_center_line_suppressed_after_scaffold(parser) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
 
+    let center_line_start = parser.current().span.start;
     let legacy_inline_div_close = (parser.settings().layout.legacy()
-        && parser.in_wikidot_div_body())
+        && (parser.in_wikidot_div_body()
+            || parser.wikidot_in_scored_div_direct_body()
+            || parser.wikidot_li_inside_item_body()))
     .then(|| wikidot_center_line_enclosing_div_close(parser))
     .flatten();
 
@@ -268,6 +392,17 @@ fn try_consume_fn<'r, 't>(
             let body = paragraph.elements().to_vec();
             return ok!(false; Elements::Multiple(body), errors);
         }
+        if parser.wikidot_li_inside_item_body()
+            && wikidot_center_line_followed_by_list_item_close(
+                parser.full_text().inner(),
+                center_line_start,
+            )
+        {
+            let children = paragraph.elements_mut();
+            while matches!(children.last(), Some(Element::LineBreak)) {
+                children.pop();
+            }
+        }
         if wikidot_leading_padding_only_monospace(parser, body_start) {
             paragraph.attributes_mut().insert(
                 crate::tree::WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER,
@@ -283,6 +418,13 @@ fn try_consume_fn<'r, 't>(
             paragraph
                 .attributes_mut()
                 .insert(crate::tree::WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER, cow!(""));
+        }
+        if legacy_inline_div_close.is_some() && parser.wikidot_in_scored_div_direct_body()
+        {
+            let Elements::Single(element) = elements else {
+                unreachable!("center rule always creates one container");
+            };
+            return ok!(false; Elements::Multiple(vec![element, text!("")]), errors);
         }
         ok!(false; elements, errors)
     } else {
@@ -337,6 +479,46 @@ mod tests {
 
         let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n= c");
         assert_eq!(html, "<ul>\n<li>a</li>\n</ul><br />\n= c");
+    }
+
+    #[test]
+    fn wikidot_scored_div_suppresses_immediate_center_line() {
+        assert_eq!(
+            render_wikidot("[[div_]] \n= hello\n[[/div]]"),
+            "<div>= hello</div>"
+        );
+        assert_eq!(
+            render_wikidot("[[div_]]\t\n= hello\n[[/div]]"),
+            "<div>= hello</div>"
+        );
+    }
+
+    #[test]
+    fn wikidot_list_item_center_line_matches_live_blank_line_split() {
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]] \n= hello\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>\n<p style=\"text-align: center;\">hello</p>\n</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]\n\n= hello\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>= hello<br /></li>\n</ul><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_list_item_without_trailing_space_suppresses_immediate_center_line() {
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]\n= hello\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>= hello<br /></li>\n</ul><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_div_center_line_owns_inline_close() {
+        assert_eq!(
+            render_wikidot("[[div_]]\nfirst\n= alpha [[/div]]\ntrailing"),
+            "<div>first\n<p style=\"text-align: center;\">alpha</p>\n</div>\n<p>trailing</p>",
+        );
     }
 
     #[test]

@@ -54,13 +54,36 @@ fn anchor_closers_eaten_by_code_token(source: &str, from: usize) -> bool {
         let end = start + 3 + close_rel + 2;
         if name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor") {
             saw_closer = true;
-            if !crate::parsing::rule::impls::wikidot_code_token_contains(source, start) {
+            if !wikidot_shielded_code_contains(source, start) {
                 return false;
             }
         }
         pos = end;
     }
     saw_closer
+}
+
+fn wikidot_monospace_token_contains(source: &str, position: usize) -> bool {
+    let mut cursor = 0;
+    while let Some(rel) = source.get(cursor..).and_then(|rest| rest.find("@@")) {
+        let open = cursor + rel;
+        let body_start = open + 2;
+        let Some(close_rel) = source.get(body_start..).and_then(|rest| rest.find("@@"))
+        else {
+            return false;
+        };
+        let close = body_start + close_rel;
+        if (body_start..close).contains(&position) {
+            return true;
+        }
+        cursor = close + 2;
+    }
+    false
+}
+
+fn wikidot_shielded_code_contains(source: &str, position: usize) -> bool {
+    crate::parsing::rule::impls::wikidot_code_token_contains(source, position)
+        || wikidot_monospace_token_contains(source, position)
 }
 
 fn parse_fn<'r, 't>(
@@ -317,6 +340,40 @@ mod tests {
 
     fn render(source: &str) -> String {
         render_with_layout(source, Layout::Wikidot)
+    }
+
+    #[test]
+    fn wikidot_scored_anchor_keeps_nested_opener_literal() {
+        assert_eq!(
+            render(r#"[[a_ href="/1"]]a [[span]]x[[/span]] [[a href="/2"]]b[[/a]]"#),
+            r#"<a href="/1">a <span>x</span> b</a>"#,
+        );
+        assert_eq!(
+            render(r#"[[a_ href="/1"]]a [[a href="/2"]]b[[/a]] c[[/a]]"#),
+            r#"<p><a href="/1">a</a> <a href="/2">b</a> c</p>"#,
+        );
+    }
+
+    #[test]
+    fn wikidot_plain_anchor_adopts_unclosed_nested_opener() {
+        assert_eq!(
+            render(r#"[[a href="/A"]]x[[a href="/B"]]y[[/a]]"#),
+            r#"<p><a href="/A">x[[a href=&quot;/B&quot;]]y</a></p>"#,
+        );
+    }
+
+    #[test]
+    fn wikidot_plain_anchor_adopts_only_first_nested_opener() {
+        assert_eq!(
+            render(
+                r#"[[a href="/1"]]a [[a href="/2"]]b [[a href="/3"]]c[[/a]] d[[/a]] e[[/a]]"#
+            ),
+            r#"<p><a href="/1">a</a> <a href="/2">b</a> <a href="/3">c</a> d e</p>"#,
+        );
+        assert_eq!(
+            render(r#"[[a href="/1"]]a [[a_ href="/2"]]b[[/a]] c[[/a]]"#),
+            r#"<p><a href="/1">a</a> <a href="/2">b</a> c</p>"#,
+        );
     }
 
     #[test]

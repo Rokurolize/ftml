@@ -1944,12 +1944,45 @@ impl PendingScopes {
     ) {
         let close = *ordinal;
         *ordinal += 1;
+        if class == ScopeClass::Size && !synthetic {
+            let mut marker = None;
+            for first_index in 0..self.weak.len() {
+                let first = &self.weak[first_index];
+                if first.class != ScopeClass::Size || first.close != first.open + 1 {
+                    continue;
+                }
+                for (second_index, second) in self.weak.iter().enumerate() {
+                    if second_index == first_index {
+                        continue;
+                    }
+                    if second.class == ScopeClass::Size
+                        && second.open == first.close + 1
+                        && second.close == second.open + 1
+                        && marker.is_none_or(|(_, _, open)| first.open > open)
+                    {
+                        marker = Some((first_index, second_index, first.open));
+                    }
+                }
+            }
+            if let Some((first_index, second_index, open)) = marker
+                && self
+                    .sizes
+                    .back()
+                    .is_none_or(|valid_open| valid_open.ordinal < open)
+            {
+                if first_index < second_index {
+                    self.weak.remove(second_index);
+                    self.weak.remove(first_index);
+                } else {
+                    self.weak.remove(first_index);
+                    self.weak.remove(second_index);
+                }
+                return;
+            }
+        }
         let stack = self.stack_mut(class);
         let popped = if !synthetic
-            && matches!(
-                class,
-                ScopeClass::Span | ScopeClass::Size | ScopeClass::Anchor
-            )
+            && matches!(class, ScopeClass::Span | ScopeClass::Anchor)
             && !stack.is_empty()
         {
             stack.pop_front()
@@ -1984,7 +2017,30 @@ impl PendingScopes {
     }
 
     fn finish_weak(&mut self, valid: &mut BTreeSet<usize>) {
-        for weak in std::mem::take(&mut self.weak) {
+        let weak = std::mem::take(&mut self.weak);
+        let mut markers = BTreeSet::new();
+        for first_index in 0..weak.len() {
+            let first = &weak[first_index];
+            if first.class != ScopeClass::Size || first.close != first.open + 1 {
+                continue;
+            }
+            for (second_index, second) in weak.iter().enumerate() {
+                if second_index == first_index {
+                    continue;
+                }
+                if second.class == ScopeClass::Size
+                    && second.open == first.close + 1
+                    && second.close == second.open + 1
+                {
+                    markers.insert(first_index);
+                    markers.insert(second_index);
+                }
+            }
+        }
+        for (index, weak) in weak.into_iter().enumerate() {
+            if markers.contains(&index) {
+                continue;
+            }
             valid.insert(weak.open);
             valid.insert(weak.close);
             self.pairs.insert(weak.close, weak.open);
@@ -6834,17 +6890,18 @@ fn lower_sequence<'t>(
                     run.pop();
                 }
             }
-            flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             let current = *ordinal;
             *ordinal += 1;
             if valid.contains(&current) {
-                wikidot_close_anchor_scope(
+                if !wikidot_close_anchor_scope(
                     &mut output,
                     &mut run,
                     active,
                     &mut last_run_outer_scope,
                     true,
-                );
+                ) {
+                    flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+                }
                 let leading_space =
                     matches!(source.peek(), Some(Element::Text(text)) if text == " ");
                 if leading_space {
@@ -6871,6 +6928,8 @@ fn lower_sequence<'t>(
                         at_start && scored_starts_next_physical_line;
                     *trim_next_break = true;
                 }
+            } else {
+                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             }
             continue;
         }
@@ -8861,8 +8920,6 @@ fn wikidot_close_anchor_scope<'t>(
     let Some(position) = active.anchor_position() else {
         return false;
     };
-    // The caller flushes the run before a crossed-anchor close (the next
-    // anchor open), so the pending break already sits inside the emitted copy.
     // libtidy moves a closing element's trailing whitespace out to the next
     // text, so live leaves one separating space between the two closed copies
     // (saved pages muse-probe-fu82b-li-cross-anchor-two-anchors and

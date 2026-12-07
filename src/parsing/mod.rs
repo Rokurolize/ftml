@@ -666,6 +666,8 @@ where
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
+                wrap_wikidot_center_owned_div_close_trailer(&mut elements);
+                strip_wikidot_centered_list_item_close_breaks(&mut elements);
                 for footnote in &mut footnotes {
                     if inline_scope::scan_tree_features(footnote)
                         & inline_scope::TREE_FEAT_LIST
@@ -1732,6 +1734,115 @@ where
         has_footnote_block,
         bibliographies,
         wikidot_row_suffix,
+    }
+}
+
+fn wikidot_center_owned_div_close(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Div {
+        return false;
+    }
+    let children = container.elements();
+    if !matches!(children.last(), Some(Element::Text(text)) if text.is_empty()) {
+        return false;
+    }
+    matches!(
+        children[..children.len() - 1]
+            .iter()
+            .rev()
+            .find(|element| !matches!(element, Element::Text(text) if text.chars().all(|ch| ch.is_ascii_whitespace()))),
+        Some(Element::Container(paragraph))
+            if paragraph.ctype() == ContainerType::Paragraph
+                && paragraph
+                    .attributes()
+                    .get()
+                    .get("style")
+                    .is_some_and(|style| style.as_ref() == "text-align: center;")
+    )
+}
+
+fn strip_wikidot_centered_list_item_close_breaks_in_items<'t>(
+    items: &mut [ListItem<'t>],
+) {
+    for item in items {
+        match item {
+            ListItem::Elements { elements, .. } => {
+                if elements.len() == 1
+                    && let Some(Element::Container(container)) = elements.first_mut()
+                    && container.ctype() == ContainerType::Paragraph
+                    && container
+                        .attributes()
+                        .get()
+                        .get("style")
+                        .is_some_and(|style| style.as_ref() == "text-align: center;")
+                {
+                    let children = container.elements_mut();
+                    while matches!(children.last(), Some(Element::LineBreak)) {
+                        children.pop();
+                    }
+                }
+                strip_wikidot_centered_list_item_close_breaks(elements);
+            }
+            ListItem::SubList { element } => {
+                if let Element::List { items, .. } = element.as_mut() {
+                    strip_wikidot_centered_list_item_close_breaks_in_items(items);
+                }
+            }
+        }
+    }
+}
+
+fn strip_wikidot_centered_list_item_close_breaks<'t>(elements: &mut Vec<Element<'t>>) {
+    for element in elements {
+        match element {
+            Element::List { items, .. } => {
+                strip_wikidot_centered_list_item_close_breaks_in_items(items);
+            }
+            Element::Container(container) => {
+                strip_wikidot_centered_list_item_close_breaks(container.elements_mut());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn wrap_wikidot_center_owned_div_close_trailer<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut index = 0;
+    while index + 2 < elements.len() {
+        let applies = wikidot_center_owned_div_close(&elements[index])
+            && elements[index + 1] == Element::LineBreak
+            && elements[index + 2].paragraph_safe()
+            && elements[index + 2] != Element::LineBreak;
+        if !applies {
+            index += 1;
+            continue;
+        }
+        elements.remove(index + 1);
+        let start = index + 1;
+        let mut end = start;
+        while end < elements.len()
+            && elements[end].paragraph_safe()
+            && !matches!(elements[end], Element::LineBreak | Element::LineBreaks(_))
+        {
+            end += 1;
+        }
+        if end == start {
+            index += 1;
+            continue;
+        }
+        let children: Vec<_> = elements.drain(start..end).collect();
+        elements.insert(start, Element::Text(Cow::Borrowed("\n")));
+        elements.insert(
+            start + 1,
+            Element::Container(crate::tree::Container::new(
+                ContainerType::Paragraph,
+                children,
+                AttributeMap::new(),
+            )),
+        );
+        index = start + 1;
     }
 }
 

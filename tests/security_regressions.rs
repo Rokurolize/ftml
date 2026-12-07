@@ -900,7 +900,7 @@ fn hidden_conditionals_do_not_publish_metadata_blocks() {
     let wikidot_html = render_html(&wikidot, Layout::Wikidot);
     assert!(
         wikidot_html.contains(
-            r#"<iframe src="https://example.com/" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
+            r#"<iframe src="/security-regression/html/ed2eb26c1cf0f5f7a2b513a845c26691c29a1273-726325600377529697" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
         ),
         "{wikidot_html}",
     );

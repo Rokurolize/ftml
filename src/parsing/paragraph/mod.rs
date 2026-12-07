@@ -2468,9 +2468,9 @@ mod tests {
             ),
             concat!(
                 "<p>before</p>",
-                "<p><iframe src=\"https://example.com/\" allowtransparency=\"true\" frameborder=\"0\" class=\"html-block-iframe\"></iframe><br />\n",
+                "<p><iframe src=\"/some-page/html/0584ea04273c626d8ea0a38a1d5f08634ccb0c16-1060131486549624153\" allowtransparency=\"true\" frameborder=\"0\" class=\"html-block-iframe\"></iframe><br />\n",
                 "middle</p>",
-                "<p><iframe src=\"https://example.com/\" allowtransparency=\"true\" frameborder=\"0\" class=\"html-block-iframe\"></iframe><br />\n",
+                "<p><iframe src=\"/some-page/html/ddc4c61b41193eeafef01bebd3092268bb7cfb97-389445466868732322\" allowtransparency=\"true\" frameborder=\"0\" class=\"html-block-iframe\"></iframe><br />\n",
                 "after</p>",
             ),
         );

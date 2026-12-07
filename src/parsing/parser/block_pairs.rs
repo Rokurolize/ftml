@@ -4407,6 +4407,31 @@ impl<'a, 't> Scanner<'a, 't> {
                     {
                         break;
                     }
+                    // snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6
+                    // rev 0): two adjacent plain `[[table]]` openers are not a
+                    // nested table. The first opener stays literal and the
+                    // table opens on the second, closing on the first closer.
+                    let adjacent_plain = previous_end == body_start_byte
+                        && opener_byte == previous_end
+                        && self
+                            .source
+                            .get(self.tokens[head_index].span.start..body_start_byte)
+                            .is_some_and(|head| head.eq_ignore_ascii_case("[[table]]"))
+                        && self
+                            .tokens
+                            .get(inner_head.head_end.saturating_sub(1))
+                            .is_some_and(|token| {
+                                self.source.get(opener_byte..token.span.end).is_some_and(
+                                    |head| head.eq_ignore_ascii_case("[[table]]"),
+                                )
+                            });
+                    if adjacent_plain {
+                        measure.degraded = true;
+                        measure.end = pos;
+                        measure.literal_table_range =
+                            Some((self.tokens[head_index].span.start, opener_byte));
+                        return Some(measure);
+                    }
                     measure.demoted_table_leads.push(opener_byte);
                     previous_end = self.tokens[inner_head.head_end - 1].span.end;
                     pos = self.skip_structure_space(inner_head.head_end, limit)?;

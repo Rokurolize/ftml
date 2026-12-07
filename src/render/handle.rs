@@ -23,10 +23,22 @@ use crate::render::messages;
 use crate::settings::WikitextSettings;
 use crate::tree::{FileSource, ImageSize, LinkLabel, LinkLocation, Module};
 use crate::url::BuildSiteUrl;
+use sha1::{Digest, Sha1};
+use sha2::Sha256;
 use std::borrow::Cow;
 use std::fmt;
 use std::num::NonZeroUsize;
 use unicode_normalization::UnicodeNormalization;
+
+fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(hex, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    hex
+}
 
 #[derive(Debug)]
 pub struct Handle;
@@ -372,10 +384,21 @@ impl Handle {
     pub fn post_html(&self, info: &PageInfo, html: &str) -> String {
         debug!("Submitting HTML to create iframe-able snippet");
 
-        let _ = info;
-        let _ = html;
+        // snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6 rev 0):
+        // live embeds `/<page-fullname>/html/<sha1>-<token>`.
+        let page: Cow<'_, str> = match info.category.as_deref() {
+            Some(category) if !category.is_empty() && category != "_default" => {
+                Cow::Owned(format!("{category}:{}", info.page))
+            }
+            _ => Cow::Borrowed(info.page.as_ref()),
+        };
+        let sha256 = Sha256::digest(html.as_bytes());
+        let token_hex = hex_lower(&sha256);
+        let token = u64::from_str_radix(&token_hex[..15], 16)
+            .expect("15 hex digits fit in a u64");
+        let digest = hex_lower(&Sha1::digest(html.as_bytes()));
 
-        str!("https://example.com/")
+        format!("/{page}/html/{digest}-{token}")
     }
 
     pub fn post_code(&self, index: NonZeroUsize, code: &str) -> String {
@@ -639,7 +662,7 @@ fn handle_fallbacks_cover_rendering_helpers() {
 
     assert_eq!(
         handle.post_html(&info, "<p>text</p>"),
-        "https://example.com/"
+        "/some-page/html/86df1c1497ed07c792f444adbdbfa2f9b49c5154-597085764175513802"
     );
     assert_eq!(
         handle.post_code(NonZeroUsize::new(7).unwrap(), "code"),

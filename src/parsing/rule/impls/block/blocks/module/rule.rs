@@ -65,7 +65,7 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
-        && !wikidot_module_opener_has_single_space(parser, opener_start, name)
+        && !wikidot_module_opener_has_separator(parser, opener_start, name)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -515,22 +515,33 @@ fn wikidot_body_starts_nested_module(body: &str) -> bool {
     })
 }
 
-fn wikidot_module_opener_has_single_space(
+// snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6 rev 0): live accepts
+// one-or-more whitespace separators between `module` and the module name.
+fn wikidot_module_opener_has_separator(
     parser: &Parser<'_, '_>,
     opener_start: usize,
     name: &str,
 ) -> bool {
     let source = parser.full_text().inner().as_bytes();
     let prefix_len = 2 + name.len();
-    source
+    if !source
         .get(opener_start..opener_start + prefix_len)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(format!("[[{name}").as_bytes()))
-        && source.get(opener_start + prefix_len) == Some(&b' ')
-        && source
-            .get(opener_start + prefix_len + 1)
-            .is_some_and(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'/')
-            })
+    {
+        return false;
+    }
+    let mut index = opener_start + prefix_len;
+    let separator_start = index;
+    while source
+        .get(index)
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+    {
+        index += 1;
+    }
+    index > separator_start
+        && source.get(index).is_some_and(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'/')
+        })
 }
 
 fn wikidot_valid_module_name(name: &str) -> bool {

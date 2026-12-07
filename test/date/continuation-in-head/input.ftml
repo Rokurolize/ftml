@@ -1,2 +1,16 @@
 [[date 12345\
 ]]
+
+[[date 1234567890 format="%Y\
+%m"]]
+
+[[date 1234567890\
+ format="%Y%m"]]
+
+[[date 1234567890 format="%Y%m"\
+]]
+
+x\
+y
+
+[[date 1234567890 format="%Y%m"]]

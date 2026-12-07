@@ -893,6 +893,7 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
     join_continued_lines(text, &mut buffer, wikidot_compatibility);
 
     if wikidot_compatibility {
+        invalidate_wikidot_continued_date_heads(text);
         if STRIP_DOCUMENT_LEADING_WHITESPACE.get() {
             preserve_wikidot_document_indentation_barrier(text);
         }
@@ -2111,6 +2112,36 @@ fn comment_opener_split_across_join(buffer: &str, rest: &str) -> Option<usize> {
             && before[before.len() - split..] == OPENER[..split]
             && after.starts_with(&OPENER[split..])
     })
+}
+
+fn invalidate_wikidot_continued_date_heads(text: &mut String) {
+    let mut insertions = Vec::new();
+    for range in crate::preproc::typography::wikidot_date_head_ranges(text) {
+        let head = &text[range.clone()];
+        if !head.contains('\u{0001}') {
+            continue;
+        }
+        let bytes = head.as_bytes();
+        let mut offset = 0usize;
+        while bytes
+            .get(offset)
+            .is_some_and(|byte| byte.is_ascii_whitespace())
+        {
+            crate::work::record_work(1);
+            offset += 1;
+        }
+        while bytes
+            .get(offset)
+            .is_some_and(|byte| !byte.is_ascii_whitespace())
+        {
+            crate::work::record_work(1);
+            offset += 1;
+        }
+        insertions.push(range.start + offset);
+    }
+    for insertion in insertions.into_iter().rev() {
+        text.insert(insertion, '\u{0001}');
+    }
 }
 
 fn join_continued_lines(

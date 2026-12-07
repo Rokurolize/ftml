@@ -115,7 +115,12 @@ pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
         }) {
             let output = output.get_or_insert_with(|| String::with_capacity(s.len()));
             output.push_str(&s[start..entity_start]);
-            output.push_str(&decoded);
+            for ch in decoded.chars() {
+                output.push(match ch {
+                    '\u{FFFE}' | '\u{FFFF}' => '\u{FFFD}',
+                    _ => ch,
+                });
+            }
             start = entity_end + 1;
         }
 

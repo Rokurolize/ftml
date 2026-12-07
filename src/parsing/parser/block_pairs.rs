@@ -4416,27 +4416,41 @@ impl<'a, 't> Scanner<'a, 't> {
             .is_some_and(|text| text.eq_ignore_ascii_case("[[table]]"))
     }
 
-    fn adjacent_plain_table_opener_run(
-        &self,
-        head_index: usize,
-        head: &HeadRead,
-    ) -> Option<usize> {
+    fn table_opener_run_gap(&self, from: usize, to: usize) -> bool {
+        if from > to || to > self.source.len() {
+            return false;
+        }
+        let gap = &self.source[from..to];
+        gap.bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+            && gap.bytes().filter(|byte| *byte == b'\n').count() <= 1
+    }
+
+    fn table_opener_run(&self, head_index: usize, head: &HeadRead) -> Option<usize> {
         if !self.head_is_plain_table_opener(head_index, head) {
             return None;
         }
         let mut last = head_index;
         let mut next_index = head.head_end;
         let mut previous_end = self.tokens.get(head.head_end - 1)?.span.end;
-        while let Some(next_head) =
-            self.read_kind_head(next_index, WikidotBlockKind::Table)
-        {
-            if !self.head_is_plain_table_opener(next_index, &next_head) {
+        loop {
+            let mut scan = next_index;
+            while scan < self.tokens.len()
+                && matches!(
+                    self.tokens[scan].token,
+                    Token::Whitespace | Token::LineBreak
+                )
+            {
+                scan += 1;
+            }
+            let Some(next_head) = self.read_kind_head(scan, WikidotBlockKind::Table)
+            else {
+                break;
+            };
+            if !self.table_opener_run_gap(previous_end, self.tokens[scan].span.start) {
                 break;
             }
-            if self.tokens[next_index].span.start != previous_end {
-                break;
-            }
-            last = next_index;
+            last = scan;
             next_index = next_head.head_end;
             previous_end = self.tokens.get(next_head.head_end - 1)?.span.end;
         }
@@ -4468,7 +4482,7 @@ impl<'a, 't> Scanner<'a, 't> {
             .get(head.head_end.saturating_sub(1))
             .map_or(0, |token| token.span.end);
         let outer_start = self.tokens[head_index].span.start;
-        if let Some(last_index) = self.adjacent_plain_table_opener_run(head_index, head) {
+        if let Some(last_index) = self.table_opener_run(head_index, head) {
             let last_head = self.read_kind_head(last_index, WikidotBlockKind::Table)?;
             let last_start = self.tokens[last_index].span.start;
             if let Some(mut inner) =
@@ -4500,31 +4514,6 @@ impl<'a, 't> Scanner<'a, 't> {
                             .all(|byte| byte.is_ascii_whitespace())
                     {
                         break;
-                    }
-                    // snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6
-                    // rev 0): two adjacent plain `[[table]]` openers are not a
-                    // nested table. The first opener stays literal and the
-                    // table opens on the second, closing on the first closer.
-                    let adjacent_plain = previous_end == body_start_byte
-                        && opener_byte == previous_end
-                        && self
-                            .source
-                            .get(self.tokens[head_index].span.start..body_start_byte)
-                            .is_some_and(|head| head.eq_ignore_ascii_case("[[table]]"))
-                        && self
-                            .tokens
-                            .get(inner_head.head_end.saturating_sub(1))
-                            .is_some_and(|token| {
-                                self.source.get(opener_byte..token.span.end).is_some_and(
-                                    |head| head.eq_ignore_ascii_case("[[table]]"),
-                                )
-                            });
-                    if adjacent_plain {
-                        measure.degraded = true;
-                        measure.end = pos;
-                        measure.literal_table_range =
-                            Some((self.tokens[head_index].span.start, opener_byte));
-                        return Some(measure);
                     }
                     measure.demoted_table_leads.push(opener_byte);
                     previous_end = self.tokens[inner_head.head_end - 1].span.end;

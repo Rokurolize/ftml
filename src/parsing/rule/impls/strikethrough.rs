@@ -175,6 +175,13 @@ fn try_consume_strikethrough<'r, 't>(
             )
     {
         parser.step_n(close_index + 2)?;
+        let mut literal = literal;
+        if let Some(rest) = literal.strip_prefix("--") {
+            literal = format!("\u{2014}{rest}");
+        }
+        if literal.ends_with("--") {
+            literal.replace_range(literal.len() - 2.., "\u{2014}");
+        }
         return success_elements(Element::Text(std::borrow::Cow::Owned(literal)));
     }
     if token == Token::DoubleDash

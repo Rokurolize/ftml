@@ -1624,6 +1624,10 @@ fn split_list_item_collapsible_close(
     true
 }
 
+fn inline_div_closer_count(body: &str) -> usize {
+    body.to_ascii_lowercase().matches("[[/div]]").count()
+}
+
 fn close_unclosed_divs_before_collapsible_close(lines: &mut Vec<String>) {
     let literal_lines = resplit_lines(lines);
     let mut div_depth = 0usize;
@@ -1688,6 +1692,9 @@ fn close_unclosed_divs_before_collapsible_close(lines: &mut Vec<String>) {
                     } else if line_opens_collapsible(line) {
                         baselines.push(div_depth);
                         collapsible_open_line.push(index);
+                    } else {
+                        div_depth =
+                            div_depth.saturating_sub(inline_div_closer_count(trimmed));
                     }
                 }
             }
@@ -2111,7 +2118,7 @@ fn canonicalize_crossed_collapsible_div_closers(
 
         let search_end = lines.len();
         let mut collapsible_depth = 1;
-        let mut div_depth = 1;
+        let mut div_depth = 1usize;
         let mut close = div_open + 1;
         let mut rewritten = false;
         while close < search_end {
@@ -2158,6 +2165,10 @@ fn canonicalize_crossed_collapsible_div_closers(
                     Some(true) => div_depth += 1,
                     Some(false) if div_depth > 1 => div_depth -= 1,
                     Some(false) => break,
+                    None if wikidot => {
+                        div_depth =
+                            div_depth.saturating_sub(inline_div_closer_count(body));
+                    }
                     None => {}
                 },
             }

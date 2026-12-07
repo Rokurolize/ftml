@@ -326,6 +326,47 @@ fn advanced_table_wikijump_layout_does_not_adopt_legacy_crossed_recovery() {
 }
 
 #[test]
+fn advanced_table_duplicate_plain_openers_leave_every_leading_opener_literal() {
+    assert_eq!(
+        render(concat!(
+            "[[table]][[table]][[table]]\n",
+            "[[row]][[cell]]x[[/cell]][[/row]]\n",
+            "[[/table]][[/table]]",
+        )),
+        concat!(
+            "<p>[[table]][[table]]</p>",
+            "<table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+            "<p>[[/table]]</p>",
+        ),
+    );
+
+    assert_eq!(
+        render(concat!(
+            "[[table]][[table]]\n",
+            "[[row]][[cell]]x[[/cell]][[/row]]\n",
+            "[[/table]]",
+        )),
+        concat!(
+            "<p>[[table]]</p>",
+            "<table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+        ),
+    );
+
+    assert_eq!(
+        render(concat!(
+            "[[table]][[table]][[/table]]\n",
+            "[[row]][[cell]]x[[/cell]][[/row]]\n",
+            "[[/table]]",
+        )),
+        concat!(
+            "<p>[[table]][[table]][[/table]]<br />\n",
+            "[[row]][[cell]]x[[/cell]][[/row]]<br />\n",
+            "[[/table]]</p>",
+        ),
+    );
+}
+
+#[test]
 fn advanced_table_rejects_a_list_line_cell_closer_before_another_cell() {
     let source = concat!(
         "[[table]]\n",

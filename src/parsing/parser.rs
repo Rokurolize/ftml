@@ -1719,21 +1719,6 @@ impl<'r, 't> Parser<'r, 't> {
         })
     }
 
-    pub(crate) fn wikidot_line_follows_explicit_list_through_breaks(
-        &self,
-        position: usize,
-    ) -> bool {
-        let cache = self.shared_parse_store.cursor.borrow();
-        let text = self.full_text().inner();
-        cache.wikidot_explicit_list_ends.iter().any(|end| {
-            *end < position
-                && text.get(*end..position).is_some_and(|gap| {
-                    !gap.is_empty()
-                        && gap.bytes().all(|byte| matches!(byte, b'\n' | b'\r'))
-                })
-        })
-    }
-
     pub(crate) fn wikidot_explicit_list_ends_between(
         &self,
         from_byte: usize,

@@ -581,6 +581,7 @@ pub(super) struct ScanMemoCache<'t> {
     lost_owner_outcomes: BTreeMap<LostOwnerScanKey, bool>,
     span_alias_close_scores: BTreeMap<usize, bool>,
     literal_ranges: Option<Vec<Range<usize>>>,
+    wikidot_module_hidden_ranges: Option<Rc<Vec<Range<usize>>>>,
     pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
     pub(super) block_close_named_scans: FastMemoMap<&'static str, (usize, Option<usize>)>,
@@ -740,6 +741,9 @@ fn is_optional_space_token(token: Token) -> bool {
 
 const NATIVE_BLOCKQUOTE_DEPTH_NONE: u32 = u32::MAX;
 
+type WikidotCodeCandidateCache =
+    Rc<RefCell<Option<Rc<BTreeMap<usize, crate::wikidot_code::WikidotCodeCandidate>>>>>;
+
 #[derive(Debug, Clone)]
 pub struct Parser<'r, 't> {
     page_info: &'r PageInfo<'t>,
@@ -774,8 +778,7 @@ pub struct Parser<'r, 't> {
     pub(super) shared_parse_store: Rc<SharedParseStore<'t>>,
     two_block_end_scan_cache: Rc<RefCell<BlockEndOutcomeBuckets>>,
     single_link_label_owner_scan_cache: Rc<RefCell<BTreeMap<usize, bool>>>,
-    wikidot_code_candidate_cache:
-        Rc<RefCell<Option<BTreeMap<usize, crate::wikidot_code::WikidotCodeCandidate>>>>,
+    wikidot_code_candidate_cache: WikidotCodeCandidateCache,
     #[cfg(test)]
     quote_scan_token_visits: Rc<Cell<usize>>,
     #[cfg(test)]
@@ -1152,7 +1155,7 @@ impl<'r, 't> Parser<'r, 't> {
             two_block_end_scan_cache: Rc::new(RefCell::new(Vec::new())),
             single_link_label_owner_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
             wikidot_code_candidate_cache: Rc::new(RefCell::new(
-                precomputed_code_candidates,
+                precomputed_code_candidates.map(Rc::new),
             )),
             #[cfg(test)]
             quote_scan_token_visits: Rc::new(Cell::new(0)),
@@ -4834,6 +4837,16 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
+    pub(crate) fn wikidot_code_candidates(
+        &self,
+    ) -> Rc<BTreeMap<usize, crate::wikidot_code::WikidotCodeCandidate>> {
+        let mut cache = self.wikidot_code_candidate_cache.borrow_mut();
+        let candidates = cache.get_or_insert_with(|| {
+            Rc::new(crate::wikidot_code::candidates(self.full_text.inner()))
+        });
+        Rc::clone(candidates)
+    }
+
     pub(crate) fn wikidot_code_candidate(
         &self,
         opener_start: usize,
@@ -4853,10 +4866,26 @@ impl<'r, 't> Parser<'r, 't> {
             );
         }
 
-        let mut cache = self.wikidot_code_candidate_cache.borrow_mut();
-        let candidates =
-            cache.get_or_insert_with(|| crate::wikidot_code::candidates(source));
-        candidates.get(&opener_start).cloned()
+        self.wikidot_code_candidates().get(&opener_start).cloned()
+    }
+
+    pub(crate) fn wikidot_module_hidden_ranges(&self) -> Option<Rc<Vec<Range<usize>>>> {
+        self.shared_parse_store
+            .memos
+            .borrow()
+            .wikidot_module_hidden_ranges
+            .as_ref()
+            .map(Rc::clone)
+    }
+
+    pub(crate) fn cache_wikidot_module_hidden_ranges(
+        &self,
+        ranges: Rc<Vec<Range<usize>>>,
+    ) {
+        self.shared_parse_store
+            .memos
+            .borrow_mut()
+            .wikidot_module_hidden_ranges = Some(ranges);
     }
 
     pub(crate) fn cache_two_block_end_scan_outcomes(

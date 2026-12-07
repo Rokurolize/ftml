@@ -25,7 +25,11 @@ use crate::parsing::rule::impls::block::parser::BlockBodyStart;
 use crate::tree::{
     AnchorTarget, AttributeMap, LinkLabel, LinkLocation, LinkType, Module,
 };
+use crate::wikidot_code::WikidotCodeCandidate;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::rc::Rc;
 
 pub const BLOCK_MODULE: BlockRule = BlockRule {
     kind: BlockKind::Module,
@@ -82,8 +86,7 @@ fn parse_fn<'r, 't>(
     let resolved_module = get_module_rule_with_name(subname);
     let owns_opener_line = resolved_module.is_some_and(|rule| rule.owns_opener_line);
     let wikidot_boundary = if parser.settings().layout.legacy() {
-        let source = parser.full_text().inner();
-        let scan = scan_wikidot_module_boundary(source, parser.current().span.start);
+        let scan = scan_wikidot_module_boundary(parser, parser.current().span.start);
         (!scan.has_nested_module).then_some(scan)
     } else {
         None
@@ -276,11 +279,12 @@ struct WikidotModuleBoundaryScan {
 }
 
 fn scan_wikidot_module_boundary(
-    source: &str,
+    parser: &Parser<'_, '_>,
     body_start: usize,
 ) -> WikidotModuleBoundaryScan {
-    let hidden_ranges = higher_precedence_ranges(source);
-    let hidden = |offset| hidden_ranges.iter().any(|range| range.contains(&offset));
+    let source = parser.full_text().inner();
+    let hidden_ranges = hidden_precedence_ranges(parser);
+    let hidden = |offset| hidden_at(&hidden_ranges, offset);
     let mut close_cursor = body_start;
     let mut closer = None;
     while let Some(close) = find_case_insensitive(source, "[[/module]]", close_cursor) {
@@ -303,20 +307,53 @@ fn scan_wikidot_module_boundary(
     }
 
     let scan_end = closer.map_or(source.len(), |closer| closer.start);
+    let candidates = parser.wikidot_code_candidates();
     WikidotModuleBoundaryScan {
         closer,
         has_nested_module: has_line_module_opener(source, body_start, scan_end, &hidden),
         has_code_or_html: closer.is_some()
-            && has_complete_code_or_html_block(source, body_start, scan_end),
+            && has_complete_code_or_html_block(source, body_start, scan_end, &candidates),
     }
 }
 
-fn higher_precedence_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
-    let mut ranges = crate::wikidot_code::active_ranges(source);
+fn hidden_precedence_ranges(parser: &Parser<'_, '_>) -> Rc<Vec<Range<usize>>> {
+    if let Some(ranges) = parser.wikidot_module_hidden_ranges() {
+        return ranges;
+    }
+    let source = parser.full_text().inner();
+    let candidates = parser.wikidot_code_candidates();
+    let ranges = Rc::new(higher_precedence_ranges(source, &candidates));
+    parser.cache_wikidot_module_hidden_ranges(Rc::clone(&ranges));
+    ranges
+}
+
+fn higher_precedence_ranges(
+    source: &str,
+    candidates: &BTreeMap<usize, WikidotCodeCandidate>,
+) -> Vec<Range<usize>> {
+    crate::work::record_work(source.len());
+    let mut ranges =
+        crate::wikidot_code::active_ranges_from_candidates(source, candidates);
     ranges.extend(simple_html_ranges(source));
     ranges.extend(simple_inline_raw_ranges(source, 0, source.len()));
     ranges.sort_by_key(|range| range.start);
-    ranges
+    merge_ranges(ranges)
+}
+
+fn merge_ranges(ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+fn hidden_at(ranges: &[Range<usize>], offset: usize) -> bool {
+    let insertion = ranges.partition_point(|range| range.start <= offset);
+    insertion > 0 && offset < ranges[insertion - 1].end
 }
 
 fn simple_html_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
@@ -378,14 +415,17 @@ fn has_line_module_opener(
     false
 }
 
-fn has_complete_code_or_html_block(source: &str, start: usize, end: usize) -> bool {
+fn has_complete_code_or_html_block(
+    source: &str,
+    start: usize,
+    end: usize,
+    candidates: &BTreeMap<usize, WikidotCodeCandidate>,
+) -> bool {
     let raw_ranges = simple_inline_raw_ranges(source, start, end);
     let in_raw = |offset| raw_ranges.iter().any(|range| range.contains(&offset));
-    if crate::wikidot_code::candidates(source)
-        .iter()
-        .any(|(open, candidate)| {
-            *open >= start && *open < end && candidate.owner_end <= end && !in_raw(*open)
-        })
+    if candidates
+        .range(start..end)
+        .any(|(open, candidate)| candidate.owner_end <= end && !in_raw(*open))
     {
         return true;
     }
@@ -971,6 +1011,38 @@ mod tests {
         assert_eq!(
             HtmlRender.render(&tree, &page_info, &settings).body,
             "<p>[[module NoSuchModuleWithThisName]]</p>",
+        );
+    }
+
+    #[test]
+    fn repeated_css_modules_do_not_multiply_hidden_range_work() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = String::new();
+        for index in 0..600 {
+            source.push_str(&format!(
+                "[[module CSS]]\n.rm-{index} {{ color: red; }}\n[[/module]]\n",
+            ));
+        }
+
+        crate::reset_work();
+        let tokenization = crate::tokenize(&source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            tree.elements
+                .iter()
+                .filter(|element| matches!(element, Element::Style(_)))
+                .count(),
+            600,
+            "{tree:#?}",
+        );
+        assert!(
+            crate::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            crate::work_units(),
+            crate::input_bytes(),
         );
     }
 

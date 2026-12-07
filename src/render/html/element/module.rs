@@ -15,7 +15,7 @@ use crate::tree::Module;
 
 pub fn render_module(ctx: &mut HtmlContext, module: &Module<'_>) {
     match (ctx.layout(), module) {
-        (Layout::Wikidot, Module::Runtime { name, body, .. }) => {
+        (Layout::Wikidot, Module::Runtime { name, .. }) => {
             ctx.html()
                 .div()
                 .attr(attr!("class" => "error-block"))
@@ -32,9 +32,6 @@ pub fn render_module(ctx: &mut HtmlContext, module: &Module<'_>) {
                         .contents("check available modules");
                     ctx.push_escaped_text(" and fix this page.");
                 });
-            if body.is_empty() {
-                ctx.html().tag("p").contents("[[/module]]");
-            }
         }
         _ => ctx.handle().render_module(ctx.buffer(), module),
     }

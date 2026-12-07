@@ -6,6 +6,7 @@ use super::Parser;
 use crate::data::PageInfo;
 use crate::layout::Layout;
 use crate::parsing::rule::impls::block::BlockKind;
+use crate::parsing::rule::impls::block::blocks::iftags_conditions_match;
 use crate::parsing::rule::impls::{
     get_block_rule_with_name_for_layout, head_seam_forms_block, head_word_never_resolves,
 };
@@ -1370,9 +1371,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 Token::RightBlock => {
                     break (token.span.start, token.span.end);
                 }
-                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
-                    return None;
-                }
+                Token::InputEnd => return None,
                 _ => index += 1,
             }
         };
@@ -1382,14 +1381,7 @@ impl<'a, 't> Scanner<'a, 't> {
         } else {
             crate::parsing::ElementCondition::parse_with_commas(spec)
         };
-        let include_body = if conditions.is_empty() {
-            !self.index.tags.is_empty()
-        } else {
-            crate::parsing::ElementCondition::check_for_tags(
-                &conditions,
-                &self.index.tags,
-            )
-        };
+        let include_body = iftags_conditions_match(&conditions, &self.index.tags);
         let head_end_index = index + 1;
         let next_closer = self
             .index
@@ -4967,6 +4959,45 @@ mod tests {
         let tokenization = crate::tokenize("[[div]]\nA\n[[/div]]");
         let parser = Parser::new(&tokenization, &info, &native);
         assert!(parser.wikidot_block_pairs_for_test().is_empty());
+    }
+
+    #[test]
+    fn iftags_pairing_elisions_follow_tag_conditions() {
+        let info = PageInfo {
+            tags: vec![Cow::Borrowed("fruit")],
+            ..PageInfo::dummy()
+        };
+
+        for (source, body_elided) in [
+            (
+                "[[iframe http://example.com/[[iftags]]hidden[[/iftags]]path]]",
+                true,
+            ),
+            (
+                "[[iframe http://example.com/[[iftags +FRUIT]]hidden[[/iftags]]path]]",
+                false,
+            ),
+            (
+                "[[iframe http://example.com/[[iftags +missing]]hidden[[/iftags]]path]]",
+                true,
+            ),
+            (
+                "[[iframe http://example.com/[[iftags\n]]hidden[[/iftags]]path]]",
+                true,
+            ),
+        ] {
+            let hidden = source.find("hidden").expect("hidden sentinel");
+            let tokenization = crate::tokenize(source);
+            let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
+            assert_eq!(
+                pairs
+                    .iftags_elisions()
+                    .iter()
+                    .any(|range| range.contains(&hidden)),
+                body_elided,
+                "{source}",
+            );
+        }
     }
 
     fn gen_ends(events: &[bool], start: usize) -> Vec<usize> {

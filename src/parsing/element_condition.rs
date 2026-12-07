@@ -45,21 +45,10 @@ impl<'t> ElementCondition<'t> {
     }
 
     pub fn parse_with_commas(raw_spec: &'t str) -> Vec<ElementCondition<'t>> {
-        let mut conditions = Vec::new();
-
-        for field in raw_spec.split(',') {
-            let mut tokens = field.split(' ').filter(|s| !s.is_empty());
-
-            match tokens.next() {
-                Some(first) => {
-                    conditions.push(Self::new_from_value(first));
-                    conditions.extend(tokens.map(Self::new_from_value));
-                }
-                None => conditions.push(Self::new(ElementConditionType::Present, "")),
-            }
-        }
-
-        conditions
+        split_condition_fields(raw_spec.trim())
+            .into_iter()
+            .map(Self::new_from_value)
+            .collect()
     }
 
     fn new_from_owned(value: &str) -> Self {
@@ -128,26 +117,10 @@ impl<'t> ElementCondition<'t> {
     pub fn parse_cow_with_commas(spec: Cow<'t, str>) -> Vec<ElementCondition<'t>> {
         match spec {
             Cow::Borrowed(spec) => Self::parse_with_commas(spec),
-            Cow::Owned(spec) => {
-                let mut conditions = Vec::new();
-
-                for field in spec.split(',') {
-                    let mut tokens = field.split(' ').filter(|s| !s.is_empty());
-
-                    match tokens.next() {
-                        Some(first) => {
-                            conditions.push(Self::new_from_owned(first));
-                            conditions.extend(tokens.map(Self::new_from_owned));
-                        }
-                        None => conditions.push(ElementCondition {
-                            ctype: ElementConditionType::Present,
-                            value: Cow::Owned(String::new()),
-                        }),
-                    }
-                }
-
-                conditions
-            }
+            Cow::Owned(spec) => split_condition_fields(spec.trim())
+                .into_iter()
+                .map(Self::new_from_owned)
+                .collect(),
         }
     }
 
@@ -157,18 +130,6 @@ impl<'t> ElementCondition<'t> {
             values,
             |value, condition| value == condition,
             false,
-        )
-    }
-
-    pub(crate) fn check_for_tags(
-        conditions: &[ElementCondition],
-        values: &[Cow<str>],
-    ) -> bool {
-        Self::check_with(
-            conditions,
-            values,
-            |value, condition| value == condition,
-            true,
         )
     }
 
@@ -226,6 +187,26 @@ impl<'t> ElementCondition<'t> {
     }
 }
 
+fn split_condition_fields(raw_spec: &str) -> Vec<&str> {
+    let bytes = raw_spec.as_bytes();
+    let mut fields = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        if matches!(bytes[index], b',' | b' ') {
+            fields.push(&raw_spec[start..index]);
+            while index < bytes.len() && matches!(bytes[index], b',' | b' ') {
+                index += 1;
+            }
+            start = index;
+            continue;
+        }
+        index += 1;
+    }
+    fields.push(&raw_spec[start..]);
+    fields
+}
+
 #[derive(
     Serialize, Deserialize, IntoStaticStr, Debug, Copy, Clone, Hash, PartialEq, Eq,
 )]
@@ -276,6 +257,63 @@ mod tests {
             &conditions,
             &[cow!("alpha"), cow!("beta")]
         ));
+    }
+
+    #[test]
+    fn element_conditions_collapse_delimiter_runs_like_php() {
+        let conditions = ElementCondition::parse_with_commas(" +alpha,, beta ,, +gamma ");
+        assert_eq!(
+            conditions,
+            vec![
+                ElementCondition {
+                    ctype: ElementConditionType::Required,
+                    value: cow!("alpha"),
+                },
+                ElementCondition {
+                    ctype: ElementConditionType::Present,
+                    value: cow!("beta"),
+                },
+                ElementCondition {
+                    ctype: ElementConditionType::Required,
+                    value: cow!("gamma"),
+                },
+            ]
+        );
+
+        let trailing = ElementCondition::parse_with_commas("alpha,");
+        assert_eq!(
+            trailing,
+            vec![
+                ElementCondition {
+                    ctype: ElementConditionType::Present,
+                    value: cow!("alpha"),
+                },
+                ElementCondition {
+                    ctype: ElementConditionType::Present,
+                    value: cow!(""),
+                },
+            ]
+        );
+        assert!(!ElementCondition::check_ignore_ascii_case(
+            &trailing,
+            &[cow!("alpha")],
+        ));
+    }
+
+    #[test]
+    fn owned_comma_conditions_match_borrowed() {
+        for spec in ["+alpha,, beta", " alpha ", "", "alpha,", ",alpha"] {
+            let borrowed = ElementCondition::parse_with_commas(spec);
+            let owned =
+                ElementCondition::parse_cow_with_commas(Cow::Owned(spec.to_owned()));
+            let shape = |conditions: &[ElementCondition]| {
+                conditions
+                    .iter()
+                    .map(|condition| (condition.ctype, condition.value.to_string()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(shape(&borrowed), shape(&owned), "{spec:?}");
+        }
     }
 
     #[test]

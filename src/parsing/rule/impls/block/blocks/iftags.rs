@@ -1264,6 +1264,45 @@ mod tests {
     }
 
     #[test]
+    fn iftags_head_splits_on_delimiter_runs_and_spans_lines() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let info = PageInfo {
+            tags: vec![cow!("fruit"), cow!("component")],
+            ..PageInfo::dummy()
+        };
+
+        fn body_rendered(
+            source: &str,
+            info: &PageInfo,
+            settings: &WikitextSettings,
+        ) -> bool {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) = crate::parse(&tokenization, info, settings).into();
+            assert!(errors.is_empty(), "{source}: {errors:?}");
+            format!("{tree:?}").contains("body")
+        }
+
+        for source in [
+            "[[iftags +fruit component]]body[[/iftags]]",
+            "[[iftags +fruit,,component]]body[[/iftags]]",
+            "[[iftags +fruit, ,component]]body[[/iftags]]",
+            "[[iftags +FRUIT]]body[[/iftags]]",
+            "[[iftags\n+fruit]]body[[/iftags]]",
+            "[[iftags\n+fruit component]]body[[/iftags]]",
+        ] {
+            assert!(body_rendered(source, &info, &settings), "{source}");
+        }
+
+        for source in [
+            "[[iftags]]body[[/iftags]]",
+            "[[iftags +fruit,,+missing]]body[[/iftags]]",
+            "[[iftags -fruit]]body[[/iftags]]",
+        ] {
+            assert!(!body_rendered(source, &info, &settings), "{source}");
+        }
+    }
+
+    #[test]
     fn iftags_empty_conditions_drop_and_conditions_compare_tags() {
         let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tagless = PageInfo {

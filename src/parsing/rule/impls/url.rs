@@ -437,6 +437,9 @@ where
     let mut bracket_fallback = false;
     let mut non_ascii_space_boundary = false;
     loop {
+        if parser.at_body_end_boundary() {
+            break;
+        }
         if parser.current().token == Token::Pipe
             && parser.look_ahead(0).is_some_and(|token| {
                 token.token == Token::EscapedDoubleQuote
@@ -662,6 +665,7 @@ where
     ) || suffix.is_some()
         || declined_triple_link
         || wikidot_wrapper_final_body_close(parser, source, end)
+        || parser.at_body_end_boundary()
         || non_ascii_space_boundary
         || crate::parsing::token::wikidot_trailing_format_pair(source.as_bytes(), end);
     let mut trailing = Vec::new();

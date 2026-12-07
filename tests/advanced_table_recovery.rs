@@ -388,6 +388,50 @@ fn advanced_table_rejects_a_list_line_cell_closer_before_another_cell() {
 }
 
 #[test]
+fn advanced_table_cell_keeps_table_when_a_bracketed_url_ends_at_the_cell() {
+    assert_eq!(
+        render(
+            "[[table]][[row]][[cell]][[https://example.com|E]][[/cell]][[/row]][[/table]]"
+        ),
+        concat!(
+            "<table>\n<tr>\n<td>",
+            "[[<a href=\"https://example.com|E\">https://example.com|E</a>]]",
+            "</td>\n</tr>\n</table>",
+        ),
+    );
+    assert_eq!(
+        render(
+            "[[table]][[row]][[cell]][[https://example.com]][[/cell]][[/row]][[/table]]"
+        ),
+        concat!(
+            "<table>\n<tr>\n<td>",
+            "[[<a href=\"https://example.com\">https://example.com</a>]]",
+            "</td>\n</tr>\n</table>",
+        ),
+    );
+    assert_eq!(
+        render(
+            "[[table]][[row]][[hcell]][[https://example.com|E]][[/hcell]][[/row]][[/table]]"
+        ),
+        concat!(
+            "<table>\n<tr>\n<th>",
+            "[[<a href=\"https://example.com|E\">https://example.com|E</a>]]",
+            "</th>\n</tr>\n</table>",
+        ),
+    );
+    assert_eq!(
+        render(
+            "[[table]][[row]][[cell]][[https://example.com.]][[/cell]][[/row]][[/table]]"
+        ),
+        concat!(
+            "<table>\n<tr>\n<td>",
+            "[[<a href=\"https://example.com\">https://example.com</a>.]]",
+            "</td>\n</tr>\n</table>",
+        ),
+    );
+}
+
+#[test]
 fn advanced_table_fosters_inter_row_content_before_the_table() {
     let source = concat!(
         "[[table]]\n",

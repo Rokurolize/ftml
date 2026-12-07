@@ -231,7 +231,13 @@ pub fn render_footnote_block(
                                         .is_some_and(|(element, _)| {
                                             wikidot_footnote_block(element)
                                         });
-                                    ctx.push_raw(if first_is_block { '\n' } else { ' ' });
+                                    if first_is_block {
+                                        ctx.push_raw('\n');
+                                    } else if wikidot_footnote_separator_space(
+                                        contents, tiers,
+                                    ) {
+                                        ctx.push_raw(' ');
+                                    }
                                 }
                                 render_wikidot_footnote_tier(
                                     ctx,
@@ -411,6 +417,35 @@ fn render_wikidot_footnote_tier(
             }
         }
     }
+}
+
+fn wikidot_footnote_separator_space(
+    contents: &[Element],
+    tiers: &[FootnoteRenderTier],
+) -> bool {
+    for (element, tier) in contents.iter().zip(tiers) {
+        if *tier != FootnoteRenderTier::InsideFooter {
+            continue;
+        }
+        match element {
+            Element::LineBreak => return false,
+            Element::Text(text) | Element::LiteralText(text) => {
+                for character in text.chars() {
+                    if character == '\n' {
+                        return false;
+                    }
+                    if !matches!(character as u32, 0x00..=0x1a | 0x1c..=0x20) {
+                        return true;
+                    }
+                }
+            }
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && container.elements().is_empty() => {}
+            _ => return true,
+        }
+    }
+    false
 }
 
 fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<FootnoteRenderTier> {

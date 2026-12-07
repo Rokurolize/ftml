@@ -19,6 +19,7 @@
  */
 
 pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
+    let buffer_start = buffer.len();
     let mut start = 0;
 
     for (index, byte) in s.bytes().enumerate() {
@@ -43,6 +44,11 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
 
     if start < s.len() {
         buffer.push_str(&s[start..]);
+    }
+    if buffer[buffer_start..].contains('\u{a0}') {
+        let escaped = buffer[buffer_start..].replace('\u{a0}', "&nbsp;");
+        buffer.truncate(buffer_start);
+        buffer.push_str(&escaped);
     }
 }
 
@@ -73,13 +79,7 @@ pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
 }
 
 pub fn escape_wikidot_angle_raw(buffer: &mut String, s: &str) {
-    let start = buffer.len();
     escape_wikidot_raw(buffer, s);
-    if buffer[start..].contains('\u{a0}') {
-        let escaped = buffer[start..].replace('\u{a0}', "&nbsp;");
-        buffer.truncate(start);
-        buffer.push_str(&escaped);
-    }
 }
 
 fn escape_with_apostrophe_mode(

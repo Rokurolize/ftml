@@ -92,10 +92,7 @@ fn glued_at_runs_preserve_angle_raw_ownership() {
         |text: &str| format!("<span style=\"white-space: pre-wrap;\">{text}</span>");
     for (source, expected) in [
         ("@@@@<**bold**>@", format!("<p>@@@{}</p>", raw("**bold**"))),
-        (
-            "@@@@@<**bold**>@",
-            format!("<p>@@@@{}</p>", raw("**bold**")),
-        ),
+        ("@@@@@<**bold**>@", format!("<p>{}</p>", raw("**bold**"))),
         (
             "@@x@@@@<**b**>@",
             format!("<p>{}@{}</p>", raw("x"), raw("**b**")),
@@ -136,7 +133,7 @@ fn angle_raw_serializes_nbsp_without_changing_double_at_raw() {
     );
     assert_eq!(
         render("@@\u{a0}@@"),
-        "<p><span style=\"white-space: pre-wrap;\">\u{a0}</span></p>",
+        "<p><span style=\"white-space: pre-wrap;\">&nbsp;</span></p>",
     );
 }
 

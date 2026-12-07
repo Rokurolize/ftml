@@ -705,14 +705,19 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let output = HtmlRender.render(&tree, &page_info, &settings);
 
-        assert!(!errors.is_empty());
+        assert!(errors.is_empty(), "{errors:#?}");
         assert!(
             !tree
                 .elements
                 .iter()
                 .any(|element| matches!(element, Element::Style(_)))
         );
-        assert!(output.body.contains("[[module ListPages"));
+        assert!(
+            tree.elements.iter().any(|element| matches!(
+                element,
+                Element::Module(Module::ListPages { .. })
+            ))
+        );
         assert!(output.styles.is_empty());
     }
 

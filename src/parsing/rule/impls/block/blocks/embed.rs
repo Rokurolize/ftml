@@ -161,8 +161,15 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
         }
         let name = text[name_start..pos].to_ascii_lowercase();
 
+        let eq_start = pos;
+        while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
+            pos += 1;
+        }
         let value = if bytes.get(pos) == Some(&b'=') {
             pos += 1;
+            while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
+                pos += 1;
+            }
             let quote = match bytes.get(pos) {
                 Some(&quote @ (b'"' | b'\'')) => quote,
                 _ => return WikidotEmbedBody::NoMatch,
@@ -182,6 +189,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
             pos += 1;
             Some((char::from(quote), value))
         } else {
+            pos = eq_start;
             None
         };
 
@@ -625,4 +633,31 @@ fn wikidot_embed_error_block_inside_a_div_keeps_the_line_break() {
             "</div>",
         ),
     );
+}
+
+#[test]
+fn wikidot_embed_iframe_accepts_whitespace_around_equals() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for source in [
+        "[[embed]]\n<iframe src = \"https://example.com/v\" width = \"400\"></iframe>\n[[/embed]]",
+        "[[embed]]\n<iframe src =\"https://example.com/v\" width= \"400\"></iframe>\n[[/embed]]",
+    ] {
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+
+        assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+        assert_eq!(
+            html, "<p><iframe src=\"https://example.com/v\" width=\"400\"></iframe></p>",
+            "{source:?}",
+        );
+    }
 }

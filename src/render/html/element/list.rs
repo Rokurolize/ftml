@@ -169,7 +169,16 @@ pub fn render_list(
                                 Element::Container(container)
                                     if container.ctype() == ContainerType::Paragraph
                             );
-                            if ctx.layout().legacy() && (nested_list || paragraph) {
+                            let aligned_image = matches!(
+                                element,
+                                Element::Image {
+                                    alignment: Some(_),
+                                    ..
+                                }
+                            );
+                            if ctx.layout().legacy()
+                                && (nested_list || paragraph || (aligned_image && index > 0))
+                            {
                                 ctx.push_raw('\n');
                             }
                             render_element(ctx, element);

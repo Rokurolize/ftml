@@ -57,8 +57,8 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
     }
 
-    let scanned = super::scan_single_block_head(parser, |parser, head| {
-        parser.settings().layout.legacy() && head_prefix_is_set_tags(head)
+    let scanned = super::scan_single_block_head(parser, |parser, _head| {
+        parser.settings().layout.legacy()
     })?;
     let trailing_bracket = scanned.trailing_bracket;
     let has_generated_input = scanned.has_generated_input;
@@ -122,16 +122,19 @@ fn parse_button_head(head: &str, wikidot: bool) -> Option<ParsedButton<'_>> {
     }
 
     let mut arguments = parse_wikidot_attributes(tail);
-    let label = nonempty(arguments.get("text").map(|value| {
-        if wikidot {
-            discard_wikidot_controls(value)
-        } else {
-            value
-        }
-    }))
+    let label = wikidot_truthy(
+        arguments.get("text").map(|value| {
+            if wikidot {
+                discard_wikidot_controls(value)
+            } else {
+                value
+            }
+        }),
+        wikidot,
+    )
     .unwrap_or_else(|| Cow::Borrowed(default_button_label(&action).unwrap_or("")));
-    let class = nonempty(arguments.get("class"));
-    let style = nonempty(arguments.get("style"))
+    let class = wikidot_truthy(arguments.get("class"), wikidot);
+    let style = wikidot_truthy(arguments.get("style"), wikidot)
         .filter(|value| is_safe_standalone_button_style(value));
 
     let action = match action.as_ref() {
@@ -198,17 +201,24 @@ fn parse_set_tags(mut tail: &str, wikidot: bool) -> ParsedButton<'_> {
     }
 
     let mut arguments = parse_wikidot_attributes(tail);
-    let Some(label) = nonempty(arguments.get("text").map(|value| {
-        if wikidot {
-            discard_wikidot_controls(value)
+    let label = if wikidot {
+        let Some(raw_text) = arguments.get("text") else {
+            return ParsedButton::MissingSetTagsText;
+        };
+        let cleaned = discard_wikidot_controls(raw_text);
+        if cleaned.is_empty() || cleaned.as_ref() == "0" {
+            Cow::Borrowed("")
         } else {
-            value
+            cleaned
         }
-    })) else {
-        return ParsedButton::MissingSetTagsText;
+    } else {
+        let Some(label) = nonempty(arguments.get("text")) else {
+            return ParsedButton::MissingSetTagsText;
+        };
+        label
     };
-    let class = nonempty(arguments.get("class"));
-    let style = nonempty(arguments.get("style"))
+    let class = wikidot_truthy(arguments.get("class"), wikidot);
+    let style = wikidot_truthy(arguments.get("style"), wikidot)
         .filter(|value| is_safe_standalone_button_style(value));
     ParsedButton::Active(StandaloneButton {
         action: StandaloneButtonAction::SetTags(alterations),
@@ -216,14 +226,6 @@ fn parse_set_tags(mut tail: &str, wikidot: bool) -> ParsedButton<'_> {
         class,
         style,
     })
-}
-
-fn head_prefix_is_set_tags(head: &str) -> bool {
-    let head = head.trim_start_matches(is_wikidot_set_tags_separator);
-    let action_end = head
-        .find(is_wikidot_set_tags_separator)
-        .unwrap_or(head.len());
-    normalize_button_type(&head[..action_end]).as_ref() == "set-tags"
 }
 
 fn normalize_button_type(action: &str) -> Cow<'_, str> {
@@ -290,6 +292,10 @@ fn nonempty(value: Option<Cow<'_, str>>) -> Option<Cow<'_, str>> {
     value.filter(|value| !value.is_empty())
 }
 
+fn wikidot_truthy(value: Option<Cow<'_, str>>, wikidot: bool) -> Option<Cow<'_, str>> {
+    nonempty(value).filter(|value| !(wikidot && value.as_ref() == "0"))
+}
+
 fn unknown_button_error<'t>(action: Cow<'t, str>) -> Element<'t> {
     let emphasized = Element::Container(Container::new(
         ContainerType::Italics,
@@ -307,4 +313,43 @@ fn error_block<'t>(elements: Vec<Element<'t>>) -> Element<'t> {
     let mut attributes = AttributeMap::new();
     attributes.insert("class", cow!("error-block"));
     Element::Container(Container::new(ContainerType::Div, elements, attributes))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render_wikidot(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+        crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body
+    }
+
+    #[test]
+    fn wikidot_button_multiline_empty_and_zero_parity() {
+        assert_eq!(
+            render_wikidot("[[button edit\ntext=\"Click\"]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">Click</a></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[button set-tags text=\"\"]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.updateTagsByButton(event, &#39;&#39;)\"></a></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[button edit class=\"0\" style=\"0\" text=\"0\"]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">edit</a></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[button set-tags text=\"0\"]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.updateTagsByButton(event, &#39;&#39;)\"></a></p>",
+        );
+    }
 }

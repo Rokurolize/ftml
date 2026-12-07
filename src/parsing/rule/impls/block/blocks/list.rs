@@ -1834,7 +1834,12 @@ fn push_literal_list_item<'t>(
     while elements.last().is_some_and(Element::is_whitespace) {
         elements.pop();
     }
-    if elements.is_empty() {
+    if elements.iter().all(|element| {
+        element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+    }) {
+        elements.clear();
         return;
     }
 
@@ -5624,5 +5629,18 @@ Alpha
             matches!(both_bare[1], Element::Container(ref c) if c.ctype() == ContainerType::Paragraph)
         );
         assert!(matches!(both_bare.last(), Some(Element::Text(_))));
+    }
+
+    #[test]
+    fn iftags_wrapping_explicit_list_item_emits_no_phantom_li() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(
+            "[[ul]]\n[[iftags -foo]]\n[[li]]hi[[/li]]\n[[/iftags]]\n[[/ul]]",
+        );
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(html, "<ul>\n<li>hi</li>\n</ul><br />\n");
     }
 }

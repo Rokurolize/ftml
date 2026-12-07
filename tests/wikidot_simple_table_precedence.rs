@@ -152,15 +152,22 @@ fn raw_comment_and_triple_link_labels_keep_table_delimiters() {
 
 #[test]
 fn inline_literal_div_does_not_steal_protected_owner_delimiters() {
-    for source in [
-        "|| [[div]]@@A||B@@[[/div]] || C ||",
-        "|| [[div]]A[!--X||Y--]B[[/div]] || C ||",
-        "|| [[div]][[[page|A||B]]][[/div]] || C ||",
+    for (source, first) in [
+        (
+            "|| [[div]]@@A||B@@[[/div]] || C ||",
+            "[[div]]<span style=\"white-space: pre-wrap;\">A||B</span>[[/div]]",
+        ),
+        (
+            "|| [[div]]A[!--X||Y--]B[[/div]] || C ||",
+            "[[div]]AB[[/div]]",
+        ),
+        (
+            "|| [[div]][[[page|A||B]]][[/div]] || C ||",
+            "[[div]]<a href=\"/page\">A||B</a>[[/div]]",
+        ),
     ] {
-        let (html, _, errors) = render(source);
-        assert!(errors.is_empty(), "{source:?}: {errors:#?}");
-        assert_eq!(html.matches("<td>").count(), 2, "{source:?}: {html}");
-        assert!(html.contains("<td>C</td>"), "{source:?}: {html}");
+        let (html, _, _) = render(source);
+        assert_eq!(html, table(&[first, "C"]), "{source:?}");
     }
 }
 

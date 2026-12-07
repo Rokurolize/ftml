@@ -31,7 +31,7 @@ use crate::parsing::{
     process_depths,
 };
 use crate::tree::{
-    AttributeMap, ContainerType, Element, ListItem, ListType, PartialElement,
+    AttributeMap, Container, ContainerType, Element, ListItem, ListType, PartialElement,
 };
 
 const MAX_LIST_DEPTH: usize = 128;
@@ -95,6 +95,104 @@ fn wikidot_control_only_marker_line(source: &str, marker_start: usize) -> bool {
             matches!(character as u32,
                 0x01..=0x08 | 0x0e..=0x1a | 0x1c..=0x1f)
         })
+}
+
+fn split_wikidot_list_aligned_images(elements: &mut [Element<'_>]) {
+    for element in elements {
+        let Element::List { items, .. } = element else {
+            continue;
+        };
+        for item in items {
+            let ListItem::Elements { elements, .. } = item else {
+                continue;
+            };
+            split_wikidot_list_aligned_images(elements);
+            if !elements.iter().any(|el| {
+                matches!(
+                    el,
+                    Element::Image {
+                        alignment: Some(_),
+                        ..
+                    }
+                )
+            }) {
+                continue;
+            }
+            let original = std::mem::take(elements);
+            let mut out = Vec::with_capacity(original.len());
+            let mut run = Vec::new();
+            let mut seen_aligned = false;
+            for el in original {
+                if matches!(
+                    el,
+                    Element::Image {
+                        alignment: Some(_),
+                        ..
+                    }
+                ) {
+                    if !seen_aligned {
+                        while let Some(Element::Text(text)) = run.last_mut() {
+                            let trimmed = text.trim_end_matches([' ', '\t']);
+                            if trimmed.is_empty() {
+                                run.pop();
+                            } else {
+                                if trimmed.len() != text.len() {
+                                    *text = std::borrow::Cow::Owned(trimmed.to_owned());
+                                }
+                                break;
+                            }
+                        }
+                        out.append(&mut run);
+                    } else {
+                        flush_aligned_image_paragraph(&mut run, &mut out);
+                    }
+                    out.push(el);
+                    seen_aligned = true;
+                } else if matches!(el, Element::List { .. }) {
+                    if seen_aligned {
+                        flush_aligned_image_paragraph(&mut run, &mut out);
+                    } else {
+                        out.append(&mut run);
+                    }
+                    out.push(el);
+                    seen_aligned = false;
+                } else {
+                    run.push(el);
+                }
+            }
+            if seen_aligned {
+                flush_aligned_image_paragraph(&mut run, &mut out);
+            } else {
+                out.append(&mut run);
+            }
+            *elements = out;
+        }
+    }
+}
+
+fn flush_aligned_image_paragraph<'t>(
+    run: &mut Vec<Element<'t>>,
+    out: &mut Vec<Element<'t>>,
+) {
+    while let Some(Element::Text(text)) = run.first_mut() {
+        let trimmed = text.trim_start_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            run.remove(0);
+        } else {
+            if trimmed.len() != text.len() {
+                *text = std::borrow::Cow::Owned(trimmed.to_owned());
+            }
+            break;
+        }
+    }
+    if run.is_empty() {
+        return;
+    }
+    out.push(Element::Container(Container::new(
+        ContainerType::Paragraph,
+        std::mem::take(run),
+        AttributeMap::new(),
+    )));
 }
 
 fn mark_wikidot_control_only_list_items(elements: &mut [Element<'_>]) {
@@ -412,6 +510,9 @@ fn try_consume_fn<'r, 't>(
                 vec![element]
             })
             .collect();
+    }
+    if parser.settings().layout.legacy() {
+        split_wikidot_list_aligned_images(&mut elements);
     }
     if control_only_marker_line {
         mark_wikidot_control_only_list_items(&mut elements);
@@ -2579,7 +2680,6 @@ mod tests {
     #[test]
     fn wikidot_quoted_list_underscore_continuation_stays_at_same_depth() {
         fn render(source: &str) -> String {
-            use crate::render::Render;
             let page_info = PageInfo::dummy();
             let settings =
                 WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -2589,9 +2689,13 @@ mod tests {
             let (tree, errors) =
                 crate::parse(&tokenization, &page_info, &settings).into();
             assert!(errors.is_empty(), "{source:?}: {errors:#?}");
-            crate::render::html::HtmlRender
-                .render(&tree, &page_info, &settings)
-                .body
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
         }
 
         let same_depth =
@@ -2640,5 +2744,39 @@ mod tests {
             blank_after_continued,
             "<blockquote><ol>\n<li>Item 1<br />\nCont 1</li>\n</ol></blockquote><blockquote><p>Separate</p></blockquote>"
         );
+    }
+
+    #[test]
+    fn wikidot_aligned_images_in_blockquotes_and_lists_match_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        for head in ["=image", "<image", ">image", "f<image", "f>image"] {
+            let quote =
+                render(&format!("> [[{head} https://example.com/a.png]]\n> text"));
+            assert!(!quote.contains("<br />"), "{head}: {quote}");
+            assert!(quote.contains("<p>text</p>"), "{head}: {quote}");
+
+            let item =
+                render(&format!("* item [[{head} https://example.com/a.png]] text"));
+            assert!(item.contains("<li>item\n<div "), "{head}: {item}");
+            assert!(
+                item.contains("</div>\n<p>text</p>\n</li>"),
+                "{head}: {item}"
+            );
+        }
     }
 }

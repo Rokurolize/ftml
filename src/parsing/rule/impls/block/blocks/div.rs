@@ -29,7 +29,7 @@ use super::{
     wikidot_scan_pairs_head,
 };
 use crate::delayed::DelayedElement;
-use crate::parsing::collect::{consume_valid_comment, elide_comments_from_literal};
+use crate::parsing::collect::elide_comments_from_literal;
 use crate::parsing::consume::consume;
 use crate::parsing::discard_wikidot_controls;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
@@ -1851,13 +1851,8 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && parser.in_wikidot_simple_table_cell()
         && body_start == BlockBodyStart::Inline
-        && let Some(delimiter) = wikidot_inline_div_table_delimiter(parser)
     {
-        let literal_end = delimiter.current().span.start;
-        parser.update(&delimiter);
-        return ok!(true; Element::Text(discard_wikidot_controls(
-            elide_comments_from_literal(&source[opener_start..literal_end]),
-        )));
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let head_started_physical_line =
         wikidot_div_head_started_physical_line(parser, body_start);
@@ -2285,62 +2280,6 @@ pub(crate) fn wikidot_div_head_attributes<'r, 't>(
         }
     }
     attributes
-}
-
-fn wikidot_inline_div_table_delimiter<'r, 't>(
-    parser: &Parser<'r, 't>,
-) -> Option<Parser<'r, 't>>
-where
-    'r: 't,
-{
-    let mut scan = parser.clone();
-    let mut raw = false;
-    let mut alternate_raw = false;
-    let mut triple_link_depth = 0usize;
-
-    loop {
-        if matches!(
-            scan.current().token,
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        ) {
-            return None;
-        }
-
-        if !raw
-            && !alternate_raw
-            && triple_link_depth == 0
-            && scan.current().token == Token::LeftComment
-        {
-            let mut comment = scan.clone();
-            if consume_valid_comment(&mut comment).is_ok() {
-                scan.update(&comment);
-                continue;
-            }
-        }
-
-        match scan.current().token {
-            Token::Raw => raw = !raw,
-            Token::LeftRaw if !raw => alternate_raw = true,
-            Token::RightRaw if alternate_raw => alternate_raw = false,
-            Token::LeftLink | Token::LeftLinkStar if !raw && !alternate_raw => {
-                triple_link_depth += 1;
-            }
-            Token::RightLink if triple_link_depth > 0 => {
-                triple_link_depth -= 1;
-            }
-            Token::TableColumn
-            | Token::TableColumnTitle
-            | Token::TableColumnCenter
-            | Token::TableColumnRight
-                if !raw && !alternate_raw && triple_link_depth == 0 =>
-            {
-                return Some(scan);
-            }
-            _ => {}
-        }
-
-        scan.step().ok()?;
-    }
 }
 
 #[cfg(test)]
@@ -3129,6 +3068,27 @@ mod tests {
         assert_eq!(
             html,
             "<div><p>cherry</p><div id=\"u-tasty\"><p>melon</p></div><div class=\"blockquote\">Apple</div>\n[[div_]]Banana</div><div>alpha\n<p>beta</p>\ngamma</div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_inline_div_in_simple_table_cell_keeps_footnotes_and_formatting() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization =
+            crate::tokenize("|| [[div]]a[[footnote]]f[[/footnote]][[/div]] ||");
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(html.contains("class=\"footnoteref\""), "{html}");
+        assert!(html.contains("class=\"footnotes-footer\""), "{html}");
+
+        let tokenization = crate::tokenize("|| [[div]]**a**[[/div]] ||");
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(
+            html,
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>[[div]]<strong>a</strong>[[/div]]</td>\n</tr>\n</table>",
         );
     }
 }

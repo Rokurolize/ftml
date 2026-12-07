@@ -1678,8 +1678,21 @@ fn try_consume_inner<'r, 't>(
     parser.clear_wikidot_table_cut_boundary();
 
     loop {
-        if parser.native_blockquote_depth().is_some() && !rows.is_empty() {
-            return finish_simple_table(rows, errors);
+        if !rows.is_empty() && parser.native_blockquote_depth().is_some() {
+            if parser.in_quote_body() {
+                let mut probe = parser.clone();
+                if matches!(
+                    probe.prepare_quote_body_line()?,
+                    crate::parsing::parser::QuoteBodyLineStatus::Prepared
+                ) && is_table_column_token(probe.current().token)
+                {
+                    parser.update(&probe);
+                } else {
+                    return finish_simple_table(rows, errors);
+                }
+            } else {
+                return finish_simple_table(rows, errors);
+            }
         }
         let mut cells = Vec::new();
         let mut saw_open = false;
@@ -3012,5 +3025,28 @@ mod tests {
 
         assert_eq!(all_elements, vec![text!("a"), text!("b"), text!("c")]);
         assert!(all_elements.capacity() >= capacity);
+    }
+
+    #[test]
+    fn wikidot_simple_table_inside_quoted_container_keeps_multiple_rows() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "> [[div]]\n> || a ||\n> || b ||\n> [[/div]]",
+            "> [[collapsible]]\n> || a ||\n> || b ||\n> [[/collapsible]]",
+            "> [[tabview]]\n> [[tab T]]\n> || a ||\n> || b ||\n> [[/tab]]\n> [[/tabview]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert_eq!(
+                html.matches("<table class=\"wiki-content-table\">").count(),
+                1,
+                "{source:?}: {html}",
+            );
+            assert_eq!(html.matches("<tr>").count(), 2, "{source:?}: {html}");
+        }
     }
 }

@@ -266,8 +266,11 @@ fn extract_table_rows<'r, 't>(
     let mut residuals = Vec::new();
     let mut foster = Vec::new();
     let mut straddle_tail: Vec<Element<'t>> = Vec::new();
+    let mut after_seam = false;
 
     for element in elements {
+        let was_seam = after_seam;
+        after_seam = false;
         match element {
             Element::Partial(PartialElement::TableRow(row)) => {
                 if !straddle_tail.is_empty() {
@@ -296,6 +299,10 @@ fn extract_table_rows<'r, 't>(
                 foster.push(element);
             }
 
+            Element::LineBreak if was_seam => {
+                after_seam = true;
+            }
+
             Element::Text(ref text) if !text.trim().is_empty() => {
                 straddle_tail.push(element);
             }
@@ -306,7 +313,9 @@ fn extract_table_rows<'r, 't>(
                 straddle_tail.push(element);
             }
 
-            Element::Delayed(delayed) if delayed.is_suppression_seam() => {}
+            Element::Delayed(delayed) if delayed.is_suppression_seam() => {
+                after_seam = true;
+            }
 
             element if element.is_whitespace() => {}
 
@@ -450,6 +459,7 @@ fn extract_table_cells<'r, 't>(
     let mut open_div: Option<(Vec<Element<'t>>, usize)> = None;
     let mut absorb_item_close_breaks = false;
     let mut yield_foster_len = 0usize;
+    let mut after_seam = false;
     for eject in cross_li_eject {
         foster.push(Element::Partial(PartialElement::WikidotFoster(vec![eject])));
     }
@@ -458,6 +468,8 @@ fn extract_table_cells<'r, 't>(
     }
 
     for element in elements {
+        let was_seam = after_seam;
+        after_seam = false;
         match element {
             Element::Partial(PartialElement::TableCell(cell)) if residuals.is_empty() => {
                 cells.push(cell);
@@ -699,6 +711,10 @@ fn extract_table_cells<'r, 't>(
                 }
             }
 
+            Element::LineBreak if was_seam => {
+                after_seam = true;
+            }
+
             Element::Container(ref container)
                 if !cells.is_empty()
                     && container.ctype() == crate::tree::ContainerType::Paragraph =>
@@ -706,7 +722,9 @@ fn extract_table_cells<'r, 't>(
                 straddle_tail.push(element);
             }
 
-            Element::Delayed(delayed) if delayed.is_suppression_seam() => {}
+            Element::Delayed(delayed) if delayed.is_suppression_seam() => {
+                after_seam = true;
+            }
 
             element if element.is_whitespace() => {
                 if !cells.is_empty()
@@ -1028,10 +1046,9 @@ fn legacy_some_cell_closer_reaches_row_uncached(
         else {
             break false;
         };
-        let gap = &source[closer_end..row];
-        if gap_is_space_or_quote_prefix(gap) {
+        let same_line = !source[closer_end..row].contains(['\n', '\r']);
+        if gap_is_space_or_quote_or_iftags(parser, closer_end, row) {
             let on_list = parser.wikidot_byte_on_list_item_line(closer);
-            let same_line = !gap.contains('\n') && !gap.contains('\r');
             if !on_list || same_line {
                 break true;
             }
@@ -1042,14 +1059,68 @@ fn legacy_some_cell_closer_reaches_row_uncached(
     reaches
 }
 
-fn gap_is_space_or_quote_prefix(gap: &str) -> bool {
-    gap.split(['\n', '\r']).all(|line| {
-        let mut rest = line;
-        while let Some(tail) = rest.strip_prefix('>') {
-            rest = tail;
+fn gap_is_space_or_quote_or_iftags(
+    parser: &Parser<'_, '_>,
+    start: usize,
+    end: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let mut pos = start;
+    let mut at_line_start = true;
+    while pos < end {
+        if let Some(elision) = parser.wikidot_iftags_elision_at(pos) {
+            if elision.end <= end {
+                pos = elision.end;
+                at_line_start = false;
+                continue;
+            }
+            return false;
         }
-        rest.chars().all(char::is_whitespace)
-    })
+        let rest = &source[pos..end];
+        if rest.starts_with("[[") {
+            if rest
+                .get(..11)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/iftags]]"))
+            {
+                pos += 11;
+                at_line_start = false;
+                continue;
+            }
+            if let Some(close_off) = rest.find("]]") {
+                let inner = rest[2..close_off].trim_start_matches([' ', '\t']);
+                if inner
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("iftags"))
+                    && inner
+                        .as_bytes()
+                        .get(6)
+                        .is_none_or(|b| b.is_ascii_whitespace())
+                {
+                    pos += close_off + 2;
+                    at_line_start = false;
+                    continue;
+                }
+            }
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        match ch {
+            '\n' | '\r' => {
+                pos += 1;
+                at_line_start = true;
+            }
+            '>' if at_line_start => {
+                pos += 1;
+            }
+            c if c.is_whitespace() => {
+                pos += c.len_utf8();
+                at_line_start = false;
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn explicit_closer_name<'r: 't, 't>(
@@ -2448,5 +2519,26 @@ mod tests {
             Some("plain")
         );
         assert_eq!(element_text(&cell.elements), "Cell");
+    }
+
+    #[test]
+    fn iftags_wrapping_table_cells_and_rows_keeps_table_intact() {
+        use crate::render::Render;
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[table]][[row]]\n[[iftags -foo]]\n[[cell]]hi[[/cell]]\n[[/iftags]]\n[[/row]][[/table]]",
+            "[[table]][[row]][[cell]]ok[[/cell]]\n[[iftags +foo]]\n[[cell]]no[[/cell]]\n[[/iftags]]\n[[/row]][[/table]]",
+            "[[table]]\n[[iftags -foo]]\n[[row]][[cell]]hi[[/cell]][[/row]]\n[[/iftags]]\n[[/table]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body;
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert!(html.contains("<table>"), "{source:?}: {html}");
+        }
     }
 }

@@ -1562,6 +1562,20 @@ fn try_consume_fn<'r, 't>(
         {
             keep_line_break = false;
         }
+        if parser.settings().layout.legacy()
+            && matches!(
+                elements
+                    .iter()
+                    .rev()
+                    .find(|element| **element != Element::LineBreak),
+                Some(Element::Image {
+                    alignment: Some(_),
+                    ..
+                })
+            )
+        {
+            keep_line_break = false;
+        }
         let quote_end_list_row = parser.settings().layout.legacy()
             && parser.current().token != Token::Quote
             && matches!(

@@ -616,11 +616,7 @@ fn parse_fn<'r, 't>(
                 designated_end = Some(end);
             }
             None => {
-                if legacy {
-                    if include_body || !parser.has_body_end_block(&BLOCK_IFTAGS) {
-                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-                    }
-                } else if !parser.has_body_end_block(&BLOCK_IFTAGS) {
+                if legacy || !parser.has_body_end_block(&BLOCK_IFTAGS) {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
             }
@@ -750,7 +746,20 @@ fn parse_fn<'r, 't>(
         };
         let lead_line_break = head_line_break && !at_line_start;
         let outer_gate_items_allowed = parser.gate_items_allowed();
-        match parser.get_body_element_segments_iftags(&BLOCK_IFTAGS) {
+        let body_result = if legacy {
+            let accepts = parser.accepts_partial();
+            if accepts != crate::tree::AcceptsPartial::None
+                && parser.accepts_partial_here(accepts)
+            {
+                let wrapped = &mut crate::parsing::ParserWrap::new(parser, accepts);
+                wrapped.get_body_element_segments_iftags(&BLOCK_IFTAGS)
+            } else {
+                parser.get_body_element_segments_iftags(&BLOCK_IFTAGS)
+            }
+        } else {
+            parser.get_body_element_segments_iftags(&BLOCK_IFTAGS)
+        };
+        match body_result {
             Ok(body) => {
                 let (
                     ((mut segments, mut segment_safe, mut segment_kinds), trailing),
@@ -1366,5 +1375,23 @@ mod tests {
             &info,
             &ElementCondition::parse("+alpha +gamma +beta")
         ));
+    }
+
+    #[test]
+    fn wikidot_false_iftags_cross_nested_with_module_leaves_after_text() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[iftags +component]]\n[[module Rate]]\n[[/iftags]]\n[[/module]]\nAfter text";
+        let tokenization = crate::tokenize(source);
+        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
+        let html = crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            &tree,
+            &info,
+            &legacy,
+        )
+        .body;
+        assert!(html.contains("[[iftags +component]]"), "{html}");
+        assert!(html.contains("After text"), "{html}");
     }
 }

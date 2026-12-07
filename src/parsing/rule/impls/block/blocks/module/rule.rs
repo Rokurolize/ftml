@@ -703,4 +703,17 @@ mod tests {
             Element::Module(Module::Backlinks { page: None }),
         ));
     }
+
+    #[test]
+    fn wikidot_multiline_unclosed_module_head_consumes_to_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let input = "[[module ListPages category=\"a\"\n|| a || b ||\n[[/module]]";
+        let tokenization = crate::tokenize(input);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(html, "<p>TODO: module ListPages</p>");
+    }
 }

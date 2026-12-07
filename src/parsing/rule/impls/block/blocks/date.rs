@@ -64,7 +64,7 @@ fn parse_fn<'r, 't>(
     }
 
     let (value, mut arguments) =
-        parser.get_head_name_map_wikidot(&BLOCK_DATE, in_head)?;
+        parser.get_head_name_map_wikidot_same_line_attrs(&BLOCK_DATE, in_head)?;
     let value = if parser.settings().layout.legacy() {
         wikidot_timestamp_value(value, &mut arguments)
     } else {
@@ -588,5 +588,34 @@ fn date_block_rejects_conflicting_parsed_and_argument_timezones() {
             .iter()
             .any(|error| error.kind() == ParseErrorKind::BlockMalformedArguments),
         "{errors:?}",
+    );
+}
+
+#[test]
+fn date_block_rejects_newlines_in_or_between_attributes() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+    for literal in [
+        "[[date 1700000000 format=\"a\nb\"]]",
+        "[[date 1700000000 hover=\"x\"\nformat=\"%Y\"]]",
+    ] {
+        let tokenization = crate::tokenize(literal);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+        assert!(html.contains("[[date 1700000000"), "{literal:?}: {html}");
+    }
+
+    let tokenization = crate::tokenize("[[date 1700000000\nformat=\"%Y\"]]");
+    let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    assert!(errors.is_empty(), "{errors:?}");
+    let html = crate::render::html::HtmlRender
+        .render(&tree, &page_info, &settings)
+        .body;
+    assert_eq!(
+        html,
+        "<p><span class=\"odate time_1700000000 format_%25Y\">14 Nov 2023 22:13</span></p>",
     );
 }

@@ -92,6 +92,12 @@ impl LiteralRegionIndex {
     pub(crate) fn for_parser_functions(source: &str) -> Self {
         let mut ranges = Vec::new();
         collect_parser_function_literal_blocks(source, &mut ranges);
+        ranges.extend(crate::wikidot_code::active_ranges(source));
+        ranges.extend(
+            crate::wikidot_raw_escape::rawold_escapes(source)
+                .into_iter()
+                .map(|escape| escape.start..escape.end),
+        );
         let (has_double_at, has_at_lt) = scan_at_markers(source.as_bytes());
         if has_double_at {
             collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
@@ -225,7 +231,7 @@ fn collect_parser_function_literal_blocks(source: &str, ranges: &mut Vec<Range<u
             .unwrap_or(line)
             .strip_suffix('\r')
             .unwrap_or_else(|| line.strip_suffix('\n').unwrap_or(line));
-        let (_, logical) = quote_depth_and_body(body);
+        let (quote_depth, logical) = quote_depth_and_body(body);
         let logical_start = offset + body.len() - logical.len();
         let lower = logical.to_ascii_lowercase();
 
@@ -249,7 +255,7 @@ fn collect_parser_function_literal_blocks(source: &str, ranges: &mut Vec<Range<u
             continue;
         }
 
-        if !logical.starts_with("[[") {
+        if quote_depth > 0 || !logical.starts_with("[[") {
             offset += line.len();
             continue;
         }
@@ -262,11 +268,8 @@ fn collect_parser_function_literal_blocks(source: &str, ranges: &mut Vec<Range<u
             offset += line.len();
             continue;
         }
-        let name = head.split_ascii_whitespace().next().unwrap_or_default();
-        let (name, close) = match name {
-            "code" => ("code", "[[/code]]"),
-            "html" => ("html", "[[/html]]"),
-            "raw" => ("raw", "[[/raw]]"),
+        let close = match head.split_ascii_whitespace().next().unwrap_or_default() {
+            "html" => "[[/html]]",
             _ => {
                 offset += line.len();
                 continue;
@@ -279,17 +282,13 @@ fn collect_parser_function_literal_blocks(source: &str, ranges: &mut Vec<Range<u
             );
         } else {
             active = Some(ParserFunctionLiteralBlock {
-                name,
+                name: "html",
                 close,
                 start: logical_start,
                 depth: 1,
             });
         }
         offset += line.len();
-    }
-
-    if let Some(block) = active {
-        ranges.push(block.start..source.len());
     }
 }
 
@@ -576,6 +575,13 @@ fn module_comment_opener_body_start(source: &str, offset: usize) -> Option<usize
     if name_len == 0 {
         return None;
     }
+    let name = &after_ws[..name_len];
+    if BODYLESS_MODULES
+        .iter()
+        .any(|bodyless| name.eq_ignore_ascii_case(bodyless))
+    {
+        return None;
+    }
     let after_name = &after_ws[name_len..];
     let head_close = after_name.find("]]")?;
     if head_close > 0
@@ -839,5 +845,69 @@ mod tests {
                 "{stripped}"
             );
         }
+    }
+
+    #[test]
+    fn for_comments_ignores_bodyless_module_openers() {
+        let source = concat!(
+            "[[module rate]]\n",
+            "\n",
+            "[!-- strip-rate-comment --]\n",
+            "\n",
+            "[[/module]]\n",
+        );
+        let index = LiteralRegionIndex::for_comments(source);
+        assert!(!index.contains(source.find("strip-rate-comment").unwrap()));
+
+        let source = concat!(
+            "[[module pagetree]]\n",
+            "[!-- strip-pagetree-comment --]\n",
+            "[[/module]]\n",
+        );
+        let index = LiteralRegionIndex::for_comments(source);
+        assert!(!index.contains(source.find("strip-pagetree-comment").unwrap()));
+    }
+
+    #[test]
+    fn for_parser_functions_tracks_code_owner_spans() {
+        for source in [
+            "[[code]][[#expr 1+1]][[/code]]\n",
+            "[[code\n]][[#expr 1+1]][[/code]]",
+            "[[code\x0b]][[#expr 1+1]][[/code]]",
+            "[[code]]x[[/code]]y\n[[#expr 9+9]]\n[[/code]] ",
+        ] {
+            let index = LiteralRegionIndex::for_parser_functions(source);
+            assert!(
+                index.contains(source.find("[[#expr").unwrap()),
+                "{source:?}",
+            );
+        }
+
+        let source = "[[code]][[#expr 1+1]][[/code]]|";
+        let index = LiteralRegionIndex::for_parser_functions(source);
+        assert!(!index.contains(source.find("[[#expr").unwrap()));
+    }
+
+    #[test]
+    fn for_parser_functions_leaves_unowned_blocks_outside() {
+        for source in [
+            "[[code]]\n[[#expr 1+1]]",
+            "[[raw]]\n[[#expr 1+1]]",
+            "[[html]]\n[[#expr 1+1]]",
+            "> [[html]]\n> [[#expr 1+1]]\n> [[/html]]",
+        ] {
+            let index = LiteralRegionIndex::for_parser_functions(source);
+            assert!(
+                !index.contains(source.find("[[#expr").unwrap()),
+                "{source:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn for_parser_functions_keeps_rawold_spans_literal() {
+        let source = "``[[#expr 1+1]]``";
+        let index = LiteralRegionIndex::for_parser_functions(source);
+        assert!(index.contains(source.find("[[#expr").unwrap()));
     }
 }

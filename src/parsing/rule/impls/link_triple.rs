@@ -223,14 +223,13 @@ fn try_consume_link<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    // snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6 rev 0): every
+    // leading-hash triple target stays literal so the inner `[[# ...]]`
+    // resolves as an anchor.
     if parser.settings().layout.legacy()
         && target.is_none()
         && !leading_space
         && url.starts_with('#')
-        && url
-            .as_bytes()
-            .get(1)
-            .is_some_and(|byte| !matches!(byte, b' ' | b'\t'))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

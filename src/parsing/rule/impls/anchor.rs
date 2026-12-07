@@ -99,10 +99,13 @@ where
     let valid_wikidot_name = name
         .chars()
         .all(|character| character.is_ascii_alphanumeric() || "-_.%".contains(character));
+    let bracketed_run = parser.settings().layout.legacy()
+        && source_start > 0
+        && parser.full_text().inner().as_bytes().get(source_start - 1) == Some(&b'[');
     if residual_closer
         && (!parser.settings().layout.legacy()
             || name.is_empty()
-            || !valid_wikidot_name && !nested_in_literal_triple_link)
+            || !valid_wikidot_name && !nested_in_literal_triple_link && !bracketed_run)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

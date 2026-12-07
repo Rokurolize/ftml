@@ -212,7 +212,9 @@ fn delayed_html_blocks_remain_observable_after_binding() {
         .expect("empty delayed schema should bind");
     let sealed = bound.render_html(&page_info, &settings);
 
-    assert!(sealed.body().contains(r#"src="https://example.com/""#));
+    assert!(sealed.body().contains(
+        r#"src="/some-page/html/02f956423071c3efe23edd8310d960f9d3aea9c2-362989333849892572""#
+    ));
     assert_eq!(sealed.html_blocks(), ["<strong>delayed payload</strong>"],);
 }
 

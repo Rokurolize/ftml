@@ -164,13 +164,13 @@ fn parse_fn<'r, 't>(
         );
     }
     let element = Element::Html {
-        contents: html,
+        contents: stored_html.clone(),
         attributes,
     };
     parser.push_html_block(stored_html);
     if parser.settings().layout.legacy() && opener_start > 0 {
         if parser.full_text().inner()[..opener_start].ends_with('\n')
-            && (element_contents_empty(&element) || inline_boundary)
+            && (html.is_empty() || inline_boundary)
         {
             return success_elements_with_paragraph_safety(
                 true,
@@ -178,7 +178,7 @@ fn parse_fn<'r, 't>(
                 Vec::new(),
             );
         }
-        if element_contents_empty(&element) && after_footnote_close {
+        if html.is_empty() && after_footnote_close {
             return success_elements_with_paragraph_safety(true, element, Vec::new());
         }
     }
@@ -242,10 +242,6 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
     }
 
     bold || italics || underline || strikethrough || superscript || subscript || anchor
-}
-
-fn element_contents_empty(element: &Element<'_>) -> bool {
-    matches!(element, Element::Html { contents, .. } if contents.is_empty())
 }
 
 fn strip_wikidot_html_attribute_comments<'t>(value: &'t str) -> Cow<'t, str> {
@@ -403,7 +399,7 @@ mod tests {
             .body;
         assert_eq!(
             html,
-            r#"<p><iframe src="https://example.com/" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe></p>"#,
+            r#"<p><iframe src="/some-page/html/192f738832220fb9e781e19eaf16cab317921431-192722171301703714" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe></p>"#,
         );
     }
 
@@ -538,10 +534,19 @@ mod tests {
 
             assert!(errors.is_empty(), "{source:?}: {errors:?}");
             assert_eq!(tree.html_blocks, [body], "{source:?}: {tree:#?}");
+            let src = match body {
+                "y" => {
+                    "/some-page/html/95cb0bfd2977c761298d9624e4b4d4c72a39974a-729528453485121528"
+                }
+                "x" => {
+                    "/some-page/html/11f6ad8ec52a2984abaafd7c3b516503785c2072-204651429991967492"
+                }
+                _ => unreachable!("fixture bodies are y or x"),
+            };
             assert_eq!(
                 html,
                 format!(
-                    r#"<p><iframe src="https://example.com/" allowtransparency="true" frameborder="0" {expected_attributes}></iframe></p>"#,
+                    r#"<p><iframe src="{src}" allowtransparency="true" frameborder="0" {expected_attributes}></iframe></p>"#,
                 ),
                 "{source:?}",
             );
@@ -774,53 +779,63 @@ mod tests {
     fn wikidot_saved_page_html_tails() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let iframe = concat!(
-            r#"<iframe src="https://example.com/" allowtransparency="true" "#,
-            r#"frameborder="0" class="html-block-iframe">"#,
+        let iframe = |url: &str| {
+            format!(
+                r#"<iframe src="{url}" allowtransparency="true" frameborder="0" class="html-block-iframe">"#
+            )
+        };
+        let iframe_a = iframe(
+            "/some-page/html/4e2bb450073e5cddf13bcad8adb4f14eb0f3eefd-786350679917290310",
+        );
+        let iframe_b = iframe(
+            "/some-page/html/dfbf60ae0d2ecd5d1e852640888486cffc573c04-799851863001845757",
+        );
+        let iframe_c = iframe(
+            "/some-page/html/395df8f7c51f007019cb30201c49e884b46b92fa-402198165203817234",
         );
 
         let cases = [
             (
                 "[[html]]\n[[bibliography]]\n: a : A\n[[/bibliography]]\n[[/html]]\nafter",
                 vec!["\n[[bibliography]]\n: a : A\n[[/bibliography]]\n"],
-                format!("<p>{iframe}</iframe><br />\nafter</p>"),
+                format!("<p>{iframe_a}</iframe><br />\nafter</p>"),
             ),
             (
                 "[[html]]\n[[bibliography]]\nu0\n[[/html]]\nafter",
                 vec!["\n[[bibliography]]\nu0\n"],
-                format!("<p>{iframe}</iframe><br />\nafter</p>"),
+                format!("<p>{iframe_b}</iframe><br />\nafter</p>"),
             ),
             (
                 "[[html]]\n[[bibliography]]\nu0\n[[/html]]\n: a : A\n[[/bibliography]]\nafter",
                 vec!["\n[[bibliography]]\nu0\n"],
                 format!(
-                    "{iframe}</iframe><br />\n<dl>\n<dt>a</dt>\n<dd>A</dd>\n</dl>\n<p>[[/bibliography]]<br />\nafter</p>"
+                    "{iframe_b}</iframe><br />\n<dl>\n<dt>a</dt>\n<dd>A</dd>\n</dl>\n<p>[[/bibliography]]<br />\nafter</p>"
                 ),
             ),
             (
                 "[[size 120%]]\n[[html]]z[[/html]]\n[[/size]]",
                 vec!["z"],
                 format!(
-                    "<p><span style=\"font-size:120%;\">{iframe}<br /></iframe></span></p>"
+                    "<p><span style=\"font-size:120%;\">{iframe_c}<br /></iframe></span></p>"
                 ),
             ),
             (
                 "[[size 120%]]\n[[html]]z[[/html]]\nafter\n[[/size]]",
                 vec!["z"],
                 format!(
-                    "<p><span style=\"font-size:120%;\">{iframe}<br />\nafter<br /></iframe></span></p>"
+                    "<p><span style=\"font-size:120%;\">{iframe_c}<br />\nafter<br /></iframe></span></p>"
                 ),
             ),
             (
                 "[[span]]\n[[html]]z[[/html]]\n[[/span]]",
                 vec!["z"],
-                format!("<p><span>{iframe}<br /></iframe></span></p>"),
+                format!("<p><span>{iframe_c}<br /></iframe></span></p>"),
             ),
             (
                 "[[size 120%]]\nbefore\n[[html]]z[[/html]]\nafter\n[[/size]]",
                 vec!["z"],
                 format!(
-                    "<p><span style=\"font-size:120%;\"><br />\nbefore</span></p><p><span style=\"font-size:120%;\">{iframe}<br />\nafter<br /></iframe></span></p>"
+                    "<p><span style=\"font-size:120%;\"><br />\nbefore</span></p><p><span style=\"font-size:120%;\">{iframe_c}<br />\nafter<br /></iframe></span></p>"
                 ),
             ),
         ];

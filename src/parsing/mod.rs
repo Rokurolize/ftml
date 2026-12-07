@@ -793,6 +793,47 @@ fn repair_bracket_run_tokenization<'t>(
     let mut name_gate = BracketRunNameGate::default();
     while index + 1 < tokens.len() {
         crate::work::record_work(1);
+        // snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6 rev 0): a
+        // leading-hash triple target never forms a freelink, so `[[[# name]]]`
+        // keeps one literal bracket and lets the inner `[[# name]]` resolve as
+        // an anchor definition or fake anchor link.
+        let split_triple_hash_anchor = settings.layout.legacy()
+            && tokens[index].token == Token::LeftLink
+            && tokens[index].span.end - tokens[index].span.start == 3
+            && tokens.get(index + 1).is_some_and(|token| {
+                token.token == Token::NumberedItem
+                    && token.slice == "#"
+                    && token.span.start == tokens[index].span.end
+            })
+            && tokens.get(index + 2).is_some_and(|token| {
+                token.token == Token::Whitespace
+                    && token.span.start == tokens[index + 1].span.end
+            });
+        if split_triple_hash_anchor {
+            let start = tokens[index].span.start;
+            let mut candidate = tokens.clone();
+            candidate.splice(
+                index..index + 2,
+                [
+                    ExtractedToken {
+                        token: Token::LeftBracket,
+                        slice: &source[start..start + 1],
+                        span: start..start + 1,
+                    },
+                    ExtractedToken {
+                        token: Token::LeftBlockAnchor,
+                        slice: &source[start + 1..start + 4],
+                        span: start + 1..start + 4,
+                    },
+                ],
+            );
+            tokens = candidate;
+            repaired = true;
+            index += 2;
+            head_gate.reset(index);
+            name_gate.reset();
+            continue;
+        }
         let split_fused_open = tokens[index].token == Token::LeftBlock
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Identifier

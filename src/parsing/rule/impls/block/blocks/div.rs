@@ -1626,6 +1626,9 @@ fn parse_fn<'r, 't>(
     debug!("Parsing div block (name '{name}', in-head {in_head}, score {flag_score})");
     assert!(!flag_star, "Div doesn't allow star flag");
     assert_block_name(&BLOCK_DIV, name);
+    if parser.settings().layout.legacy() && parser.in_wikidot_heading_line_tail() {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     if parser.settings().layout.legacy() && parser.in_exhibited_body() {
         // A div head inside an exhibited pair's body never forms on live:
         // the tag is dropped and its body flows as the exhibited body's

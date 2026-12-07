@@ -36,6 +36,7 @@ fn try_consume_fn<'r, 't>(
     let opener_at_line_start = parser.start_of_line();
     assert_step(parser, Token::LeftComment)?;
     let mut generated = Vec::<GeneratedInput>::new();
+    let mut pending_iftags_swallows = Vec::<usize>::new();
 
     loop {
         if parser.settings().layout.legacy()
@@ -53,7 +54,42 @@ fn try_consume_fn<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::BlockExpectedEnd));
         }
 
+        if parser.settings().layout.legacy()
+            && !parser.discarding_hidden_body()
+            && parser
+                .wikidot_iftags_body_end()
+                .is_some_and(|designated| parser.at_designated_iftags_end(designated))
+        {
+            if parser.current().token == Token::LineBreak {
+                parser.step()?;
+            }
+            if parser.get_end_block().is_err() {
+                parser.step()?;
+            }
+            continue;
+        }
+
         let token = parser.current().token;
+        if parser.settings().layout.legacy()
+            && token == Token::LeftBlock
+            && let Some(matched) = match_wikidot_iftags_in_comment(parser)
+        {
+            if matched.include_body {
+                while parser.current().span.start < matched.head_end
+                    && parser.current().token != Token::InputEnd
+                {
+                    parser.step()?;
+                }
+                pending_iftags_swallows.push(matched.closer_start);
+            } else {
+                while parser.current().span.start < matched.closer_end
+                    && parser.current().token != Token::InputEnd
+                {
+                    parser.step()?;
+                }
+            }
+            continue;
+        }
         if let Some(slot) = parser.current_generated().cloned() {
             generated.push(slot);
         }
@@ -87,6 +123,11 @@ fn try_consume_fn<'r, 't>(
                 {
                     parser.mark_virtual_start_of_line();
                 }
+                for closer_start in pending_iftags_swallows {
+                    if closer_start >= close_end {
+                        parser.push_pending_iftags_end_swallow(closer_start);
+                    }
+                }
                 return if generated.is_empty() && parser.settings().layout.legacy() {
                     ok!(Elements::None)
                 } else {
@@ -111,6 +152,105 @@ fn try_consume_fn<'r, 't>(
 
 pub(crate) fn comment_closer_token_count(parser: &Parser<'_, '_>) -> Option<usize> {
     comment_closer_token_count_at(TokenWindow::at(parser), 0)
+}
+
+struct WikidotIftagsInComment {
+    head_end: usize,
+    closer_start: usize,
+    closer_end: usize,
+    include_body: bool,
+}
+
+fn match_wikidot_iftags_in_comment<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<WikidotIftagsInComment>
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    if probe.current().token != Token::LeftBlock {
+        return None;
+    }
+    probe.step().ok()?;
+    if probe.current().token == Token::Whitespace {
+        probe.step().ok()?;
+    }
+    let name_token = probe.current();
+    if name_token.token != Token::Identifier
+        || !name_token.slice.eq_ignore_ascii_case("iftags")
+    {
+        return None;
+    }
+    let spec_start = name_token.span.end;
+    probe.step().ok()?;
+
+    let spec_end = loop {
+        match probe.current().token {
+            Token::RightBlock | Token::RightLink => break probe.current().span.start,
+            Token::LineBreak
+            | Token::ParagraphBreak
+            | Token::InputEnd
+            | Token::LeftBlock
+            | Token::LeftBlockEnd => return None,
+            _ => {
+                probe.step().ok()?;
+            }
+        }
+    };
+
+    let spec = &parser.full_text().inner()[spec_start..spec_end];
+    if spec.trim_start().starts_with('*') || spec.contains("[!--") || spec.contains("[[")
+    {
+        return None;
+    }
+    let trimmed = spec.trim();
+    let conditions = if trimmed.is_empty() {
+        Vec::new()
+    } else {
+        crate::parsing::ElementCondition::parse_with_commas(trimmed)
+    };
+    let include_body =
+        crate::parsing::rule::impls::block::blocks::iftags_conditions_match(
+            &conditions,
+            &parser.page_info().tags,
+        );
+
+    probe.step().ok()?;
+    let head_end = probe.current().span.start;
+    let closer_start = probe.wikidot_iftags_pairing_end().0?;
+    while probe.current().span.start < closer_start
+        && probe.current().token != Token::InputEnd
+    {
+        probe.step().ok()?;
+    }
+    if probe.current().span.start != closer_start
+        || probe.current().token != Token::LeftBlockEnd
+    {
+        return None;
+    }
+    probe.step().ok()?;
+    let closer_end = loop {
+        match probe.current().token {
+            Token::RightBlock | Token::RightLink => {
+                let token_end = probe.current().span.end;
+                break match probe.step() {
+                    Ok(_) => probe.current().span.start,
+                    Err(_) => token_end,
+                };
+            }
+            Token::InputEnd => return None,
+            _ => {
+                probe.step().ok()?;
+            }
+        }
+    };
+
+    Some(WikidotIftagsInComment {
+        head_end,
+        closer_start,
+        closer_end,
+        include_body,
+    })
 }
 
 #[cfg(test)]
@@ -203,5 +343,106 @@ mod tests {
             assert!(errors.is_empty(), "{source:?}: {errors:?}");
             assert_eq!(html, "<p>visible</p>", "{source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_comment_and_iftags_regression_cases() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[[iftags +a]]\n[!--\n[[/iftags]]\nhidden\n--]\nafter"),
+            "<p>hidden<br />\n&#8212;]<br />\nafter</p>",
+        );
+        assert_eq!(
+            render("[!--\n[[iftags +a]]\n--]\nvisible\n[[/iftags]]"),
+            "<p>[!&#8212;</p>",
+        );
+        assert_eq!(
+            render("[[iftags -missing]]\n[!--\n[[/iftags]]\nbody\n--]\nafter"),
+            "<p>after</p>",
+        );
+        assert_eq!(
+            render("[[iftags +a]]\n[!--\nhidden\n[[/iftags]]\n--]\nvisible"),
+            "<p>&#8212;]<br />\nvisible</p>",
+        );
+        assert_eq!(
+            render("[!--\n[[iftags -missing]]\n--]\nvisible\n[[/iftags]]"),
+            "<p>visible</p>",
+        );
+        assert_eq!(
+            render("[!--\n[[iftags -missing]]\n--]\nvisible\n[[/iftags]]\nafter"),
+            "<p>visible</p><p>after</p>",
+        );
+        assert_eq!(
+            render(
+                "[[iftags -missing]]\n[!-- a --]\n[[/iftags]]\n[!-- b --]\n[[iftags +a]]\n[!-- c\n[[/iftags]]\n--]\ndone",
+            ),
+            "<p>&#8212;]<br />\ndone</p>",
+        );
+        assert_eq!(
+            render("[[iftags -missing]]\n[!--\n[[/iftags]]\n--]\nvisible"),
+            "<p>visible</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_tabview_and_heading_collapsible_regression_cases() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let tabview_div = render(
+            "[[div class=\"a\"]]\n[[tabview]]\n[[tab t1]]\nhello\n[[/div]]\n[[/tab]]\n[[/tabview]]\noutside",
+        );
+        assert!(tabview_div.starts_with("<div class=\"a\"><div id=\"wiki-tabview-"));
+        assert!(tabview_div.ends_with("</div></div></div></div><br />\noutside"));
+
+        let h2_close = render("++ [[collapsible]]alpha\n++ [[/collapsible]]\nafter");
+        assert!(
+            h2_close.ends_with("<h2 id=\"toc1\"></h2><p>after</p>"),
+            "{h2_close}"
+        );
+
+        let cross_size_inside =
+            render("+ [[size 120%]][[collapsible]]x\ny[[/collapsible]][[/size]]");
+        assert!(
+            !cross_size_inside.contains("font-size:120%")
+                && cross_size_inside.ends_with("<p><span>x</span></p><p>y</p>"),
+            "{cross_size_inside}",
+        );
+
+        let cross_size_outside =
+            render("[[size 120%]]+ [[collapsible]]x\ny[[/collapsible]][[/size]]");
+        assert!(
+            cross_size_outside.contains(
+                "<span style=\"font-size:120%;\"><a class=\"collapsible-block-link\""
+            ),
+            "{cross_size_outside}",
+        );
+
+        let inline_tags =
+            render("+ [[collapsible]]**bold** [[span]]s[[/span]]\nz\n[[/collapsible]]");
+        assert!(
+            inline_tags
+                .contains("<h1 id=\"toc0\"><strong>bold</strong> <span>s</span></h1>")
+                && inline_tags.ends_with("<p>z</p>"),
+            "{inline_tags}",
+        );
     }
 }

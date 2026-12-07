@@ -32,7 +32,7 @@ pub(crate) use self::compatibility::{
     WikidotCrossedCloseSentinel, quote_depth_and_body,
     wikidot_outer_div_still_open_at_collapsible_close,
 };
-pub(crate) use self::parser_functions::LiteralRegionIndex;
+pub(crate) use self::parser_functions::{LiteralRegionIndex, wikidot_form_block_end};
 pub use self::parser_functions::{
     WikidotParserFunctionOptions, WikidotZeroOperatorPolicy,
     resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,
@@ -222,18 +222,19 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
     crate::work::observe_input(text.len());
     debug!("Beginning preprocessing of text ({} bytes)", text.len());
     if wikidot_compatibility {
+        whitespace::normalize_line_endings(text);
         modulepre::rewrite(text);
         whitespace::note_document_leading_whitespace_trim_from_source(text);
         whitespace::remove_wikidot_space_before_footnote(text);
         whitespace::preserve_wikidot_document_indentation_barrier(text);
         whitespace::expose_wikidot_replacement_markers(text);
         whitespace::preserve_wikidot_terminal_backslash_run(text);
-    }
-    parser_functions::substitute(text);
-    if wikidot_compatibility {
+        parser_functions::substitute_if(text);
         comments::substitute_wikidot(text);
+        parser_functions::substitute_post_comment(text);
         whitespace::substitute_wikidot(text);
     } else {
+        parser_functions::substitute(text);
         whitespace::substitute(text);
     }
     compatibility::substitute_for_layout(text, wikidot_compatibility);
@@ -271,4 +272,52 @@ fn replacement_marker_compatibility_is_wikidot_layout_only() {
     let mut wikidot_terminal = "a\u{fffd}\\".to_owned();
     preprocess_for_layout(&mut wikidot_terminal, Layout::Wikidot);
     assert_eq!(wikidot_terminal, "a1\u{fffd}\\");
+}
+
+#[test]
+fn wikidot_preproc_crlf_comments_and_parser_functions_match_php() {
+    fn render_wikidot(source: &str) -> String {
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            Layout::Wikidot,
+        );
+        let mut text = source.to_owned();
+        preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            &tree,
+            &page_info,
+            &settings,
+        )
+        .body
+    }
+
+    assert_eq!(render_wikidot("\r\n + Heading"), "<p>+ Heading</p>");
+    assert_eq!(render_wikidot("\r + Heading"), "<p>+ Heading</p>");
+    assert_eq!(render_wikidot("\r\n * item"), "<p>* item</p>");
+    assert_eq!(render_wikidot("\r\n ----"), "<p>&#8212;&#8212;</p>");
+    assert_eq!(render_wikidot("\r\n > quote"), "<p>&gt; quote</p>");
+    assert_eq!(render_wikidot("  \r\n + Heading"), "<p>+ Heading</p>");
+    assert_eq!(render_wikidot("[!-- c --]\r + Heading"), "<p>+ Heading</p>");
+    assert_eq!(render_wikidot("[[#expr 1 [!-- c --] + 1]]"), "<p>2</p>",);
+    assert_eq!(
+        render_wikidot("[[#ifexpr 1 [!-- c --] == 1 | yes | no]]"),
+        "<p>yes</p>",
+    );
+    assert_eq!(render_wikidot("[!-- [[#expr 1 + 1]] --]"), "");
+    assert_eq!(
+        render_wikidot("[!-- [[#if aroace | --] | ]]OMEGA_TRUE[!-- --]"),
+        "<p>OMEGA_TRUE</p>",
+    );
+    assert_eq!(
+        render_wikidot("<code>[!-- c --]</code>"),
+        "<p>&lt;code&gt;&lt;/code&gt;</p>"
+    );
+    assert_eq!(
+        render_wikidot("<code>a -- b</code>"),
+        "<p>&lt;code&gt;a &#8212; b&lt;/code&gt;</p>"
+    );
 }

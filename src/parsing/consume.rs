@@ -2125,6 +2125,21 @@ where
         parser.step()?;
         return Ok(Some(ParseSuccess::new(Elements::None, Vec::new(), true)));
     }
+    if parser.settings().layout.legacy()
+        && parser.current().slice != "\\"
+        && let Some(next_token) = parser.look_ahead(0)
+        && next_token.token == Token::LeftBlockEnd
+        && parser.has_pending_iftags_end_swallow(next_token.span.start)
+    {
+        let mut probe = parser.clone();
+        if probe.step().is_ok()
+            && step_over_wikidot_designated_end(&mut probe).is_some()
+            && probe.current().token == Token::InputEnd
+        {
+            parser.step()?;
+            return Ok(Some(ParseSuccess::new(Elements::None, Vec::new(), true)));
+        }
+    }
 
     // g10: the swallowed last tail `[[/ul]]`/`[[/ol]]` eats the break before
     // it when its preceding source line is literal text, so the follower
@@ -2437,7 +2452,9 @@ where
     Ok(Some(element.into()))
 }
 
-fn step_over_wikidot_designated_end<'r, 't>(parser: &mut Parser<'r, 't>) -> Option<bool> {
+pub(crate) fn step_over_wikidot_designated_end<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<bool> {
     if parser.current().token != Token::LeftBlockEnd {
         return None;
     }
@@ -3531,6 +3548,23 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     } else {
         None
     };
+    if parser.settings().layout.legacy() && current.token == Token::LeftComment {
+        parser.step()?;
+        if let Some(error) = all_errors.last()
+            && error.kind() == ParseErrorKind::RecursionDepthExceeded
+        {
+            error!("Found recursion depth error, failing");
+            return Err(error.clone());
+        }
+        let error = ParseError::new(ParseErrorKind::NoRulesMatch, RULE_FALLBACK, current);
+        all_errors.push(error);
+        parser.depth_decrement();
+        return ok!(
+            Elements::Multiple(vec![text!("[!"), text!("--")]),
+            all_errors
+        );
+    }
+
     let element = if parser.settings().layout.legacy()
         && current.token == Token::LeftBlock
         && current.span.start == 0

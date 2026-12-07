@@ -621,7 +621,7 @@ fn render_partial(ctx: &mut HtmlContext, partial: &PartialElement) {
     match partial {
         PartialElement::WikidotBlockClose(
             WikidotBlockCloseKind::CollapsibleCrossedBottom { hide_text, .. },
-        ) if ctx.rendering_wikidot_bibliography() => {
+        ) if ctx.rendering_wikidot_bibliography() || ctx.wikidot_tabview_depth() > 0 => {
             ctx.push_raw_str("</div>");
             ctx.html()
                 .div()
@@ -634,7 +634,8 @@ fn render_partial(ctx: &mut HtmlContext, partial: &PartialElement) {
             }
         }
         PartialElement::WikidotBlockClose(kind)
-            if ctx.rendering_wikidot_bibliography() =>
+            if ctx.rendering_wikidot_bibliography()
+                || ctx.wikidot_tabview_depth() > 0 =>
         {
             for _ in 0..kind.rendered_frames() {
                 ctx.push_raw_str("</div>");

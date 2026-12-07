@@ -81,6 +81,7 @@ pub struct HeadingReopen<'t> {
     pub level: HeadingLevel,
     pub id: Option<Cow<'t, str>>,
     pub label_empty: bool,
+    pub label_had_trailing_space: bool,
 }
 
 impl<'t> HeadingReopen<'t> {
@@ -89,6 +90,7 @@ impl<'t> HeadingReopen<'t> {
             level: self.level,
             id: self.id.as_ref().map(|id| Cow::Owned(id.to_string())),
             label_empty: self.label_empty,
+            label_had_trailing_space: self.label_had_trailing_space,
         }
     }
 }
@@ -241,6 +243,17 @@ pub enum WikidotBlockCloseKind<'t> {
 }
 
 impl WikidotBlockCloseKind<'_> {
+    pub fn head(&self) -> usize {
+        match self {
+            WikidotBlockCloseKind::Div { head, .. }
+            | WikidotBlockCloseKind::Collapsible { head }
+            | WikidotBlockCloseKind::CollapsibleCrossedBottom { head, .. }
+            | WikidotBlockCloseKind::Note { head }
+            | WikidotBlockCloseKind::Align { head }
+            | WikidotBlockCloseKind::BibliographyCrossed { head, .. } => *head,
+        }
+    }
+
     pub fn rendered_frames(&self) -> usize {
         match self {
             WikidotBlockCloseKind::Collapsible { .. } => 3,

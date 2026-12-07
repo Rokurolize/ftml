@@ -1231,20 +1231,6 @@ impl<'a, 't> Scanner<'a, 't> {
         })
     }
 
-    fn starts_line_or_list_item(&self, index: usize) -> bool {
-        let first = self.index.line_first[self.index.line_of[index]];
-        self.tokens[first..index].iter().all(|token| {
-            matches!(
-                token.token,
-                Token::Quote
-                    | Token::Whitespace
-                    | Token::InputStart
-                    | Token::BulletItem
-                    | Token::NumberedItem
-            )
-        })
-    }
-
     fn followed_by_break(&self, mut index: usize) -> bool {
         while let Some(token) = self.tokens.get(index) {
             match token.token {
@@ -2036,7 +2022,6 @@ impl<'a, 't> Scanner<'a, 't> {
             | WikidotBlockKind::AlignLeft
             | WikidotBlockKind::AlignJustify => {
                 !self.in_bibliography_body(closer_index)
-                    && self.starts_line_or_list_item(closer_index)
                     && self.followed_immediately_by_break(closer_end)
             }
             _ => true,
@@ -2049,6 +2034,7 @@ struct Measure {
     end: usize,
     pairs: Vec<WikidotBlockPair>,
     children: Vec<(usize, usize)>,
+    inter_tab_spans: Vec<(usize, usize)>,
     demoted_table_leads: Vec<usize>,
     degraded: bool,
 }
@@ -3097,7 +3083,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 if let Some(measure) = self.measure_tabview(i, &head, end, depth) {
                     let next = measure.end;
-                    self.apply_measure(measure, depth, events, false);
+                    self.apply_tabview_measure(measure, depth, events);
                     next
                 } else {
                     head.head_end
@@ -3365,6 +3351,64 @@ impl<'a, 't> Scanner<'a, 't> {
                 self.scan_segment(child_start, child_end, depth + 1);
             }
         }
+    }
+
+    fn apply_tabview_measure(
+        &mut self,
+        measure: Measure,
+        depth: usize,
+        events: &mut Vec<Event>,
+    ) {
+        if !measure.degraded {
+            self.output.pairs.extend(measure.pairs);
+            self.output
+                .demoted_table_lead_bytes
+                .extend(measure.demoted_table_leads);
+        }
+        let mut spans: Vec<(usize, usize)> =
+            Vec::with_capacity(measure.inter_tab_spans.len() + measure.children.len());
+        spans.extend(measure.inter_tab_spans);
+        spans.extend(measure.children);
+        spans.sort_unstable_by_key(|(start, _)| *start);
+
+        let mut tabview_events = Vec::new();
+        for (start, end) in spans {
+            self.walk_range(start, end, depth + 1, &mut tabview_events);
+        }
+        let kept = Self::forward_unmatched_block_closers(tabview_events, events);
+        self.pair_events(kept);
+    }
+
+    fn forward_unmatched_block_closers(
+        child_events: Vec<Event>,
+        outer_events: &mut Vec<Event>,
+    ) -> Vec<Event> {
+        let mut open_depth = [0usize; 7];
+        let mut kept = Vec::with_capacity(child_events.len());
+        for event in child_events {
+            let kind_idx = match event.kind {
+                WikidotBlockKind::Div => Some(0),
+                WikidotBlockKind::Collapsible => Some(1),
+                WikidotBlockKind::Note => Some(2),
+                WikidotBlockKind::AlignCenter => Some(3),
+                WikidotBlockKind::AlignRight => Some(4),
+                WikidotBlockKind::AlignLeft => Some(5),
+                WikidotBlockKind::AlignJustify => Some(6),
+                _ => None,
+            };
+            if let Some(idx) = kind_idx {
+                if !event.is_close {
+                    open_depth[idx] += 1;
+                } else if open_depth[idx] > 0 {
+                    open_depth[idx] -= 1;
+                } else {
+                    outer_events.push(event);
+                    continue;
+                }
+            }
+            kept.push(event);
+        }
+        kept
     }
 
     fn pair_events(&mut self, events: Vec<Event>) {
@@ -4226,6 +4270,7 @@ impl<'a, 't> Scanner<'a, 't> {
             end: 0,
             pairs: Vec::new(),
             children: Vec::new(),
+            inter_tab_spans: Vec::new(),
             demoted_table_leads: Vec::new(),
             degraded: false,
         };
@@ -4746,6 +4791,7 @@ impl<'a, 't> Scanner<'a, 't> {
             end: 0,
             pairs: Vec::new(),
             children: Vec::new(),
+            inter_tab_spans: Vec::new(),
             demoted_table_leads: Vec::new(),
             degraded: false,
         };
@@ -4849,7 +4895,9 @@ impl<'a, 't> Scanner<'a, 't> {
                     if !first_construct {
                         return None;
                     }
-                    pos = self.skip_tabview_content(pos, limit)?;
+                    let next = self.skip_tabview_content(pos, limit)?;
+                    measure.inter_tab_spans.push((pos, next));
+                    pos = next;
                     last_tab_close = false;
                     continue;
                 }

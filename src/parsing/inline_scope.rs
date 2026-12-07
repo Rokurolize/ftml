@@ -164,7 +164,6 @@ struct ScopeContentState {
 enum ScopeWrapSuppression {
     #[default]
     Inactive,
-    All,
     BeforeOrdinal(usize),
 }
 
@@ -173,6 +172,7 @@ struct HeadingState {
     wrapper: Option<usize>,
     wrapper_dying: bool,
     barrier_pended: bool,
+    next_is_reopen_collapsible: bool,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -968,6 +968,20 @@ impl<'t> ActiveScopes<'t> {
         let mut spans = self
             .iter_active_rev()
             .filter(|scope| matches!(scope.kind, ScopeKind::Size | ScopeKind::Span))
+            .filter_map(|scope| match &scope.wrapper {
+                ScopeWrapper::Container { attributes, .. } => Some(attributes.clone()),
+                ScopeWrapper::Color { .. } => None,
+                ScopeWrapper::Anchor { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        spans.reverse();
+        spans
+    }
+
+    fn wikidot_size_label_spans(&self) -> Vec<AttributeMap<'t>> {
+        let mut spans = self
+            .iter_active_rev()
+            .filter(|scope| scope.kind == ScopeKind::Size)
             .filter_map(|scope| match &scope.wrapper {
                 ScopeWrapper::Container { attributes, .. } => Some(attributes.clone()),
                 ScopeWrapper::Color { .. } => None,
@@ -4779,7 +4793,8 @@ fn lower_root_sequence<'t>(
     // list arms overwrite it.
     let mut span_blank_armed = false;
 
-    for mut element in mem::take(elements) {
+    let mut iter = mem::take(elements).into_iter().peekable();
+    while let Some(mut element) = iter.next() {
         let is_paragraph = matches!(
             &element,
             Element::Container(container)
@@ -4894,21 +4909,31 @@ fn lower_root_sequence<'t>(
             // A collapsible body paragraph after a heading-line collapsible
             // head begins live's next chunk: it wraps even though a block
             // frame (not a heading/list/table) precedes it.
-            let collapsible_heading_body = paragraph_attributes
-                .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER)
-                .is_some();
             let collapsible_heading_tail = paragraph_attributes
                 .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER)
                 .is_some();
+            let collapsible_heading_tail_paragraph = paragraph_attributes
+                .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_PARAGRAPH_MARKER)
+                .is_some();
+            let collapsible_heading_body = paragraph_attributes
+                .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER)
+                .is_some()
+                || collapsible_heading_tail_paragraph;
             let heading_line_ended = paragraph_attributes
                 .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER)
                 .is_some();
             let empty_footnote_tail_bare = paragraph_attributes
                 .remove(WIKIDOT_EMPTY_FOOTNOTE_TAIL_BARE_MARKER)
                 .is_some();
+            if active.heading.wrapper_dying {
+                active.heading.wrapper_dying = false;
+                if let Some(wrapper) = active.heading.wrapper.take() {
+                    active.kill_scope(wrapper);
+                }
+            }
             if previous_heading_collapsible_tail
-                && !collapsible_heading_body
                 && !collapsible_heading_tail
+                && !collapsible_heading_tail_paragraph
                 && let Some(wrapper) = active.heading.wrapper.take()
             {
                 active.kill_scope(wrapper);
@@ -5136,8 +5161,9 @@ fn lower_root_sequence<'t>(
             }
             group.ends_with_scored_span = effects.scored_span_at_end;
             previous_scored_close = effects.scored_span_at_end;
-            previous_heading_collapsible_tail =
-                collapsible_heading_tail || heading_line_ended;
+            previous_heading_collapsible_tail = collapsible_heading_tail
+                || collapsible_heading_tail_paragraph
+                || heading_line_ended;
             continue;
         }
 
@@ -5182,6 +5208,9 @@ fn lower_root_sequence<'t>(
                 scope_closed_in_last_list = false;
             }
         }
+        let previous_next_reopen = active.heading.next_is_reopen_collapsible;
+        active.heading.next_is_reopen_collapsible = is_wikidot_heading(&element)
+            && iter.peek().is_some_and(is_wikidot_reopen_collapsible_frame);
         let mut sequence = vec![element];
         lower_sequence(
             &mut sequence,
@@ -5196,6 +5225,7 @@ fn lower_root_sequence<'t>(
                 bare_root: true,
             },
         );
+        active.heading.next_is_reopen_collapsible = previous_next_reopen;
         if is_explicit_block_list {
             fold_scope_break_unit(&mut output, &mut sequence);
         }
@@ -6645,7 +6675,6 @@ fn lower_sequence<'t>(
             let resolved = active.resolve_close(current, InlineTag::Span);
             let crosses_barrier = match active.wrap_suppression {
                 ScopeWrapSuppression::Inactive => false,
-                ScopeWrapSuppression::All => true,
                 ScopeWrapSuppression::BeforeOrdinal(watermark) => {
                     resolved.is_none_or(|position| position < watermark)
                 }
@@ -7237,6 +7266,7 @@ fn lower_sequence<'t>(
             run.push(element);
             run_has_content = true;
         } else if has_lowerable_children(&element)
+            || (is_wikidot_heading(&element) && active.heading.wrapper.is_some())
             || matches!(
                 element,
                 Element::Code(_)
@@ -7462,7 +7492,7 @@ fn lower_sequence<'t>(
                 } = &mut element
                 {
                     link.spans = if link.heading.is_some() {
-                        Vec::new()
+                        active.wikidot_size_label_spans()
                     } else {
                         active.wikidot_label_spans()
                     };
@@ -7477,6 +7507,18 @@ fn lower_sequence<'t>(
                 } else {
                     None
                 };
+                let is_reopen_collapsible = is_wikidot_reopen_collapsible_frame(&element);
+                if is_reopen_collapsible {
+                    let mut anchor_positions = Vec::new();
+                    for position in active.active_positions() {
+                        if active.scopes[position].kind == ScopeKind::Anchor {
+                            anchor_positions.push(position);
+                        }
+                    }
+                    for position in anchor_positions {
+                        active.kill_scope(position);
+                    }
+                }
                 let root_parts = inline_scope_parts(&element);
                 let mut pushed_inline = false;
                 if let Some((tag, wrapper)) = &root_parts {
@@ -7484,6 +7526,12 @@ fn lower_sequence<'t>(
                         !active.istack.iter().any(|entry| entry.tag() == *tag);
                     active.istack_push_inline(*tag, wrapper.clone());
                 }
+                let previous_next_reopen = active.heading.next_is_reopen_collapsible;
+                active.heading.next_is_reopen_collapsible = previous_next_reopen
+                    || (is_wikidot_heading(&element)
+                        && source
+                            .peek()
+                            .is_some_and(is_wikidot_reopen_collapsible_frame));
                 lower_children(
                     &mut element,
                     valid,
@@ -7493,6 +7541,7 @@ fn lower_sequence<'t>(
                     segment,
                     bib,
                 );
+                active.heading.next_is_reopen_collapsible = previous_next_reopen;
                 // 62(b) defect 2, B-open-P (adi4-note-then-align): when an
                 // align follows a block+preserved-break sibling, live drops the
                 // align body's leading break-only scope segment.
@@ -9643,6 +9692,34 @@ fn lower_cell_like_inner<'t>(
 /// goes pending, and the rest of the heading line is rendered bare. Later
 /// content re-materialises the pending wrapper until a later paired span closer
 /// or the next heading ends it.
+fn is_wikidot_reopen_collapsible_frame(element: &Element<'_>) -> bool {
+    fn children_have_heading_link(elements: &[Element<'_>]) -> bool {
+        elements.iter().any(|child| {
+            matches!(
+                child,
+                Element::WikidotBlockFrame {
+                    collapsible_link: Some(link),
+                    ..
+                } if link.heading.is_some()
+            ) || matches!(
+                child,
+                Element::WikidotBlockFrame { children, .. }
+                    if children_have_heading_link(children)
+            )
+        })
+    }
+
+    matches!(
+        element,
+        Element::WikidotBlockFrame { attributes, children, .. }
+            if attributes
+                .get()
+                .get("class")
+                .is_some_and(|class| class.as_ref() == "collapsible-block")
+                && children_have_heading_link(children)
+    )
+}
+
 fn lower_wikidot_heading_barrier<'t>(
     container: &mut Container<'t>,
     valid: &BTreeSet<usize>,
@@ -9680,9 +9757,14 @@ fn lower_wikidot_heading_barrier<'t>(
             bare_root: false,
         },
     );
+    let next_is_reopen_collapsible = active.heading.next_is_reopen_collapsible;
     active.pend_all();
     for position in active.active_positions() {
-        if Some(position) != active.heading.wrapper {
+        if Some(position) != active.heading.wrapper
+            && !(next_is_reopen_collapsible
+                && position < wrapper
+                && active.scopes[position].kind == ScopeKind::Size)
+        {
             active.scopes[position].lifecycle.afterlife = false;
         }
     }
@@ -9691,7 +9773,11 @@ fn lower_wikidot_heading_barrier<'t>(
         .iter()
         .any(|position| Some(*position) != active.heading.wrapper);
     let outer_wrap_suppression = active.wrap_suppression;
-    active.wrap_suppression = ScopeWrapSuppression::BeforeOrdinal(active.scopes.len());
+    active.wrap_suppression = if next_is_reopen_collapsible {
+        ScopeWrapSuppression::Inactive
+    } else {
+        ScopeWrapSuppression::BeforeOrdinal(active.scopes.len())
+    };
     lower_sequence(
         &mut elements,
         valid,
@@ -9708,16 +9794,30 @@ fn lower_wikidot_heading_barrier<'t>(
     active.wrap_suppression = outer_wrap_suppression;
     let mut kill = Vec::new();
     for position in active.active_positions() {
-        if position != wrapper && active.scopes[position].wrapper.tag() == InlineTag::Span
+        if position != wrapper
+            && active.scopes[position].wrapper.tag() == InlineTag::Span
+            && !(next_is_reopen_collapsible
+                && position < wrapper
+                && active.scopes[position].kind == ScopeKind::Size)
         {
             kill.push(position);
         }
     }
+    let has_surviving_size = next_is_reopen_collapsible
+        && active
+            .active_positions()
+            .into_iter()
+            .any(|pos| pos < wrapper && active.scopes[pos].kind == ScopeKind::Size);
     for position in kill {
         active.kill_scope(position);
     }
-    active.ensure_scope_in_istack(wrapper);
-    active.heading.wrapper = previous_wrapper.or(Some(wrapper));
+    if has_surviving_size {
+        active.kill_scope(wrapper);
+        active.heading.wrapper = previous_wrapper;
+    } else {
+        active.ensure_scope_in_istack(wrapper);
+        active.heading.wrapper = previous_wrapper.or(Some(wrapper));
+    }
 
     label.append(&mut elements);
     *container.elements_mut() = label;
@@ -9903,7 +10003,8 @@ fn lower_children<'t>(
         {
             let outer_wrap_suppression = active.wrap_suppression;
             if active.wrap_suppression == ScopeWrapSuppression::Inactive {
-                active.wrap_suppression = ScopeWrapSuppression::All;
+                active.wrap_suppression =
+                    ScopeWrapSuppression::BeforeOrdinal(active.scopes.len());
             }
             lower_sequence(
                 container.elements_mut(),
@@ -9936,6 +10037,15 @@ fn lower_children<'t>(
                 bib,
             );
             return true;
+        }
+        if container
+            .attributes()
+            .get()
+            .contains_key(crate::tree::WIKIDOT_HEADING_EMPTIED_MARKER)
+            && let Some(wrapper) = active.heading.wrapper.take()
+        {
+            active.kill_scope(wrapper);
+            active.heading.wrapper_dying = false;
         }
         let scope_crosses_heading = active.has_active_scope();
         let entry_positions = active.active_positions();
@@ -9970,7 +10080,7 @@ fn lower_children<'t>(
                 active.kill_scope(position);
             }
         }
-        if scope_crosses_heading {
+        if scope_crosses_heading && !container.elements().is_empty() {
             insert_wikidot_heading_label_span(container.elements_mut());
             *trim_next_break = true;
         }
@@ -10506,18 +10616,24 @@ fn wikidot_frame_attributes<'a>(pairs: &[(&'a str, &'a str)]) -> AttributeMap<'a
 }
 
 struct WikidotFrameBuild<'t> {
+    head: usize,
     attributes: AttributeMap<'t>,
     children: Vec<Element<'t>>,
     scored_div: bool,
     link: Option<WikidotFrameLink<'t>>,
-    heading: Option<HeadingReopen<'t>>,
     note_head: Option<usize>,
     outer_close_eof: bool,
 }
 
-struct WikidotReopenState {
+struct WikidotHeadingFrame<'t> {
+    attributes: AttributeMap<'t>,
+    children: Vec<Element<'t>>,
+}
+
+struct WikidotReopenState<'t> {
     start_depth: usize,
     head: usize,
+    heading: HeadingReopen<'t>,
 }
 
 fn reopen_heading_container<'t>(
@@ -10537,28 +10653,6 @@ fn reopen_heading_container<'t>(
         elements,
         attributes,
     ))
-}
-
-fn attach_reopen_heading_to_links<'t>(
-    elements: &mut [Element<'t>],
-    heading: &HeadingReopen<'t>,
-) {
-    for element in elements {
-        if let Element::WikidotBlockFrame {
-            collapsible_link: Some(link),
-            ..
-        } = element
-        {
-            link.heading = Some(heading.clone());
-        }
-    }
-}
-
-fn wrap_reopen_heading<'t>(
-    element: Element<'t>,
-    heading: HeadingReopen<'t>,
-) -> Element<'t> {
-    reopen_heading_container(vec![element], &heading)
 }
 
 fn unwrap_scored_frame_edges<'t>(children: &mut Vec<Element<'t>>) {
@@ -10598,10 +10692,11 @@ struct WikidotCollapsibleClose<'t> {
     hide_text: Option<Cow<'t, str>>,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct FrameAssemblyConfig {
     at_root: bool,
     row_suffix: bool,
+    preserve_close_heads: BTreeSet<usize>,
 }
 
 struct WikidotFrameAssembly<'t> {
@@ -10610,8 +10705,10 @@ struct WikidotFrameAssembly<'t> {
     collapsible_closes: BTreeMap<usize, WikidotCollapsibleClose<'t>>,
     note_opens: BTreeSet<usize>,
     div_crossed_notes: BTreeSet<usize>,
-    reopen: Option<WikidotReopenState>,
+    heading_frame: Option<WikidotHeadingFrame<'t>>,
+    reopen: Option<WikidotReopenState<'t>>,
     forced_collapsible_closes: BTreeSet<usize>,
+    omit_close_heads: BTreeSet<usize>,
     swallow_next_orphan_break: bool,
     config: FrameAssemblyConfig,
 }
@@ -10624,17 +10721,23 @@ impl<'t> WikidotFrameAssembly<'t> {
             collapsible_closes: BTreeMap::new(),
             note_opens: BTreeSet::new(),
             div_crossed_notes: BTreeSet::new(),
+            heading_frame: None,
             reopen: None,
             forced_collapsible_closes: BTreeSet::new(),
+            omit_close_heads: BTreeSet::new(),
             swallow_next_orphan_break: false,
             config: FrameAssemblyConfig {
                 at_root,
                 row_suffix,
+                preserve_close_heads: BTreeSet::new(),
             },
         }
     }
 
     fn top(&mut self) -> &mut Vec<Element<'t>> {
+        if let Some(frame) = &mut self.heading_frame {
+            return &mut frame.children;
+        }
         match self.stack.last_mut() {
             Some(frame) => &mut frame.children,
             None => &mut self.output,
@@ -10661,6 +10764,9 @@ impl<'t> WikidotFrameAssembly<'t> {
             Element::Partial(PartialElement::WikidotCollapsibleHeadingEnd) => {
                 self.force_close_wikidot_reopen();
             }
+            Element::TabView(mut items) => {
+                self.push_tabview(&mut items);
+            }
             element => {
                 self.top().push(element);
             }
@@ -10671,57 +10777,42 @@ impl<'t> WikidotFrameAssembly<'t> {
         let Some(state) = self.reopen.take() else {
             return;
         };
-        self.distribute_empty_heading_reopen(state.start_depth);
+        if let Some(frame) = self.heading_frame.take()
+            && (state.heading.id.is_some() || !frame.children.is_empty())
+        {
+            let element = Element::Container(Container::new(
+                ContainerType::Header(Heading {
+                    level: state.heading.level,
+                    has_toc: false,
+                }),
+                frame.children,
+                frame.attributes,
+            ));
+            match self.stack.last_mut() {
+                Some(frame) => frame.children.push(element),
+                None => self.output.push(element),
+            }
+        }
         while self.stack.len() > state.start_depth {
             self.pop_frame(false);
         }
         self.forced_collapsible_closes.insert(state.head);
     }
 
-    fn distribute_empty_heading_reopen(&mut self, start_depth: usize) {
-        let Some(heading) = self
-            .stack
-            .get(start_depth)
-            .and_then(|frame| frame.heading.clone())
-        else {
-            return;
-        };
-        if !heading.label_empty {
-            return;
-        }
-        let Some(content_frame) = self.stack.get_mut(start_depth + 2) else {
-            return;
-        };
-        if content_frame.children.is_empty() {
-            return;
-        }
-        let children = mem::take(&mut content_frame.children);
-        content_frame
-            .children
-            .push(reopen_heading_container(children, &heading));
-        if let Some(frame) = self.stack.get_mut(start_depth) {
-            attach_reopen_heading_to_links(&mut frame.children, &heading);
-            frame.heading = None;
-        }
-        if let Some(frame) = self.stack.get_mut(start_depth + 1) {
-            attach_reopen_heading_to_links(&mut frame.children, &heading);
-        }
-    }
-
     fn open_shell(&mut self, shell: WikidotBlockShell<'t>) {
         match shell {
             WikidotBlockShell::Div {
+                head,
                 attributes,
                 scored,
                 outer_close_eof,
-                ..
             } => {
                 self.stack.push(WikidotFrameBuild {
+                    head,
                     attributes,
                     children: Vec::new(),
                     scored_div: scored,
                     link: None,
-                    heading: None,
                     note_head: None,
                     outer_close_eof,
                 });
@@ -10732,21 +10823,22 @@ impl<'t> WikidotFrameAssembly<'t> {
             } => {
                 self.note_opens.insert(head);
                 self.stack.push(WikidotFrameBuild {
+                    head,
                     attributes: wikidot_frame_attributes(&[("class", "wiki-note")]),
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    heading: None,
                     note_head: Some(head),
                     outer_close_eof,
                 });
             }
             WikidotBlockShell::Align {
+                head,
                 alignment,
                 outer_close_eof,
-                ..
             } => {
                 self.stack.push(WikidotFrameBuild {
+                    head,
                     attributes: wikidot_frame_attributes(&[(
                         "style",
                         alignment.wd_html_style(),
@@ -10754,7 +10846,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    heading: None,
                     note_head: None,
                     outer_close_eof,
                 });
@@ -10778,6 +10869,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 );
                 let start_depth = self.stack.len();
                 self.stack.push(WikidotFrameBuild {
+                    head,
                     attributes: wikidot_frame_attributes(&[(
                         "class",
                         "collapsible-block",
@@ -10785,39 +10877,92 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    heading: reopen_heading.clone(),
                     note_head: None,
                     outer_close_eof,
                 });
-                self.push_shell_link(
-                    "collapsible-block-folded",
-                    start_open,
-                    show_text,
-                    true,
-                );
+                if let Some(heading) = &reopen_heading
+                    && heading.label_had_trailing_space
+                    && heading.id.is_some()
+                {
+                    let empty = reopen_heading_container(Vec::new(), heading);
+                    self.top().push(empty);
+                }
+                if reopen_heading.is_some() {
+                    let mut attributes = wikidot_frame_attributes(&[(
+                        "class",
+                        "collapsible-block-folded",
+                    )]);
+                    if start_open {
+                        attributes.insert("style", Cow::Borrowed("display:none"));
+                    }
+                    self.stack.push(WikidotFrameBuild {
+                        head,
+                        attributes,
+                        children: Vec::new(),
+                        scored_div: false,
+                        link: Some(WikidotFrameLink {
+                            text: show_text,
+                            show: true,
+                            spans: Vec::new(),
+                            heading: reopen_heading.clone(),
+                        }),
+                        note_head: None,
+                        outer_close_eof,
+                    });
+                } else {
+                    self.push_shell_link(
+                        "collapsible-block-folded",
+                        start_open,
+                        show_text,
+                        true,
+                        None,
+                    );
+                }
                 let mut unfolded_attributes =
                     wikidot_frame_attributes(&[("class", "collapsible-block-unfolded")]);
                 if !start_open {
                     unfolded_attributes.insert("style", Cow::Borrowed("display:none"));
                 }
                 self.stack.push(WikidotFrameBuild {
+                    head,
                     attributes: unfolded_attributes,
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    heading: None,
                     note_head: None,
                     outer_close_eof,
                 });
                 if show_top {
-                    self.push_shell_link(
-                        "collapsible-block-unfolded-link",
-                        false,
-                        hide_text,
-                        false,
-                    );
+                    if reopen_heading.is_some() {
+                        self.stack.push(WikidotFrameBuild {
+                            head,
+                            attributes: wikidot_frame_attributes(&[(
+                                "class",
+                                "collapsible-block-unfolded-link",
+                            )]),
+                            children: Vec::new(),
+                            scored_div: false,
+                            link: Some(WikidotFrameLink {
+                                text: hide_text,
+                                show: false,
+                                spans: Vec::new(),
+                                heading: reopen_heading.clone(),
+                            }),
+                            note_head: None,
+                            outer_close_eof,
+                        });
+                    } else {
+                        self.push_shell_link(
+                            "collapsible-block-unfolded-link",
+                            false,
+                            hide_text,
+                            false,
+                            None,
+                        );
+                    }
                 }
                 self.stack.push(WikidotFrameBuild {
+                    head,
                     attributes: wikidot_frame_attributes(&[(
                         "class",
                         "collapsible-block-content",
@@ -10825,12 +10970,24 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    heading: None,
                     note_head: None,
                     outer_close_eof,
                 });
-                if reopen_heading.is_some() {
-                    self.reopen = Some(WikidotReopenState { start_depth, head });
+                if let Some(heading) = reopen_heading {
+                    let mut attributes = AttributeMap::new();
+                    attributes.insert(WIKIDOT_HEADING_REOPEN_MARKER, Cow::Borrowed(""));
+                    if let Some(id) = &heading.id {
+                        attributes.insert("id", id.clone());
+                    }
+                    self.heading_frame = Some(WikidotHeadingFrame {
+                        attributes,
+                        children: Vec::new(),
+                    });
+                    self.reopen = Some(WikidotReopenState {
+                        start_depth,
+                        head,
+                        heading,
+                    });
                 }
             }
         }
@@ -10842,6 +10999,7 @@ impl<'t> WikidotFrameAssembly<'t> {
         hidden: bool,
         text: Option<Cow<'t, str>>,
         show: bool,
+        heading: Option<HeadingReopen<'t>>,
     ) {
         let mut attributes = wikidot_frame_attributes(&[("class", class)]);
         if hidden {
@@ -10851,7 +11009,7 @@ impl<'t> WikidotFrameAssembly<'t> {
             text,
             show,
             spans: Vec::new(),
-            heading: None,
+            heading,
         };
         self.top().push(Element::WikidotBlockFrame {
             attributes,
@@ -10862,7 +11020,23 @@ impl<'t> WikidotFrameAssembly<'t> {
         });
     }
 
-    fn close_kind(&mut self, kind: WikidotBlockCloseKind<'_>) {
+    fn close_kind(&mut self, kind: WikidotBlockCloseKind<'t>) {
+        if self.stack.is_empty()
+            && self.config.preserve_close_heads.contains(&kind.head())
+        {
+            let trailing_raw = match &kind {
+                WikidotBlockCloseKind::Div { trailing_raw, .. } => *trailing_raw,
+                _ => WikidotTrailingRawShape::Other,
+            };
+            if matches!(kind, WikidotBlockCloseKind::Div { scored: true, .. }) {
+                let _ = self.unwrap_paragraph_before_close(trailing_raw);
+            } else {
+                self.strip_paragraph_before_close(trailing_raw);
+            }
+            self.top()
+                .push(Element::Partial(PartialElement::WikidotBlockClose(kind)));
+            return;
+        }
         match kind {
             WikidotBlockCloseKind::Div {
                 scored,
@@ -10872,6 +11046,21 @@ impl<'t> WikidotFrameAssembly<'t> {
             } => {
                 if !scored && self.stack.is_empty() {
                     self.strip_paragraph_before_close(trailing_raw);
+                    if matches!(
+                        self.top().as_slice(),
+                        [
+                            ..,
+                            Element::WikidotBlockFrame { attributes, .. },
+                            Element::LineBreak,
+                        ] if attributes
+                            .get()
+                            .get("class")
+                            .is_some_and(|class| {
+                                class.as_ref() == "collapsible-block-unfolded-link"
+                            })
+                    ) {
+                        self.top().pop();
+                    }
                     self.swallow_next_orphan_break =
                         matches!(self.top().last(), Some(Element::LineBreak));
                     return;
@@ -10909,6 +11098,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                         false,
                         hide_text,
                         false,
+                        None,
                     );
                 }
                 self.pop_frame(false);
@@ -10916,8 +11106,29 @@ impl<'t> WikidotFrameAssembly<'t> {
             }
             WikidotBlockCloseKind::Collapsible { head } => {
                 if self.forced_collapsible_closes.remove(&head) {
-                    self.force_close_stray_divs(3);
-                    self.collapsible_closes.remove(&head);
+                    if matches!(self.top().last(), Some(Element::LineBreak)) {
+                        self.top().pop();
+                    }
+                    self.force_close_stray_divs(1);
+                    if let Some(close) = self.collapsible_closes.remove(&head)
+                        && close.show_bottom
+                    {
+                        self.push_shell_link(
+                            "collapsible-block-unfolded-link",
+                            false,
+                            close.hide_text,
+                            false,
+                            None,
+                        );
+                        if let Some(Element::WikidotBlockFrame {
+                            collapsible_link: Some(link),
+                            ..
+                        }) = self.top().last_mut()
+                        {
+                            link.spans.push(AttributeMap::new());
+                        }
+                    }
+                    self.force_close_stray_divs(2);
                     return;
                 }
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
@@ -10932,6 +11143,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                         false,
                         hide_text,
                         false,
+                        None,
                     );
                 }
                 self.pop_frame(false);
@@ -11094,6 +11306,10 @@ impl<'t> WikidotFrameAssembly<'t> {
     }
 
     fn pop_frame(&mut self, keep_break: bool) {
+        self.pop_frame_with_omit_close(keep_break, false);
+    }
+
+    fn pop_frame_with_omit_close(&mut self, keep_break: bool, omit_close: bool) {
         let Some(mut frame) = self.stack.pop() else {
             return;
         };
@@ -11121,15 +11337,82 @@ impl<'t> WikidotFrameAssembly<'t> {
             attributes: frame.attributes,
             children: frame.children,
             collapsible_link: frame.link,
-            omit_close: false,
+            omit_close,
             outer_close_eof: frame.outer_close_eof,
-        };
-        let element = match frame.heading {
-            Some(heading) => wrap_reopen_heading(element, heading),
-            None => element,
         };
         self.top().push(element);
         self.top().extend(suffix);
+    }
+
+    fn push_tabview(&mut self, items: &mut Vec<TabViewItem<'t>>) {
+        let mut closers_to_apply: Vec<(usize, bool)> = Vec::new();
+        self.rewrite_tabview_escaping_closers(items, &mut closers_to_apply);
+        self.top().push(Element::TabView(mem::take(items)));
+        for (head, is_collapsible) in closers_to_apply {
+            if is_collapsible {
+                self.collapsible_closes.remove(&head);
+                while self.stack.last().is_some_and(|frame| frame.head == head) {
+                    self.pop_frame_with_omit_close(false, true);
+                }
+            } else {
+                self.note_opens.remove(&head);
+                if self.stack.last().is_some_and(|frame| frame.head == head) {
+                    self.pop_frame_with_omit_close(false, true);
+                }
+            }
+        }
+    }
+
+    fn rewrite_tabview_escaping_closers(
+        &mut self,
+        items: &mut [TabViewItem<'t>],
+        closers_to_apply: &mut Vec<(usize, bool)>,
+    ) {
+        for item in items.iter_mut() {
+            self.rewrite_elements_escaping_closers(item.elements_mut(), closers_to_apply);
+        }
+    }
+
+    fn rewrite_elements_escaping_closers(
+        &mut self,
+        elements: &mut [Element<'t>],
+        closers_to_apply: &mut Vec<(usize, bool)>,
+    ) {
+        for element in elements.iter_mut() {
+            match element {
+                Element::Partial(PartialElement::WikidotBlockClose(kind)) => {
+                    let head = kind.head();
+                    if self.stack.iter().any(|frame| frame.head == head) {
+                        let is_collapsible = matches!(
+                            kind,
+                            WikidotBlockCloseKind::Collapsible { .. }
+                                | WikidotBlockCloseKind::CollapsibleCrossedBottom { .. }
+                        );
+                        closers_to_apply.push((head, is_collapsible));
+                        if matches!(kind, WikidotBlockCloseKind::Collapsible { .. })
+                            && let Some(close) = self.collapsible_closes.get(&head)
+                            && close.show_bottom
+                        {
+                            *kind = WikidotBlockCloseKind::CollapsibleCrossedBottom {
+                                head,
+                                hide_text: close.hide_text.clone(),
+                            };
+                        }
+                    }
+                }
+                Element::TabView(nested) => {
+                    self.rewrite_tabview_escaping_closers(nested, closers_to_apply);
+                }
+                _ => {
+                    visit_children_mut(element, &mut |children| {
+                        self.rewrite_elements_escaping_closers(
+                            children,
+                            closers_to_apply,
+                        );
+                    });
+                }
+            }
+        }
     }
 
     fn take_row_suffix(&self, frame: &mut WikidotFrameBuild<'t>) -> Vec<Element<'t>> {
@@ -11173,16 +11456,29 @@ impl<'t> WikidotFrameAssembly<'t> {
                 omit_close: false,
                 outer_close_eof: frame.outer_close_eof,
             };
-            let element = match frame.heading {
-                Some(heading) => wrap_reopen_heading(element, heading),
-                None => element,
-            };
             self.top().push(element);
             self.top().extend(suffix);
         }
     }
 
     fn finish(mut self) -> Vec<Element<'t>> {
+        if let Some(state) = self.reopen.take()
+            && let Some(frame) = self.heading_frame.take()
+            && (state.heading.id.is_some() || !frame.children.is_empty())
+        {
+            let element = Element::Container(Container::new(
+                ContainerType::Header(Heading {
+                    level: state.heading.level,
+                    has_toc: false,
+                }),
+                frame.children,
+                frame.attributes,
+            ));
+            match self.stack.last_mut() {
+                Some(frame) => frame.children.push(element),
+                None => self.output.push(element),
+            }
+        }
         while let Some(frame) = self.stack.pop() {
             let mut frame = frame;
             if frame.scored_div {
@@ -11196,7 +11492,8 @@ impl<'t> WikidotFrameAssembly<'t> {
             if self.config.at_root && frame.outer_close_eof {
                 fix_outer_close_eof_breaks(&mut frame.children, false);
             }
-            let omit_close = self.config.at_root && !frame.outer_close_eof;
+            let omit_close = (self.config.at_root && !frame.outer_close_eof)
+                || self.omit_close_heads.contains(&frame.head);
             Self::wrap_note_frame_children(&frame.attributes, &mut frame.children);
             let suffix = self.take_row_suffix(&mut frame);
             if frame.link.is_none() {
@@ -11208,10 +11505,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                 collapsible_link: None,
                 omit_close,
                 outer_close_eof: frame.outer_close_eof,
-            };
-            let element = match frame.heading {
-                Some(heading) => wrap_reopen_heading(element, heading),
-                None => element,
             };
             self.top().push(element);
             self.top().extend(suffix);
@@ -12167,15 +12460,143 @@ fn build_wikidot_bibliography_frames<'t>(
     *elements = assembly.finish();
 }
 
+fn collect_elements_close_heads(elements: &[Element<'_>], heads: &mut BTreeSet<usize>) {
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::WikidotBlockClose(kind)) => {
+                heads.insert(kind.head());
+            }
+            Element::TabView(items) => {
+                for item in items {
+                    collect_elements_close_heads(item.elements(), heads);
+                }
+            }
+            _ => visit_children(element, &mut |children| {
+                collect_elements_close_heads(children, heads);
+            }),
+        }
+    }
+}
+
+fn build_wikidot_tabview_frames<'t>(
+    items: &mut [TabViewItem<'t>],
+    row_suffix: bool,
+    enclosing_heads: &BTreeSet<usize>,
+) {
+    for item in items.iter_mut() {
+        let mut tab_heads = enclosing_heads.clone();
+        for element in item.elements() {
+            if let Element::Partial(PartialElement::WikidotBlockOpen(shell)) = element {
+                tab_heads.insert(shell.head_byte());
+            }
+        }
+        for element in item.elements_mut() {
+            if let Element::TabView(nested) = element {
+                build_wikidot_tabview_frames(nested, row_suffix, &tab_heads);
+            } else if !matches!(element, Element::Table(_)) {
+                visit_children_mut(element, &mut |children| {
+                    build_wikidot_block_frames_with_heads(
+                        children, false, row_suffix, &tab_heads,
+                    );
+                });
+            } else {
+                visit_children_mut(element, &mut |children| {
+                    build_wikidot_block_frames(children, false, row_suffix);
+                });
+            }
+        }
+    }
+    let open_heads_per_tab: Vec<BTreeSet<usize>> = items
+        .iter()
+        .map(|item| {
+            item.elements()
+                .iter()
+                .filter_map(|element| match element {
+                    Element::Partial(PartialElement::WikidotBlockOpen(shell)) => {
+                        Some(shell.head_byte())
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    let close_heads_per_tab: Vec<BTreeSet<usize>> = items
+        .iter()
+        .map(|item| {
+            let mut heads = BTreeSet::new();
+            collect_elements_close_heads(item.elements(), &mut heads);
+            heads
+        })
+        .collect();
+    let mut earlier_open_heads = enclosing_heads.clone();
+    for (idx, item) in items.iter_mut().enumerate() {
+        let elements = item.elements_mut();
+        if elements.iter().any(is_wikidot_block_partial) {
+            let mut available_open_heads = earlier_open_heads.clone();
+            available_open_heads.extend(open_heads_per_tab[idx].iter().copied());
+            let mut later_close_heads = BTreeSet::new();
+            for later in &close_heads_per_tab[idx + 1..] {
+                later_close_heads.extend(
+                    later
+                        .iter()
+                        .copied()
+                        .filter(|head| available_open_heads.contains(head)),
+                );
+            }
+            let mut assembly = WikidotFrameAssembly::new(false, row_suffix);
+            assembly.config.preserve_close_heads = earlier_open_heads.clone();
+            assembly.omit_close_heads = later_close_heads;
+            for element in mem::take(elements) {
+                assembly.push(element);
+            }
+            *elements = assembly.finish();
+        }
+        earlier_open_heads.extend(open_heads_per_tab[idx].iter().copied());
+    }
+}
+
 fn build_wikidot_block_frames<'t>(
     elements: &mut Vec<Element<'t>>,
     at_root: bool,
     row_suffix: bool,
 ) {
+    build_wikidot_block_frames_with_heads(
+        elements,
+        at_root,
+        row_suffix,
+        &BTreeSet::new(),
+    );
+}
+
+fn build_wikidot_block_frames_with_heads<'t>(
+    elements: &mut Vec<Element<'t>>,
+    at_root: bool,
+    row_suffix: bool,
+    enclosing_heads: &BTreeSet<usize>,
+) {
+    let mut child_heads = enclosing_heads.clone();
+    for element in elements.iter() {
+        if let Element::Partial(PartialElement::WikidotBlockOpen(shell)) = element {
+            child_heads.insert(shell.head_byte());
+        }
+    }
     for element in elements.iter_mut() {
-        visit_children_mut(element, &mut |children| {
-            build_wikidot_block_frames(children, false, row_suffix);
-        });
+        if let Element::TabView(items) = element {
+            build_wikidot_tabview_frames(items, row_suffix, &child_heads);
+        } else if !matches!(element, Element::Table(_)) {
+            visit_children_mut(element, &mut |children| {
+                build_wikidot_block_frames_with_heads(
+                    children,
+                    false,
+                    row_suffix,
+                    &child_heads,
+                );
+            });
+        } else {
+            visit_children_mut(element, &mut |children| {
+                build_wikidot_block_frames(children, false, row_suffix);
+            });
+        }
     }
     if !elements.iter().any(is_wikidot_block_partial) {
         return;

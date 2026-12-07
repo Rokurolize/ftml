@@ -44,18 +44,6 @@ pub(super) fn substitute_wikidot(text: &mut String) {
             continue;
         }
         let (span_start, span_end) = (open, close);
-        if let Some(closer_start) = hidden_iftags_opener_closer(text, open, close) {
-            push_copied_range(
-                &mut output,
-                text,
-                copied_until..closer_start,
-                &break_drops,
-            );
-            copied_until = close;
-            scan = close;
-            removed = true;
-            continue;
-        }
         if comment_contains_iftags_head(&text[open..close]) {
             scan = close;
             continue;
@@ -452,52 +440,6 @@ fn comment_contains_iftags_head(comment: &str) -> bool {
     lower.contains("[[iftags") || lower.contains("[[/iftags")
 }
 
-fn hidden_iftags_opener_closer(text: &str, open: usize, close: usize) -> Option<usize> {
-    if !comment_leaves_iftags_opener_unmatched(&text[open..close]) {
-        return None;
-    }
-    if !text[close..].to_ascii_lowercase().contains("[[/iftags]]") {
-        return None;
-    }
-    let bytes = text.as_bytes();
-    if bytes.get(close - 1) != Some(&b']') {
-        return None;
-    }
-    let mut start = close - 1;
-    while start > open && bytes[start - 1] == b'-' {
-        crate::work::record_work(1);
-        start -= 1;
-    }
-    Some(start)
-}
-
-fn comment_leaves_iftags_opener_unmatched(comment: &str) -> bool {
-    let lower = comment.to_ascii_lowercase();
-    let mut depth = 0usize;
-    let mut cursor = 0usize;
-    while cursor < lower.len() {
-        crate::work::record_work(1);
-        let rest = &lower[cursor..];
-        let opener_at = rest.find("[[iftags");
-        let closer_at = rest.find("[[/iftags]]");
-        let (at, marker_len, opener) = match (opener_at, closer_at) {
-            (None, None) => break,
-            (Some(opener), Some(closer)) if closer < opener => {
-                (closer, "[[/iftags]]".len(), false)
-            }
-            (Some(opener), _) => (opener, "[[iftags".len(), true),
-            (None, Some(closer)) => (closer, "[[/iftags]]".len(), false),
-        };
-        if opener {
-            depth += 1;
-        } else {
-            depth = depth.saturating_sub(1);
-        }
-        cursor += at + marker_len;
-    }
-    depth > 0
-}
-
 fn line_remainder_splices(
     source: &str,
     mut pos: usize,
@@ -658,6 +600,14 @@ fn leading_comment_remains_an_owner_barrier(
     if !source[line_start..open]
         .bytes()
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\0'))
+    {
+        return false;
+    }
+    let prefix = &source[..open];
+    if let Some(expr_start) = prefix
+        .rfind("[[#expr ")
+        .or_else(|| prefix.rfind("[[#ifexpr "))
+        && !prefix[expr_start..].contains("]]")
     {
         return false;
     }
@@ -976,42 +926,21 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_hidden_iftags_opener_still_drops_the_comment_closer() {
-        let mut source =
+    fn comment_iftags_interaction_renders_wikidot_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut false_src =
             "[!--\n[[iftags +beta]]\n--]\nkept-out\n[[/iftags]]\n".to_owned();
+        crate::preprocess_for_layout(&mut false_src, Layout::Wikidot);
+        let false_toks = crate::tokenize(&false_src);
+        let (false_tree, _) = crate::parse(&false_toks, &page_info, &settings).into();
+        let false_html = HtmlRender.render(&false_tree, &page_info, &settings).body;
+        assert_eq!(false_html, "<p>[!&#8212;</p>");
 
-        substitute_wikidot(&mut source);
-
-        assert!(!source.contains("--]"), "{source}");
-        let opener = source.find("[!--").expect(&source);
-        let body = source.find("kept-out").expect(&source);
-        assert!(opener < body, "{source}");
-        assert!(source.contains("[[/iftags]]"), "{source}");
-    }
-
-    #[test]
-    fn iftags_balance_is_measured_at_the_comment_close() {
-        assert!(!comment_leaves_iftags_opener_unmatched(
-            "[!-- [[iftags -component]]\nhidden css\n[[/iftags]]\n--]",
-        ));
-        assert!(!comment_leaves_iftags_opener_unmatched(
-            "[!-- [[IFTAGS -x]][[/IfTags]] --]",
-        ));
-        assert!(!comment_leaves_iftags_opener_unmatched(
-            "[!-- [[iftags]][[iftags]][[/iftags]][[/iftags]] --]",
-        ));
-        assert!(comment_leaves_iftags_opener_unmatched(
-            "[!-- [[iftags +beta]] --]",
-        ));
-        assert!(comment_leaves_iftags_opener_unmatched(
-            "[!-- [[iftags]][[iftags]][[/iftags]] --]",
-        ));
-        assert!(comment_leaves_iftags_opener_unmatched(
-            "[!-- [[iftags]][[/iftags]][[/iftags]][[iftags +x]] --]",
-        ));
-        assert!(!comment_leaves_iftags_opener_unmatched(
-            "[!-- [[/iftags]] note --]",
-        ));
+        let (_, true_html) = preprocess_and_render(
+            "[!--\n[[iftags -missing]]\n--]\nvisible\n[[/iftags]]\n",
+        );
+        assert_eq!(true_html, "<p>visible</p>");
     }
 
     #[test]

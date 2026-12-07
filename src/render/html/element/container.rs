@@ -123,6 +123,22 @@ fn render_plain_div_chain(ctx: &mut HtmlContext, container: &Container) -> bool 
 
 pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
     let layout = ctx.layout();
+    if layout.legacy()
+        && let ContainerType::Header(heading) = container.ctype()
+        && !heading.has_toc
+        && !container.attributes().get().contains_key("id")
+        && container.elements().is_empty()
+        && (container
+            .attributes()
+            .get()
+            .contains_key(WIKIDOT_HEADING_BARRIER_MARKER)
+            || container
+                .attributes()
+                .get()
+                .contains_key(WIKIDOT_HEADING_REOPEN_MARKER))
+    {
+        return;
+    }
     let wikidot_prev_sibling_is_table = ctx.wikidot_prev_sibling_is_table();
     let tag_spec = container.ctype().html_tag(layout, ctx);
 
@@ -180,6 +196,9 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
             .get(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER)
             .is_some()
         || bytes
+            .get(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_PARAGRAPH_MARKER)
+            .is_some()
+        || bytes
             .get(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER)
             .is_some();
     let footnote_literal_div_format = layout.legacy()
@@ -225,6 +244,7 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         let mut attributes = container.attributes().clone();
         attributes.remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER);
         attributes.remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER);
+        attributes.remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_PARAGRAPH_MARKER);
         attributes.remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER);
         empty_quote_attributes.insert(attributes)
     } else if footnote_literal_div_format {

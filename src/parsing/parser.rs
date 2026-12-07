@@ -601,6 +601,7 @@ pub(super) struct ParseCursorState<'t> {
     quote_boundary_list: QuoteBoundaryListState,
     wikidot_heading_barrier: Option<usize>,
     wikidot_heading_reopen: Option<(usize, crate::tree::HeadingReopen<'t>)>,
+    wikidot_heading_line_tail_depth: usize,
     wikidot_scored_join_heads: std::collections::BTreeSet<usize>,
     wikidot_iftags_body_end: Cell<Option<usize>>,
     pending_iftags_end_swallows: Vec<usize>,
@@ -1359,6 +1360,24 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow_mut()
             .wikidot_heading_reopen
             .take()
+    }
+
+    pub(crate) fn set_wikidot_heading_line_tail(&self, enter: bool) {
+        let mut cursor = self.shared_parse_store.cursor.borrow_mut();
+        if enter {
+            cursor.wikidot_heading_line_tail_depth += 1;
+        } else {
+            cursor.wikidot_heading_line_tail_depth =
+                cursor.wikidot_heading_line_tail_depth.saturating_sub(1);
+        }
+    }
+
+    pub(crate) fn in_wikidot_heading_line_tail(&self) -> bool {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .wikidot_heading_line_tail_depth
+            > 0
     }
 
     pub(crate) fn table_of_contents_len(&self) -> usize {

@@ -552,10 +552,7 @@ fn split_wikidot_image_link_target<'t>(
     value: Cow<'t, str>,
 ) -> Option<(Cow<'t, str>, Option<AnchorTarget>)> {
     let starred = value.starts_with('*');
-    let mut start = usize::from(starred);
-    while matches!(value.as_bytes().get(start), Some(b'\r' | b'\n')) {
-        start += 1;
-    }
+    let start = usize::from(starred);
     if value[start..].starts_with(char::is_whitespace) {
         return None;
     }

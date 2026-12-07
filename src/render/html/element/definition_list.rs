@@ -21,25 +21,53 @@
 use super::prelude::*;
 use crate::tree::DefinitionListItem;
 
-fn wikidot_term_source_is_visible(mut term: &str) -> bool {
+const WIKIDOT_TERM_TRIM: [char; 6] = [' ', '\t', '\n', '\r', '\0', '\u{000b}'];
+
+fn wikidot_term_source_projection(term: &str) -> (bool, bool) {
+    let mut stripped = String::with_capacity(term.len());
+    let mut rest = term;
     loop {
-        term = term.trim_start();
-        if term.is_empty() {
-            return false;
-        }
-        if let Some(rest) = term.strip_prefix("[!--") {
-            let Some(end) = rest.find("--]") else {
-                return true;
+        let comment = rest.find("[!--");
+        let raw = rest.find("@@@@");
+        let discard = rest
+            .char_indices()
+            .find(|(_, character)| crate::parsing::is_discarded_control(*character))
+            .map(|(index, _)| index);
+        let next = match (comment, raw, discard) {
+            (None, None, None) => {
+                stripped.push_str(rest);
+                break;
+            }
+            (comment, raw, discard) => [comment, raw, discard]
+                .into_iter()
+                .flatten()
+                .min()
+                .expect("one candidate is present"),
+        };
+        stripped.push_str(&rest[..next]);
+        rest = &rest[next..];
+        if rest.starts_with("[!--") {
+            let after = &rest[4..];
+            let Some(end) = after.find("--]") else {
+                stripped.push_str(rest);
+                break;
             };
-            term = &rest[end + 3..];
+            rest = &after[end + 3..];
             continue;
         }
-        if let Some(rest) = term.strip_prefix("@@@@") {
-            term = rest;
+        if rest.starts_with("@@@@") {
+            rest = &rest[4..];
             continue;
         }
-        return true;
+        let character = rest
+            .chars()
+            .next()
+            .expect("nonempty pending discarded control");
+        rest = &rest[character.len_utf8()..];
     }
+    let visible = !stripped.is_empty();
+    let padding = stripped.trim_matches(WIKIDOT_TERM_TRIM).is_empty();
+    (visible, padding)
 }
 
 pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem]) {
@@ -56,10 +84,20 @@ pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem
             ..
         } in items
         {
-            if !key_elements.is_empty()
-                || (ctx.layout().legacy() && wikidot_term_source_is_visible(key_string))
-            {
-                ctx.html().dt().contents(key_elements);
+            let legacy_term = ctx
+                .layout()
+                .legacy()
+                .then(|| wikidot_term_source_projection(key_string));
+            let render_term = match legacy_term {
+                Some((visible, _)) => visible,
+                None => !key_elements.is_empty(),
+            };
+            if render_term {
+                let contents: &[Element] = match legacy_term {
+                    Some((_, true)) => &[],
+                    _ => key_elements.as_slice(),
+                };
+                ctx.html().dt().contents(contents);
                 if ctx.layout().legacy() {
                     ctx.push_raw('\n');
                 }
@@ -93,6 +131,28 @@ fn wikidot_definition_list_omits_an_empty_term_tag() {
         HtmlRender.render(&tree, &page_info, &settings).body,
         "<dl>\n<dd>Value</dd>\n</dl>\n",
     );
+}
+
+#[test]
+fn wikidot_term_source_projection_matches_live_term_omission() {
+    assert_eq!(wikidot_term_source_projection("@@@@"), (false, true));
+    assert_eq!(wikidot_term_source_projection("@@@@ @@@@"), (true, true));
+    assert_eq!(wikidot_term_source_projection("@@@@\t@@@@"), (true, true));
+    assert_eq!(wikidot_term_source_projection("@@@@\0@@@@"), (false, true));
+    assert_eq!(
+        wikidot_term_source_projection("@@@@\u{000b}@@@@"),
+        (false, true)
+    );
+    assert_eq!(
+        wikidot_term_source_projection("@@@@\u{000c}@@@@"),
+        (false, true)
+    );
+    assert_eq!(wikidot_term_source_projection("[!--x--]"), (false, true));
+    assert_eq!(
+        wikidot_term_source_projection("@@@@ [!--x--] @@@@"),
+        (true, true)
+    );
+    assert_eq!(wikidot_term_source_projection("@@@@x@@@@"), (true, false));
 }
 
 #[test]

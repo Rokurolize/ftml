@@ -250,6 +250,43 @@ fn crossed_owner_waits_for_later_standalone_closer() {
 }
 
 #[test]
+fn classed_div_owned_by_forward_paired_math_keeps_the_page_body() {
+    const EQUATION_PREFIX: &str =
+        "\\begin{equation} i [[/math]][[/footnote]] [[math]] y ";
+    let page_context = concat!(
+        "[[footnote]]\n[[math]]i\n[[/math]][[/footnote]]\n[[math]]\ny\n[[/math]]\n\n",
+        "[[div class=\"c\"]]\n",
+        "[[footnote]]\n[[math]]\n[[/math]][[/footnote]]\n[[math]]\n[[/math]]\n",
+        "[[/div]]",
+    );
+    let (html, _) = render(page_context);
+    assert_eq!(html.matches("math-equation").count(), 1, "{html}");
+    assert!(html.contains(EQUATION_PREFIX), "{html}");
+    assert!(html.contains("<p>[[/div]]</p>"), "{html}");
+
+    let div_first = concat!(
+        "[[div class=\"c\"]]\n",
+        "[[footnote]]\n[[math]]i\n[[/math]][[/footnote]]\n[[math]]\ny\n[[/math]]\n\n",
+        "[[footnote]]\n[[math]]\n[[/math]][[/footnote]]\n[[math]]\n[[/math]]\n",
+        "[[/div]]",
+    );
+    let (html, _) = render(div_first);
+    assert_eq!(html.matches("math-equation").count(), 1, "{html}");
+    assert!(html.contains(EQUATION_PREFIX), "{html}");
+
+    let (html, _) = render(
+        "[[footnote]]\n[[math]]i\n[[/math]][[/footnote]]\n[[math]]\ny\n[[/math]]\n",
+    );
+    assert!(html.starts_with("<p>[[footnote]]</p>"), "{html}");
+    assert!(html.contains(EQUATION_PREFIX), "{html}");
+
+    let (html, _) = render("[[div class=c]]\n[[footnote]][[/footnote]]\nplain\n[[/div]]");
+    assert_eq!(html.matches("math-equation").count(), 0, "{html}");
+    assert!(!html.contains("plain"), "{html}");
+    assert!(html.contains("footnote-footer"), "{html}");
+}
+
+#[test]
 fn dense_valid_and_crossed_math_candidates_stay_bounded() {
     const ROW_COUNT: usize = 1_024;
     let mut source = String::new();

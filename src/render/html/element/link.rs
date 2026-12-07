@@ -266,7 +266,11 @@ pub fn render_link(
     macro_rules! write_a {
         ($attr:expr) => {{
             let mut tag = ctx.html().a();
-            tag.attr($attr);
+            if layout == Layout::Wikidot {
+                tag.attr_wikidot($attr);
+            } else {
+                tag.attr($attr);
+            }
             if let LinkLabel::TextPreservingNul(text) = label {
                 tag.inner(|ctx| {
                     for (index, part) in text.split('\0').enumerate() {
@@ -393,6 +397,30 @@ mod tests {
         assert!(output.body.contains("wj-link-interwiki"));
         assert!(output.body.contains(r#"data-link-type="interwiki""#));
         assert!(output.body.contains(">Example Wiki</a>"));
+    }
+
+    #[test]
+    fn wikidot_link_href_keeps_literal_apostrophe() {
+        let page_info = PageInfo::dummy();
+
+        for (layout, expected) in [
+            (Layout::Wikidot, r#"href="/dir/a'b""#),
+            (Layout::Wikijump, r#"href="/dir/a&#39;b""#),
+        ] {
+            let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+            let tree = SyntaxTree {
+                elements: vec![Element::Link {
+                    ltype: LinkType::Direct,
+                    link: LinkLocation::Url(cow!("/dir/a'b")),
+                    label: LinkLabel::Text(cow!("Label")),
+                    target: None,
+                }],
+                ..SyntaxTree::default()
+            };
+            let output = HtmlRender.render(&tree, &page_info, &settings).body;
+
+            assert!(output.contains(expected), "{layout:?}: {output}");
+        }
     }
 
     #[test]

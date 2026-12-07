@@ -1575,7 +1575,9 @@ fn wikidot_div_footnote_first_footer_only(source: &str) -> bool {
     while let Some(start) = find_ascii_case_insensitive_from(source, OPENER, cursor) {
         cursor = start + OPENER.len();
         let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
-        if !source[line_start..start].chars().all(char::is_whitespace) {
+        if !source[line_start..start].chars().all(char::is_whitespace)
+            || !source[..line_start].trim().is_empty()
+        {
             continue;
         }
         let Some(head_close) = find_ascii_case_insensitive_from(source, "]]", start + 5)
@@ -1697,6 +1699,7 @@ where
         }
     };
     let result = if settings.layout.legacy()
+        && parser.footnote_count() > 0
         && wikidot_div_footnote_first_footer_only(tokenization.full_text().inner())
     {
         match result {

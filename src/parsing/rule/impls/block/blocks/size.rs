@@ -111,6 +111,7 @@ fn wikidot_size_closer_at(source: &str, start: usize) -> Option<usize> {
 pub(crate) struct WikidotSizeOpenerScan {
     block_end: Option<usize>,
     shadow_status: WikidotSizeShadowStatus,
+    demoted: bool,
 }
 
 impl WikidotSizeOpenerScan {
@@ -120,6 +121,10 @@ impl WikidotSizeOpenerScan {
 
     fn shadow_status(self) -> WikidotSizeShadowStatus {
         self.shadow_status
+    }
+
+    fn demoted(self) -> bool {
+        self.demoted
     }
 }
 
@@ -202,6 +207,54 @@ impl WikidotSizeScan {
             positions.partition_point(|start| *start < position)
         }
 
+        let has_invalid = tokens
+            .iter()
+            .any(|token| matches!(token.kind, TokenKind::Opener { valid: false, .. }));
+        let mut demoted = vec![false; tokens.len()];
+        if !has_invalid {
+            let mut gap_text = vec![false; tokens.len()];
+            let mut previous_end = 0usize;
+            for (index, token) in tokens.iter().enumerate() {
+                crate::work::record_work(1);
+                gap_text[index] = source[previous_end..token.start]
+                    .bytes()
+                    .any(|byte| !byte.is_ascii_whitespace());
+                previous_end = match token.kind {
+                    TokenKind::Opener { body_start, .. } => body_start,
+                    TokenKind::Closer => token.start + 9,
+                    TokenKind::Other => token.start,
+                };
+            }
+            let mut text_prefix = vec![0usize; tokens.len() + 1];
+            for (index, present) in gap_text.iter().enumerate() {
+                text_prefix[index + 1] = text_prefix[index] + usize::from(*present);
+            }
+            let mut closers_after = vec![0usize; tokens.len() + 1];
+            for index in (0..tokens.len()).rev() {
+                crate::work::record_work(1);
+                let closer = matches!(tokens[index].kind, TokenKind::Closer);
+                closers_after[index] = closers_after[index + 1] + usize::from(closer);
+            }
+            let mut stack: Vec<usize> = Vec::new();
+            for (index, token) in tokens.iter().enumerate() {
+                crate::work::record_work(1);
+                match token.kind {
+                    TokenKind::Opener { .. } => stack.push(index),
+                    TokenKind::Closer if !stack.is_empty() => {
+                        let target = closers_after[index + 1].min(stack.len() - 1);
+                        while stack.len() > target + 1 {
+                            let loser = stack.pop().expect("stack is non-empty");
+                            if text_prefix[index + 1] != text_prefix[loser + 1] {
+                                demoted[loser] = true;
+                            }
+                        }
+                        stack.pop();
+                    }
+                    TokenKind::Closer | TokenKind::Other => {}
+                }
+            }
+        }
+
         let positions: Vec<usize> = tokens.iter().map(|token| token.start).collect();
         let token_count = tokens.len();
         let mut body_scan_end: Vec<Option<usize>> = vec![None; token_count + 1];
@@ -254,6 +307,7 @@ impl WikidotSizeScan {
                 WikidotSizeOpenerScan {
                     block_end: target_end,
                     shadow_status,
+                    demoted: demoted[index],
                 },
             );
             if !valid && let Some(end) = target_end {
@@ -272,6 +326,7 @@ impl WikidotSizeScan {
             .unwrap_or(WikidotSizeOpenerScan {
                 block_end: None,
                 shadow_status: WikidotSizeShadowStatus::OutsideInvalid,
+                demoted: false,
             })
     }
 }
@@ -306,6 +361,12 @@ fn parse_fn<'r, 't>(
     let size_result =
         parser.get_head_value_resolved(&BLOCK_SIZE, in_head, parse_size_argument);
     let head_source = super::span::wikidot_head_source(parser, opener_start);
+
+    if parser.settings().layout.legacy()
+        && parser.wikidot_size_opener_scan(opener_start).demoted()
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
 
     if parser.settings().layout.legacy() {
         let scan = parser.wikidot_size_opener_scan(opener_start);

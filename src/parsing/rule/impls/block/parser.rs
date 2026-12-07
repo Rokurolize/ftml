@@ -2869,6 +2869,22 @@ where
                 {
                     return Ok(true);
                 }
+                // Live's explicit-list pairing keeps the opener's raw case but
+                // lowercases the closer: a lowercase opener pairs with any
+                // uppercase closer, cross-type included (`[[ul]]...[[/OL]]`).
+                // A raw-case opener never pairs, which the unclosed-list path
+                // already reproduces after this scan accepts its closer.
+                if !name.ends_with('_')
+                    && (name.eq_ignore_ascii_case("ul")
+                        || name.eq_ignore_ascii_case("ol"))
+                    && name.chars().any(|character| character.is_ascii_uppercase())
+                    && matches!(
+                        block_rule.kind,
+                        BlockKind::ListUnordered | BlockKind::ListOrdered
+                    )
+                {
+                    return Ok(true);
+                }
             }
 
             if parser.settings().layout.legacy()

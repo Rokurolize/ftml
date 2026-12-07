@@ -91,7 +91,15 @@ fn parse_ordered_block<'r, 't>(
     flag_score: bool,
     in_head: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    let block = (&BLOCK_OL, ListType::Numbered);
+    // Live renders an explicit list by its raw opener spelling: only the exact
+    // lowercase `[[ol]]` produces `<ol>`; `[[OL]]`, `[[Ol]]`, and `[[oL]]`
+    // produce `<ul>`.
+    let list_type = if parser.settings().layout.legacy() && name != "ol" {
+        ListType::Bullet
+    } else {
+        ListType::Numbered
+    };
+    let block = (&BLOCK_OL, list_type);
 
     parse_list_block(
         block,
@@ -215,14 +223,33 @@ fn parse_list_block_impl<'r, 't>(
         parser.compute_wikidot_li_pairing();
         parser.compute_wikidot_li_cross_scan();
     }
-    if parser.settings().layout.legacy() && !parser.has_body_end_block(block_rule) {
+    // Live forms an unclosed list from a raw-case opener (`[[OL]]`) even with
+    // no list closer at all, as long as its body holds an item marker: the
+    // residual source becomes the list body to end of input.
+    let raw_case_unclosed_list = wikidot
+        && name != block_rule.accepts_names[0]
+        && block_rule.is_list_container()
+        && wikidot_has_list_item_head(&parser.full_text().inner()[opener_start..]);
+    if parser.settings().layout.legacy()
+        && !parser.has_body_end_block(block_rule)
+        && !raw_case_unclosed_list
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     // Live leaves the opener literal when a bare-scheme [[iframe]] head on the
     // line before the closer absorbed every closer for the block. Item 88: an
     // unowned-dissolve candidate accepts either list close, so both names
     // count against the greedy-tail veto.
-    let greedy_names: &[&str] = if parser.wikidot_li_cross_list_close() {
+    // A lowercase list opener pairs with a raw-case closer of either kind
+    // (`[[ul]]...[[/OL]]`), so both names count against the greedy-tail veto
+    // when such a closer lies ahead.
+    let greedy_names: &[&str] = if parser.wikidot_li_cross_list_close()
+        || (block_rule.is_list_container()
+            && name == block_rule.accepts_names[0]
+            && wikidot_raw_case_list_closer_ahead(
+                parser.full_text().inner(),
+                opener_start,
+            )) {
         &["ul", "ol"]
     } else {
         &[block_rule.accepts_names[0]]
@@ -336,6 +363,10 @@ fn parse_list_block_impl<'r, 't>(
                     parser.set_wikidot_literal_list_close_at(close_byte);
                 }
                 let before = parser.current().span.start;
+                let blank_after_swallowed_close = wikidot_blank_after_swallowed_close(
+                    parser.full_text().inner(),
+                    before,
+                );
                 let segment_result = if quote_context_body {
                     parser.get_body_elements_with_literal_quote_context(
                         block_rule,
@@ -350,7 +381,12 @@ fn parse_list_block_impl<'r, 't>(
                     parser.clear_wikidot_literal_list_close_at(close_byte);
                 }
                 let segment = segment_result?;
-                let (segment_elements, segment_errors, _) = segment.into();
+                let (mut segment_elements, segment_errors, _) = segment.into();
+                // PHP keeps one line break between a swallowed closer and a
+                // blank-separated tail (`[[/UL]]\n\nAFTER` -> `<li>B<br />AFTER`).
+                if blank_after_swallowed_close && !segment_elements.is_empty() {
+                    segment_elements.insert(0, Element::LineBreak);
+                }
                 let moved = parser.current().span.start != before;
                 elements.extend(segment_elements);
                 errors.extend(segment_errors);
@@ -358,7 +394,15 @@ fn parse_list_block_impl<'r, 't>(
                     break;
                 }
             }
-            never_close_unclosed = true;
+            // Live keeps the raw-case list unclosed only when nothing but
+            // whitespace follows the last list closer in the residual source;
+            // any trailing text closes it (the swallowed closer and tail join
+            // the last item either way).
+            never_close_unclosed =
+                wikidot_tail_after_last_list_close(parser.full_text().inner())
+                    .trim()
+                    .is_empty();
+
             list_end = parser.current().span.start;
             fused_close = false;
             closer_line_marker = None;
@@ -843,10 +887,49 @@ fn parse_list_block_impl<'r, 't>(
     };
     if never_close_unclosed
         && let Element::List {
-            wikidot_unclosed, ..
+            items,
+            wikidot_unclosed,
+            ..
         } = &mut element
     {
         *wikidot_unclosed = true;
+        // An unclosed raw-case item has no item-end token, so live leaves its
+        // final break to the paragraph rule: `<li>a\n<p><br /></p>`.
+        for item in items {
+            let ListItem::Elements { elements, .. } = item else {
+                continue;
+            };
+            // A literal block marker tail is content, not the item's final
+            // break, so it keeps the plain `<br />` shape of the reference.
+            let tail_text: String = elements
+                .iter()
+                .rev()
+                .take_while(|element| matches!(element, Element::Text(_)))
+                .filter_map(|element| match element {
+                    Element::Text(text) => Some(text.as_ref()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            if tail_text.trim_start().starts_with("[[")
+                && tail_text.trim_end().ends_with("]]")
+            {
+                continue;
+            }
+            let line_break = match elements.last() {
+                Some(Element::LineBreak | Element::LineBreaks(_)) => {
+                    elements.pop().expect("last element is a line break")
+                }
+                _ => Element::LineBreak,
+            };
+            elements.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![line_break],
+                AttributeMap::new(),
+            )));
+        }
     }
     // Live's inline pairing sees the source whitespace before the first tail
     // content: a marker that opens the post-list tail is padded, which the
@@ -1153,7 +1236,7 @@ fn parse_list_block_impl<'r, 't>(
                         output.extend(anchor_chromes);
                     }
                 }
-            } else if !closer_drops_break && !closer_anchor {
+            } else if !closer_drops_break && !closer_anchor && !never_close {
                 output.push(Element::LineBreak);
             }
         }
@@ -1309,6 +1392,66 @@ fn wikidot_source_ends_with_list_close(
         written.eq_ignore_ascii_case(name)
             && before_name.trim_end_matches([' ', '\t']).ends_with("[[/")
     })
+}
+
+fn wikidot_raw_case_list_closer_ahead(source: &str, from: usize) -> bool {
+    let source = source.get(from..).unwrap_or("");
+    let lowered = source.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = lowered[pos..].find("[[/") {
+        let at = pos + rel + 3;
+        for name in ["ul", "ol"] {
+            if lowered[at..].starts_with(name) {
+                let written = &source[at..at + name.len()];
+                if written != name {
+                    return true;
+                }
+            }
+        }
+        pos = at;
+    }
+    false
+}
+
+fn wikidot_blank_after_swallowed_close(source: &str, from: usize) -> bool {
+    let rest = source.get(from..).unwrap_or("");
+    let Some(close) = rest.find("]]") else {
+        return false;
+    };
+    let after = &rest[close + 2..];
+    let Some(line) = after.trim_start_matches([' ', '\t']).strip_prefix('\n') else {
+        return false;
+    };
+    let next = line.trim_start_matches([' ', '\t']);
+    next.starts_with('\n') && !next.trim().is_empty()
+}
+
+fn wikidot_tail_after_last_list_close(source: &str) -> &str {
+    let lowered = source.to_ascii_lowercase();
+    let mut last = None;
+    for needle in ["[[/ul]]", "[[/ol]]"] {
+        if let Some(pos) = lowered.rfind(needle) {
+            last = last.max(Some(pos + needle.len()));
+        }
+    }
+    last.map_or("", |pos| &source[pos..])
+}
+
+fn wikidot_has_list_item_head(source: &str) -> bool {
+    let lowered = source.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(rel) = lowered[from..].find("[[li") {
+        let after = from + rel + 4;
+        if lowered
+            .as_bytes()
+            .get(after)
+            .is_some_and(|byte| matches!(byte, b']' | b' ' | b'\t' | b'_'))
+        {
+            return true;
+        }
+        from = after;
+    }
+    false
 }
 
 fn record_wikidot_explicit_list_end(parser: &Parser) {
@@ -4116,28 +4259,24 @@ fn assemble_wikidot_li_segments<'t>(
     let last_plain_run_is_paragraph = matches!(
         kept.as_slice(),
         [.., penultimate, last]
-            if (body_before_close.ends_with('\n') || !doc_final.literal)
-                && segment_is_inline_content(last)
+            if segment_is_inline_content(last)
                 && segment_is_inline_content(penultimate)
     );
     let mut elements: Vec<Element<'t>> = Vec::new();
     let kept_last = kept.len().saturating_sub(1);
     for (index, segment) in kept.into_iter().enumerate() {
-        if index > 0 && joins[index - 1] {
-            elements.push(Element::LineBreak);
-        } else if index > 0 {
-            elements.push(Element::Text(std::borrow::Cow::Borrowed("")));
-        }
-        // Live merges this run bare only in the document-final paragraph chunk
-        // (probes muse-probe-tb74-*); elsewhere it wraps even with the closer on
-        // the run's line and literal block markers in the run.
+        // Live wraps every blank-separated inline segment after the first in a
+        // paragraph, with one space before it (`first <p>second</p>`), in the
+        // document-final chunk too (snapshot-107 explicit `[[li]]` bodies).
         let middle_inline =
             index > 0 && index < kept_last && segment_is_inline_content(&segment);
         let closing_paragraph = index == kept_last
-            && ((last_plain_run_is_paragraph
-                && (!doc_final.literal || had_trailing_empty))
-                || trailing_blank_post_list_run);
-        if middle_inline || closing_paragraph {
+            && (last_plain_run_is_paragraph || trailing_blank_post_list_run);
+        let wrapped = middle_inline || closing_paragraph;
+        if index > 0 && joins[index - 1] {
+            elements.push(Element::LineBreak);
+        }
+        if wrapped {
             elements.push(Element::Container(Container::new(
                 ContainerType::Paragraph,
                 segment,
@@ -5266,6 +5405,43 @@ Alpha
             assert!(!html.contains("<ul>"), "{input:?}: {html}");
             assert!(html.contains("[[ul"), "{input:?}: {html}");
         }
+    }
+
+    fn render_wikidot(input: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut input = input.to_owned();
+        crate::preprocess_for_layout(&mut input, settings.layout);
+        let tokenization = crate::tokenize(&input);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn blank_separated_item_runs_are_paragraphs_at_document_end() {
+        let html = render_wikidot("[[ul]]\n[[li]]\nfirst\n\nsecond\n[[/li]]\n[[/ul]]");
+        assert!(html.contains("<li>first\n<p>second<br /></p>"), "{html}");
+        assert!(!html.contains("firstsecond"), "{html}");
+    }
+
+    #[test]
+    fn uppercase_ordered_list_renders_unordered_and_stays_unclosed() {
+        let html = render_wikidot("[[OL]]\n[[li]]a[[/li]]\n[[/OL]]");
+        assert!(html.starts_with("<ul>"), "{html}");
+        assert!(!html.contains("</ul>"), "{html}");
+        assert!(html.contains("<li>a"), "{html}");
+    }
+
+    #[test]
+    fn uppercase_cross_type_closer_closes_lowercase_list() {
+        let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/OL]]");
+        assert_eq!(html, "<ul>\n<li>a</li>\n</ul><br />\n");
+
+        let html = render_wikidot("[[ol]]\n[[li]]a[[/li]]\n[[/UL]]");
+        assert_eq!(html, "<ol>\n<li>a</li>\n</ol><br />\n");
+
+        let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ol]]");
+        assert!(html.contains("[[ul]]"), "{html}");
     }
 
     #[test]

@@ -31,6 +31,8 @@ fn render(source: &str) -> String {
     render_with_layout(source, Layout::Wikidot)
 }
 
+// Merged-tree output writes live's legacy `<br />` spelling in literal table
+// residuals, so the Wikidot-layout expectations below pin that byte shape.
 #[test]
 fn advanced_table_structural_recovery_matches_live_wikidot() {
     assert_eq!(
@@ -48,7 +50,7 @@ fn advanced_table_structural_recovery_matches_live_wikidot() {
 
     assert_eq!(
         render("[[table]]\n[[row]]\n[[cell]]A[[/row]]\n[[/table]]"),
-        "<p>[[table]]<br>\n[[row]]<br>\n[[cell]]A[[/row]]<br>\n[[/table]]</p>",
+        "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]A[[/row]]<br />\n[[/table]]</p>",
     );
 
     assert_eq!(
@@ -81,19 +83,19 @@ fn advanced_table_invocation_scope_matches_live_wikidot() {
 
     assert_eq!(
         render("[[ table]]\n[[row]]\n[[cell]]A[[/cell]]\n[[/row]]\n[[/table]]"),
-        "<p>[[ table]]<br>\n[[row]]<br>\n[[cell]]A[[/cell]]<br>\n[[/row]]<br>\n[[/table]]</p>",
+        "<p>[[ table]]<br />\n[[row]]<br />\n[[cell]]A[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
     );
     assert_eq!(
         render("[[ table ]]\n[[ row ]]\n[[ cell ]]A[[/cell]]\n[[/row]]\n[[/table]]"),
-        "<p>[[ table ]]<br>\n[[ row ]]<br>\n[[ cell ]]A[[/cell]]<br>\n[[/row]]<br>\n[[/table]]</p>",
+        "<p>[[ table ]]<br />\n[[ row ]]<br />\n[[ cell ]]A[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
     );
 
     assert_eq!(
         render(&format!("+ {TABLE}")),
         concat!(
             "<h1 id=\"toc0\"><span>[[table]]</span></h1>",
-            "<p>[[row]]<br>\n[[cell]]<br>\nA<br>\n",
-            "[[/cell]]<br>\n[[/row]]<br>\n[[/table]]</p>",
+            "<p>[[row]]<br />\n[[cell]]<br />\nA<br />\n",
+            "[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
         ),
     );
     assert_eq!(
@@ -119,9 +121,11 @@ fn advanced_table_invocation_scope_matches_live_wikidot() {
         format!("<p>@@</p>{TABLE_HTML}<p>@@</p>"),
     );
     assert_eq!(render(&format!("[!--{TABLE}--]")), "");
+    // Live's code serializer keeps the newline after the code div; the merged
+    // tree writes it, and `test/code/basic/wikidot.html` pins the same byte.
     assert_eq!(
         render(&format!("[[code]]\n{TABLE}\n[[/code]]")),
-        format!("<div class=\"code\"><pre><code>{TABLE}</code></pre></div>"),
+        format!("<div class=\"code\">\n<pre><code>{TABLE}</code></pre></div>"),
     );
 }
 
@@ -170,7 +174,7 @@ fn advanced_table_cell_closer_matrix_matches_live_wikidot() {
     );
     assert_eq!(
         render(duplicate),
-        "[[/cell]]<br>\n[[/cell]]\n<table>\n<tr>\n<td>A</td>\n</tr>\n</table>",
+        "[[/cell]]<br />\n[[/cell]]\n<table>\n<tr>\n<td>A</td>\n</tr>\n</table>",
     );
 }
 
@@ -179,19 +183,19 @@ fn advanced_table_invalid_outer_graph_preserves_complete_source() {
     for (source, expected) in [
         (
             "[[table]]\n[[row]]\n[[cell]]A[[/row]]\n[[/table]]",
-            "<p>[[table]]<br>\n[[row]]<br>\n[[cell]]A[[/row]]<br>\n[[/table]]</p>",
+            "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]A[[/row]]<br />\n[[/table]]</p>",
         ),
         (
             "[[table]]\n[[row]]\n[[cell]]A[[/table]]",
-            "<p>[[table]]<br>\n[[row]]<br>\n[[cell]]A[[/table]]</p>",
+            "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]A[[/table]]</p>",
         ),
         (
             "[[table]]\n[[row]]\n[[cell]]A[[/cell]]\n[[/table]]",
-            "<p>[[table]]<br>\n[[row]]<br>\n[[cell]]A[[/cell]]<br>\n[[/table]]</p>",
+            "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]A[[/cell]]<br />\n[[/table]]</p>",
         ),
         (
             "[[table]]\n[[row]]\n[[cell]]A[[/cell]]\n[[/row]]",
-            "<p>[[table]]<br>\n[[row]]<br>\n[[cell]]A[[/cell]]<br>\n[[/row]]</p>",
+            "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]A[[/cell]]<br />\n[[/row]]</p>",
         ),
         (
             concat!(
@@ -199,8 +203,8 @@ fn advanced_table_invalid_outer_graph_preserves_complete_source() {
                 "[[/row]]\n[[/table]]",
             ),
             concat!(
-                "<p>[[table]]<br>\n[[row]]<br>\n[[cell]]A[[/cell]]<br>\n",
-                "[[/row]]<br>\n[[/row]]<br>\n[[/table]]</p>",
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]A[[/cell]]<br />\n",
+                "[[/row]]<br />\n[[/row]]<br />\n[[/table]]</p>",
             ),
         ),
         (
@@ -209,8 +213,8 @@ fn advanced_table_invalid_outer_graph_preserves_complete_source() {
                 "[[cell]]A[[/cell]]\n[[/row]]\n[[/table]]",
             ),
             concat!(
-                "<p>[[table]]<br>\n[[row]]<br>\n[[/cell]]<br>\n",
-                "[[cell]]A[[/cell]]<br>\n[[/row]]<br>\n[[/table]]</p>",
+                "<p>[[table]]<br />\n[[row]]<br />\n[[/cell]]<br />\n",
+                "[[cell]]A[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
             ),
         ),
     ] {

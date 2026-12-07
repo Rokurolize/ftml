@@ -55,12 +55,16 @@ pub enum ImageSize {
 
 impl ImageSize {
     pub(crate) fn parse_wikidot(value: &str) -> Option<Self> {
-        match value {
-            "square" => Some(ImageSize::Square),
-            "thumbnail" => Some(ImageSize::Thumbnail),
-            "small" => Some(ImageSize::Small),
-            "medium" => Some(ImageSize::Medium),
-            _ => None,
+        if value.eq_ignore_ascii_case("square") {
+            Some(ImageSize::Square)
+        } else if value.eq_ignore_ascii_case("thumbnail") {
+            Some(ImageSize::Thumbnail)
+        } else if value.eq_ignore_ascii_case("small") {
+            Some(ImageSize::Small)
+        } else if value.eq_ignore_ascii_case("medium") {
+            Some(ImageSize::Medium)
+        } else {
+            None
         }
     }
 

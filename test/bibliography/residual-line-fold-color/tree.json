@@ -1,0 +1,80 @@
+{
+  "elements": [
+    {
+      "element": "container",
+      "data": {
+        "type": "paragraph",
+        "attributes": {},
+        "elements": [
+          {
+            "element": "text",
+            "data": "Cite"
+          },
+          {
+            "element": "text",
+            "data": " "
+          },
+          {
+            "element": "bibliography-cite",
+            "data": {
+              "label": "a",
+              "brackets": false,
+              "inline": true
+            }
+          },
+          {
+            "element": "text",
+            "data": "."
+          }
+        ]
+      }
+    },
+    {
+      "element": "bibliography-block",
+      "data": {
+        "index": 0,
+        "title": null,
+        "hide": false
+      }
+    }
+  ],
+  "bibliographies": [
+    [
+      [
+        "a",
+        [
+          {
+            "element": "text",
+            "data": "A"
+          }
+        ]
+      ],
+      [
+        "\u0000",
+        [
+          {
+            "element": "color",
+            "data": {
+              "color": "red",
+              "background": false,
+              "elements": [
+                {
+                  "element": "text",
+                  "data": "r1"
+                },
+                {
+                  "element": "line-break"
+                },
+                {
+                  "element": "text",
+                  "data": "r2"
+                }
+              ],
+              "attributes": {}
+            }
+          }
+        ]
+      ]
+    ]
+  ]
+}

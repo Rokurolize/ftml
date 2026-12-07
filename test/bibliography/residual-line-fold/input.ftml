@@ -1,0 +1,8 @@
+Cite ((bibcite a)) ((bibcite b)).
+
+[[bibliography]]
+: a : A
+**r1
+r2**
+: b : B
+[[/bibliography]]

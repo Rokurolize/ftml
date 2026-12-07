@@ -600,10 +600,19 @@ fn parse_fn<'r, 't>(
                     element = text!(" ");
                 }
                 if wikidot_candidate {
+                    fold_bibliography_residual_line_breaks(&mut element);
                     convert_nested_bibliography_items(&mut element, &mut bibliography);
                 }
                 bibliography.add_residual(element);
                 in_residual = true;
+            }
+        }
+    }
+
+    if wikidot_candidate {
+        for (label, residual) in bibliography.slice_mut() {
+            if Bibliography::is_residual(label) {
+                rebuild_bibliography_residual_bracket_links(residual);
             }
         }
     }
@@ -703,6 +712,83 @@ where
             Element::Container(Container::new(ContainerType::Div, contents, attributes))
         })
         .collect()
+}
+
+fn fold_bibliography_residual_line_breaks<'t>(element: &mut Element<'t>) {
+    crate::parsing::inline_scope::visit_children_mut(element, &mut |children| {
+        let mut output = Vec::with_capacity(children.len());
+        for mut child in children.drain(..) {
+            fold_bibliography_residual_line_breaks(&mut child);
+            match child {
+                Element::LineBreak | Element::LineBreaks(_) => output.push(text!(" ")),
+                other => output.push(other),
+            }
+        }
+        *children = output;
+    });
+}
+
+fn rebuild_bibliography_residual_bracket_links<'t>(elements: &mut Vec<Element<'t>>) {
+    for element in elements.iter_mut() {
+        crate::parsing::inline_scope::visit_children_mut(element, &mut |children| {
+            rebuild_bibliography_residual_bracket_links(children);
+        });
+    }
+
+    let mut index = 0;
+    while index + 2 < elements.len() {
+        let bracket_open = matches!(
+            &elements[index],
+            Element::Text(text) if text.as_ref() == "["
+        );
+        let Some(Element::Link {
+            ltype: LinkType::Direct,
+            link: LinkLocation::Url(target),
+            label: LinkLabel::Url,
+            ..
+        }) = elements.get(index + 1)
+        else {
+            index += 1;
+            continue;
+        };
+        if !bracket_open {
+            index += 1;
+            continue;
+        }
+        let target = target.to_string();
+        let mut label = String::new();
+        let mut cursor = index + 2;
+        let mut close = None;
+        while let Some(Element::Text(text)) = elements.get(cursor) {
+            if let Some(before) = text.strip_suffix(']') {
+                label.push_str(before);
+                close = Some(cursor);
+                break;
+            }
+            if text.contains(']') {
+                break;
+            }
+            label.push_str(text);
+            cursor += 1;
+        }
+        let Some(close) = close else {
+            index += 1;
+            continue;
+        };
+        let Some(label) = label.strip_prefix(' ').filter(|label| !label.is_empty())
+        else {
+            index += 1;
+            continue;
+        };
+        let link = Element::Link {
+            ltype: LinkType::Direct,
+            link: LinkLocation::Url(Cow::Owned(target)),
+            label: LinkLabel::Text(Cow::Owned(label.to_owned())),
+            target: None,
+        };
+        elements.splice(index..=close, [link]);
+        index += 1;
+    }
 }
 
 fn convert_nested_bibliography_items<'t>(

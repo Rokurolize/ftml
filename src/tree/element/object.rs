@@ -297,6 +297,9 @@ pub enum Element<'t> {
     FootnoteBlock {
         title: Option<Cow<'t, str>>,
         hide: bool,
+        /// The footnote group this block lists. `None` is the unnamed default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<Cow<'t, str>>,
         #[serde(skip)]
         wikidot_wrappers: Vec<BibliographyScopeWrapper<'t>>,
         #[serde(skip)]
@@ -940,6 +943,7 @@ impl<'t> Element<'t> {
             Element::FootnoteBlock {
                 title,
                 hide,
+                group,
                 wikidot_wrappers,
                 wikidot_inline_suffix,
                 wikidot_inline_prefix,
@@ -947,6 +951,7 @@ impl<'t> Element<'t> {
             } => Element::FootnoteBlock {
                 title: option_string_to_owned(title),
                 hide: *hide,
+                group: option_string_to_owned(group),
                 wikidot_wrappers: wikidot_wrappers
                     .iter()
                     .map(BibliographyScopeWrapper::to_owned)

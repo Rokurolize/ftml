@@ -30,6 +30,7 @@ use crate::tree::{
     BibliographyList, Element, SyntaxTree, elements_require_bounded_tree_stack,
     run_on_bounded_tree_stack, tree_requires_bounded_tree_stack,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 
@@ -156,6 +157,7 @@ impl TextRender {
             settings,
             table_of_contents: &[],
             footnotes: &[],
+            footnote_groups: &[],
             bibliographies,
             equation_numbers,
             wikitext_len,
@@ -192,6 +194,7 @@ impl TextRender {
             partial.wikitext_len,
         );
         ctx.set_title_mode(partial.title);
+        ctx.set_footnote_groups(partial.footnote_groups);
         if let Some(numbers) = partial.equation_numbers {
             ctx.set_title_equation_numbers(numbers);
         }
@@ -267,6 +270,7 @@ struct RenderPartial<'a> {
     settings: &'a WikitextSettings,
     table_of_contents: &'a [Element<'a>],
     footnotes: &'a [Vec<Element<'a>>],
+    footnote_groups: &'a [Option<Cow<'a, str>>],
     bibliographies: &'a BibliographyList<'a>,
     equation_numbers: Option<&'a HashMap<String, NonZeroUsize>>,
     wikitext_len: usize,
@@ -285,6 +289,7 @@ impl<'a> RenderPartial<'a> {
             settings,
             table_of_contents: &tree.table_of_contents,
             footnotes: &tree.footnotes,
+            footnote_groups: &tree.footnote_groups,
             bibliographies: &tree.bibliographies,
             equation_numbers: None,
             wikitext_len: tree.wikitext_len,

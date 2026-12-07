@@ -93,7 +93,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
     assert!(!flag_score, "Footnote reference doesn't allow score flag");
     assert_block_name(&BLOCK_FOOTNOTE, name);
 
-    parser.get_head_none(&BLOCK_FOOTNOTE, in_head)?;
+    let group = parse_footnote_ref_group(parser, in_head)?;
 
     let suppress_wikidot_body_reference = parser.settings().layout.legacy()
         && (wikidot_bare_quote_line_before_footnote(parser, opener_start)
@@ -391,7 +391,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
     } else {
         Vec::new()
     };
-    let index = parser.push_footnote(elements);
+    let index = parser.push_footnote_in_group(group, elements);
     if !row_tail.is_empty() {
         parser.set_footnote_row_tail(index, row_tail);
     }
@@ -445,6 +445,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         reference_elements.push(Element::FootnoteBlock {
             title: None,
             hide: false,
+            group: None,
             wikidot_wrappers: Vec::new(),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
@@ -462,6 +463,46 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         reference_elements.push(text!("]"));
     }
     ok!(reference_elements, errors)
+}
+
+fn parse_footnote_ref_group<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    in_head: bool,
+) -> Result<Option<Cow<'t, str>>, ParseError>
+where
+    'r: 't,
+{
+    if !footnote_ref_head_has_group(parser) {
+        parser.get_head_none(&BLOCK_FOOTNOTE, in_head)?;
+        return Ok(None);
+    }
+
+    let mut arguments = parser.get_head_map_wikidot(&BLOCK_FOOTNOTE, in_head)?;
+    let Some(group) = arguments.get("group") else {
+        return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
+    };
+    let group = (!group.is_empty()).then_some(group);
+    if !arguments.is_empty() || arguments.has_empty_key() {
+        return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
+    }
+    Ok(group)
+}
+
+fn footnote_ref_head_has_group(parser: &Parser<'_, '_>) -> bool {
+    let mut tokens = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .filter(|token| token.token != Token::Whitespace);
+    let Some(first) = tokens.next() else {
+        return false;
+    };
+    first.token == Token::Identifier
+        && first.slice.eq_ignore_ascii_case("group")
+        && tokens
+            .next()
+            .is_some_and(|token| token.token == Token::Equals)
+        && tokens
+            .next()
+            .is_some_and(|token| token.token == Token::DoubleQuote)
 }
 
 fn wikidot_discarded_control_before_footnote(
@@ -1632,11 +1673,14 @@ fn parse_footnote_block<'r, 't>(
         }));
     }
 
-    if parser.settings().layout.legacy() && parser.has_footnote_block() {
+    let mut arguments = parser.get_head_map_wikidot(&BLOCK_FOOTNOTE_BLOCK, in_head)?;
+
+    let group = arguments.get("group").filter(|group| !group.is_empty());
+
+    if parser.settings().layout.legacy() && group.is_none() && parser.has_footnote_block()
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-
-    let mut arguments = parser.get_head_map_wikidot(&BLOCK_FOOTNOTE_BLOCK, in_head)?;
 
     let title_explicit_empty = arguments.is_explicit_empty("title");
     let title = arguments.get("title").map(|title| {
@@ -1664,11 +1708,16 @@ fn parse_footnote_block<'r, 't>(
     let inline_prose = inline_prefix || inline_suffix;
     let tail_attached = footnote_block_tail_attached(parser);
 
-    parser.set_footnote_block();
+    if let Some(group) = &group {
+        parser.set_named_footnote_block(group.clone());
+    } else {
+        parser.set_footnote_block();
+    }
 
     let element = Element::FootnoteBlock {
         title,
         hide,
+        group,
         wikidot_wrappers: Vec::new(),
         wikidot_inline_suffix: inline_suffix,
         wikidot_inline_prefix: inline_prefix,
@@ -2076,6 +2125,85 @@ mod tests {
         assert_eq!(html.matches("class=\"footnotes-footer\"").count(), 1);
         assert!(html.contains("Beta<sup class=\"footnoteref\""), "{html}");
         assert!(html.contains("<br />\n[[footnoteblock]]</p>"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_named_footnote_groups_number_independently() {
+        let (html, errors) = render_wikidot(
+            "a[[footnote]]d1[[/footnote]] b[[footnote group=\"g\"]]t1[[/footnote]] c[[footnote group=\"g\"]]t2[[/footnote]]\n\n[[footnoteblock]]\n\n[[footnoteblock group=\"g\"]]",
+        );
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(html.contains(r#"id="footnote-1""#), "{html}");
+        assert!(html.contains(r#"id="footnote-g-1""#), "{html}");
+        assert!(html.contains(r#"id="footnote-g-2""#), "{html}");
+        assert!(html.contains(">1</a>. d1"), "{html}");
+        assert!(html.contains(">1</a>. t1"), "{html}");
+        assert!(html.contains(">2</a>. t2"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_named_group_without_block_gets_an_auto_block() {
+        let (html, errors) = render_wikidot(
+            "a[[footnote group=\"g\"]]t1[[/footnote]] b[[footnote]]d1[[/footnote]]",
+        );
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(html.contains(r#"id="footnote-g-1""#), "{html}");
+        assert!(html.contains(">1</a>. t1"), "{html}");
+        assert!(html.contains(r#"id="footnote-1""#), "{html}");
+        assert!(html.contains(">1</a>. d1"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_empty_named_block_renders_nothing() {
+        let (html, errors) = render_wikidot(
+            "a[[footnote]]d1[[/footnote]]\n\n[[footnoteblock group=\"empty\"]]\n\n[[footnoteblock]]",
+        );
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html.matches("class=\"footnotes-footer\"").count(),
+            1,
+            "{html}"
+        );
+        assert!(html.contains(r#"id="footnote-1""#), "{html}");
+        assert!(!html.contains("footnote-empty"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_empty_group_name_uses_the_default_group() {
+        let (html, errors) = render_wikidot(
+            "a[[footnote group=\"\"]]d1[[/footnote]]\n\n[[footnoteblock]]",
+        );
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(html.contains(r#"id="footnote-1""#), "{html}");
+        assert!(!html.contains("footnote---"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_unknown_footnote_ref_arguments_stay_literal() {
+        let (html, errors) =
+            render_wikidot("[[footnote group=\"g\" label=\"x\"]]n[[/footnote]]");
+
+        assert!(!errors.is_empty(), "{html}");
+        assert!(html.contains("[[footnote"), "{html}");
+        assert!(!html.contains("footnotes-footer"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_footnote_group_requires_a_quoted_value() {
+        for source in [
+            "[[footnote group]]n[[/footnote]]",
+            "[[footnote group=g]]n[[/footnote]]",
+            "[[footnote group = \"g\"]]n[[/footnote]]",
+        ] {
+            let (html, errors) = render_wikidot(source);
+            assert!(!errors.is_empty(), "{source}: {html}");
+            assert!(html.contains("[[footnote"), "{source}: {html}");
+            assert!(!html.contains("footnotes-footer"), "{source}: {html}");
+        }
     }
 
     #[test]

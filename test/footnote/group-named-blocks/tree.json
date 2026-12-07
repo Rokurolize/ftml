@@ -1,0 +1,105 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "alpha"
+                    },
+                    {
+                        "element": "footnote",
+                        "data": 1
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "beta"
+                    },
+                    {
+                        "element": "footnote",
+                        "data": 2
+                    }
+                ]
+            }
+        },
+        {
+            "element": "footnote-block",
+            "data": {
+                "title": null,
+                "hide": false
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "translation"
+                    },
+                    {
+                        "element": "footnote",
+                        "data": 3
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "footnote",
+                        "data": 4
+                    }
+                ]
+            }
+        },
+        {
+            "element": "footnote-block",
+            "data": {
+                "title": null,
+                "hide": false,
+                "group": "translation"
+            }
+        }
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "text",
+                "data": "one"
+            }
+        ],
+        [
+            {
+                "element": "text",
+                "data": "two"
+            }
+        ],
+        [
+            {
+                "element": "text",
+                "data": "t1"
+            }
+        ],
+        [
+            {
+                "element": "text",
+                "data": "t2"
+            }
+        ]
+    ],
+    "footnote-groups": [
+        null,
+        null,
+        "translation",
+        "translation"
+    ]
+}

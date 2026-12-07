@@ -19,6 +19,7 @@
  */
 
 use super::{BibliographyList, Element, ListItem, PartialElement};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 
@@ -32,8 +33,10 @@ pub(crate) struct WikidotEquationOrder {
 pub(crate) fn wikidot_equation_order<'t>(
     elements: &[Element<'t>],
     footnotes: &[Vec<Element<'t>>],
+    footnote_groups: &[Option<Cow<'t, str>>],
     bibliographies: &BibliographyList<'t>,
     needs_footnote_block: bool,
+    needs_group_footnote_blocks: &[Cow<'t, str>],
 ) -> WikidotEquationOrder {
     let mut order = WikidotEquationOrder {
         named: HashMap::new(),
@@ -41,24 +44,69 @@ pub(crate) fn wikidot_equation_order<'t>(
         next: NonZeroUsize::new(1).unwrap(),
     };
     let mut footnote_walked = vec![false; footnotes.len()];
-    order.walk_slices(&[elements], footnotes, bibliographies, &mut footnote_walked);
+    order.walk_slices(
+        &[elements],
+        footnotes,
+        footnote_groups,
+        bibliographies,
+        &mut footnote_walked,
+    );
     if needs_footnote_block {
-        let bodies: Vec<&[Element]> = footnotes
-            .iter()
-            .zip(&footnote_walked)
-            .filter(|(_, walked)| !**walked)
-            .map(|(body, _)| body.as_slice())
-            .collect();
-        order.walk_slices(&bodies, footnotes, bibliographies, &mut footnote_walked);
+        order.walk_remaining_group(
+            footnotes,
+            footnote_groups,
+            bibliographies,
+            &mut footnote_walked,
+            None,
+        );
+    }
+    for group in needs_group_footnote_blocks {
+        order.walk_remaining_group(
+            footnotes,
+            footnote_groups,
+            bibliographies,
+            &mut footnote_walked,
+            Some(group.as_ref()),
+        );
     }
     order
 }
 
 impl WikidotEquationOrder {
+    fn walk_remaining_group<'t>(
+        &mut self,
+        footnotes: &[Vec<Element<'t>>],
+        footnote_groups: &[Option<Cow<'t, str>>],
+        bibliographies: &BibliographyList<'t>,
+        footnote_walked: &mut [bool],
+        group: Option<&str>,
+    ) {
+        let bodies: Vec<&[Element]> = footnotes
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| {
+                !footnote_walked[*slot]
+                    && footnote_groups
+                        .get(*slot)
+                        .and_then(|group| group.as_deref())
+                        == group
+            })
+            .map(|(_, body)| body.as_slice())
+            .collect();
+        self.walk_slices(
+            &bodies,
+            footnotes,
+            footnote_groups,
+            bibliographies,
+            footnote_walked,
+        );
+    }
+
     fn walk_slices<'t>(
         &mut self,
         initial: &[&[Element<'t>]],
         footnotes: &[Vec<Element<'t>>],
+        footnote_groups: &[Option<Cow<'t, str>>],
         bibliographies: &BibliographyList<'t>,
         footnote_walked: &mut [bool],
     ) {
@@ -135,14 +183,23 @@ impl WikidotEquationOrder {
                         stack.push((footnotes[number - 1].as_slice(), 0));
                     }
                 }
-                Element::FootnoteBlock { .. } => {
-                    for (body, walked) in
-                        footnotes.iter().zip(footnote_walked.iter_mut()).rev()
+                Element::FootnoteBlock { group, .. } => {
+                    for (slot, (body, walked)) in footnotes
+                        .iter()
+                        .zip(footnote_walked.iter_mut())
+                        .enumerate()
+                        .rev()
                     {
-                        if !*walked {
-                            *walked = true;
-                            stack.push((body.as_slice(), 0));
+                        if *walked {
+                            continue;
                         }
+                        let body_group =
+                            footnote_groups.get(slot).and_then(|group| group.as_deref());
+                        if body_group != group.as_deref() {
+                            continue;
+                        }
+                        *walked = true;
+                        stack.push((body.as_slice(), 0));
                     }
                 }
                 Element::BibliographyBlock {

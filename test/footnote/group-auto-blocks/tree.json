@@ -1,0 +1,74 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "a"
+                    },
+                    {
+                        "element": "footnote",
+                        "data": 1
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "b"
+                    },
+                    {
+                        "element": "footnote",
+                        "data": 2
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "c"
+                    },
+                    {
+                        "element": "footnote",
+                        "data": 3
+                    }
+                ]
+            }
+        }
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "text",
+                "data": "d1"
+            }
+        ],
+        [
+            {
+                "element": "text",
+                "data": "t1"
+            }
+        ],
+        [
+            {
+                "element": "text",
+                "data": "t2"
+            }
+        ]
+    ],
+    "footnote-groups": [
+        null,
+        "trans",
+        "trans"
+    ],
+    "needs-footnote-block": true,
+    "needs-group-footnote-blocks": [
+        "trans"
+    ]
+}

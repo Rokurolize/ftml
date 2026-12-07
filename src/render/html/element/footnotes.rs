@@ -30,10 +30,12 @@ pub fn render_footnote(ctx: &mut HtmlContext, index: usize, broke_anchor: bool) 
         render_missing_footnote(ctx, index);
         return;
     };
-    let id = str!(index);
+    let number = ctx.footnote_group_number(index.get());
+    let id = number.to_string();
+    let prefix = ctx.footnote_index_prefix(index.get());
 
     let footnote_string = ctx.handle().get_message(ctx.language(), "footnote");
-    let label = format!("{footnote_string} {index}.");
+    let label = format!("{footnote_string} {number}.");
 
     let Some(contents) = ctx.get_footnote(index) else {
         render_missing_footnote(ctx, index.get());
@@ -41,8 +43,8 @@ pub fn render_footnote(ctx: &mut HtmlContext, index: usize, broke_anchor: bool) 
     };
 
     if ctx.layout() == Layout::Wikidot {
-        let reference_id = format!("footnoteref-{index}");
-        let footnote_id = format!("footnote-{index}");
+        let reference_id = footnote_anchor_id("footnoteref", prefix, number);
+        let footnote_id = footnote_anchor_id("footnote", prefix, number);
         let onclick = format!("WIKIDOT.page.utils.scrollToReference('{footnote_id}')");
         let emit_anchor = |ctx: &mut HtmlContext| {
             ctx.html()
@@ -66,6 +68,11 @@ pub fn render_footnote(ctx: &mut HtmlContext, index: usize, broke_anchor: bool) 
         return;
     }
 
+    let data_id = match prefix {
+        Some(prefix) => format!("{prefix}-{number}"),
+        None => id.clone(),
+    };
+
     let tooltip_text = (!contents.iter().all(|element| {
         !matches!(element, Element::Partial(_)) && element.paragraph_safe()
     }))
@@ -86,7 +93,7 @@ pub fn render_footnote(ctx: &mut HtmlContext, index: usize, broke_anchor: bool) 
                     "class" => "wj-footnote-ref-marker",
                     "role" => "link",
                     "aria-label" => &label,
-                    "data-id" => &id,
+                    "data-id" => &data_id,
                 ))
                 .contents(&id);
 
@@ -116,6 +123,13 @@ pub fn render_footnote(ctx: &mut HtmlContext, index: usize, broke_anchor: bool) 
     }
 }
 
+fn footnote_anchor_id(base: &str, prefix: Option<&str>, number: usize) -> String {
+    match prefix {
+        Some(prefix) => format!("{base}-{prefix}-{number}"),
+        None => format!("{base}-{number}"),
+    }
+}
+
 fn render_missing_footnote(ctx: &mut HtmlContext, index: usize) {
     warn!("Footnote index out of bounds from gathered footnote list: {index}");
     let message = ctx
@@ -141,11 +155,30 @@ pub fn render_footnote_block(
     ctx: &mut HtmlContext,
     title: Option<&str>,
     wrappers: &[BibliographyScopeWrapper<'_>],
+    group: Option<&str>,
 ) {
     debug!(
-        "Rendering footnote block (title {})",
+        "Rendering footnote block (title {}, group {})",
         title.unwrap_or("<default>"),
+        group.unwrap_or("<default>"),
     );
+
+    let entries: Vec<(usize, Option<String>, &[Element])> = ctx
+        .footnote_group_indices(group)
+        .into_iter()
+        .map(|index| {
+            let contents = ctx
+                .get_footnote(
+                    NonZeroUsize::new(index + 1).expect("footnote indexes are 1-based"),
+                )
+                .expect("footnote index comes from the footnote list");
+            (
+                ctx.footnote_group_number(index + 1),
+                ctx.footnote_index_prefix(index + 1).map(str::to_owned),
+                contents,
+            )
+        })
+        .collect();
 
     let title_default;
     let explicit_empty_title =
@@ -164,10 +197,9 @@ pub fn render_footnote_block(
 
     if ctx.layout() == Layout::Wikidot {
         let title = (explicit_empty_title || !title.is_empty()).then_some(title);
-        let tiers: Vec<Vec<FootnoteRenderTier>> = ctx
-            .footnotes()
+        let tiers: Vec<Vec<FootnoteRenderTier>> = entries
             .iter()
-            .map(|contents| {
+            .map(|(_, _, contents)| {
                 if wrappers.is_empty() {
                     wikidot_footnote_tiers(contents)
                 } else {
@@ -196,14 +228,16 @@ pub fn render_footnote_block(
                             });
                     }
                 }
-                for (index, contents) in ctx.footnotes().iter().enumerate() {
-                    let tiers = &tiers[index];
-                    let index = index + 1;
-                    let id = index.to_string();
-                    let footnote_id = format!("footnote-{index}");
-                    let onclick = format!(
-                        "WIKIDOT.page.utils.scrollToReference('footnoteref-{index}')"
-                    );
+                for (position, (number, prefix, contents)) in entries.iter().enumerate() {
+                    let tiers = &tiers[position];
+                    let number = *number;
+                    let id = number.to_string();
+                    let footnote_id =
+                        footnote_anchor_id("footnote", prefix.as_deref(), number);
+                    let reference_id =
+                        footnote_anchor_id("footnoteref", prefix.as_deref(), number);
+                    let onclick =
+                        format!("WIKIDOT.page.utils.scrollToReference('{reference_id}')");
                     ctx.html()
                         .div()
                         .attr(attr!(
@@ -260,11 +294,11 @@ pub fn render_footnote_block(
                     );
                 }
             });
-        for (index, contents) in ctx.footnotes().iter().enumerate() {
+        for (position, (_, _, contents)) in entries.iter().enumerate() {
             render_wikidot_footnote_tier(
                 ctx,
                 contents,
-                &tiers[index],
+                &tiers[position],
                 FootnoteRenderTier::AfterFootnotesBox,
             );
         }
@@ -281,15 +315,18 @@ pub fn render_footnote_block(
                 .contents(title);
 
             ctx.html().ol().inner(|ctx| {
-                for (index, contents) in ctx.footnotes().iter().enumerate() {
-                    let index = index + 1;
-                    let id = &format!("{index}");
+                for (number, prefix, contents) in &entries {
+                    let number = *number;
+                    let id = match prefix {
+                        Some(prefix) => format!("{prefix}-{number}"),
+                        None => number.to_string(),
+                    };
 
                     ctx.html()
                         .li()
                         .attr(attr!(
                             "class" => "wj-footnote-list-item",
-                            "data-id" => id,
+                            "data-id" => &id,
                         ))
                         .inner(|ctx| {
                             ctx.html()
@@ -300,7 +337,7 @@ pub fn render_footnote_block(
                                     "role" => "link",
                                 ))
                                 .inner(|ctx| {
-                                    str_write!(ctx, "{index}");
+                                    str_write!(ctx, "{number}");
 
                                     ctx.html()
                                         .span()
@@ -311,7 +348,7 @@ pub fn render_footnote_block(
                             ctx.html()
                                 .div()
                                 .attr(attr!("class" => "wj-footnote-list-item-contents"))
-                                .contents(contents);
+                                .contents(*contents);
                         });
                 }
             });

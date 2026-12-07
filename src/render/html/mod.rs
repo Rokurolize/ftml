@@ -232,6 +232,7 @@ impl HtmlRender {
             tree.wikitext_len,
             allowed_code_link_names,
         );
+        ctx.set_footnote_groups(&tree.footnote_groups);
 
         if settings.layout.legacy() {
             preregister_wikidot_equations(&mut ctx, tree);
@@ -265,6 +266,22 @@ fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
             &Element::FootnoteBlock {
                 title: None,
                 hide: false,
+                group: None,
+                wikidot_wrappers: Vec::new(),
+                wikidot_inline_suffix: false,
+                wikidot_inline_prefix: false,
+                wikidot_tail_attached: false,
+            },
+        );
+    }
+
+    for group in &tree.needs_group_footnote_blocks {
+        render_element(
+            ctx,
+            &Element::FootnoteBlock {
+                title: None,
+                hide: false,
+                group: Some(group.clone()),
                 wikidot_wrappers: Vec::new(),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,

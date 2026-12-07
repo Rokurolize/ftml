@@ -253,7 +253,8 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                         ctx.buffer().trim_end_matches([' ', '\t', '\n', '\r']).len();
                     ctx.buffer().truncate(trimmed);
                 }
-                ctx.push_str(&index.index.to_string());
+                let number = ctx.footnote_number(index.index);
+                ctx.push_str(&number.to_string());
             }
         }
         Element::BibliographyCite {
@@ -493,6 +494,7 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
             Element::FootnoteBlock {
                 title: Some(cow!("Notes")),
                 hide: false,
+                group: None,
                 wikidot_wrappers: Vec::new(),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,

@@ -249,7 +249,9 @@ impl Test {
                         html_blocks: Vec::new(),
                         code_blocks: Vec::new(),
                         footnotes: Vec::new(),
+                        footnote_groups: Vec::new(),
                         needs_footnote_block: true,
+                        needs_group_footnote_blocks: Vec::new(),
                         bibliographies: BibliographyList::new(),
                         wikitext_len: 0,
                     }

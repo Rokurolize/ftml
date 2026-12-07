@@ -96,6 +96,10 @@ where
 
     table_of_contents: &'e [Element<'t>],
     footnotes: &'e [Vec<Element<'t>>],
+    footnote_groups: &'e [Option<Cow<'t, str>>],
+    footnote_group_numbers: Vec<usize>,
+    footnote_group_prefixes: Vec<Option<String>>,
+    named_group_prefixes: HashMap<String, String>,
     bibliographies: &'e BibliographyList<'t>,
 
     pages_exists: HashMap<PageRef, bool>,
@@ -139,6 +143,36 @@ impl fmt::Debug for HtmlContext<'_, '_, '_, '_> {
             .field("settings", &self.settings)
             .finish_non_exhaustive()
     }
+}
+
+fn sanitize_footnote_group_prefix(group: &str, used: &mut HashSet<String>) -> String {
+    let mut slug = String::new();
+    let mut pending_dash = false;
+    for character in group.chars() {
+        if character.is_alphanumeric() || character == '_' || character == '-' {
+            if pending_dash && !slug.is_empty() {
+                slug.push('-');
+            }
+            pending_dash = false;
+            slug.push(character);
+        } else {
+            pending_dash = true;
+        }
+    }
+
+    let base = if slug.is_empty() {
+        String::from("group")
+    } else {
+        slug
+    };
+    let mut prefix = base.clone();
+    let mut suffix = 2usize;
+    while used.contains(&prefix) {
+        prefix = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    used.insert(prefix.clone());
+    prefix
 }
 
 impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
@@ -247,6 +281,10 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             variables: VariableScopes::new(),
             table_of_contents,
             footnotes,
+            footnote_groups: &[],
+            footnote_group_numbers: Vec::new(),
+            footnote_group_prefixes: Vec::new(),
+            named_group_prefixes: HashMap::new(),
             bibliographies,
             pages_exists: HashMap::new(),
             table_of_contents_html_range: None,
@@ -374,6 +412,77 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     #[inline]
     pub fn footnotes(&self) -> &'e [Vec<Element<'t>>] {
         self.footnotes
+    }
+
+    pub fn set_footnote_groups(&mut self, groups: &'e [Option<Cow<'t, str>>]) {
+        self.footnote_groups = groups;
+        self.footnote_group_numbers.clear();
+        self.footnote_group_prefixes.clear();
+        self.named_group_prefixes.clear();
+        if groups.len() != self.footnotes.len() {
+            return;
+        }
+
+        let mut used_prefixes = HashSet::new();
+        let mut named_numbers: HashMap<String, usize> = HashMap::new();
+        let mut default_number = 0usize;
+        for group in groups.iter() {
+            match group {
+                None => {
+                    default_number += 1;
+                    self.footnote_group_numbers.push(default_number);
+                    self.footnote_group_prefixes.push(None);
+                }
+                Some(group) => {
+                    let prefix = match self.named_group_prefixes.get(group.as_ref()) {
+                        Some(prefix) => prefix.clone(),
+                        None => {
+                            let prefix = sanitize_footnote_group_prefix(
+                                group.as_ref(),
+                                &mut used_prefixes,
+                            );
+                            self.named_group_prefixes
+                                .insert(group.to_string(), prefix.clone());
+                            prefix
+                        }
+                    };
+                    let number = named_numbers
+                        .entry(group.to_string())
+                        .and_modify(|number| *number += 1)
+                        .or_insert(1);
+                    self.footnote_group_numbers.push(*number);
+                    self.footnote_group_prefixes.push(Some(prefix));
+                }
+            }
+        }
+    }
+
+    pub fn footnote_group(&self, index_zero: usize) -> Option<&str> {
+        if self.footnote_groups.len() != self.footnotes.len() {
+            return None;
+        }
+        self.footnote_groups
+            .get(index_zero)
+            .and_then(|group| group.as_deref())
+    }
+
+    pub fn footnote_group_number(&self, index_one: usize) -> usize {
+        self.footnote_group_numbers
+            .get(index_one.saturating_sub(1))
+            .copied()
+            .unwrap_or(index_one)
+    }
+
+    pub fn footnote_index_prefix(&self, index_one: usize) -> Option<&str> {
+        self.footnote_group_prefixes
+            .get(index_one.saturating_sub(1))
+            .and_then(|prefix| prefix.as_deref())
+    }
+
+    pub fn footnote_group_indices(&self, group: Option<&str>) -> Vec<usize> {
+        (0..self.footnotes.len())
+            .filter(|index| self.footnote_group(*index) == group)
+            .collect()
     }
 
     #[inline]

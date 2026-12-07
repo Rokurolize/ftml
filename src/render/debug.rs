@@ -51,7 +51,12 @@ fn debug_render() {
         vec![],
         (vec![], vec![]),
         vec![],
-        (vec![], true),
+        crate::tree::FootnoteTreeData {
+            footnotes: vec![],
+            footnote_groups: vec![],
+            needs_footnote_block: true,
+            needs_group_footnote_blocks: vec![],
+        },
         BibliographyList::new(),
         0,
     );

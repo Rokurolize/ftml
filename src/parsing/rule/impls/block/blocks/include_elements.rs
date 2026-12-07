@@ -60,6 +60,7 @@ fn parse_fn<'r, 't>(
     let mut code_blocks = included.code_blocks;
     let mut table_of_contents_depths = included.table_of_contents_depths;
     let mut footnotes = included.footnotes;
+    let mut footnote_groups = included.footnote_groups;
     let has_footnote_block = included.has_footnote_block;
     let mut bibliographies = included.bibliographies;
 
@@ -75,8 +76,9 @@ fn parse_fn<'r, 't>(
     let code = &mut code_blocks;
     let toc = &mut table_of_contents_depths;
     let notes = &mut footnotes;
+    let note_groups = &mut footnote_groups;
     let bibs = &mut bibliographies;
-    parser.append_shared_items(html, code, toc, notes, bibs);
+    parser.append_shared_items(html, code, toc, notes, note_groups, bibs);
 
     let variables: crate::tree::VariableMap<'t> =
         variables.to_hash_map().into_iter().collect();
@@ -129,7 +131,9 @@ fn include_page<'r, 't>(
         table_of_contents_depths: Vec::new(),
         toc_label_elements: Vec::new(),
         footnotes: Vec::new(),
+        footnote_groups: Vec::new(),
         has_footnote_block: std::convert::identity(has_footnote_block),
+        named_footnote_block_groups: Vec::new(),
         wikidot_row_suffix: false,
         bibliographies: Default::default(),
     })

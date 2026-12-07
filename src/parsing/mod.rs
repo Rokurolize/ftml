@@ -76,8 +76,8 @@ use crate::render::{SHARED_HANDLE, UserInfoResolver};
 use crate::settings::WikitextSettings;
 use crate::tokenizer::Tokenization;
 use crate::tree::{
-    AttributeMap, BibliographyList, CodeBlock, ContainerType, Element, LinkLabel,
-    LinkLocation, LinkType, ListItem, ListType, SyntaxTree,
+    AttributeMap, BibliographyList, CodeBlock, ContainerType, Element, FootnoteTreeData,
+    LinkLabel, LinkLocation, LinkType, ListItem, ListType, SyntaxTree,
 };
 use std::borrow::Cow;
 
@@ -529,11 +529,17 @@ where
         Ok(success) => {
             let needs_footnote_block =
                 !parsed.footnotes.is_empty() && !parsed.has_footnote_block;
+            let needs_group_footnote_blocks = missing_group_footnote_blocks(
+                &parsed.footnote_groups,
+                &parsed.named_footnote_block_groups,
+            );
             crate::tree::wikidot_equation_order(
                 &success.item,
                 &parsed.footnotes,
+                &parsed.footnote_groups,
                 &parsed.bibliographies,
                 needs_footnote_block,
+                &needs_group_footnote_blocks,
             )
             .named
         }
@@ -549,7 +555,17 @@ where
         &parsed.bibliographies,
     );
     let mut footnotes = parsed.footnotes;
+    let footnote_groups = parsed.footnote_groups;
     let mut has_footnote_block = parsed.has_footnote_block;
+    let needs_group_footnote_blocks = missing_group_footnote_blocks(
+        &footnote_groups,
+        &parsed.named_footnote_block_groups,
+    );
+    let footnote_groups = if footnote_groups.iter().any(Option::is_some) {
+        footnote_groups
+    } else {
+        Vec::new()
+    };
     let mut bibliographies = parsed.bibliographies;
     let has_generated = tokenization.has_generated();
     let has_suppression_seam_candidate = tokenization.tokens().iter().any(|token| {
@@ -739,7 +755,12 @@ where
                 errors,
                 (html_blocks, code_blocks),
                 table_of_contents,
-                (footnotes, needs_footnote_block),
+                FootnoteTreeData {
+                    footnotes,
+                    footnote_groups,
+                    needs_footnote_block,
+                    needs_group_footnote_blocks,
+                },
                 bibliographies,
                 tokenization.full_text().len(),
             )
@@ -751,7 +772,9 @@ where
             let errors = vec![error];
             let table_of_contents = vec![];
             let footnotes = vec![];
+            let footnote_groups = vec![];
             let needs_footnote_block = true;
+            let needs_group_footnote_blocks = vec![];
             let bibliographies = BibliographyList::new();
 
             SyntaxTree::from_element_result(
@@ -759,7 +782,12 @@ where
                 errors,
                 (html_blocks, code_blocks),
                 table_of_contents,
-                (footnotes, needs_footnote_block),
+                FootnoteTreeData {
+                    footnotes,
+                    footnote_groups,
+                    needs_footnote_block,
+                    needs_group_footnote_blocks,
+                },
                 bibliographies,
                 tokenization.full_text().len(),
             )
@@ -1761,7 +1789,9 @@ where
     let table_of_contents_depths = parser.remove_table_of_contents();
     let toc_label_elements = parser.remove_toc_label_elements();
     let footnotes = parser.remove_footnotes();
+    let footnote_groups = parser.remove_footnote_groups();
     let has_footnote_block = parser.has_footnote_block();
+    let named_footnote_block_groups = parser.named_footnote_block_groups();
     let bibliographies = parser.remove_bibliographies();
     let wikidot_row_suffix = parser.wikidot_row_suffix_at().is_some();
 
@@ -1772,7 +1802,9 @@ where
         table_of_contents_depths,
         toc_label_elements,
         footnotes,
+        footnote_groups,
         has_footnote_block,
+        named_footnote_block_groups,
         bibliographies,
         wikidot_row_suffix,
     }
@@ -2124,8 +2156,14 @@ pub struct UnstructuredParseResult<'r, 't> {
     /// they make the contents of one footnote.
     pub footnotes: Vec<Vec<Element<'t>>>,
 
-    /// Whether a footnote block was placed during parsing.
+    /// The group each footnote entry belongs to, aligned with `footnotes`.
+    pub footnote_groups: Vec<Option<Cow<'t, str>>>,
+
+    /// Whether a default-group footnote block was placed during parsing.
     pub has_footnote_block: bool,
+
+    /// Named groups that had a footnote block placed during parsing.
+    pub named_footnote_block_groups: Vec<Cow<'t, str>>,
 
     #[serde(default)]
     pub wikidot_row_suffix: bool,
@@ -2134,6 +2172,22 @@ pub struct UnstructuredParseResult<'r, 't> {
     ///
     /// See `src/tree/bibliography.rs`.
     pub bibliographies: BibliographyList<'t>,
+}
+
+fn missing_group_footnote_blocks<'t>(
+    groups: &[Option<Cow<'t, str>>],
+    blocked: &[Cow<'t, str>],
+) -> Vec<Cow<'t, str>> {
+    let mut missing: Vec<Cow<'t, str>> = Vec::new();
+    for group in groups.iter().flatten() {
+        if blocked.iter().any(|blocked| blocked == group)
+            || missing.iter().any(|missing| missing == group)
+        {
+            continue;
+        }
+        missing.push(group.clone());
+    }
+    missing
 }
 
 fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {

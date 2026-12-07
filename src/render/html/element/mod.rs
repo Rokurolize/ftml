@@ -448,11 +448,15 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::FootnoteBlock {
             title,
             hide,
+            group,
             wikidot_wrappers,
             ..
         } => {
-            if (ctx.layout().legacy() || !*hide) && !ctx.footnotes().is_empty() {
-                render_footnote_block(ctx, ref_cow!(title), wikidot_wrappers);
+            let group = group.as_deref();
+            if (ctx.layout().legacy() || !*hide)
+                && !ctx.footnote_group_indices(group).is_empty()
+            {
+                render_footnote_block(ctx, ref_cow!(title), wikidot_wrappers, group);
             }
         }
         Element::BibliographyCite {

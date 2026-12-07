@@ -700,8 +700,10 @@ pub fn preregister_wikidot_equations(ctx: &mut HtmlContext, tree: &SyntaxTree) {
     let order = crate::tree::wikidot_equation_order(
         &tree.elements,
         ctx.footnotes(),
+        &tree.footnote_groups,
         &tree.bibliographies,
         tree.needs_footnote_block,
+        &tree.needs_group_footnote_blocks,
     );
     for (name, index) in order.named {
         ctx.register_named_equation(&name, index);

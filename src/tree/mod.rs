@@ -320,6 +320,13 @@ pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER: &str =
 use std::borrow::Cow;
 use std::collections::HashSet;
 
+pub(crate) struct FootnoteTreeData<'t> {
+    pub footnotes: Vec<Vec<Element<'t>>>,
+    pub footnote_groups: Vec<Option<Cow<'t, str>>>,
+    pub needs_footnote_block: bool,
+    pub needs_group_footnote_blocks: Vec<Cow<'t, str>>,
+}
+
 #[derive(Deserialize, Debug, Default)]
 #[serde(rename_all = "kebab-case")]
 pub struct SyntaxTree<'t> {
@@ -337,8 +344,18 @@ pub struct SyntaxTree<'t> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footnotes: Vec<Vec<Element<'t>>>,
 
+    /// The group each entry in `footnotes` belongs to, positionally aligned.
+    /// `None` is the unnamed default group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footnote_groups: Vec<Option<Cow<'t, str>>>,
+
     #[serde(default, skip_serializing_if = "Not::not")]
     pub needs_footnote_block: bool,
+
+    /// Named groups that have references but no explicit `[[footnoteblock]]`,
+    /// in first-reference order. Each gets an automatically appended block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs_group_footnote_blocks: Vec<Cow<'t, str>>,
 
     #[serde(default, skip_serializing_if = "BibliographyList::is_empty")]
     pub bibliographies: BibliographyList<'t>,
@@ -354,7 +371,9 @@ impl PartialEq for SyntaxTree<'_> {
             && self.html_blocks == other.html_blocks
             && self.code_blocks == other.code_blocks
             && self.footnotes == other.footnotes
+            && self.footnote_groups == other.footnote_groups
             && self.needs_footnote_block == other.needs_footnote_block
+            && self.needs_group_footnote_blocks == other.needs_group_footnote_blocks
             && self.bibliographies == other.bibliographies
     }
 }
@@ -373,7 +392,9 @@ impl serde::Serialize for SyntaxTree<'_> {
         field_count += usize::from(!self.html_blocks.is_empty());
         field_count += usize::from(!self.code_blocks.is_empty());
         field_count += usize::from(!self.footnotes.is_empty());
+        field_count += usize::from(!self.footnote_groups.is_empty());
         field_count += usize::from(self.needs_footnote_block);
+        field_count += usize::from(!self.needs_group_footnote_blocks.is_empty());
         field_count += usize::from(!self.bibliographies.is_empty());
 
         let serializer = serde_stacker::Serializer::new(serializer);
@@ -391,8 +412,17 @@ impl serde::Serialize for SyntaxTree<'_> {
         if !self.footnotes.is_empty() {
             state.serialize_field("footnotes", &self.footnotes)?;
         }
+        if !self.footnote_groups.is_empty() {
+            state.serialize_field("footnote-groups", &self.footnote_groups)?;
+        }
         if self.needs_footnote_block {
             state.serialize_field("needs-footnote-block", &self.needs_footnote_block)?;
+        }
+        if !self.needs_group_footnote_blocks.is_empty() {
+            state.serialize_field(
+                "needs-group-footnote-blocks",
+                &self.needs_group_footnote_blocks,
+            )?;
         }
         if !self.bibliographies.is_empty() {
             state.serialize_field("bibliographies", &self.bibliographies)?;
@@ -419,7 +449,9 @@ impl<'t> SyntaxTree<'t> {
             html_blocks: self.html_blocks.clone(),
             code_blocks: self.code_blocks.clone(),
             footnotes: self.footnotes.clone(),
+            footnote_groups: self.footnote_groups.clone(),
             needs_footnote_block: self.needs_footnote_block,
+            needs_group_footnote_blocks: self.needs_group_footnote_blocks.clone(),
             bibliographies: self.bibliographies.clone(),
             wikitext_len: self.wikitext_len,
         }
@@ -430,17 +462,25 @@ impl<'t> SyntaxTree<'t> {
         errors: Vec<ParseError>,
         (html_blocks, code_blocks): (Vec<Cow<'t, str>>, Vec<CodeBlock<'t>>),
         table_of_contents: Vec<Element<'t>>,
-        (footnotes, needs_footnote_block): (Vec<Vec<Element<'t>>>, bool),
+        footnote_data: FootnoteTreeData<'t>,
         bibliographies: BibliographyList<'t>,
         wikitext_len: usize,
     ) -> ParseOutcome<Self> {
+        let FootnoteTreeData {
+            footnotes,
+            footnote_groups,
+            needs_footnote_block,
+            needs_group_footnote_blocks,
+        } = footnote_data;
         let tree = SyntaxTree {
             elements,
             table_of_contents,
             html_blocks,
             code_blocks,
             footnotes,
+            footnote_groups,
             needs_footnote_block,
+            needs_group_footnote_blocks,
             bibliographies,
             wikitext_len,
         };
@@ -472,7 +512,17 @@ impl<'t> SyntaxTree<'t> {
                 .map(|code| code.to_owned())
                 .collect(),
             footnotes: elements_lists_to_owned(&self.footnotes),
+            footnote_groups: self
+                .footnote_groups
+                .iter()
+                .map(|group| group.as_ref().map(|group| string_to_owned(group)))
+                .collect(),
             needs_footnote_block: self.needs_footnote_block,
+            needs_group_footnote_blocks: self
+                .needs_group_footnote_blocks
+                .iter()
+                .map(|group| string_to_owned(group))
+                .collect(),
             bibliographies: self.bibliographies.to_owned(),
             wikitext_len: self.wikitext_len,
         }
@@ -674,6 +724,30 @@ mod deep_stack_tests {
                 "html-blocks": ["<b>x</b>"],
                 "needs-footnote-block": true,
             }),
+        );
+    }
+
+    #[test]
+    fn syntax_tree_serialization_adds_footnote_group_fields_only_when_named() {
+        let mut tree = SyntaxTree {
+            footnotes: vec![vec![text!("body")]],
+            wikitext_len: 0,
+            ..SyntaxTree::default()
+        };
+        assert!(
+            serde_json::to_value(&tree)
+                .expect("serialize default-group footnotes")
+                .get("footnote-groups")
+                .is_none(),
+        );
+
+        tree.footnote_groups = vec![Some(cow!("g"))];
+        tree.needs_group_footnote_blocks = vec![cow!("g")];
+        let value = serde_json::to_value(&tree).expect("serialize named footnote group");
+        assert_eq!(value["footnote-groups"], serde_json::json!(["g"]));
+        assert_eq!(
+            value["needs-group-footnote-blocks"],
+            serde_json::json!(["g"]),
         );
     }
 

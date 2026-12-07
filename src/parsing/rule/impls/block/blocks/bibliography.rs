@@ -394,6 +394,7 @@ fn parse_fn<'r, 't>(
         bibliography.add_residual(Element::FootnoteBlock {
             title: None,
             hide: false,
+            group: None,
             wikidot_wrappers: Vec::new(),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
@@ -616,6 +617,7 @@ fn parse_fn<'r, 't>(
         bibliography.add_residual(Element::FootnoteBlock {
             title: None,
             hide: false,
+            group: None,
             wikidot_wrappers: Vec::new(),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,

@@ -23,6 +23,7 @@ use crate::non_empty_vec::NonEmptyVec;
 use crate::render::{Handle, SHARED_HANDLE, UserInfoResolver};
 use crate::settings::WikitextSettings;
 use crate::tree::{Bibliography, BibliographyList, Element, VariableScopes};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::{self, Write};
 use std::mem;
@@ -51,6 +52,7 @@ where
 
     table_of_contents: &'e [Element<'t>],
     footnotes: &'e [Vec<Element<'t>>],
+    footnote_groups: &'e [Option<Cow<'t, str>>],
     bibliographies: &'e BibliographyList<'t>,
 
     prefixes: Vec<&'static str>,
@@ -91,6 +93,7 @@ where
             variables: VariableScopes::new(),
             table_of_contents,
             footnotes,
+            footnote_groups: &[],
             bibliographies,
             prefixes: Vec::new(),
             list_depths: NonEmptyVec::new(1),
@@ -108,6 +111,24 @@ where
         numbers: &'e HashMap<String, NonZeroUsize>,
     ) {
         self.title_equation_numbers = Some(numbers);
+    }
+
+    pub fn set_footnote_groups(&mut self, groups: &'e [Option<Cow<'t, str>>]) {
+        self.footnote_groups = groups;
+    }
+
+    pub fn footnote_number(&self, index_one: usize) -> usize {
+        let index = index_one.saturating_sub(1);
+        if self.footnote_groups.len() != self.footnotes.len() {
+            return index_one;
+        }
+        let Some(group) = self.footnote_groups.get(index) else {
+            return index_one;
+        };
+        self.footnote_groups[..=index]
+            .iter()
+            .filter(|candidate| *candidate == group)
+            .count()
     }
 
     #[inline]

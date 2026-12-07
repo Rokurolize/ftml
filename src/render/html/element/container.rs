@@ -703,7 +703,12 @@ fn internal_ftml_markers_never_emit_as_html_attributes() {
                 vec![],
                 (vec![], vec![]),
                 vec![],
-                (vec![], false),
+                crate::tree::FootnoteTreeData {
+                    footnotes: vec![],
+                    footnote_groups: vec![],
+                    needs_footnote_block: false,
+                    needs_group_footnote_blocks: vec![],
+                },
                 BibliographyList::new(),
                 0,
             )

@@ -774,9 +774,7 @@ pub struct Parser<'r, 't> {
 
     code_blocks: Rc<RefCell<Vec<CodeBlock<'t>>>>,
 
-    footnotes: Rc<RefCell<Vec<Vec<Element<'t>>>>>,
-    footnote_row_tails: Rc<RefCell<Vec<Vec<Element<'t>>>>>,
-
+    footnotes: Rc<RefCell<FootnoteRegistry<'t>>>,
     bibliographies: Rc<RefCell<BibliographyList<'t>>>,
 
     quote_scan_cache: Rc<RefCell<BTreeMap<QuoteScanKey, QuoteScanOutcome>>>,
@@ -1068,8 +1066,7 @@ impl<'r, 't> Parser<'r, 't> {
             table_of_contents: Rc::new(RefCell::new(Default::default())),
             html_blocks: make_shared_vec(),
             code_blocks: make_shared_vec(),
-            footnotes: make_shared_vec(),
-            footnote_row_tails: make_shared_vec(),
+            footnotes: Rc::new(RefCell::new(FootnoteRegistry::new())),
             bibliographies: Rc::new(RefCell::new(BibliographyList::new())),
             quote_scan_cache: Rc::new(RefCell::new(BTreeMap::new())),
             shared_parse_store: Rc::new({
@@ -5323,13 +5320,23 @@ impl<'r, 't> Parser<'r, 't> {
         self.has_footnote_block = true;
     }
 
+    pub fn set_named_footnote_block(&mut self, group: Cow<'t, str>) {
+        self.footnotes.borrow_mut().named_block_groups.push(group);
+    }
+
+    pub fn named_footnote_block_groups(&self) -> Vec<Cow<'t, str>> {
+        self.footnotes.borrow().named_block_groups.clone()
+    }
+
     pub fn get_mutable_state(&self) -> ParserMutableState {
+        let footnotes = self.footnotes.borrow();
         ParserMutableState {
-            footnote_index: self.footnotes.borrow().len(),
+            footnote_index: footnotes.bodies.len(),
             html_block_index: self.html_blocks.borrow().len(),
             code_block_index: self.code_blocks.borrow().len(),
             table_of_contents_index: self.table_of_contents.borrow().entries.len(),
             bibliography_index: self.bibliographies.borrow().next_index(),
+            named_footnote_block_index: footnotes.named_block_groups.len(),
             has_footnote_block: self.has_footnote_block,
         }
     }
@@ -5342,13 +5349,19 @@ impl<'r, 't> Parser<'r, 't> {
             code_block_index,
             table_of_contents_index,
             bibliography_index,
+            named_footnote_block_index,
             has_footnote_block,
         }: ParserMutableState,
     ) {
-        self.footnotes.borrow_mut().truncate(footnote_index);
-        self.footnote_row_tails
-            .borrow_mut()
-            .truncate(footnote_index);
+        {
+            let mut footnotes = self.footnotes.borrow_mut();
+            footnotes.bodies.truncate(footnote_index);
+            footnotes.groups.truncate(footnote_index);
+            footnotes.row_tails.truncate(footnote_index);
+            footnotes
+                .named_block_groups
+                .truncate(named_footnote_block_index);
+        }
         self.html_blocks.borrow_mut().truncate(html_block_index);
         self.code_blocks.borrow_mut().truncate(code_block_index);
         let mut table_of_contents = self.table_of_contents.borrow_mut();
@@ -5360,9 +5373,12 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn snapshot_shared_registries(&self) -> SharedRegistries<'t> {
+        let footnotes = self.footnotes.borrow();
         SharedRegistries {
-            footnotes: self.footnotes.borrow().clone(),
-            footnote_row_tails: self.footnote_row_tails.borrow().clone(),
+            footnotes: footnotes.bodies.clone(),
+            footnote_groups: footnotes.groups.clone(),
+            footnote_row_tails: footnotes.row_tails.clone(),
+            named_footnote_block_groups: footnotes.named_block_groups.clone(),
             html_blocks: self.html_blocks.borrow().clone(),
             code_blocks: self.code_blocks.borrow().clone(),
             table_of_contents: self.table_of_contents.borrow().entries.clone(),
@@ -5372,8 +5388,13 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn restore_shared_registries(&self, snapshot: SharedRegistries<'t>) {
-        *self.footnotes.borrow_mut() = snapshot.footnotes;
-        *self.footnote_row_tails.borrow_mut() = snapshot.footnote_row_tails;
+        {
+            let mut footnotes = self.footnotes.borrow_mut();
+            footnotes.bodies = snapshot.footnotes;
+            footnotes.groups = snapshot.footnote_groups;
+            footnotes.row_tails = snapshot.footnote_row_tails;
+            footnotes.named_block_groups = snapshot.named_footnote_block_groups;
+        }
         *self.html_blocks.borrow_mut() = snapshot.html_blocks;
         *self.code_blocks.borrow_mut() = snapshot.code_blocks;
         let mut table_of_contents = self.table_of_contents.borrow_mut();
@@ -5386,8 +5407,11 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         snapshot: &SharedRegistries<'t>,
     ) -> bool {
-        *self.footnotes.borrow() != snapshot.footnotes
-            || *self.footnote_row_tails.borrow() != snapshot.footnote_row_tails
+        let footnotes = self.footnotes.borrow();
+        footnotes.bodies != snapshot.footnotes
+            || footnotes.groups != snapshot.footnote_groups
+            || footnotes.row_tails != snapshot.footnote_row_tails
+            || footnotes.named_block_groups != snapshot.named_footnote_block_groups
             || *self.html_blocks.borrow() != snapshot.html_blocks
             || *self.code_blocks.borrow() != snapshot.code_blocks
             || self.table_of_contents.borrow().entries != snapshot.table_of_contents
@@ -5465,37 +5489,54 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub fn push_footnote(&mut self, contents: Vec<Element<'t>>) -> usize {
+        self.push_footnote_in_group(None, contents)
+    }
+
+    pub fn push_footnote_in_group(
+        &mut self,
+        group: Option<Cow<'t, str>>,
+        contents: Vec<Element<'t>>,
+    ) -> usize {
         let mut footnotes = self.footnotes.borrow_mut();
-        footnotes.push(contents);
-        self.footnote_row_tails.borrow_mut().push(Vec::new());
-        footnotes.len()
+        footnotes.bodies.push(contents);
+        footnotes.groups.push(group);
+        footnotes.row_tails.push(Vec::new());
+        footnotes.bodies.len()
     }
 
     pub fn set_footnote_row_tail(&mut self, index: usize, tail: Vec<Element<'t>>) {
         let slot = index.checked_sub(1).expect("footnote indexes are 1-based");
-        self.footnote_row_tails.borrow_mut()[slot] = tail;
+        self.footnotes.borrow_mut().row_tails[slot] = tail;
     }
 
     pub fn footnote_row_tails_flat(&self) -> Vec<Element<'t>> {
-        self.footnote_row_tails
+        self.footnotes
             .borrow()
+            .row_tails
             .iter()
             .flat_map(|tail| tail.iter().cloned())
             .collect()
     }
 
     pub fn footnote_count(&self) -> usize {
-        self.footnotes.borrow().len()
+        self.footnotes.borrow().bodies.len()
     }
 
     pub fn truncate_footnotes(&mut self, count: usize) {
-        self.footnotes.borrow_mut().truncate(count);
-        self.footnote_row_tails.borrow_mut().truncate(count);
+        let mut footnotes = self.footnotes.borrow_mut();
+        footnotes.bodies.truncate(count);
+        footnotes.groups.truncate(count);
+        footnotes.row_tails.truncate(count);
     }
 
     #[cold]
     pub fn remove_footnotes(&mut self) -> Vec<Vec<Element<'t>>> {
-        mem::take(&mut self.footnotes.borrow_mut())
+        mem::take(&mut self.footnotes.borrow_mut().bodies)
+    }
+
+    #[cold]
+    pub fn remove_footnote_groups(&mut self) -> Vec<Option<Cow<'t, str>>> {
+        mem::take(&mut self.footnotes.borrow_mut().groups)
     }
 
     pub fn push_html_block(&mut self, new_block: Cow<'t, str>) {
@@ -5541,6 +5582,7 @@ impl<'r, 't> Parser<'r, 't> {
         code_blocks: &mut Vec<CodeBlock<'t>>,
         table_of_contents: &mut Vec<(usize, String)>,
         footnotes: &mut Vec<Vec<Element<'t>>>,
+        footnote_groups: &mut Vec<Option<Cow<'t, str>>>,
         bibliographies: &mut BibliographyList<'t>,
     ) {
         self.html_blocks.borrow_mut().append(html_blocks);
@@ -5559,10 +5601,12 @@ impl<'r, 't> Parser<'r, 't> {
         );
 
         let added = footnotes.len();
-        self.footnotes.borrow_mut().append(footnotes);
-        self.footnote_row_tails
-            .borrow_mut()
-            .extend((0..added).map(|_| Vec::new()));
+        {
+            let mut registry = self.footnotes.borrow_mut();
+            registry.bodies.append(footnotes);
+            registry.groups.append(footnote_groups);
+            registry.row_tails.extend((0..added).map(|_| Vec::new()));
+        }
 
         self.bibliographies.borrow_mut().append(bibliographies);
     }
@@ -6078,9 +6122,30 @@ fn find_stop_byte_forward(
 }
 
 #[derive(Debug, Clone)]
+struct FootnoteRegistry<'t> {
+    bodies: Vec<Vec<Element<'t>>>,
+    groups: Vec<Option<Cow<'t, str>>>,
+    row_tails: Vec<Vec<Element<'t>>>,
+    named_block_groups: Vec<Cow<'t, str>>,
+}
+
+impl<'t> FootnoteRegistry<'t> {
+    fn new() -> Self {
+        Self {
+            bodies: Vec::new(),
+            groups: Vec::new(),
+            row_tails: Vec::new(),
+            named_block_groups: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct SharedRegistries<'t> {
     footnotes: Vec<Vec<Element<'t>>>,
+    footnote_groups: Vec<Option<Cow<'t, str>>>,
     footnote_row_tails: Vec<Vec<Element<'t>>>,
+    named_footnote_block_groups: Vec<Cow<'t, str>>,
     html_blocks: Vec<Cow<'t, str>>,
     code_blocks: Vec<CodeBlock<'t>>,
     table_of_contents: Vec<(usize, String)>,
@@ -6095,6 +6160,7 @@ pub struct ParserMutableState {
     code_block_index: usize,
     table_of_contents_index: usize,
     bibliography_index: usize,
+    named_footnote_block_index: usize,
     has_footnote_block: bool,
 }
 
@@ -6522,6 +6588,7 @@ fn parser_append_shared_items_and_optional_spaces_cover_helpers() {
     }];
     let mut table_of_contents = vec![(2, String::from("Heading"))];
     let mut footnotes = vec![vec![text!("note")]];
+    let mut footnote_groups = vec![None];
     let mut bibliography = Bibliography::new();
     bibliography.add(cow!("alpha"), vec![text!("reference")]);
     let mut bibliographies = BibliographyList::new();
@@ -6532,6 +6599,7 @@ fn parser_append_shared_items_and_optional_spaces_cover_helpers() {
         &mut code_blocks,
         &mut table_of_contents,
         &mut footnotes,
+        &mut footnote_groups,
         &mut bibliographies,
     );
 

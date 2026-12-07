@@ -818,6 +818,7 @@ fn repair_footnote_shapes<'t>(
         root.push(Element::FootnoteBlock {
             title: None,
             hide: false,
+            group: None,
             wikidot_wrappers: Vec::new(),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,

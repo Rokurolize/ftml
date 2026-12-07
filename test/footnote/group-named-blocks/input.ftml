@@ -1,0 +1,7 @@
+alpha[[footnote]]one[[/footnote]] beta[[footnote]]two[[/footnote]]
+
+[[footnoteblock]]
+
+translation[[footnote group="translation"]]t1[[/footnote]] [[footnote group="translation"]]t2[[/footnote]]
+
+[[footnoteblock group="translation"]]

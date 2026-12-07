@@ -463,9 +463,11 @@ impl Drop for HtmlBuilderTag<'_, '_, '_, '_, '_> {
 }
 
 fn is_alphanumeric(value: &str) -> bool {
-    value
-        .chars()
-        .all(|c| c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '-')
+    value.chars().all(|c| {
+        c.is_ascii_alphabetic()
+            || c.is_ascii_digit()
+            || matches!(c, '-' | '_' | '.' | ':')
+    })
 }
 
 fn filter_attribute_entries<'a>(

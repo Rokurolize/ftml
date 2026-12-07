@@ -1895,15 +1895,26 @@ impl<'t> ParagraphStack<'t> {
             }
         }
 
-        if wikidot_simple_table && !self.current.is_empty() {
-            self.trim_trailing_ascii_space();
-            if !matches!(
-                self.current.last(),
-                Some(Element::LineBreak | Element::LineBreaks(_))
-            ) {
+        if wikidot_simple_table {
+            if !self.current.is_empty() {
+                self.trim_trailing_ascii_space();
+                if !matches!(
+                    self.current.last(),
+                    Some(Element::LineBreak | Element::LineBreaks(_))
+                ) {
+                    self.current.push(Element::LineBreak);
+                }
+                self.current_run.unwrapped = true;
+            } else if !paragraph_break_separated
+                && matches!(
+                    self.finished.last(),
+                    Some(Element::Container(container))
+                        if container.ctype() == ContainerType::Note
+                )
+            {
                 self.current.push(Element::LineBreak);
+                self.current_run.unwrapped = true;
             }
-            self.current_run.unwrapped = true;
         }
 
         if wikidot_alignment

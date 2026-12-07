@@ -110,7 +110,9 @@ pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
         let entity_end = entity_body_start + relative_entity_end;
         let entity = &s[entity_body_start..entity_end];
 
-        if let Some(decoded) = find_entity(entity) {
+        if let Some(decoded) = find_entity(entity).filter(|value| {
+            !entity.starts_with('#') || is_php_decodable_numeric_entity(value)
+        }) {
             let output = output.get_or_insert_with(|| String::with_capacity(s.len()));
             output.push_str(&s[start..entity_start]);
             output.push_str(&decoded);
@@ -127,6 +129,13 @@ pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
         }
         None => Cow::Borrowed(s),
     }
+}
+
+fn is_php_decodable_numeric_entity(decoded: &str) -> bool {
+    decoded.chars().all(|ch| {
+        let cp = u32::from(ch);
+        cp == 0x09 || cp == 0x0A || (cp >= 0x20 && !(0x7F..=0x9F).contains(&cp))
+    })
 }
 
 pub(crate) fn find_entity(entity: &str) -> Option<Cow<'_, str>> {
@@ -323,5 +332,15 @@ fn entity_spellings_stay_escaped_unless_decoded_by_wikijump_text() {
     assert_eq!(
         render_entity_html("a&mdash;b {{&copy;}}", Layout::Wikidot),
         "<p>a&amp;mdash;b <tt>&amp;copy;</tt></p>",
+    );
+}
+
+#[test]
+fn decode_semicolon_entities_preserves_zero_and_c0_c1_numeric_entities() {
+    assert_eq!(
+        decode_semicolon_entities(
+            "&#0; &#x0; &#1; &#9; &#10; &#13; &#127; &#160; &#x41;"
+        ),
+        "&#0; &#x0; &#1; \t \n &#13; &#127; \u{a0} A",
     );
 }

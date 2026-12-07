@@ -296,6 +296,12 @@ pub fn render_link(
                         "target" => target_value; if target.is_some(),
                         "rel" => "noopener noreferrer"; if opens_new_tab,
                     ));
+                } else if ltype == LinkType::Freelink {
+                    write_a!(attr!(
+                        "target" => target_value; if target.is_some(),
+                        "href" => &url,
+                        "rel" => "noopener noreferrer"; if opens_new_tab,
+                    ));
                 } else {
                     write_a!(attr!(
                         "href" => &url,
@@ -529,5 +535,32 @@ mod tests {
         assert!(output.body.contains(
             r#"class="wj-link wj-link-internal wj-link-missing" data-link-type="page""#,
         ));
+    }
+
+    #[test]
+    fn wikidot_starred_freelink_writes_target_before_href() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expected) in [
+            (
+                "[[[*https://example.com|x]]]",
+                r#"<p><a target="_blank" href="https://example.com">x</a></p>"#,
+            ),
+            (
+                "[*https://example.com x]",
+                r#"<p><a href="https://example.com" target="_blank">x</a></p>"#,
+            ),
+            (
+                r#"[[a href="/x" data-x_y="z" data-a.b="1" data-c:d="2"]]body[[/a]]"#,
+                r#"<p><a data-x_y="z" data-a.b="1" data-c:d="2" href="/x">body</a></p>"#,
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert_eq!(html, expected, "{source:?}");
+        }
     }
 }

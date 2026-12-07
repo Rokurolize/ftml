@@ -1448,7 +1448,7 @@ mod wikidot_tests {
 
         assert!(
             html.contains(
-                r#"<a href="http://ja.scp-wiki.net/scp-040-jp" target="_blank">ねこでした。</a>"#,
+                r#"<a target="_blank" href="http://ja.scp-wiki.net/scp-040-jp">ねこでした。</a>"#,
             ),
             "{html}",
         );
@@ -1474,7 +1474,7 @@ mod wikidot_tests {
         );
         assert!(
             html.contains(concat!(
-                r#"<a href="http://sandbox-for-codex.wikidot.com/new-tab" target="_blank">"#,
+                r#"<a target="_blank" href="http://sandbox-for-codex.wikidot.com/new-tab">"#,
                 "http://sandbox-for-codex.wikidot.com/new-tab</a>",
             )),
             "{html}",

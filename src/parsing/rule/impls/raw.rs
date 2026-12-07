@@ -604,20 +604,8 @@ fn wikidot_fold_crossed_break_at_residue<'t>(item: Elements<'t>) -> Elements<'t>
         Elements::None => Elements::None,
         Elements::Single(element) => Elements::Multiple(vec![element, text!(" ")]),
         Elements::Multiple(mut elements) => {
-            let folds = elements.len() == 2
-                && matches!(&elements[0], Element::Raw(_))
-                && matches!(&elements[1], Element::Text(tail) if tail.as_ref() == "@");
-            if folds {
-                let Element::Raw(raw) = &elements[0] else {
-                    unreachable!()
-                };
-                let mut merged = raw.as_ref().to_owned();
-                merged.push('@');
-                Elements::Single(Element::Raw(Cow::Owned(merged)))
-            } else {
-                elements.insert(1, text!(" "));
-                Elements::Multiple(elements)
-            }
+            elements.insert(1, text!(" "));
+            Elements::Multiple(elements)
         }
     }
 }
@@ -925,5 +913,37 @@ mod tests {
     #[should_panic(expected = "Current token is not a starting raw")]
     fn raw_rule_panics_if_called_on_non_raw_token() {
         with_raw_elements("plain text", |_| {});
+    }
+
+    #[test]
+    fn cross_line_double_at_with_extra_at_keeps_boundary_space_and_outer_at() {
+        for (source, expected) in [
+            (
+                "@@x\n@@@",
+                "<p><span style=\"white-space: pre-wrap;\">x</span> @</p>",
+            ),
+            (
+                "@@@x\n@@@",
+                "<p><span style=\"white-space: pre-wrap;\">@x</span> @</p>",
+            ),
+        ] {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body;
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert_eq!(html, expected, "{source:?}");
+        }
     }
 }

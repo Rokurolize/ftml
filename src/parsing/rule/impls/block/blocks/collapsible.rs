@@ -715,13 +715,38 @@ fn parse_fn<'r, 't>(
         && parser.native_blockquote_depth().is_some()
         && parser.quote_body_cursor().is_none()
         && parser.in_wikidot_div_body();
+    let inline_pipe_table = parser.settings().layout.legacy()
+        && body_start == BlockBodyStart::Inline
+        && matches!(
+            parser.current().token,
+            Token::TableColumn
+                | Token::TableColumnTitle
+                | Token::TableColumnCenter
+                | Token::TableColumnRight
+        );
     let body = if borrowed_quote_rows {
         let saved_depth = parser.native_blockquote_depth();
         parser.set_native_blockquote_depth(None);
+        if inline_pipe_table {
+            parser.mark_virtual_start_of_line();
+        }
+        let collected = parser.get_body_elements(&BLOCK_COLLAPSIBLE, true);
+        parser.set_native_blockquote_depth(saved_depth);
+        collected
+    } else if inline_pipe_table
+        && parser.native_blockquote_depth().is_some()
+        && parser.has_body_end_block_on_line(&BLOCK_COLLAPSIBLE)
+    {
+        let saved_depth = parser.native_blockquote_depth();
+        parser.set_native_blockquote_depth(None);
+        parser.mark_virtual_start_of_line();
         let collected = parser.get_body_elements(&BLOCK_COLLAPSIBLE, true);
         parser.set_native_blockquote_depth(saved_depth);
         collected
     } else {
+        if inline_pipe_table {
+            parser.mark_virtual_start_of_line();
+        }
         parser.get_body_elements_with_literal_quote_context(
             &BLOCK_COLLAPSIBLE,
             true,
@@ -1649,5 +1674,20 @@ mod tests {
             "expected folded label: {html}"
         );
         assert!(html.contains("class=\"collapsible-block\""));
+    }
+
+    #[test]
+    fn wikidot_same_line_collapsible_relines_pipe_table_body() {
+        for source in [
+            "[[collapsible show=\"s\" hide=\"h\"]]|||| x ||||||[[/collapsible]]",
+            ">  [[collapsible show=\"s\" hide=\"h\"]]|||| x ||||||[[/collapsible]]",
+        ] {
+            let (html, _, errors) = render(source);
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert!(
+                html.contains("<table class=\"wiki-content-table\">\n<tr>\n<td colspan=\"2\">x</td>\n</tr>\n</table>"),
+                "{source:?}: {html}",
+            );
+        }
     }
 }

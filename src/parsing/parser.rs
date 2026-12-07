@@ -565,6 +565,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_tabview_failures: BTreeMap<(usize, bool, bool), ParseError>,
     wikidot_collapsible_failures: BTreeMap<(usize, bool), ParseError>,
     literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
+    wikidot_anchor_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     comment_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     raw_escapes_cache: Option<Vec<crate::wikidot_raw_escape::RawEscape>>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
@@ -854,14 +855,16 @@ fn wikidot_split_close_after_end_marker(rest: &str) -> bool {
 /// Count `[[/a]]` and `[[/anchor]]` closers from `from_byte` to EOF in source
 /// text (best-effort; matches the common Wikidot closer shape).
 pub(crate) fn wikidot_remaining_anchor_closer_markers(
-    source: &str,
+    parser: &Parser<'_, '_>,
     from_byte: usize,
     legacy: bool,
 ) -> usize {
+    let source = parser.full_text().inner();
     let mut count = 0usize;
     let mut pos = from_byte.min(source.len());
     while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
-        let start = pos + rel + 3;
+        let marker_start = pos + rel;
+        let start = marker_start + 3;
         let Some(rest) = source.get(start..) else {
             break;
         };
@@ -873,7 +876,9 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
             break;
         };
         let name = rest[..close_rel].trim();
-        if name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor") {
+        if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
+            && !parser.wikidot_anchor_shielded_region_contains(marker_start)
+        {
             count += 1;
         }
         pos = start + close_rel + 2;
@@ -882,9 +887,10 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
 }
 
 pub(crate) fn wikidot_anchor_block_open_depth_before(
-    source: &str,
+    parser: &Parser<'_, '_>,
     from_byte: usize,
 ) -> usize {
+    let source = parser.full_text().inner();
     let end = from_byte.min(source.len());
     let prefix = &source[..end];
     let mut depth = 0usize;
@@ -904,7 +910,9 @@ pub(crate) fn wikidot_anchor_block_open_depth_before(
                 break;
             };
             let name = tail[..close_rel].trim();
-            if name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor") {
+            if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
+                && !parser.wikidot_anchor_shielded_region_contains(idx)
+            {
                 depth = depth.saturating_sub(1);
             }
             search = name_start + close_rel + 2;
@@ -926,7 +934,11 @@ pub(crate) fn wikidot_anchor_block_open_depth_before(
             search = idx + 2;
             continue;
         }
-        if first.eq_ignore_ascii_case("a") || first.eq_ignore_ascii_case("anchor") {
+        let anchor_name = first.strip_suffix('_').unwrap_or(first);
+        if (anchor_name.eq_ignore_ascii_case("a")
+            || anchor_name.eq_ignore_ascii_case("anchor"))
+            && !parser.wikidot_anchor_shielded_region_contains(idx)
+        {
             depth += 1;
             search = idx + 2 + head_rel + 2;
             continue;
@@ -4853,6 +4865,18 @@ impl<'r, 't> Parser<'r, 't> {
             .wikidot_collapsible_outer_div_memo
             .insert((collapsible_head_byte, collapsible_close_byte), outcome);
         outcome
+    }
+
+    pub(crate) fn wikidot_anchor_shielded_region_contains(&self, offset: usize) -> bool {
+        let source = self.full_text().inner();
+        self.shared_parse_store
+            .memos
+            .borrow_mut()
+            .wikidot_anchor_literal_region_index
+            .get_or_insert_with(|| {
+                crate::preproc::LiteralRegionIndex::for_typography(source)
+            })
+            .contains(offset)
     }
 
     pub(crate) fn comment_literal_region_contains(&self, offset: usize) -> bool {

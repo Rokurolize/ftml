@@ -287,10 +287,6 @@ fn collect_parser_function_literal_blocks(source: &str, ranges: &mut Vec<Range<u
         }
         offset += line.len();
     }
-
-    if let Some(block) = active {
-        ranges.push(block.start..source.len());
-    }
 }
 
 #[derive(Clone, Copy, Debug)]

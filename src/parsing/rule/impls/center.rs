@@ -183,6 +183,15 @@ fn try_consume_fn<'r, 't>(
     debug!("Trying to create centered container");
 
     if parser.settings().layout.legacy()
+        && (parser.in_wikidot_advanced_table_cell_body()
+            || parser.wikidot_line_follows_explicit_list_through_breaks(
+                parser.current().span.start,
+            ))
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if parser.settings().layout.legacy()
         && parser.in_footnote()
         && wikidot_footnote_close_on_center_text_line(parser)
     {
@@ -311,6 +320,23 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{source:?}: {errors:#?}");
         HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn wikidot_center_line_stays_literal_in_advanced_table_cell() {
+        let html = render_wikidot(
+            "[[table]]\n[[row]]\n[[cell]]\n= c\n[[/cell]]\n[[/row]]\n[[/table]]",
+        );
+        assert_eq!(html, "<table>\n<tr>\n<td>= c</td>\n</tr>\n</table>");
+    }
+
+    #[test]
+    fn wikidot_center_line_stays_literal_after_explicit_list() {
+        let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n= c");
+        assert_eq!(html, "<ul>\n<li>a</li>\n</ul>\n= c");
+
+        let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n= c");
+        assert_eq!(html, "<ul>\n<li>a</li>\n</ul><br />\n= c");
     }
 
     #[test]

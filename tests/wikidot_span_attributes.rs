@@ -44,6 +44,22 @@ fn wikidot_scored_span_residual_opener_owns_the_root_paragraph() {
 }
 
 #[test]
+fn batch1988_non_ascii_whitespace_only_attribute_values_are_preserved() {
+    for (attribute, whitespace, rendered) in [
+        ("class", "\u{a0}", "&#160;"),
+        ("data-x", "\u{3000}", "\u{3000}"),
+    ] {
+        let source = format!("[[span {attribute}=\"{whitespace}\"]]x[[/span]]");
+        let expected = format!("<p><span {attribute}=\"{rendered}\">x</span></p>");
+        assert_eq!(render(&source), expected, "{source}");
+    }
+    assert_eq!(
+        render("[[span class=\" \"]]x[[/span]]"),
+        "<p><span class=\"\">x</span></p>",
+    );
+}
+
+#[test]
 fn wikidot_span_attribute_matrix_matches_live_dom() {
     for (source, expected) in [
         (

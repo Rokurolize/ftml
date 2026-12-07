@@ -50,6 +50,20 @@ fn render_for_layout(source: &str, layout: Layout) -> String {
     HtmlRender.render(&tree, &page_info, &settings).body
 }
 
+#[test]
+fn batch1988_unclosed_footnote_opener_preserves_preceding_whitespace() {
+    let (html, _) = render_wikidot("a [[footnote]]note");
+    assert_eq!(html, "<p>a [[footnote]]note</p>");
+    let (html, _) = render_wikidot("a\n[[footnote]]note");
+    assert_eq!(html, "<p>a<br />\n[[footnote]]note</p>");
+
+    let (html, errors) = render_wikidot("a [[footnote]]note[[/footnote]]");
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(html.starts_with("<p>a"), "{html}");
+    assert!(!html.starts_with("<p>a "), "{html}");
+    assert!(html.contains("footnoteref"), "{html}");
+}
+
 const REFERENCE_1: &str = concat!(
     r#"<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">"#,
     "1</a></sup>",

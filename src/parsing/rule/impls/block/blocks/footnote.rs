@@ -72,6 +72,14 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
+        && !parser.full_text().inner()[opener_start + "[[footnote]]".len()..]
+            .contains("[[/footnote]]")
+        && !parser.has_body_end_block(&BLOCK_FOOTNOTE)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if parser.settings().layout.legacy()
         && parser.in_wikidot_bibliography_body()
         && wikidot_unclosed_before_bibliography_closer(parser, opener_start)
     {

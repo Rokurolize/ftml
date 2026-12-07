@@ -2911,6 +2911,30 @@ mod tests {
     }
 
     #[test]
+    fn wikidot_header_table_after_underscore_break_pair_forms() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = " _\np\n _\n\n||~ H ||\n|| a ||";
+        let mut text = source.to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            concat!(
+                "<br />\np<br />\n<br />\n<br />\n",
+                "<table class=\"wiki-content-table\">\n",
+                "<tr>\n<th>H</th>\n</tr>\n",
+                "<tr>\n<td>a</td>\n</tr>\n",
+                "</table>",
+            ),
+        );
+    }
+
+    #[test]
     fn wikidot_simple_table_left_alignment_marker_sets_inline_style() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

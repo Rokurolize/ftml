@@ -264,82 +264,30 @@ fn lazy_named_block_head_end<'r, 't>(
     }
 }
 
-fn lazy_named_block_end_head_end<'r, 't>(
-    window: &mut IftagsPairingWindow<'r, 't>,
-    start: usize,
-    name: &str,
-) -> Option<usize> {
-    if !window.ensure(start) || window.token(start).token != Token::LeftBlockEnd {
-        return None;
-    }
-    let mut i = start + 1;
-    if !window.ensure(i) {
-        return None;
-    }
-    if window.token(i).token == Token::Whitespace {
-        i += 1;
-    }
-    if !window.ensure(i) {
-        return None;
-    }
-    let ident = window.token(i);
-    if ident.token != Token::Identifier || !ident.slice.eq_ignore_ascii_case(name) {
-        return None;
-    }
-    i += 1;
-    if !window.ensure(i) {
-        return None;
-    }
-    if window.token(i).token == Token::Whitespace {
-        i += 1;
-    }
-    if !window.ensure(i) {
-        return None;
-    }
-    if window.token(i).token == Token::RightBlock {
-        Some(i + 1)
-    } else {
-        None
-    }
-}
-
 fn lazy_iftags_end_head_end<'r, 't>(
     window: &mut IftagsPairingWindow<'r, 't>,
     start: usize,
 ) -> Option<usize> {
-    if let Some(end) = lazy_named_block_end_head_end(window, start, "iftags") {
-        return Some(end);
-    }
     if !window.ensure(start) || window.token(start).token != Token::LeftBlockEnd {
         return None;
     }
-    let mut i = start + 1;
-    if !window.ensure(i) {
+    let ident_index = start + 1;
+    if !window.ensure(ident_index) {
         return None;
     }
-    if window.token(i).token == Token::Whitespace {
-        i += 1;
-    }
-    if !window.ensure(i) {
-        return None;
-    }
-    let ident = window.token(i);
+    let ident = window.token(ident_index);
     if ident.token != Token::Identifier || !ident.slice.eq_ignore_ascii_case("iftags") {
         return None;
     }
-    i += 1;
-    if !window.ensure(i) {
+    let close_index = ident_index + 1;
+    if !window.ensure(close_index) {
         return None;
     }
-    if window.token(i).token == Token::Whitespace {
-        i += 1;
-    }
-    if !window.ensure(i) {
-        return None;
-    }
-    let close = window.token(i);
-    if close.token == Token::RightLink && close.slice == "]]]" {
-        Some(i + 1)
+    let close = window.token(close_index);
+    if close.token == Token::RightBlock
+        || (close.token == Token::RightLink && close.slice == "]]]")
+    {
+        Some(close_index + 1)
     } else {
         None
     }
@@ -454,28 +402,18 @@ fn iftags_block_head_end(tokens: &[&ExtractedToken<'_>], start: usize) -> Option
 }
 
 fn iftags_end_head_end(tokens: &[&ExtractedToken<'_>], start: usize) -> Option<usize> {
-    if let Some(end) = named_block_end_head_end(tokens, start, "iftags") {
-        return Some(end);
-    }
-
     if tokens.get(start)?.token != Token::LeftBlockEnd {
         return None;
     }
-    let mut i = start + 1;
-    if tokens.get(i)?.token == Token::Whitespace {
-        i += 1;
-    }
-    let ident = tokens.get(i)?;
+    let ident = tokens.get(start + 1)?;
     if ident.token != Token::Identifier || !ident.slice.eq_ignore_ascii_case("iftags") {
         return None;
     }
-    i += 1;
-    if tokens.get(i)?.token == Token::Whitespace {
-        i += 1;
-    }
-    let close = tokens.get(i)?;
-    if close.token == Token::RightLink && close.slice == "]]]" {
-        Some(i + 1)
+    let close = tokens.get(start + 2)?;
+    if close.token == Token::RightBlock
+        || (close.token == Token::RightLink && close.slice == "]]]")
+    {
+        Some(start + 3)
     } else {
         None
     }
@@ -1220,7 +1158,7 @@ fn parse_wikidot_attribute_field<'t>(field: &CommentElidedText<'t>) -> Arguments
             };
             let whitespace_only = !value.is_empty()
                 && value.chars().all(|character| {
-                    character.is_whitespace()
+                    matches!(character, ' ' | '\t' | '\n' | '\r')
                         || matches!(character, '\u{0000}'..='\u{001F}' | '\u{007F}')
                 })
                 && !wikidot_attribute_control_only_is_preserved(&key, &value);

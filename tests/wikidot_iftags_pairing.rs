@@ -38,6 +38,15 @@ fn render(source: &str) -> String {
 }
 
 #[test]
+fn batch1988_iftags_whitespace_before_close_keeps_block_literal() {
+    assert_eq!(
+        render(&format!("[[iftags {T}]]x[[/iftags ]]")),
+        format!("[[iftags {T}]]x[[/iftags ]]"),
+    );
+    assert_eq!(render(&format!("[[iftags {T}]]x[[/iftags]]")), "x");
+}
+
+#[test]
 fn single_pairs_unchanged() {
     assert_eq!(render(&format!("a[[iftags {T}]]b[[/iftags]]c")), "abc");
     assert_eq!(render(&format!("a[[iftags {F}]]b[[/iftags]]c")), "ac");

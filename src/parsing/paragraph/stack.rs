@@ -998,7 +998,10 @@ impl<'t> ParagraphStack<'t> {
             && self.wikidot_explicit_pre_is_plain_text()
             && !self.wikidot_explicit_pre_is_pair_marker()
             && self.wikidot_explicit_pre_is_sameline()
-            && self.explicit_pre.started_line;
+            && self.explicit_pre.started_line
+            && self
+                .wikidot_explicit_pre_list()
+                .is_some_and(Self::wikidot_explicit_list_holds_nested_list_table_tabview);
         if attached {
             self.wikidot_pop_post_list_break();
         }
@@ -1024,6 +1027,27 @@ impl<'t> ParagraphStack<'t> {
             {
                 Some(container)
             }
+            _ => None,
+        }
+    }
+
+    fn wikidot_explicit_pre_list(&self) -> Option<&Element<'t>> {
+        let len = self.finished.len();
+        let list_index = if matches!(
+            self.finished.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            len.checked_sub(2)?
+        } else {
+            len.checked_sub(1)?
+        };
+        match self.finished.get(list_index) {
+            Some(
+                element @ Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                },
+            ) => Some(element),
             _ => None,
         }
     }
@@ -2434,6 +2458,43 @@ impl<'t> ParagraphStack<'t> {
                 elements
                     .first()
                     .is_some_and(Self::wikidot_element_starts_with_block)
+            }
+            _ => false,
+        }
+    }
+
+    fn wikidot_explicit_list_holds_nested_list_table_tabview(
+        element: &Element<'_>,
+    ) -> bool {
+        let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = element
+        else {
+            return false;
+        };
+        items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => elements
+                .iter()
+                .any(Self::wikidot_element_holds_nested_list_table_tabview),
+            ListItem::SubList { element } => {
+                Self::wikidot_element_holds_nested_list_table_tabview(element)
+            }
+        })
+    }
+
+    fn wikidot_element_holds_nested_list_table_tabview(element: &Element<'_>) -> bool {
+        match element {
+            Element::List { .. } | Element::Table(_) | Element::TabView(_) => true,
+            Element::Container(container) => container
+                .elements()
+                .iter()
+                .any(Self::wikidot_element_holds_nested_list_table_tabview),
+            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+                elements
+                    .iter()
+                    .any(Self::wikidot_element_holds_nested_list_table_tabview)
             }
             _ => false,
         }

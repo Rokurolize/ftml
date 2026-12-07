@@ -90,8 +90,13 @@ fn try_consume_fn<'r, 't>(
     if parser.settings().layout.legacy() && !quoted_list_continuation {
         let stripped_quote = strip_same_depth_quote_prefix(parser)?;
         let line_start = parser.source_line_start_at(parser.current().span.start);
-        parser.mark_wikidot_break_join_head(line_start);
-        if !stripped_quote && !pre_break_line_rule(parser.current().token) {
+        if !paragraph_break {
+            parser.mark_wikidot_break_join_head(line_start);
+        }
+        if !stripped_quote
+            && !paragraph_break
+            && !pre_break_line_rule(parser.current().token)
+        {
             parser.clear_start_of_line();
         }
     }

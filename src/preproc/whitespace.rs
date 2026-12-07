@@ -483,6 +483,23 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
         if literal.contains(at) || inside_footnote_reference {
             continue;
         }
+        let close_ahead = {
+            let mut close_cursor = cursor;
+            loop {
+                crate::work::record_work(1);
+                let Some(relative) = text[close_cursor..].find(FOOTNOTE_CLOSE) else {
+                    break false;
+                };
+                let close_at = close_cursor + relative;
+                if !literal.contains(close_at) {
+                    break true;
+                }
+                close_cursor = close_at + FOOTNOTE_CLOSE.len();
+            }
+        };
+        if !close_ahead {
+            continue;
+        }
         open_references += 1;
 
         let start = at;

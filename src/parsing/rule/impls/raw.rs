@@ -183,8 +183,10 @@ fn try_consume_fn<'r, 't>(
                         parser.step()?;
                     }
                     let body = decode_semicolon_entities(&source[run_end + 1..close]);
+                    let run_len = run_end - opener_start;
+                    let literal_len = if run_len == 5 { 0 } else { run_len - 1 };
                     return ok!(Elements::Multiple(vec![
-                        Element::Text(Cow::Owned("@".repeat(run_end - opener_start - 1))),
+                        Element::Text(Cow::Owned("@".repeat(literal_len))),
                         angle_raw_element(parser, Cow::Owned(body.into_owned())),
                     ]));
                 }

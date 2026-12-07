@@ -1236,7 +1236,11 @@ fn parse_list_block_impl<'r, 't>(
                         output.extend(anchor_chromes);
                     }
                 }
-            } else if !closer_drops_break && !closer_anchor && !never_close {
+            } else if !closer_drops_break
+                && !closer_anchor
+                && !never_close
+                && !parser.wikidot_next_skipping_blanks_is_center_line()
+            {
                 output.push(Element::LineBreak);
             }
         }

@@ -4322,6 +4322,30 @@ where
         }
     }
 
+    /// Whether the next non-blank line after the current break is a center
+    /// line (the `= ` head the center rule claims). Used to drop the
+    /// post-list blank-gap break before a centered paragraph; live renders
+    /// `[[/ul]]\n\n= c` as `</ul><p style="text-align: center;">c</p>` with
+    /// no break between.
+    pub(crate) fn wikidot_next_skipping_blanks_is_center_line(&self) -> bool {
+        let mut saw_blank = self.current().token == Token::ParagraphBreak;
+        let mut remaining = self.remaining().iter();
+        while let Some(extracted) = remaining.next() {
+            match extracted.token {
+                Token::Whitespace | Token::LineBreak => {}
+                Token::ParagraphBreak => saw_blank = true,
+                Token::Equals => {
+                    return saw_blank
+                        && remaining
+                            .next()
+                            .is_some_and(|next| next.token == Token::Whitespace);
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// Whether the quote-led follower line is a leaf quote (no block head
     /// after the `>` run): only then does live keep the post-list break.
     fn wikidot_post_list_quote_head_is_leaf(

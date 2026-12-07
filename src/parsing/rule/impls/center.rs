@@ -184,9 +184,7 @@ fn try_consume_fn<'r, 't>(
 
     if parser.settings().layout.legacy()
         && (parser.in_wikidot_advanced_table_cell_body()
-            || parser.wikidot_line_follows_explicit_list_through_breaks(
-                parser.current().span.start,
-            ))
+            || parser.wikidot_line_follows_explicit_list(parser.current().span.start))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -331,12 +329,27 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_center_line_stays_literal_after_explicit_list() {
+    fn wikidot_center_line_ownership_after_explicit_list_respects_blank_line() {
         let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n= c");
         assert_eq!(html, "<ul>\n<li>a</li>\n</ul>\n= c");
 
         let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n= c");
-        assert_eq!(html, "<ul>\n<li>a</li>\n</ul><br />\n= c");
+        assert_eq!(
+            html,
+            "<ul>\n<li>a</li>\n</ul><p style=\"text-align: center;\">c</p>"
+        );
+
+        let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n= h =");
+        assert_eq!(
+            html,
+            "<ul>\n<li>a</li>\n</ul><p style=\"text-align: center;\">h =</p>"
+        );
+
+        let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n=c");
+        assert_eq!(html, "<ul>\n<li>a</li>\n</ul><br />\n=c");
+
+        let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\nplain");
+        assert_eq!(html, "<ul>\n<li>a</li>\n</ul><br />\nplain");
     }
 
     #[test]

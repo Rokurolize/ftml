@@ -4367,6 +4367,82 @@ impl<'a, 't> Scanner<'a, 't> {
         }
     }
 
+    fn first_table_closer_end(&self, mut pos: usize, limit: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        loop {
+            pos = self.skip_structure_space(pos, limit)?;
+            if pos >= limit || pos >= self.tokens.len() {
+                return None;
+            }
+            if self.read_kind_head(pos, WikidotBlockKind::Table).is_some() {
+                depth += 1;
+                pos += 1;
+                continue;
+            }
+            let Some(close) = self.read_kind_closer(pos, WikidotBlockKind::Table) else {
+                let token = &self.tokens[pos];
+                pos = if token.span.end > token.span.start {
+                    self.token_at_or_after(token.span.end)
+                } else {
+                    pos + 1
+                };
+                continue;
+            };
+            if depth == 0 {
+                return Some(close.head_end);
+            }
+            depth -= 1;
+            pos = close.head_end;
+        }
+    }
+
+    fn head_is_plain_table_opener(&self, index: usize, head: &HeadRead) -> bool {
+        if !head.name.eq_ignore_ascii_case("table") {
+            return false;
+        }
+        let Some(start) = self.tokens.get(index).map(|token| token.span.start) else {
+            return false;
+        };
+        let Some(end) = head
+            .head_end
+            .checked_sub(1)
+            .and_then(|last| self.tokens.get(last))
+            .map(|token| token.span.end)
+        else {
+            return false;
+        };
+        self.source
+            .get(start..end)
+            .is_some_and(|text| text.eq_ignore_ascii_case("[[table]]"))
+    }
+
+    fn adjacent_plain_table_opener_run(
+        &self,
+        head_index: usize,
+        head: &HeadRead,
+    ) -> Option<usize> {
+        if !self.head_is_plain_table_opener(head_index, head) {
+            return None;
+        }
+        let mut last = head_index;
+        let mut next_index = head.head_end;
+        let mut previous_end = self.tokens.get(head.head_end - 1)?.span.end;
+        while let Some(next_head) =
+            self.read_kind_head(next_index, WikidotBlockKind::Table)
+        {
+            if !self.head_is_plain_table_opener(next_index, &next_head) {
+                break;
+            }
+            if self.tokens[next_index].span.start != previous_end {
+                break;
+            }
+            last = next_index;
+            next_index = next_head.head_end;
+            previous_end = self.tokens.get(next_head.head_end - 1)?.span.end;
+        }
+        (last != head_index).then_some(last)
+    }
+
     fn measure_table_inner(
         &self,
         head_index: usize,
@@ -4391,6 +4467,24 @@ impl<'a, 't> Scanner<'a, 't> {
             .tokens
             .get(head.head_end.saturating_sub(1))
             .map_or(0, |token| token.span.end);
+        let outer_start = self.tokens[head_index].span.start;
+        if let Some(last_index) = self.adjacent_plain_table_opener_run(head_index, head) {
+            let last_head = self.read_kind_head(last_index, WikidotBlockKind::Table)?;
+            let last_start = self.tokens[last_index].span.start;
+            if let Some(mut inner) =
+                self.measure_table(last_index, &last_head, limit, depth + 1)
+            {
+                inner.literal_table_range = Some((outer_start, last_start));
+                return Some(inner);
+            }
+            if let Some(end) = self.first_table_closer_end(last_head.head_end, limit) {
+                measure.degraded = true;
+                measure.end = end;
+                measure.literal_table_range = Some((outer_start, end));
+                return Some(measure);
+            }
+            return None;
+        }
         let mut leading_opener_end_byte = Some(body_start_byte);
         let mut pos = head.head_end;
         loop {

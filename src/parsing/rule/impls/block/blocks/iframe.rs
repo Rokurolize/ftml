@@ -20,6 +20,9 @@
 
 use super::prelude::*;
 use crate::parsing::discard_wikidot_controls;
+use crate::parsing::rule::impls::prelude::{
+    ParseCondition, ResolvedText, collect_text_resolved_fused_tracked,
+};
 use crate::tree::AttributeMap;
 use std::borrow::Cow;
 use std::ops::Range;
@@ -92,7 +95,7 @@ where
     if !in_head {
         return Err(parser.make_err(ParseErrorKind::BlockMissingName));
     }
-    let (url, url_in_head) = parser.get_head_word(ParseErrorKind::ModuleMissingName)?;
+    let (url, url_in_head) = get_wikidot_iframe_head_word(parser)?;
     if !url_in_head && let Some((tail, match_end)) = greedy_url_extension(parser, &url) {
         consume_greedy_tail(parser, match_end)?;
         let mut extended = url.into_owned();
@@ -101,6 +104,62 @@ where
     }
     let arguments = parser.get_head_map_wikidot(&BLOCK_IFRAME, url_in_head)?;
     Ok((url, arguments))
+}
+
+fn get_wikidot_iframe_head_word<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<(Cow<'t, str>, bool), ParseError>
+where
+    'r: 't,
+{
+    if !iframe_control_separator_precedes_boundary(parser) {
+        return parser.get_head_word(ParseErrorKind::ModuleMissingName);
+    }
+
+    let end_conditions = [
+        ParseCondition::current(Token::Whitespace),
+        ParseCondition::current(Token::LineBreak),
+        ParseCondition::current(Token::ParagraphBreak),
+        ParseCondition::current(Token::RightBlock),
+        ParseCondition::current(Token::DiscardedControl),
+    ];
+    let ResolvedText { text, last, .. } = collect_text_resolved_fused_tracked(
+        parser,
+        parser.rule(),
+        &end_conditions,
+        &[],
+        Some(ParseErrorKind::ModuleMissingName),
+    )?;
+    let in_head = !matches!(last.token, Token::RightBlock);
+    while parser.current().token == Token::DiscardedControl
+        && matches!(
+            parser.current().slice.as_bytes().first().copied(),
+            Some(0x0b | 0x0c)
+        )
+    {
+        parser.step()?;
+    }
+    Ok((text, in_head))
+}
+
+fn iframe_control_separator_precedes_boundary(parser: &Parser<'_, '_>) -> bool {
+    for token in std::iter::once(parser.current()).chain(parser.remaining()) {
+        match token.token {
+            Token::Whitespace
+            | Token::LineBreak
+            | Token::ParagraphBreak
+            | Token::RightBlock
+            | Token::InputEnd => return false,
+            Token::DiscardedControl => {
+                return matches!(
+                    token.slice.as_bytes().first().copied(),
+                    Some(0x0b | 0x0c)
+                );
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn consume_greedy_tail(

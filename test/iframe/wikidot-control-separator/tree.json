@@ -1,0 +1,25 @@
+{
+    "elements": [
+        {
+            "element": "iframe",
+            "data": {
+                "url": "https://e.com/a\u000bb",
+                "attributes": {}
+            }
+        },
+        {
+            "element": "iframe",
+            "data": {
+                "url": "https://e.com/a\fb",
+                "attributes": {}
+            }
+        },
+        {
+            "element": "iframe",
+            "data": {
+                "url": "https://e.com/a\u000bwidth=\"x\"",
+                "attributes": {}
+            }
+        }
+    ]
+}

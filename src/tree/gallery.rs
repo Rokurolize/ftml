@@ -432,6 +432,7 @@ pub(crate) fn next_gallery_line(
 pub(crate) fn match_gallery_closer_line(
     line: GallerySourceLine<'_>,
 ) -> Option<GalleryLineCloser> {
+    let leading = line.text.len() - line.text.trim_start_matches([' ', '\t']).len();
     let trimmed = line.text.trim_matches([' ', '\t']);
     let residual = trimmed
         .get(.."[[/gallery]]]".len())
@@ -442,9 +443,12 @@ pub(crate) fn match_gallery_closer_line(
             owner_end: line.start + line.text.len() - 1,
         });
     }
-    if trimmed.eq_ignore_ascii_case("[[/gallery]]") {
+    if line.text[leading..]
+        .get(.."[[/gallery]]".len())
+        .is_some_and(|close| close.eq_ignore_ascii_case("[[/gallery]]"))
+    {
         return Some(GalleryLineCloser::Normal {
-            owner_end: line.end,
+            owner_end: line.start + leading + "[[/gallery]]".len(),
         });
     }
     None
@@ -506,8 +510,7 @@ fn parse_gallery_entry_with_tail(
     line: &str,
     entry_tail: bool,
 ) -> Option<GalleryEntry<'_>> {
-    let content = line.trim_start_matches([' ', '\t']);
-    let tail = content.strip_prefix(':')?.trim_start_matches([' ', '\t']);
+    let tail = line.strip_prefix(": ")?.trim_start_matches([' ', '\t']);
     let (image_source, arguments_source) = split_gallery_entry_source(tail)?;
     let image = classify_gallery_entry_source(image_source);
     let arguments = parse_gallery_arguments(arguments_source, entry_tail)?;

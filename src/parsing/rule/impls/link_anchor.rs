@@ -97,9 +97,6 @@ where
     let mut separator_width = 0usize;
     let url = if parser.settings().layout.legacy() {
         let (name, width) = collect_wikidot_anchor_name(parser)?;
-        if matches!(name.as_ref(), "expr" | "ifexpr") {
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
-        }
         separator_width = width;
         name
     } else {

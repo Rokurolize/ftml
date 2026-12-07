@@ -1,0 +1,14 @@
+x[[footnote]]lead
+~~~~<<[[/footnote]]
+tail[[footnote]]lead
+~~~~>>[[/footnote]]
+tail[[footnote]]lead
+~~~~<<>[[/footnote]]
+tail[[footnote]]lead
+~~~~<>>[[/footnote]]
+tail[[footnote]]lead
+~~~~<><[[/footnote]]
+tail[[footnote]]lead
+~~~~<[[/footnote]]
+tail[[footnote]]lead
+~~~~>[[/footnote]]

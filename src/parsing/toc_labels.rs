@@ -1,8 +1,9 @@
 use crate::data::PageInfo;
+use crate::parsing::inline_scope::visit_children_mut;
 use crate::render::UserInfoResolver;
 use crate::render::text::{TextRender, TitleRefs};
 use crate::settings::WikitextSettings;
-use crate::tree::{BibliographyList, Element};
+use crate::tree::{BibliographyList, Element, PartialElement};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -22,7 +23,7 @@ pub(crate) struct TocRegistry<'t> {
 }
 
 pub(crate) fn derive_labels<'t>(
-    raw: Vec<RawTocEntry<'t>>,
+    mut raw: Vec<RawTocEntry<'t>>,
     depths: &mut [(usize, String)],
     page_info: &PageInfo,
     settings: &WikitextSettings,
@@ -32,6 +33,12 @@ pub(crate) fn derive_labels<'t>(
 ) {
     if !settings.layout.legacy() || raw.is_empty() || raw.len() != depths.len() {
         return;
+    }
+
+    for entry in &mut raw {
+        if !entry.delayed {
+            materialize_stray_scope_closers(&mut entry.elements);
+        }
     }
 
     let mut combined = Vec::new();
@@ -68,4 +75,58 @@ pub(crate) fn derive_labels<'t>(
             *name = piece.trim().to_owned();
         }
     }
+}
+
+fn materialize_stray_scope_closers<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut spans = 0usize;
+    let mut sizes = 0usize;
+    let mut anchors = 0usize;
+    let mut output = Vec::with_capacity(elements.len());
+    for mut element in elements.drain(..) {
+        match element {
+            Element::Partial(PartialElement::InlineSpanOpen(..)) => {
+                spans += 1;
+                output.push(element);
+            }
+            Element::Partial(PartialElement::InlineSpanClose(ref source)) => {
+                if spans == 0 {
+                    output.push(Element::Text(source.clone()));
+                } else {
+                    spans -= 1;
+                    output.push(element);
+                }
+            }
+            Element::Partial(PartialElement::InlineSizeOpen(..)) => {
+                sizes += 1;
+                output.push(element);
+            }
+            Element::Partial(PartialElement::InlineSizeClose(ref source)) => {
+                if sizes == 0 {
+                    output.push(Element::Text(source.clone()));
+                } else {
+                    sizes -= 1;
+                    output.push(element);
+                }
+            }
+            Element::Partial(PartialElement::InlineAnchorOpen(..)) => {
+                anchors += 1;
+                output.push(element);
+            }
+            Element::Partial(PartialElement::InlineAnchorClose(ref source)) => {
+                if anchors == 0 {
+                    output.push(Element::Text(source.clone()));
+                } else {
+                    anchors -= 1;
+                    output.push(element);
+                }
+            }
+            _ => {
+                visit_children_mut(&mut element, &mut |children| {
+                    materialize_stray_scope_closers(children);
+                });
+                output.push(element);
+            }
+        }
+    }
+    *elements = output;
 }

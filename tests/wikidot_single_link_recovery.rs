@@ -605,3 +605,30 @@ fn long_and_dense_single_link_scans_stay_bounded() {
         ftml::input_bytes(),
     );
 }
+
+#[test]
+fn described_scheme_target_with_autolink_label_keeps_outer_brackets() {
+    let (html, _) = render("[wp:Page https://example.com]");
+    assert_eq!(
+        html,
+        "<p>[wp:Page <a href=\"https://example.com\">https://example.com</a>]</p>"
+    );
+    assert_eq!(
+        anchors(&html),
+        vec![anchor("https://example.com", None, "https://example.com")],
+        "{html}",
+    );
+
+    for (source, expected) in [
+        ("[wp:a/b=c&d~e#f.g;h-i+j(k) label]", "<p>label</p>"),
+        ("[wp:Page label]", "<p>label</p>"),
+        ("[javascript:void(0) Label]", "<p>Label</p>"),
+        (
+            "[data:text/plain,x Label]",
+            "<p>[data:text/plain,x Label]</p>",
+        ),
+    ] {
+        let (html, _) = render(source);
+        assert_eq!(html, expected, "{source:?}");
+    }
+}

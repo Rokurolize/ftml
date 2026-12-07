@@ -100,7 +100,7 @@ impl<'t> FileSource<'t> {
 
         let source = source.strip_prefix('/').unwrap_or(source);
         match source.rsplit_once('/') {
-            Some((page, file)) if !page.is_empty() => Some(FileSource::File2 {
+            Some((page, file)) => Some(FileSource::File2 {
                 page: cow!(page),
                 file: cow!(file),
             }),

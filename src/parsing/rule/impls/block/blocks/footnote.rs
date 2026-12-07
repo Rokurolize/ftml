@@ -186,6 +186,34 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
             parser.full_text().inner(),
             opener_start,
         );
+        if let Some(body) =
+            wikidot_footnote_body_source(parser.full_text().inner(), opener_start)
+        {
+            if !wikidot_footnote_has_single_break_witness(body)
+                && wikidot_footnote_visible_body_empty(body)
+            {
+                elements.clear();
+            } else if !elements.is_empty()
+                && !matches!(elements.last(), Some(Element::LineBreak))
+                && wikidot_footnote_has_trailing_control_witness(body)
+            {
+                elements.push(Element::LineBreak);
+            }
+            if !elements.is_empty()
+                && matches!(elements.first(), Some(Element::LineBreak))
+                && wikidot_footnote_separator_visible(body)
+            {
+                elements.insert(0, Element::LiteralText(Cow::Borrowed(" ")));
+            }
+            if let Some(line) = wikidot_footnote_malformed_trailing_colon_line(body) {
+                wikidot_footnote_strip_trailing_text(&mut elements, line);
+                if !elements.is_empty()
+                    && !matches!(elements.last(), Some(Element::LineBreak))
+                {
+                    elements.push(Element::LineBreak);
+                }
+            }
+        }
     }
     if parser.settings().layout.legacy() {
         let repaired =
@@ -408,6 +436,196 @@ fn wikidot_discarded_control_before_footnote(
         .is_some_and(|character| {
             crate::parsing::is_discarded_control(character) && !character.is_whitespace()
         })
+}
+
+const WIKIDOT_PHP_TRIM: [char; 6] = [' ', '\t', '\n', '\r', '\0', '\u{000b}'];
+
+fn wikidot_footnote_body_source(source: &str, opener_start: usize) -> Option<&str> {
+    let opener_end = opener_start + source.get(opener_start..)?.find("]]")? + 2;
+    let rest = source.get(opener_end..)?;
+    let close = rest.to_ascii_lowercase().find("[[/footnote]]")?;
+    rest.get(..close)
+}
+
+fn wikidot_footnote_trimmed_body(body: &str) -> &str {
+    body.trim_matches(WIKIDOT_PHP_TRIM)
+}
+
+fn wikidot_footnote_has_single_break_witness(body: &str) -> bool {
+    let bytes = wikidot_footnote_trimmed_body(body).as_bytes();
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] != b'\n'
+            && bytes[index + 1] == b'\n'
+            && (index + 2 == bytes.len() || bytes[index + 2] != b'\n')
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn wikidot_footnote_without_comments(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(start) = lower.find("[!--") else {
+            out.push_str(rest);
+            break;
+        };
+        let after = &rest[start + 4..];
+        let Some(end) = lower[start + 4..].find("--]") else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..start]);
+        rest = &after[end + 3..];
+    }
+    out
+}
+
+fn wikidot_footnote_without_empty_raws(body: &str) -> String {
+    let bytes = body.as_bytes();
+    let mut out = String::with_capacity(body.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'@' {
+            let mut end = index;
+            while end < bytes.len() && bytes[end] == b'@' {
+                end += 1;
+            }
+            if end - index != 4 {
+                out.push_str(&body[index..end]);
+            }
+            index = end;
+        } else {
+            let character = body[index..]
+                .chars()
+                .next()
+                .expect("index is on a character boundary");
+            out.push(character);
+            index += character.len_utf8();
+        }
+    }
+    out
+}
+
+fn wikidot_footnote_visible_body_empty(body: &str) -> bool {
+    let stripped =
+        wikidot_footnote_without_empty_raws(&wikidot_footnote_without_comments(body));
+    stripped
+        .chars()
+        .filter(|character| !crate::parsing::is_discarded_control(*character))
+        .all(|character| WIKIDOT_PHP_TRIM.contains(&character))
+}
+
+fn wikidot_footnote_separator_visible(body: &str) -> bool {
+    let stripped =
+        wikidot_footnote_without_empty_raws(&wikidot_footnote_without_comments(body));
+    wikidot_footnote_trimmed_body(&stripped)
+        .chars()
+        .take_while(|character| *character != '\n')
+        .any(|character| !matches!(character as u32, 0x00..=0x1a | 0x1c..=0x20))
+}
+
+fn wikidot_footnote_edge_control_witness(byte: u8) -> bool {
+    matches!(byte, 0x01..=0x08 | 0x0e..=0x1a | 0x1c..=0x1f)
+}
+
+fn wikidot_footnote_has_trailing_control_witness(body: &str) -> bool {
+    let bytes = wikidot_footnote_trimmed_body(body).as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && wikidot_footnote_edge_control_witness(bytes[end - 1]) {
+        end -= 1;
+    }
+    end < bytes.len() && end >= 2 && bytes[end - 1] == b'\n' && bytes[end - 2] != b'\n'
+}
+
+fn wikidot_footnote_malformed_trailing_colon_line(body: &str) -> Option<&str> {
+    let trimmed = wikidot_footnote_trimmed_body(body);
+    let line_start = trimmed.rfind('\n').map_or(0, |index| index + 1);
+    if line_start == 0 {
+        return None;
+    }
+    let previous = &trimmed[..line_start - 1];
+    let previous_start = previous.rfind('\n').map_or(0, |index| index + 1);
+    let previous = &previous[previous_start..];
+    let previous_bytes = previous.as_bytes();
+    if previous_bytes.first() == Some(&b':')
+        && previous_bytes
+            .get(1)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        return None;
+    }
+    let line = &trimmed[line_start..];
+    let bytes = line.as_bytes();
+    if bytes.len() < 3 || bytes[0] != b':' || !matches!(bytes[1], b' ' | b'\t') {
+        return None;
+    }
+    if line[2..].contains(" : ") {
+        return None;
+    }
+    Some(line)
+}
+
+fn wikidot_footnote_strip_trailing_text<'t>(
+    elements: &mut Vec<Element<'t>>,
+    text: &str,
+) -> bool {
+    let target: String = text
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace())
+        .collect();
+    if target.is_empty() {
+        return false;
+    }
+    let target_len = target.chars().count();
+    let mut collected = String::new();
+    for element in elements.iter().rev() {
+        let Element::Text(chunk) = element else {
+            break;
+        };
+        collected.insert_str(0, chunk);
+        if collected
+            .chars()
+            .filter(|character| !character.is_ascii_whitespace())
+            .count()
+            > target_len + 8
+        {
+            break;
+        }
+    }
+    let tail: String = collected
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace())
+        .collect();
+    if !tail.ends_with(&target) {
+        return false;
+    }
+    let mut needed = target_len;
+    while needed > 0 {
+        let Some(Element::Text(chunk)) = elements.last_mut() else {
+            break;
+        };
+        let mut characters: Vec<char> = chunk.chars().collect();
+        while let Some(character) = characters.pop() {
+            if !character.is_ascii_whitespace() {
+                needed -= 1;
+            }
+            if needed == 0 {
+                break;
+            }
+        }
+        if characters.is_empty() {
+            elements.pop();
+        } else {
+            *chunk = Cow::Owned(characters.into_iter().collect());
+        }
+    }
+    true
 }
 
 fn restore_wikidot_literal_block_line_break(elements: &mut Vec<Element<'_>>) {

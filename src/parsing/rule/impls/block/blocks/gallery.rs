@@ -863,6 +863,13 @@ fn resolved_gallery_closer<'r: 't, 't>(
         return None;
     }
     let closer_end = probe.current().span.start;
+    let lower = line.trim_start_matches([' ', '\t']).to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("[[/gallery") {
+        let inside = rest.trim_start_matches([' ', '\t']);
+        if inside.len() != rest.len() && inside.starts_with("]]") {
+            return None;
+        }
+    }
     let rest = source[closer_end..line_end].trim_matches([' ', '\t', '\r']);
     if rest.is_empty() {
         Some(ResolvedGalleryCloser {

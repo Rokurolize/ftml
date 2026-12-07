@@ -1524,6 +1524,7 @@ fn replace_right_angle_quotes(
 
 fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
     let mut ranges = LiteralRegionIndex::for_typography(text).ranges().to_vec();
+    ranges.extend(wikidot_inline_math_ranges(text));
     ranges.extend(wikidot_block_attribute_ranges(text));
     ranges.extend(wikidot_head_value_ranges(text));
     let tokenization = crate::tokenize(text);

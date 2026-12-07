@@ -603,6 +603,7 @@ pub(super) struct ParseCursorState<'t> {
     wikidot_heading_reopen: Option<(usize, crate::tree::HeadingReopen<'t>)>,
     wikidot_heading_line_tail_depth: usize,
     wikidot_scored_join_heads: std::collections::BTreeSet<usize>,
+    wikidot_break_join_heads: std::collections::BTreeSet<usize>,
     wikidot_iftags_body_end: Cell<Option<usize>>,
     pending_iftags_end_swallows: Vec<usize>,
     wikidot_discarded_row_closers: BTreeSet<usize>,
@@ -3013,6 +3014,12 @@ impl<'r, 't> Parser<'r, 't> {
         self.start_of_line
     }
 
+    pub(crate) fn source_line_start_at(&self, byte: usize) -> usize {
+        let source = self.full_text.inner();
+        let byte = byte.min(source.len());
+        source[..byte].rfind('\n').map_or(0, |index| index + 1)
+    }
+
     /// Whether the current token is the first non-blank content on its
     /// physical source line.
     ///
@@ -3098,6 +3105,17 @@ impl<'r, 't> Parser<'r, 't> {
                 prepared.step()?;
                 prepared.get_optional_space()?;
                 prepared.mark_virtual_start_of_line();
+                if prepared.current().token == Token::LeftBlockEnd {
+                    prepared.quote_body_cursor = Some(QuoteBodyCursor {
+                        required_depth: cursor.required_depth,
+                        line_state: QuoteBodyLineState::PreparedContent {
+                            content_start: prepared.current().span.start,
+                        },
+                        literal_residual_quotes: cursor.literal_residual_quotes,
+                    });
+                    self.update(&prepared);
+                    return Ok(QuoteBodyLineStatus::Prepared);
+                }
             } else {
                 prepared.mark_virtual_start_of_line();
                 if physical_depth == remaining_depth {
@@ -3150,6 +3168,15 @@ impl<'r, 't> Parser<'r, 't> {
     #[rustfmt::skip]
     pub(crate) fn install_quote_body_cursor(&mut self, required_depth: usize) {
         self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::NeedPrefix, literal_residual_quotes: false });
+    }
+
+    pub(crate) fn mark_quote_body_prepared_at_current_line(&mut self) {
+        let content_start = self.current().span.start;
+        if let Some(cursor) = self.quote_body_cursor.as_mut()
+            && matches!(cursor.line_state, QuoteBodyLineState::NeedPrefix)
+        {
+            cursor.line_state = QuoteBodyLineState::PreparedContent { content_start };
+        }
     }
 
     pub(crate) fn hold_quote_body_through_parent_break(&mut self) {
@@ -4990,6 +5017,22 @@ impl<'r, 't> Parser<'r, 't> {
             .contains(&head)
     }
 
+    pub(crate) fn mark_wikidot_break_join_head(&self, head: usize) {
+        self.shared_parse_store
+            .cursor
+            .borrow_mut()
+            .wikidot_break_join_heads
+            .insert(head);
+    }
+
+    pub(crate) fn wikidot_break_join_head(&self, head: usize) -> bool {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .wikidot_break_join_heads
+            .contains(&head)
+    }
+
     pub(crate) fn wikidot_span_alias_close_is_scored(&self, close_start: usize) -> bool {
         self.shared_parse_store
             .memos
@@ -5412,7 +5455,11 @@ impl<'r, 't> Parser<'r, 't> {
         match condition {
             ParseCondition::CurrentToken(token) => self.current.token == token,
             ParseCondition::CurrentTokenAtSourceLineStart(token) => {
-                self.current.token == token && self.current_at_source_line_start()
+                self.current.token == token
+                    && self.current_at_source_line_start()
+                    && !self.wikidot_break_join_head(
+                        self.source_line_start_at(self.current.span.start),
+                    )
             }
             ParseCondition::TokenPair(current, next) => {
                 if self.current.token != current {

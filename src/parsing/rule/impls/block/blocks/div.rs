@@ -2494,7 +2494,7 @@ mod tests {
         let source = "[[div]]\nbody text\n> [[/div]]\nafter text";
         assert_eq!(
             render_preprocessed_wikidot(source),
-            "<div><p>body text</p></div><br />\nafter text",
+            "<div><p>body text</p></div><p>after text</p>",
         );
     }
 

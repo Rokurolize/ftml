@@ -1,0 +1,42 @@
+{
+    "elements": [
+        {
+            "element": "gallery",
+            "data": {
+                "source": "[[gallery]]\n: a.jpg c\n[[/gallery]]",
+                "arguments": [],
+                "selection": {
+                    "type": "explicit",
+                    "entries": [
+                        {
+                            "source": ": a.jpg c",
+                            "image": {
+                                "type": "file",
+                                "source": "a.jpg"
+                            },
+                            "arguments": []
+                        }
+                    ]
+                },
+                "source-sha256": "565b27f8ebcc70d9bb8cf9cb1bde730ce3c64aca6d1ded0974559ae2d3f4fc53"
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "x"
+                    }
+                ]
+            }
+        }
+    ]
+}

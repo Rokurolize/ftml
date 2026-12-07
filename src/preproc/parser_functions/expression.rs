@@ -473,11 +473,9 @@ impl ExpressionParser<'_> {
     }
 
     fn skip_space(&mut self) {
-        while self
-            .input
-            .get(self.offset)
-            .is_some_and(u8::is_ascii_whitespace)
-        {
+        while self.input.get(self.offset).is_some_and(|byte| {
+            matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+        }) {
             self.offset += 1;
         }
     }

@@ -273,27 +273,7 @@ fn parse_wikidot_file_link_parts(value: &str) -> (Cow<'_, str>, Cow<'_, str>) {
 
 fn normalize_wikidot_file_head(value: &str) -> Cow<'_, str> {
     let value = trim_wikidot_ascii(value);
-    let filtered = discard_wikidot_controls(Cow::Borrowed(value));
-    let mut normalized = String::with_capacity(filtered.len());
-    let mut pending_space = false;
-
-    for character in filtered.chars() {
-        if matches!(character, ' ' | '\t' | '\r' | '\n') {
-            pending_space = !normalized.is_empty();
-        } else {
-            if pending_space {
-                normalized.push(' ');
-                pending_space = false;
-            }
-            normalized.push(character);
-        }
-    }
-
-    if normalized == value {
-        Cow::Borrowed(value)
-    } else {
-        Cow::Owned(normalized)
-    }
+    discard_wikidot_controls(Cow::Borrowed(value))
 }
 
 fn is_blank_wikidot_file_part(part: &str) -> bool {

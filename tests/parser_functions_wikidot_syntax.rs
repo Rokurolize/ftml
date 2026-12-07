@@ -65,6 +65,21 @@ fn conditional_source_boundaries_match_the_live_matrix() {
 }
 
 #[test]
+fn expression_whitespace_includes_vertical_tab_like_ctype_space() {
+    for (source, expected) in [
+        ("[[#expr 1\u{b}+\u{b}1 ]]", "2"),
+        ("[[#ifexpr 1\u{b}+\u{b}1 | yes | no ]]", "yes"),
+        ("[[#expr 1+\u{b}1 ]]", "2"),
+    ] {
+        assert_eq!(
+            ftml::resolve_wikidot_parser_functions(source),
+            expected,
+            "{source:?}",
+        );
+    }
+}
+
+#[test]
 fn expression_failures_emit_only_the_evidenced_live_errors() {
     for (source, expected) in [
         (

@@ -15,6 +15,7 @@ use crate::delayed::DelayedElement;
 use crate::parsing::ParagraphSplitKind;
 use crate::parsing::collect::{
     ResolvedText, collect_text_resolved, collect_text_resolved_fused_tracked,
+    consume_iftags_segment,
 };
 use crate::parsing::condition::ParseCondition;
 use crate::tree::{
@@ -305,7 +306,11 @@ fn finish_gallery<'r, 't>(
     let residual_opener_bracket = source[head_end..].starts_with(']');
     let fused_opener = !known_unfused
         && (residual_opener_bracket || source[opener_start..head_end].ends_with("]]]"));
-    let raw_explicit = parse_explicit_gallery_entries(source, head_end).map(
+    let textless_iftags_end = (wikidot && !fused_opener)
+        .then(|| textless_iftags_end_after_gallery_head(parser, head_end))
+        .flatten();
+    let entries_head_end = textless_iftags_end.unwrap_or(head_end);
+    let raw_explicit = parse_explicit_gallery_entries(source, entries_head_end).map(
         |ExplicitGalleryBody {
              entries,
              owner_end,
@@ -321,8 +326,19 @@ fn finish_gallery<'r, 't>(
     let mut explicit = if wikidot && fused_opener {
         None
     } else {
-        raw_explicit.or_else(|| parse_resolved_gallery_entries(parser, source, head_end))
+        raw_explicit
+            .or_else(|| parse_resolved_gallery_entries(parser, source, entries_head_end))
     };
+    if let (Some(end), Some(explicit)) = (textless_iftags_end, explicit.as_mut()) {
+        explicit.splices.insert(
+            0,
+            GallerySplice {
+                start: head_end,
+                end,
+                replacement: String::new(),
+            },
+        );
+    }
     if wikidot
         && !fused_opener
         && let Some(ExplicitGallery { owner_end, .. }) = &explicit
@@ -586,6 +602,21 @@ struct ExplicitGallery<'t> {
     splices: Vec<GallerySplice>,
 }
 
+fn textless_iftags_end_after_gallery_head<'r: 't, 't>(
+    parser: &Parser<'r, 't>,
+    head_end: usize,
+) -> Option<usize> {
+    let mut probe = parser.clone();
+    let segment = consume_iftags_segment(&mut probe).ok()??;
+    if segment.range.start == head_end
+        && (!segment.include_body || segment.body.is_empty())
+    {
+        Some(segment.range.end)
+    } else {
+        None
+    }
+}
+
 fn parse_resolved_gallery_entries<'r: 't, 't>(
     parser: &Parser<'r, 't>,
     source: &'t str,
@@ -673,14 +704,10 @@ fn gallery_comment_only_line(line: &str) -> bool {
 
 fn gallery_entry_source_span(line: &str) -> Option<(usize, usize)> {
     let bytes = line.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() && matches!(bytes[index], b' ' | b'\t') {
-        index += 1;
-    }
-    if bytes.get(index) != Some(&b':') {
+    if !line.starts_with(": ") {
         return None;
     }
-    index += 1;
+    let mut index = 2;
     while index < bytes.len() && matches!(bytes[index], b' ' | b'\t') {
         index += 1;
     }

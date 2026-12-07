@@ -114,6 +114,7 @@ body = "raw"
 html-output = "html,div"
 
 [embedvideo]
+accepts-newlines = true
 head = "none"
 body = "raw"
 html-output = "other"

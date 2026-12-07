@@ -156,7 +156,8 @@ fn render_image_element_wikidot(ctx: &mut HtmlContext, args: ImageRenderArgs<'_,
                 .and_then(|value| value.strip_suffix('\''))
         })
         .unwrap_or(image_url);
-    let invalid_url = dangerous_scheme(safety_url) && !encoded_wikidot_prefix;
+    let scheme_probe = safety_url.strip_prefix('*').unwrap_or(safety_url);
+    let invalid_url = dangerous_scheme(scheme_probe) && !encoded_wikidot_prefix;
     if invalid_url && alignment.is_none() && wikidot_quoted_attribute_source(image_url) {
         let alt = image_url.rsplit('/').next().unwrap_or(image_url);
         // The source is not a URL. Live writes it through as the src attribute,
@@ -236,7 +237,9 @@ fn render_image_element_wikidot(ctx: &mut HtmlContext, args: ImageRenderArgs<'_,
             Some(url) => {
                 ctx.html()
                     .a()
-                    .attr(attr!("href" => url.as_ref()))
+                    .attr(
+                        attr!("href" => url.as_ref(), "target" => target_value; if target.is_some()),
+                    )
                     .inner(build_image);
             }
             None => build_image(ctx),

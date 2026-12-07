@@ -219,9 +219,16 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         let repaired =
             crate::parsing::footnote::repair_wikidot_footnote_list_chrome(&mut elements);
         let note_took_the_list_break = parser.take_suppress_footnote_list_break();
-        let closer_marker = wikidot_footnote_closer_line_marker(parser);
+        let closer_marker = wikidot_footnote_closer_line_marker(parser, opener_start);
         match closer_marker {
-            Some(WikidotFootnoteCloserLine::List(marker)) => {
+            Some(WikidotFootnoteCloserLine::List {
+                marker,
+                separated,
+                blank_before,
+            }) => {
+                let trailing = wikidot_footnote_trailing_text(&elements);
+                let body_ends_with_marker =
+                    trailing.trim_end_matches([' ', '\t']) == marker;
                 let sole_marker = matches!(
                     elements.as_slice(),
                     [Element::Text(text)] if text.as_ref() == marker
@@ -229,23 +236,37 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                     parser.full_text().inner(),
                     opener_start,
                 );
-                if !sole_marker {
-                    if matches!(elements.last(), Some(Element::List { .. })) {
-                        elements.push(Element::Container(Container::new(
-                            ContainerType::Paragraph,
-                            vec![text!(marker)],
-                            AttributeMap::new(),
-                        )));
-                    } else if !elements.is_empty() {
-                        if !matches!(elements.last(), Some(Element::LineBreak)) {
-                            elements.push(Element::LineBreak);
+                let body_ends_with_paragraph = matches!(
+                    elements.last(),
+                    Some(Element::Container(container))
+                        if container.ctype() == ContainerType::Paragraph
+                );
+                if blank_before {
+                    if !(body_ends_with_marker && body_ends_with_paragraph) {
+                        wikidot_footnote_strip_trailing_marker(&mut elements, marker);
+                        if matches!(elements.last(), Some(Element::LineBreak)) {
+                            elements.pop();
                         }
-                        elements.push(text!(marker));
+                        elements.push(wikidot_footnote_marker_paragraph(marker));
                     }
+                } else if matches!(elements.last(), Some(Element::List { .. })) {
+                    elements.push(wikidot_footnote_marker_paragraph(marker));
+                } else if !sole_marker && (separated || !body_ends_with_marker) {
+                    if !elements.is_empty()
+                        && !matches!(elements.last(), Some(Element::LineBreak))
+                    {
+                        elements.push(Element::LineBreak);
+                    }
+                    elements.push(text!(marker));
                 }
             }
-            Some(WikidotFootnoteCloserLine::QuotedList(marker)) => {
-                if !elements.is_empty() {
+            Some(WikidotFootnoteCloserLine::QuotedList { marker, literal }) => {
+                let trailing = wikidot_footnote_trailing_text(&elements);
+                let trailing = trailing.trim_end_matches([' ', '\t']);
+                if !elements.is_empty()
+                    && !trailing.ends_with(marker)
+                    && trailing != literal
+                {
                     elements.push(Element::Container(Container::new(
                         ContainerType::Blockquote,
                         vec![Element::Container(Container::new(
@@ -257,12 +278,31 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                     )));
                 }
             }
-            Some(WikidotFootnoteCloserLine::Literal { marker, separated }) => {
+            Some(WikidotFootnoteCloserLine::Literal {
+                marker,
+                separated,
+                blank_before,
+            }) => {
+                let marker_text = wikidot_footnote_literal_text(&marker);
+                let trailing = wikidot_footnote_trailing_text(&elements);
                 let body_ends_with_marker = matches!(
-                    elements.last(),
-                    Some(Element::Text(text)) if text.as_ref() == marker
+                    trailing.trim_end_matches([' ', '\t']),
+                    text if text == marker.as_ref() || text == marker_text.as_str()
                 );
-                if separated || !body_ends_with_marker {
+                if blank_before {
+                    let body_ends_with_paragraph = matches!(
+                        elements.last(),
+                        Some(Element::Container(container))
+                            if container.ctype() == ContainerType::Paragraph
+                    );
+                    if !(body_ends_with_marker && body_ends_with_paragraph) {
+                        wikidot_footnote_strip_trailing_marker(&mut elements, &marker);
+                        if matches!(elements.last(), Some(Element::LineBreak)) {
+                            elements.pop();
+                        }
+                        elements.push(wikidot_footnote_marker_paragraph(&marker));
+                    }
+                } else if separated || !body_ends_with_marker {
                     if matches!(elements.as_slice(), [Element::LineBreak]) {
                         elements.clear();
                     }
@@ -851,21 +891,6 @@ fn wikidot_marked_bare_close(source: &str, opener_start: usize) -> Option<&'stat
     None
 }
 
-fn wikidot_empty_body_list_close(source: &str, opener_start: usize) -> bool {
-    const OPENER: &str = "[[footnote]]";
-    let Some(closer) = source
-        .get(opener_start..)
-        .and_then(|rest| rest.find("[[/footnote]]"))
-    else {
-        return false;
-    };
-    let Some(body) = source.get(opener_start + OPENER.len()..opener_start + closer)
-    else {
-        return false;
-    };
-    body.matches('\n').count() == 1 && (body.trim() == "*" || body.trim() == "#")
-}
-
 fn wikidot_footnote_trailing_empty_definition_term(
     source: &str,
     opener_start: usize,
@@ -1019,11 +1044,19 @@ where
 }
 
 enum WikidotFootnoteCloserLine<'t> {
-    List(&'static str),
-    QuotedList(&'static str),
+    List {
+        marker: &'static str,
+        separated: bool,
+        blank_before: bool,
+    },
+    QuotedList {
+        marker: &'static str,
+        literal: Cow<'t, str>,
+    },
     Literal {
         marker: Cow<'t, str>,
         separated: bool,
+        blank_before: bool,
     },
     HorizontalRule,
     ContentSeparator(Cow<'t, str>),
@@ -1035,8 +1068,108 @@ enum WikidotFootnoteCloserLine<'t> {
     Suppressed,
 }
 
+fn wikidot_footnote_trailing_text(elements: &[Element<'_>]) -> String {
+    let mut tail = String::new();
+    for element in elements.iter().rev() {
+        match element {
+            Element::Text(text) => tail.insert_str(0, text),
+            Element::Container(container) => {
+                tail.insert_str(0, &wikidot_footnote_trailing_text(container.elements()));
+                break;
+            }
+            _ => break,
+        }
+    }
+    tail
+}
+
+fn wikidot_footnote_marker_paragraph(marker: &str) -> Element<'static> {
+    Element::Container(Container::new(
+        ContainerType::Paragraph,
+        vec![Element::Text(Cow::Owned(marker.to_owned()))],
+        AttributeMap::new(),
+    ))
+}
+
+fn wikidot_footnote_literal_text(marker: &str) -> String {
+    let mut text = marker.to_owned();
+    crate::preproc::typography::substitute_wikidot(&mut text);
+    text
+}
+
+fn wikidot_footnote_strip_trailing_marker(
+    elements: &mut Vec<Element<'_>>,
+    marker: &str,
+) -> bool {
+    let rendered = wikidot_footnote_literal_text(marker);
+    for target in [marker, rendered.as_str()] {
+        let mut collected = String::new();
+        let mut index = elements.len();
+        while index > 0 {
+            let Element::Text(chunk) = &elements[index - 1] else {
+                break;
+            };
+            collected.insert_str(0, chunk);
+            index -= 1;
+            if collected == target {
+                elements.truncate(index);
+                return true;
+            }
+            if !target.ends_with(collected.as_str()) {
+                break;
+            }
+        }
+    }
+    false
+}
+
+fn wikidot_empty_body_list_close(source: &str, opener_start: usize) -> bool {
+    const OPENER: &str = "[[footnote]]";
+    let Some(closer) = source
+        .get(opener_start..)
+        .and_then(|rest| rest.find("[[/footnote]]"))
+    else {
+        return false;
+    };
+    let Some(body) = source.get(opener_start + OPENER.len()..opener_start + closer)
+    else {
+        return false;
+    };
+    body.matches('\n').count() == 1 && (body.trim() == "*" || body.trim() == "#")
+}
+
+fn wikidot_footnote_blank_line_before(
+    source: &str,
+    opener_start: usize,
+    line_start: usize,
+) -> bool {
+    let Some(opener_end) = source
+        .get(opener_start..)
+        .and_then(|rest| rest.find("]]"))
+        .map(|index| opener_start + index + 2)
+    else {
+        return false;
+    };
+    if opener_end >= line_start {
+        return false;
+    }
+    let Some(body_before) = source.get(opener_end..line_start) else {
+        return false;
+    };
+    let Some(rest) = body_before.strip_suffix('\n') else {
+        return false;
+    };
+    let previous_line = rest.rsplit('\n').next().unwrap_or(rest);
+    if !previous_line.trim_matches([' ', '\t', '\r']).is_empty() {
+        return false;
+    }
+    let earlier = rest.rsplit_once('\n').map_or("", |(before, _)| before);
+    !earlier.trim_matches(WIKIDOT_PHP_TRIM).is_empty()
+}
+
 fn wikidot_footnote_closer_line_marker<'r, 't>(
     parser: &Parser<'r, 't>,
+    opener_start: usize,
 ) -> Option<WikidotFootnoteCloserLine<'t>> {
     let source = parser.full_text().inner();
     let mut end = parser.current().span.start.min(source.len());
@@ -1054,13 +1187,28 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
     let marker_count =
         |marker: char| !prefix.is_empty() && prefix.chars().all(|ch| ch == marker);
     let separated = raw_prefix.len() != prefix.len();
+    let blank_before =
+        wikidot_footnote_blank_line_before(source, opener_start, line_start);
     match prefix {
-        "*" => return Some(WikidotFootnoteCloserLine::List("*")),
-        "#" => return Some(WikidotFootnoteCloserLine::List("#")),
+        "*" => {
+            return Some(WikidotFootnoteCloserLine::List {
+                marker: "*",
+                separated,
+                blank_before,
+            });
+        }
+        "#" => {
+            return Some(WikidotFootnoteCloserLine::List {
+                marker: "#",
+                separated,
+                blank_before,
+            });
+        }
         "=" => {
             return Some(WikidotFootnoteCloserLine::Literal {
                 marker: Cow::Borrowed(prefix),
                 separated,
+                blank_before,
             });
         }
         _ => {}
@@ -1073,24 +1221,31 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
             prefix,
         )));
     }
-    let clear_marker = prefix.trim_end_matches(['<', '>']);
-    if clear_marker.len() >= 4 && clear_marker.chars().all(|ch| ch == '~') {
-        let kind = if prefix.ends_with('<') {
-            ClearFloat::Left
-        } else if prefix.ends_with('>') {
-            ClearFloat::Right
-        } else {
-            ClearFloat::Both
+    let tilde_count = prefix.bytes().take_while(|byte| *byte == b'~').count();
+    if tilde_count >= 4 {
+        let kind = match &prefix[tilde_count..] {
+            "" => Some(ClearFloat::Both),
+            "<" => Some(ClearFloat::Left),
+            ">" => Some(ClearFloat::Right),
+            _ => None,
         };
-        return Some(WikidotFootnoteCloserLine::ClearFloat {
-            kind,
-            marker: Cow::Borrowed(prefix),
+        return Some(match kind {
+            Some(kind) => WikidotFootnoteCloserLine::ClearFloat {
+                kind,
+                marker: Cow::Borrowed(prefix),
+            },
+            None => WikidotFootnoteCloserLine::Literal {
+                marker: Cow::Borrowed(prefix),
+                separated,
+                blank_before,
+            },
         });
     }
     if prefix.len() <= 6 && marker_count('+') {
         return Some(WikidotFootnoteCloserLine::Literal {
             marker: Cow::Borrowed(prefix),
             separated,
+            blank_before,
         });
     }
     if (prefix.starts_with(": ") || prefix.starts_with(":\t"))
@@ -1108,10 +1263,16 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
             && prefix.chars().all(|ch| ch == '>');
         let after_quote = prefix[quote_len..].trim_start_matches([' ', '\t']);
         if after_quote == "*" {
-            return Some(WikidotFootnoteCloserLine::QuotedList("*"));
+            return Some(WikidotFootnoteCloserLine::QuotedList {
+                marker: "*",
+                literal: Cow::Borrowed(prefix),
+            });
         }
         if after_quote == "#" {
-            return Some(WikidotFootnoteCloserLine::QuotedList("#"));
+            return Some(WikidotFootnoteCloserLine::QuotedList {
+                marker: "#",
+                literal: Cow::Borrowed(prefix),
+            });
         }
         if (tight && !spaced_marker_only) || prefix.contains("[[/div]]") {
             return Some(WikidotFootnoteCloserLine::Suppressed);

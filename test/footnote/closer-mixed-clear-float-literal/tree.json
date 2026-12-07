@@ -1,0 +1,138 @@
+{
+  "elements": [
+    {
+      "element": "container",
+      "data": {
+        "type": "paragraph",
+        "attributes": {},
+        "elements": [
+          {
+            "element": "footnote",
+            "data": 1
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "tail"
+          },
+          {
+            "element": "footnote",
+            "data": 2
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "tail"
+          },
+          {
+            "element": "footnote",
+            "data": 3
+          }
+        ]
+      }
+    }
+  ],
+  "footnotes": [
+    [
+      {
+        "element": "container",
+        "data": {
+          "type": "paragraph",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "text",
+              "data": "leadmix"
+            }
+          ]
+        }
+      },
+      {
+        "element": "clear-float",
+        "data": "left"
+      },
+      {
+        "element": "container",
+        "data": {
+          "type": "paragraph",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "text",
+              "data": ">"
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "element": "container",
+        "data": {
+          "type": "paragraph",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "text",
+              "data": "leadmix2"
+            }
+          ]
+        }
+      },
+      {
+        "element": "clear-float",
+        "data": "right"
+      },
+      {
+        "element": "container",
+        "data": {
+          "type": "paragraph",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "text",
+              "data": "<"
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "element": "container",
+        "data": {
+          "type": "paragraph",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "text",
+              "data": "leadmix3"
+            }
+          ]
+        }
+      },
+      {
+        "element": "clear-float",
+        "data": "left"
+      },
+      {
+        "element": "container",
+        "data": {
+          "type": "paragraph",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "text",
+              "data": ">"
+            }
+          ]
+        }
+      }
+    ]
+  ],
+  "needs-footnote-block": true
+}

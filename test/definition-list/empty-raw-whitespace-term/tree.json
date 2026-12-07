@@ -1,0 +1,74 @@
+{
+    "elements": [
+        {
+            "element": "definition-list",
+            "data": [
+                {
+                    "key_string": "@@@@ @@@@",
+                    "key": [],
+                    "value": [
+                        {
+                            "element": "text",
+                            "data": "v"
+                        }
+                    ]
+                },
+                {
+                    "key_string": "@@@@    @@@@",
+                    "key": [],
+                    "value": [
+                        {
+                            "element": "text",
+                            "data": "t"
+                        }
+                    ]
+                },
+                {
+                    "key_string": "@@@@\u000b@@@@",
+                    "key": [],
+                    "value": [
+                        {
+                            "element": "text",
+                            "data": "vt"
+                        }
+                    ]
+                },
+                {
+                    "key_string": "@@@@\f@@@@",
+                    "key": [],
+                    "value": [
+                        {
+                            "element": "text",
+                            "data": "ff"
+                        }
+                    ]
+                },
+                {
+                    "key_string": "@@@@",
+                    "key": [],
+                    "value": [
+                        {
+                            "element": "text",
+                            "data": "lone"
+                        }
+                    ]
+                },
+                {
+                    "key_string": "@@@@x@@@@",
+                    "key": [
+                        {
+                            "element": "text",
+                            "data": "x"
+                        }
+                    ],
+                    "value": [
+                        {
+                            "element": "text",
+                            "data": "visible"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

@@ -189,6 +189,11 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         if let Some(body) =
             wikidot_footnote_body_source(parser.full_text().inner(), opener_start)
         {
+            if wikidot_footnote_has_trimmed_leading_break(body) {
+                while matches!(elements.first(), Some(Element::LineBreak)) {
+                    elements.remove(0);
+                }
+            }
             if !wikidot_footnote_has_single_break_witness(body)
                 && wikidot_footnote_visible_body_empty(body)
             {
@@ -489,6 +494,20 @@ fn wikidot_footnote_body_source(source: &str, opener_start: usize) -> Option<&st
 
 fn wikidot_footnote_trimmed_body(body: &str) -> &str {
     body.trim_matches(WIKIDOT_PHP_TRIM)
+}
+
+fn wikidot_footnote_has_trimmed_leading_break(body: &str) -> bool {
+    let mut control = false;
+    for character in body.chars() {
+        if character == '\n' {
+            return control;
+        }
+        if !WIKIDOT_PHP_TRIM.contains(&character) {
+            return false;
+        }
+        control |= crate::parsing::is_discarded_control(character);
+    }
+    false
 }
 
 fn wikidot_footnote_has_single_break_witness(body: &str) -> bool {

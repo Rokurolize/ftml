@@ -1,0 +1,29 @@
+[
+    {
+        "token": "input-end",
+        "rule": "block-footnote-block",
+        "span": [
+            64,
+            64
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            31,
+            33
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            62,
+            64
+        ],
+        "kind": "no-rules-match"
+    }
+]

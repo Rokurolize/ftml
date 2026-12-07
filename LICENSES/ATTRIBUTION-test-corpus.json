@@ -637,6 +637,30 @@
         "test--explicit-list-loose-text--ul-loose-between-li",
         "test--explicit-list-loose-text--ol-loose-before-li"
       ]
+    },
+    {
+      "id": "footnote-group-arguments",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "ftml-fngroup-final-20261207-202847-2e46152d revision 0/1548869247",
+          "ftml-fngroup-blockgroup-20261207-202716-407ef23e revision 0/1548869237",
+          "ftml-fngroup-emptyblock-20261207-202811-44b3a388 revision 0/1548869244",
+          "ftml-fngroup-twoblocks-20261207-202750-dad2ad2b revision 0/1548869240"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "The fixture inputs are the saved-page case sources and the expected HTML is the saved render with the sandbox per-page footnote id segment removed; no page prose was carried into them.",
+      "cases": [
+        "test--footnote--group-arg-ref-literal-p1470232964-r0-1548869247",
+        "test--footnote--group-arg-block-ignored-p1470232959-r0-1548869237",
+        "test--footnote--group-arg-empty-block-empty-p1470232962-r0-1548869244",
+        "test--footnote--group-arg-second-block-literal-p1470232961-r0-1548869240"
+      ]
     }
   ]
 }

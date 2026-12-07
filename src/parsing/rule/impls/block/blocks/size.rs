@@ -212,45 +212,28 @@ impl WikidotSizeScan {
             .any(|token| matches!(token.kind, TokenKind::Opener { valid: false, .. }));
         let mut demoted = vec![false; tokens.len()];
         if !has_invalid {
-            let mut gap_text = vec![false; tokens.len()];
-            let mut previous_end = 0usize;
-            for (index, token) in tokens.iter().enumerate() {
-                crate::work::record_work(1);
-                gap_text[index] = source[previous_end..token.start]
-                    .bytes()
-                    .any(|byte| !byte.is_ascii_whitespace());
-                previous_end = match token.kind {
-                    TokenKind::Opener { body_start, .. } => body_start,
-                    TokenKind::Closer => token.start + 9,
-                    TokenKind::Other => token.start,
-                };
-            }
-            let mut text_prefix = vec![0usize; tokens.len() + 1];
-            for (index, present) in gap_text.iter().enumerate() {
-                text_prefix[index + 1] = text_prefix[index] + usize::from(*present);
-            }
             let mut closers_after = vec![0usize; tokens.len() + 1];
             for index in (0..tokens.len()).rev() {
                 crate::work::record_work(1);
                 let closer = matches!(tokens[index].kind, TokenKind::Closer);
                 closers_after[index] = closers_after[index + 1] + usize::from(closer);
             }
-            let mut stack: Vec<usize> = Vec::new();
+            let mut open = 0usize;
             for (index, token) in tokens.iter().enumerate() {
                 crate::work::record_work(1);
                 match token.kind {
-                    TokenKind::Opener { .. } => stack.push(index),
-                    TokenKind::Closer if !stack.is_empty() => {
-                        let target = closers_after[index + 1].min(stack.len() - 1);
-                        while stack.len() > target + 1 {
-                            let loser = stack.pop().expect("stack is non-empty");
-                            if text_prefix[index + 1] != text_prefix[loser + 1] {
-                                demoted[loser] = true;
-                            }
+                    TokenKind::Opener { .. } => {
+                        let remaining = closers_after[index + 1];
+                        if remaining > open {
+                            open += 1;
+                        } else if remaining > 0 {
+                            demoted[index] = true;
                         }
-                        stack.pop();
                     }
-                    TokenKind::Closer | TokenKind::Other => {}
+                    TokenKind::Closer => {
+                        open = open.saturating_sub(1);
+                    }
+                    TokenKind::Other => {}
                 }
             }
         }

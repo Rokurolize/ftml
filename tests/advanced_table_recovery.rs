@@ -320,3 +320,45 @@ fn advanced_table_wikijump_layout_does_not_adopt_legacy_crossed_recovery() {
     assert!(!html.contains("<td>"), "{html}");
     assert!(!html.contains("<th>"), "{html}");
 }
+
+#[test]
+fn advanced_table_rejects_a_list_line_cell_closer_before_another_cell() {
+    let source = concat!(
+        "[[table]]\n",
+        "[[row]]\n",
+        "[[cell]]\n",
+        "* item one\n",
+        "\n",
+        "* item two\n",
+        "* [[/cell]]\n",
+        "[[cell]]b[[/cell]]\n",
+        "[[/row]]\n",
+        "[[/table]]\n",
+    );
+    let html = render(source);
+
+    assert!(!html.contains("<table"), "{html}");
+    assert!(!html.contains("<td"), "{html}");
+    assert!(html.contains("[[cell]]b[[/cell]]"), "{html}");
+}
+
+#[test]
+fn advanced_table_fosters_inter_row_content_before_the_table() {
+    let source = concat!(
+        "[[table]]\n",
+        "[[row]][[cell]]a[[/cell]][[/row]]\n",
+        "hello\n",
+        "[[row]][[cell]]b[[/cell]][[/row]]\n",
+        "[[/table]]\n",
+    );
+    let html = render(source);
+
+    assert_eq!(
+        html,
+        "hello\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+    );
+    assert_eq!(
+        render_with_layout(source, Layout::Wikijump),
+        "<p>[[table]]<br>[[row]][[cell]]a[[/cell]][[/row]]<br>hello<br>[[row]][[cell]]b[[/cell]][[/row]]<br>[[/table]]</p>",
+    );
+}

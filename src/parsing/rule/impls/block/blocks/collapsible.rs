@@ -60,6 +60,14 @@ pub(crate) struct CollapsibleHead<'t> {
 }
 
 impl<'t> CollapsibleHead<'t> {
+    pub(crate) fn show_text(&self) -> Option<&str> {
+        self.show_text.as_deref()
+    }
+
+    pub(crate) fn hide_text(&self) -> Option<&str> {
+        self.hide_text.as_deref()
+    }
+
     pub(crate) fn into_element(self, elements: Vec<Element<'t>>) -> Element<'t> {
         self.into_element_with_unfolded_tail(elements, None)
     }
@@ -435,6 +443,7 @@ fn parse_fn<'r, 't>(
         && reopen_head == opener_start
     {
         let label_empty = reopen_heading.label_empty;
+        let reopen_label_had_trailing_space = reopen_heading.label_had_trailing_space;
         let shell = WikidotBlockShell::Collapsible {
             head: opener_start,
             start_open: head.start_open,
@@ -598,10 +607,13 @@ fn parse_fn<'r, 't>(
         }
 
         let tail = collect_wikidot_heading_line_tail(parser, opener_start)?;
-        if label_empty {
-            elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                tail.item,
-            )));
+        let tail_inside_heading = label_empty || reopen_label_had_trailing_space;
+        if tail_inside_heading {
+            if !tail.item.is_empty() {
+                elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
+                    tail.item,
+                )));
+            }
             elements.push(Element::Partial(
                 PartialElement::WikidotCollapsibleHeadingEnd,
             ));

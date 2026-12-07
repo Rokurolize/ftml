@@ -141,6 +141,18 @@ fn render_wikidot_anchor(
     });
 }
 
+fn render_wikidot_toc_label(ctx: &mut HtmlContext, text: &str) {
+    for (index, part) in text
+        .split(crate::tree::WIKIDOT_TOC_COLLAPSIBLE_NBSP_MARKER)
+        .enumerate()
+    {
+        if index > 0 {
+            ctx.push_raw_str("&nbsp;");
+        }
+        ctx.push_escaped_text(part);
+    }
+}
+
 fn write_wikidot_anchor_attributes(
     tag: &mut super::super::builder::HtmlBuilderTag<'_, '_, '_, '_, '_>,
     attributes: &AttributeMap<'_>,
@@ -280,6 +292,10 @@ pub fn render_link(
                         ctx.push_escaped_text(part);
                     }
                 });
+            } else if ltype == LinkType::TableOfContents
+                && let LinkLabel::Text(text) = label
+            {
+                tag.inner(|ctx| render_wikidot_toc_label(ctx, text));
             } else {
                 handle.get_link_label(&site, link, label, |label| {
                     tag.contents(label);

@@ -196,22 +196,7 @@ fn render_wikidot_hide_link(
 }
 
 fn wikidot_link_label(text: Option<&str>, show: bool) -> &str {
-    let default = if show {
-        "+ show block"
-    } else {
-        "– hide block"
-    };
-    if text == Some(crate::tree::WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER) {
-        return "";
-    }
-    if text.is_some_and(|text| {
-        text.split_once("[[[")
-            .is_some_and(|(_, rest)| rest.contains("]]]"))
-    }) {
-        return "";
-    }
-    text.filter(|text| !text.is_empty() && *text != "0")
-        .unwrap_or(default)
+    crate::tree::wikidot_collapsible_label_text(text, show)
 }
 
 pub(super) fn render_wikidot_frame_link(
@@ -253,12 +238,9 @@ fn render_wikidot_collapsible_link(ctx: &mut HtmlContext, label: &str) {
             "href" => "javascript:;",
         ))
         .inner(|ctx| {
-            for ch in label.chars() {
+            for ch in crate::tree::normalize_wikidot_collapsible_label(label).chars() {
                 match ch {
-                    ' ' | '\u{00A0}' => ctx.push_raw_str("&nbsp;"),
-                    '\t' => ctx.push_raw_str("&nbsp;&nbsp;&nbsp;&nbsp;"),
-                    '\n' | '\r' => ctx.push_raw_str(" "),
-                    '\0'..='\u{001F}' | '\u{007F}' => {}
+                    '\u{00A0}' => ctx.push_raw_str("&nbsp;"),
                     _ => {
                         let mut buffer = [0; 4];
                         ctx.push_escaped_text(ch.encode_utf8(&mut buffer));

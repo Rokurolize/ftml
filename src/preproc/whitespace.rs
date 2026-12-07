@@ -2041,6 +2041,44 @@ pub(super) fn filter_characters(text: &mut String, preserve_terminal_marker: boo
     strip_document_leading_whitespace(text, &mut buffer, true);
 }
 
+fn wikidot_continuation_inside_code_block_name(source: &str, newline: usize) -> bool {
+    let Some(prefix) = source[..newline].strip_suffix('\\') else {
+        return false;
+    };
+    let Some(open) = prefix.rfind("[[") else {
+        return false;
+    };
+    let partial = &prefix[open + 2..];
+    if partial.contains(']') || partial.contains(char::is_whitespace) {
+        return false;
+    }
+    let partial = partial.strip_prefix('/').unwrap_or(partial);
+    if partial.is_empty() || !partial.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return false;
+    }
+    let after = &source[newline + 1..];
+    let suffix_len = after
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphabetic())
+        .count();
+    if suffix_len == 0 {
+        return false;
+    }
+    let rest = &after[suffix_len..];
+    if !rest.starts_with("]]") && !rest.starts_with([' ', '\t']) {
+        return false;
+    }
+    let mut name = String::with_capacity(partial.len() + suffix_len);
+    name.push_str(partial);
+    name.push_str(&after[..suffix_len]);
+    name.eq_ignore_ascii_case("code")
+}
+
+fn wikidot_continuation_before_double_at_close(source: &str, newline: usize) -> bool {
+    wikidot_continuation_inside_double_at(source, newline)
+        && source[newline + 1..].starts_with("@@")
+}
+
 fn wikidot_continuation_inside_double_at(source: &str, newline: usize) -> bool {
     let before = &source[..newline];
     let mut count = 0usize;
@@ -2141,7 +2179,18 @@ fn join_continued_lines(
                 .is_some_and(|range| range.contains(&index));
             let continued_div_opener =
                 wikidot_compatibility && wikidot_continued_div_opener(&text[index + 1..]);
-            if continued_div_opener
+            if wikidot_compatibility
+                && wikidot_continuation_before_double_at_close(text, index)
+            {
+                buffer.push('\u{001f}');
+                buffer.push(character);
+            } else if wikidot_compatibility
+                && wikidot_continuation_inside_code_block_name(text, index)
+            {
+                let removed = buffer.pop();
+                debug_assert_eq!(removed, Some('\\'));
+                buffer.push('\u{001f}');
+            } else if continued_div_opener
                 && !wikidot_continued_div_has_close(&text[index + 1..])
             {
                 let removed = buffer.pop();

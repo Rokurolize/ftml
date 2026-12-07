@@ -241,3 +241,13 @@ fn long_closed_runs_and_unclosed_candidates_remain_bounded() {
             .any(|error| error.kind() == ParseErrorKind::EndOfInput)
     );
 }
+
+#[test]
+fn continuation_before_crossline_close_preserves_raw_span() {
+    let (html, text) = render_clean("@@x\\\n@@");
+    assert_eq!(
+        html,
+        r#"<p><span style="white-space: pre-wrap;">x\</span></p>"#,
+    );
+    assert_eq!(text, "x\\");
+}

@@ -23,6 +23,8 @@ use crate::parsing::trim_wikidot_ascii;
 use crate::tree::AttributeMap;
 use crate::tree::PartialElement;
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 
 pub const BLOCK_SIZE: BlockRule = BlockRule {
     kind: BlockKind::Size,
@@ -92,6 +94,199 @@ fn safe_size_value(size: &str) -> &str {
     }
 }
 
+fn wikidot_ascii_case_eq(bytes: &[u8], start: usize, text: &[u8]) -> bool {
+    bytes
+        .get(start..start + text.len())
+        .is_some_and(|slice| slice.eq_ignore_ascii_case(text))
+}
+
+fn wikidot_size_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+fn wikidot_size_opener_at(source: &str, start: usize) -> Option<(usize, usize, usize)> {
+    let bytes = source.as_bytes();
+    if !wikidot_ascii_case_eq(bytes, start, b"[[size") {
+        return None;
+    }
+    let mut pos = start + 6;
+    if !bytes
+        .get(pos)
+        .is_some_and(|byte| wikidot_size_whitespace(*byte))
+    {
+        return None;
+    }
+    pos += 1;
+    let argument_start = pos;
+    while bytes.get(pos).is_some_and(|byte| *byte != b']') {
+        pos += 1;
+    }
+    let argument_end = pos;
+    if argument_end == argument_start {
+        return None;
+    }
+    if bytes.get(pos) == Some(&b']') && bytes.get(pos + 1) == Some(&b']') {
+        Some((argument_start, argument_end, pos + 2))
+    } else {
+        None
+    }
+}
+
+fn wikidot_size_closer_at(source: &str, start: usize) -> Option<usize> {
+    wikidot_ascii_case_eq(source.as_bytes(), start, b"[[/size]]").then_some(start + 9)
+}
+
+type WikidotSizeScan = Option<(usize, usize, BTreeSet<usize>)>;
+
+#[derive(Default)]
+struct WikidotSizeScanMemo {
+    blocks: HashMap<usize, WikidotSizeScan>,
+    bodies: HashMap<usize, WikidotSizeScan>,
+}
+
+thread_local! {
+    static WIKIDOT_SIZE_SCAN_CACHE: RefCell<Option<(String, WikidotSizeScanMemo)>> =
+        const { RefCell::new(None) };
+}
+
+fn wikidot_size_with_memo<R>(
+    source: &str,
+    f: impl FnOnce(&mut WikidotSizeScanMemo) -> R,
+) -> R {
+    WIKIDOT_SIZE_SCAN_CACHE.with(|cache| {
+        let hit = cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|(cached, _)| cached == source);
+        if !hit {
+            cache.replace(Some((source.to_owned(), WikidotSizeScanMemo::default())));
+        }
+        let mut cache = cache.borrow_mut();
+        let (_, memo) = cache.as_mut().expect("size scan cache initialized");
+        f(memo)
+    })
+}
+
+fn wikidot_size_block_scan_at(
+    source: &str,
+    start: usize,
+    memo: &mut WikidotSizeScanMemo,
+) -> WikidotSizeScan {
+    if let Some(result) = memo.blocks.get(&start) {
+        return result.clone();
+    }
+    let result = match wikidot_size_opener_at(source, start) {
+        Some((_, _, body_start)) => wikidot_size_body_scan_at(source, body_start, memo),
+        None => None,
+    };
+    memo.blocks.insert(start, result.clone());
+    result
+}
+
+fn wikidot_size_body_scan_at(
+    source: &str,
+    pos: usize,
+    memo: &mut WikidotSizeScanMemo,
+) -> WikidotSizeScan {
+    if let Some(result) = memo.bodies.get(&pos) {
+        return result.clone();
+    }
+    let result = if let Some(close_end) = wikidot_size_closer_at(source, pos) {
+        Some((pos, close_end, BTreeSet::new()))
+    } else {
+        let mut result = None;
+        if wikidot_size_opener_at(source, pos).is_some()
+            && let Some((_, nested_end, nested_openers)) =
+                wikidot_size_block_scan_at(source, pos, memo)
+            && let Some((close, end, rest_openers)) =
+                wikidot_size_body_scan_at(source, nested_end, memo)
+        {
+            let mut openers = BTreeSet::new();
+            openers.insert(pos);
+            openers.extend(nested_openers);
+            openers.extend(rest_openers);
+            result = Some((close, end, openers));
+        }
+        if result.is_none() {
+            result = source
+                .get(pos + 1..)
+                .and_then(|rest| rest.find("[["))
+                .and_then(|offset| {
+                    wikidot_size_body_scan_at(source, pos + 1 + offset, memo)
+                });
+        }
+        result
+    };
+    memo.bodies.insert(pos, result.clone());
+    result
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum WikidotSizeShadowStatus {
+    OutsideInvalid,
+    InsideOperative,
+    InsideDemoted,
+}
+
+fn wikidot_size_shadow_status_with_memo(
+    source: &str,
+    opener_start: usize,
+    memo: &mut WikidotSizeScanMemo,
+) -> WikidotSizeShadowStatus {
+    let target_complete =
+        wikidot_size_block_scan_at(source, opener_start, memo).is_some();
+    let mut pos = 0;
+    let mut contained = false;
+    while pos + 6 < source.len() {
+        let Some(rel) = source.get(pos..).and_then(|rest| rest.find("[[")) else {
+            break;
+        };
+        let start = pos + rel;
+        if let Some((argument_start, argument_end, _)) =
+            wikidot_size_opener_at(source, start)
+            && wikidot_size_value(&source[argument_start..argument_end]).is_none()
+            && let Some((_, end, openers)) =
+                wikidot_size_block_scan_at(source, start, memo)
+            && start < opener_start
+            && opener_start < end
+        {
+            if target_complete && openers.contains(&opener_start) {
+                return WikidotSizeShadowStatus::InsideOperative;
+            }
+            contained = true;
+        }
+        pos = start + 2;
+    }
+    if contained {
+        WikidotSizeShadowStatus::InsideDemoted
+    } else {
+        WikidotSizeShadowStatus::OutsideInvalid
+    }
+}
+
+fn wikidot_size_shadow_status(
+    source: &str,
+    opener_start: usize,
+) -> WikidotSizeShadowStatus {
+    wikidot_size_with_memo(source, |memo| {
+        wikidot_size_shadow_status_with_memo(source, opener_start, memo)
+    })
+}
+
+fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<'t> {
+    let mut elements = vec![Element::Text(head_source)];
+    for _ in 0..2 {
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
+            Cow::Borrowed(""),
+            Cow::Borrowed(""),
+        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(
+            Cow::Borrowed(""),
+        )));
+    }
+    Elements::Multiple(elements)
+}
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -105,9 +300,34 @@ fn parse_fn<'r, 't>(
     assert!(!flag_score, "Size doesn't allow score flag");
     assert_block_name(&BLOCK_SIZE, name);
 
-    let size =
-        parser.get_head_value_resolved(&BLOCK_SIZE, in_head, parse_size_argument)?;
+    let size_result =
+        parser.get_head_value_resolved(&BLOCK_SIZE, in_head, parse_size_argument);
     let head_source = super::span::wikidot_head_source(parser, opener_start);
+
+    if parser.settings().layout.legacy() {
+        let source = parser.full_text().inner();
+        let structurally_closed = wikidot_size_with_memo(source, |memo| {
+            wikidot_size_block_scan_at(source, opener_start, memo).is_some()
+        });
+        let malformed = matches!(
+            &size_result,
+            Err(error) if error.kind() == ParseErrorKind::BlockMalformedArguments
+        );
+        let shadow_status = wikidot_size_shadow_status(source, opener_start);
+        if shadow_status == WikidotSizeShadowStatus::InsideDemoted && !malformed {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        let shadowed = match shadow_status {
+            WikidotSizeShadowStatus::InsideOperative => true,
+            WikidotSizeShadowStatus::InsideDemoted => false,
+            WikidotSizeShadowStatus::OutsideInvalid => malformed,
+        };
+        if structurally_closed && shadowed {
+            return ok!(wikidot_shadow_size_open_elements(head_source));
+        }
+    }
+
+    let size = size_result?;
 
     if parser.settings().layout.legacy() {
         if !parser.has_body_end_block(&BLOCK_SIZE) {
@@ -319,5 +539,29 @@ mod tests {
             crate::input_bytes(),
         );
         assert_eq!(html.matches("[[SIZE]]body[[/SiZe]]").count(), ROW_COUNT);
+    }
+
+    #[test]
+    fn invalid_wikidot_size_scopes_claim_their_closers() {
+        for (source, expected) in [
+            (
+                "[[size bad]]outer [[size 120%]]inner[[/size]]",
+                "<p>[[size bad]]outer [[size 120%]]inner[[/size]]</p>",
+            ),
+            (
+                "[[size 120%]]a [[size bad]]b [[size 150%]]c[[/size]]d[[/size]]e[[/size]]",
+                "<p><span style=\"font-size:120%;\">a [[size bad]]b [[size 150%]]c[[/size]]d[[/size]]e</span></p>",
+            ),
+            (
+                "[[size bad]]outer **bold** [[size 120%]]inner[[/size]]",
+                "<p>[[size bad]]outer <strong>bold</strong> [[size 120%]]inner[[/size]]</p>",
+            ),
+            (
+                "[[size bad]]x[[/size]] [[size 120%]]y[[/size]]",
+                "<p>[[size bad]]x[[/size]] <span style=\"font-size:120%;\">y</span></p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{source:?}");
+        }
     }
 }

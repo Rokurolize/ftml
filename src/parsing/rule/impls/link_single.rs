@@ -2131,6 +2131,7 @@ pub(crate) fn wikidot_interwiki_source_valid(url: &str) -> bool {
                         | b'-'
                         | b'+'
                         | b'('
+                        | b')'
                 )
         })
 }

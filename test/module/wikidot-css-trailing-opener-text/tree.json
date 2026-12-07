@@ -1,0 +1,21 @@
+{
+    "elements": [
+        {
+            "element": "style",
+            "data": " trailing\n**bold**"
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "after"
+                    }
+                ]
+            }
+        }
+    ]
+}

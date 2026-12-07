@@ -2051,6 +2051,9 @@ fn wikidot_link_disposition(url: &str) -> WikidotLinkDisposition {
         || url.starts_with("cvs://")
         || url.starts_with("mailto:")
     {
+        if wikidot_scheme_url_has_directory_apostrophe(url) {
+            return WikidotLinkDisposition::Literal;
+        }
         return WikidotLinkDisposition::Link;
     }
 
@@ -2065,6 +2068,13 @@ fn wikidot_link_disposition(url: &str) -> WikidotLinkDisposition {
     }
 
     WikidotLinkDisposition::LabelOnly
+}
+
+fn wikidot_scheme_url_has_directory_apostrophe(url: &str) -> bool {
+    let Some(last_slash) = url.rfind('/') else {
+        return false;
+    };
+    url.match_indices('\'').any(|(index, _)| index < last_slash)
 }
 
 // Live keeps a scheme-shaped single-link target as text (and resolves it as an

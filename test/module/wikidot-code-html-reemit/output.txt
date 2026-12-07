@@ -1,0 +1,20 @@
+[[module NoSuchMod]]
+
+hi
+
+[[/module]]
+after
+
+[[module NoSuchHtmlMod]]
+
+[[/module]]
+tail
+
+[[module NoSuchRawMod]]
+@@
+
+not re-emitted
+
+@@
+[[/module]]
+done

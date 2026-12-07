@@ -965,6 +965,55 @@ fn has_wikidot_footnote_reference(
 }
 
 fn canonicalize_extra_block_head_closers(lines: &mut [String], literal_lines: &[bool]) {
+    const BARRIER: &str = "]][!--ftml-residual-bracket--]]";
+
+    for (line, literal) in lines.iter_mut().zip(literal_lines) {
+        if *literal {
+            continue;
+        }
+        let (body, ending) = split_line(line);
+        let mut edits = Vec::new();
+        let mut search = 0usize;
+        while let Some(relative_open) = body[search..].find("[[") {
+            crate::work::record_work(1);
+            let open = search + relative_open;
+            search = open + 2;
+            if body[open..].starts_with("[[[")
+                || open > 0 && body.as_bytes()[open - 1] == b'['
+            {
+                continue;
+            }
+            let Some(close) = extra_block_head_close(body, open) else {
+                continue;
+            };
+            let close = open + 2 + close;
+            if body.as_bytes().get(close + 2) == Some(&b']')
+                && edits
+                    .last()
+                    .is_none_or(|(_, end): &(usize, usize)| *end <= close)
+            {
+                edits.push((close, close + 3));
+            }
+        }
+        if edits.is_empty() {
+            continue;
+        }
+
+        let mut rewritten =
+            String::with_capacity(line.len() + edits.len() * BARRIER.len());
+        let mut copied = 0usize;
+        for (start, end) in edits {
+            rewritten.push_str(&body[copied..start]);
+            rewritten.push_str(BARRIER);
+            copied = end;
+        }
+        rewritten.push_str(&body[copied..]);
+        rewritten.push_str(ending);
+        *line = rewritten;
+    }
+}
+
+fn extra_block_head_close(body: &str, open: usize) -> Option<usize> {
     const OWNERS: &[&str] = &[
         "bibliography",
         "button",
@@ -982,74 +1031,48 @@ fn canonicalize_extra_block_head_closers(lines: &mut [String], literal_lines: &[
         "ul",
         "user",
     ];
-    const BARRIER: &str = "]][!--ftml-residual-bracket--]]";
 
-    for (line, literal) in lines.iter_mut().zip(literal_lines) {
-        if *literal {
+    let head = &body[open + 2..];
+    let name_end = head
+        .find(|character: char| {
+            character.is_ascii_whitespace() || matches!(character, ']' | '_')
+        })
+        .unwrap_or(head.len());
+    let name = &head[..name_end];
+    if head[name_end..].starts_with("_]]]") {
+        return None;
+    }
+    if !OWNERS.iter().any(|owner| name.eq_ignore_ascii_case(owner)) {
+        return None;
+    }
+    let head_bytes = head.as_bytes();
+    let mut link_depth = 0usize;
+    let mut cursor = 0usize;
+    while cursor + 1 < head_bytes.len() {
+        crate::work::record_work(1);
+        if head_bytes[cursor] == b'['
+            && head_bytes.get(cursor + 1) == Some(&b'[')
+            && head_bytes.get(cursor + 2) == Some(&b'[')
+        {
+            link_depth += 1;
+            cursor += 3;
             continue;
         }
-        let (body, ending) = split_line(line);
-        let Some(open) = body.find("[[") else {
-            continue;
-        };
-        if body[open..].starts_with("[[[") {
-            continue;
-        }
-        let head = &body[open + 2..];
-        let name_end = head
-            .find(|character: char| {
-                character.is_ascii_whitespace() || matches!(character, ']' | '_')
-            })
-            .unwrap_or(head.len());
-        let name = &head[..name_end];
-        if head[name_end..].starts_with("_]]]") {
-            continue;
-        }
-        if !OWNERS.iter().any(|owner| name.eq_ignore_ascii_case(owner)) {
-            continue;
-        }
-        let head_bytes = head.as_bytes();
-        let mut link_depth = 0usize;
-        let mut cursor = 0usize;
-        let mut close = None;
-        while cursor + 1 < head_bytes.len() {
-            if head_bytes[cursor] == b'['
-                && head_bytes.get(cursor + 1) == Some(&b'[')
-                && head_bytes.get(cursor + 2) == Some(&b'[')
-            {
-                link_depth += 1;
-                cursor += 3;
+        if head_bytes[cursor] == b']' && head_bytes[cursor + 1] == b']' {
+            if link_depth > 0 {
+                link_depth -= 1;
+                cursor += if head_bytes.get(cursor + 2) == Some(&b']') {
+                    3
+                } else {
+                    2
+                };
                 continue;
             }
-            if head_bytes[cursor] == b']' && head_bytes[cursor + 1] == b']' {
-                if link_depth > 0 {
-                    link_depth -= 1;
-                    cursor += if head_bytes.get(cursor + 2) == Some(&b']') {
-                        3
-                    } else {
-                        2
-                    };
-                    continue;
-                }
-                close = Some(cursor);
-                break;
-            }
-            cursor += 1;
+            return Some(cursor);
         }
-        let Some(close) = close else {
-            continue;
-        };
-        let close = open + 2 + close;
-        if body.as_bytes().get(close + 2) != Some(&b']') {
-            continue;
-        }
-        let mut rewritten = String::with_capacity(line.len() + BARRIER.len());
-        rewritten.push_str(&body[..close]);
-        rewritten.push_str(BARRIER);
-        rewritten.push_str(&body[close + 3..]);
-        rewritten.push_str(ending);
-        *line = rewritten;
+        cursor += 1;
     }
+    None
 }
 
 fn close_unclosed_div_after_literal_iftags(

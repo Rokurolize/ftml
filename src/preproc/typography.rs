@@ -88,12 +88,13 @@ static NUMBER_UNITS: LazyLock<Regex> = LazyLock::new(|| {
             |
             ¢|&cent;|&\#0*162;|&\#[xX]0*[Aa]2;
             |
-            M?(?:£|&pound;|&\#0*163;|&\#[xX]0*[Aa]3;|¥|&yen;|&\#0*165;|&\#[xX]0*[Aa]5;|€|&euro;|&\#0*8364;|&\#[xX]0*20[Aa][Cc])
+            M?(?:£|&pound;|&\#0*163;|&\#[xX]0*[Aa]3;|¥|&yen;|&\#0*165;|&\#[xX]0*[Aa]5;|€|&euro;|&\#0*8364;|&\#[xX]0*20[Aa][Cc];)
             |
             (?:°|&deg;|&\#0*176;|&\#[xX]0*[Bb]0;)[CF]?
             |
             %|pt|pi|M?px|em|en|gal|lb|[NSEOW]|[NS][EOW]|ha|mbar
-        )",
+        )
+        (?P<boundary>[^a-zA-Z0-9]|\z)",
     )
     .unwrap()
 });
@@ -178,8 +179,10 @@ fn replace_low_quotes_within_paragraphs(text: &mut String, buffer: &mut String) 
     let literal_regions = LiteralRegionIndex::for_typography(text);
     let (protected_ranges, owner_ranges) =
         if LOW_DOUBLE_QUOTES.regex().find_iter(text).next().is_some() {
+            let mut protected = typography_protected_ranges(text, true);
+            protected.extend(wikidot_subscript_ranges(text, &literal_regions));
             (
-                typography_protected_ranges(text, true),
+                super::merge_sorted_ranges(protected),
                 typography_owner_ranges(text),
             )
         } else {
@@ -189,30 +192,139 @@ fn replace_low_quotes_within_paragraphs(text: &mut String, buffer: &mut String) 
     let mut paragraph_start = 0;
     for paragraph in text.split_inclusive("\n\n") {
         crate::work::record_work(1);
-        let positions = paragraph
-            .match_indices(",,")
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        let paired_count = positions.len() / 2 * 2;
-        let protected_end = paired_count
-            .checked_sub(1)
-            .map_or(0, |index| positions[index] + 2);
-        output.push_str(&paragraph[..protected_end]);
-
-        let mut suffix = paragraph[protected_end..].to_owned();
-        replace_surround_outside_closed_iftags(
-            &LOW_DOUBLE_QUOTES,
-            &mut suffix,
+        let source_len = paragraph.len();
+        let mut paragraph = paragraph.to_owned();
+        replace_low_quote_surrounds(
+            &mut paragraph,
             buffer,
-            paragraph_start + protected_end,
+            paragraph_start,
             &literal_regions,
             &protected_ranges,
             &owner_ranges,
         );
-        output.push_str(&suffix);
-        paragraph_start += paragraph.len();
+        paragraph_start += source_len;
+        output.push_str(&paragraph);
     }
     *text = output;
+}
+
+fn wikidot_subscript_ranges(
+    text: &str,
+    literal_regions: &LiteralRegionIndex,
+) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative_open) = text[cursor..].find(",,") {
+        crate::work::record_work(1);
+        let open = cursor + relative_open;
+        if literal_regions.contains(open) {
+            cursor = open + 2;
+            continue;
+        }
+        if text[open..].starts_with(",,,,") {
+            ranges.push(open..open + 4);
+            cursor = open + 4;
+            continue;
+        }
+
+        let body_start = open + 2;
+        if body_start >= text.len()
+            || text[body_start..]
+                .chars()
+                .next()
+                .is_some_and(subscript_boundary_whitespace)
+        {
+            cursor = open + 2;
+            continue;
+        }
+
+        let mut close_search = body_start;
+        let mut matched = None;
+        while let Some(relative_close) = text[close_search..].find(",,") {
+            crate::work::record_work(1);
+            let close = close_search + relative_close;
+            if text[close_search..close].find("\n\n").is_some() {
+                break;
+            }
+            if literal_regions.contains(close) {
+                close_search = close + 2;
+                continue;
+            }
+            if close > body_start
+                && !text[..close]
+                    .chars()
+                    .next_back()
+                    .is_some_and(subscript_boundary_whitespace)
+            {
+                matched = Some(close);
+                break;
+            }
+            close_search = close + 2;
+        }
+
+        if let Some(close) = matched {
+            ranges.push(open..close + 2);
+            cursor = close + 2;
+        } else {
+            cursor = open + 2;
+        }
+    }
+    ranges
+}
+
+fn subscript_boundary_whitespace(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\r' | '\u{000b}' | '\u{000c}')
+}
+
+fn replace_low_quote_surrounds(
+    text: &mut String,
+    buffer: &mut String,
+    source_offset: usize,
+    literal_regions: &LiteralRegionIndex,
+    protected_ranges: &[Range<usize>],
+    owner_ranges: &[Range<usize>],
+) {
+    let Replacer::RegexSurround { regex, begin, end } = &*LOW_DOUBLE_QUOTES else {
+        unreachable!("Wikidot low quote replacement requires a surround replacer");
+    };
+    let mut last_copied = 0;
+    let quote_boundary_lines = wikidot_quote_boundary_lines(text);
+    buffer.clear();
+    buffer.reserve(text.len());
+    let mut search_from = 0usize;
+    while let Some(captures) = regex.captures_at(text, search_from) {
+        crate::work::record_work(1);
+        let full = captures.get(0).unwrap();
+        let skip = literal_regions.contains(source_offset + full.start())
+            || ranges_contain(protected_ranges, source_offset + full.start())
+            || ranges_contain(owner_ranges, source_offset + full.end() - 1)
+            || {
+                let open_line =
+                    wikidot_quote_boundary_line(&quote_boundary_lines, full.start());
+                let close_line =
+                    wikidot_quote_boundary_line(&quote_boundary_lines, full.end() - 1);
+                open_line != close_line && (open_line.is_some() || close_line.is_some())
+            }
+            || contains_closed_conditional(
+                full.as_str(),
+                &["iftags"],
+                source_offset + full.start(),
+                literal_regions,
+            );
+        if skip {
+            search_from = full.start() + 2;
+            continue;
+        }
+        let content = captures.get(1).unwrap();
+        buffer.push_str(&text[last_copied..full.start()]);
+        buffer.push_str(begin);
+        buffer.push_str(content.as_str());
+        buffer.push_str(end);
+        last_copied = full.end();
+        search_from = full.end();
+    }
+    buffer.push_str(&text[last_copied..]);
+    std::mem::swap(text, buffer);
 }
 
 fn replace_surround_outside_closed_iftags(
@@ -674,12 +786,6 @@ fn replace_unit_spaces(text: &mut String, protected: &[Range<usize>]) {
 
     for captures in NUMBER_UNITS.captures_iter(text) {
         crate::work::record_work(1);
-        let full_match = captures.get(0).unwrap();
-        let following = text[full_match.end()..].chars().next();
-        if following.is_some_and(|character| character.is_ascii_alphanumeric()) {
-            continue;
-        }
-
         let number = captures.name("number").unwrap();
         let unit = captures.name("unit").unwrap();
         if index_in_ranges(protected, number.end()) {
@@ -688,7 +794,7 @@ fn replace_unit_spaces(text: &mut String, protected: &[Range<usize>]) {
         buffer.push_str(&text[last_copied..number.end()]);
         buffer.push('\u{a0}');
         buffer.push_str(unit.as_str());
-        last_copied = full_match.end();
+        last_copied = unit.end();
     }
 
     if last_copied > 0 {
@@ -725,11 +831,6 @@ pub(crate) fn wikidot_nbsp_space_positions(text: &str) -> Vec<usize> {
     }
     for captures in NUMBER_UNITS.captures_iter(text) {
         crate::work::record_work(1);
-        let full_match = captures.get(0).unwrap();
-        let following = text[full_match.end()..].chars().next();
-        if following.is_some_and(|character| character.is_ascii_alphanumeric()) {
-            continue;
-        }
         let number = captures.name("number").unwrap();
         positions.push(number.end());
     }

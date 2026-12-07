@@ -1415,6 +1415,11 @@ fn append_wikidot_prose_tabs(output: &mut String, input: &str) {
 }
 
 fn append_wikidot_block_head_tabs(output: &mut String, head: &str) {
+    if head.starts_with("[[#") {
+        append_replaced_tabs(output, head, 4);
+        return;
+    }
+
     if wikidot_lone_tab_argument_region(head) {
         append_replaced_tabs(output, head, 2);
         return;
@@ -1441,6 +1446,9 @@ fn append_wikidot_block_head_tabs(output: &mut String, head: &str) {
         }
     }
 
+    let module_separator_tab = head.len() > "[[module".len()
+        && head.as_bytes()[.."[[module".len()].eq_ignore_ascii_case(b"[[module")
+        && head.as_bytes()["[[module".len()] == b'\t';
     let mut range_index = 0;
     for (index, ch) in head.char_indices() {
         crate::work::record_work(1);
@@ -1455,7 +1463,11 @@ fn append_wikidot_block_head_tabs(output: &mut String, head: &str) {
             .is_some_and(|range| range.contains(&index));
 
         if ch == '\t' {
-            output.extend(std::iter::repeat_n(' ', if in_value { 4 } else { 1 }));
+            if module_separator_tab && index == "[[module".len() {
+                output.push('\t');
+            } else {
+                output.extend(std::iter::repeat_n(' ', if in_value { 4 } else { 1 }));
+            }
         } else {
             output.push(ch);
         }

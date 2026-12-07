@@ -60,6 +60,11 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy() && module_opener_has_leading_space(parser) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if parser.settings().layout.legacy()
+        && !wikidot_module_opener_has_single_space(parser, opener_start, name)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
 
     let (subname, arguments, body_start) = parser
         .get_module_head_name_map_with_body_start_wikidot(&BLOCK_MODULE, in_head)?;
@@ -76,6 +81,19 @@ fn parse_fn<'r, 't>(
 
     let resolved_module = get_module_rule_with_name(subname);
     let owns_opener_line = resolved_module.is_some_and(|rule| rule.owns_opener_line);
+    let wikidot_boundary = if parser.settings().layout.legacy() {
+        let source = parser.full_text().inner();
+        let scan = scan_wikidot_module_boundary(source, parser.current().span.start);
+        (!scan.has_nested_module).then_some(scan)
+    } else {
+        None
+    };
+    let reemit_code_or_html = wikidot_boundary
+        .as_ref()
+        .is_some_and(|scan| scan.closer.is_some() && scan.has_code_or_html);
+    if reemit_code_or_html {
+        parser.mark_wikidot_module_empty_body();
+    }
 
     let mut same_line_close_consumed = false;
     if parser.settings().layout.legacy()
@@ -97,7 +115,13 @@ fn parse_fn<'r, 't>(
     let module_rule = match resolved_module {
         Some(rule) => rule,
         None if parser.settings().layout.legacy() => {
-            let has_body_end = parser.has_body_end_block(&BLOCK_MODULE);
+            if reemit_code_or_html {
+                return ok!(false; wikidot_unknown_module_error(subname));
+            }
+            let has_body_end = match wikidot_boundary.as_ref() {
+                Some(scan) => scan.closer.is_some(),
+                None => parser.has_body_end_block(&BLOCK_MODULE),
+            };
             if arguments.is_empty()
                 && body_start == BlockBodyStart::Inline
                 && !same_line_close_consumed
@@ -115,7 +139,11 @@ fn parse_fn<'r, 't>(
             if has_body_end && body_start == BlockBodyStart::NextPhysicalLine {
                 let mut probe = parser.clone();
                 probe.module_line_start_closer = true;
-                let body = match probe.get_body_text(&BLOCK_MODULE) {
+                let body = match wikidot_boundary.as_ref().and_then(|scan| scan.closer) {
+                    Some(closer) => consume_wikidot_module_body_at(&mut probe, closer),
+                    None => probe.get_body_text(&BLOCK_MODULE),
+                };
+                let body = match body {
                     Ok(body) => body,
                     Err(error) if error.kind() == ParseErrorKind::EndOfInput => {
                         return ok!(false; Element::Module(Module::Runtime {
@@ -164,7 +192,14 @@ fn parse_fn<'r, 't>(
                 }));
             }
             if has_body_end {
-                let _ = parser.get_body_text(&BLOCK_MODULE)?;
+                match wikidot_boundary.as_ref().and_then(|scan| scan.closer) {
+                    Some(closer) => {
+                        let _ = consume_wikidot_module_body_at(parser, closer)?;
+                    }
+                    None => {
+                        let _ = parser.get_body_text(&BLOCK_MODULE)?;
+                    }
+                }
             }
             return ok!(false; wikidot_unknown_module_error(subname));
         }
@@ -174,7 +209,32 @@ fn parse_fn<'r, 't>(
     if same_line_close_consumed {
         parser.mark_wikidot_module_empty_body();
     } else if parser.settings().layout.legacy() && !module_rule.reads_body {
-        parser.skip_wikidot_module_body(&BLOCK_MODULE);
+        match wikidot_boundary.as_ref() {
+            Some(scan) if scan.closer.is_none() => {
+                parser.mark_wikidot_module_empty_body()
+            }
+            Some(scan) if scan.closer.is_some() && !reemit_code_or_html => {
+                let closer = scan.closer.expect("closer presence checked");
+                let mut probe = parser.clone();
+                if let Ok(body) = consume_wikidot_module_body_at(&mut probe, closer)
+                    && !body.trim().is_empty()
+                    && !wikidot_body_starts_nested_module(&body)
+                {
+                    parser.update(&probe);
+                }
+            }
+            _ => parser.skip_wikidot_module_body(&BLOCK_MODULE),
+        }
+    }
+
+    if parser.settings().layout.legacy()
+        && module_rule.reads_body
+        && body_start == BlockBodyStart::NextPhysicalLine
+        && wikidot_boundary
+            .as_ref()
+            .is_some_and(|scan| scan.closer.is_none())
+    {
+        parser.mark_wikidot_module_empty_body();
     }
 
     parser.set_module(module_rule);
@@ -201,6 +261,236 @@ fn parse_fn<'r, 't>(
         }
     }
     success
+}
+
+#[derive(Clone, Copy)]
+struct WikidotModuleCloser {
+    start: usize,
+    body_end: usize,
+}
+
+struct WikidotModuleBoundaryScan {
+    closer: Option<WikidotModuleCloser>,
+    has_nested_module: bool,
+    has_code_or_html: bool,
+}
+
+fn scan_wikidot_module_boundary(
+    source: &str,
+    body_start: usize,
+) -> WikidotModuleBoundaryScan {
+    let hidden_ranges = higher_precedence_ranges(source);
+    let hidden = |offset| hidden_ranges.iter().any(|range| range.contains(&offset));
+    let mut close_cursor = body_start;
+    let mut closer = None;
+    while let Some(close) = find_case_insensitive(source, "[[/module]]", close_cursor) {
+        crate::work::record_work(1);
+        if (close == 0 || source.as_bytes()[close - 1] == b'\n') && !hidden(close) {
+            let mut body_end = close;
+            if body_end > body_start && source.as_bytes()[body_end - 1] == b'\n' {
+                body_end -= 1;
+                if body_end > body_start && source.as_bytes()[body_end - 1] == b'\r' {
+                    body_end -= 1;
+                }
+            }
+            closer = Some(WikidotModuleCloser {
+                start: close,
+                body_end,
+            });
+            break;
+        }
+        close_cursor = close + "[[/module]]".len();
+    }
+
+    let scan_end = closer.map_or(source.len(), |closer| closer.start);
+    WikidotModuleBoundaryScan {
+        closer,
+        has_nested_module: has_line_module_opener(source, body_start, scan_end, &hidden),
+        has_code_or_html: closer.is_some()
+            && has_complete_code_or_html_block(source, body_start, scan_end),
+    }
+}
+
+fn higher_precedence_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = crate::wikidot_code::active_ranges(source);
+    ranges.extend(simple_html_ranges(source));
+    ranges.extend(simple_inline_raw_ranges(source, 0, source.len()));
+    ranges.sort_by_key(|range| range.start);
+    ranges
+}
+
+fn simple_html_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while cursor < source.len() {
+        let line_end = source[cursor..]
+            .find('\n')
+            .map_or(source.len(), |relative| cursor + relative);
+        let line = &source[cursor..line_end];
+        if line.len() >= "[[html".len()
+            && line.as_bytes()[.."[[html".len()].eq_ignore_ascii_case(b"[[html")
+            && matches!(
+                line.as_bytes().get("[[html".len()),
+                Some(b']' | b' ' | b'\t')
+            )
+            && let Some(close) = find_case_insensitive(source, "[[/html]]", line_end)
+        {
+            ranges.push(cursor..close + "[[/html]]".len());
+            cursor = close + "[[/html]]".len();
+            continue;
+        }
+        cursor = line_end + 1;
+    }
+    ranges
+}
+
+fn find_case_insensitive(source: &str, needle: &str, from: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let needle = needle.as_bytes();
+    if from >= bytes.len() || needle.len() > bytes.len() {
+        return None;
+    }
+    (from..=bytes.len().saturating_sub(needle.len()))
+        .find(|&index| bytes[index..index + needle.len()].eq_ignore_ascii_case(needle))
+}
+
+fn has_line_module_opener(
+    source: &str,
+    start: usize,
+    end: usize,
+    hidden: &dyn Fn(usize) -> bool,
+) -> bool {
+    let mut cursor = start;
+    while cursor < end {
+        let line_end = source[cursor..end]
+            .find('\n')
+            .map_or(end, |relative| cursor + relative);
+        let line = &source[cursor..line_end];
+        if line.len() >= "[[module ".len()
+            && !hidden(cursor)
+            && line.as_bytes()[.."[[module".len()].eq_ignore_ascii_case(b"[[module")
+            && matches!(line.as_bytes().get("[[module".len()), Some(b' ' | b'\t'))
+        {
+            return true;
+        }
+        cursor = line_end + 1;
+    }
+    false
+}
+
+fn has_complete_code_or_html_block(source: &str, start: usize, end: usize) -> bool {
+    let raw_ranges = simple_inline_raw_ranges(source, start, end);
+    let in_raw = |offset| raw_ranges.iter().any(|range| range.contains(&offset));
+    if crate::wikidot_code::candidates(source)
+        .iter()
+        .any(|(open, candidate)| {
+            *open >= start && *open < end && candidate.owner_end <= end && !in_raw(*open)
+        })
+    {
+        return true;
+    }
+
+    let mut cursor = start;
+    while cursor < end {
+        let line_end = source[cursor..end]
+            .find('\n')
+            .map_or(end, |relative| cursor + relative);
+        let line = &source[cursor..line_end];
+        if line.len() >= "[[html".len()
+            && !in_raw(cursor)
+            && line.as_bytes()[.."[[html".len()].eq_ignore_ascii_case(b"[[html")
+            && matches!(
+                line.as_bytes().get("[[html".len()),
+                Some(b']' | b' ' | b'\t')
+            )
+        {
+            let search_from = line_end.min(end);
+            if find_case_insensitive(source, "[[/html]]", search_from)
+                .is_some_and(|close| close < end)
+            {
+                return true;
+            }
+        }
+        cursor = line_end + 1;
+    }
+    false
+}
+
+fn simple_inline_raw_ranges(
+    source: &str,
+    start: usize,
+    end: usize,
+) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut cursor = start;
+    while cursor + 2 <= end {
+        let Some(relative_open) = source[cursor..end].find("@@") else {
+            break;
+        };
+        let open = cursor + relative_open;
+        let body_start = open + 2;
+        let Some(relative_close) = source[body_start..end].find("@@") else {
+            break;
+        };
+        let close = body_start + relative_close;
+        ranges.push(open..close + 2);
+        cursor = close + 2;
+    }
+    ranges
+}
+
+fn consume_wikidot_module_body_at<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    closer: WikidotModuleCloser,
+) -> Result<Cow<'t, str>, ParseError>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let body_start = parser.current().span.start;
+    while parser.current().span.start < closer.start {
+        if parser.current().token == Token::InputEnd {
+            return Err(parser.make_err(ParseErrorKind::EndOfInput));
+        }
+        parser.step()?;
+    }
+    if parser.current().span.start != closer.start {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let name = parser.get_end_block()?;
+    if !name.eq_ignore_ascii_case("module") {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    Ok(Cow::Borrowed(&source[body_start..closer.body_end]))
+}
+
+fn wikidot_body_starts_nested_module(body: &str) -> bool {
+    body.lines().any(|line| {
+        line.len() > "[[module".len()
+            && line.as_bytes()[.."[[module".len()].eq_ignore_ascii_case(b"[[module")
+            && line
+                .as_bytes()
+                .get("[[module".len())
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    })
+}
+
+fn wikidot_module_opener_has_single_space(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+    name: &str,
+) -> bool {
+    let source = parser.full_text().inner().as_bytes();
+    let prefix_len = 2 + name.len();
+    source
+        .get(opener_start..opener_start + prefix_len)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(format!("[[{name}").as_bytes()))
+        && source.get(opener_start + prefix_len) == Some(&b' ')
+        && source
+            .get(opener_start + prefix_len + 1)
+            .is_some_and(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'/')
+            })
 }
 
 fn wikidot_valid_module_name(name: &str) -> bool {

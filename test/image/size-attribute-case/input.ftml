@@ -1,0 +1,6 @@
+[[image foo.png size="small"]]
+[[image foo.png size="SMALL"]]
+[[image foo.png size="Medium"]]
+[[image foo.png size="SQUARE"]]
+[[image foo.png size="LARGE"]]
+[[image foo.png]]

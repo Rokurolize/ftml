@@ -1,0 +1,137 @@
+{
+    "elements": [
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "file1",
+                        "data": {
+                            "file": "foo.png"
+                        }
+                    }
+                },
+                "link": null,
+                "alignment": null,
+                "attributes": {
+                    "size": "small"
+                },
+                "target": null
+            }
+        },
+        {
+            "element": "line-break"
+        },
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "file1",
+                        "data": {
+                            "file": "foo.png"
+                        }
+                    }
+                },
+                "link": null,
+                "alignment": null,
+                "attributes": {
+                    "size": "SMALL"
+                },
+                "target": null
+            }
+        },
+        {
+            "element": "line-break"
+        },
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "file1",
+                        "data": {
+                            "file": "foo.png"
+                        }
+                    }
+                },
+                "link": null,
+                "alignment": null,
+                "attributes": {
+                    "size": "Medium"
+                },
+                "target": null
+            }
+        },
+        {
+            "element": "line-break"
+        },
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "file1",
+                        "data": {
+                            "file": "foo.png"
+                        }
+                    }
+                },
+                "link": null,
+                "alignment": null,
+                "attributes": {
+                    "size": "SQUARE"
+                },
+                "target": null
+            }
+        },
+        {
+            "element": "line-break"
+        },
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "file1",
+                        "data": {
+                            "file": "foo.png"
+                        }
+                    }
+                },
+                "link": null,
+                "alignment": null,
+                "attributes": {
+                    "size": "LARGE"
+                },
+                "target": null
+            }
+        },
+        {
+            "element": "line-break"
+        },
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "file1",
+                        "data": {
+                            "file": "foo.png"
+                        }
+                    }
+                },
+                "link": null,
+                "alignment": null,
+                "attributes": {},
+                "target": null
+            }
+        }
+    ]
+}

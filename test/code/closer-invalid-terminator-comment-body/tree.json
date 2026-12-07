@@ -1,0 +1,36 @@
+{
+    "elements": [
+        {
+            "element": "code",
+            "data": {
+                "contents": "[!--x--]",
+                "language": "php",
+                "name": null
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "|"
+                    },
+                    {
+                        "element": "text",
+                        "data": "z"
+                    }
+                ]
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "[!--x--]",
+            "language": "php",
+            "name": null
+        }
+    ]
+}

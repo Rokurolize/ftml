@@ -28,6 +28,7 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 - Prefer simple local invariants over one-off abstraction. Split large modules when their responsibilities no longer fit clearly in one place.
 - Remove task-owned branches, worktrees, target directories, and build artifacts when they are no longer useful.
 - Cargo targets: use the canonical `target/` for normal development and `CARGO_INCREMENTAL=0` for one-shot CI; `scripts/check_cargo_target_policy.py` enforces the mechanical invariants. Read `docs/development/cargo-target-policy.md` before changing candidate identity or cleanup behavior.
+- Use an RAII scope guard (or guaranteed exit restoration) whenever a parser rule mutates parser state so early `?` or `Err` returns never leak state.
 
 ## Comments in code
 
@@ -60,6 +61,9 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 - Never commit PHP output as a test expectation without a live or corpus-backed Wikidot pin.
 - Comment/include/iftags fixes require repeated-construct and post-expansion regression cases.
 - The PR note must record the FTML commit and PHP-reference snapshot tag used for the differential check.
+- Always wrap `render_html_jsonl` and differential scripts in a hard per-invocation timeout (e.g., `timeout 5` / `timeout=5`) so a parser loop cannot wedge an agent.
+- Check post-Tidy (`libtidy_wikidot.so`) output alongside raw `php_post_expand.php` before deleting empty-element normalizers or trusting PHP-only diffs.
+- Include `## Validation` and `## Behavior Impact` sections in every PR body to satisfy the `pr-evidence` gate.
 
 ## Agent skills
 

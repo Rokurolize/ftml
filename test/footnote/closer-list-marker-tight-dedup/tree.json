@@ -1,0 +1,153 @@
+{
+  "elements": [
+    {
+      "element": "container",
+      "data": {
+        "type": "paragraph",
+        "attributes": {},
+        "elements": [
+          {
+            "element": "footnote",
+            "data": 1
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "tail"
+          },
+          {
+            "element": "footnote",
+            "data": 2
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "tail"
+          },
+          {
+            "element": "footnote",
+            "data": 3
+          },
+          {
+            "element": "line-break"
+          },
+          {
+            "element": "text",
+            "data": "tail"
+          },
+          {
+            "element": "footnote",
+            "data": 4
+          }
+        ]
+      }
+    }
+  ],
+  "footnotes": [
+    [
+      {
+        "element": "text",
+        "data": "leadstar"
+      },
+      {
+        "element": "line-break"
+      },
+      {
+        "element": "text",
+        "data": "*"
+      }
+    ],
+    [
+      {
+        "element": "text",
+        "data": "leadhash"
+      },
+      {
+        "element": "line-break"
+      },
+      {
+        "element": "text",
+        "data": "#"
+      }
+    ],
+    [
+      {
+        "element": "container",
+        "data": {
+          "type": "paragraph",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "text",
+              "data": "leadquoted"
+            }
+          ]
+        }
+      },
+      {
+        "element": "container",
+        "data": {
+          "type": "blockquote",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "container",
+              "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                  {
+                    "element": "text",
+                    "data": "*"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "element": "container",
+        "data": {
+          "type": "paragraph",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "text",
+              "data": "leadquotedhash"
+            }
+          ]
+        }
+      },
+      {
+        "element": "container",
+        "data": {
+          "type": "blockquote",
+          "attributes": {},
+          "elements": [
+            {
+              "element": "container",
+              "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                  {
+                    "element": "text",
+                    "data": "#"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  ],
+  "needs-footnote-block": true
+}

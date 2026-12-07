@@ -1,0 +1,12 @@
+[[footnote]]
+leadstar
+*[[/footnote]]
+tail[[footnote]]
+leadhash
+#[[/footnote]]
+tail[[footnote]]
+leadquoted
+> *[[/footnote]]
+tail[[footnote]]
+leadquotedhash
+> #[[/footnote]]

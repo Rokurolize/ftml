@@ -1,0 +1,16 @@
+[[footnote]]
+leadplus
+
++[[/footnote]]
+tail[[footnote]]
+leadplus2
+
+++[[/footnote]]
+tail[[footnote]]
+leadlist
+
+*[[/footnote]]
+tail[[footnote]]
+leadlistsp
+
+* [[/footnote]]

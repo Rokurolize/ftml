@@ -1008,7 +1008,9 @@ where
         return Err(parser.make_err(ParseErrorKind::InvalidUrl));
     }
 
-    if interwiki_url.is_some() && wikidot_label_has_autolink(parser) {
+    if disposition == WikidotLinkDisposition::LabelOnly
+        && wikidot_label_has_autolink(parser)
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 

@@ -29,7 +29,7 @@ pub(crate) struct LiteralRegionIndex {
 impl LiteralRegionIndex {
     pub(crate) fn new(source: &str) -> Self {
         let code_candidates = crate::wikidot_code::candidates(source);
-        Self::new_with_code_candidates(source, &code_candidates)
+        Self::build(source, &code_candidates, false)
     }
 
     pub(crate) fn new_with_code_candidates(
@@ -39,8 +39,19 @@ impl LiteralRegionIndex {
             crate::wikidot_code::WikidotCodeCandidate,
         >,
     ) -> Self {
+        Self::build(source, code_candidates, false)
+    }
+
+    fn build(
+        source: &str,
+        code_candidates: &std::collections::BTreeMap<
+            usize,
+            crate::wikidot_code::WikidotCodeCandidate,
+        >,
+        require_code_terminator: bool,
+    ) -> Self {
         let mut ranges = Vec::new();
-        collect_wikidot_literal_blocks(source, &mut ranges);
+        collect_wikidot_literal_blocks(source, &mut ranges, require_code_terminator);
         ranges.extend(crate::wikidot_code::active_ranges_from_candidates(
             source,
             code_candidates,
@@ -62,7 +73,8 @@ impl LiteralRegionIndex {
     }
 
     pub(crate) fn for_comments(source: &str) -> Self {
-        let base = Self::new(source);
+        let code_candidates = crate::wikidot_code::candidates(source);
+        let base = Self::build(source, &code_candidates, true);
         Self::for_comments_from_base(source, &base)
     }
 
@@ -314,6 +326,7 @@ struct LiteralBlock {
     close: &'static str,
     quote_depth: usize,
     start: usize,
+    invalid_closer: bool,
 }
 
 #[inline]
@@ -344,7 +357,11 @@ fn scan_at_markers(bytes: &[u8]) -> (bool, bool) {
     (has_double_at, has_at_lt)
 }
 
-fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) {
+fn collect_wikidot_literal_blocks(
+    source: &str,
+    ranges: &mut Vec<Range<usize>>,
+    require_code_terminator: bool,
+) {
     let mut offset = 0usize;
     let mut active: Option<LiteralBlock> = None;
 
@@ -355,7 +372,9 @@ fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) 
 
         if let Some(block) = active {
             if block.quote_depth > 0 && quote_depth < block.quote_depth {
-                ranges.push(block.start..offset);
+                if !block.invalid_closer {
+                    ranges.push(block.start..offset);
+                }
                 active = None;
             } else {
                 let close_depth_matches =
@@ -364,11 +383,24 @@ fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) 
                     && find_byte_pair(logical.as_bytes(), b'[', b'[').is_some()
                 {
                     let lower = logical.to_ascii_lowercase();
-                    if let Some(close_start) = lower.find(block.close) {
-                        ranges.push(
-                            block.start..logical_start + close_start + block.close.len(),
-                        );
-                        active = None;
+                    match literal_block_close(
+                        source,
+                        &lower,
+                        block.close,
+                        0,
+                        logical_start,
+                        require_code_terminator,
+                    ) {
+                        LiteralBlockClose::Found(close_end) => {
+                            ranges.push(block.start..close_end);
+                            active = None;
+                        }
+                        LiteralBlockClose::Invalid => {
+                            if let Some(block) = active.as_mut() {
+                                block.invalid_closer = true;
+                            }
+                        }
+                        LiteralBlockClose::Absent => {}
                     }
                 }
                 offset += line.len();
@@ -382,24 +414,36 @@ fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) 
         }
         let lower = logical.to_ascii_lowercase();
         if let Some((close, opener_end)) = literal_block(&lower) {
-            let block = LiteralBlock {
+            let mut block = LiteralBlock {
                 close,
                 quote_depth,
                 start: logical_start,
+                invalid_closer: false,
             };
-            if let Some(relative_close) = lower[opener_end..].find(close) {
-                ranges.push(
-                    logical_start
-                        ..logical_start + opener_end + relative_close + close.len(),
-                );
-            } else {
-                active = Some(block);
+            match literal_block_close(
+                source,
+                &lower,
+                close,
+                opener_end,
+                logical_start,
+                require_code_terminator,
+            ) {
+                LiteralBlockClose::Found(close_end) => {
+                    ranges.push(logical_start..close_end);
+                }
+                LiteralBlockClose::Invalid => {
+                    block.invalid_closer = true;
+                    active = Some(block);
+                }
+                LiteralBlockClose::Absent => active = Some(block),
             }
         }
         offset += line.len();
     }
 
-    if let Some(block) = active {
+    if let Some(block) = active
+        && !block.invalid_closer
+    {
         let end = if block.close == "[[/code]]" {
             source[block.start..]
                 .to_ascii_lowercase()
@@ -410,6 +454,45 @@ fn collect_wikidot_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) 
         };
         ranges.push(block.start..end);
     }
+}
+
+enum LiteralBlockClose {
+    Found(usize),
+    Invalid,
+    Absent,
+}
+
+fn literal_block_close(
+    source: &str,
+    lower: &str,
+    close: &str,
+    from: usize,
+    logical_start: usize,
+    require_code_terminator: bool,
+) -> LiteralBlockClose {
+    let requires_terminator = require_code_terminator && close == "[[/code]]";
+    let mut invalid = false;
+    let mut search = from;
+    while let Some(relative) = lower.get(search..).and_then(|tail| tail.find(close)) {
+        let end = logical_start + search + relative + close.len();
+        if !requires_terminator || literal_block_close_terminates(source, end) {
+            return LiteralBlockClose::Found(end);
+        }
+        invalid = true;
+        search += relative + close.len();
+    }
+    if invalid {
+        LiteralBlockClose::Invalid
+    } else {
+        LiteralBlockClose::Absent
+    }
+}
+
+fn literal_block_close_terminates(source: &str, end: usize) -> bool {
+    matches!(
+        source.as_bytes().get(end).copied(),
+        None | Some(b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)
+    )
 }
 
 #[inline]

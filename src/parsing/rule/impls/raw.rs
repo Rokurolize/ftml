@@ -513,6 +513,13 @@ fn try_consume_fn<'r, 't>(
                 }
 
                 if parser.settings().layout.legacy()
+                    && ending_token == Token::Raw
+                    && wikidot_double_at_body_contains_angle_raw(slice)
+                {
+                    return ok!(Elements::None);
+                }
+
+                if parser.settings().layout.legacy()
                     && ending_token == Token::RightRaw
                     && slice.is_empty()
                 {
@@ -596,6 +603,13 @@ fn try_consume_fn<'r, 't>(
 
         end = parser.step()?;
     }
+}
+
+fn wikidot_double_at_body_contains_angle_raw(body: &str) -> bool {
+    let Some(open) = body.find("@<") else {
+        return false;
+    };
+    open > 0 && body[open + 2..].contains(">@")
 }
 
 fn wikidot_double_at_body_has_joined_continuation_marker(
@@ -799,12 +813,36 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_double_at_raw_keeps_a_complete_angle_raw_as_content() {
+    fn wikidot_double_at_raw_discards_a_nested_angle_raw_pair() {
         with_raw_elements("@@foo @< >@ bar@@", |result| {
-            assert_eq!(result.unwrap(), Elements::Single(raw!("foo @< >@ bar")));
+            assert_eq!(result.unwrap(), Elements::None);
+        });
+        with_raw_elements("@@a @<x>@ b@@", |result| {
+            assert_eq!(result.unwrap(), Elements::None);
+        });
+        with_raw_elements("@@a @<b>>@ c@@", |result| {
+            assert_eq!(result.unwrap(), Elements::None);
+        });
+        with_raw_elements("@@a @<x>@>@@", |result| {
+            assert_eq!(result.unwrap(), Elements::None);
         });
         with_raw_elements("@@a >@ b@@", |result| {
             assert_eq!(result.unwrap(), Elements::Single(raw!("a >@ b")));
+        });
+        with_raw_elements("@@a @< b@@", |result| {
+            assert_eq!(result.unwrap(), Elements::Single(raw!("a @< b")));
+        });
+        with_raw_elements("@@a @<x>@@@", |result| {
+            assert_eq!(
+                result.unwrap(),
+                Elements::Multiple(vec![raw!("a @<x>"), text!("@")]),
+            );
+        });
+        with_raw_elements("@@@<x>@b@@", |result| {
+            assert_eq!(result.unwrap(), Elements::Single(raw!("@<x>@b")));
+        });
+        with_raw_elements("@@@<x>@ @<y>@ z@@", |result| {
+            assert_eq!(result.unwrap(), Elements::Single(raw!("@<x>@ @<y>@ z")));
         });
     }
 

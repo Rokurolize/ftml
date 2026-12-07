@@ -95,17 +95,17 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-h1-footnote-first",
             "+ [[footnote]]N[[/footnote]]",
-            "<p>+<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>+<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h1-footnote-first-then-text",
             "+ [[footnote]]N[[/footnote]]A",
-            "<p>+<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>+<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h1-text-then-footnote",
             "+ A[[footnote]]N[[/footnote]]",
-            "<h1 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></span></h1><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<h1 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h1><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h2-empty",
@@ -175,17 +175,17 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-h2-footnote-first",
             "++ [[footnote]]N[[/footnote]]",
-            "<p>++<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>++<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h2-footnote-first-then-text",
             "++ [[footnote]]N[[/footnote]]A",
-            "<p>++<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>++<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h2-text-then-footnote",
             "++ A[[footnote]]N[[/footnote]]",
-            "<h2 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></span></h2><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<h2 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h2><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h6-empty",
@@ -255,57 +255,33 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-h6-footnote-first",
             "++++++ [[footnote]]N[[/footnote]]",
-            "<p>++++++<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>++++++<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h6-footnote-first-then-text",
             "++++++ [[footnote]]N[[/footnote]]A",
-            "<p>++++++<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>++++++<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h6-text-then-footnote",
             "++++++ A[[footnote]]N[[/footnote]]",
-            "<h6 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></span></h6><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<h6 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h6><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
-        (
-            "scout-heading-focus-h1-notoc-empty",
-            "+* ",
-            "<h1><span></span></h1>",
-        ),
-        (
-            "scout-heading-focus-h1-notoc-space",
-            "+*  ",
-            "<h1><span></span></h1>",
-        ),
+        ("scout-heading-focus-h1-notoc-empty", "+* ", ""),
+        ("scout-heading-focus-h1-notoc-space", "+*  ", ""),
         (
             "scout-heading-focus-h1-notoc-comment",
             "+* [!--hidden--]",
-            "<h1><span></span></h1>",
+            "",
         ),
-        (
-            "scout-heading-focus-h1-notoc-raw-empty",
-            "+* @@@@",
-            "<h1><span></span></h1>",
-        ),
-        (
-            "scout-heading-focus-h1-notoc-bold-empty",
-            "+* ****",
-            "<h1><span></span></h1>",
-        ),
-        (
-            "scout-heading-focus-h1-notoc-italic-empty",
-            "+* ////",
-            "<h1><span></span></h1>",
-        ),
-        (
-            "scout-heading-focus-h1-notoc-mono-empty",
-            "+* {{}}",
-            "<h1><span></span></h1>",
-        ),
+        ("scout-heading-focus-h1-notoc-raw-empty", "+* @@@@", ""),
+        ("scout-heading-focus-h1-notoc-bold-empty", "+* ****", ""),
+        ("scout-heading-focus-h1-notoc-italic-empty", "+* ////", ""),
+        ("scout-heading-focus-h1-notoc-mono-empty", "+* {{}}", ""),
         (
             "scout-heading-focus-h1-notoc-span-empty",
             "+* [[span]][[/span]]",
-            "<h1><span></span></h1>",
+            "",
         ),
         (
             "scout-heading-focus-h1-notoc-text",
@@ -335,57 +311,33 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-h1-notoc-footnote-first",
             "+* [[footnote]]N[[/footnote]]",
-            "<p>+*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>+*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h1-notoc-footnote-first-then-text",
             "+* [[footnote]]N[[/footnote]]A",
-            "<p>+*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>+*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h1-notoc-text-then-footnote",
             "+* A[[footnote]]N[[/footnote]]",
-            "<h1><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></span></h1><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<h1><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h1><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
-        (
-            "scout-heading-focus-h2-notoc-empty",
-            "++* ",
-            "<h2><span></span></h2>",
-        ),
-        (
-            "scout-heading-focus-h2-notoc-space",
-            "++*  ",
-            "<h2><span></span></h2>",
-        ),
+        ("scout-heading-focus-h2-notoc-empty", "++* ", ""),
+        ("scout-heading-focus-h2-notoc-space", "++*  ", ""),
         (
             "scout-heading-focus-h2-notoc-comment",
             "++* [!--hidden--]",
-            "<h2><span></span></h2>",
+            "",
         ),
-        (
-            "scout-heading-focus-h2-notoc-raw-empty",
-            "++* @@@@",
-            "<h2><span></span></h2>",
-        ),
-        (
-            "scout-heading-focus-h2-notoc-bold-empty",
-            "++* ****",
-            "<h2><span></span></h2>",
-        ),
-        (
-            "scout-heading-focus-h2-notoc-italic-empty",
-            "++* ////",
-            "<h2><span></span></h2>",
-        ),
-        (
-            "scout-heading-focus-h2-notoc-mono-empty",
-            "++* {{}}",
-            "<h2><span></span></h2>",
-        ),
+        ("scout-heading-focus-h2-notoc-raw-empty", "++* @@@@", ""),
+        ("scout-heading-focus-h2-notoc-bold-empty", "++* ****", ""),
+        ("scout-heading-focus-h2-notoc-italic-empty", "++* ////", ""),
+        ("scout-heading-focus-h2-notoc-mono-empty", "++* {{}}", ""),
         (
             "scout-heading-focus-h2-notoc-span-empty",
             "++* [[span]][[/span]]",
-            "<h2><span></span></h2>",
+            "",
         ),
         (
             "scout-heading-focus-h2-notoc-text",
@@ -415,57 +367,45 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-h2-notoc-footnote-first",
             "++* [[footnote]]N[[/footnote]]",
-            "<p>++*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>++*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h2-notoc-footnote-first-then-text",
             "++* [[footnote]]N[[/footnote]]A",
-            "<p>++*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>++*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h2-notoc-text-then-footnote",
             "++* A[[footnote]]N[[/footnote]]",
-            "<h2><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></span></h2><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<h2><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h2><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
-        (
-            "scout-heading-focus-h6-notoc-empty",
-            "++++++* ",
-            "<h6><span></span></h6>",
-        ),
-        (
-            "scout-heading-focus-h6-notoc-space",
-            "++++++*  ",
-            "<h6><span></span></h6>",
-        ),
+        ("scout-heading-focus-h6-notoc-empty", "++++++* ", ""),
+        ("scout-heading-focus-h6-notoc-space", "++++++*  ", ""),
         (
             "scout-heading-focus-h6-notoc-comment",
             "++++++* [!--hidden--]",
-            "<h6><span></span></h6>",
+            "",
         ),
-        (
-            "scout-heading-focus-h6-notoc-raw-empty",
-            "++++++* @@@@",
-            "<h6><span></span></h6>",
-        ),
+        ("scout-heading-focus-h6-notoc-raw-empty", "++++++* @@@@", ""),
         (
             "scout-heading-focus-h6-notoc-bold-empty",
             "++++++* ****",
-            "<h6><span></span></h6>",
+            "",
         ),
         (
             "scout-heading-focus-h6-notoc-italic-empty",
             "++++++* ////",
-            "<h6><span></span></h6>",
+            "",
         ),
         (
             "scout-heading-focus-h6-notoc-mono-empty",
             "++++++* {{}}",
-            "<h6><span></span></h6>",
+            "",
         ),
         (
             "scout-heading-focus-h6-notoc-span-empty",
             "++++++* [[span]][[/span]]",
-            "<h6><span></span></h6>",
+            "",
         ),
         (
             "scout-heading-focus-h6-notoc-text",
@@ -495,27 +435,27 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-h6-notoc-footnote-first",
             "++++++* [[footnote]]N[[/footnote]]",
-            "<p>++++++*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>++++++*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h6-notoc-footnote-first-then-text",
             "++++++* [[footnote]]N[[/footnote]]A",
-            "<p>++++++*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>++++++*<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>A</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-h6-notoc-text-then-footnote",
             "++++++* A[[footnote]]N[[/footnote]]",
-            "<h6><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></span></h6><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<h6><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h6><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-footnote-next-line",
             "+ A\n[[footnote]]N[[/footnote]]",
-            "<h1 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></span></h1><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<h1 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h1><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-footnote-only-next-line",
             "+ \n[[footnote]]N[[/footnote]]",
-            "<p>+<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)\">1</a>. N</div></div>",
+            "<p>+<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
         (
             "scout-heading-focus-span-multiline",
@@ -543,14 +483,49 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
             "<h1 id=\"toc0\"><span></span></h1><h1 id=\"toc1\"><span>Real</span></h1>",
         ),
         (
+            "scout-heading-focus-h1-notoc-nbsp",
+            "+* \u{a0}",
+            "<h1><span>&#160;</span></h1>",
+        ),
+        (
+            "scout-heading-focus-h1-notoc-em-space",
+            "+* \u{2003}",
+            "<h1><span>\u{2003}</span></h1>",
+        ),
+        (
+            "scout-heading-focus-h1-notoc-span-id",
+            "+* [[span id=\"anchored\"]][[/span]]",
+            "<h1><span><span id=\"u-anchored\"></span></span></h1>",
+        ),
+        (
+            "scout-heading-focus-h2-notoc-nbsp",
+            "++* \u{a0}",
+            "<h2><span>&#160;</span></h2>",
+        ),
+        (
+            "scout-heading-focus-h2-notoc-span-id",
+            "++* [[span id=\"anchored\"]][[/span]]",
+            "<h2><span><span id=\"u-anchored\"></span></span></h2>",
+        ),
+        (
+            "scout-heading-focus-h6-notoc-em-space",
+            "++++++* \u{2003}",
+            "<h6><span>\u{2003}</span></h6>",
+        ),
+        (
+            "scout-heading-focus-h6-notoc-span-id",
+            "++++++* [[span id=\"anchored\"]][[/span]]",
+            "<h6><span><span id=\"u-anchored\"></span></span></h6>",
+        ),
+        (
             "scout-heading-focus-notoc-empty-before-heading",
             "+* \n+ Real",
-            "<h1><span></span></h1><h1 id=\"toc0\"><span>Real</span></h1>",
+            "<h1 id=\"toc0\"><span>Real</span></h1>",
         ),
         (
             "scout-heading-focus-heading-before-notoc-empty",
             "+ Real\n+* ",
-            "<h1 id=\"toc0\"><span>Real</span></h1><h1><span></span></h1>",
+            "<h1 id=\"toc0\"><span>Real</span></h1>",
         ),
     ] {
         assert_eq!(render(source), expected, "{case_id}: {source:?}");
@@ -582,9 +557,7 @@ fn empty_no_toc_headings_do_not_consume_neighboring_toc_ids() {
     assert_eq!(
         render("+* \n+ Real\n+* \n++ Next"),
         concat!(
-            "<h1><span></span></h1>",
             "<h1 id=\"toc0\"><span>Real</span></h1>",
-            "<h1><span></span></h1>",
             "<h2 id=\"toc1\"><span>Next</span></h2>",
         ),
     );

@@ -1550,6 +1550,9 @@ fn collect_list_item_elements<'r, 't>(
         && parser.native_blockquote_depth().is_some()
         && !parser.in_note()
     {
+        if let Some(previous) = restore_line {
+            parser.set_in_wikidot_single_line_content(previous);
+        }
         return collect_wikidot_quoted_list_item_elements(parser);
     }
     let result =

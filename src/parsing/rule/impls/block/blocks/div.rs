@@ -551,10 +551,28 @@ fn wikidot_nested_div_literal<'t>(
         let literal = Element::Text(discard_wikidot_controls(
             elide_comments_from_literal(&source[opener_start..literal_end]),
         ));
+        let before_break = &source[..line_start];
+        let before_line = before_break
+            .strip_suffix("\r\n")
+            .or_else(|| before_break.strip_suffix('\n'))
+            .unwrap_or(before_break);
+        let previous_line_has_text = line_broken
+            && source[line_start..opener_start].is_empty()
+            && before_line
+                .rsplit(['\r', '\n'])
+                .next()
+                .is_some_and(|line| !line.trim().is_empty());
+        let mut elements = Vec::new();
+        if previous_line_has_text {
+            elements.push(Element::LineBreak);
+        }
+        elements.push(literal);
         if trailing_break {
-            (Elements::Multiple(vec![literal, Element::LineBreak]), true)
-        } else {
-            (Elements::Single(literal), true)
+            elements.push(Element::LineBreak);
+        }
+        match elements.as_slice() {
+            [element] => (Elements::Single(element.clone()), true),
+            _ => (Elements::Multiple(elements), true),
         }
     }
 }

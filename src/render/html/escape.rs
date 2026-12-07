@@ -46,6 +46,32 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
     }
 }
 
+pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
+    let mut start = 0;
+
+    for (index, byte) in s.bytes().enumerate() {
+        let escaped = match byte {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\0' => " ",
+            _ => continue,
+        };
+
+        if start < index {
+            buffer.push_str(&s[start..index]);
+        }
+
+        buffer.push_str(escaped);
+        start = index + 1;
+    }
+
+    if start < s.len() {
+        buffer.push_str(&s[start..]);
+    }
+}
+
 pub fn escape_wikidot_angle_raw(buffer: &mut String, s: &str) {
     let start = buffer.len();
     escape_wikidot_raw(buffer, s);

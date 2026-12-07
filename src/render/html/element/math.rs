@@ -341,7 +341,10 @@ pub fn render_math_inline(ctx: &mut HtmlContext, latex_source: &str) {
             .attr(attr!("class" => "math-inline"))
             .inner(|ctx| {
                 ctx.push_raw('$');
-                ctx.push_escaped(latex_source);
+                crate::render::html::escape::escape_wikidot_math(
+                    ctx.buffer(),
+                    latex_source,
+                );
                 ctx.push_raw('$');
             });
         return;

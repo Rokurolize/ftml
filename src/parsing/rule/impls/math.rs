@@ -247,25 +247,8 @@ where
             }
 
             Token::LineBreak => {
-                let break_start = parser.current().span.start;
-                let explicit_break = break_start > start
-                    && source.as_bytes().get(break_start - 1) == Some(&b'_');
-                if explicit_break {
-                    let mut cutoff = break_start - 1;
-                    while cutoff > segment_start
-                        && matches!(source.as_bytes()[cutoff - 1], b' ' | b'\t')
-                    {
-                        cutoff -= 1;
-                    }
-                    comment_elided
-                        .get_or_insert_with(String::new)
-                        .push_str(&source[segment_start..cutoff]);
-                    parser.step()?;
-                    segment_start = parser.current().span.start;
-                } else {
-                    suppress_formula = true;
-                    parser.step()?;
-                }
+                suppress_formula = true;
+                parser.step()?;
             }
 
             Token::LeftLink | Token::LeftLinkStar => {
@@ -283,17 +266,8 @@ where
 
             Token::LeftBlock => {
                 let construct_start = parser.current().span.start;
-                let mut placeholder = parser.clone();
-                if wikidot_math_placeholder_block(source, construct_start)
-                    && RULE_BLOCK.try_consume(&mut placeholder).is_ok()
-                {
-                    comment_elided
-                        .get_or_insert_with(String::new)
-                        .push_str(&source[segment_start..construct_start]);
-                    parser.update(&placeholder);
-                    segment_start = parser.current().span.start;
-                    saw_jump = true;
-                    continue;
+                if wikidot_math_suppresses_block(source, construct_start) {
+                    suppress_formula = true;
                 }
                 if wikidot_image_block_opens(parser) {
                     suppress_formula = true;
@@ -367,6 +341,7 @@ where
                         .push_str(&source[segment_start..construct_start]);
                     parser.update(&anchor);
                     segment_start = parser.current().span.start;
+                    suppress_formula = true;
                     saw_jump = true;
                 } else {
                     parser.step()?;
@@ -382,6 +357,7 @@ where
                         .push_str(&source[segment_start..construct_start]);
                     parser.update(&bibcite);
                     segment_start = parser.current().span.start;
+                    suppress_formula = true;
                     saw_jump = true;
                 } else {
                     parser.step()?;
@@ -426,7 +402,7 @@ where
     }
 }
 
-fn wikidot_math_placeholder_block(source: &str, start: usize) -> bool {
+fn wikidot_math_suppresses_block(source: &str, start: usize) -> bool {
     let bytes = source.as_bytes();
     let mut end = start + 2;
     while bytes
@@ -618,11 +594,50 @@ mod tests {
     }
 
     #[test]
-    fn inline_math_escapes_apostrophe() {
+    fn inline_math_passes_apostrophe_and_typography() {
         assert_eq!(
             render("[[$ a'b $]]"),
-            "<p><span class=\"math-inline\">$a&#39;b$</span></p>",
+            "<p><span class=\"math-inline\">$a'b$</span></p>",
         );
+        assert_eq!(
+            render("[[$ a—b…c«d»e $]]"),
+            "<p><span class=\"math-inline\">$a—b…c«d»e$</span></p>",
+        );
+        assert_eq!(
+            render("[[$ a\"b&c<d>e $]]"),
+            "<p><span class=\"math-inline\">$a&quot;b&amp;c&lt;d&gt;e$</span></p>",
+        );
+    }
+
+    #[test]
+    fn inline_math_suppresses_placeholder_blocks() {
+        for source in [
+            "[[$ x [[footnote]]f[[/footnote]] y $]]",
+            "[[$ x [[user Rokurolize]] y $]]",
+            "[[$ x [[eref 1]] y $]]",
+            "[[$ x [[button edit text=\"Edit\"]] y $]]",
+        ] {
+            let html = render(source);
+            assert!(
+                html.contains("<span class=\"math-inline\">$$</span>"),
+                "{source}: {html}",
+            );
+        }
+    }
+
+    #[test]
+    fn inline_math_suppresses_anchor_bibcite_and_break() {
+        for source in [
+            "[[$ x [[# anch]] y $]]",
+            "[[$ x ((bibcite key)) y $]]",
+            "[[$ a _\n b $]]",
+        ] {
+            let html = render(source);
+            assert!(
+                html.contains("<span class=\"math-inline\">$$</span>"),
+                "{source}: {html}",
+            );
+        }
     }
 
     #[test]

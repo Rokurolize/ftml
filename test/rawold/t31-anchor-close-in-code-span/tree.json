@@ -7,21 +7,36 @@
                 "attributes": {},
                 "elements": [
                     {
-                        "element": "anchor",
-                        "data": {
-                            "target": null,
-                            "attributes": {},
-                            "elements": [
-                                {
-                                    "element": "text",
-                                    "data": "`"
-                                },
-                                {
-                                    "element": "text",
-                                    "data": "`"
-                                }
-                            ]
-                        }
+                        "element": "text",
+                        "data": "[["
+                    },
+                    {
+                        "element": "text",
+                        "data": "a"
+                    },
+                    {
+                        "element": "text",
+                        "data": "]]"
+                    },
+                    {
+                        "element": "text",
+                        "data": "`"
+                    },
+                    {
+                        "element": "text",
+                        "data": "`"
+                    },
+                    {
+                        "element": "text",
+                        "data": "[[/"
+                    },
+                    {
+                        "element": "text",
+                        "data": "a"
+                    },
+                    {
+                        "element": "text",
+                        "data": "]]"
                     },
                     {
                         "element": "text",

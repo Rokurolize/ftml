@@ -39,7 +39,8 @@ pub const BLOCK_ANCHOR: BlockRule = BlockRule {
     parse_fn,
 };
 
-fn anchor_closers_eaten_by_code_token(source: &str, from: usize) -> bool {
+fn anchor_closers_eaten_by_code_token(parser: &Parser<'_, '_>, from: usize) -> bool {
+    let source = parser.full_text().inner();
     let mut saw_closer = false;
     let mut pos = from.min(source.len());
     while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
@@ -54,36 +55,13 @@ fn anchor_closers_eaten_by_code_token(source: &str, from: usize) -> bool {
         let end = start + 3 + close_rel + 2;
         if name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor") {
             saw_closer = true;
-            if !wikidot_shielded_code_contains(source, start) {
+            if !parser.wikidot_anchor_shielded_region_contains(start) {
                 return false;
             }
         }
         pos = end;
     }
     saw_closer
-}
-
-fn wikidot_monospace_token_contains(source: &str, position: usize) -> bool {
-    let mut cursor = 0;
-    while let Some(rel) = source.get(cursor..).and_then(|rest| rest.find("@@")) {
-        let open = cursor + rel;
-        let body_start = open + 2;
-        let Some(close_rel) = source.get(body_start..).and_then(|rest| rest.find("@@"))
-        else {
-            return false;
-        };
-        let close = body_start + close_rel;
-        if (body_start..close).contains(&position) {
-            return true;
-        }
-        cursor = close + 2;
-    }
-    false
-}
-
-fn wikidot_shielded_code_contains(source: &str, position: usize) -> bool {
-    crate::parsing::rule::impls::wikidot_code_token_contains(source, position)
-        || wikidot_monospace_token_contains(source, position)
 }
 
 fn parse_fn<'r, 't>(
@@ -119,14 +97,13 @@ fn parse_fn<'r, 't>(
     if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
         && !flag_score
     {
-        let full = parser.full_text().inner();
         let remaining = crate::parsing::parser::wikidot_remaining_anchor_closer_markers(
-            full,
+            parser,
             opener_start,
             parser.settings().layout.legacy(),
         );
         let depth_before = crate::parsing::parser::wikidot_anchor_block_open_depth_before(
-            full,
+            parser,
             opener_start,
         );
         if remaining <= depth_before {
@@ -144,7 +121,7 @@ fn parse_fn<'r, 't>(
     }
     if parser.settings().layout.legacy()
         && (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
-        && anchor_closers_eaten_by_code_token(parser.full_text().inner(), opener_start)
+        && anchor_closers_eaten_by_code_token(parser, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -343,10 +320,10 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_scored_anchor_keeps_nested_opener_literal() {
+    fn wikidot_scored_anchor_counts_toward_nested_closer_budget() {
         assert_eq!(
             render(r#"[[a_ href="/1"]]a [[span]]x[[/span]] [[a href="/2"]]b[[/a]]"#),
-            r#"<a href="/1">a <span>x</span> b</a>"#,
+            r#"<a href="/1">a <span>x</span> [[a href=&quot;/2&quot;]]b</a>"#,
         );
         assert_eq!(
             render(r#"[[a_ href="/1"]]a [[a href="/2"]]b[[/a]] c[[/a]]"#),

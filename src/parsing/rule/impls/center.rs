@@ -136,7 +136,10 @@ fn wikidot_opener_ends_line(line: &str, name: &str, scored: bool) -> bool {
             && suffix.bytes().any(|byte| !matches!(byte, b' ' | b'\t'))
 }
 
-fn wikidot_previous_line(source: &str, line_start: usize) -> Option<&str> {
+fn wikidot_previous_line_bounds(
+    source: &str,
+    line_start: usize,
+) -> Option<(usize, usize)> {
     if line_start == 0 || source.as_bytes().get(line_start - 1) != Some(&b'\n') {
         return None;
     }
@@ -145,7 +148,29 @@ fn wikidot_previous_line(source: &str, line_start: usize) -> Option<&str> {
         end -= 1;
     }
     let start = source[..end].rfind('\n').map_or(0, |newline| newline + 1);
+    Some((start, end))
+}
+
+fn wikidot_previous_line(source: &str, line_start: usize) -> Option<&str> {
+    let (start, end) = wikidot_previous_line_bounds(source, line_start)?;
     Some(&source[start..end])
+}
+
+fn wikidot_list_item_scaffold_suppresses_center_line(
+    source: &str,
+    line_start: usize,
+) -> bool {
+    let mut cursor = line_start;
+    while let Some((start, end)) = wikidot_previous_line_bounds(source, cursor) {
+        let line = &source[start..end];
+        if line.is_empty() {
+            cursor = start;
+            continue;
+        }
+        let trailing_space = matches!(line.as_bytes().last(), Some(b' ' | b'\t'));
+        return wikidot_opener_ends_line(line, "li", false) && !trailing_space;
+    }
+    false
 }
 
 fn wikidot_center_line_suppressed_after_scaffold(parser: &Parser<'_, '_>) -> bool {
@@ -160,7 +185,34 @@ fn wikidot_center_line_suppressed_after_scaffold(parser: &Parser<'_, '_>) -> boo
     (parser.wikidot_in_scored_div_direct_body()
         && wikidot_opener_ends_line(previous, "div", true))
         || (parser.wikidot_li_inside_item_body()
-            && wikidot_opener_ends_line(previous, "li", false))
+            && wikidot_list_item_scaffold_suppresses_center_line(
+                source,
+                parser.current().span.start,
+            ))
+}
+
+fn wikidot_center_line_followed_by_list_item_close(
+    source: &str,
+    line_start: usize,
+) -> bool {
+    let bytes = source.as_bytes();
+    let mut line_end = line_start;
+    while line_end < bytes.len() && !matches!(bytes[line_end], b'\r' | b'\n') {
+        line_end += 1;
+    }
+    let mut next = line_end;
+    if bytes.get(next) == Some(&b'\r') {
+        next += 1;
+    }
+    if bytes.get(next) == Some(&b'\n') {
+        next += 1;
+    }
+    while matches!(bytes.get(next), Some(b' ' | b'\t')) {
+        next += 1;
+    }
+    source
+        .get(next..)
+        .is_some_and(|tail| tail.len() >= 7 && tail[..7].eq_ignore_ascii_case("[[/li]]"))
 }
 
 fn wikidot_center_line_enclosing_div_close<'r, 't>(
@@ -267,6 +319,7 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    let center_line_start = parser.current().span.start;
     let legacy_inline_div_close = (parser.settings().layout.legacy()
         && (parser.in_wikidot_div_body()
             || parser.wikidot_in_scored_div_direct_body()
@@ -338,6 +391,17 @@ fn try_consume_fn<'r, 't>(
         {
             let body = paragraph.elements().to_vec();
             return ok!(false; Elements::Multiple(body), errors);
+        }
+        if parser.wikidot_li_inside_item_body()
+            && wikidot_center_line_followed_by_list_item_close(
+                parser.full_text().inner(),
+                center_line_start,
+            )
+        {
+            let children = paragraph.elements_mut();
+            while matches!(children.last(), Some(Element::LineBreak)) {
+                children.pop();
+            }
         }
         if wikidot_leading_padding_only_monospace(parser, body_start) {
             paragraph.attributes_mut().insert(
@@ -415,8 +479,10 @@ mod tests {
 
         let html = render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n= c");
         assert_eq!(html, "<ul>\n<li>a</li>\n</ul><br />\n= c");
+    }
 
-    fn wikidot_scored_div_and_list_item_suppress_immediate_center_line() {
+    #[test]
+    fn wikidot_scored_div_suppresses_immediate_center_line() {
         assert_eq!(
             render_wikidot("[[div_]] \n= hello\n[[/div]]"),
             "<div>= hello</div>"
@@ -425,17 +491,25 @@ mod tests {
             render_wikidot("[[div_]]\t\n= hello\n[[/div]]"),
             "<div>= hello</div>"
         );
+    }
+
+    #[test]
+    fn wikidot_list_item_center_line_matches_live_blank_line_split() {
         assert_eq!(
             render_wikidot("[[ul]]\n[[li]] \n= hello\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>\n<p style=\"text-align: center;\">hello</p>\n</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]\n\n= hello\n[[/li]]\n[[/ul]]"),
             "<ul>\n<li>= hello<br /></li>\n</ul><br />\n",
         );
     }
 
     #[test]
-    fn wikidot_list_item_blank_line_allows_center_line() {
+    fn wikidot_list_item_without_trailing_space_suppresses_immediate_center_line() {
         assert_eq!(
-            render_wikidot("[[ul]]\n[[li]]\n\n= hello\n[[/li]]\n[[/ul]]"),
-            "<ul>\n<li>\n<p style=\"text-align: center;\">hello<br /></p>\n</li>\n</ul><br />\n",
+            render_wikidot("[[ul]]\n[[li]]\n= hello\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>= hello<br /></li>\n</ul><br />\n",
         );
     }
 
@@ -443,7 +517,7 @@ mod tests {
     fn wikidot_scored_div_center_line_owns_inline_close() {
         assert_eq!(
             render_wikidot("[[div_]]\nfirst\n= alpha [[/div]]\ntrailing"),
-            "<div>first\n<p style=\"text-align: center;\">alpha</p>\n</div><br />\ntrailing",
+            "<div>first\n<p style=\"text-align: center;\">alpha</p>\n</div>\n<p>trailing</p>",
         );
     }
 

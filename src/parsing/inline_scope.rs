@@ -1989,15 +1989,6 @@ impl PendingScopes {
         } else {
             stack.pop_back()
         };
-        let adopted_anchor =
-            if class == ScopeClass::Anchor && !synthetic && popped.is_some() {
-                stack
-                    .front()
-                    .filter(|next| next.accepted)
-                    .map(|next| next.ordinal)
-            } else {
-                None
-            };
         if let Some(open) = popped {
             if open.accepted {
                 self.active_count -= 1;
@@ -2011,9 +2002,6 @@ impl PendingScopes {
                     valid.insert(open.ordinal);
                     valid.insert(close);
                     self.pairs.insert(close, open.ordinal);
-                    if let Some(next) = adopted_anchor {
-                        valid.insert(next);
-                    }
                 }
             }
             return;
@@ -6902,17 +6890,18 @@ fn lower_sequence<'t>(
                     run.pop();
                 }
             }
-            flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             let current = *ordinal;
             *ordinal += 1;
             if valid.contains(&current) {
-                wikidot_close_anchor_scope(
+                if !wikidot_close_anchor_scope(
                     &mut output,
                     &mut run,
                     active,
                     &mut last_run_outer_scope,
                     true,
-                );
+                ) {
+                    flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+                }
                 let leading_space =
                     matches!(source.peek(), Some(Element::Text(text)) if text == " ");
                 if leading_space {
@@ -6939,6 +6928,8 @@ fn lower_sequence<'t>(
                         at_start && scored_starts_next_physical_line;
                     *trim_next_break = true;
                 }
+            } else {
+                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             }
             continue;
         }
@@ -8929,8 +8920,6 @@ fn wikidot_close_anchor_scope<'t>(
     let Some(position) = active.anchor_position() else {
         return false;
     };
-    // The caller flushes the run before a crossed-anchor close (the next
-    // anchor open), so the pending break already sits inside the emitted copy.
     // libtidy moves a closing element's trailing whitespace out to the next
     // text, so live leaves one separating space between the two closed copies
     // (saved pages muse-probe-fu82b-li-cross-anchor-two-anchors and

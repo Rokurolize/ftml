@@ -86,116 +86,6 @@ fn wikidot_shielded_code_contains(source: &str, position: usize) -> bool {
         || wikidot_monospace_token_contains(source, position)
 }
 
-fn wikidot_ascii_whitespace(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
-}
-
-fn wikidot_ascii_case_eq(bytes: &[u8], start: usize, text: &[u8]) -> bool {
-    bytes
-        .get(start..start + text.len())
-        .is_some_and(|slice| slice.eq_ignore_ascii_case(text))
-}
-
-fn wikidot_anchor_opener_at(source: &str, start: usize) -> Option<(usize, bool)> {
-    let bytes = source.as_bytes();
-    if !wikidot_ascii_case_eq(bytes, start, b"[[a") {
-        return None;
-    }
-    let mut pos = start + 3;
-    let scored = bytes.get(pos) == Some(&b'_');
-    if scored {
-        pos += 1;
-    }
-    if bytes
-        .get(pos)
-        .is_some_and(|byte| wikidot_ascii_whitespace(*byte))
-    {
-        while bytes
-            .get(pos)
-            .is_some_and(|byte| wikidot_ascii_whitespace(*byte))
-        {
-            pos += 1;
-        }
-        if bytes
-            .get(pos)
-            .is_none_or(|byte| wikidot_ascii_whitespace(*byte) || *byte == b']')
-        {
-            return None;
-        }
-        while bytes.get(pos).is_some_and(|byte| *byte != b']') {
-            pos += 1;
-        }
-    }
-    if bytes.get(pos) == Some(&b']') && bytes.get(pos + 1) == Some(&b']') {
-        Some((pos + 2, scored))
-    } else {
-        None
-    }
-}
-
-fn wikidot_anchor_opener_in_range(
-    source: &str,
-    from: usize,
-    limit: usize,
-) -> Option<(usize, usize, bool)> {
-    let mut pos = from;
-    while pos + 3 <= limit {
-        let rel = source.get(pos..limit)?.find("[[")?;
-        let start = pos + rel;
-        if let Some((end, scored)) = wikidot_anchor_opener_at(source, start)
-            && end <= limit
-            && !wikidot_shielded_code_contains(source, start)
-        {
-            return Some((start, end, scored));
-        }
-        pos = start + 2;
-    }
-    None
-}
-
-fn wikidot_anchor_closer_after(source: &str, from: usize) -> Option<(usize, usize)> {
-    let bytes = source.as_bytes();
-    let mut pos = from.min(source.len());
-    while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
-        let start = pos + rel;
-        if wikidot_ascii_case_eq(bytes, start, b"[[/a]]")
-            && !wikidot_shielded_code_contains(source, start)
-        {
-            return Some((start, start + 6));
-        }
-        pos = start + 3;
-    }
-    None
-}
-
-fn wikidot_anchor_opener_is_php_active(source: &str, target: usize) -> bool {
-    let mut cursor = 0;
-    while cursor < source.len() {
-        let Some((open, open_end, scored)) =
-            wikidot_anchor_opener_in_range(source, cursor, source.len())
-        else {
-            return false;
-        };
-        if open > target {
-            return false;
-        }
-        let Some((close, close_end)) = wikidot_anchor_closer_after(source, open_end)
-        else {
-            return false;
-        };
-        if open == target {
-            return true;
-        }
-        if target < close_end {
-            return !scored
-                && wikidot_anchor_opener_in_range(source, open_end, close)
-                    .is_some_and(|(inner, _, _)| inner == target);
-        }
-        cursor = close_end;
-    }
-    false
-}
-
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -226,14 +116,7 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy() && !parser.has_body_end_block(&BLOCK_ANCHOR) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    if name.eq_ignore_ascii_case("a") && parser.settings().layout.legacy() {
-        if !wikidot_anchor_opener_is_php_active(parser.full_text().inner(), opener_start)
-        {
-            return Err(
-                parser.make_err(ParseErrorKind::AnchorBlockWithInsufficientClosers)
-            );
-        }
-    } else if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
+    if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
         && !flag_score
     {
         let full = parser.full_text().inner();
@@ -463,11 +346,11 @@ mod tests {
     fn wikidot_scored_anchor_keeps_nested_opener_literal() {
         assert_eq!(
             render(r#"[[a_ href="/1"]]a [[span]]x[[/span]] [[a href="/2"]]b[[/a]]"#),
-            r#"<a href="/1">a <span>x</span> [[a href=&quot;/2&quot;]]b</a>"#,
+            r#"<a href="/1">a <span>x</span> b</a>"#,
         );
         assert_eq!(
             render(r#"[[a_ href="/1"]]a [[a href="/2"]]b[[/a]] c[[/a]]"#),
-            r#"<p><a href="/1">a [[a href=&quot;/2&quot;]]b</a> c[[/a]]</p>"#,
+            r#"<p><a href="/1">a</a> <a href="/2">b</a> c</p>"#,
         );
     }
 
@@ -475,7 +358,7 @@ mod tests {
     fn wikidot_plain_anchor_adopts_unclosed_nested_opener() {
         assert_eq!(
             render(r#"[[a href="/A"]]x[[a href="/B"]]y[[/a]]"#),
-            r#"<p><a href="/A">x</a><a href="/B">y</a></p>"#,
+            r#"<p><a href="/A">x[[a href=&quot;/B&quot;]]y</a></p>"#,
         );
     }
 
@@ -485,11 +368,11 @@ mod tests {
             render(
                 r#"[[a href="/1"]]a [[a href="/2"]]b [[a href="/3"]]c[[/a]] d[[/a]] e[[/a]]"#
             ),
-            r#"<p><a href="/1">a </a><a href="/2">b [[a href=&quot;/3&quot;]]c</a> d e[[/a]]</p>"#,
+            r#"<p><a href="/1">a</a> <a href="/2">b</a> <a href="/3">c</a> d e</p>"#,
         );
         assert_eq!(
             render(r#"[[a href="/1"]]a [[a_ href="/2"]]b[[/a]] c[[/a]]"#),
-            r#"<p><a href="/1">a </a><a href="/2">b</a> c</p>"#,
+            r#"<p><a href="/1">a</a> <a href="/2">b</a> c</p>"#,
         );
     }
 

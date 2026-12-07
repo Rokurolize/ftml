@@ -20,6 +20,7 @@
 
 use super::prelude::*;
 use crate::parsing::consume::wikidot_flat_close_kind_at_byte;
+use crate::parsing::parse_boolean;
 use crate::parsing::rule::impls::block::parser::parse_wikidot_attributes;
 use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
 use crate::tree::{
@@ -42,6 +43,105 @@ pub const BLOCK_BIBLIOGRAPHY: BlockRule = BlockRule {
 };
 
 const BIBLIOGRAPHY_CLOSER: &str = "[[/bibliography]]";
+
+fn bibliography_hide_argument<'r, 't>(
+    parser: &Parser<'r, 't>,
+    arguments: &mut crate::parsing::rule::impls::block::Arguments<'t>,
+) -> Result<bool, ParseError> {
+    if parser.settings().layout.legacy() {
+        return Ok(arguments
+            .get("hide")
+            .map(|value| parse_boolean(value.as_ref()).unwrap_or(false))
+            .unwrap_or(false));
+    }
+    Ok(arguments.get_bool(parser, "hide")?.unwrap_or(false))
+}
+
+fn parse_same_line_bibliography_entry_source(
+    source: &str,
+    body_start: usize,
+) -> Option<(String, usize)> {
+    let bytes = source.as_bytes();
+    let line_end = bytes[body_start..]
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(bytes.len(), |offset| body_start + offset);
+    let mut index = body_start;
+    if bytes.get(index) != Some(&b':') {
+        return None;
+    }
+    index += 1;
+    if bytes
+        .get(index)
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+    {
+        index += 1;
+    }
+    let label_start = index;
+    while index < line_end && bytes[index].is_ascii_alphanumeric() {
+        index += 1;
+    }
+    if index == label_start {
+        return None;
+    }
+    let label = source[label_start..index].to_owned();
+    if bytes.get(index) == Some(&b':') {
+        index += 1;
+    } else if bytes
+        .get(index)
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+        && bytes.get(index + 1) == Some(&b':')
+    {
+        index += 2;
+    } else {
+        return None;
+    }
+    while index < line_end && bytes[index].is_ascii_whitespace() {
+        index += 1;
+    }
+    Some((label, index))
+}
+
+fn lift_same_line_bibliography_entry<'t>(
+    source: &str,
+    body_start: usize,
+    elements: &mut Vec<Element<'t>>,
+) {
+    let Some((label, value_byte)) =
+        parse_same_line_bibliography_entry_source(source, body_start)
+    else {
+        return;
+    };
+    let mut byte = body_start;
+    let mut prefix_len = 0;
+    while byte < value_byte {
+        let Some(Element::Text(text)) = elements.get(prefix_len) else {
+            return;
+        };
+        byte += text.len();
+        if byte > value_byte {
+            return;
+        }
+        prefix_len += 1;
+    }
+    let mut value_len = 0;
+    while elements
+        .get(prefix_len + value_len)
+        .is_some_and(|element| !matches!(element, Element::LineBreak))
+    {
+        value_len += 1;
+    }
+    let mut drained: Vec<_> = elements.drain(..prefix_len + value_len).collect();
+    let value_elements = drained.split_off(prefix_len);
+    elements.insert(
+        0,
+        Element::DefinitionList(vec![crate::tree::DefinitionListItem {
+            key_string: label.into(),
+            key_elements: Vec::new(),
+            value_elements,
+        }]),
+    );
+}
 
 fn find_bibliography_closer(source: &str, start: usize) -> Option<usize> {
     let mut offset = start;
@@ -286,7 +386,7 @@ fn parse_fn<'r, 't>(
 
     if wikidot_candidate && wikidot_crossed_footnote_close(source, opener_end) {
         let title = arguments.get("title");
-        let hide = arguments.get_bool(parser, "hide")?.unwrap_or(false);
+        let hide = bibliography_hide_argument(parser, &mut arguments)?;
         let footnote = crate::tree::FootnoteRef::new(parser.push_footnote(Vec::new()));
         let mut bibliography = Bibliography::new();
         bibliography.add_residual(Element::Footnote(footnote));
@@ -413,7 +513,7 @@ fn parse_fn<'r, 't>(
     });
     let title_token =
         title.as_deref() == Some(crate::tree::WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER);
-    let hide = arguments.get_bool(parser, "hide")?.unwrap_or(false);
+    let hide = bibliography_hide_argument(parser, &mut arguments)?;
 
     if wikidot_candidate && !parser.has_body_end_block(&BLOCK_BIBLIOGRAPHY) {
         return Err(parser.make_end_of_input_err());
@@ -453,6 +553,10 @@ fn parse_fn<'r, 't>(
             )
         })
         .flatten();
+
+    if wikidot_candidate {
+        lift_same_line_bibliography_entry(source, body_start, &mut elements);
+    }
 
     let mut bibliography = Bibliography::new();
     if title_token {

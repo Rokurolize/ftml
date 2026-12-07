@@ -322,6 +322,11 @@ impl<'t> Arguments<'t> {
         }
     }
 
+    pub(crate) fn insert_explicit_empty(&mut self, key: &'t str) {
+        self.insert(key, Cow::Borrowed(""));
+        self.explicit_empty.insert(self.key(key));
+    }
+
     pub fn insert(&mut self, key: &'t str, value: Cow<'t, str>) {
         self.source_present = true;
         let argument_key = self.key(key);

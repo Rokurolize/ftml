@@ -33,6 +33,10 @@ fn try_consume_fn<'r, 't>(
     let current = parser.current();
     debug!("Consuming token to create a clear float");
 
+    if parser.wikidot_footnote_zone_blocks(current.span.start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     if parser.settings().layout.legacy() {
         let source = parser.full_text().inner();
         let starts_line = current.span.start == 0

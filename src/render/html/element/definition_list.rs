@@ -21,6 +21,27 @@
 use super::prelude::*;
 use crate::tree::DefinitionListItem;
 
+fn wikidot_term_source_is_visible(mut term: &str) -> bool {
+    loop {
+        term = term.trim_start();
+        if term.is_empty() {
+            return false;
+        }
+        if let Some(rest) = term.strip_prefix("[!--") {
+            let Some(end) = rest.find("--]") else {
+                return true;
+            };
+            term = &rest[end + 3..];
+            continue;
+        }
+        if let Some(rest) = term.strip_prefix("@@@@") {
+            term = rest;
+            continue;
+        }
+        return true;
+    }
+}
+
 pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem]) {
     debug!("Rendering definition list (length {})", items.len());
 
@@ -29,12 +50,15 @@ pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem
             ctx.push_raw('\n');
         }
         for DefinitionListItem {
+            key_string,
             key_elements,
             value_elements,
             ..
         } in items
         {
-            if !key_elements.is_empty() {
+            if !key_elements.is_empty()
+                || (ctx.layout().legacy() && wikidot_term_source_is_visible(key_string))
+            {
                 ctx.html().dt().contents(key_elements);
                 if ctx.layout().legacy() {
                     ctx.push_raw('\n');

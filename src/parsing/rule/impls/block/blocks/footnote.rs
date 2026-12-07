@@ -1266,10 +1266,9 @@ fn parse_footnote_block<'r, 't>(
 
     if !arguments.is_empty() {
         warn!("Invalid argument keys found");
-        if parser.settings().layout.legacy() {
-            return ok!(Elements::None);
+        if !parser.settings().layout.legacy() {
+            return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
         }
-        return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
     }
 
     let inline_suffix = footnote_block_has_inline_suffix(parser);
@@ -1629,7 +1628,11 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(tree.elements.is_empty());
+        assert!(
+            tree.elements
+                .iter()
+                .any(|element| matches!(element, Element::FootnoteBlock { .. }))
+        );
     }
 
     #[test]

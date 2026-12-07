@@ -101,6 +101,10 @@ fn glued_at_runs_preserve_angle_raw_ownership() {
             format!("<p>{}@{}</p>", raw("x"), raw("**b**")),
         ),
         (
+            "@@a@@ @@<**b**>@",
+            format!("<p>{} @{}</p>", raw("a"), raw("**b**")),
+        ),
+        (
             "@<**a**>@@@**b**@@",
             format!("<p>{}{}</p>", raw("**a**"), raw("**b**")),
         ),

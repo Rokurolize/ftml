@@ -446,4 +446,19 @@ mod tests {
         );
         assert_eq!(map.get().get("data-safe").map(Cow::as_ref), Some("ok"));
     }
+
+    #[test]
+    fn attribute_map_accepts_wikidot_data_suffixes_with_underscore_dot_and_colon() {
+        let mut raw = BTreeMap::new();
+        raw.insert(cow!("data-a_b"), cow!("1"));
+        raw.insert(cow!("data-a.b"), cow!("2"));
+        raw.insert(cow!("data-a:b"), cow!("3"));
+        raw.insert(cow!("data-x onclick"), cow!("alert(1)"));
+
+        let map = AttributeMap::from(raw);
+        assert_eq!(map.get().get("data-a_b").map(Cow::as_ref), Some("1"));
+        assert_eq!(map.get().get("data-a.b").map(Cow::as_ref), Some("2"));
+        assert_eq!(map.get().get("data-a:b").map(Cow::as_ref), Some("3"));
+        assert!(!map.get().contains_key("data-x onclick"));
+    }
 }

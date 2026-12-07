@@ -179,6 +179,9 @@ pub static URL_ATTRIBUTES: LazyLock<HashSet<UniCase<&'static str>>> =
 static ATTRIBUTE_SUFFIX_SAFE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]+$").unwrap());
 
+static DATA_ATTRIBUTE_SUFFIX_SAFE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.:-]+$").unwrap());
+
 pub const SAFE_ATTRIBUTE_PREFIXES: [&str; 2] = ["aria-", "data-"];
 
 pub fn is_safe_attribute(attribute: UniCase<&str>) -> bool {
@@ -208,7 +211,9 @@ pub fn is_safe_attribute(attribute: UniCase<&str>) -> bool {
             continue;
         }
 
-        if ATTRIBUTE_SUFFIX_SAFE.is_match(suffix) {
+        if (*prefix == "data-" && DATA_ATTRIBUTE_SUFFIX_SAFE.is_match(suffix))
+            || ATTRIBUTE_SUFFIX_SAFE.is_match(suffix)
+        {
             return true;
         }
     }

@@ -302,4 +302,15 @@ mod tests {
         assert!(!html.contains("[[note]]"), "{html}");
         assert!(!html.contains("[[/note]]"), "{html}");
     }
+
+    #[test]
+    fn wikidot_note_keeps_line_break_before_pipe_table() {
+        let (html, errors) =
+            render("[[note]]\nx\n[[/note]]\n|| a ||\n|| b ||", Layout::Wikidot);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><p>x</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+        );
+    }
 }

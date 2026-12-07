@@ -42,6 +42,20 @@ fn parse_fn<'r, 't>(
     assert!(!flag_score, "User doesn't allow score flag");
     assert_block_name(&BLOCK_USER, name);
 
+    if parser.settings().layout.legacy()
+        && parser.current().token != Token::Whitespace
+        && !matches!(
+            parser
+                .full_text()
+                .inner()
+                .as_bytes()
+                .get(parser.current().span.start.saturating_sub(1)),
+            Some(b' ' | b'\t')
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     let block = &BLOCK_USER;
     let name =
         parser.get_head_value_resolved_multiline(block, in_head, |parser, value| {
@@ -58,4 +72,37 @@ fn parse_fn<'r, 't>(
     };
 
     success_elements(element)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn wikidot_user_requires_space_or_tab_after_name() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, expected) in [
+            ("[[user\nalice]]", "<p>[[user<br />\nalice]]</p>"),
+            ("[[*user\nalice]]", "<p>[[*user<br />\nalice]]</p>"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{source:?}");
+        }
+
+        for source in ["[[user alice]]", "[[user\talice]]"] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert!(html.contains("class=\"printuser\""), "{source:?}: {html}");
+        }
+    }
 }

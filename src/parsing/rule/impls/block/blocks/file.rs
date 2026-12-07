@@ -79,11 +79,66 @@ where
 
     let start = parser.current().span.start;
     let mut elisions = Vec::new();
+    let mut saw_nested_user = false;
     loop {
         if parser.current().token == Token::LeftBlock
             && let Some(segment) = consume_iftags_segment(parser)?
         {
             elisions.extend(segment.elisions());
+            continue;
+        }
+
+        if matches!(
+            parser.current().token,
+            Token::LeftBlock | Token::LeftBlockStar
+        ) && let Some(user_end) = nested_wikidot_user_end(
+            parser.full_text().inner(),
+            parser.current().span.start,
+        ) {
+            let user_start = parser.current().span.start;
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.end <= user_end
+            {
+                parser.step()?;
+            }
+            elisions.push(user_start..user_end);
+            saw_nested_user = true;
+            if parser.current().span.start < user_end {
+                if parser
+                    .full_text()
+                    .inner()
+                    .get(user_end..)
+                    .is_some_and(|rest| rest.starts_with("]]"))
+                {
+                    let mut last_end = parser.current().span.end;
+                    while parser.current().token != Token::InputEnd
+                        && parser.current().span.start < user_end + 2
+                    {
+                        last_end = parser.current().span.end;
+                        parser.step()?;
+                    }
+                    let trailing_bracket = last_end == user_end + 3;
+                    let span = start..user_end;
+                    let value = CommentElidedText::new(
+                        parser.full_text().inner(),
+                        span,
+                        elisions,
+                    )
+                    .into_cow();
+                    let has_pipe = value.contains('|');
+                    let (file, mut label) =
+                        parse_evidenced_file_link(parser, Some(value))?;
+                    if saw_nested_user && has_pipe {
+                        label = Cow::Borrowed("");
+                    }
+                    return Ok(WikidotFileHead {
+                        file,
+                        label,
+                        trailing_bracket,
+                    });
+                }
+                parser.step()?;
+            }
             continue;
         }
 
@@ -104,7 +159,11 @@ where
         let span = start..current.span.start;
         let value =
             CommentElidedText::new(parser.full_text().inner(), span, elisions).into_cow();
-        let (file, label) = parse_evidenced_file_link(parser, Some(value))?;
+        let has_pipe = value.contains('|');
+        let (file, mut label) = parse_evidenced_file_link(parser, Some(value))?;
+        if saw_nested_user && has_pipe {
+            label = Cow::Borrowed("");
+        }
         parser.step()?;
         return Ok(WikidotFileHead {
             file,
@@ -112,6 +171,27 @@ where
             trailing_bracket,
         });
     }
+}
+
+fn nested_wikidot_user_end(source: &str, open_start: usize) -> Option<usize> {
+    let rest = source.get(open_start..)?;
+    let prefix_len = if rest.starts_with("[[*") { 3 } else { 2 };
+    let after_prefix = rest.get(prefix_len..)?;
+    let name = after_prefix.get(..4)?;
+    if !name.eq_ignore_ascii_case("user") {
+        return None;
+    }
+    let after_name = after_prefix.get(4..)?;
+    if !after_name.starts_with([' ', '\t']) {
+        return None;
+    }
+    let body = after_name.get(1..)?;
+    let close_rel = body.find("]]")?;
+    let inner = body.get(..close_rel)?;
+    if inner.is_empty() || inner.contains([']', '\n', '\r']) {
+        return None;
+    }
+    Some(open_start + prefix_len + 4 + 1 + close_rel + 2)
 }
 
 fn parse_evidenced_file_link<'t>(
@@ -431,5 +511,24 @@ mod tests {
                 .iter()
                 .any(|element| matches!(element, Element::FileLink { .. })),
         );
+    }
+
+    #[test]
+    fn file_link_consumes_nested_user_closer_and_drops_label() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[file a.pdf | [[user alice]]]]",
+            "[[file a.pdf | pre [[user alice]] post]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert!(!html.contains("[[user"), "{source:?}: {html}");
+            assert!(!html.contains("]]"), "{source:?}: {html}");
+            assert!(html.contains("></a></p>"), "{source:?}: {html}");
+        }
     }
 }

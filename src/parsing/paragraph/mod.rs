@@ -850,6 +850,31 @@ where
                         // reference instead of opening a paragraph.
                         stack.mark_wikidot_footnote_joined_math_break();
                     }
+                    if parser.settings().layout.legacy()
+                        && parser.current().token == Token::LineBreak
+                        && parser.current().slice != "\\"
+                        && let Some(next_token) = parser.look_ahead(0)
+                        && next_token.token == Token::LeftBlockEnd
+                        && parser.has_pending_iftags_end_swallow(next_token.span.start)
+                    {
+                        let pos = next_token.span.start;
+                        let mut probe = parser.clone();
+                        if probe.step().is_ok()
+                            && crate::parsing::consume::step_over_wikidot_designated_end(
+                                &mut probe,
+                            )
+                            .is_some()
+                            && probe.current().token == Token::LineBreak
+                            && probe.current().slice != "\\"
+                        {
+                            let _ = parser.take_pending_iftags_end_swallow(pos);
+                            let _ = probe.step();
+                            parser.update(&probe);
+                            stack.end_paragraph();
+                            line_prefix_whitespace_only = true;
+                            continue;
+                        }
+                    }
                     match consume(parser) {
                         Ok(consumed) => Some(consumed),
                         Err(error)

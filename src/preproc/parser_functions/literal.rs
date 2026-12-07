@@ -56,7 +56,6 @@ impl LiteralRegionIndex {
         if has_at_lt {
             collect_same_line_paired_ranges(source, "@<", ">@", &mut ranges);
         }
-        collect_html_literal_ranges(source, &mut ranges);
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
         }
@@ -74,6 +73,8 @@ impl LiteralRegionIndex {
                 .into_iter()
                 .map(|escape| escape.start..escape.end),
         );
+        collect_module_comment_literal_ranges(source, base, &mut ranges);
+        collect_form_body_ranges(source, base, &mut ranges);
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
         }
@@ -91,9 +92,48 @@ impl LiteralRegionIndex {
     pub(crate) fn for_parser_functions(source: &str) -> Self {
         let mut ranges = Vec::new();
         collect_parser_function_literal_blocks(source, &mut ranges);
-        let (has_double_at, _) = scan_at_markers(source.as_bytes());
+        let (has_double_at, has_at_lt) = scan_at_markers(source.as_bytes());
         if has_double_at {
             collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
+        }
+        if has_at_lt {
+            collect_same_line_paired_ranges(source, "@<", ">@", &mut ranges);
+        }
+        let base = LiteralRegionIndex {
+            ranges: crate::preproc::merge_sorted_ranges(ranges.clone()),
+        };
+        collect_module_comment_literal_ranges(source, &base, &mut ranges);
+        collect_form_body_ranges(source, &base, &mut ranges);
+        Self {
+            ranges: crate::preproc::merge_sorted_ranges(ranges),
+        }
+    }
+
+    pub(crate) fn for_post_comment_parser_functions(source: &str) -> Self {
+        let base = Self::for_parser_functions(source);
+        let mut ranges = base.ranges.clone();
+        let mut cursor = 0usize;
+        while let Some(rel_open) = source[cursor..].find("[!--") {
+            let open = cursor + rel_open;
+            if base.contains(open) {
+                cursor = open + "[!--".len();
+                continue;
+            }
+            let mut search = open + "[!--".len();
+            let mut close_end = None;
+            while let Some(rel_close) = source[search..].find("--]") {
+                let end = search + rel_close + "--]".len();
+                if !base.contains(end - "--]".len()) {
+                    close_end = Some(end);
+                    break;
+                }
+                search = end;
+            }
+            let Some(end) = close_end else {
+                break;
+            };
+            ranges.push(open..end);
+            cursor = end;
         }
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
@@ -470,91 +510,159 @@ fn collect_cross_line_at_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
     }
 }
 
-fn collect_html_literal_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
-    let mut cursor = 0usize;
-    let mut active: Option<(String, usize, usize)> = None;
-
-    while let Some(relative_start) = source[cursor..].find('<') {
-        let tag_start = cursor + relative_start;
-        let Some(tag_end) = html_tag_end(source, tag_start) else {
-            break;
+fn collect_module_comment_literal_ranges(
+    source: &str,
+    base: &LiteralRegionIndex,
+    ranges: &mut Vec<Range<usize>>,
+) {
+    let mut stack: Vec<usize> = Vec::new();
+    let mut offset = 0usize;
+    let bytes = source.as_bytes();
+    while offset < source.len() {
+        let line_end = source[offset..]
+            .find('\n')
+            .map_or(source.len(), |rel| offset + rel + 1);
+        let has_newline = line_end > offset && bytes[line_end - 1] == b'\n';
+        let line_body = if has_newline {
+            source[offset..line_end - 1]
+                .strip_suffix('\r')
+                .unwrap_or(&source[offset..line_end - 1])
+        } else {
+            source[offset..line_end]
+                .strip_suffix('\r')
+                .unwrap_or(&source[offset..line_end])
         };
-        let tag = &source[tag_start..tag_end];
-        let Some((name, closing, self_closing)) = html_tag_name(tag) else {
-            cursor = tag_end;
-            continue;
-        };
-
-        if let Some((root_name, content_start, depth)) = active.as_mut() {
-            if name == *root_name {
-                if closing {
-                    *depth = depth.saturating_sub(1);
-                    if *depth == 0 {
-                        ranges.push(*content_start..tag_start);
-                        active = None;
-                    }
-                } else if !self_closing {
-                    *depth += 1;
+        if !base.contains(offset) {
+            if line_body
+                .get(.."[[/module]]".len())
+                .is_some_and(|head| head.eq_ignore_ascii_case("[[/module]]"))
+            {
+                if let Some(&body_start) = stack.last()
+                    && offset > body_start
+                {
+                    stack.pop();
+                    ranges.push(body_start..offset);
                 }
+            } else if let Some(body_start) =
+                module_comment_opener_body_start(source, offset)
+            {
+                stack.push(body_start);
+                offset = body_start;
+                continue;
             }
-        } else if !closing && !self_closing && html_tag_starts_literal(&name, tag) {
-            active = Some((name, tag_end, 1));
         }
-        cursor = tag_end;
+        offset = line_end;
     }
-
-    // An unterminated tag emits no range: live Wikidot treats these HTML
-    // tags as plain escaped text, so nothing after the opener is a literal
-    // zone and later block heads/closers still pair normally. Extending the
-    // range to EOF made an unclosed <code> in a comment line swallow the
-    // tail of the page (the doap-nvl shape).
 }
 
-fn html_tag_end(source: &str, start: usize) -> Option<usize> {
+fn module_comment_opener_body_start(source: &str, offset: usize) -> Option<usize> {
+    let tail = source.get(offset..)?;
+    if !tail
+        .get(.."[[module".len())
+        .is_some_and(|kw| kw.eq_ignore_ascii_case("[[module"))
+    {
+        return None;
+    }
+    let after_kw = &tail["[[module".len()..];
+    let first = after_kw.bytes().next()?;
+    if !first.is_ascii_whitespace() {
+        return None;
+    }
+    let after_ws = after_kw.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let name_len = after_ws
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'/'))
+        .count();
+    if name_len == 0 {
+        return None;
+    }
+    let after_name = &after_ws[name_len..];
+    let head_close = after_name.find("]]")?;
+    if head_close > 0
+        && !after_name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_whitespace)
+    {
+        return None;
+    }
+    let after_close = &after_name[head_close + 2..];
+    let nl_rel = after_close.find('\n')?;
+    let before_nl = after_close[..nl_rel]
+        .strip_suffix('\r')
+        .unwrap_or(&after_close[..nl_rel]);
+    if !before_nl.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
+        return None;
+    }
+    let consumed = source.len() - after_close[nl_rel + 1..].len();
+    Some(consumed)
+}
+
+pub(crate) fn wikidot_form_block_end(source: &str, opener_start: usize) -> Option<usize> {
+    wikidot_form_block_end_filtered(source, opener_start, None)
+}
+
+fn wikidot_form_block_end_filtered(
+    source: &str,
+    opener_start: usize,
+    base: Option<&LiteralRegionIndex>,
+) -> Option<usize> {
+    let tail = source.get(opener_start..)?;
+    if !tail
+        .get(.."[[form]]".len())
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[form]]"))
+    {
+        return None;
+    }
+    let after_open = opener_start + "[[form]]".len();
     let bytes = source.as_bytes();
-    let mut cursor = start + 1;
-    let mut quote = None;
-    while let Some(byte) = bytes.get(cursor).copied() {
-        match (quote, byte) {
-            (Some(expected), actual) if expected == actual => quote = None,
-            (None, b'\'' | b'"') => quote = Some(byte),
-            (None, b'>') => return Some(cursor + 1),
-            _ => {}
+    let mut pos = after_open;
+    let mut first_nl_end = None;
+    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+        if bytes[pos] == b'\n' {
+            first_nl_end = Some(pos + 1);
+            break;
         }
-        cursor += 1;
+        pos += 1;
+    }
+    let body_start = first_nl_end?;
+    let lower = source.to_ascii_lowercase();
+    let mut search = body_start;
+    while let Some(rel_close) = lower[search..].find("\n[[/form]]") {
+        let close_start = search + rel_close + 1;
+        if base.is_none_or(|regions| !regions.contains(close_start)) {
+            return Some(close_start + "[[/form]]".len());
+        }
+        search = close_start + "[[/form]]".len();
     }
     None
 }
 
-fn html_tag_name(tag: &str) -> Option<(String, bool, bool)> {
-    let inner = tag.strip_prefix('<')?.strip_suffix('>')?.trim();
-    if inner.is_empty() || inner.starts_with('!') || inner.starts_with('?') {
-        return None;
+fn collect_form_body_ranges(
+    source: &str,
+    base: &LiteralRegionIndex,
+    ranges: &mut Vec<Range<usize>>,
+) {
+    if !source.contains("[[") {
+        return;
     }
-    let closing = inner.starts_with('/');
-    let inner = if closing {
-        inner[1..].trim_start()
-    } else {
-        inner
-    };
-    let name = inner
-        .split(|character: char| {
-            character.is_ascii_whitespace() || character == '/' || character == '>'
-        })
-        .next()?
-        .to_ascii_lowercase();
-    (!name.is_empty()).then(|| (name, closing, inner.ends_with('/')))
-}
-
-fn html_tag_starts_literal(name: &str, tag: &str) -> bool {
-    if matches!(name, "code" | "pre" | "script" | "style" | "textarea") {
-        return true;
+    let lower = source.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel_open) = lower[cursor..].find("[[form]]") {
+        let open = cursor + rel_open;
+        let after_open = open + "[[form]]".len();
+        if base.contains(open) {
+            cursor = after_open;
+            continue;
+        }
+        if let Some(close_end) = wikidot_form_block_end_filtered(source, open, Some(base))
+        {
+            ranges.push(open..close_end);
+            cursor = close_end;
+        } else {
+            cursor = after_open;
+        }
     }
-    if name != "div" {
-        return false;
-    }
-    let lower = tag.to_ascii_lowercase();
-    lower.contains(r#"class="code""#) || lower.contains("class='code'")
 }
 
 #[cfg(test)]
@@ -582,13 +690,17 @@ mod tests {
             "html-example",
             "raw-example",
             "escaped-example",
+        ] {
+            assert!(index.contains(source.find(needle).unwrap()), "{needle}");
+        }
+        for needle in [
+            "comment-example",
             "html-code-example",
             "nested-pre-example",
             "panel-example",
         ] {
-            assert!(index.contains(source.find(needle).unwrap()), "{needle}");
+            assert!(!index.contains(source.find(needle).unwrap()), "{needle}");
         }
-        assert!(!index.contains(source.find("comment-example").unwrap()));
     }
 
     #[test]
@@ -640,7 +752,8 @@ mod tests {
 
     #[test]
     fn leaves_html_attributes_and_following_text_outside_literal_body() {
-        let source = r#"<code data-example="marker">inside</code> marker <textarea>body"#;
+        let source =
+            r#"<code data-example="marker">outside</code> marker <textarea>body"#;
         let index = LiteralRegionIndex::new(source);
         let markers = source
             .match_indices("marker")
@@ -648,7 +761,7 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert!(!index.contains(markers[0]));
-        assert!(index.contains(source.find("inside").unwrap()));
+        assert!(!index.contains(source.find("outside").unwrap()));
         assert!(!index.contains(markers[1]));
         assert!(!index.contains(source.find("body").unwrap()));
     }
@@ -698,5 +811,33 @@ mod tests {
         assert!(!index.contains(source.find("not-inside").unwrap()));
         assert!(index.contains(source.find("@<a>").unwrap()));
         assert!(index.contains(source.find("@<b>").unwrap()));
+    }
+
+    #[test]
+    fn for_comments_protects_closed_module_and_form_bodies_only() {
+        let source = concat!(
+            "[[module CSS]]\n[!-- keep-css --]\n[[/module]]\n",
+            "[[module ListPages]]\n[!-- keep-lp --]\n[[/module]]\n",
+            "[[module CSS]]\n[!-- strip-unclosed-css --]\n",
+            "[[module ListPages]]\n[!-- keep-nested-lp --]\n[[/module]]\n",
+            "[[form]]\n[!-- keep-form --]\n[[/form]]\n",
+            "[[form]]\n[!-- strip-unclosed-form --]\n",
+            "<code>[!-- strip-raw-html --]</code>\n",
+        );
+        let index = LiteralRegionIndex::for_comments(source);
+
+        for kept in ["keep-css", "keep-lp", "keep-nested-lp", "keep-form"] {
+            assert!(index.contains(source.find(kept).unwrap()), "{kept}");
+        }
+        for stripped in [
+            "strip-unclosed-css",
+            "strip-unclosed-form",
+            "strip-raw-html",
+        ] {
+            assert!(
+                !index.contains(source.find(stripped).unwrap()),
+                "{stripped}"
+            );
+        }
     }
 }

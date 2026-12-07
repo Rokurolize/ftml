@@ -43,6 +43,39 @@ fn parse_fn<'r, 't>(
     assert_block_name(&BLOCK_FORM, name);
 
     let source = parser.full_text().inner();
+    if parser.settings().layout.legacy() {
+        let Some(owner_end) =
+            crate::preproc::wikidot_form_block_end(source, opener_start)
+        else {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        };
+        let mut owner = parser.clone();
+        while owner.current().span.start < owner_end {
+            if owner.current().token == Token::InputEnd {
+                break;
+            }
+            owner.step()?;
+        }
+        let block = source
+            .get(opener_start..owner_end)
+            .unwrap_or("")
+            .trim_end_matches([' ', '\t', '\r', '\n']);
+
+        let mut elements = Vec::new();
+        for (index, line) in block.split('\n').enumerate() {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if index > 0 {
+                elements.push(Element::LineBreak);
+            }
+            if !line.is_empty() {
+                elements.push(Element::Form(Cow::Borrowed(line)));
+            }
+        }
+
+        parser.update(&owner);
+        return success_elements(Elements::Multiple(elements));
+    }
+
     let opener = "[[form]]";
     if !source[opener_start..].starts_with(opener) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -82,4 +115,38 @@ fn parse_fn<'r, 't>(
 
     parser.update(&owner);
     success_elements(Elements::Multiple(elements))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn wikidot_form_comment_and_parser_function_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[[FORM]]\n[!-- c --]\n[[/FORM]]"),
+            "<p><span style=\"white-space: pre-wrap;\">[[FORM]]</span><br />\n<span style=\"white-space: pre-wrap;\">[!--&#32;c&#32;--]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/FORM]]</span></p>",
+        );
+        assert_eq!(
+            render("prefix [[form]]\n[!-- c --]\n[[/form]]"),
+            "<p>prefix <span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[!--&#32;c&#32;--]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+        );
+        assert_eq!(
+            render("[[form]]\n[[#if 1 | a | b]]\n[[/form]]"),
+            "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[#if&#32;1&#32;|&#32;a&#32;|&#32;b]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+        );
+    }
 }

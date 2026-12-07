@@ -84,7 +84,18 @@ fn close_content_run<'t>(
         run.push(Element::LineBreak);
     }
     if !run.is_empty() {
-        *runs += 1;
+        let close_only = !pop_trailing
+            && run.iter().all(|element| {
+                element.is_whitespace()
+                    || matches!(
+                        element,
+                        Element::LineBreak
+                            | Element::Partial(PartialElement::WikidotBlockClose(_))
+                    )
+            });
+        if !close_only {
+            *runs += 1;
+        }
         items.push(TabViewItem::Content(std::mem::take(run)));
     }
     run.clear();
@@ -538,6 +549,10 @@ fn parse_tabview<'r, 't>(
     flag_score: bool,
     in_head: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.settings().layout.legacy() && parser.in_wikidot_heading_line_tail() {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     if parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_some()
         && !wikidot_quote_opener_at_row_start(parser.full_text().inner(), opener_start)
@@ -2646,6 +2661,20 @@ fn parse_tab<'r, 't>(
         }
     }
 
+    if legacy && !row_suffix.is_empty() {
+        row_suffix.retain(|element| {
+            !matches!(
+                element,
+                Element::Partial(PartialElement::WikidotBlockClose(kind))
+                    if elements.iter().any(|el| matches!(
+                        el,
+                        Element::Partial(PartialElement::WikidotBlockOpen(shell))
+                            if shell.head_byte() == kind.head()
+                    ))
+            )
+        });
+    }
+
     let element = Element::Partial(PartialElement::Tab(Tab {
         label,
         elements,
@@ -2767,6 +2796,29 @@ mod tests {
                 tab_title_token_block_kind(&tokens, 0, Layout::Wikidot),
                 "mismatch for {source:?}",
             );
+        }
+    }
+
+    #[test]
+    fn crossed_div_closed_inside_tabview_does_not_leak_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[div class=\"a\"]]\n[[tabview]]\n[[tab t1]]\nhello\n[[/div]]\n[[/tab]]\n[[/tabview]]",
+            "[[div class=\"a\"]]\nbefore\n[[tabview]]\n[[tab t1]]\nhello\n[[/div]]\nafter\n[[/tab]]\n[[/tabview]]",
+            "[[div class=\"a\"]]\n[[tabview]]\n[[tab t1]]\none\n[[/div]]\n[[/tab]]\n[[tab t2]]\ntwo\n[[/tab]]\n[[/tabview]]",
+            "[[div class=\"a\"]]\n[[tabview]]\n[[tab t1]]\none\n[[/tab]]\n[[/div]]\n[[tab t2]]\ntwo\n[[/tab]]\n[[/tabview]]",
+        ] {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert!(!html.contains("[[/div]]"), "{source:?}: {html}");
+            assert!(html.starts_with("<div class=\"a\">"), "{source:?}: {html}");
+            assert!(html.contains("yui-navset"), "{source:?}: {html}");
         }
     }
 }

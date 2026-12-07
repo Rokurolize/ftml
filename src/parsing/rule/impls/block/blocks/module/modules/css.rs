@@ -87,6 +87,17 @@ fn parse_with_wikidot_boundary<'r, 't>(
         match body_probe.get_body_text(&BLOCK_MODULE) {
             Ok(body) => {
                 if body.chars().all(char::is_whitespace) {
+                    let mut next_probe = parser.clone();
+                    if let Ok(css) =
+                        get_css_body_text_after_skipping_end_blocks(&mut next_probe, 1)
+                    {
+                        parser.update(&next_probe);
+                        return success_value(
+                            Element::Style(css).into(),
+                            Vec::new(),
+                            false,
+                        );
+                    }
                     parser.mark_wikidot_module_line_vanished();
                     let _ = get_css_body_text(parser)?;
                     let owner_end = parser.current().span.start;
@@ -141,7 +152,7 @@ where
     let mut probe = wikidot_css_body_probe(parser);
     let css = probe.get_body_text(&BLOCK_MODULE);
     parser.update(&probe);
-    Ok(css?)
+    css
 }
 
 fn get_css_body_text_after_skipping_end_blocks<'r, 't>(
@@ -159,7 +170,7 @@ where
     let css =
         probe.get_body_text_after_skipping_end_blocks(&BLOCK_MODULE, end_blocks_to_skip);
     parser.update(&probe);
-    Ok(css?)
+    css
 }
 
 fn take_css_through_quoted_closer<'r, 't>(

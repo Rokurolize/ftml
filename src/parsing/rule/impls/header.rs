@@ -264,6 +264,7 @@ fn consume_header_once<'r, 't>(
         elements = hoist_heading_explicit_lists(elements);
     }
     if crossed_close_on_line
+        && toc_elements.is_none()
         && let Elements::Single(Element::Container(container)) = &mut elements
         && container.elements().is_empty()
     {
@@ -511,6 +512,11 @@ fn collect_split_wikidot_heading<'r, 't>(
         let label_empty = label.iter().all(
             |element| matches!(element, Element::Text(text) if text.trim().is_empty()),
         );
+        let label_had_trailing_space = !label_empty
+            && source[..head]
+                .bytes()
+                .last()
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t'));
         if label_empty
             && let Some(closer) = parser.wikidot_heading_pair_same_line_closer(head)
         {
@@ -526,8 +532,26 @@ fn collect_split_wikidot_heading<'r, 't>(
                 level: heading.level,
                 id,
                 label_empty,
+                label_had_trailing_space,
             },
         )));
+    }
+
+    if collapsible_head.is_none()
+        && label.is_empty()
+        && tail.is_empty()
+        && !closers.is_empty()
+        && closers
+            .iter()
+            .all(|(_, _, kind)| *kind == WikidotBlockKind::Collapsible)
+    {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(crate::tree::WIKIDOT_HEADING_EMPTIED_MARKER, cow!(""));
+        let element = Element::Container(Container::new(ctype, label, attributes));
+        let mut success =
+            ParseSuccess::new((Elements::Single(element), Some(toc)), errors, false);
+        success.split_close_leftover = None;
+        return Ok(success);
     }
 
     let mut content: Vec<Element<'t>> = Vec::with_capacity(tail.len() + 1);

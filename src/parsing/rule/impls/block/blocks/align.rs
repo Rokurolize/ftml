@@ -53,6 +53,10 @@ macro_rules! make_align_block {
             flag_score: bool,
             in_head: bool,
         ) -> ParseResult<'r, 't, Elements<'t>> {
+            if parser.settings().layout.legacy() && parser.in_wikidot_heading_line_tail()
+            {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
             parse_alignment_block(
                 (&$block_const, Alignment::$align),
                 parser,

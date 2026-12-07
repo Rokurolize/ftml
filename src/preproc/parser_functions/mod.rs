@@ -22,7 +22,7 @@ mod expression;
 mod literal;
 
 use self::expression::{evaluate, format_value, truthy};
-pub(crate) use self::literal::LiteralRegionIndex;
+pub(crate) use self::literal::{LiteralRegionIndex, wikidot_form_block_end};
 use std::ops::Range;
 
 const MAX_DOCUMENT_CANDIDATES: usize = 65_536;
@@ -68,7 +68,43 @@ pub fn resolve_wikidot_parser_functions_with_options(
 ) -> String {
     let mut budget = CandidateBudget::default();
     let mut scan_budget = ConditionalScanBudget::new(source.len());
-    resolve_function_pass(source, options, &mut budget, &mut scan_budget)
+    resolve_function_pass(
+        source,
+        options,
+        ParserFunctionPassFilter::All,
+        &mut budget,
+        &mut scan_budget,
+    )
+}
+
+pub(super) fn substitute_if(text: &mut String) {
+    if !text.contains("[[#if") {
+        return;
+    }
+    let mut budget = CandidateBudget::default();
+    let mut scan_budget = ConditionalScanBudget::new(text.len());
+    *text = resolve_function_pass(
+        text,
+        WikidotParserFunctionOptions::default(),
+        ParserFunctionPassFilter::IfOnly,
+        &mut budget,
+        &mut scan_budget,
+    );
+}
+
+pub(super) fn substitute_post_comment(text: &mut String) {
+    if !text.contains("[[#") {
+        return;
+    }
+    let mut budget = CandidateBudget::default();
+    let mut scan_budget = ConditionalScanBudget::new(text.len());
+    *text = resolve_function_pass(
+        text,
+        WikidotParserFunctionOptions::default(),
+        ParserFunctionPassFilter::PostComment,
+        &mut budget,
+        &mut scan_budget,
+    );
 }
 
 pub(super) fn substitute(text: &mut String) {
@@ -163,6 +199,13 @@ impl CandidateBudget {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParserFunctionPassFilter {
+    All,
+    IfOnly,
+    PostComment,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ParserFunctionKind {
     If,
     IfExpr,
@@ -212,10 +255,18 @@ struct ConditionalParts {
 fn resolve_function_pass(
     source: &str,
     options: WikidotParserFunctionOptions,
+    filter: ParserFunctionPassFilter,
     budget: &mut CandidateBudget,
     scan_budget: &mut ConditionalScanBudget,
 ) -> String {
-    let literal_regions = LiteralRegionIndex::for_parser_functions(source);
+    let literal_regions = match filter {
+        ParserFunctionPassFilter::PostComment => {
+            LiteralRegionIndex::for_post_comment_parser_functions(source)
+        }
+        ParserFunctionPassFilter::All | ParserFunctionPassFilter::IfOnly => {
+            LiteralRegionIndex::for_parser_functions(source)
+        }
+    };
     let delimiter_index = WikidotDelimiterIndex::new(source);
     let mut replacements = Vec::new();
     let mut search_start = 0usize;
@@ -230,6 +281,20 @@ fn resolve_function_pass(
         let Some(candidate) = classify_candidate(source, function_start) else {
             continue;
         };
+        match filter {
+            ParserFunctionPassFilter::All => {}
+            ParserFunctionPassFilter::IfOnly
+                if candidate.kind != ParserFunctionKind::If =>
+            {
+                continue;
+            }
+            ParserFunctionPassFilter::PostComment
+                if candidate.kind == ParserFunctionKind::If =>
+            {
+                continue;
+            }
+            _ => {}
+        }
 
         if literal_regions.contains(function_start) {
             continue;
@@ -1218,6 +1283,7 @@ mod tests {
             let _ = resolve_function_pass(
                 source,
                 WikidotParserFunctionOptions::default(),
+                ParserFunctionPassFilter::All,
                 &mut candidate_budget,
                 &mut scan_budget,
             );
@@ -1386,5 +1452,30 @@ mod tests {
         crate::preprocess_for_layout(&mut source, crate::layout::Layout::Wikidot);
 
         assert_eq!(source, "> “selected”");
+    }
+
+    #[test]
+    fn nested_if_and_ifexpr_preserve_single_pass_live_boundaries() {
+        let mut nested_if = "[[#if 1 | [[#if 0 | X | Y ]] | Z ]]".to_owned();
+        crate::preprocess_for_layout(&mut nested_if, crate::layout::Layout::Wikidot);
+        assert_eq!(nested_if, "[[#if 0 | Z ]]");
+
+        let mut nested_ifexpr = "[[#ifexpr 1 | [[#expr 2+3]] | NO ]]".to_owned();
+        crate::preprocess_for_layout(&mut nested_ifexpr, crate::layout::Layout::Wikidot);
+        assert_eq!(nested_ifexpr, "[[#expr 2+3 | NO ]]");
+
+        let mut deferred_comment = "[!-- a [[#expr 1 --] + 1]]".to_owned();
+        crate::preprocess_for_layout(
+            &mut deferred_comment,
+            crate::layout::Layout::Wikidot,
+        );
+        assert!(
+            !deferred_comment.contains("syntax error"),
+            "{deferred_comment}"
+        );
+        assert!(
+            !deferred_comment.contains("run-time error"),
+            "{deferred_comment}"
+        );
     }
 }

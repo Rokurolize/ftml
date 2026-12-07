@@ -72,6 +72,9 @@ fn leading_comment_elision_exposes_indent(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut pos = 0usize;
     let mut elided = false;
+    while matches!(bytes.get(pos), Some(b'\r' | b'\n')) {
+        pos += 1;
+    }
     loop {
         if !text[pos..].starts_with("[!--") {
             break;
@@ -79,12 +82,15 @@ fn leading_comment_elision_exposes_indent(text: &str) -> bool {
         let Some(close) = text[pos + 4..].find("--]") else {
             break;
         };
-        let mut end = pos + 4 + close + 3;
-        if bytes.get(end) == Some(&b'\r') {
-            end += 1;
-        }
-        if bytes.get(end) == Some(&b'\n') {
-            pos = end + 1;
+        let end = pos + 4 + close + 3;
+        if matches!(bytes.get(end), Some(b'\r' | b'\n')) {
+            while matches!(bytes.get(pos), Some(b'\r' | b'\n')) || pos < end {
+                if pos < end {
+                    pos = end;
+                } else {
+                    pos += 1;
+                }
+            }
             elided = true;
         } else {
             break;
@@ -398,14 +404,14 @@ fn wikidot_bold_close(characters: &[char], start: usize) -> Option<usize> {
 pub(super) fn preserve_wikidot_document_indentation_barrier(text: &mut String) {
     let leading_len = text
         .bytes()
-        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
+        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
         .count();
     if wikidot_spaced_inner_include_example(text, leading_len) {
         return;
     }
     let structural = text.as_bytes().get(leading_len).copied();
     let own_line_indented = text[..leading_len]
-        .rsplit('\n')
+        .rsplit(['\n', '\r'])
         .next()
         .is_some_and(|line| line.bytes().any(|byte| matches!(byte, b' ' | b'\t')));
     if own_line_indented
@@ -810,6 +816,14 @@ fn rewrite_truly_empty_first_quote_token(text: &mut String) {
     if changed {
         *text = output;
     }
+}
+
+pub(super) fn normalize_line_endings(text: &mut String) {
+    if !text.contains('\r') {
+        return;
+    }
+    let mut buffer = String::new();
+    DOS_MAC_NEWLINES.replace(text, &mut buffer);
 }
 
 pub(super) fn substitute_wikidot(text: &mut String) {
@@ -1957,7 +1971,7 @@ fn preserve_document_leading_indentation_barrier(text: &mut String) {
 fn wikidot_spaced_inner_include_example(text: &str, leading_len: usize) -> bool {
     const PREFIX: &str = "> > [[include ";
     let line = text[leading_len..]
-        .split_once('\n')
+        .split_once(['\n', '\r'])
         .map_or(&text[leading_len..], |(line, _)| line);
     line.get(..PREFIX.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))

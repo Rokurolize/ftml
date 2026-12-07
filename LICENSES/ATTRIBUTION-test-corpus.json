@@ -617,6 +617,26 @@
       "cases": [
         "test--footnote--after-malformed-image-space-body"
       ]
+    },
+    {
+      "id": "explicit-list-loose-text",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "ftml-batch-verify-20261207-141144-0b9626d4 revision 0/1548860573"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "qualification": "The fixture inputs are the minimal synthetic shapes; no page prose was carried into them, and the root-document explicit-list terminator is the snapshot-109 render of the same shapes.",
+      "cases": [
+        "test--explicit-list-loose-text--ul-loose-before-li",
+        "test--explicit-list-loose-text--ul-loose-between-li",
+        "test--explicit-list-loose-text--ol-loose-before-li"
+      ]
     }
   ]
 }

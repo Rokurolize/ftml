@@ -2064,6 +2064,17 @@ fn wikidot_continuation_inside_double_at(source: &str, newline: usize) -> bool {
     )
 }
 
+fn comment_opener_split_across_join(buffer: &str, rest: &str) -> Option<usize> {
+    const OPENER: &[u8] = b"[!--";
+    let before = buffer.as_bytes();
+    let after = rest.as_bytes();
+    (1..OPENER.len()).find(|&split| {
+        before.len() >= split
+            && before[before.len() - split..] == OPENER[..split]
+            && after.starts_with(&OPENER[split..])
+    })
+}
+
 fn join_continued_lines(
     text: &mut String,
     buffer: &mut String,
@@ -2189,6 +2200,11 @@ fn join_continued_lines(
                     buffer.push('\u{001f}');
                 } else if wikidot_compatibility && text[index + 1..].starts_with("[!--") {
                     buffer.push(character);
+                } else if wikidot_compatibility
+                    && let Some(split) =
+                        comment_opener_split_across_join(buffer, &text[index + 1..])
+                {
+                    buffer.insert(buffer.len() - split + 1, '\u{0001}');
                 }
             }
         } else {

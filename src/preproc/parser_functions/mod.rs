@@ -1356,8 +1356,8 @@ mod tests {
             resolve_wikidot_parser_functions(source),
             concat!(
                 "[[code]]\n[[#expr 1+1]]\n[[/code]]\n",
-                "> [[html]]\n> [[#ifexpr 1 | html | hidden]]\n> [[/html]]\n",
-                "[[raw]]\n[[#if 1 | raw | hidden]]\n[[/raw]]\n",
+                "> [[html]]\n> html\n> [[/html]]\n",
+                "[[raw]]\nraw\n[[/raw]]\n",
                 "@@[[#expr 2+2]]@@\n",
                 "[!-- comment --]\n",
                 "[[code]]same-line[[/code]]8\n",

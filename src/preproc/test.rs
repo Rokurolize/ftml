@@ -205,3 +205,51 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn wave4_literal_region_shapes_stay_within_linear_work() {
+    let unit = concat!(
+        "[[module rate]]\n\n",
+        "[!--\n[[collapsible]]body[[/collapsible]]\n--]\n\n",
+        "[[code\n]][[#expr 1+1]][[/code]]\n\n",
+        "[[code]]\n[[#if 1 | a | b]]\n[[/code]]\n\n",
+        "[[raw]]\n[[#expr 1+1]]\n[[/raw]]\n\n",
+        "[[html]]\n[[#expr 1+1]]\n[[/html]]\n\n",
+        "> [[html]]\n> [[#expr 1+1]]\n> [[/html]]\n\n",
+        "``[[#expr 1+1]]``\n\n",
+        "[[raw]]\n[[#if 1 | rawbranch | hidden]]\n[[/raw]]\n\n",
+        "[[code]]\n[[#expr 2+2]]\n",
+    );
+    let mut text = unit.repeat(512);
+
+    crate::reset_work();
+    super::preprocess(&mut text);
+    assert!(
+        crate::work_within_linear_bound(512, 16384),
+        "preprocess work {} exceeded linear bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
+    );
+
+    let tokens = crate::tokenize(&text);
+    crate::reset_work();
+    let page_info = crate::data::PageInfo::dummy();
+    let settings = crate::settings::WikitextSettings::from_mode(
+        crate::settings::WikitextMode::Page,
+        Layout::Wikidot,
+    );
+    let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+    assert!(
+        crate::work_within_linear_bound(512, 16384),
+        "parse work {} exceeded linear bound for {} input bytes",
+        crate::work_units(),
+        crate::input_bytes(),
+    );
+
+    let node_count = tree.elements.len();
+    assert!(
+        node_count <= crate::input_bytes().saturating_mul(4) + 4096,
+        "node count {node_count} exceeded the linear bound for {} input bytes",
+        crate::input_bytes(),
+    );
+}

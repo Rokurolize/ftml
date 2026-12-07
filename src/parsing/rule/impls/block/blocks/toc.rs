@@ -55,6 +55,17 @@ fn wikidot_toc_greedy_head_end(parser: &Parser<'_, '_>) -> Option<usize> {
         .map(|offset| start + offset + 2)
 }
 
+fn wikidot_toc_head_has_space_after_name(
+    source: &str,
+    opener_start: usize,
+    name: &str,
+) -> bool {
+    source
+        .as_bytes()
+        .get(opener_start + 2 + name.len())
+        .is_some_and(|byte| *byte == b' ')
+}
+
 fn wikidot_toc_tail_begins_bare_footnote<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlock {
         return false;
@@ -106,7 +117,11 @@ fn parse_fn<'r, 't>(
     let (arguments, body_start) =
         parser.get_head_map_with_body_start_wikidot(&BLOCK_TABLE_OF_CONTENTS, in_head)?;
     if parser.settings().layout.legacy()
-        && arguments.has_source()
+        && wikidot_toc_head_has_space_after_name(
+            parser.full_text().inner(),
+            opener_start,
+            name,
+        )
         && body_start == BlockBodyStart::Inline
         && let Some(end) = wikidot_toc_greedy_head_end(parser)
     {

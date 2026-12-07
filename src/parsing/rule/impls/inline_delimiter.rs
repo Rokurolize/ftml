@@ -518,15 +518,10 @@ fn newline_only_raw_at_open(token: Token, tokens: &[ExtractedToken<'_>]) -> bool
 pub(super) struct TripleRunClose {
     pub open_end: usize,
     pub run_start: usize,
+    pub run_end: usize,
     pub close_byte: usize,
-    pub odd: bool,
 }
 
-/// Live closes a format opened by exactly three delimiters at the last two
-/// delimiters of a closing run that follows ASCII whitespace. FTML's scanner
-/// otherwise resolves such a run one pair earlier and rejects that pair for
-/// being padded. Record where the real closer starts so the scan and the
-/// collector can both skip the earlier pairs in the run.
 pub(super) fn triple_run_close(
     parser: &Parser<'_, '_>,
     token: Token,
@@ -537,9 +532,31 @@ pub(super) fn triple_run_close(
     }
     let source = parser.full_text().inner();
     let bytes = source.as_bytes();
-    let open = parser.current().span.start;
-    if bytes.get(open + 2) != Some(&delimiter) || bytes.get(open + 3) == Some(&delimiter)
-    {
+    let open_end = parser.current().span.end;
+    if token == Token::Subscript {
+        let mut index = open_end;
+        while index + 2 < bytes.len() {
+            if bytes[index] == delimiter
+                && index > 0
+                && matches!(bytes[index - 1], b' ' | b'\t')
+            {
+                let mut run_end = index;
+                while bytes.get(run_end) == Some(&delimiter) {
+                    run_end += 1;
+                }
+                if run_end - index >= 3 {
+                    return Some(TripleRunClose {
+                        open_end,
+                        run_start: index,
+                        run_end,
+                        close_byte: index + 1,
+                    });
+                }
+                index = run_end;
+            } else {
+                index += 1;
+            }
+        }
         return None;
     }
     let remaining = parser.remaining();
@@ -565,10 +582,10 @@ pub(super) fn triple_run_close(
         let run_len = run_end - run_start;
         if run_len >= 3 {
             return Some(TripleRunClose {
-                open_end: parser.current().span.end,
+                open_end,
                 run_start,
-                close_byte: run_end - 2,
-                odd: run_len % 2 == 1,
+                run_end,
+                close_byte: run_start + 1,
             });
         }
     }
@@ -581,15 +598,26 @@ pub(super) fn complete_triple_run_close<'r, 't>(
     close: TripleRunClose,
     delimiter: char,
 ) -> Result<(), ParseError> {
-    if !close.odd {
+    if parser.current().span.start < close.run_start + 2 {
         return Ok(());
+    }
+    while parser.current().span.start < close.run_end {
+        parser.step()?;
     }
     if let Elements::Single(Element::Container(container)) = &mut collected.item {
         container
             .elements_mut()
             .push(Element::Text(Cow::Owned(delimiter.to_string())));
     }
-    parser.step()?;
+    let trailing = close.run_end.saturating_sub(close.run_start + 3);
+    if trailing > 0
+        && let Elements::Single(element) = &collected.item
+    {
+        collected.item = Elements::Multiple(vec![
+            element.clone(),
+            Element::Text(Cow::Owned(delimiter.to_string().repeat(trailing))),
+        ]);
+    }
     Ok(())
 }
 

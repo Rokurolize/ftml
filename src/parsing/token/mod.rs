@@ -310,7 +310,10 @@ impl Token {
             | Rule::leading_host_char
             | Rule::empty_host_delimiter
             | Rule::url_continuation_start
-            | Rule::empty_host_without_continuation => {
+            | Rule::empty_host_without_continuation
+            | Rule::raw_angle_close_ahead
+            | Rule::ordinary_double_raw_closer_ahead
+            | Rule::glued_angle_raw_overlap => {
                 panic!("Received invalid pest rule: {rule:?}")
             }
         }

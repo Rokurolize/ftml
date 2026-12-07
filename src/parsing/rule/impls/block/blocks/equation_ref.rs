@@ -46,6 +46,16 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy() && name != "eref" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if parser.settings().layout.legacy()
+        && in_head
+        && !wikidot_eref_has_horizontal_separator(
+            parser.full_text().inner(),
+            _opener_start,
+            name,
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
 
     let block = &BLOCK_EQUATION_REF;
     let checkpoint = parser.clone();
@@ -68,6 +78,15 @@ fn parse_fn<'r, 't>(
     };
 
     success_elements(Element::EquationReference(name))
+}
+
+fn wikidot_eref_has_horizontal_separator(
+    source: &str,
+    opener_start: usize,
+    name: &str,
+) -> bool {
+    let separator = opener_start + 2 + name.len();
+    matches!(source.as_bytes().get(separator), Some(b' ' | b'\t'))
 }
 
 fn wikidot_freelink_head_value<'r, 't>(

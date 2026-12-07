@@ -234,3 +234,6 @@ mod hang_tail_budgets;
 
 #[path = "wikidot_opaque_crossings.rs"]
 mod wikidot_opaque_crossings;
+
+#[path = "wikidot_inline_raw_math_regression.rs"]
+mod wikidot_inline_raw_math_regression;

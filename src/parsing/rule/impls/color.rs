@@ -139,17 +139,7 @@ fn try_consume_fn<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
     }
-    let close = if table_owned {
-        &[
-            ParseCondition::current(Token::Color),
-            ParseCondition::current(Token::TableColumn),
-            ParseCondition::current(Token::TableColumnTitle),
-            ParseCondition::current(Token::TableColumnCenter),
-            ParseCondition::current(Token::TableColumnRight),
-        ][..]
-    } else {
-        &[ParseCondition::current(Token::Color)][..]
-    };
+    let close = &[ParseCondition::current(Token::Color)][..];
     let invalid = [ParseCondition::current(Token::ParagraphBreak)];
     let body_start = parser.current().span.start;
     let quote_cursor =

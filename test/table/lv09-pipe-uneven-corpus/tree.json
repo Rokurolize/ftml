@@ -360,7 +360,9 @@
                                 "header": false,
                                 "column-span": 1,
                                 "align": null,
-                                "attributes": {},
+                                "attributes": {
+                                    "data-ftml-cell-edge-lead": ""
+                                },
                                 "elements": [
                                     {
                                         "element": "container",

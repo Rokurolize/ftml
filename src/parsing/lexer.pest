@@ -202,9 +202,15 @@ url_star_pre = @{ "*" ~ &url_star }
 
 // Symbols {{{
 
-raw = @{ "@@" }
+raw_angle_close_ahead = _{ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@" }
+ordinary_double_raw_closer_ahead = _{
+    ((!"@@" ~ !NEWLINE ~ ANY)* ~ "@@") |
+    ((!"@@" ~ !NEWLINE ~ ANY)* ~ "\n" ~ "@@")
+}
+glued_angle_raw_overlap = _{ "@@<" ~ !ordinary_double_raw_closer_ahead ~ raw_angle_close_ahead }
+raw = @{ !glued_angle_raw_overlap ~ "@@" }
 left_raw = @{ "@<" }
-right_raw = @{ ">@" ~ (!"@" | "@" ~ &"<") }
+right_raw = @{ ">@" ~ (!"@" | &("@" ~ ("<" | "@"))) }
 
 left_comment = @{ "[!--" ~ &((!"--]" ~ ANY)* ~ "--]") }
 

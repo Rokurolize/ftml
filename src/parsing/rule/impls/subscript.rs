@@ -21,7 +21,8 @@
 use super::inline_delimiter::{
     InlineFinishContext, InlineFormatChecks, PostCollectInlineFormat, ReachableCloseMode,
     append_wikidot_line_close_space, assert_unpadded_open, body_crosses_item_boundary,
-    validate_and_clean_inline_format, validate_reachable_close,
+    complete_triple_run_close, triple_run_close, validate_and_clean_inline_format,
+    validate_reachable_close,
 };
 use super::prelude::*;
 
@@ -37,12 +38,13 @@ fn try_consume_fn<'r, 't>(
     debug!("Trying to create subscript container");
     let opener_end = parser.current().span.end;
     let in_anchor_body = parser.in_wikidot_anchor_body();
+    let triple = triple_run_close(parser, Token::Subscript, b',');
     validate_reachable_close(
         parser,
         Token::Subscript,
         None,
         ReachableCloseMode::BlockBarrier,
-        None,
+        triple,
     )?;
     assert_unpadded_open(parser, Token::Subscript)?;
     if parser.settings().layout.legacy()
@@ -50,16 +52,25 @@ fn try_consume_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let close = [ParseCondition::current(Token::Subscript)];
+    let close = match triple {
+        Some(close) => vec![
+            ParseCondition::current(Token::Subscript),
+            ParseCondition::AtSourceByte(close.run_start),
+        ],
+        None => vec![ParseCondition::current(Token::Subscript)],
+    };
     let invalid = [
         ParseCondition::token_pair(Token::Subscript, Token::Whitespace),
         ParseCondition::token_pair(Token::Whitespace, Token::Subscript),
     ];
     let ctype = ContainerType::Subscript;
-    let collected =
+    let mut collected =
         collect_container(parser, RULE_SUBSCRIPT, ctype, &close, &invalid, None)?;
     let body_has_control =
         super::inline_delimiter::format_body_is_control_only(parser, opener_end);
+    if let Some(close) = triple {
+        complete_triple_run_close(parser, &mut collected, close, ',')?;
+    }
     let (elements, errors, paragraph_safe) = collected.into();
     let (elements, _) = match validate_and_clean_inline_format(
         parser,

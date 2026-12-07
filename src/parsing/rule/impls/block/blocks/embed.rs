@@ -74,16 +74,12 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
     in_head: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let source = parser.full_text().inner();
-    let exact_opener = source.get(opener_start..).is_some_and(|rest| {
-        rest.get(..2 + name.len() + 2).is_some_and(|opener| {
-            opener.get(..2) == Some("[[")
-                && opener
-                    .get(2..2 + name.len())
-                    .is_some_and(|word| word.eq_ignore_ascii_case(name))
-                && opener.get(2 + name.len()..) == Some("]]")
-        })
-    });
-    if !exact_opener {
+    if !wikidot_embed_opener_matches(
+        source,
+        opener_start,
+        name,
+        rule.kind == BlockKind::EmbedVideo,
+    ) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -105,6 +101,46 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
             ok!(false; element)
         }
     }
+}
+
+fn wikidot_embed_opener_matches(
+    source: &str,
+    opener_start: usize,
+    name: &str,
+    allow_comment_seams: bool,
+) -> bool {
+    let bytes = source.as_bytes();
+    if !source
+        .get(opener_start..)
+        .is_some_and(|rest| rest.starts_with("[["))
+    {
+        return false;
+    }
+
+    let mut normalized = Vec::with_capacity(name.len() + 4);
+    normalized.extend_from_slice(b"[[");
+    let mut pos = opener_start + 2;
+    while pos < bytes.len() {
+        if allow_comment_seams && bytes[pos..].starts_with(b"[!--") {
+            let Some(end) = bytes[pos + 4..]
+                .windows(3)
+                .position(|window| window == b"--]")
+                .map(|offset| pos + 4 + offset)
+            else {
+                return false;
+            };
+            pos = end + 3;
+            continue;
+        }
+        if bytes[pos..].starts_with(b"]]") {
+            normalized.extend_from_slice(b"]]");
+            let expected = format!("[[{name}]]");
+            return normalized.eq_ignore_ascii_case(expected.as_bytes());
+        }
+        normalized.push(bytes[pos]);
+        pos += 1;
+    }
+    false
 }
 
 enum WikidotEmbedBody {
@@ -162,14 +198,8 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
         let name = text[name_start..pos].to_ascii_lowercase();
 
         let eq_start = pos;
-        while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
-            pos += 1;
-        }
         let value = if bytes.get(pos) == Some(&b'=') {
             pos += 1;
-            while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
-                pos += 1;
-            }
             let quote = match bytes.get(pos) {
                 Some(&quote @ (b'"' | b'\'')) => quote,
                 _ => return WikidotEmbedBody::NoMatch,
@@ -633,31 +663,4 @@ fn wikidot_embed_error_block_inside_a_div_keeps_the_line_break() {
             "</div>",
         ),
     );
-}
-
-#[test]
-fn wikidot_embed_iframe_accepts_whitespace_around_equals() {
-    use crate::data::PageInfo;
-    use crate::layout::Layout;
-    use crate::render::Render;
-    use crate::settings::{WikitextMode, WikitextSettings};
-
-    let page_info = PageInfo::dummy();
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    for source in [
-        "[[embed]]\n<iframe src = \"https://example.com/v\" width = \"400\"></iframe>\n[[/embed]]",
-        "[[embed]]\n<iframe src =\"https://example.com/v\" width= \"400\"></iframe>\n[[/embed]]",
-    ] {
-        let tokenization = crate::tokenize(source);
-        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
-        let html = crate::render::html::HtmlRender
-            .render(&tree, &page_info, &settings)
-            .body;
-
-        assert!(errors.is_empty(), "{source:?}: {errors:#?}");
-        assert_eq!(
-            html, "<p><iframe src=\"https://example.com/v\" width=\"400\"></iframe></p>",
-            "{source:?}",
-        );
-    }
 }

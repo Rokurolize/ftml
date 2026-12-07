@@ -114,10 +114,6 @@ struct QuoteFlatSplit<'t> {
     rest: Vec<Element<'t>>,
     rows: Vec<(usize, NativeQuoteRow<'t>)>,
     base_depth: usize,
-    /// The closed row's own trailing break. Live keeps it when the flat close
-    /// ends the quoted run (no quoted content follows the closer), giving
-    /// `</div><br>` before the following unquoted line.
-    trailing_break: bool,
 }
 
 fn trim_wikidot_flat_close_rest(rest: &mut Vec<Element>) {
@@ -158,7 +154,6 @@ fn build_flat_split_segments<'t>(
     let mut segments: Vec<(Vec<Element<'t>>, bool)> = Vec::new();
     let mut bare: Vec<Element<'t>> = vec![split.close];
     bare.extend(split.rest);
-    let mut bare_extended_by_rows = false;
     let flush_bare = |bare: &mut Vec<Element<'t>>,
                       segments: &mut Vec<(Vec<Element<'t>>, bool)>| {
         if bare.is_empty() {
@@ -216,16 +211,19 @@ fn build_flat_split_segments<'t>(
         if row.elements.is_empty() {
             continue;
         }
-        if !bare.is_empty() {
+        let close_only = bare.len() == 1
+            && matches!(
+                bare.first(),
+                Some(Element::Partial(PartialElement::WikidotBlockClose(_)))
+            );
+        if close_only {
+            flush_bare(&mut bare, &mut segments);
+        } else if !bare.is_empty() {
             bare.push(Element::LineBreak);
         }
         bare.extend(row.elements);
-        bare_extended_by_rows = true;
     }
     flush_quote_run(&mut quote_run, &mut segments);
-    if split.trailing_break && !bare_extended_by_rows {
-        bare.push(Element::LineBreak);
-    }
     flush_bare(&mut bare, &mut segments);
     segments
 }
@@ -1264,7 +1262,9 @@ fn try_consume_fn<'r, 't>(
                 line_text_end,
             );
         let marker_next_is_quote = parser.current().token == Token::Quote;
-        let marker_final = marker_row && !marker_next_is_quote;
+        let marker_final = marker_row
+            && !marker_next_is_quote
+            && parser.current().token != Token::InputEnd;
         let mut paragraph_split = line.paragraph_split;
         if is_paired_close_row {
             paragraph_split = None;
@@ -1592,8 +1592,21 @@ fn try_consume_fn<'r, 't>(
         // closer of a DEGRADED item absorbs its row's break (live renders
         // none). The paired (LI closed) family keeps it (BRIEF-UQ57d).
         absorb_unquoted_close_break |= text_hoist && !li_closed;
-        let quote_end_list_break =
-            quote_end_list_row && !boundary_list_close && !li_auto_close && !text_hoist;
+        let standalone_inline_li_close = quote_end_list_row
+            && depths.is_empty()
+            && !wikidot_spaced_quote_prefix_at_byte(
+                parser.full_text().inner(),
+                content_start,
+            )
+            && wikidot_inline_li_close_before_byte(
+                parser.full_text().inner(),
+                parser.current().span.start,
+            );
+        let quote_end_list_break = quote_end_list_row
+            && !standalone_inline_li_close
+            && !boundary_list_close
+            && !li_auto_close
+            && !text_hoist;
         if quote_end_list_row && boundary_list_close {
             append_unquoted_close_break = true;
             append_from_list_boundary = true;
@@ -1673,14 +1686,12 @@ fn try_consume_fn<'r, 't>(
             && parser.settings().layout.legacy()
             && let Some(close_index) = find_external_flat_close(parser, &elements)
         {
-            let trailing_break = matches!(elements.last(), Some(Element::LineBreak));
-            if trailing_break {
+            if matches!(elements.last(), Some(Element::LineBreak)) {
                 elements.pop();
             }
             let mut rest = elements.split_off(close_index);
             let close = rest.remove(0);
             trim_wikidot_flat_close_rest(&mut rest);
-            let trailing_break = trailing_break && rest.is_empty();
             if first_row_depth.is_none() {
                 first_row_depth = Some(depth);
             }
@@ -1713,7 +1724,6 @@ fn try_consume_fn<'r, 't>(
                 rest,
                 rows: Vec::new(),
                 base_depth,
-                trailing_break,
             });
             push_quote_row_units(
                 &mut depths,
@@ -2385,6 +2395,39 @@ fn quote_line_marker_count(prefix: &str) -> usize {
         }
     }
     markers
+}
+
+fn wikidot_spaced_quote_prefix_at_byte(source: &str, byte: usize) -> bool {
+    let byte = byte.min(source.len());
+    let line_start = source[..byte].rfind('\n').map_or(0, |index| index + 1);
+    let bytes = source.as_bytes();
+    let mut index = line_start;
+    if bytes.get(index) != Some(&b'>') {
+        return false;
+    }
+    index += 1;
+    let spaces_start = index;
+    while matches!(bytes.get(index), Some(b' ' | b'\t')) {
+        index += 1;
+    }
+    index > spaces_start && bytes.get(index) == Some(&b'>')
+}
+
+fn wikidot_inline_li_close_before_byte(source: &str, byte: usize) -> bool {
+    let before = &source[..byte.min(source.len())];
+    let ul_close = before.rfind("[[/ul]]");
+    let ol_close = before.rfind("[[/ol]]");
+    let list_close = match (ul_close, ol_close) {
+        (Some(ul), Some(ol)) => ul.max(ol),
+        (Some(ul), None) => ul,
+        (None, Some(ol)) => ol,
+        (None, None) => return false,
+    };
+    let Some(li_close) = before[..list_close].rfind("[[/li]]") else {
+        return false;
+    };
+    let line_start = before[..li_close].rfind('\n').map_or(0, |index| index + 1);
+    before[line_start..li_close].contains("[[li]]")
 }
 
 fn quote_row_line_ends_with_marker(source: &str, start: usize, end: usize) -> bool {

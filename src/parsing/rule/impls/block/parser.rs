@@ -6506,7 +6506,7 @@ where
             return Err(self.make_err(ParseErrorKind::RuleFailed));
         }
 
-        let Some(mut required_depth) = self.native_blockquote_depth() else {
+        let Some(required_depth) = self.native_blockquote_depth() else {
             return self.get_body_elements(block_rule, as_paragraphs);
         };
         let inline_quoted_collapsible = body_start == BlockBodyStart::Inline
@@ -6522,7 +6522,7 @@ where
         let tabview_quote_ejection = self.settings().layout.legacy()
             && !self.discarding_hidden_body()
             && block_rule.kind == BlockKind::TabView;
-        let mut has_close = if tabview_quote_ejection {
+        let has_close = if tabview_quote_ejection {
             self.has_native_blockquote_body_end_tolerant(block_rule)
         } else {
             self.has_native_blockquote_body_end_with_mode(
@@ -6531,14 +6531,6 @@ where
                 allow_inline_quote_close,
             )
         };
-        if !has_close
-            && block_rule.kind == BlockKind::Note
-            && required_depth > 1
-            && self.has_native_blockquote_body_end_with_mode(block_rule, 1, false)
-        {
-            required_depth = 1;
-            has_close = true;
-        }
         let has_later_close =
             allow_inline_quote_close && !has_close && self.has_body_end_block(block_rule);
         let has_surplus_list_close = !has_close
@@ -10840,8 +10832,60 @@ where
             self.increment_quote_scan_token_visits();
 
             let Some((_, absolute_depth, parser_after_prefix)) = parser.scan_absolute_quote_prefix(required_depth) else {
-                self.cache_native_quote_scan(block_rule, required_depth, allow_inline_close, &traversed_line_starts, QuoteScanOutcome::Missing);
-                return false;
+                let mut shallow_prefix = parser.clone();
+                let mut shallow_depth = 0_usize;
+                while shallow_prefix.current().token == Token::Quote {
+                    shallow_depth += shallow_prefix.current().slice.len();
+                    if shallow_prefix.step().is_err() {
+                        break;
+                    }
+                    if shallow_prefix.get_optional_space().is_err() {
+                        break;
+                    }
+                }
+                let shallow_matching_close = shallow_depth > 0
+                    && shallow_depth < required_depth
+                    && {
+                        let mut end = shallow_prefix.clone();
+                        if self.settings().layout.legacy()
+                            && matches!(block_rule.kind, BlockKind::AlignCenter
+                                    | BlockKind::AlignLeft
+                                    | BlockKind::AlignRight
+                                    | BlockKind::AlignJustify
+                            )
+                            && matches!(
+                                end.current().token,
+                                Token::BulletItem | Token::NumberedItem
+                            )
+                        {
+                            let _ = end.step();
+                            let _ = end.get_optional_space();
+                        }
+                        end.get_end_block().is_ok_and(|name| {
+                            let matching = block_rule_accepts_end_name(
+                                block_rule,
+                                name.strip_suffix('_').unwrap_or(&name),
+                                self.settings().layout.legacy(),
+                            );
+                            matching
+                                && (allow_inline_close || {
+                                    let _ = end.get_optional_space();
+                                    token_is_body_boundary(end.current().token)
+                                })
+                        })
+                    };
+                self.cache_native_quote_scan(
+                    block_rule,
+                    required_depth,
+                    allow_inline_close,
+                    &traversed_line_starts,
+                    if shallow_matching_close {
+                        QuoteScanOutcome::HasCandidateClose
+                    } else {
+                        QuoteScanOutcome::Missing
+                    },
+                );
+                return shallow_matching_close;
             };
             parser.update(&parser_after_prefix);
 

@@ -1218,3 +1218,59 @@ fn repeated_max_depth_list_compositions_stay_bounded() {
     assert_eq!(html.matches("<p>* deep<br />\n*</p>").count(), COUNT);
     assert!(!html.contains("<div>"), "nested div acquired authority");
 }
+
+#[test]
+fn wikidot_underscore_continuations_and_quote_close_boundaries_match_reference_shape() {
+    for (source, expected) in [
+        (
+            "> || a _\n> b || c ||",
+            "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a<br />\nb</td>\n<td>c</td>\n</tr>\n</table></blockquote>",
+        ),
+        (
+            "> = line1 _\n> line2",
+            "<blockquote><p style=\"text-align: center;\">line1<br />\nline2</p></blockquote>",
+        ),
+        (
+            "> line1 _\n> * item",
+            "<blockquote><p>line1<br />\n* item</p></blockquote>",
+        ),
+        (
+            "> line1 _",
+            "<blockquote><p>line1<br />\n<br /></p></blockquote>",
+        ),
+        (
+            ">> [[div]]\n>> hello\n> [[/div]]",
+            "<blockquote><blockquote><div><p>hello</p></div></blockquote></blockquote>",
+        ),
+        (
+            ">> [[=]]\n>> hello\n> [[/=]]",
+            "<blockquote><blockquote><div style=\"text-align: center;\"><p>hello</p></div></blockquote></blockquote>",
+        ),
+        (
+            ">> [[note]]\n>> hello\n> [[/note]]",
+            "<blockquote><blockquote><div class=\"wiki-note\"><p>hello</p></div></blockquote></blockquote>",
+        ),
+        (
+            "[[div]]\n> a\n> [[/div]]\npara",
+            "<div><blockquote><p>a</p></blockquote></div><p>para</p>",
+        ),
+        (
+            "> [[ul]]\n> [[li]]a[[/li]]\n> [[/ul]]",
+            "<blockquote><ul>\n<li>a</li>\n</ul></blockquote>",
+        ),
+        (
+            "* a _\n+ Heading",
+            "<ul>\n<li>a<br /></li>\n</ul><h1 id=\"toc0\"><span>Heading</span></h1>",
+        ),
+    ] {
+        assert_eq!(render(source), expected, "{source:?}");
+    }
+}
+
+#[test]
+fn wikidot_shallower_unrelated_prose_still_closes_quote_body() {
+    assert_eq!(
+        render(">> [[div]]\n>> a\n> unrelated"),
+        "<blockquote><blockquote><p>[[div]]<br />\na</p></blockquote><p>unrelated</p></blockquote>",
+    );
+}

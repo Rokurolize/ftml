@@ -1800,14 +1800,20 @@ fn try_consume_inner<'r, 't>(
                         }
                     }
 
-                    (Token::Whitespace, Some(next)) if elements.is_empty() => {
+                    (Token::Whitespace, Some(next))
+                        if elements.is_empty()
+                            && !wikidot_underscore_break_follows(parser) =>
+                    {
                         if matches!(next, Token::DoubleDash | Token::Subscript) {
                             pending_inline_scopes.edge_lead = true;
                         }
                         parser.step()?;
                     }
 
-                    (Token::Whitespace, _) if elements.is_empty() => {
+                    (Token::Whitespace, _)
+                        if elements.is_empty()
+                            && !wikidot_underscore_break_follows(parser) =>
+                    {
                         parser.step()?;
                     }
 
@@ -2481,6 +2487,16 @@ fn wikidot_cell_marker_without_space<'t>(
         return Some(None);
     }
     Some(Some(marker))
+}
+
+fn wikidot_underscore_break_follows(parser: &Parser<'_, '_>) -> bool {
+    parser.settings().layout.legacy()
+        && parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::Underscore)
+        && parser
+            .look_ahead(1)
+            .is_some_and(|token| token.token == Token::LineBreak)
 }
 
 fn parse_cell_start<'r, 't>(

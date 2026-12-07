@@ -45,12 +45,18 @@ fn try_consume_fn<'r, 't>(
         _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
     }
 
+    let list_item_context = parser.settings().layout.legacy()
+        && parser.in_wikidot_single_line_content()
+        && !parser.in_wikidot_heading_line();
     let (current, next) = parser.next_two_tokens();
     let terminal = parser.settings().layout.legacy()
         && current == Token::Underscore
         && next == Some(Token::InputEnd);
     if terminal {
         parser.step()?;
+        if list_item_context {
+            return ok!(Element::LineBreak);
+        }
         return ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()));
     }
     let paragraph_break =
@@ -61,13 +67,62 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    if list_item_context && paragraph_break {
+        parser.step()?;
+        return ok!(Element::LineBreak);
+    }
+
+    if list_item_context
+        && parser.native_blockquote_depth().is_none()
+        && next == Some(Token::LineBreak)
+        && parser
+            .look_ahead(1)
+            .is_some_and(|token| pre_break_line_rule(token.token))
+    {
+        parser.step()?;
+        return ok!(Element::LineBreak);
+    }
+
     parser.step_n(2)?;
+
+    let quoted_list_continuation =
+        list_item_context && parser.current().token == Token::Quote;
+    if parser.settings().layout.legacy() && !quoted_list_continuation {
+        let stripped_quote = strip_same_depth_quote_prefix(parser)?;
+        let line_start = parser.source_line_start_at(parser.current().span.start);
+        parser.mark_wikidot_break_join_head(line_start);
+        if !stripped_quote && !pre_break_line_rule(parser.current().token) {
+            parser.clear_start_of_line();
+        }
+    }
 
     if parser.settings().layout.legacy() && paragraph_break {
         ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()))
     } else {
         ok!(Element::LineBreak)
     }
+}
+
+fn strip_same_depth_quote_prefix<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<bool, ParseError> {
+    let Some(active_depth) = parser.native_blockquote_depth() else {
+        return Ok(false);
+    };
+    if parser.current().token != Token::Quote
+        || parser.current().slice.len() != active_depth
+    {
+        return Ok(false);
+    }
+    parser.step()?;
+    parser.get_optional_space()?;
+    parser.clear_start_of_line();
+    parser.mark_quote_body_prepared_at_current_line();
+    Ok(true)
+}
+
+fn pre_break_line_rule(token: Token) -> bool {
+    matches!(token, Token::Quote | Token::Heading | Token::TripleDash)
 }
 
 fn wikidot_heading_owns_underscore(parser: &Parser<'_, '_>) -> bool {

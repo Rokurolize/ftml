@@ -13,6 +13,7 @@ const LANGUAGES: &[&str] = &[
     "python",
     "ruby",
     "sql",
+    "xhtml",
     "xml",
 ];
 
@@ -99,6 +100,11 @@ fn wikidot_snapshot_discriminators_match_live_shapes() {
             .to_owned(),
         ),
     );
+    assert_eq!(
+        highlight_code("xhtml", "<p class=\"x\">a</p>"),
+        highlight_code("html", "<p class=\"x\">a</p>"),
+    );
+    assert!(is_highlighted_language("xhtml"));
 }
 
 #[test]

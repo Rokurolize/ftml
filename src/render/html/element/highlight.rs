@@ -1042,7 +1042,7 @@ fn compiled(language: &str) -> Option<&'static CompiledLang> {
         "css" => Some(compiled_css()),
         "diff" => Some(compiled_diff()),
         "dtd" => Some(compiled_dtd()),
-        "html" => Some(compiled_html()),
+        "html" | "xhtml" => Some(compiled_html()),
         "java" => Some(compiled_java()),
         "javascript" => Some(compiled_javascript()),
         "perl" => Some(compiled_perl()),
@@ -1089,7 +1089,7 @@ fn table_for(language: &str) -> Option<&'static HlLang> {
         "css" => Some(&tables::css::LANG),
         "diff" => Some(&tables::diff::LANG),
         "dtd" => Some(&tables::dtd::LANG),
-        "html" => Some(&tables::html::LANG),
+        "html" | "xhtml" => Some(&tables::html::LANG),
         "java" => Some(&tables::java::LANG),
         "javascript" => Some(&tables::javascript::LANG),
         "perl" => Some(&tables::perl::LANG),
@@ -1104,7 +1104,10 @@ fn table_for(language: &str) -> Option<&'static HlLang> {
 
 #[cfg(test)]
 mod emission_properties {
-    use super::{compiled, highlight_code, preprocess, table_for, tokenize};
+    use super::{
+        compiled, highlight_code, is_highlighted_language, preprocess, table_for,
+        tokenize,
+    };
 
     include!("../../../../verification/render/emission/highlight.rs");
 }

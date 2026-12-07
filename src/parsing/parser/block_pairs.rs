@@ -124,11 +124,18 @@ pub(crate) struct WikidotBlockPairs {
     heading_ranges: Vec<(usize, usize)>,
     closer_end_bytes: BTreeMap<usize, usize>,
     demoted_table_lead_bytes: BTreeSet<usize>,
+    literal_table_ranges: Vec<(usize, usize)>,
 }
 
 impl WikidotBlockPairs {
     pub(crate) fn demotes_table_lead_at(&self, byte: usize) -> bool {
         self.demoted_table_lead_bytes.contains(&byte)
+    }
+
+    pub(crate) fn in_literal_table_range(&self, byte: usize) -> bool {
+        self.literal_table_ranges
+            .iter()
+            .any(|(start, end)| *start <= byte && byte < *end)
     }
 
     pub(crate) fn heading_line_range(&self, byte: usize) -> Option<(usize, usize)> {
@@ -257,6 +264,14 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow()
             .wikidot_block_pairs
             .demotes_table_lead_at(head_byte)
+    }
+
+    pub(crate) fn wikidot_in_literal_table_range(&self, byte: usize) -> bool {
+        self.shared_parse_store
+            .memos
+            .borrow()
+            .wikidot_block_pairs
+            .in_literal_table_range(byte)
     }
 }
 
@@ -672,6 +687,7 @@ struct ScanOutput {
     greedy_ranges: Vec<(usize, usize)>,
     iftags_elisions: Vec<Range<usize>>,
     demoted_table_lead_bytes: BTreeSet<usize>,
+    literal_table_ranges: Vec<(usize, usize)>,
 }
 
 struct ScanIndex<'t> {
@@ -2091,6 +2107,7 @@ struct Measure {
     inter_tab_spans: Vec<(usize, usize)>,
     demoted_table_leads: Vec<usize>,
     degraded: bool,
+    literal_table_range: Option<(usize, usize)>,
 }
 
 const MAX_SCAN_DEPTH: usize = 256;
@@ -2479,6 +2496,7 @@ impl<'a, 't> Scanner<'a, 't> {
             heading_ranges: self.index.heading_ranges,
             closer_end_bytes,
             demoted_table_lead_bytes: self.output.demoted_table_lead_bytes,
+            literal_table_ranges: self.output.literal_table_ranges,
         }
     }
 
@@ -3392,6 +3410,9 @@ impl<'a, 't> Scanner<'a, 't> {
         events: &mut Vec<Event>,
         transparent: bool,
     ) {
+        if let Some(range) = measure.literal_table_range {
+            self.output.literal_table_ranges.push(range);
+        }
         if !measure.degraded {
             self.output.pairs.extend(measure.pairs);
             self.output
@@ -4310,6 +4331,42 @@ impl<'a, 't> Scanner<'a, 't> {
         result
     }
 
+    fn second_table_closer_end(&self, mut pos: usize, limit: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut leading_closed = false;
+        loop {
+            pos = self.skip_structure_space(pos, limit)?;
+            if pos >= limit || pos >= self.tokens.len() {
+                return None;
+            }
+            if self.read_kind_head(pos, WikidotBlockKind::Table).is_some() {
+                depth += 1;
+                pos += 1;
+                continue;
+            }
+            let Some(close) = self.read_kind_closer(pos, WikidotBlockKind::Table) else {
+                let token = &self.tokens[pos];
+                pos = if token.span.end > token.span.start {
+                    self.token_at_or_after(token.span.end)
+                } else {
+                    pos + 1
+                };
+                continue;
+            };
+            if leading_closed {
+                if depth == 0 {
+                    return Some(close.head_end);
+                }
+                depth -= 1;
+            } else if depth == 0 {
+                leading_closed = true;
+            } else {
+                depth -= 1;
+            }
+            pos = close.head_end;
+        }
+    }
+
     fn measure_table_inner(
         &self,
         head_index: usize,
@@ -4327,6 +4384,7 @@ impl<'a, 't> Scanner<'a, 't> {
             inter_tab_spans: Vec::new(),
             demoted_table_leads: Vec::new(),
             degraded: false,
+            literal_table_range: None,
         };
         let mut rows = 0_usize;
         let body_start_byte = self
@@ -4352,6 +4410,17 @@ impl<'a, 't> Scanner<'a, 't> {
                     measure.demoted_table_leads.push(opener_byte);
                     previous_end = self.tokens[inner_head.head_end - 1].span.end;
                     pos = self.skip_structure_space(inner_head.head_end, limit)?;
+                }
+                if !measure.demoted_table_leads.is_empty()
+                    && let Some(end) = self.second_table_closer_end(pos, limit)
+                {
+                    measure.degraded = true;
+                    measure.pairs.clear();
+                    measure.children.clear();
+                    measure.end = end;
+                    measure.literal_table_range =
+                        Some((self.tokens[head_index].span.start, end));
+                    return Some(measure);
                 }
                 leading_opener_end_byte = None;
             }
@@ -4848,6 +4917,7 @@ impl<'a, 't> Scanner<'a, 't> {
             inter_tab_spans: Vec::new(),
             demoted_table_leads: Vec::new(),
             degraded: false,
+            literal_table_range: None,
         };
         let head_depth = self.line_quote_depth(head_index);
         let mut tabs = 0_usize;

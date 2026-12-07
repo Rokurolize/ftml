@@ -212,6 +212,49 @@ fn straddle_tail_text(element: &Element<'_>) -> Option<String> {
     }
 }
 
+fn straddle_opens_row(tail: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    for element in tail {
+        if let Some(piece) = straddle_tail_text(element) {
+            text.push_str(&piece);
+        }
+    }
+    find_ignore_ascii_case(&text, "[[row").is_some()
+}
+
+fn trim_inter_row_gap(tail: &mut Vec<Element<'_>>) {
+    if let Some(Element::Text(first)) = tail.first_mut()
+        && let Some(rest) = first.strip_prefix('\n')
+    {
+        *first = Cow::Owned(rest.to_owned());
+    }
+    loop {
+        match tail.last_mut() {
+            Some(Element::LineBreak) => {
+                tail.pop();
+            }
+            Some(Element::Text(last)) if last.ends_with('\n') => {
+                let trimmed = last.trim_end_matches('\n').to_owned();
+                if trimmed.is_empty() {
+                    tail.pop();
+                } else {
+                    *last = Cow::Owned(trimmed);
+                }
+            }
+            _ => break,
+        }
+    }
+    if tail
+        .first()
+        .is_some_and(|first| matches!(first, Element::Text(text) if text.is_empty()))
+    {
+        tail.remove(0);
+    }
+    if tail.iter().all(Element::is_whitespace) {
+        tail.clear();
+    }
+}
+
 fn rescue_straddle_tail<'t>(
     tail: Vec<Element<'t>>,
 ) -> Result<Vec<Element<'t>>, Vec<Element<'t>>> {
@@ -274,7 +317,14 @@ fn extract_table_rows<'r, 't>(
         match element {
             Element::Partial(PartialElement::TableRow(row)) => {
                 if !straddle_tail.is_empty() {
-                    return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                    if !parser.settings().layout.legacy()
+                        || rows.is_empty()
+                        || straddle_opens_row(&straddle_tail)
+                    {
+                        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                    }
+                    trim_inter_row_gap(&mut straddle_tail);
+                    foster.append(&mut straddle_tail);
                 }
                 rows.push(row);
             }
@@ -1047,9 +1097,15 @@ fn legacy_some_cell_closer_reaches_row_uncached(
             break false;
         };
         let same_line = !source[closer_end..row].contains(['\n', '\r']);
+        if !same_line
+            && cell_closer_on_line_block(parser, closer, from)
+            && cell_opener_before_next_closer(source, closer_end, row, &index)
+        {
+            break false;
+        }
         if gap_is_space_or_quote_or_iftags(parser, closer_end, row) {
-            let on_list = parser.wikidot_byte_on_list_item_line(closer);
-            if !on_list || same_line {
+            let line_block = cell_closer_on_line_block(parser, closer, from);
+            if !line_block || same_line {
                 break true;
             }
         }
@@ -1057,6 +1113,29 @@ fn legacy_some_cell_closer_reaches_row_uncached(
     };
     parser.cache_wikidot_cell_row_scan_states(&path, reaches);
     reaches
+}
+
+fn cell_closer_on_line_block(parser: &Parser<'_, '_>, byte: usize, from: usize) -> bool {
+    parser.wikidot_byte_on_list_item_line(byte)
+        || (parser.wikidot_byte_in_quote_run(byte)
+            && !parser.wikidot_byte_in_quote_run(from))
+        || (parser.wikidot_byte_on_heading_line(byte)
+            && !parser.wikidot_byte_on_heading_line(from))
+}
+
+fn cell_opener_before_next_closer(
+    source: &str,
+    from: usize,
+    row: usize,
+    index: &WikidotTableScanIndex,
+) -> bool {
+    let next_closer = index
+        .first_cell_closer_at_or_after(from)
+        .filter(|(closer, _)| *closer < row)
+        .map_or(row, |(closer, _)| closer);
+    let window = &source[from..next_closer];
+    find_ignore_ascii_case(window, "[[cell").is_some()
+        || find_ignore_ascii_case(window, "[[hcell").is_some()
 }
 
 fn gap_is_space_or_quote_or_iftags(
@@ -1354,6 +1433,11 @@ fn parse_table<'r, 't>(
     flag_score: bool,
     in_head: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.settings().layout.legacy()
+        && parser.wikidot_in_literal_table_range(opener_start)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     if parser.settings().layout.legacy()
         && parser.wikidot_demoted_table_lead_at(opener_start)
     {

@@ -119,6 +119,30 @@ fn push_cell<'t>(
     cells.push(cell);
 }
 
+fn push_line_end_cell<'t>(
+    cells: &mut Vec<TableCell<'t>>,
+    elements: &mut Vec<Element<'t>>,
+    cell_start: TableCellStart<'t>,
+    empty_segment: bool,
+    pending_scopes: &mut PendingInlineScopes,
+) {
+    if empty_segment {
+        if cells.is_empty() {
+            push_cell(
+                cells,
+                elements,
+                TableCellStart {
+                    column_span: NonZeroU32::new(1).unwrap(),
+                    ..cell_start
+                },
+                pending_scopes,
+            );
+        }
+    } else {
+        push_cell(cells, elements, cell_start, pending_scopes);
+    }
+}
+
 #[derive(Debug, Default)]
 struct PendingInlineScopes {
     spans: usize,
@@ -1573,58 +1597,11 @@ fn end_of_source_list(text: &str, mut index: usize) -> usize {
     index
 }
 
-fn collapse_wikidot_empty_rows(table: &mut Table) {
-    for row in &mut table.rows {
-        if !row.cells.is_empty()
-            && row
-                .cells
-                .iter()
-                .all(|cell| cell.elements.iter().all(|element| element.is_whitespace()))
-        {
-            row.cells = vec![TableCell {
-                elements: Vec::new(),
-                header: false,
-                column_span: NonZeroU32::new(1).unwrap(),
-                align: None,
-                attributes: AttributeMap::new(),
-            }];
-        }
-    }
-}
-
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let preserve_break = wikidot_simple_table_preserves_break(parser);
-    let legacy = parser.settings().layout.legacy();
     let success = try_consume_inner(parser);
-    let success = if legacy {
-        success.map(|success| {
-            success.map(|elements| match elements {
-                Elements::Single(mut element) => {
-                    if let Element::Table(table) = &mut element
-                        && table.table_type == TableType::Simple
-                    {
-                        collapse_wikidot_empty_rows(table);
-                    }
-                    Elements::Single(element)
-                }
-                Elements::Multiple(mut elements) => {
-                    for element in &mut elements {
-                        if let Element::Table(table) = element
-                            && table.table_type == TableType::Simple
-                        {
-                            collapse_wikidot_empty_rows(table);
-                        }
-                    }
-                    Elements::Multiple(elements)
-                }
-                elements => elements,
-            })
-        })
-    } else {
-        success
-    };
     if !preserve_break {
         return success;
     }
@@ -1852,10 +1829,11 @@ fn try_consume_inner<'r, 't>(
                     }
 
                     (Token::LineBreak, _) if elements.is_empty() => {
-                        push_cell(
+                        push_line_end_cell(
                             &mut cells,
                             &mut elements,
                             cell_start,
+                            parser.settings().layout.legacy(),
                             &mut pending_inline_scopes,
                         );
                         parser.step()?;
@@ -1863,10 +1841,11 @@ fn try_consume_inner<'r, 't>(
                     }
 
                     (Token::ParagraphBreak, _) if elements.is_empty() => {
-                        push_cell(
+                        push_line_end_cell(
                             &mut cells,
                             &mut elements,
                             cell_start,
+                            parser.settings().layout.legacy(),
                             &mut pending_inline_scopes,
                         );
                         push_row(&mut rows, &mut cells);
@@ -1879,10 +1858,11 @@ fn try_consume_inner<'r, 't>(
                             push_row(&mut rows, &mut cells);
                             return finish_simple_table(rows, errors);
                         }
-                        push_cell(
+                        push_line_end_cell(
                             &mut cells,
                             &mut elements,
                             cell_start,
+                            parser.settings().layout.legacy(),
                             &mut pending_inline_scopes,
                         );
                         push_row(&mut rows, &mut cells);

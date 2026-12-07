@@ -31,6 +31,7 @@ mod depth;
 mod element_condition;
 mod error;
 mod footnote;
+mod heading;
 mod hidden_body;
 mod inline_format;
 mod inline_scope;
@@ -593,6 +594,12 @@ where
                         &mut elements,
                         footnotes.is_empty(),
                     );
+                }
+                if inline_scope::scan_tree_features(&elements)
+                    & inline_scope::TREE_FEAT_HEADER
+                    != 0
+                {
+                    heading::normalize_wikidot_headings(&mut elements);
                 }
                 inline_format::normalize_wikidot_inline_formats(&mut elements);
                 strip_typography_boundaries(&mut elements);

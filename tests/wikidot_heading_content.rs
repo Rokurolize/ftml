@@ -582,9 +582,7 @@ fn empty_no_toc_headings_do_not_consume_neighboring_toc_ids() {
     assert_eq!(
         render("+* \n+ Real\n+* \n++ Next"),
         concat!(
-            "<h1><span></span></h1>",
             "<h1 id=\"toc0\"><span>Real</span></h1>",
-            "<h1><span></span></h1>",
             "<h2 id=\"toc1\"><span>Next</span></h2>",
         ),
     );

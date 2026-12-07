@@ -774,17 +774,22 @@ mod tests {
     }
 
     #[test]
-    fn empty_no_toc_heading_renders_an_empty_span() {
+    fn empty_no_toc_heading_matches_post_tidy_output() {
         use crate::render::{Render, html::HtmlRender};
 
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let tokenization = crate::tokenize("+* ");
-        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        for source in ["+* ", "+* [!-- comment --]", "+* \\"] {
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
 
-        assert!(errors.is_empty(), "{errors:?}");
-        let html = HtmlRender.render(&tree, &page_info, &settings).body;
-        assert_eq!(html, "<h1><span></span></h1>");
+            assert!(errors.is_empty(), "{source:?}: {errors:?}");
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, "", "{source:?}");
+        }
     }
 
     #[test]

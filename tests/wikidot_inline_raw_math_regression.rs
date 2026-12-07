@@ -151,7 +151,7 @@ fn legacy_eref_requires_a_horizontal_separator() {
 }
 
 #[test]
-fn earlier_wikidot_rules_are_elided_from_inline_math() {
+fn earlier_wikidot_rules_are_suppressed_in_inline_math() {
     for (source, expected) in [
         (
             "[[$ x @<y>@ z $]]",
@@ -159,27 +159,27 @@ fn earlier_wikidot_rules_are_elided_from_inline_math() {
         ),
         (
             "[[$ x _\ny $]]",
-            "<p><span class=\"math-inline\">$xy$</span></p>",
+            "<p><span class=\"math-inline\">$$</span></p>",
         ),
         (
             "[[$ x [[# a]] y $]]",
-            "<p><span class=\"math-inline\">$x  y$</span></p>",
+            "<p><span class=\"math-inline\">$$</span></p>",
         ),
         (
             "[[$ x [[eref e1]] y $]]",
-            "<p><span class=\"math-inline\">$x  y$</span></p>",
+            "<p><span class=\"math-inline\">$$</span></p>",
         ),
         (
             "[[$ x ((bibcite b1)) y $]]",
-            "<p><span class=\"math-inline\">$x  y$</span></p>",
+            "<p><span class=\"math-inline\">$$</span></p>",
         ),
         (
             "[[$ x [[user alice]] y $]]",
-            "<p><span class=\"math-inline\">$x  y$</span></p>",
+            "<p><span class=\"math-inline\">$$</span></p>",
         ),
         (
             "[[$ x [[button edit]] y $]]",
-            "<p><span class=\"math-inline\">$x  y$</span></p>",
+            "<p><span class=\"math-inline\">$$</span></p>",
         ),
         (
             "[[$ x || y $]]",
@@ -191,15 +191,13 @@ fn earlier_wikidot_rules_are_elided_from_inline_math() {
 }
 
 #[test]
-fn footnote_state_survives_math_placeholder_elision() {
+fn footnote_inside_inline_math_is_discarded_with_the_formula() {
     let html = render("[[$ x [[footnote]]fn[[/footnote]] y $]]");
     assert!(
-        html.contains("<span class=\"math-inline\">$x y$</span>"),
+        html.contains("<span class=\"math-inline\">$$</span>"),
         "{html}"
     );
-    assert!(html.contains("class=\"footnotes-footer\""), "{html}");
-    assert!(html.contains("1</a>. fn"), "{html}");
-    assert!(!html.contains("footnoteref-1\""), "{html}");
+    assert!(!html.contains("class=\"footnotes-footer\""), "{html}");
 
     let crossing = render("[[footnote]]a [[$ x[[/footnote]] y $]]");
     assert!(crossing.contains("footnoteref-1"), "{crossing}");

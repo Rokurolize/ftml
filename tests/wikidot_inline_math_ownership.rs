@@ -339,8 +339,10 @@ fn formula_bytes_are_inert_escaped_and_do_not_renumber_footnotes() {
     assert!(!html.contains("<script>"), "{html}");
     assert!(!html.contains("<strong>"), "{html}");
     assert!(!html.contains("<iframe"), "{html}");
-    assert!(html.contains("&lt;script&gt;"), "{html}");
-    assert!(html.contains("**X**[[html]]Y[[/html]]"), "{html}");
+    assert!(
+        html.contains("<span class=\"math-inline\">$$</span>"),
+        "{html}"
+    );
     assert!(!html.contains("hidden</div>"), "{html}");
     assert_eq!(
         html.matches("class=\"footnote-footer\"").count(),

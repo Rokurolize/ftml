@@ -25,6 +25,7 @@ use super::condition::ParseCondition;
 use super::hidden_body::HiddenBodyBoundary;
 use super::prelude::*;
 use super::rule::Rule;
+use super::rule::impls::block::blocks::{WikidotSizeOpenerScan, WikidotSizeScan};
 use crate::data::PageInfo;
 use crate::delayed::{
     GeneratedInput, elements_contain_delayed, resolve_static_suppressions,
@@ -593,6 +594,7 @@ pub(super) struct ScanMemoCache<'t> {
     raw_forbids_stop: Option<(usize, Option<usize>)>,
     close_target_whitespace_stop: Option<(usize, Option<usize>)>,
     closer_scan: CloserScanCache,
+    wikidot_size_scan: Option<WikidotSizeScan>,
 }
 
 #[derive(Debug, Default)]
@@ -2914,6 +2916,17 @@ impl<'r, 't> Parser<'r, 't> {
     #[inline]
     pub fn full_text(&self) -> FullText<'t> {
         self.full_text
+    }
+
+    pub(crate) fn wikidot_size_opener_scan(
+        &self,
+        opener_start: usize,
+    ) -> WikidotSizeOpenerScan {
+        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        cache
+            .wikidot_size_scan
+            .get_or_insert_with(|| WikidotSizeScan::compute(self.full_text.inner()))
+            .opener(opener_start)
     }
 
     #[inline]

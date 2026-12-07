@@ -23,8 +23,7 @@ use crate::parsing::trim_wikidot_ascii;
 use crate::tree::AttributeMap;
 use crate::tree::PartialElement;
 use std::borrow::Cow;
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 pub const BLOCK_SIZE: BlockRule = BlockRule {
     kind: BlockKind::Size,
@@ -104,173 +103,177 @@ fn wikidot_size_whitespace(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
-fn wikidot_size_opener_at(source: &str, start: usize) -> Option<(usize, usize, usize)> {
-    let bytes = source.as_bytes();
-    if !wikidot_ascii_case_eq(bytes, start, b"[[size") {
-        return None;
-    }
-    let mut pos = start + 6;
-    if !bytes
-        .get(pos)
-        .is_some_and(|byte| wikidot_size_whitespace(*byte))
-    {
-        return None;
-    }
-    pos += 1;
-    let argument_start = pos;
-    while bytes.get(pos).is_some_and(|byte| *byte != b']') {
-        pos += 1;
-    }
-    let argument_end = pos;
-    if argument_end == argument_start {
-        return None;
-    }
-    if bytes.get(pos) == Some(&b']') && bytes.get(pos + 1) == Some(&b']') {
-        Some((argument_start, argument_end, pos + 2))
-    } else {
-        None
-    }
-}
-
 fn wikidot_size_closer_at(source: &str, start: usize) -> Option<usize> {
     wikidot_ascii_case_eq(source.as_bytes(), start, b"[[/size]]").then_some(start + 9)
 }
 
-type WikidotSizeScan = Option<(usize, usize, BTreeSet<usize>)>;
-
-#[derive(Default)]
-struct WikidotSizeScanMemo {
-    blocks: HashMap<usize, WikidotSizeScan>,
-    bodies: HashMap<usize, WikidotSizeScan>,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WikidotSizeOpenerScan {
+    block_end: Option<usize>,
+    shadow_status: WikidotSizeShadowStatus,
 }
 
-thread_local! {
-    static WIKIDOT_SIZE_SCAN_CACHE: RefCell<Option<(String, WikidotSizeScanMemo)>> =
-        const { RefCell::new(None) };
-}
-
-fn wikidot_size_with_memo<R>(
-    source: &str,
-    f: impl FnOnce(&mut WikidotSizeScanMemo) -> R,
-) -> R {
-    WIKIDOT_SIZE_SCAN_CACHE.with(|cache| {
-        let hit = cache
-            .borrow()
-            .as_ref()
-            .is_some_and(|(cached, _)| cached == source);
-        if !hit {
-            cache.replace(Some((source.to_owned(), WikidotSizeScanMemo::default())));
-        }
-        let mut cache = cache.borrow_mut();
-        let (_, memo) = cache.as_mut().expect("size scan cache initialized");
-        f(memo)
-    })
-}
-
-fn wikidot_size_block_scan_at(
-    source: &str,
-    start: usize,
-    memo: &mut WikidotSizeScanMemo,
-) -> WikidotSizeScan {
-    if let Some(result) = memo.blocks.get(&start) {
-        return result.clone();
+impl WikidotSizeOpenerScan {
+    fn block_end(self) -> Option<usize> {
+        self.block_end
     }
-    let result = match wikidot_size_opener_at(source, start) {
-        Some((_, _, body_start)) => wikidot_size_body_scan_at(source, body_start, memo),
-        None => None,
-    };
-    memo.blocks.insert(start, result.clone());
-    result
-}
 
-fn wikidot_size_body_scan_at(
-    source: &str,
-    pos: usize,
-    memo: &mut WikidotSizeScanMemo,
-) -> WikidotSizeScan {
-    if let Some(result) = memo.bodies.get(&pos) {
-        return result.clone();
+    fn shadow_status(self) -> WikidotSizeShadowStatus {
+        self.shadow_status
     }
-    let result = if let Some(close_end) = wikidot_size_closer_at(source, pos) {
-        Some((pos, close_end, BTreeSet::new()))
-    } else {
-        let mut result = None;
-        if wikidot_size_opener_at(source, pos).is_some()
-            && let Some((_, nested_end, nested_openers)) =
-                wikidot_size_block_scan_at(source, pos, memo)
-            && let Some((close, end, rest_openers)) =
-                wikidot_size_body_scan_at(source, nested_end, memo)
-        {
-            let mut openers = BTreeSet::new();
-            openers.insert(pos);
-            openers.extend(nested_openers);
-            openers.extend(rest_openers);
-            result = Some((close, end, openers));
-        }
-        if result.is_none() {
-            result = source
-                .get(pos + 1..)
-                .and_then(|rest| rest.find("[["))
-                .and_then(|offset| {
-                    wikidot_size_body_scan_at(source, pos + 1 + offset, memo)
-                });
-        }
-        result
-    };
-    memo.bodies.insert(pos, result.clone());
-    result
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum WikidotSizeShadowStatus {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WikidotSizeShadowStatus {
     OutsideInvalid,
     InsideOperative,
     InsideDemoted,
 }
 
-fn wikidot_size_shadow_status_with_memo(
-    source: &str,
-    opener_start: usize,
-    memo: &mut WikidotSizeScanMemo,
-) -> WikidotSizeShadowStatus {
-    let target_complete =
-        wikidot_size_block_scan_at(source, opener_start, memo).is_some();
-    let mut pos = 0;
-    let mut contained = false;
-    while pos + 6 < source.len() {
-        let Some(rel) = source.get(pos..).and_then(|rest| rest.find("[[")) else {
-            break;
-        };
-        let start = pos + rel;
-        if let Some((argument_start, argument_end, _)) =
-            wikidot_size_opener_at(source, start)
-            && wikidot_size_value(&source[argument_start..argument_end]).is_none()
-            && let Some((_, end, openers)) =
-                wikidot_size_block_scan_at(source, start, memo)
-            && start < opener_start
-            && opener_start < end
-        {
-            if target_complete && openers.contains(&opener_start) {
-                return WikidotSizeShadowStatus::InsideOperative;
-            }
-            contained = true;
-        }
-        pos = start + 2;
-    }
-    if contained {
-        WikidotSizeShadowStatus::InsideDemoted
-    } else {
-        WikidotSizeShadowStatus::OutsideInvalid
-    }
+#[derive(Debug, Default)]
+pub(crate) struct WikidotSizeScan {
+    openers: HashMap<usize, WikidotSizeOpenerScan>,
 }
 
-fn wikidot_size_shadow_status(
-    source: &str,
-    opener_start: usize,
-) -> WikidotSizeShadowStatus {
-    wikidot_size_with_memo(source, |memo| {
-        wikidot_size_shadow_status_with_memo(source, opener_start, memo)
-    })
+impl WikidotSizeScan {
+    pub(crate) fn compute(source: &str) -> Self {
+        let bytes = source.as_bytes();
+        let mut bracket_positions = Vec::new();
+        let mut right_brackets = Vec::new();
+        for (index, byte) in bytes.iter().enumerate() {
+            crate::work::record_work(1);
+            if *byte == b']' {
+                right_brackets.push(index);
+            }
+            if *byte == b'[' && bytes.get(index + 1) == Some(&b'[') {
+                bracket_positions.push(index);
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        enum TokenKind {
+            Opener { body_start: usize, valid: bool },
+            Closer,
+            Other,
+        }
+
+        struct ScanToken {
+            start: usize,
+            kind: TokenKind,
+        }
+
+        let mut tokens = Vec::with_capacity(bracket_positions.len());
+        let mut right_index = 0usize;
+        for start in bracket_positions {
+            crate::work::record_work(1);
+            let mut kind = TokenKind::Other;
+            if wikidot_size_closer_at(source, start).is_some() {
+                kind = TokenKind::Closer;
+            } else if wikidot_ascii_case_eq(bytes, start, b"[[size")
+                && bytes
+                    .get(start + 6)
+                    .is_some_and(|byte| wikidot_size_whitespace(*byte))
+            {
+                while right_brackets
+                    .get(right_index)
+                    .is_some_and(|position| *position <= start + 6)
+                {
+                    crate::work::record_work(1);
+                    right_index += 1;
+                }
+                if let Some(first_right) = right_brackets.get(right_index).copied() {
+                    let argument_start = start + 7;
+                    if first_right > argument_start
+                        && bytes.get(first_right + 1) == Some(&b']')
+                    {
+                        let argument = &source[argument_start..first_right];
+                        kind = TokenKind::Opener {
+                            body_start: first_right + 2,
+                            valid: wikidot_size_value(argument).is_some(),
+                        };
+                    }
+                }
+            }
+            tokens.push(ScanToken { start, kind });
+        }
+
+        fn bracket_index_at_or_after(positions: &[usize], position: usize) -> usize {
+            crate::work::record_work(usize::BITS as usize + 1);
+            positions.partition_point(|start| *start < position)
+        }
+
+        let positions: Vec<usize> = tokens.iter().map(|token| token.start).collect();
+        let token_count = tokens.len();
+        let mut body_scan_end: Vec<Option<usize>> = vec![None; token_count + 1];
+        let mut block_end_by_index = vec![None; token_count];
+        for index in (0..token_count).rev() {
+            crate::work::record_work(1);
+            let token = &tokens[index];
+            let scan = match token.kind {
+                TokenKind::Closer => Some(token.start + 9),
+                TokenKind::Other => body_scan_end[index + 1],
+                TokenKind::Opener { body_start, .. } => {
+                    let mut scan = body_scan_end[index + 1];
+                    let body_index = bracket_index_at_or_after(&positions, body_start);
+                    if let Some(block_end) = body_scan_end[body_index] {
+                        block_end_by_index[index] = Some(block_end);
+                        let rest_index = bracket_index_at_or_after(&positions, block_end);
+                        if let Some(rest_end) = body_scan_end[rest_index] {
+                            scan = Some(rest_end);
+                        }
+                    }
+                    scan
+                }
+            };
+            body_scan_end[index] = scan;
+        }
+
+        let mut openers = HashMap::new();
+        let mut active_invalid = Vec::new();
+        for (index, token) in tokens.iter().enumerate() {
+            let TokenKind::Opener { valid, .. } = token.kind else {
+                continue;
+            };
+            crate::work::record_work(1);
+            while active_invalid.last().is_some_and(|end| *end <= token.start) {
+                crate::work::record_work(1);
+                active_invalid.pop();
+            }
+            let target_end = block_end_by_index[index];
+            let shadow_status = match active_invalid.last().copied() {
+                None => WikidotSizeShadowStatus::OutsideInvalid,
+                Some(container_end)
+                    if target_end.is_some_and(|end| end < container_end) =>
+                {
+                    WikidotSizeShadowStatus::InsideOperative
+                }
+                Some(_) => WikidotSizeShadowStatus::InsideDemoted,
+            };
+            openers.insert(
+                token.start,
+                WikidotSizeOpenerScan {
+                    block_end: target_end,
+                    shadow_status,
+                },
+            );
+            if !valid && let Some(end) = target_end {
+                crate::work::record_work(1);
+                active_invalid.push(end);
+            }
+        }
+
+        WikidotSizeScan { openers }
+    }
+
+    pub(crate) fn opener(&self, start: usize) -> WikidotSizeOpenerScan {
+        self.openers
+            .get(&start)
+            .copied()
+            .unwrap_or(WikidotSizeOpenerScan {
+                block_end: None,
+                shadow_status: WikidotSizeShadowStatus::OutsideInvalid,
+            })
+    }
 }
 
 fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<'t> {
@@ -305,15 +308,13 @@ fn parse_fn<'r, 't>(
     let head_source = super::span::wikidot_head_source(parser, opener_start);
 
     if parser.settings().layout.legacy() {
-        let source = parser.full_text().inner();
-        let structurally_closed = wikidot_size_with_memo(source, |memo| {
-            wikidot_size_block_scan_at(source, opener_start, memo).is_some()
-        });
+        let scan = parser.wikidot_size_opener_scan(opener_start);
+        let structurally_closed = scan.block_end().is_some();
         let malformed = matches!(
             &size_result,
             Err(error) if error.kind() == ParseErrorKind::BlockMalformedArguments
         );
-        let shadow_status = wikidot_size_shadow_status(source, opener_start);
+        let shadow_status = scan.shadow_status();
         if shadow_status == WikidotSizeShadowStatus::InsideDemoted && !malformed {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
@@ -539,6 +540,43 @@ mod tests {
             crate::input_bytes(),
         );
         assert_eq!(html.matches("[[SIZE]]body[[/SiZe]]").count(), ROW_COUNT);
+    }
+
+    #[test]
+    fn wikidot_size_scan_stays_bounded_for_nested_and_repeated_sizes() {
+        const DEPTH: usize = 512;
+        let cases = [
+            (
+                "nested valid",
+                format!(
+                    "{}x{}",
+                    "[[size 120%]]".repeat(DEPTH),
+                    "[[/size]]".repeat(DEPTH),
+                ),
+            ),
+            (
+                "nested malformed",
+                format!(
+                    "{}x{}",
+                    "[[size bad]]".repeat(DEPTH),
+                    "[[/size]]".repeat(DEPTH),
+                ),
+            ),
+            ("repeated valid", "[[size 120%]]x[[/size]]".repeat(DEPTH)),
+            ("repeated malformed", "[[size bad]]x[[/size]]".repeat(DEPTH)),
+        ];
+        for (name, source) in cases {
+            crate::reset_work();
+            crate::work::observe_input(source.len());
+            let scan = WikidotSizeScan::compute(&source);
+            assert!(
+                crate::work_within_linear_bound(16, 4096),
+                "{name}: work {} exceeded linear bound for {} input bytes",
+                crate::work_units(),
+                crate::input_bytes(),
+            );
+            assert_eq!(scan.openers.len(), DEPTH, "{name}");
+        }
     }
 
     #[test]

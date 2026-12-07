@@ -475,6 +475,7 @@ pub use self::radio::BLOCK_RADIO;
 pub use self::raw::BLOCK_RAW;
 pub use self::ruby::{BLOCK_RB, BLOCK_RT, BLOCK_RUBY};
 pub use self::size::BLOCK_SIZE;
+pub(crate) use self::size::{WikidotSizeOpenerScan, WikidotSizeScan};
 pub use self::social::BLOCK_SOCIAL;
 pub use self::span::BLOCK_SPAN;
 pub use self::strikethrough::BLOCK_STRIKETHROUGH;

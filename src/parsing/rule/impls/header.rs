@@ -793,6 +793,36 @@ mod tests {
     }
 
     #[test]
+    fn tidy_visible_no_toc_heading_content_survives() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expected) in [
+            ("+* \u{a0}", "<h1><span>&#160;</span></h1>"),
+            ("+* \u{2003}", "<h1><span>\u{2003}</span></h1>"),
+            (
+                "+* \u{2003}\u{2003}",
+                "<h1><span>\u{2003}\u{2003}</span></h1>",
+            ),
+            (
+                "+* [[span id=\"anchored\"]][[/span]]",
+                "<h1><span><span id=\"u-anchored\"></span></span></h1>",
+            ),
+        ] {
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+
+            assert!(errors.is_empty(), "{source:?}: {errors:?}");
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{source:?}");
+        }
+    }
+
+    #[test]
     fn wikidot_heading_absorbs_footnote_from_next_line() {
         use crate::render::{Render, html::HtmlRender};
 

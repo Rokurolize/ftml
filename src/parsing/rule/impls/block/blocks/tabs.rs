@@ -359,7 +359,58 @@ where
                         !character.is_ascii_alphanumeric() && character != '_'
                     })
                     .unwrap_or(rest.len());
+                if rest[..name_len].eq_ignore_ascii_case("iftags") {
+                    if let Some(elision) = parser.wikidot_iftags_elision_at(start) {
+                        while probe.current().token != Token::InputEnd
+                            && probe.current().span.start < elision.end
+                        {
+                            if probe.step().is_err() {
+                                return false;
+                            }
+                        }
+                        continue;
+                    }
+                    while !matches!(
+                        probe.current().token,
+                        Token::RightBlock | Token::InputEnd
+                    ) {
+                        if probe.step().is_err() {
+                            return false;
+                        }
+                    }
+                    if probe.current().token == Token::RightBlock && probe.step().is_err()
+                    {
+                        return false;
+                    }
+                    continue;
+                }
                 return rest[..name_len].eq_ignore_ascii_case("tab");
+            }
+            Token::LeftBlockEnd => {
+                let source = probe.full_text().inner();
+                let start = probe.current().span.start;
+                let rest = source[start + 3..].trim_start_matches([' ', '\t']);
+                let name_len = rest
+                    .find(|character: char| {
+                        !character.is_ascii_alphanumeric() && character != '_'
+                    })
+                    .unwrap_or(rest.len());
+                if rest[..name_len].eq_ignore_ascii_case("iftags") {
+                    while !matches!(
+                        probe.current().token,
+                        Token::RightBlock | Token::InputEnd
+                    ) {
+                        if probe.step().is_err() {
+                            return false;
+                        }
+                    }
+                    if probe.current().token == Token::RightBlock && probe.step().is_err()
+                    {
+                        return false;
+                    }
+                    continue;
+                }
+                return false;
             }
             _ => return false,
         }
@@ -675,6 +726,8 @@ fn parse_tabview<'r, 't>(
             }
 
             element if element.is_whitespace() && run.is_empty() => (),
+
+            Element::Delayed(delayed) if delayed.is_suppression_seam() => (),
 
             element => run.push(element),
         }
@@ -2819,6 +2872,24 @@ mod tests {
             assert!(!html.contains("[[/div]]"), "{source:?}: {html}");
             assert!(html.starts_with("<div class=\"a\">"), "{source:?}: {html}");
             assert!(html.contains("yui-navset"), "{source:?}: {html}");
+        }
+    }
+
+    #[test]
+    fn iftags_wrapping_tabs_keeps_tabview_intact() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[tabview]]\n[[iftags -foo]]\n[[tab T1]]hi[[/tab]]\n[[/iftags]]\n[[/tabview]]",
+            "[[tabview]]\n[[tab T1]]ok[[/tab]]\n[[iftags +foo]]\n[[tab T2]]no[[/tab]]\n[[/iftags]]\n[[/tabview]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert!(html.contains("yui-navset"), "{source:?}: {html}");
+            assert!(!html.contains("[[/tabview]]"), "{source:?}: {html}");
         }
     }
 }

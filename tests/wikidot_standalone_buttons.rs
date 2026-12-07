@@ -98,7 +98,7 @@ fn all_42_focused_cases_preserve_the_action_boundary() {
         ),
         ("crlf", "before\r\n[[button edit]]", true),
         ("unicode", "[[button edit text=\"編集する🛠\"]]", true),
-        ("multiline-malformed", "[[button edit\ntext=\"X\"]]", false),
+        ("multiline-button", "[[button edit\ntext=\"X\"]]", true),
     ];
     assert_eq!(live_cases.len() + synthetic_controls.len(), 42);
     for (id, source, active) in synthetic_controls {
@@ -343,10 +343,6 @@ fn malformed_forms_report_stable_recovery_kinds() {
     for (source, expected) in [
         ("[[button]]", ParseErrorKind::BlockMissingArguments),
         ("[[button edit", ParseErrorKind::EndOfInput),
-        (
-            "[[button edit\ntext=\"X\"]]",
-            ParseErrorKind::BlockMalformedArguments,
-        ),
     ] {
         let tokenization = ftml::tokenize(source);
         let outcome = ftml::parse(&tokenization, &page_info, &settings);

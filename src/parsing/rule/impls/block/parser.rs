@@ -961,7 +961,7 @@ fn consume_wikidot_head_raw(parser: &mut Parser<'_, '_>) -> Result<bool, ParseEr
 fn wikidot_head_scan(block_rule: &BlockRule) -> WikidotHeadScan {
     match block_rule.kind {
         BlockKind::Div => WikidotHeadScan::LineEndGreedy,
-        BlockKind::Table | BlockKind::TableOfContents => {
+        BlockKind::Table | BlockKind::TableOfContents | BlockKind::Module => {
             WikidotHeadScan::QuotedValuesAreLiteral
         }
         BlockKind::Collapsible => WikidotHeadScan::QuotedLinksPass,
@@ -11199,7 +11199,7 @@ where
             block_rule,
             in_head,
             parse_wikidot_module_argument_field,
-            true,
+            false,
         )?;
         Ok((subname, arguments, body_start))
     }
@@ -11341,7 +11341,24 @@ where
                                         self.step()?;
                                         continue;
                                     }
-                                    Token::RightBlock | Token::RightLink if in_quote => {
+                                    Token::RightBlock | Token::RightLink
+                                        if in_quote
+                                            && (block_rule.kind != BlockKind::Module
+                                                || self
+                                                    .remaining()
+                                                    .iter()
+                                                    .take_while(|token| {
+                                                        !matches!(
+                                                            token.token,
+                                                            Token::LineBreak
+                                                                | Token::ParagraphBreak
+                                                                | Token::InputEnd
+                                                        )
+                                                    })
+                                                    .any(|token| {
+                                                        token.token == Token::DoubleQuote
+                                                    })) =>
+                                    {
                                         self.step()?;
                                         continue;
                                     }
@@ -11665,6 +11682,42 @@ where
             self.get_head_map_with_body_start(block_rule, in_head)?;
 
         Ok((subname, arguments, body_start))
+    }
+
+    pub fn get_head_name_map_wikidot_same_line_attrs(
+        &mut self,
+        block_rule: &BlockRule,
+        in_head: bool,
+    ) -> Result<(Cow<'t, str>, Arguments<'t>), ParseError> {
+        if !self.settings().layout.legacy() {
+            return self.get_head_name_map(block_rule, in_head);
+        }
+        if !in_head {
+            return Err(self.make_err(ParseErrorKind::BlockMissingName));
+        }
+
+        let missing_name = ParseErrorKind::ModuleMissingName;
+        let (subname, in_head) = self.get_head_word(missing_name)?;
+        if !in_head {
+            return Ok((subname, Arguments::default()));
+        }
+        while matches!(
+            self.current().token,
+            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+        ) {
+            self.step()?;
+        }
+        if self.current().token == Token::RightBlock {
+            self.step()?;
+            return Ok((subname, Arguments::default()));
+        }
+        let (arguments, _) = self.get_head_map_with_body_start_wikidot_custom(
+            block_rule,
+            true,
+            parse_wikidot_attribute_field,
+            true,
+        )?;
+        Ok((subname, arguments))
     }
 
     pub fn get_head_name_map_wikidot(

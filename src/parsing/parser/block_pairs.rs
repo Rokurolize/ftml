@@ -1792,6 +1792,60 @@ impl<'a, 't> Scanner<'a, 't> {
         depth > head_depth || (head_depth > 0 && depth == 0)
     }
 
+    fn skip_tabview_iftags(&self, mut pos: usize, limit: usize) -> usize {
+        if pos >= limit {
+            return pos;
+        }
+        let byte = self.tokens[pos].span.start;
+        if let Some(range) = self
+            .output
+            .iftags_elisions
+            .iter()
+            .find(|range| range.contains(&byte))
+        {
+            while pos < limit && self.tokens[pos].span.start < range.end {
+                pos += 1;
+            }
+            return pos;
+        }
+        if self.tokens[pos].token == Token::LeftBlock {
+            let mut probe = pos + 1;
+            while probe < limit && self.tokens[probe].token == Token::Whitespace {
+                probe += 1;
+            }
+            if probe < limit
+                && self.tokens[probe].slice.eq_ignore_ascii_case("iftags")
+                && probe + 1 < limit
+                && matches!(
+                    self.tokens[probe + 1].token,
+                    Token::Whitespace | Token::RightBlock | Token::LineBreak
+                )
+            {
+                probe += 1;
+                while probe < limit && self.tokens[probe].token != Token::RightBlock {
+                    probe += 1;
+                }
+                if probe < limit && self.tokens[probe].token == Token::RightBlock {
+                    return probe + 1;
+                }
+            }
+        }
+        if self.tokens[pos].token == Token::LeftBlockEnd {
+            let mut probe = pos + 1;
+            while probe < limit && self.tokens[probe].token == Token::Whitespace {
+                probe += 1;
+            }
+            if probe < limit
+                && self.tokens[probe].slice.eq_ignore_ascii_case("iftags")
+                && probe + 1 < limit
+                && self.tokens[probe + 1].token == Token::RightBlock
+            {
+                return probe + 2;
+            }
+        }
+        pos
+    }
+
     fn skip_tabview_close_space(&self, mut pos: usize, limit: usize) -> Option<usize> {
         loop {
             pos = self.skip_structure_space(pos, limit)?;
@@ -4810,11 +4864,18 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut last_tab_close = false;
         let mut pos = head.head_end;
         loop {
-            pos = if head_depth > 0 {
-                self.skip_tabview_structure_space(pos, limit)?
-            } else {
-                self.skip_tabview_close_space(pos, limit)?
-            };
+            loop {
+                pos = if head_depth > 0 {
+                    self.skip_tabview_structure_space(pos, limit)?
+                } else {
+                    self.skip_tabview_close_space(pos, limit)?
+                };
+                let after_iftags = self.skip_tabview_iftags(pos, limit);
+                if after_iftags == pos {
+                    break;
+                }
+                pos = after_iftags;
+            }
             if let Some(close) = self.read_kind_closer(pos, WikidotBlockKind::TabView) {
                 if self.quote_depth_outside(pos, head_depth) {
                     return None;

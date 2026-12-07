@@ -1232,6 +1232,20 @@ impl<'r, 't> Parser<'r, 't> {
             .copied()
     }
 
+    pub(crate) fn wikidot_iftags_elision_at(
+        &self,
+        byte: usize,
+    ) -> Option<std::ops::Range<usize>> {
+        self.shared_parse_store
+            .memos
+            .borrow()
+            .wikidot_block_pairs
+            .iftags_elisions()
+            .iter()
+            .find(|range| range.contains(&byte))
+            .cloned()
+    }
+
     pub(crate) fn wikidot_block_pairs_closed_between(
         &self,
         from_byte: usize,
@@ -3249,12 +3263,49 @@ impl<'r, 't> Parser<'r, 't> {
         close_start: usize,
     ) -> bool {
         let source = self.full_text().inner();
-        let prefix = &source[..close_start];
-        let trimmed = prefix.trim_end_matches(|c: char| {
-            c.is_ascii_whitespace() || c == '>' || c == '\u{000B}'
-        });
-        trimmed
-            .get(trimmed.len().saturating_sub(8)..)
+        let memos = self.shared_parse_store.memos.borrow();
+        let elisions = memos.wikidot_block_pairs.iftags_elisions();
+        let mut end = close_start;
+        loop {
+            let trimmed = source[..end].trim_end_matches(|c: char| {
+                c.is_ascii_whitespace() || c == '>' || c == '\u{000B}'
+            });
+            end = trimmed.len();
+            if let Some(range) = elisions
+                .iter()
+                .find(|range| range.start < end && end <= range.end)
+            {
+                end = range.start;
+                continue;
+            }
+            if trimmed
+                .get(trimmed.len().saturating_sub(11)..)
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("[[/iftags]]"))
+            {
+                end -= 11;
+                continue;
+            }
+            if let Some(before_close) = trimmed.strip_suffix("]]")
+                && let Some(open) = before_close.rfind("[[")
+                && !before_close[open + 2..].contains("]]")
+            {
+                let inner = before_close[open + 2..].trim_start_matches([' ', '\t']);
+                if inner
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("iftags"))
+                    && inner
+                        .as_bytes()
+                        .get(6)
+                        .is_none_or(|b| b.is_ascii_whitespace())
+                {
+                    end = open;
+                    continue;
+                }
+            }
+            break;
+        }
+        source[..end]
+            .get(end.saturating_sub(8)..)
             .is_some_and(|suffix| suffix.eq_ignore_ascii_case("[[/tab]]"))
     }
 

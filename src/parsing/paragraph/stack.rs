@@ -1001,7 +1001,7 @@ impl<'t> ParagraphStack<'t> {
             && self.explicit_pre.started_line
             && self
                 .wikidot_explicit_pre_list()
-                .is_some_and(Self::wikidot_explicit_list_holds_nested_list_table_tabview);
+                .is_some_and(Self::wikidot_explicit_pre_list_holds_dissolving_content);
         if attached {
             self.wikidot_pop_post_list_break();
         }
@@ -2463,9 +2463,7 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    fn wikidot_explicit_list_holds_nested_list_table_tabview(
-        element: &Element<'_>,
-    ) -> bool {
+    fn wikidot_explicit_pre_list_holds_dissolving_content(element: &Element<'_>) -> bool {
         let Element::List {
             wikidot_explicit_block: true,
             items,
@@ -2477,24 +2475,28 @@ impl<'t> ParagraphStack<'t> {
         items.iter().any(|item| match item {
             ListItem::Elements { elements, .. } => elements
                 .iter()
-                .any(Self::wikidot_element_holds_nested_list_table_tabview),
+                .any(Self::wikidot_element_holds_dissolving_content),
             ListItem::SubList { element } => {
-                Self::wikidot_element_holds_nested_list_table_tabview(element)
+                Self::wikidot_element_holds_dissolving_content(element)
             }
         })
     }
 
-    fn wikidot_element_holds_nested_list_table_tabview(element: &Element<'_>) -> bool {
+    fn wikidot_element_holds_dissolving_content(element: &Element<'_>) -> bool {
         match element {
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            } => false,
             Element::List { .. } | Element::Table(_) | Element::TabView(_) => true,
             Element::Container(container) => container
                 .elements()
                 .iter()
-                .any(Self::wikidot_element_holds_nested_list_table_tabview),
+                .any(Self::wikidot_element_holds_dissolving_content),
             Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
                 elements
                     .iter()
-                    .any(Self::wikidot_element_holds_nested_list_table_tabview)
+                    .any(Self::wikidot_element_holds_dissolving_content)
             }
             _ => false,
         }

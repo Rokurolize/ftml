@@ -1,0 +1,44 @@
+{
+    "elements": [
+        {
+            "element": "style",
+            "data": "body { color: red; }"
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "after"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "module",
+            "data": {
+                "module": "list-pages",
+                "data": {
+                    "arguments": [],
+                    "body": "body"
+                }
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "tail"
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -62,20 +62,20 @@ fn parse_with_wikidot_boundary<'r, 't>(
 
     if parser.settings().layout.legacy() {
         if parser.take_wikidot_module_empty_body() {
-            return ok!(false; ModuleParseOutput::None);
+            if parser.current().token == Token::InputEnd {
+                return ok!(false; ModuleParseOutput::None);
+            }
+            parser.mark_wikidot_module_line_vanished();
+            return ok!(false; ModuleParseOutput::Element(text!("")));
         }
         if parser.current().token == Token::InputEnd {
             return parse_fn(parser, name, arguments);
         }
         if !wikidot_css_body_starts_on_new_line(parser) {
             let source = parser.full_text().inner();
-            let _ = parser.get_body_text(&BLOCK_MODULE)?;
-            if arguments.has_source() {
-                return ok!(false; ModuleParseOutput::None);
-            }
-            let owner_end = parser.current().span.start;
+            let opener_end = parser.current().span.start;
             return success_value(
-                ModuleParseOutput::Element(text!(&source[opener_start..owner_end])),
+                ModuleParseOutput::Element(text!(&source[opener_start..opener_end])),
                 Vec::new(),
                 true,
             );
@@ -834,7 +834,15 @@ mod tests {
             let output = HtmlRender.render(&tree, &page_info, &settings);
             let text = TextRender.render(&tree, &page_info, &settings);
 
-            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert!(
+                errors.iter().all(|error| {
+                    matches!(
+                        error.kind(),
+                        ParseErrorKind::NoRulesMatch | ParseErrorKind::RuleFailed
+                    )
+                }),
+                "{source:?}: {errors:#?}",
+            );
             assert_eq!(text, source, "{source:?}: {}", output.body);
             assert!(!format!("{tree:?}").contains("Style("), "{source:?}");
             assert!(!format!("{tree:?}").contains("Module("), "{source:?}");

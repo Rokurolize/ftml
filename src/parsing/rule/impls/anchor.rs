@@ -39,9 +39,11 @@ fn try_consume_fn<'r, 't>(
 
     let whitespace = parser.get_token(Token::Whitespace, ParseErrorKind::RuleFailed)?;
     let surplus = if parser.settings().layout.legacy() {
-        whitespace.chars().next().map_or_else(String::new, |first| {
-            whitespace[first.len_utf8()..].to_owned()
-        })
+        let expanded = whitespace.replace('\t', "    ");
+        expanded
+            .chars()
+            .next()
+            .map_or_else(String::new, |first| expanded[first.len_utf8()..].to_owned())
     } else {
         String::new()
     };
@@ -52,21 +54,6 @@ fn try_consume_fn<'r, 't>(
         nested_in_literal_triple_link,
         &surplus,
     )
-}
-
-pub(super) fn try_consume_wikidot_triple_anchor<'r, 't>(
-    parser: &mut Parser<'r, 't>,
-    source_start: usize,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
-    if parser.current().token != Token::NumberedItem || parser.current().slice != "#" {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    parser.step()?;
-    parser.get_token(Token::Whitespace, ParseErrorKind::RuleFailed)?;
-    try_consume_anchor_body(parser, source_start, true, "")
 }
 
 fn try_consume_anchor_body<'r, 't>(
@@ -98,6 +85,11 @@ where
     };
     let (name, closer) =
         collect_text_resolved_fused(parser, RULE_ANCHOR, &close, &invalid, None, false)?;
+    let name = if parser.settings().layout.legacy() && name.contains('\t') {
+        Cow::Owned(name.replace('\t', "    "))
+    } else {
+        name
+    };
     let name = if surplus.is_empty() {
         name
     } else {

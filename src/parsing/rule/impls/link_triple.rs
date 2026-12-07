@@ -70,23 +70,10 @@ fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
     if parser.settings().layout.legacy()
         && parser.current().token == Token::NumberedItem
         && parser.current().slice == "#"
-    {
-        if parser
+        && !parser
             .look_ahead(0)
             .is_some_and(|token| token.token == Token::Whitespace)
-        {
-            let mut anchor = parser.clone();
-            if let Ok(mut parsed) = super::anchor::try_consume_wikidot_triple_anchor(
-                &mut anchor,
-                source_start + 1,
-            ) {
-                let mut elements = vec![text!("[")];
-                elements.extend(parsed.item);
-                parsed.item = Elements::Multiple(elements);
-                parser.update(&anchor);
-                return Ok(parsed);
-            }
-        }
+    {
         let mut anchor = parser.clone();
         if let Ok(mut parsed) =
             super::link_anchor::try_consume_wikidot_bracket_anchor(&mut anchor)
@@ -240,6 +227,10 @@ fn try_consume_link<'r, 't>(
         && target.is_none()
         && !leading_space
         && url.starts_with('#')
+        && url
+            .as_bytes()
+            .get(1)
+            .is_some_and(|byte| !matches!(byte, b' ' | b'\t'))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -1267,10 +1258,9 @@ fn parse_link_location<'r, 't>(
     }
 
     if url.starts_with('#') {
-        return Some((
-            LinkLocation::Page(triple_page_ref(url.as_ref())),
-            LinkType::Page,
-        ));
+        let mut page_ref = triple_page_ref(url.as_ref());
+        page_ref.extra = Some(url.as_ref().to_owned());
+        return Some((LinkLocation::Page(page_ref), LinkType::Page));
     }
 
     if url.starts_with('/') || is_url(&url) {

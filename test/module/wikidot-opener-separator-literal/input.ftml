@@ -1,0 +1,9 @@
+[[module  CSS]]
+body { color: red; }
+[[/module]]
+after
+
+[[module	ListPages]]
+body
+[[/module]]
+tail

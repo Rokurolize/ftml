@@ -1,0 +1,9 @@
+https://example.com/a|[[$x$]]
+
+https://example.com/a|b
+
+https://example.com/a|b[[$x$]]
+
+*https://example.com/a|[[$x$]]
+
+https://example.com/a[[$x$]]

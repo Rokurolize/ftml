@@ -595,6 +595,10 @@ fn split_image_link_target(value: Cow<'_, str>) -> (Cow<'_, str>, Option<AnchorT
 }
 
 fn parse_wikidot_image_link_target<'t>(target: Cow<'t, str>) -> Option<LinkLocation<'t>> {
+    if target == "#" {
+        return Some(LinkLocation::Url(Cow::Borrowed("javascript:;")));
+    }
+
     if let Some((scheme, rest)) = target.split_once("://") {
         if !matches!(scheme, "http" | "https" | "ftp" | "gopher" | "news") {
             return None;
@@ -1772,5 +1776,26 @@ mod tests {
         assert_eq!(render("[[=image :first]]"), "");
         assert_eq!(render("[[image :first-extra]]"), "");
         assert!(render("[[image :FIRST]]").contains("/local--resized-images/"));
+        assert_eq!(render("before [[image :first]] after"), "before after");
+        assert_eq!(
+            render(
+                "[[div class=\"case-r2-22\"]]\nbefore [[image :first]] after\n[[/div]]"
+            ),
+            "<div class=\"case-r2-22\">before after</div>",
+        );
+        assert_eq!(render("[[image :first]] after"), "after");
+        assert_eq!(
+            render(concat!(
+                "[[image *https://example.com/a.png link=\"#sec\"]]\n",
+                "[[image https://example.com/b.png link=\"#\"]]\n",
+                "[[image https://example.com/c.png link=\"*https://example.com/go\"]]",
+            ))
+            .trim_start_matches('\n'),
+            concat!(
+                "<a href=\"#sec\" target=\"_blank\"><img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\"></a><br />\n",
+                "<a href=\"javascript:;\"><img src=\"https://example.com/b.png\" alt=\"b.png\" class=\"image\"></a><br />\n",
+                "<a href=\"https://example.com/go\" target=\"_blank\"><img src=\"https://example.com/c.png\" alt=\"c.png\" class=\"image\"></a>",
+            ),
+        );
     }
 }

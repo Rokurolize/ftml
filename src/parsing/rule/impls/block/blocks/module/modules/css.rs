@@ -28,10 +28,28 @@ pub const MODULE_CSS: ModuleRule = ModuleRule {
     owns_opener_line: true,
 };
 
+fn css_module_output<'t>(
+    css: std::borrow::Cow<'t, str>,
+    show: bool,
+) -> ModuleParseOutput<'t> {
+    if show {
+        ModuleParseOutput::Elements(vec![
+            Element::Style(css.clone()),
+            Element::Code(crate::tree::CodeBlock {
+                contents: css,
+                language: Some(std::borrow::Cow::Borrowed("css")),
+                ..crate::tree::CodeBlock::default()
+            }),
+        ])
+    } else {
+        Element::Style(css).into()
+    }
+}
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &'t str,
-    _arguments: Arguments<'t>,
+    show: bool,
 ) -> ParseResult<'r, 't, ModuleParseOutput<'t>> {
     debug!("Parsing categories module");
     assert_module_name(&MODULE_CSS, name);
@@ -48,17 +66,20 @@ fn parse_fn<'r, 't>(
         return success_value(element.into(), Vec::new(), false);
     }
     let css = get_css_body_text(parser)?;
-    let element = Element::Style(css);
-    success_value(element.into(), Vec::new(), false)
+    success_value(css_module_output(css, show), Vec::new(), false)
 }
 
 fn parse_with_wikidot_boundary<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &'t str,
-    arguments: Arguments<'t>,
+    mut arguments: Arguments<'t>,
     opener_start: usize,
 ) -> ParseResult<'r, 't, ModuleParseOutput<'t>> {
     assert_module_name(&MODULE_CSS, name);
+    let show = parser.settings().layout.legacy()
+        && arguments
+            .get("show")
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
 
     if parser.settings().layout.legacy() {
         if parser.take_wikidot_module_empty_body() {
@@ -69,7 +90,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
             return ok!(false; ModuleParseOutput::Element(text!("")));
         }
         if parser.current().token == Token::InputEnd {
-            return parse_fn(parser, name, arguments);
+            return parse_fn(parser, name, show);
         }
         if !wikidot_css_body_starts_on_new_line(parser) {
             let source = parser.full_text().inner();
@@ -93,7 +114,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
                     {
                         parser.update(&next_probe);
                         return success_value(
-                            Element::Style(css).into(),
+                            css_module_output(css, show),
                             Vec::new(),
                             false,
                         );
@@ -121,7 +142,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
                                 nested_end_blocks,
                             )?;
                             return success_value(
-                                Element::Style(css).into(),
+                                css_module_output(css, show),
                                 Vec::new(),
                                 false,
                             );
@@ -137,7 +158,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
         }
     }
 
-    parse_fn(parser, name, arguments)
+    parse_fn(parser, name, show)
 }
 
 fn get_css_body_text<'r, 't>(
@@ -861,5 +882,37 @@ mod tests {
         assert!(!errors.is_empty());
         assert_eq!(output.body, "<p>[[module CSS]]</p>");
         assert!(output.styles.is_empty());
+    }
+
+    #[test]
+    fn wikidot_css_module_show_true_renders_highlighted_code_block() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(
+            "[[module CSS show=\"true\"]]\n.r5-show { color: green; }\n[[/module]]",
+        );
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            output.body,
+            "<div class=\"code\">\n<div class=\"hl-main\">\n<pre><span class=\"hl-identifier\">.r5-show</span><span class=\"hl-code\"> </span><span class=\"hl-brackets\">{</span><span class=\"hl-code\"> </span><span class=\"hl-reserved\">color:</span><span class=\"hl-code\"> </span><span class=\"hl-var\">green</span><span class=\"hl-code\">; </span><span class=\"hl-brackets\">}</span></pre></div>\n</div>",
+        );
+        assert_eq!(output.styles, vec![".r5-show{color:green}".to_owned()]);
+
+        let hidden_tok = crate::tokenize(
+            "[[module CSS show=\"false\"]]\n.r5-show { color: green; }\n[[/module]]",
+        );
+        let (hidden_tree, hidden_errors) =
+            crate::parse(&hidden_tok, &page_info, &settings).into();
+        let hidden_output = HtmlRender.render(&hidden_tree, &page_info, &settings);
+
+        assert!(hidden_errors.is_empty(), "{hidden_errors:#?}");
+        assert_eq!(hidden_output.body, "");
+        assert_eq!(
+            hidden_output.styles,
+            vec![".r5-show{color:green}".to_owned()],
+        );
     }
 }

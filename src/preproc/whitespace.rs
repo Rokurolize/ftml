@@ -922,7 +922,23 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
         *text = text.replace('\0', " ");
     }
 
+    let keep_terminal_empty_center_newline =
+        wikidot_compatibility && wikidot_ends_with_terminated_empty_center_line(text);
     replace!(TRAILING_NEWLINES);
+    if keep_terminal_empty_center_newline {
+        text.push('\n');
+    }
+}
+
+fn wikidot_ends_with_terminated_empty_center_line(text: &str) -> bool {
+    let trimmed = text.trim_end_matches('\n');
+    if trimmed.len() == text.len() {
+        return false;
+    }
+    let line_start = trimmed.rfind('\n').map_or(0, |index| index + 1);
+    trimmed[line_start..]
+        .strip_prefix("= ")
+        .is_some_and(|rest| rest.bytes().all(|byte| matches!(byte, b' ' | b'\t')))
 }
 
 fn normalize_wikidot_code_body_bytes(text: &mut String) {

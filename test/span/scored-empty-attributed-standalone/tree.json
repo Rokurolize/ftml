@@ -1,0 +1,24 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "span",
+                            "attributes": {
+                                "class": "x",
+                                "style": "display: none;"
+                            },
+                            "elements": []
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

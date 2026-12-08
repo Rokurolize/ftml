@@ -1,0 +1,22 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "color",
+                        "data": {
+                            "color": "white",
+                            "background": false,
+                            "elements": [],
+                            "attributes": {}
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

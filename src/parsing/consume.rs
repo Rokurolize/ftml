@@ -692,17 +692,34 @@ pub(crate) fn wikidot_trailing_raw_shape(
         return WikidotTrailingRawShape::Other;
     }
     let is_raw_line = |line: &str| line.trim_end_matches([' ', '\t']) == "@@@@";
+    let is_half_raw_line = |line: &str| line.trim_end_matches([' ', '\t']) == "@@";
+    let take_raw_unit = |lines: &mut std::iter::Rev<std::str::Lines<'_>>| -> bool {
+        match lines.next() {
+            Some(line) if is_raw_line(line) => true,
+            Some(line) if is_half_raw_line(line) => {
+                matches!(lines.next(), Some(prev) if is_half_raw_line(prev))
+            }
+            _ => false,
+        }
+    };
     let mut lines = before[..line_start].lines().rev();
     match lines.by_ref().find(|line| !line.trim().is_empty()) {
         Some(line) if is_raw_line(line) => {}
+        Some(line) if is_half_raw_line(line) => {
+            if !matches!(lines.next(), Some(prev) if is_half_raw_line(prev)) {
+                return WikidotTrailingRawShape::Other;
+            }
+        }
         _ => return WikidotTrailingRawShape::Other,
     }
-    match lines.next() {
-        Some(line) if is_raw_line(line) => match lines.next() {
-            Some(line) if is_raw_line(line) => WikidotTrailingRawShape::Other,
-            _ => WikidotTrailingRawShape::Pair,
-        },
-        _ => WikidotTrailingRawShape::Single,
+    if take_raw_unit(&mut lines) {
+        if take_raw_unit(&mut lines) {
+            WikidotTrailingRawShape::Other
+        } else {
+            WikidotTrailingRawShape::Pair
+        }
+    } else {
+        WikidotTrailingRawShape::Single
     }
 }
 

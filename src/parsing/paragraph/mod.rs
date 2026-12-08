@@ -2051,6 +2051,13 @@ fn wikidot_previous_line_has_no_trailing_space(parser: &Parser<'_, '_>) -> bool 
 fn wikidot_empty_raw_line_kind(
     parser: &Parser<'_, '_>,
 ) -> Option<WikidotEmptyRawLineKind> {
+    let token_at = |offset: usize| -> Option<&ExtractedToken<'_>> {
+        if offset == 0 {
+            Some(parser.current())
+        } else {
+            parser.look_ahead(offset - 1)
+        }
+    };
     let boundary = |token: Option<&ExtractedToken<'_>>| {
         token.is_some_and(|token| {
             matches!(
@@ -2059,29 +2066,35 @@ fn wikidot_empty_raw_line_kind(
             )
         })
     };
-    if !(parser.settings().layout.legacy()
-        && parser.start_of_line()
-        && parser.current().token == Token::Raw
-        && parser
-            .look_ahead(0)
-            .is_some_and(|token| token.token == Token::Raw))
-    {
+    let empty_raw_end = |start: usize| -> Option<usize> {
+        if !token_at(start).is_some_and(|token| token.token == Token::Raw) {
+            return None;
+        }
+        if token_at(start + 1).is_some_and(|token| token.token == Token::Raw) {
+            return Some(start + 2);
+        }
+        if token_at(start + 1).is_some_and(|token| token.token == Token::LineBreak)
+            && token_at(start + 2).is_some_and(|token| token.token == Token::Raw)
+        {
+            return Some(start + 3);
+        }
+        None
+    };
+    if !(parser.settings().layout.legacy() && parser.start_of_line()) {
         return None;
     }
-    if boundary(parser.look_ahead(1)) {
+    let first_end = empty_raw_end(0)?;
+    if boundary(token_at(first_end)) {
         return Some(WikidotEmptyRawLineKind::Complete);
     }
-    (parser
-        .look_ahead(1)
+    if token_at(first_end)
         .is_some_and(|token| token.token == Token::Whitespace && token.slice == " ")
-        && parser
-            .look_ahead(2)
-            .is_some_and(|token| token.token == Token::Raw)
-        && parser
-            .look_ahead(3)
-            .is_some_and(|token| token.token == Token::Raw)
-        && boundary(parser.look_ahead(4)))
-    .then_some(WikidotEmptyRawLineKind::Paired)
+        && let Some(second_end) = empty_raw_end(first_end + 1)
+        && boundary(token_at(second_end))
+    {
+        return Some(WikidotEmptyRawLineKind::Paired);
+    }
+    None
 }
 
 fn wikidot_comment_chain_occupied(

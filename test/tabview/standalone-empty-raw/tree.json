@@ -1,0 +1,13 @@
+{
+    "elements": [
+        {
+            "element": "tab-view",
+            "data": [
+                {
+                    "label": "t",
+                    "elements": []
+                }
+            ]
+        }
+    ]
+}

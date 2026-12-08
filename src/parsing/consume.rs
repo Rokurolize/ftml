@@ -2077,12 +2077,8 @@ where
 
     let token = parser.current().token;
     let slice = parser.current().slice;
-    let multi_space_after_digit = token == Token::Whitespace
-        && parser.settings().layout.legacy()
-        && slice.len() > 1
-        && parser.current().span.start > 0
-        && parser.full_text().inner().as_bytes()[parser.current().span.start - 1]
-            .is_ascii_digit();
+    let multi_space_typography_boundary =
+        wikidot_multispace_needs_typography_boundary(parser);
     let trailing_whitespace = token == Token::Whitespace
         && matches!(
             parser.look_ahead(0).map(|next| next.token),
@@ -2112,7 +2108,7 @@ where
     } else if trailing_whitespace && !keep_trailing_space {
         Ok(Some(Elements::None))
     } else if token == Token::Whitespace {
-        if multi_space_after_digit {
+        if multi_space_typography_boundary {
             Ok(Some(Elements::Multiple(vec![
                 Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
                 text!(" "),
@@ -2123,6 +2119,59 @@ where
     } else {
         Ok(Some(text!(slice).into()))
     }
+}
+
+pub(crate) fn wikidot_multispace_needs_typography_boundary(
+    parser: &Parser<'_, '_>,
+) -> bool {
+    let current = parser.current();
+    if current.token != Token::Whitespace
+        || !parser.settings().layout.legacy()
+        || current.slice.len() <= 1
+        || current.span.start == 0
+    {
+        return false;
+    }
+    let bytes = parser.full_text().inner().as_bytes();
+    let previous = bytes[current.span.start - 1];
+    previous.is_ascii_digit()
+        || (previous == b'.'
+            && bytes.get(current.span.end) == Some(&b'.')
+            && (spaced_dot_tail(bytes, current.span.end)
+                || spaced_dot_head(bytes, current.span.start - 1)))
+}
+
+fn spaced_dot_tail(bytes: &[u8], dot: usize) -> bool {
+    if bytes.get(dot) != Some(&b'.') {
+        return false;
+    }
+    let mut index = dot + 1;
+    if !bytes
+        .get(index)
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        return false;
+    }
+    while bytes
+        .get(index)
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        index += 1;
+    }
+    bytes.get(index) == Some(&b'.')
+}
+
+fn spaced_dot_head(bytes: &[u8], dot: usize) -> bool {
+    let Some(mut index) = dot.checked_sub(1) else {
+        return false;
+    };
+    if !matches!(bytes.get(index), Some(b' ' | b'\t')) {
+        return false;
+    }
+    while index > 0 && matches!(bytes.get(index - 1), Some(b' ' | b'\t')) {
+        index -= 1;
+    }
+    index > 0 && bytes.get(index - 1) == Some(&b'.')
 }
 
 fn wikidot_trailing_space_after_scored_alias_close(parser: &Parser<'_, '_>) -> bool {

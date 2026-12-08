@@ -1,0 +1,24 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "link",
+                        "data": {
+                            "type": "direct",
+                            "link": "https://example.com",
+                            "label": {
+                                "text": "Dear Dr..."
+                            },
+                            "target": "new-tab"
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

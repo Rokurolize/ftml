@@ -1646,6 +1646,16 @@ fn collect_link_ranges(
                     ranges.push(start..token.span.end);
                 }
             }
+            Token::LeftBracketAnchor => {
+                single_start = Some(token.span.start);
+            }
+            Token::LeftBracketStar
+                if tokens
+                    .get(index + 1)
+                    .is_some_and(|next| next.token == Token::Url) =>
+            {
+                single_start = Some(token.span.start);
+            }
             Token::LeftBracket
                 if tokens.get(index + 1).is_some_and(|next| {
                     next.token == Token::Url

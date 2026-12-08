@@ -20,10 +20,10 @@ use crate::parsing::collect::{
 use crate::parsing::condition::ParseCondition;
 use crate::tree::{
     ExplicitGalleryBody, Gallery, GalleryArgument, GalleryEntry, GalleryLineCloser,
-    GallerySelection, gallery_body_start, gallery_head_end, match_gallery_closer_line,
-    next_gallery_line, parse_explicit_gallery_entries, parse_gallery_entry,
-    parse_gallery_entry_owned, parse_gallery_entry_strict, parse_gallery_head_arguments,
-    parse_raw_explicit_entry,
+    GallerySelection, gallery_body_start, gallery_head_end, gallery_head_end_wikidot,
+    match_gallery_closer_line, next_gallery_line, parse_explicit_gallery_entries,
+    parse_gallery_entry, parse_gallery_entry_owned, parse_gallery_entry_strict,
+    parse_gallery_head_arguments, parse_raw_explicit_entry,
 };
 use std::borrow::Cow;
 
@@ -50,6 +50,10 @@ fn parse_fn<'r, 't>(
     assert_block_name(&BLOCK_GALLERY, name);
 
     let source = parser.full_text().inner();
+    if parser.settings().layout.legacy() && parser.wikidot_break_join_head(opener_start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     if !gallery_owns_physical_line(
         source,
         opener_start,
@@ -115,13 +119,17 @@ fn parse_fn<'r, 't>(
         }
     }
 
-    let relative_head_end = gallery_head_end(&source[opener_start..])
-        .ok_or_else(|| parser.make_err(ParseErrorKind::BlockMissingCloseBrackets))?;
+    let wikidot = parser.settings().layout.legacy();
+    let relative_head_end = if wikidot {
+        gallery_head_end_wikidot(&source[opener_start..])
+    } else {
+        gallery_head_end(&source[opener_start..])
+    }
+    .ok_or_else(|| parser.make_err(ParseErrorKind::BlockMissingCloseBrackets))?;
     let head_end = opener_start + relative_head_end;
     if range_has_non_authored(parser, opener_start..head_end) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let wikidot = parser.settings().layout.legacy();
     let arguments =
         parse_gallery_head_arguments(&source[opener_start..head_end], wikidot)
             .ok_or_else(|| parser.make_err(ParseErrorKind::BlockMalformedArguments))?;
@@ -300,9 +308,18 @@ fn finish_gallery<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let source = parser.full_text().inner();
     let snapshot = parser.clone();
-    let _ = parser.get_head_map_with_body_start_wikidot(&BLOCK_GALLERY, in_head)?;
-
     let wikidot = parser.settings().layout.legacy();
+    if parser
+        .get_head_map_with_body_start_wikidot(&BLOCK_GALLERY, in_head)
+        .is_err()
+    {
+        if !wikidot {
+            return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
+        }
+        parser.update(&snapshot);
+        normalize_degraded_position(parser, &snapshot, source, head_end);
+    }
+
     let residual_opener_bracket = source[head_end..].starts_with(']');
     let fused_opener = !known_unfused
         && (residual_opener_bracket || source[opener_start..head_end].ends_with("]]]"));
@@ -462,7 +479,7 @@ fn finish_gallery<'r, 't>(
                 return Ok(success);
             }
             parser.mark_wikidot_mixed_paragraph_ownership();
-        } else if wikidot && gallery_line_continues(source, bracket_end) {
+        } else if wikidot {
             parser.mark_wikidot_mixed_paragraph_ownership();
         }
         ok!(Elements::Multiple(elements))
@@ -480,13 +497,6 @@ fn gallery_following_line_blank(source: &str, terminator: usize) -> bool {
         index += 1;
     }
     matches!(bytes.get(index), Some(b'\r' | b'\n'))
-}
-
-fn gallery_line_continues(source: &str, start: usize) -> bool {
-    source[start..]
-        .lines()
-        .next()
-        .is_some_and(|line| !line.trim().is_empty())
 }
 
 fn normalize_degraded_position<'r, 't>(

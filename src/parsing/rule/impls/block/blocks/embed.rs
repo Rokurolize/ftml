@@ -85,7 +85,17 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
 
     parser.get_head_map_with_body_start_wikidot(rule, in_head)?;
 
+    let body_start = parser.current().span.start;
     let body = parser.get_body_text(rule)?;
+    let body = if parser
+        .fused_name_residual()
+        .is_some_and(|position| position <= body_start)
+    {
+        parser.clear_fused_name_residual();
+        Cow::Owned(format!("]{body}"))
+    } else {
+        body
+    };
     match wikidot_embed_body(&body) {
         WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(embed)),
         WikidotEmbedBody::Suppressed => ok!(false; Elements::None),

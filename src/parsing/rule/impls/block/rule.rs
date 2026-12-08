@@ -831,12 +831,21 @@ where
             .inner()
             .get(opener_start..)
             .is_some_and(|source| {
-                source
-                    .get(.."[[embedvideo]]]".len())
-                    .is_some_and(|opener| opener.eq_ignore_ascii_case("[[embedvideo]]]"))
-                    || source
-                        .get(.."[[gallery]]]".len())
-                        .is_some_and(|opener| opener.eq_ignore_ascii_case("[[gallery]]]"))
+                [
+                    "[[code]]]",
+                    "[[html]]]",
+                    "[[embed]]]",
+                    "[[embedaudio]]]",
+                    "[[embedvideo]]]",
+                    "[[gallery]]]",
+                    "[[social]]]",
+                ]
+                .iter()
+                .any(|prefix| {
+                    source
+                        .get(..prefix.len())
+                        .is_some_and(|opener| opener.eq_ignore_ascii_case(prefix))
+                })
             });
     let super::BlockHeadName {
         name,
@@ -844,6 +853,7 @@ where
         had_segment: segment,
     } = if residual_block_opener {
         let (name, in_head) = parser.get_wikidot_block_name_with_residual_opener()?;
+        parser.note_fused_name_residual(parser.current().span.start);
         super::BlockHeadName {
             name: Cow::Borrowed(name),
             in_head,

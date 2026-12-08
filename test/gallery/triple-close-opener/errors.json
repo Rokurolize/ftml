@@ -1,0 +1,29 @@
+[
+    {
+        "token": "input-end",
+        "rule": "block",
+        "span": [
+            12,
+            12
+        ],
+        "kind": "end-of-input"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            0,
+            2
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-link",
+        "rule": "fallback",
+        "span": [
+            9,
+            12
+        ],
+        "kind": "no-rules-match"
+    }
+]

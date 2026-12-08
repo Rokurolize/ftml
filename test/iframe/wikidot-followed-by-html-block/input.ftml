@@ -1,0 +1,5 @@
+[[iframe https://example.com]]
+[[html]]<b>hi</b>[[/html]]
+
+[[iframe https://example.com]]
+[[html class="box"]]<b>hi</b>[[/html]]

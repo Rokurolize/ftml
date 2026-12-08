@@ -11765,6 +11765,18 @@ where
             return Err(self.make_err(ParseErrorKind::BlockMissingName));
         }
 
+        let mut seen_vertical_control = false;
+        loop {
+            if self.at_wikidot_vertical_control_remainder() {
+                self.step()?;
+                seen_vertical_control = true;
+            } else if seen_vertical_control && self.current().token == Token::Whitespace {
+                self.step()?;
+            } else {
+                break;
+            }
+        }
+
         let closes = [
             ParseCondition::current(Token::Whitespace),
             ParseCondition::current(Token::RightBlock),

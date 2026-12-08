@@ -221,7 +221,7 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
         } else if rest.starts_with("**") {
             bold = !bold;
             index += 2;
-        } else if rest.starts_with("//") {
+        } else if rest.starts_with("//") && (index == 0 || bytes[index - 1] != b':') {
             italics = !italics;
             index += 2;
         } else if rest.starts_with("__") {

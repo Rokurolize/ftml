@@ -1002,6 +1002,12 @@ where
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                 );
             let ends_with_explicit_list = elements_end_with_explicit_list(&elements);
+            let post_list_blank_break = elements_start_with_header_container(&elements)
+                && elements_end_with_explicit_list_break(&elements)
+                && !matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                );
             let list_follower_wrap = parser.take_wikidot_post_list_follower_wrap();
             if ends_with_explicit_list {
                 stack.set_wikidot_post_list_follower_wrap_armed(
@@ -1192,6 +1198,9 @@ where
             }
             if list_has_same_line_residual || hoisted_list_same_line_residual {
                 stack.mark_next_unwrapped_after_block();
+            }
+            if post_list_blank_break {
+                stack.mark_paragraph_break_separated();
             }
             // L85: live leaves same-para text after an explicit list bare
             // (cross `G`, closeout `E`); the skipped post-list break leaves
@@ -1905,6 +1914,36 @@ fn elements_end_with_explicit_list(elements: &Elements<'_>) -> bool {
         Elements::Multiple(elements) => elements.last().is_some_and(is_explicit),
         Elements::None => false,
     }
+}
+
+fn elements_end_with_explicit_list_break(elements: &Elements<'_>) -> bool {
+    match elements {
+        Elements::Multiple(elements) => matches!(
+            elements.as_slice(),
+            [
+                ..,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                },
+                Element::LineBreak,
+            ]
+        ),
+        _ => false,
+    }
+}
+
+fn elements_start_with_header_container(elements: &Elements<'_>) -> bool {
+    let first = match elements {
+        Elements::Single(element) => Some(element),
+        Elements::Multiple(elements) => elements.first(),
+        Elements::None => None,
+    };
+    matches!(
+        first,
+        Some(Element::Container(container))
+            if matches!(container.ctype(), crate::tree::ContainerType::Header(_))
+    )
 }
 
 /// fr73: whether a consumed batch is (or contains) the pair whose rule

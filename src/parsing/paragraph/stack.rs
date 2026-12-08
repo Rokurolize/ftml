@@ -1295,6 +1295,11 @@ impl<'t> ParagraphStack<'t> {
         self.current_run.unwrapped_after_block_line = true;
     }
 
+    #[inline]
+    pub(crate) fn mark_paragraph_break_separated(&mut self) {
+        self.paragraph_break_since_element = true;
+    }
+
     pub(crate) fn mark_crossed_collapsible_tail(&mut self) {
         if self.wikidot {
             self.crossed_collapsible_tail = true;

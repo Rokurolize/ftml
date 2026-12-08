@@ -123,12 +123,14 @@ fn try_consume_fn<'r, 't>(
         }
         parser.step()?;
     }
+    if body.trim().is_empty() {
+        return ok!(Elements::None);
+    }
     if !crate::wikidot_raw_escape::raw_escapes(body).is_empty() {
         return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
     }
     let opaque_body = matches!(body, "**" | "//" | "__" | "^^" | ",," | "{{")
         || (!body.is_empty() && body.bytes().all(|byte| byte == b'-'))
-        || body.trim().is_empty()
         || body.contains("...")
         || body.contains(". . .")
         || !crate::preproc::typography::wikidot_nbsp_space_positions(body).is_empty();
@@ -159,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn raw_escapes_take_precedence_over_rawold_and_whitespace_body_keeps_paragraph() {
+    fn raw_escapes_take_precedence_over_rawold_and_whitespace_body_renders_empty() {
         assert_eq!(wikidot_code_token_body_end("``@<``>@", 0), None);
         assert_eq!(wikidot_code_token_body_end("``@@``@@", 0), None);
         assert_eq!(
@@ -170,7 +172,7 @@ mod tests {
             render_wikidot("``@@``@@"),
             "<p>``<span style=\"white-space: pre-wrap;\">``</span></p>"
         );
-        assert_eq!(render_wikidot("`` ``"), "<p> </p>");
-        assert_eq!(render_wikidot("``  ``"), "<p>  </p>");
+        assert_eq!(render_wikidot("`` ``"), "");
+        assert_eq!(render_wikidot("``  ``"), "");
     }
 }

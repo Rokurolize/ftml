@@ -192,6 +192,16 @@ fn render_text_with_recovery(input: &str) -> String {
     TextRender.render(&tree, &page_info, &settings)
 }
 
+fn render_html_with_recovery(input: &str) -> String {
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut source = input.to_owned();
+    ftml::preprocess_for_layout(&mut source, settings.layout);
+    let tokens = ftml::tokenize(&source);
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    HtmlRender.render(&tree, &page_info, &settings).body
+}
+
 #[test]
 fn complete_live_matrix_matches_parser_function_owned_acceptance() {
     let matrix: serde_json::Value = serde_json::from_str(include_str!(
@@ -486,5 +496,216 @@ fn expr_comparison_unary_and_trailing_operators_match_live_wikidot() {
     ] {
         let (_, html) = render(source);
         assert_eq!(html, expected, "{source:?}");
+    }
+}
+
+#[test]
+fn expr_constants_overflow_implicit_mul_and_diagnostics_match_live_wikidot() {
+    let huge_literal = "9".repeat(310);
+    let huge_expr = format!("[[#expr {huge_literal}]]");
+    let huge_rhs_expr = format!("[[#expr 1 + {huge_literal}]]");
+
+    for (source, expected) in [
+        ("[[#expr PI]]", "<p>3.14159265359</p>"),
+        ("[[#expr 2*PI]]", "<p>6.28318530718</p>"),
+        (
+            "[[#expr PI(2)]]",
+            "<p>run-time error: undefined function &quot;PI&quot;</p>",
+        ),
+        (
+            "[[#ifexpr PI > 3 | T1 | F1]] ; [[#ifexpr TRUE | T2 | F2]] ; [[#ifexpr FALSE | T3 | F3]]",
+            "<p>T1 ; run-time error: undefined constant &quot;TRUE&quot; ; run-time error: undefined constant &quot;FALSE&quot;</p>",
+        ),
+        (
+            "[[#ifexpr 10^400 | T | F]] ; [[#expr 10^400]] ; [[#ifexpr 1e400 | T2 | F2]] ; [[#expr 1e400]]",
+            "<p>T ; INF ; run-time error: undefined constant &quot;e400&quot; ; run-time error: undefined constant &quot;e400&quot;</p>",
+        ),
+        (huge_expr.as_str(), "<p>INF</p>"),
+        (huge_rhs_expr.as_str(), "<p>INF</p>"),
+        ("[[#expr -10^400]]", "<p>INF</p>"),
+        ("[[#ifexpr -10^400 | T | F]]", "<p>T</p>"),
+        ("[[#expr 10^400 - 10^400]]", "<p>NAN</p>"),
+        ("[[#ifexpr 10^400 - 10^400 | T | F]]", "<p>T</p>"),
+        ("[[#ifexpr 2(3) == 6 | T | F]]", "<p>T</p>"),
+        ("[[#ifexpr (2)(3) == 6 | T | F]]", "<p>T</p>"),
+        ("[[#expr 2(3)]]", "<p>6</p>"),
+        ("[[#expr (2)(3)]]", "<p>6</p>"),
+        ("[[#expr 2 (3)]]", "<p>6</p>"),
+        ("[[#expr (2)3]]", "<p>6</p>"),
+        ("[[#expr 2(3)^2]]", "<p>18</p>"),
+        ("[[#expr 12/2(3)]]", "<p>18</p>"),
+        ("[[#expr -2(3)]]", "<p>-6</p>"),
+        ("[[#expr abs(-2)(3)]]", "<p>6</p>"),
+        ("[[#expr 2(PI)]]", "<p>6.28318530718</p>"),
+        (
+            "[[#ifexpr (1 + 2 | yes | no]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#expr (1 + 2]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#expr 1 + (2]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#expr 1 < (2]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#expr abs(1]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#expr abs(]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#expr 1 + abs(2]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#expr (]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#expr ((1+2)]]",
+            "<p>parser error: incorrect nesting of `(` and `)`</p>",
+        ),
+        (
+            "[[#ifexpr 1 + 2) | yes | no]]",
+            "<p>parser error: unexpected token `)`</p>",
+        ),
+        ("[[#expr )]]", "<p>parser error: unexpected token `)`</p>"),
+        (
+            "[[#expr (1+2))+3]]",
+            "<p>parser error: unexpected token `)`</p>",
+        ),
+        ("[[#expr ()]]", ""),
+        (
+            "[[#expr 1 + ()]]",
+            "<p>run-time error: too few parameters for operator &quot;+&quot; (2 -&gt; 1)</p>",
+        ),
+        (
+            "[[#ifexpr 1 + @ | yes | no]]",
+            "<p>syntax error near `@`</p>",
+        ),
+        (
+            "[[#ifexpr 1 + \"a\" | yes | no]]",
+            "<p>syntax error near `&quot;a&quot;`</p>",
+        ),
+        (
+            "[[#expr 1 + \"a\"]]",
+            "<p>syntax error near `&quot;a&quot;`</p>",
+        ),
+        ("[[#expr 1 - @]]", "<p>syntax error near `@`</p>"),
+        ("[[#expr 1 < @]]", "<p>syntax error near `@`</p>"),
+        ("[[#expr 1 && @]]", "<p>syntax error near `@`</p>"),
+        ("[[#expr + @]]", "<p>syntax error near `@`</p>"),
+        (
+            "[[#ifexpr + | yes | no]]",
+            "<p>run-time error: too few parameters for operator &quot;+&quot; (1 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr -]]",
+            "<p>run-time error: too few parameters for operator &quot;-&quot; (1 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr !]]",
+            "<p>run-time error: too few parameters for operator &quot;!&quot; (1 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr *]]",
+            "<p>run-time error: too few parameters for operator &quot;*&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr /]]",
+            "<p>run-time error: too few parameters for operator &quot;/&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr %]]",
+            "<p>run-time error: too few parameters for operator &quot;%&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr ^]]",
+            "<p>run-time error: too few parameters for operator &quot;^&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr &&]]",
+            "<p>run-time error: too few parameters for operator &quot;&amp;&amp;&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr <]]",
+            "<p>run-time error: too few parameters for operator &quot;&lt;&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr ==]]",
+            "<p>run-time error: too few parameters for operator &quot;==&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#ifexpr %%rating%% | yes | no]]",
+            "<p>run-time error: too few parameters for operator &quot;%&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr %%rating%%]]",
+            "<p>run-time error: too few parameters for operator &quot;%&quot; (2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr abs()]]",
+            "<p>run-time error: too few arguments for function &quot;abs&quot;(1 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr min()]]",
+            "<p>run-time error: too few arguments for function &quot;min&quot;(2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr max()]]",
+            "<p>run-time error: too few arguments for function &quot;max&quot;(2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr unknown()]]",
+            "<p>run-time error: undefined function &quot;unknown&quot;</p>",
+        ),
+        (
+            "[[#expr 1 + abs()]]",
+            "<p>run-time error: too few arguments for function &quot;abs&quot;(1 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr 1 + min()]]",
+            "<p>run-time error: too few arguments for function &quot;min&quot;(2 -&gt; 0)</p>",
+        ),
+        (
+            "[[#expr 1 + unknown()]]",
+            "<p>run-time error: undefined function &quot;unknown&quot;</p>",
+        ),
+    ] {
+        let (_, html) = render(source);
+        assert_eq!(html, expected, "{source:?}");
+    }
+
+    assert_eq!(
+        render_html_with_recovery("[[#expr ||]]"),
+        "<p>run-time error: too few parameters for operator &quot;||&quot; (2 -&gt; 0)</p>",
+    );
+}
+
+#[test]
+fn expr_resource_limits_remain_literal_both_bare_and_on_rhs() {
+    let deep_parens = format!("{}1{}", "(".repeat(129), ")".repeat(129));
+    let many_adds = format!("{}1", "1+".repeat(513));
+    let many_cmps = format!("{}2", "1<".repeat(513));
+
+    for source in [
+        format!("[[#expr {deep_parens}]]"),
+        format!("[[#expr 1 + {deep_parens}]]"),
+        format!("[[#expr {many_adds}]]"),
+        format!("[[#expr {many_cmps}]]"),
+    ] {
+        assert_eq!(
+            ftml::resolve_wikidot_parser_functions(&source),
+            source,
+            "{source}",
+        );
     }
 }

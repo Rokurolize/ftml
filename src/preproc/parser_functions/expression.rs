@@ -27,9 +27,14 @@ const MAX_PARENTHESES: usize = 128;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ExpressionError {
     Invalid,
+    ResourceLimit,
+    MissingOperand,
+    EmptyParens,
+    UnclosedParenthesis,
+    UnexpectedRightParen,
     UndefinedConstant(String),
     UndefinedFunction(String),
-    TooFewParameters(&'static str),
+    TooFewParameters(&'static str, usize, usize),
     TooFewArguments(String, usize, usize),
     TooManyArguments(String, usize, usize),
     MisplacedComma,
@@ -42,15 +47,24 @@ pub(super) enum ExpressionError {
 impl ExpressionError {
     pub(super) fn runtime_message(&self) -> Option<String> {
         match self {
-            Self::Invalid => None,
+            Self::Invalid
+            | Self::ResourceLimit
+            | Self::MissingOperand
+            | Self::EmptyParens => None,
+            Self::UnclosedParenthesis => {
+                Some("parser error: incorrect nesting of `(` and `)`".to_owned())
+            }
+            Self::UnexpectedRightParen => {
+                Some("parser error: unexpected token `)`".to_owned())
+            }
             Self::UndefinedConstant(name) => {
                 Some(format!(r#"run-time error: undefined constant "{name}""#))
             }
             Self::UndefinedFunction(name) => {
                 Some(format!(r#"run-time error: undefined function "{name}""#))
             }
-            Self::TooFewParameters(operator) => Some(format!(
-                r#"run-time error: too few parameters for operator "{operator}" (2 -> 1)"#,
+            Self::TooFewParameters(operator, expected, actual) => Some(format!(
+                r#"run-time error: too few parameters for operator "{operator}" ({expected} -> {actual})"#,
             )),
             Self::TooFewArguments(function, expected, actual) => Some(format!(
                 r#"run-time error: too few arguments for function "{function}"({expected} -> {actual})"#,
@@ -102,7 +116,7 @@ pub(super) fn evaluate(
     options: WikidotParserFunctionOptions,
 ) -> Result<Value, ExpressionError> {
     if expression.len() > MAX_EXPRESSION_BYTES {
-        return Err(ExpressionError::Invalid);
+        return Err(ExpressionError::ResourceLimit);
     }
     if !expression.is_ascii() {
         return Err(ExpressionError::SyntaxNear(expression.to_owned()));
@@ -117,6 +131,21 @@ pub(super) fn evaluate(
     };
     let result = match parser.parse_or() {
         Ok(value) => value,
+        Err(ExpressionError::EmptyParens) if parser.at_eof() => Value::Null,
+        Err(ExpressionError::EmptyParens) => {
+            return Err(ExpressionError::Invalid);
+        }
+        Err(ExpressionError::MissingOperand) => {
+            parser.skip_space();
+            if let Some(operator) = parser.peek_binary_operator() {
+                return Err(ExpressionError::TooFewParameters(operator, 2, 0));
+            }
+            let tail = syntax_tail(expression, parser.offset);
+            if tail.is_empty() {
+                return Err(ExpressionError::Invalid);
+            }
+            return Err(ExpressionError::SyntaxNear(tail));
+        }
         Err(ExpressionError::Invalid) => {
             let tail = syntax_tail(expression, parser.offset);
             if tail.is_empty() {
@@ -130,6 +159,9 @@ pub(super) fn evaluate(
     if parser.offset != parser.input.len() {
         let tail = syntax_tail(expression, parser.offset);
         let tail_ref = tail.as_str();
+        if tail_ref.starts_with(')') {
+            return Err(ExpressionError::UnexpectedRightParen);
+        }
         if tail_ref.starts_with(',') && is_safe_error_tail(tail_ref) {
             return Err(ExpressionError::MisplacedComma);
         }
@@ -140,9 +172,6 @@ pub(super) fn evaluate(
             return Err(ExpressionError::UndefinedConstant(identifier.to_owned()));
         }
         return Err(ExpressionError::SyntaxNear(tail));
-    }
-    if matches!(result, Value::Number(value) if !value.is_finite()) {
-        return Err(ExpressionError::Invalid);
     }
     Ok(result)
 }
@@ -200,7 +229,7 @@ impl ExpressionParser<'_> {
         let mut value = self.parse_and()?;
         while self.consume("||") {
             self.operation()?;
-            let right = self.parse_and()?;
+            let right = self.operator_rhs("||", Self::parse_and)?;
             value = Value::Boolean(truthy(value) || truthy(right));
         }
         Ok(value)
@@ -210,7 +239,7 @@ impl ExpressionParser<'_> {
         let mut value = self.parse_comparison()?;
         while self.consume("&&") {
             self.operation()?;
-            let right = self.parse_comparison()?;
+            let right = self.operator_rhs("&&", Self::parse_comparison)?;
             value = Value::Boolean(truthy(value) && truthy(right));
         }
         Ok(value)
@@ -225,18 +254,7 @@ impl ExpressionParser<'_> {
             return Ok(left);
         };
         self.operation()?;
-        let right = match self.parse_comparison() {
-            Ok(value) => value,
-            Err(ExpressionError::Invalid)
-                if operator == "==" && self.remaining().starts_with('=') =>
-            {
-                return Err(ExpressionError::SyntaxNear(self.remaining().to_owned()));
-            }
-            Err(ExpressionError::Invalid) => {
-                return Err(ExpressionError::TooFewParameters(operator));
-            }
-            Err(error) => return Err(error),
-        };
+        let right = self.operator_rhs(operator, Self::parse_comparison)?;
         let left = left.number();
         let right = right.number();
         let result = match operator {
@@ -271,6 +289,7 @@ impl ExpressionParser<'_> {
     fn parse_multiplicative(&mut self) -> Result<Value, ExpressionError> {
         let mut value = self.parse_power()?;
         loop {
+            let prev_is_rparen = self.offset > 0 && self.input[self.offset - 1] == b')';
             if self.consume("*") {
                 self.operation()?;
                 let right = self.operator_rhs("*", Self::parse_power)?;
@@ -305,6 +324,10 @@ impl ExpressionParser<'_> {
                 } else {
                     value = Value::Number(value.number().trunc() % divisor);
                 }
+            } else if self.starts_implicit_multiplication(prev_is_rparen) {
+                self.operation()?;
+                let right = self.operator_rhs("*", Self::parse_power)?;
+                value = Value::Number(value.number() * right.number());
             } else {
                 return Ok(value);
             }
@@ -324,13 +347,13 @@ impl ExpressionParser<'_> {
     fn parse_unary(&mut self) -> Result<Value, ExpressionError> {
         if self.consume("+") {
             self.operation()?;
-            Ok(Value::Number(self.parse_unary()?.number()))
+            Ok(Value::Number(self.unary_operand("+")?.number()))
         } else if self.consume("-") {
             self.operation()?;
-            Ok(Value::Number(-self.parse_unary()?.number()))
+            Ok(Value::Number(-self.unary_operand("-")?.number()))
         } else if self.consume("!") {
             self.operation()?;
-            Ok(Value::Number(f64::from(!truthy(self.parse_unary()?))))
+            Ok(Value::Number(f64::from(!truthy(self.unary_operand("!")?))))
         } else {
             self.parse_primary()
         }
@@ -340,25 +363,69 @@ impl ExpressionParser<'_> {
         if self.consume("(") {
             self.parentheses += 1;
             if self.parentheses > MAX_PARENTHESES {
-                return Err(ExpressionError::Invalid);
+                return Err(ExpressionError::ResourceLimit);
             }
-            let value = self.parse_or()?;
+            if self.consume(")") {
+                self.parentheses -= 1;
+                return Err(ExpressionError::EmptyParens);
+            }
+            if self.at_eof() {
+                return Err(ExpressionError::UnclosedParenthesis);
+            }
+            let value = match self.parse_or() {
+                Ok(value) => value,
+                Err(ExpressionError::EmptyParens) if self.consume(")") => {
+                    self.parentheses -= 1;
+                    return Err(ExpressionError::EmptyParens);
+                }
+                Err(ExpressionError::MissingOperand) if self.at_eof() => {
+                    return Err(ExpressionError::UnclosedParenthesis);
+                }
+                Err(error) => return Err(error),
+            };
             if !self.consume(")") {
-                return Err(ExpressionError::Invalid);
+                return Err(self.unclosed_paren_error());
             }
             self.parentheses -= 1;
             return Ok(value);
         }
 
         self.skip_space();
-        if self
-            .input
-            .get(self.offset)
-            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
-        {
+        let Some(&byte) = self.input.get(self.offset) else {
+            return Err(ExpressionError::MissingOperand);
+        };
+        if byte == b')' {
+            if self.parentheses == 0 {
+                return Err(ExpressionError::UnexpectedRightParen);
+            }
+            return Err(ExpressionError::MissingOperand);
+        }
+        if byte == b',' {
+            return Err(ExpressionError::MissingOperand);
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' {
             return self.parse_function();
         }
-        self.parse_number()
+        if byte.is_ascii_digit()
+            || (byte == b'.'
+                && self
+                    .input
+                    .get(self.offset + 1)
+                    .is_some_and(u8::is_ascii_digit))
+        {
+            return self.parse_number();
+        }
+        if byte == b'.' {
+            self.offset += 1;
+            return Err(ExpressionError::Invalid);
+        }
+        if self.peek_binary_operator().is_some() {
+            return Err(ExpressionError::MissingOperand);
+        }
+        Err(ExpressionError::SyntaxNear(syntax_tail(
+            self.remaining(),
+            0,
+        )))
     }
 
     fn parse_function(&mut self) -> Result<Value, ExpressionError> {
@@ -382,6 +449,9 @@ impl ExpressionParser<'_> {
             return Ok(Value::Null);
         }
         if !self.consume("(") {
+            if name == b"PI" {
+                return Ok(Value::Number(std::f64::consts::PI));
+            }
             return Err(ExpressionError::UndefinedConstant(
                 String::from_utf8_lossy(name).into_owned(),
             ));
@@ -389,14 +459,23 @@ impl ExpressionParser<'_> {
 
         self.parentheses += 1;
         if self.parentheses > MAX_PARENTHESES {
-            return Err(ExpressionError::Invalid);
+            return Err(ExpressionError::ResourceLimit);
         }
-        let mut arguments = vec![self.parse_or()?];
-        while self.consume(",") {
-            arguments.push(self.parse_or()?);
-        }
+        let mut arguments = Vec::new();
         if !self.consume(")") {
-            return Err(ExpressionError::Invalid);
+            if self.at_eof() {
+                return Err(ExpressionError::UnclosedParenthesis);
+            }
+            arguments.push(self.parse_function_arg()?);
+            while self.consume(",") {
+                if self.at_eof() {
+                    return Err(ExpressionError::UnclosedParenthesis);
+                }
+                arguments.push(self.parse_function_arg()?);
+            }
+            if !self.consume(")") {
+                return Err(self.unclosed_paren_error());
+            }
         }
         self.parentheses -= 1;
         self.operation()?;
@@ -457,7 +536,6 @@ impl ExpressionParser<'_> {
         std::str::from_utf8(&self.input[start..self.offset])
             .ok()
             .and_then(|value| value.parse::<f64>().ok())
-            .filter(|value| value.is_finite())
             .map(Value::Number)
             .ok_or(ExpressionError::Invalid)
     }
@@ -489,11 +567,82 @@ impl ExpressionParser<'_> {
     ) -> Result<Value, ExpressionError> {
         match parse(self) {
             Ok(value) => Ok(value),
-            Err(ExpressionError::Invalid) => {
-                Err(ExpressionError::TooFewParameters(operator))
+            Err(ExpressionError::MissingOperand | ExpressionError::EmptyParens) => {
+                Err(ExpressionError::TooFewParameters(operator, 2, 1))
             }
             Err(error) => Err(error),
         }
+    }
+
+    fn unary_operand(
+        &mut self,
+        operator: &'static str,
+    ) -> Result<Value, ExpressionError> {
+        match self.parse_unary() {
+            Ok(value) => Ok(value),
+            Err(ExpressionError::MissingOperand | ExpressionError::EmptyParens) => {
+                Err(ExpressionError::TooFewParameters(operator, 1, 0))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn parse_function_arg(&mut self) -> Result<Value, ExpressionError> {
+        match self.parse_or() {
+            Ok(value) => Ok(value),
+            Err(ExpressionError::MissingOperand) if self.at_eof() => {
+                Err(ExpressionError::UnclosedParenthesis)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn unclosed_paren_error(&mut self) -> ExpressionError {
+        self.skip_space();
+        if self.offset < self.input.len() && !self.starts_valid_token() {
+            return ExpressionError::SyntaxNear(syntax_tail(self.remaining(), 0));
+        }
+        ExpressionError::UnclosedParenthesis
+    }
+
+    fn starts_implicit_multiplication(&mut self, prev_is_rparen: bool) -> bool {
+        self.skip_space();
+        let Some(&byte) = self.input.get(self.offset) else {
+            return false;
+        };
+        if byte == b'(' {
+            return true;
+        }
+        prev_is_rparen
+            && (byte.is_ascii_digit()
+                || (byte == b'.'
+                    && self
+                        .input
+                        .get(self.offset + 1)
+                        .is_some_and(u8::is_ascii_digit)))
+    }
+
+    fn starts_valid_token(&self) -> bool {
+        let Some(&byte) = self.input.get(self.offset) else {
+            return true;
+        };
+        byte.is_ascii_alphanumeric()
+            || matches!(byte, b'_' | b'.' | b'(' | b')' | b',' | b'+' | b'-' | b'!')
+            || self.peek_binary_operator().is_some()
+    }
+
+    fn peek_binary_operator(&self) -> Option<&'static str> {
+        let rest = &self.input[self.offset..];
+        [
+            "||", "&&", ">=", "<=", "==", "!=", ">", "<", "*", "/", "%", "^",
+        ]
+        .into_iter()
+        .find(|operator| rest.starts_with(operator.as_bytes()))
+    }
+
+    fn at_eof(&mut self) -> bool {
+        self.skip_space();
+        self.offset == self.input.len()
     }
 
     fn remaining(&self) -> &str {
@@ -503,7 +652,7 @@ impl ExpressionParser<'_> {
     fn operation(&mut self) -> Result<(), ExpressionError> {
         self.operations += 1;
         if self.operations > MAX_OPERATIONS {
-            Err(ExpressionError::Invalid)
+            Err(ExpressionError::ResourceLimit)
         } else {
             Ok(())
         }
@@ -527,6 +676,16 @@ pub(super) fn format_value(value: Value) -> String {
 }
 
 fn format_number(value: f64) -> String {
+    if value.is_nan() {
+        return "NAN".to_owned();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_negative() {
+            "-INF".to_owned()
+        } else {
+            "INF".to_owned()
+        };
+    }
     if value == 0.0 {
         return "0".to_owned();
     }
@@ -610,15 +769,25 @@ mod tests {
             evaluate("1 2", options),
             Err(ExpressionError::TooManyValues),
         );
-        for expression in ["(1", "abs(1", "."] {
+        for expression in ["(1", "abs(1"] {
             assert_eq!(
                 evaluate(expression, options),
-                Err(ExpressionError::Invalid),
+                Err(ExpressionError::UnclosedParenthesis),
                 "{expression}",
             );
         }
+        assert_eq!(evaluate(".", options), Err(ExpressionError::Invalid));
         for expression in [deep_parentheses.as_str(), deep_functions.as_str()] {
-            assert!(evaluate(expression, options).is_err(), "{expression}");
+            assert_eq!(
+                evaluate(expression, options),
+                Err(ExpressionError::ResourceLimit),
+                "{expression}",
+            );
+            assert_eq!(
+                evaluate(expression, options).unwrap_err().runtime_message(),
+                None,
+                "{expression}",
+            );
         }
 
         let mut parser = ExpressionParser {
@@ -628,7 +797,7 @@ mod tests {
             parentheses: 0,
             options,
         };
-        assert_eq!(parser.operation(), Err(ExpressionError::Invalid));
+        assert_eq!(parser.operation(), Err(ExpressionError::ResourceLimit));
     }
 
     #[test]
@@ -695,7 +864,7 @@ mod tests {
         );
         assert_eq!(
             evaluate("1 +", options),
-            Err(ExpressionError::TooFewParameters("+")),
+            Err(ExpressionError::TooFewParameters("+", 2, 1)),
         );
         assert_eq!(
             evaluate("1,2", options),
@@ -711,7 +880,7 @@ mod tests {
         );
         assert_eq!(
             evaluate(&"1+".repeat(129), options),
-            Err(ExpressionError::TooFewParameters("+")),
+            Err(ExpressionError::TooFewParameters("+", 2, 1)),
         );
     }
 

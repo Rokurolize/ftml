@@ -239,18 +239,9 @@ fn collect_module_body_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
         let open = cursor + relative;
         let after = open + "[[module".len();
         cursor = after;
-        let Some(relative_head_end) = lower[after..].find("]]") else {
-            break;
+        let Some(head_end) = module_opener_body_start(source, open, true) else {
+            continue;
         };
-        let head_end = after + relative_head_end + 2;
-        let head = &lower[after..head_end - 2];
-        if !head.starts_with(|character: char| character.is_ascii_whitespace()) {
-            continue;
-        }
-        let name = head.split_ascii_whitespace().next().unwrap_or_default();
-        if name.is_empty() || BODYLESS_MODULES.contains(&name) {
-            continue;
-        }
         let Some(relative_close) = lower[head_end..].find("[[/module") else {
             continue;
         };
@@ -656,6 +647,24 @@ fn collect_module_comment_literal_ranges(
     base: &LiteralRegionIndex,
     ranges: &mut Vec<Range<usize>>,
 ) {
+    collect_module_ranges(source, base, ranges, true, false);
+}
+
+pub(crate) fn collect_wikidot_module_body_ranges(
+    source: &str,
+    base: &LiteralRegionIndex,
+    ranges: &mut Vec<Range<usize>>,
+) {
+    collect_module_ranges(source, base, ranges, false, true);
+}
+
+fn collect_module_ranges(
+    source: &str,
+    base: &LiteralRegionIndex,
+    ranges: &mut Vec<Range<usize>>,
+    skip_bodyless: bool,
+    require_nonblank_body: bool,
+) {
     let mut stack: Vec<usize> = Vec::new();
     let mut offset = 0usize;
     let bytes = source.as_bytes();
@@ -682,10 +691,14 @@ fn collect_module_comment_literal_ranges(
                     && offset > body_start
                 {
                     stack.pop();
-                    ranges.push(body_start..offset);
+                    if !require_nonblank_body
+                        || !source[body_start..offset].trim().is_empty()
+                    {
+                        ranges.push(body_start..offset);
+                    }
                 }
             } else if let Some(body_start) =
-                module_comment_opener_body_start(source, offset)
+                module_opener_body_start(source, offset, skip_bodyless)
             {
                 stack.push(body_start);
                 offset = body_start;
@@ -696,7 +709,11 @@ fn collect_module_comment_literal_ranges(
     }
 }
 
-fn module_comment_opener_body_start(source: &str, offset: usize) -> Option<usize> {
+fn module_opener_body_start(
+    source: &str,
+    offset: usize,
+    skip_bodyless: bool,
+) -> Option<usize> {
     let tail = source.get(offset..)?;
     if !tail
         .get(.."[[module".len())
@@ -718,32 +735,47 @@ fn module_comment_opener_body_start(source: &str, offset: usize) -> Option<usize
         return None;
     }
     let name = &after_ws[..name_len];
-    if BODYLESS_MODULES
-        .iter()
-        .any(|bodyless| name.eq_ignore_ascii_case(bodyless))
+    if skip_bodyless
+        && BODYLESS_MODULES
+            .iter()
+            .any(|bodyless| name.eq_ignore_ascii_case(bodyless))
     {
         return None;
     }
     let after_name = &after_ws[name_len..];
-    let head_close = after_name.find("]]")?;
-    if head_close > 0
-        && !after_name
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_whitespace)
+    if let Some(after_close) = after_name.strip_prefix("]]") {
+        let nl_rel = after_close.find('\n')?;
+        let before_nl = after_close[..nl_rel]
+            .strip_suffix('\r')
+            .unwrap_or(&after_close[..nl_rel]);
+        if !before_nl.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
+            return None;
+        }
+        let consumed = source.len() - after_close[nl_rel + 1..].len();
+        return Some(consumed);
+    }
+    if !after_name
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_whitespace)
     {
         return None;
     }
-    let after_close = &after_name[head_close + 2..];
-    let nl_rel = after_close.find('\n')?;
-    let before_nl = after_close[..nl_rel]
-        .strip_suffix('\r')
-        .unwrap_or(&after_close[..nl_rel]);
-    if !before_nl.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
-        return None;
+    let mut search = 0usize;
+    while let Some(rel) = after_name[search..].find("]]") {
+        let head_close = search + rel;
+        let after_close = &after_name[head_close + 2..];
+        let nl_rel = after_close.find('\n')?;
+        let before_nl = after_close[..nl_rel]
+            .strip_suffix('\r')
+            .unwrap_or(&after_close[..nl_rel]);
+        if before_nl.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
+            let consumed = source.len() - after_close[nl_rel + 1..].len();
+            return Some(consumed);
+        }
+        search = head_close + 1;
     }
-    let consumed = source.len() - after_close[nl_rel + 1..].len();
-    Some(consumed)
+    None
 }
 
 fn form_opener_body_start(source: &str, opener_start: usize) -> Option<usize> {

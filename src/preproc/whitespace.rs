@@ -2309,6 +2309,14 @@ fn join_continued_lines(
         let mut ranges = wikidot_math_body_ranges(text);
         ranges.extend(crate::wikidot_code::active_body_ranges(text));
         ranges.extend(wikidot_rawold_body_ranges(text));
+        if text.contains("[[/") {
+            let base = LiteralRegionIndex::new(text);
+            crate::preproc::parser_functions::collect_wikidot_module_body_ranges(
+                text,
+                &base,
+                &mut ranges,
+            );
+        }
         ranges.sort_by_key(|range| range.start);
         ranges
     } else {

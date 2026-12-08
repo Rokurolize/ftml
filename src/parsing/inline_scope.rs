@@ -7568,6 +7568,9 @@ fn lower_sequence<'t>(
                         }
                     }
                 } else if is_paragraph && segment {
+                    if !matches!(output.last(), Some(Element::Table(_))) {
+                        active.sync_chain_to_istack();
+                    }
                     close_live_anchor(
                         &mut output,
                         &mut run,

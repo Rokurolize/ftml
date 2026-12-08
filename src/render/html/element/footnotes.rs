@@ -440,8 +440,19 @@ fn wikidot_footnote_separator_space(
                 }
             }
             Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph
-                    && container.elements().is_empty() => {}
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                if container
+                    .attributes()
+                    .get()
+                    .contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER)
+                {
+                    return false;
+                }
+                if !container.elements().is_empty() {
+                    return true;
+                }
+            }
             _ => return true,
         }
     }

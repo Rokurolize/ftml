@@ -31,6 +31,29 @@ fn wikidot_literal_div_line_text(text: &str) -> bool {
     lower.contains("[[div") && lower.contains("[[/div]]")
 }
 
+fn wikidot_empty_raw_projection(elements: &[Element<'_>]) -> bool {
+    let mut saw_owner = false;
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::WikidotEmptyInlineOwner) => saw_owner = true,
+            Element::LineBreak => {}
+            Element::Delayed(delayed) if delayed.is_discarded_control_boundary() => {}
+            _ => return false,
+        }
+    }
+    saw_owner
+}
+
+fn wikidot_no_visible_content(elements: &[Element<'_>]) -> bool {
+    elements.iter().all(|element| match element {
+        Element::Partial(PartialElement::WikidotEmptyInlineOwner) => true,
+        Element::Text(text) => text.trim().is_empty(),
+        Element::LineBreak => true,
+        Element::Delayed(delayed) => delayed.is_discarded_control_boundary(),
+        _ => false,
+    })
+}
+
 pub(crate) fn collapsible_has_direct_literal_nested_opener(
     element: &Element<'_>,
 ) -> bool {
@@ -318,6 +341,8 @@ pub struct ParagraphStack<'t> {
     current_run: CurrentRunLifecycle,
 
     wikidot_empty_raw_pair_paragraph: bool,
+
+    wikidot_after_empty_raw_prefix: bool,
 
     paragraph_break_since_element: bool,
 
@@ -1517,6 +1542,12 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn mark_wikidot_empty_raw_pair_paragraph(&mut self) {
         if self.wikidot {
             self.wikidot_empty_raw_pair_paragraph = true;
+        }
+    }
+
+    pub(crate) fn note_wikidot_empty_raw_prefix_before_break(&mut self) {
+        if self.wikidot && wikidot_empty_raw_projection(&self.current) {
+            self.wikidot_after_empty_raw_prefix = true;
         }
     }
 
@@ -2859,6 +2890,13 @@ impl<'t> ParagraphStack<'t> {
                 crate::tree::WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER,
                 Cow::Borrowed(""),
             );
+        }
+        if self.wikidot_after_empty_raw_prefix && !wikidot_no_visible_content(&elements) {
+            attributes.insert(
+                crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER,
+                Cow::Borrowed(""),
+            );
+            self.wikidot_after_empty_raw_prefix = false;
         }
         let container = Container::new(ContainerType::Paragraph, elements, attributes);
         let element = Element::Container(container);

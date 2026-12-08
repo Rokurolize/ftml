@@ -127,6 +127,7 @@ pub(super) fn evaluate(
         offset: 0,
         operations: 0,
         parentheses: 0,
+        extra_stack_values: 0,
         options,
     };
     let result = match parser.parse_or() {
@@ -138,11 +139,35 @@ pub(super) fn evaluate(
         Err(ExpressionError::MissingOperand) => {
             parser.skip_space();
             if let Some(operator) = parser.peek_binary_operator() {
-                return Err(ExpressionError::TooFewParameters(operator, 2, 0));
+                parser.offset += operator.len();
+                parser.skip_space();
+                if parser.offset == parser.input.len()
+                    || parser.peek_binary_operator().is_some()
+                {
+                    return Err(ExpressionError::TooFewParameters(operator, 2, 0));
+                }
+                return match parser.parse_or() {
+                    Ok(_) => Err(ExpressionError::TooFewParameters(operator, 2, 1)),
+                    Err(
+                        ExpressionError::MissingOperand | ExpressionError::EmptyParens,
+                    ) => Err(ExpressionError::TooFewParameters(operator, 2, 0)),
+                    Err(ExpressionError::Invalid) => {
+                        let tail = syntax_tail(expression, parser.offset);
+                        if tail.is_empty() {
+                            Err(ExpressionError::Invalid)
+                        } else {
+                            Err(ExpressionError::SyntaxNear(tail))
+                        }
+                    }
+                    Err(error) => Err(error),
+                };
             }
             let tail = syntax_tail(expression, parser.offset);
             if tail.is_empty() {
                 return Err(ExpressionError::Invalid);
+            }
+            if tail.starts_with(',') && is_safe_error_tail(&tail) {
+                return Err(ExpressionError::MisplacedComma);
             }
             return Err(ExpressionError::SyntaxNear(tail));
         }
@@ -157,21 +182,28 @@ pub(super) fn evaluate(
     };
     parser.skip_space();
     if parser.offset != parser.input.len() {
-        let tail = syntax_tail(expression, parser.offset);
-        let tail_ref = tail.as_str();
-        if tail_ref.starts_with(')') {
-            return Err(ExpressionError::UnexpectedRightParen);
+        loop {
+            parser.skip_space();
+            if parser.offset == parser.input.len() {
+                return Err(ExpressionError::TooManyValues);
+            }
+            let tail = syntax_tail(expression, parser.offset);
+            let tail_ref = tail.as_str();
+            if tail_ref.starts_with(')') {
+                return Err(ExpressionError::UnexpectedRightParen);
+            }
+            if tail_ref.starts_with(',') && is_safe_error_tail(tail_ref) {
+                return Err(ExpressionError::MisplacedComma);
+            }
+            if leading_number(tail_ref) || leading_identifier(tail_ref).is_some() {
+                let _ = parser.parse_or()?;
+                continue;
+            }
+            return Err(ExpressionError::SyntaxNear(tail));
         }
-        if tail_ref.starts_with(',') && is_safe_error_tail(tail_ref) {
-            return Err(ExpressionError::MisplacedComma);
-        }
-        if leading_number(tail_ref) {
-            return Err(ExpressionError::TooManyValues);
-        }
-        if let Some(identifier) = leading_identifier(tail_ref) {
-            return Err(ExpressionError::UndefinedConstant(identifier.to_owned()));
-        }
-        return Err(ExpressionError::SyntaxNear(tail));
+    }
+    if parser.extra_stack_values > 0 {
+        return Err(ExpressionError::TooManyValues);
     }
     Ok(result)
 }
@@ -221,6 +253,7 @@ struct ExpressionParser<'a> {
     offset: usize,
     operations: usize,
     parentheses: usize,
+    extra_stack_values: usize,
     options: WikidotParserFunctionOptions,
 }
 
@@ -246,27 +279,16 @@ impl ExpressionParser<'_> {
     }
 
     fn parse_comparison(&mut self) -> Result<Value, ExpressionError> {
-        let left = self.parse_additive()?;
-        let operator = [">=", "<=", "==", "!=", ">", "<"]
+        let mut left = self.parse_additive()?;
+        while let Some(operator) = [">=", "<=", "==", "!=", ">", "<"]
             .into_iter()
-            .find(|operator| self.consume(operator));
-        let Some(operator) = operator else {
-            return Ok(left);
-        };
-        self.operation()?;
-        let right = self.operator_rhs(operator, Self::parse_comparison)?;
-        let left = left.number();
-        let right = right.number();
-        let result = match operator {
-            ">=" => left >= right,
-            "<=" => left <= right,
-            "==" => left == right,
-            "!=" => left != right,
-            ">" => left > right,
-            "<" => left < right,
-            _ => unreachable!("comparison operator comes from fixed list"),
-        };
-        Ok(Value::Boolean(result))
+            .find(|operator| self.consume(operator))
+        {
+            self.operation()?;
+            let right = self.operator_rhs(operator, Self::parse_additive)?;
+            left = Value::Boolean(compare_values(operator, left, right));
+        }
+        Ok(left)
     }
 
     fn parse_additive(&mut self) -> Result<Value, ExpressionError> {
@@ -311,8 +333,8 @@ impl ExpressionParser<'_> {
                 }
             } else if self.consume("%") {
                 self.operation()?;
-                let divisor = self.operator_rhs("%", Self::parse_power)?.number().trunc();
-                if divisor == 0.0 {
+                let raw_divisor = self.operator_rhs("%", Self::parse_power)?.number();
+                if raw_divisor == 0.0 {
                     match self.options.zero_operator_policy {
                         WikidotZeroOperatorPolicy::RuntimeError => {
                             return Err(ExpressionError::RemainderByZero);
@@ -322,7 +344,12 @@ impl ExpressionParser<'_> {
                         }
                     }
                 } else {
-                    value = Value::Number(value.number().trunc() % divisor);
+                    let divisor = raw_divisor.trunc();
+                    if divisor == 0.0 {
+                        value = Value::Boolean(false);
+                    } else {
+                        value = Value::Number(value.number().trunc() % divisor);
+                    }
                 }
             } else if self.starts_implicit_multiplication(prev_is_rparen) {
                 self.operation()?;
@@ -372,7 +399,7 @@ impl ExpressionParser<'_> {
             if self.at_eof() {
                 return Err(ExpressionError::UnclosedParenthesis);
             }
-            let value = match self.parse_or() {
+            let mut value = match self.parse_or() {
                 Ok(value) => value,
                 Err(ExpressionError::EmptyParens) if self.consume(")") => {
                     self.parentheses -= 1;
@@ -383,6 +410,21 @@ impl ExpressionParser<'_> {
                 }
                 Err(error) => return Err(error),
             };
+            while self.consume(",") {
+                if self.at_eof() {
+                    return Err(ExpressionError::UnclosedParenthesis);
+                }
+                value = match self.parse_or() {
+                    Ok(next) => {
+                        self.extra_stack_values += 1;
+                        next
+                    }
+                    Err(ExpressionError::MissingOperand) if self.at_eof() => {
+                        return Err(ExpressionError::UnclosedParenthesis);
+                    }
+                    Err(error) => return Err(error),
+                };
+            }
             if !self.consume(")") {
                 return Err(self.unclosed_paren_error());
             }
@@ -667,6 +709,33 @@ pub(super) fn truthy(value: Value) -> bool {
     }
 }
 
+fn compare_values(operator: &str, left: Value, right: Value) -> bool {
+    if matches!(left, Value::Boolean(_)) || matches!(right, Value::Boolean(_)) {
+        let left = u8::from(truthy(left));
+        let right = u8::from(truthy(right));
+        return match operator {
+            ">=" => left >= right,
+            "<=" => left <= right,
+            "==" => left == right,
+            "!=" => left != right,
+            ">" => left > right,
+            "<" => left < right,
+            _ => unreachable!("comparison operator comes from fixed list"),
+        };
+    }
+    let left = left.number();
+    let right = right.number();
+    match operator {
+        ">=" => left >= right,
+        "<=" => left <= right,
+        "==" => left == right,
+        "!=" => left != right,
+        ">" => left > right,
+        "<" => left < right,
+        _ => unreachable!("comparison operator comes from fixed list"),
+    }
+}
+
 pub(super) fn format_value(value: Value) -> String {
     match value {
         Value::Boolean(value) => value.to_string(),
@@ -795,6 +864,7 @@ mod tests {
             offset: 0,
             operations: MAX_OPERATIONS,
             parentheses: 0,
+            extra_stack_values: 0,
             options,
         };
         assert_eq!(parser.operation(), Err(ExpressionError::ResourceLimit));

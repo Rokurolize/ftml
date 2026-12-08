@@ -813,3 +813,58 @@ fn wikidot_if_and_ifexpr_pipe_trim_newline_comment_nesting_and_raw_match_live() 
         assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
     }
 }
+
+// Live Wikidot pin:
+// https://sandbox-for-codex.wikidot.com/p3-parser-fn-audit-20261208-135303-82097556
+// rev 0 (revision_id=1548881479, page_id=1470238816)
+#[test]
+fn wikidot_p3_expr_and_if_live_pinned_parity() {
+    for (source, expected) in [
+        // #2526 (p3-04 F): modulo by sub-1 float returns false
+        ("F:[[#expr 5 % 0.5]]", "<p>F:false</p>"),
+        // #2527 (p3-08 F, G): parenthesized comma and leading comma
+        (
+            "F:[[#expr (1, 2)]] G:[[#expr ,1]]",
+            "<p>F:run-time error: too many values in the stack G:parser error: missing token `(` or misplaced token `,`</p>",
+        ),
+        // #2528 (p3-11 G): tab-padded zero condition is truthy
+        ("G:[[#if \t0\t | T | F]]", "<p>G:T</p>"),
+        // #2529 (p3-02 A..F): loose boolean equality and left-associative comparisons
+        (
+            "A:[[#expr 2 == true]] B:[[#expr 0 == false]] C:[[#expr 1 < 2 == true]] D:[[#expr 1 == 2 < 3]] E:[[#expr 1 < 2 < 3]] F:[[#expr 1 != 0]]",
+            "<p>A:true B:true C:true D:true E:false F:true</p>",
+        ),
+        // #2529 (p3-06 D, E): number-adjacent identifiers
+        (
+            "D:[[#expr 2PI]] E:[[#expr 2abs(-3)]]",
+            "<p>D:run-time error: too many values in the stack E:run-time error: too many values in the stack</p>",
+        ),
+        // #2529 (p3-09 E): prefix binary operator operand count
+        (
+            "E:[[#expr *2]]",
+            "<p>E:run-time error: too few parameters for operator &quot;*&quot; (2 -&gt; 1)</p>",
+        ),
+        // #2530 (p3-15 D): nested #expr inside #if condition
+        ("D:[[#if [[#expr 1-1]] | T | F]]", "<p>D: | T | F]]</p>"),
+    ] {
+        assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
+    }
+
+    // #2530 (p3-18): preceding split-tag [[#if]] must not swallow following [[#ifexpr]]
+    let p3_18 = concat!(
+        "[[#if 1 | [[iftags -foo]] | no]]A[[/iftags]]\n",
+        "[[iftags -foo]]B[[#if 1 | [[/iftags]] | no]]\n",
+        "[[#if 1 | [[div class=\"gen\"]] | no]]C[[/div]]\n",
+        "[[#ifexpr 1 | + Heading | no]]",
+    );
+    let p3_18_resolved = ftml::resolve_wikidot_parser_functions(p3_18);
+    assert!(
+        p3_18_resolved.ends_with("\n+ Heading"),
+        "expected trailing [[#ifexpr]] to resolve to `+ Heading`, got: {p3_18_resolved:?}",
+    );
+    let p3_18_html = render_html_with_recovery(p3_18);
+    assert!(
+        p3_18_html.contains("<h1 id=\"toc0\"><span>Heading</span></h1>"),
+        "expected <h1 id=\"toc0\"><span>Heading</span></h1> in rendered p3-18 HTML, got: {p3_18_html:?}",
+    );
+}

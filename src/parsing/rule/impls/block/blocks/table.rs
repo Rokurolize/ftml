@@ -1428,6 +1428,79 @@ where
     }
 }
 
+fn wikidot_table_line_raw_segment_end<'r, 't>(scan: &mut Parser<'r, 't>) -> bool {
+    let mut probe = scan.clone();
+    if probe.step().is_err() {
+        return false;
+    }
+    loop {
+        match probe.current().token {
+            Token::Raw => {
+                if probe.step().is_err() {
+                    return false;
+                }
+                scan.update(&probe);
+                return true;
+            }
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
+                return false;
+            }
+            _ => {
+                if probe.step().is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+fn wikidot_table_body_end_ahead<'r, 't>(
+    parser: &Parser<'r, 't>,
+    block_rule: &BlockRule,
+) -> bool
+where
+    'r: 't,
+{
+    if parser.has_body_end_block(block_rule) {
+        return true;
+    }
+    // The generic body-end scan pairs a `@@` opener with the next `@@`
+    // anywhere in the input, so an opener left unclosed on its line inside
+    // a cell hides every table closer behind a later `@@` outside the
+    // table. Live Wikidot only treats `@@...@@` as raw when it closes on
+    // the same line (the same bound the raw rule and the escape pass
+    // use), so rescan with that bound before rejecting the table.
+    let mut scan = parser.clone();
+    let mut first = true;
+    loop {
+        if block_rule.kind != BlockKind::IfTags
+            && scan.skip_discarded_iftags_segment(false)
+        {
+            first = false;
+            continue;
+        }
+        if scan.current().token == Token::Raw
+            && wikidot_table_line_raw_segment_end(&mut scan)
+        {
+            first = false;
+            continue;
+        }
+        if scan.consume_body_end_block(first, block_rule) {
+            return true;
+        }
+        if scan.current().token == Token::InputEnd {
+            return false;
+        }
+        if scan.at_hard_body_end_boundary() {
+            return false;
+        }
+        if scan.step().is_err() {
+            return false;
+        }
+        first = false;
+    }
+}
+
 fn parse_table<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -1471,7 +1544,7 @@ fn parse_table<'r, 't>(
     let block = (&BLOCK_TABLE, "table block");
     let legacy = parser.settings().layout.legacy();
     let probe = (**parser).clone();
-    if legacy && !parser.has_body_end_block(&BLOCK_TABLE) {
+    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -1617,7 +1690,7 @@ fn parse_row<'r, 't>(
     let block = (&BLOCK_TABLE_ROW, "table row");
     let legacy = parser.settings().layout.legacy();
     let probe = (**parser).clone();
-    if legacy && !parser.has_body_end_block(&BLOCK_TABLE_ROW) {
+    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE_ROW) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -1842,7 +1915,7 @@ fn parse_cell_regular<'r, 't>(
         parser.clear_wikidot_cell_div_li_opener();
         parser.clear_wikidot_cell_list_count();
     }
-    if legacy && !parser.has_body_end_block(&BLOCK_TABLE_CELL_BODY) {
+    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE_CELL_BODY) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -1926,7 +1999,7 @@ fn parse_cell_header<'r, 't>(
         parser.clear_wikidot_cell_div_li_opener();
         parser.clear_wikidot_cell_list_count();
     }
-    if legacy && !parser.has_body_end_block(&BLOCK_TABLE_CELL_BODY) {
+    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE_CELL_BODY) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 

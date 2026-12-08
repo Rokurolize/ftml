@@ -95,6 +95,40 @@ static ENTITY_MAPPING: LazyLock<HashMap<&'static str, &'static str>> =
         mapping
     });
 
+static HTML401_NAMED_ENTITIES: &[&str] = &[
+    "AElig", "Aacute", "Acirc", "Agrave", "Alpha", "Aring", "Atilde", "Auml", "Beta",
+    "Ccedil", "Chi", "Dagger", "Delta", "ETH", "Eacute", "Ecirc", "Egrave", "Epsilon",
+    "Eta", "Euml", "Gamma", "Iacute", "Icirc", "Igrave", "Iota", "Iuml", "Kappa",
+    "Lambda", "Mu", "Ntilde", "Nu", "OElig", "Oacute", "Ocirc", "Ograve", "Omega",
+    "Omicron", "Oslash", "Otilde", "Ouml", "Phi", "Pi", "Prime", "Psi", "Rho", "Scaron",
+    "Sigma", "THORN", "Tau", "Theta", "Uacute", "Ucirc", "Ugrave", "Upsilon", "Uuml",
+    "Xi", "Yacute", "Yuml", "Zeta", "aacute", "acirc", "acute", "aelig", "agrave",
+    "alefsym", "alpha", "amp", "and", "ang", "aring", "asymp", "atilde", "auml", "bdquo",
+    "beta", "brvbar", "bull", "cap", "ccedil", "cedil", "cent", "chi", "circ", "clubs",
+    "cong", "copy", "crarr", "cup", "curren", "dArr", "dagger", "darr", "deg", "delta",
+    "diams", "divide", "eacute", "ecirc", "egrave", "empty", "emsp", "ensp", "epsilon",
+    "equiv", "eta", "eth", "euml", "euro", "exist", "fnof", "forall", "frac12", "frac14",
+    "frac34", "frasl", "gamma", "ge", "gt", "hArr", "harr", "hearts", "hellip", "iacute",
+    "icirc", "iexcl", "igrave", "image", "infin", "int", "iota", "iquest", "isin",
+    "iuml", "kappa", "lArr", "lambda", "lang", "laquo", "larr", "lceil", "ldquo", "le",
+    "lfloor", "lowast", "loz", "lrm", "lsaquo", "lsquo", "lt", "macr", "mdash", "micro",
+    "middot", "minus", "mu", "nabla", "nbsp", "ndash", "ne", "ni", "not", "notin",
+    "nsub", "ntilde", "nu", "oacute", "ocirc", "oelig", "ograve", "oline", "omega",
+    "omicron", "oplus", "or", "ordf", "ordm", "oslash", "otilde", "otimes", "ouml",
+    "para", "part", "permil", "perp", "phi", "pi", "piv", "plusmn", "pound", "prime",
+    "prod", "prop", "psi", "quot", "rArr", "radic", "rang", "raquo", "rarr", "rceil",
+    "rdquo", "real", "reg", "rfloor", "rho", "rlm", "rsaquo", "rsquo", "sbquo", "scaron",
+    "sdot", "sect", "shy", "sigma", "sigmaf", "sim", "spades", "sub", "sube", "sum",
+    "sup", "sup1", "sup2", "sup3", "supe", "szlig", "tau", "there4", "theta", "thetasym",
+    "thinsp", "thorn", "tilde", "times", "trade", "uArr", "uacute", "uarr", "ucirc",
+    "ugrave", "uml", "upsih", "upsilon", "uuml", "weierp", "xi", "yacute", "yen", "yuml",
+    "zeta", "zwj", "zwnj",
+];
+
+fn is_html401_named_entity(entity: &str) -> bool {
+    HTML401_NAMED_ENTITIES.binary_search(&entity).is_ok()
+}
+
 pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
     let mut output = None;
     let mut start = 0;
@@ -111,7 +145,11 @@ pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
         let entity = &s[entity_body_start..entity_end];
 
         if let Some(decoded) = find_entity(entity).filter(|value| {
-            !entity.starts_with('#') || is_php_decodable_numeric_entity(value)
+            if entity.starts_with('#') {
+                is_php_decodable_numeric_entity(value)
+            } else {
+                is_html401_named_entity(entity)
+            }
         }) {
             let output = output.get_or_insert_with(|| String::with_capacity(s.len()));
             output.push_str(&s[start..entity_start]);
@@ -287,6 +325,25 @@ fn decode_semicolon_entities_preserves_unknown_and_incomplete_entities() {
     assert_eq!(
         decode_semicolon_entities("&copy &not-an-entity; &copy"),
         "&copy &not-an-entity; &copy",
+    );
+}
+
+#[test]
+fn decode_semicolon_entities_uses_the_html401_name_table() {
+    assert_eq!(
+        decode_semicolon_entities(
+            "&apos; &copy; &CounterClockwiseContourIntegral; &nbsp; &mdash;"
+        ),
+        "&apos; \u{a9} &CounterClockwiseContourIntegral; \u{a0} \u{2014}",
+    );
+}
+
+#[test]
+fn html401_named_entities_are_sorted_for_binary_search() {
+    assert!(
+        HTML401_NAMED_ENTITIES
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
     );
 }
 

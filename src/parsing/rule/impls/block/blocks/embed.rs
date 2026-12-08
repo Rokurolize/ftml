@@ -164,6 +164,48 @@ const WIKIDOT_EMBED_BOOLEAN_ATTRIBUTES: &[&str] =
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
+const WIKIDOT_EMBED_EDGE_SPACE_ATTRIBUTES: &[&str] = &["alt", "title", "value"];
+
+fn normalize_wikidot_embed_attribute_value(value: &str, name: &str) -> String {
+    let mut normalized = String::with_capacity(value.len());
+    let mut pending_space = false;
+    let mut leading_space = false;
+    for ch in value.chars() {
+        if ch.is_ascii_whitespace() {
+            if normalized.is_empty() {
+                leading_space = true;
+            } else {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            normalized.push(' ');
+            pending_space = false;
+        }
+        normalized.push(ch);
+    }
+    if WIKIDOT_EMBED_EDGE_SPACE_ATTRIBUTES.contains(&name) {
+        if leading_space {
+            normalized.insert(0, ' ');
+        }
+        if pending_space {
+            normalized.push(' ');
+        }
+    }
+    normalized
+}
+
+fn push_wikidot_embed_attribute_value(html: &mut String, value: &str) {
+    for ch in value.chars() {
+        if ch == '\u{a0}' {
+            html.push_str("&nbsp;");
+        } else {
+            html.push(ch);
+        }
+    }
+}
+
 fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
     let text = body.trim();
     let bytes = text.as_bytes();
@@ -225,7 +267,8 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
             if bytes.get(pos) != Some(&quote) {
                 return WikidotEmbedBody::NoMatch;
             }
-            let value = text[value_start..pos].trim().to_owned();
+            let value =
+                normalize_wikidot_embed_attribute_value(&text[value_start..pos], &name);
             pos += 1;
             Some((char::from(quote), value))
         } else {
@@ -305,7 +348,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
                 if name == "src" {
                     html.push_str(&source);
                 } else {
-                    html.push_str(value);
+                    push_wikidot_embed_attribute_value(&mut html, value);
                 }
                 html.push(*quote);
             }

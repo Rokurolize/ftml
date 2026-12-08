@@ -732,6 +732,38 @@
         "test--image--wikidot-title-space-only",
         "test--image--wikidot-alt-collapse"
       ]
+    },
+    {
+      "id": "refcorr88-s111-repin",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "ftml-batch-verify-20261207-232856-9c06b10c revision 0/1548870556",
+          "ftml-batch-verify-20261207-232727-7e2e0c18 revision 0/1548870552",
+          "ftml-dom-a-2060-20261208-015923-440746b3 revision 0/1548871710",
+          "ftml-dom-a-2060b-20261208-020629-376d1feb revision 0/1548871776",
+          "ftml-dom-a-2060-bare-20261208-020524 revision 0/1548871760",
+          "ftml-dom-a-2060-bare-raw-20261208-020721 revision 0/1548871774",
+          "snapshot-111 REFCORR88 conformance round (tag ce766e3f9416b01fc9063b045abe7a89be8fa68c)"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "qualification": "The fixture inputs are the saved-page case sources and the expected Wikidot HTML is the saved render; no page prose was carried into them.",
+      "cases": [
+        "test--raw--angle-raw-html401-entities",
+        "test--embed--wikidot-iframe-title-edge-whitespace",
+        "test--embed--wikidot-iframe-attribute-whitespace",
+        "test--date--format-zero-omits-format-class",
+        "test--module--unknown-whitespace-body-closer",
+        "test--raw--empty-pair-line-paragraph",
+        "test--paragraph--empty-inline-constructs-vanish",
+        "test--size--empty-pair-inside-div-vanishes",
+        "test--tabview--panel-id-zero-every-view"
+      ]
     }
   ]
 }

@@ -871,7 +871,6 @@ fn tab_elements_nested_lift<'a, 't>(
 }
 
 struct WikidotTabviewRenderCtx {
-    view_index: usize,
     depth: usize,
     multi_tab_recovery: bool,
     tab_index: usize,
@@ -888,7 +887,6 @@ impl WikidotTabviewRenderCtx {
             ctx,
             item,
             &mut self.tab_index,
-            self.view_index,
             self.multi_tab_recovery,
             override_elements,
             self.depth,
@@ -1276,7 +1274,6 @@ fn render_wikidot_tabview_after_navset<'a, 't>(
 }
 
 fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
-    let view_index = ctx.next_wikidot_tabview_index();
     let depth = ctx.wikidot_tabview_depth();
     ctx.set_wikidot_tabview_depth(depth + 1);
     let (items, trailing) = split_bibliography_split_tail(items);
@@ -1307,7 +1304,6 @@ fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
         .filter(|item| matches!(item, TabViewItem::Tab(_) | TabViewItem::Remote(_)))
         .count();
     let mut render_ctx = WikidotTabviewRenderCtx {
-        view_index,
         depth,
         multi_tab_recovery: tab_count > 1,
         tab_index: 0,
@@ -1547,14 +1543,13 @@ fn render_wikidot_tabview_yui_item(
     ctx: &mut HtmlContext,
     item: &TabViewItem,
     tab_index: &mut usize,
-    view_index: usize,
     multi_tab_recovery: bool,
     content_run: Option<&[Element]>,
     depth: usize,
 ) {
     match item {
         TabViewItem::Tab(tab) => {
-            let tab_id = format!("wiki-tab-{view_index}-{tab_index}");
+            let tab_id = format!("wiki-tab-0-{tab_index}");
             let index = *tab_index;
             *tab_index += 1;
             // Live closes an outermost panel right after a strayed inner

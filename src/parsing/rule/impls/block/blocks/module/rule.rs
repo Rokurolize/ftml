@@ -157,11 +157,11 @@ fn parse_fn<'r, 't>(
                     }
                     Err(error) => return Err(error),
                 };
-                if body.is_empty() {
+                if wikidot_module_body_blank(&body) {
                     return ok!(false; Element::Module(Module::Runtime {
                         name: cow!(subname),
                         arguments: arguments.into_raw_vec(),
-                        body,
+                        body: Cow::Borrowed(""),
                     }));
                 }
                 let mut body = body;
@@ -270,6 +270,11 @@ fn parse_fn<'r, 't>(
 struct WikidotModuleCloser {
     start: usize,
     body_end: usize,
+}
+
+fn wikidot_module_body_blank(body: &str) -> bool {
+    body.trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\0' | '\u{b}'))
+        .is_empty()
 }
 
 struct WikidotModuleBoundaryScan {

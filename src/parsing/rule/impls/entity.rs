@@ -81,21 +81,7 @@ fn is_text_safe(decoded: &str) -> bool {
     })
 }
 
-static ENTITY_MAPPING: LazyLock<HashMap<&'static str, &'static str>> =
-    LazyLock::new(|| {
-        let mut mapping = HashMap::new();
-
-        for entity in &ENTITIES {
-            let key = strip_entity(entity.entity);
-            let value = entity.characters;
-
-            mapping.insert(key, value);
-        }
-
-        mapping
-    });
-
-static HTML401_NAMED_ENTITIES: &[&str] = &[
+const HTML401_NAMED_ENTITIES: &[&str] = &[
     "AElig", "Aacute", "Acirc", "Agrave", "Alpha", "Aring", "Atilde", "Auml", "Beta",
     "Ccedil", "Chi", "Dagger", "Delta", "ETH", "Eacute", "Ecirc", "Egrave", "Epsilon",
     "Eta", "Euml", "Gamma", "Iacute", "Icirc", "Igrave", "Iota", "Iuml", "Kappa",
@@ -125,6 +111,20 @@ static HTML401_NAMED_ENTITIES: &[&str] = &[
     "zeta", "zwj", "zwnj",
 ];
 
+static ENTITY_MAPPING: LazyLock<HashMap<&'static str, &'static str>> =
+    LazyLock::new(|| {
+        let mut mapping = HashMap::new();
+
+        for entity in &ENTITIES {
+            let key = strip_entity(entity.entity);
+            let value = entity.characters;
+
+            mapping.insert(key, value);
+        }
+
+        mapping
+    });
+
 fn is_html401_named_entity(entity: &str) -> bool {
     HTML401_NAMED_ENTITIES.binary_search(&entity).is_ok()
 }
@@ -144,13 +144,18 @@ pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
         let entity_end = entity_body_start + relative_entity_end;
         let entity = &s[entity_body_start..entity_end];
 
-        if let Some(decoded) = find_entity(entity).filter(|value| {
-            if entity.starts_with('#') {
-                is_php_decodable_numeric_entity(value)
-            } else {
-                is_html401_named_entity(entity)
-            }
-        }) {
+        let decoded = if let Some(hex) = entity.strip_prefix("#X") {
+            get_char(hex, 16).filter(|value| is_php_decodable_numeric_entity(value))
+        } else {
+            find_entity(entity).filter(|value| {
+                if entity.starts_with('#') {
+                    is_php_decodable_numeric_entity(value)
+                } else {
+                    is_html401_named_entity(entity)
+                }
+            })
+        };
+        if let Some(decoded) = decoded {
             let output = output.get_or_insert_with(|| String::with_capacity(s.len()));
             output.push_str(&s[start..entity_start]);
             for ch in decoded.chars() {

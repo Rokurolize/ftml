@@ -230,6 +230,7 @@ enum DelayedNode<'t> {
     TypographyBoundary,
     DiscardedControlBoundary,
     WikidotDiscardedControlBeforeFootnote,
+    WikidotLineLeadingSpace,
     RuntimeText(Cow<'t, str>),
     Raw {
         atoms: Vec<RecoveryAtom<'t>>,
@@ -313,6 +314,12 @@ impl<'t> DelayedElement<'t> {
         }
     }
 
+    pub(crate) fn wikidot_line_leading_space() -> Self {
+        Self {
+            node: DelayedNode::WikidotLineLeadingSpace,
+        }
+    }
+
     pub(crate) fn is_typography_boundary(&self) -> bool {
         matches!(&self.node, DelayedNode::TypographyBoundary)
     }
@@ -321,10 +328,16 @@ impl<'t> DelayedElement<'t> {
         matches!(&self.node, DelayedNode::DiscardedControlBoundary)
     }
 
+    pub(crate) fn is_wikidot_line_leading_space(&self) -> bool {
+        matches!(&self.node, DelayedNode::WikidotLineLeadingSpace)
+    }
+
     pub(crate) fn is_invisible_boundary(&self) -> bool {
         matches!(
             &self.node,
-            DelayedNode::TypographyBoundary | DelayedNode::DiscardedControlBoundary
+            DelayedNode::TypographyBoundary
+                | DelayedNode::DiscardedControlBoundary
+                | DelayedNode::WikidotLineLeadingSpace
         )
     }
 
@@ -444,6 +457,7 @@ impl<'t> DelayedElement<'t> {
             DelayedNode::TypographyBoundary
             | DelayedNode::DiscardedControlBoundary
             | DelayedNode::WikidotDiscardedControlBeforeFootnote
+            | DelayedNode::WikidotLineLeadingSpace
             | DelayedNode::RuntimeText(_) => 0,
             DelayedNode::Raw { atoms } | DelayedNode::Shell { atoms } => atoms
                 .iter()
@@ -490,6 +504,7 @@ impl<'t> DelayedElement<'t> {
             DelayedNode::WikidotDiscardedControlBeforeFootnote => {
                 DelayedNode::WikidotDiscardedControlBeforeFootnote
             }
+            DelayedNode::WikidotLineLeadingSpace => DelayedNode::WikidotLineLeadingSpace,
             DelayedNode::RuntimeText(text) => {
                 DelayedNode::RuntimeText(Cow::Owned(text.to_string()))
             }
@@ -1124,7 +1139,8 @@ fn resolve_delayed(
         DelayedNode::Suppressed { .. } => Err(DelayedError::UnresolvedGeneratedOwner),
         DelayedNode::TypographyBoundary
         | DelayedNode::DiscardedControlBoundary
-        | DelayedNode::WikidotDiscardedControlBeforeFootnote => {
+        | DelayedNode::WikidotDiscardedControlBeforeFootnote
+        | DelayedNode::WikidotLineLeadingSpace => {
             Err(DelayedError::UnresolvedGeneratedOwner)
         }
         DelayedNode::RuntimeText(text) => {

@@ -46,12 +46,30 @@ fn try_consume_fn<'r, 't>(
         ));
     }
     if *token == Token::Whitespace {
-        if parser.start_of_line()
-            || matches!(
-                parser.look_ahead(0).map(|next| next.token),
-                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
-            )
-        {
+        if parser.start_of_line() {
+            if parser.settings().layout.legacy()
+                && matches!(
+                    parser.look_ahead(0).map(|next| next.token),
+                    Some(
+                        Token::Bold
+                            | Token::Italics
+                            | Token::Underline
+                            | Token::DoubleDash
+                            | Token::Superscript
+                            | Token::Subscript
+                    )
+                )
+            {
+                return ok!(Element::Delayed(
+                    crate::delayed::DelayedElement::wikidot_line_leading_space(),
+                ));
+            }
+            return ok!(Elements::None);
+        }
+        if matches!(
+            parser.look_ahead(0).map(|next| next.token),
+            Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
+        ) {
             return ok!(Elements::None);
         }
         if parser.settings().layout.legacy()

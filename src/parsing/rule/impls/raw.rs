@@ -184,7 +184,11 @@ fn try_consume_fn<'r, 't>(
                     }
                     let body = decode_semicolon_entities(&source[run_end + 1..close]);
                     let run_len = run_end - opener_start;
-                    let literal_len = if run_len == 5 { 0 } else { run_len - 1 };
+                    let literal_len = if run_len >= 5 {
+                        run_len - 5
+                    } else {
+                        run_len - 1
+                    };
                     return ok!(Elements::Multiple(vec![
                         Element::Text(Cow::Owned("@".repeat(literal_len))),
                         angle_raw_element(parser, Cow::Owned(body.into_owned())),
@@ -672,6 +676,55 @@ where
     let Some(end) = run_end else {
         return success_elements(element);
     };
+
+    if parser.settings().layout.legacy() && end > start {
+        let bytes = source.as_bytes();
+        let angle_open = if bytes.get(end) == Some(&b'<') {
+            Some((end, end - start - 1))
+        } else if candidate.current().token == Token::LeftRaw
+            && bytes.get(end) == Some(&b'@')
+            && bytes.get(end + 1) == Some(&b'<')
+        {
+            Some((end + 1, end - start))
+        } else {
+            None
+        };
+        if let Some((lt_pos, literal_prefix)) = angle_open {
+            let mut close = lt_pos + 1;
+            while close + 1 < bytes.len() && !matches!(bytes[close], b'\r' | b'\n') {
+                if bytes[close] == b'>' && bytes[close + 1] == b'@' {
+                    let mut angle_cursor = candidate.clone();
+                    let mut last_end = lt_pos;
+                    while angle_cursor.current().span.start < close + 2 {
+                        last_end = angle_cursor.current().span.end;
+                        if angle_cursor.step().is_err() {
+                            break;
+                        }
+                    }
+                    parser.update(&angle_cursor);
+                    let mut elements = Vec::with_capacity(4);
+                    elements.push(element);
+                    if literal_prefix > 0 {
+                        elements
+                            .push(Element::Text(Cow::Owned("@".repeat(literal_prefix))));
+                    }
+                    if close > lt_pos + 1 {
+                        let body = decode_semicolon_entities(&source[lt_pos + 1..close]);
+                        elements.push(angle_raw_element(
+                            parser,
+                            Cow::Owned(body.into_owned()),
+                        ));
+                    }
+                    let trailing_at = last_end.saturating_sub(close + 2);
+                    if trailing_at > 0 {
+                        elements.push(Element::Text(Cow::Owned("@".repeat(trailing_at))));
+                    }
+                    return ok!(Elements::Multiple(elements));
+                }
+                close += 1;
+            }
+        }
+    }
 
     let commit_run = |parser: &mut Parser<'r, 't>| {
         parser.update(&candidate);

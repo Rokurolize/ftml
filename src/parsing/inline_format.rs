@@ -2474,6 +2474,7 @@ enum ProjItem<'a> {
     ScopeClose,
     Content,
     LineBreak,
+    LineLeadingSpace,
     Barrier,
     EdgeOpen(InlineFormatKind),
     EdgeClose(InlineFormatKind),
@@ -3610,6 +3611,9 @@ fn project_marker_sequence<'a, 't>(
             match element {
                 Element::Text(value) => sink.push(ProjItem::Text(value), ctx),
                 Element::LineBreak => sink.push(ProjItem::LineBreak, ctx),
+                Element::Delayed(delayed) if delayed.is_wikidot_line_leading_space() => {
+                    sink.push(ProjItem::LineLeadingSpace, ctx)
+                }
                 Element::Partial(partial) => sink.push(
                     match partial {
                         PartialElement::InlineFormatOpen(kind) => {
@@ -3877,7 +3881,8 @@ fn proj_starts_with_pad(item: &ProjItem<'_>) -> bool {
 }
 
 fn proj_ends_with_pad(item: &ProjItem<'_>) -> bool {
-    matches!(item, ProjItem::Text(value) if value.ends_with(' ') || value.ends_with('\t'))
+    matches!(item, ProjItem::LineLeadingSpace)
+        || matches!(item, ProjItem::Text(value) if value.ends_with(' ') || value.ends_with('\t'))
 }
 
 fn projection_has_content(items: &[ProjItem<'_>]) -> bool {
@@ -3888,6 +3893,7 @@ fn projection_has_content(items: &[ProjItem<'_>]) -> bool {
         | ProjItem::LinkContent
         | ProjItem::ScopeClose => true,
         ProjItem::PartialLike
+        | ProjItem::LineLeadingSpace
         | ProjItem::Barrier
         | ProjItem::EdgeOpen(_)
         | ProjItem::EdgeClose(_)

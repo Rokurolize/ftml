@@ -591,6 +591,15 @@ fn collect_same_line_paired_ranges(
                 while cursor < bytes.len() && bytes[cursor] == b'@' {
                     cursor += 1;
                 }
+                if cursor > end
+                    && bytes.get(cursor) == Some(&b'<')
+                    && let Some(relative_angle_end) =
+                        find_byte_pair(&bytes[cursor + 1..], b'>', b'@')
+                {
+                    let angle_end = cursor + 1 + relative_angle_end + 2;
+                    ranges.push(line_offset + cursor - 1..line_offset + angle_end);
+                    cursor = angle_end;
+                }
             }
         }
         line_offset += line.len();

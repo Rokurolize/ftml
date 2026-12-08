@@ -99,13 +99,50 @@ static NUMBER_UNITS: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-static HORIZONTAL_ELLIPSIS: LazyLock<Replacer> =
+static TIGHT_HORIZONTAL_ELLIPSIS: LazyLock<Replacer> =
     LazyLock::new(|| Replacer::RegexReplace {
-        regex: Regex::new(r"(?<repl>\.\.\.|\. \. \.)").unwrap(),
+        regex: Regex::new(r"(?<repl>\.\.\.)").unwrap(),
         replacement: "\u{2026}",
     });
 
-fn wikidot_quote_boundary_lines(text: &str) -> Vec<Range<usize>> {
+static SPACED_HORIZONTAL_ELLIPSIS: LazyLock<Replacer> =
+    LazyLock::new(|| Replacer::RegexReplace {
+        regex: Regex::new(r"(?<repl>\. \. \.)").unwrap(),
+        replacement: "\u{2026}",
+    });
+
+fn replace_horizontal_ellipsis(text: &mut String, buffer: &mut String) {
+    TIGHT_HORIZONTAL_ELLIPSIS.replace(text, buffer);
+    SPACED_HORIZONTAL_ELLIPSIS.replace(text, buffer);
+}
+
+fn horizontal_ellipsis_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = TIGHT_HORIZONTAL_ELLIPSIS
+        .regex()
+        .find_iter(text)
+        .map(|m| m.range())
+        .collect();
+    let tight_count = ranges.len();
+    for m in SPACED_HORIZONTAL_ELLIPSIS.regex().find_iter(text) {
+        let range = m.range();
+        let overlaps_tight = ranges[..tight_count]
+            .iter()
+            .any(|tight| tight.start < range.end && range.start < tight.end);
+        if !overlaps_tight {
+            ranges.push(range);
+        }
+    }
+    ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    ranges
+}
+
+struct WikidotQuoteLine {
+    range: Range<usize>,
+    is_boundary: bool,
+    quote_depth: usize,
+}
+
+fn wikidot_quote_boundary_lines(text: &str) -> Vec<WikidotQuoteLine> {
     let mut lines = Vec::new();
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
@@ -113,28 +150,63 @@ fn wikidot_quote_boundary_lines(text: &str) -> Vec<Range<usize>> {
         let content = line.strip_suffix('\n').unwrap_or(line);
         let content = content.strip_suffix('\r').unwrap_or(content);
         let mut body = content;
+        let mut quote_depth = 0usize;
         while let Some(rest) = body.strip_prefix('>') {
             crate::work::record_work(1);
+            quote_depth += 1;
             body = rest.trim_start_matches([' ', '\t']);
         }
         let plus_count = body.bytes().take_while(|byte| *byte == b'+').count();
         let heading = (1..=6).contains(&plus_count)
             && matches!(body.as_bytes().get(plus_count), Some(b' ' | b'\t'));
         let centered = matches!(body.as_bytes(), [b'=', b' ' | b'\t', ..]);
-        if heading || centered {
-            lines.push(offset..offset + content.len());
-        }
+        let trimmed_start = body.trim_start_matches([' ', '\t']);
+        let list_item =
+            matches!(trimmed_start.as_bytes(), [b'*' | b'#', b' ' | b'\t', ..]);
+        let trimmed = trimmed_start.trim_end_matches([' ', '\t']);
+        let horizontal_rule =
+            trimmed.len() >= 4 && trimmed.bytes().all(|byte| byte == b'-');
+        let simple_table = trimmed_start.starts_with("||");
+        lines.push(WikidotQuoteLine {
+            range: offset..offset + line.len(),
+            is_boundary: heading
+                || centered
+                || list_item
+                || horizontal_rule
+                || simple_table,
+            quote_depth,
+        });
         offset += line.len();
     }
     lines
 }
 
-fn wikidot_quote_boundary_line(lines: &[Range<usize>], offset: usize) -> Option<usize> {
-    let index = lines.partition_point(|line| line.end <= offset);
+fn wikidot_quote_line_index(lines: &[WikidotQuoteLine], offset: usize) -> Option<usize> {
+    let index = lines.partition_point(|line| line.range.end <= offset);
     lines
         .get(index)
-        .filter(|line| line.start <= offset)
+        .filter(|line| line.range.start <= offset)
         .map(|_| index)
+}
+
+fn wikidot_quote_crosses_boundary(
+    lines: &[WikidotQuoteLine],
+    start: usize,
+    end: usize,
+) -> bool {
+    let (Some(open_idx), Some(close_idx)) = (
+        wikidot_quote_line_index(lines, start),
+        wikidot_quote_line_index(lines, end.saturating_sub(1)),
+    ) else {
+        return false;
+    };
+    if open_idx == close_idx {
+        return false;
+    }
+    let open_depth = lines[open_idx].quote_depth;
+    lines[open_idx..=close_idx]
+        .iter()
+        .any(|line| line.is_boundary || line.quote_depth != open_depth)
 }
 
 fn replace_within_paragraphs(
@@ -298,13 +370,11 @@ fn replace_low_quote_surrounds(
         let skip = literal_regions.contains(source_offset + full.start())
             || ranges_contain(protected_ranges, source_offset + full.start())
             || ranges_contain(owner_ranges, source_offset + full.end() - 1)
-            || {
-                let open_line =
-                    wikidot_quote_boundary_line(&quote_boundary_lines, full.start());
-                let close_line =
-                    wikidot_quote_boundary_line(&quote_boundary_lines, full.end() - 1);
-                open_line != close_line && (open_line.is_some() || close_line.is_some())
-            }
+            || wikidot_quote_crosses_boundary(
+                &quote_boundary_lines,
+                full.start(),
+                full.end(),
+            )
             || contains_closed_conditional(
                 full.as_str(),
                 &["iftags"],
@@ -352,10 +422,8 @@ fn replace_surround_outside_closed_iftags(
         {
             continue;
         }
-        let open_line = wikidot_quote_boundary_line(&quote_boundary_lines, full.start());
-        let close_line =
-            wikidot_quote_boundary_line(&quote_boundary_lines, full.end() - 1);
-        if open_line != close_line && (open_line.is_some() || close_line.is_some()) {
+        if wikidot_quote_crosses_boundary(&quote_boundary_lines, full.start(), full.end())
+        {
             continue;
         }
         if contains_closed_conditional(
@@ -1308,10 +1376,8 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
             }
         }
     }
-    for captures in HORIZONTAL_ELLIPSIS.regex().captures_iter(text) {
+    for range in horizontal_ellipsis_ranges(text) {
         crate::work::record_work(1);
-        let candidate = captures.name("repl").unwrap();
-        let range = candidate.range();
         let bytes = text.as_bytes();
         let mut run_start = range.start;
         while run_start > 0 && matches!(bytes[run_start - 1], b'.' | b' ') {
@@ -1369,10 +1435,8 @@ pub(crate) fn native_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeamE
         &mut paired_ranges,
         &mut edits,
     );
-    for captures in HORIZONTAL_ELLIPSIS.regex().captures_iter(text) {
+    for range in horizontal_ellipsis_ranges(text) {
         crate::work::record_work(1);
-        let candidate = captures.name("repl").unwrap();
-        let range = candidate.range();
         if range_crosses_seam(&range, seams) {
             edits.push(WikidotSeamEdit {
                 range,
@@ -1772,7 +1836,7 @@ fn replace_ellipsis_outside_ranges(
     protected_ranges: &[Range<usize>],
 ) {
     if protected_ranges.is_empty() {
-        HORIZONTAL_ELLIPSIS.replace(text, buffer);
+        replace_horizontal_ellipsis(text, buffer);
         return;
     }
 
@@ -1782,13 +1846,13 @@ fn replace_ellipsis_outside_ranges(
     for range in protected_ranges {
         crate::work::record_work(1);
         let mut authored = source[cursor..range.start].to_owned();
-        HORIZONTAL_ELLIPSIS.replace(&mut authored, buffer);
+        replace_horizontal_ellipsis(&mut authored, buffer);
         output.push_str(&authored);
         output.push_str(&source[range.clone()]);
         cursor = range.end;
     }
     let mut authored = source[cursor..].to_owned();
-    HORIZONTAL_ELLIPSIS.replace(&mut authored, buffer);
+    replace_horizontal_ellipsis(&mut authored, buffer);
     output.push_str(&authored);
     *text = output;
 }
@@ -1864,7 +1928,8 @@ fn regexes() {
     let _ = &*NATIVE_LOW_DOUBLE_QUOTES;
     let _ = &*LEFT_ANGLE_QUOTES;
     let _ = &*NUMBER_UNITS;
-    let _ = &*HORIZONTAL_ELLIPSIS;
+    let _ = &*TIGHT_HORIZONTAL_ELLIPSIS;
+    let _ = &*SPACED_HORIZONTAL_ELLIPSIS;
 }
 
 #[test]

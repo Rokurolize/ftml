@@ -185,7 +185,7 @@ url = @{
     )
 }
 
-leading_at_span = _{ ASCII_ALPHANUMERIC+ ~ "@@" }
+leading_at_span = _{ (ASCII_ALPHANUMERIC+ ~ "@@") | (("}}" | "**" | "//" | "__" | "--" | "^^" | ",,") ~ (!(NEWLINE | " " | "\t" | WHITE_SPACE | "@@") ~ ANY)* ~ "@@") }
 
 url_body_char = _{
     !(NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | url_format_pair | url_dash_split_bold_pair | url_trailing_format_pair | ("@" ~ "<" ~ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@") | discarded_control | WHITE_SPACE | "\u{001b}" | "\u{007f}" | ("\\" ~ EOI)) ~ ANY

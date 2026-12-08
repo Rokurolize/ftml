@@ -12,7 +12,15 @@
                     },
                     {
                         "element": "text",
-                        "data": "[[iftags -zzz]]B[[/iftags]]"
+                        "data": "[[iftags -zzz]]"
+                    },
+                    {
+                        "element": "text",
+                        "data": "B"
+                    },
+                    {
+                        "element": "text",
+                        "data": "[[/iftags]]"
                     },
                     {
                         "element": "text",

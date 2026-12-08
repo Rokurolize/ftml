@@ -528,7 +528,9 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
         if wikidot_space_after_marked_backslash_head(text, space_start..start) {
             continue;
         }
-        if wikidot_line_end_required_closer(&text[..space_start])
+        if (wikidot_line_end_required_closer(&text[..space_start])
+            || (text[space_start..start].contains('\n')
+                && wikidot_line_end_required_module_opener(&text[..space_start])))
             && !wikidot_definition_term_line(&text[..space_start])
         {
             if let Some(newline) = text[space_start..start].find('\n') {
@@ -692,6 +694,33 @@ fn wikidot_line_end_required_closer(text: &str) -> bool {
     name.eq_ignore_ascii_case("code")
         || name.eq_ignore_ascii_case("math")
         || name.eq_ignore_ascii_case("html")
+        || name.eq_ignore_ascii_case("module")
+}
+
+fn wikidot_line_end_required_module_opener(text: &str) -> bool {
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    let line_start = trimmed.rfind('\n').map_or(0, |index| index + 1);
+    let line = trimmed[line_start..]
+        .strip_suffix('\r')
+        .unwrap_or(&trimmed[line_start..]);
+    let Some(after_open) = line.get("[[module".len()..) else {
+        return false;
+    };
+    if !line.as_bytes()[.."[[module".len()].eq_ignore_ascii_case(b"[[module")
+        || !after_open.starts_with([' ', '\t'])
+        || !after_open.ends_with("]]")
+    {
+        return false;
+    }
+    let name = after_open[..after_open.len() - 2]
+        .trim_start_matches([' ', '\t'])
+        .split([' ', '\t'])
+        .next()
+        .unwrap_or_default();
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'/')
+        })
 }
 
 pub(super) fn preserve_wikidot_terminal_backslash_run(text: &mut String) {

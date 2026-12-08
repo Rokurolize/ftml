@@ -59,6 +59,7 @@ fn literal_span_gate<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let start = opener_start;
+    let mut line_breaks: Vec<LiteralLineBreak> = Vec::new();
 
     loop {
         match parser.current().token {
@@ -72,44 +73,11 @@ fn literal_span_gate<'r, 't>(
             | Token::LeftBlockEnd => {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
-            _ => parser.step()?,
-        };
-    }
-
-    let (pairing_end, _) = parser.wikidot_iftags_pairing_end();
-    let designated = parser.wikidot_iftags_body_end();
-    let mut line_breaks: Vec<LiteralLineBreak> = Vec::new();
-    match (pairing_end, designated) {
-        (Some(pe), Some(d)) if pe >= d => {
-            while parser.current().span.start < d
-                && parser.current().token != Token::InputEnd
-            {
+            _ => {
                 record_line_break(parser, &mut line_breaks);
                 parser.step()?;
             }
-        }
-        (Some(pe), _) => loop {
-            let token = parser.current();
-            if token.token == Token::LeftBlockEnd && token.span.start == pe {
-                while parser.current().token != Token::RightBlock
-                    && parser.current().token != Token::InputEnd
-                {
-                    record_line_break(parser, &mut line_breaks);
-                    parser.step()?;
-                }
-                if parser.current().token == Token::RightBlock {
-                    record_line_break(parser, &mut line_breaks);
-                    parser.step()?;
-                }
-                break;
-            }
-            if token.span.start > pe || token.token == Token::InputEnd {
-                break;
-            }
-            record_line_break(parser, &mut line_breaks);
-            parser.step()?;
-        },
-        _ => {}
+        };
     }
 
     let end = parser.current().span.start;
@@ -1393,5 +1361,54 @@ mod tests {
         .body;
         assert!(html.contains("[[iftags +component]]"), "{html}");
         assert!(html.contains("After text"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_iftags_repeated_and_post_expansion_regressions() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let repeated_modules = concat!(
+            "[[iftags +missing1]]\n[[module rate]]\n[[/iftags]]\n",
+            "[[module CSS]]\nbody {}\n[[/module]]\n",
+            "[[iftags +missing2]]\n[[module rate]]\n[[/iftags]]\n",
+            "[[module ListPages limit=\"1\"]]\nitem\n[[/module]]\n",
+        );
+        let mut text = repeated_modules.to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
+        let output = crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            &tree,
+            &info,
+            &legacy,
+        );
+        assert_eq!(output.body, "<p>TODO: module ListPages</p>");
+        assert!(
+            output.styles.iter().any(|style| style.contains("body{}")),
+            "{:?}",
+            output.styles,
+        );
+
+        let repeated_nested = concat!(
+            "[[iftags -foo]][[iftags -bar]]**one**[[/iftags]]\n\n",
+            "[[iftags -foo]][[iftags -baz]]//two//[[/iftags]]",
+        );
+        let mut text = repeated_nested.to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
+        let html = crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            &tree,
+            &info,
+            &legacy,
+        )
+        .body;
+        assert_eq!(
+            html,
+            "<p>[[iftags -bar]]<strong>one</strong>[[/iftags]]</p><p>[[iftags -foo]][[iftags -baz]]<em>two</em></p>",
+        );
     }
 }

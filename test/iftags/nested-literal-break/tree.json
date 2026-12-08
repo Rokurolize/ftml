@@ -12,7 +12,11 @@
                     },
                     {
                         "element": "text",
-                        "data": "[[iftags +zzz]]B"
+                        "data": "[[iftags +zzz]]"
+                    },
+                    {
+                        "element": "text",
+                        "data": "B"
                     }
                 ]
             }
@@ -25,7 +29,11 @@
                 "elements": [
                     {
                         "element": "text",
-                        "data": "C[[/iftags]]"
+                        "data": "C"
+                    },
+                    {
+                        "element": "text",
+                        "data": "[[/iftags]]"
                     },
                     {
                         "element": "text",

@@ -2495,6 +2495,45 @@ fn try_consume_past_wikidot_designated_iftags_end<'r, 't>(
     Some(consume_past_iftags_end(parser, fused))
 }
 
+fn try_consume_literal_wikidot_nested_iftags_end<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
+    if !parser.in_wikidot_iftags_span() || parser.discarding_hidden_body() {
+        return None;
+    }
+    let designated = parser.wikidot_iftags_body_end()?;
+    let start = parser.current().span.start;
+    if parser.current().token != Token::LeftBlockEnd || start >= designated {
+        return None;
+    }
+    let mut probe = parser.clone();
+    probe.step().ok()?;
+    if probe.current().token == Token::Whitespace {
+        probe.step().ok()?;
+    }
+    if probe.current().token != Token::Identifier
+        || !probe.current().slice.eq_ignore_ascii_case("iftags")
+    {
+        return None;
+    }
+    probe.step().ok()?;
+    if probe.current().token == Token::Whitespace {
+        probe.step().ok()?;
+    }
+    if probe.current().token != Token::RightBlock {
+        return None;
+    }
+    let end = probe.current().span.end;
+    probe.step().ok()?;
+    parser.update(&probe);
+    let text = &parser.full_text().inner()[start..end];
+    Some(Ok(ParseSuccess::new(
+        Elements::Single(Element::Text(Cow::Borrowed(text))),
+        Vec::new(),
+        true,
+    )))
+}
+
 fn consume_past_iftags_end<'r, 't>(
     parser: &mut Parser<'r, 't>,
     fused: bool,
@@ -3324,6 +3363,10 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     }
 
     if let Some(result) = try_consume_past_wikidot_designated_iftags_end(parser) {
+        return result;
+    }
+
+    if let Some(result) = try_consume_literal_wikidot_nested_iftags_end(parser) {
         return result;
     }
 

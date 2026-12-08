@@ -488,19 +488,22 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
             loop {
                 crate::work::record_work(1);
                 let Some(relative) = text[close_cursor..].find(FOOTNOTE_CLOSE) else {
-                    break false;
+                    break None;
                 };
                 let close_at = close_cursor + relative;
                 if !literal.contains(close_at) {
-                    break true;
+                    break Some(close_at);
                 }
                 close_cursor = close_at + FOOTNOTE_CLOSE.len();
             }
         };
-        if !close_ahead {
+        let Some(close_at) = close_ahead else {
+            continue;
+        };
+        open_references += 1;
+        if wikidot_footnote_forward_bound_by_math(text, at, close_at) {
             continue;
         }
-        open_references += 1;
 
         let start = at;
         let mut space_start = start;
@@ -575,6 +578,31 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
     }
     output.push_str(&text[last_copied..]);
     *text = output;
+}
+
+fn wikidot_footnote_forward_bound_by_math(text: &str, open: usize, close: usize) -> bool {
+    const MATH_OPEN: &str = "[[math";
+    const MATH_CLOSE: &str = "[[/math]]";
+    const FOOTNOTE_CLOSE: &str = "[[/footnote]]";
+
+    contains_ignore_ascii_case(&text[..open], MATH_OPEN)
+        && ends_with_ignore_ascii_case(&text[..close], MATH_CLOSE)
+        && contains_ignore_ascii_case(&text[close + FOOTNOTE_CLOSE.len()..], MATH_OPEN)
+}
+
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let haystack = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn ends_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let haystack = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    haystack.len() >= needle.len()
+        && haystack[haystack.len() - needle.len()..].eq_ignore_ascii_case(needle)
 }
 
 pub(crate) fn wikidot_marked_backslash_head(line: &str) -> bool {

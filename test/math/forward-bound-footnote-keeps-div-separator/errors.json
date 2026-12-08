@@ -1,0 +1,92 @@
+[
+  {
+    "token": "left-block-end",
+    "rule": "block-math",
+    "span": [
+      117,
+      120
+    ],
+    "kind": "rule-failed"
+  },
+  {
+    "token": "left-block",
+    "rule": "fallback",
+    "span": [
+      99,
+      101
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-block",
+    "rule": "fallback",
+    "span": [
+      105,
+      107
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "left-block-end",
+    "rule": "fallback",
+    "span": [
+      108,
+      111
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-block",
+    "rule": "fallback",
+    "span": [
+      115,
+      117
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "line-break",
+    "rule": "block-math",
+    "span": [
+      149,
+      150
+    ],
+    "kind": "rule-failed"
+  },
+  {
+    "token": "left-block",
+    "rule": "fallback",
+    "span": [
+      131,
+      133
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-block",
+    "rule": "fallback",
+    "span": [
+      137,
+      139
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "left-block-end",
+    "rule": "fallback",
+    "span": [
+      140,
+      143
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-block",
+    "rule": "fallback",
+    "span": [
+      147,
+      149
+    ],
+    "kind": "no-rules-match"
+  }
+]

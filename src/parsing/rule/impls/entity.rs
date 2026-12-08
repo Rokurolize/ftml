@@ -144,16 +144,12 @@ pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
         let entity_end = entity_body_start + relative_entity_end;
         let entity = &s[entity_body_start..entity_end];
 
-        let decoded = if let Some(hex) = entity.strip_prefix("#X") {
-            get_char(hex, 16).filter(|value| is_php_decodable_numeric_entity(value))
+        let decoded = if entity.starts_with('#') {
+            numeric_entity_parts(entity)
+                .and_then(|(digits, radix)| get_char(digits, radix))
+                .filter(|value| is_php_decodable_numeric_entity(value))
         } else {
-            find_entity(entity).filter(|value| {
-                if entity.starts_with('#') {
-                    is_php_decodable_numeric_entity(value)
-                } else {
-                    is_html401_named_entity(entity)
-                }
-            })
+            find_entity(entity).filter(|_| is_html401_named_entity(entity))
         };
         if let Some(decoded) = decoded {
             let output = output.get_or_insert_with(|| String::with_capacity(s.len()));
@@ -177,6 +173,25 @@ pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
         }
         None => Cow::Borrowed(s),
     }
+}
+
+fn numeric_entity_parts(entity: &str) -> Option<(&str, u32)> {
+    let body = entity.strip_prefix('#')?;
+    let (digits, radix) = match body.strip_prefix(['x', 'X']) {
+        Some(hex) => (hex, 16),
+        None => (body, 10),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let valid = digits.bytes().all(|byte| {
+        if radix == 16 {
+            byte.is_ascii_hexdigit()
+        } else {
+            byte.is_ascii_digit()
+        }
+    });
+    valid.then_some((digits, radix))
 }
 
 fn is_php_decodable_numeric_entity(decoded: &str) -> bool {
@@ -410,4 +425,13 @@ fn decode_semicolon_entities_preserves_zero_and_c0_c1_numeric_entities() {
         ),
         "&#0; &#x0; &#1; \t \n &#13; &#127; \u{a0} A",
     );
+}
+
+#[test]
+fn decode_semicolon_entities_rejects_signed_numeric_spellings() {
+    assert_eq!(
+        decode_semicolon_entities("&#+65; &#x+41; &#-1; &#; &#x;"),
+        "&#+65; &#x+41; &#-1; &#; &#x;",
+    );
+    assert_eq!(decode_semicolon_entities("&#X41; &#xA0;"), "A \u{a0}");
 }

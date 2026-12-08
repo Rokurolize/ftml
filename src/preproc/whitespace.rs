@@ -2457,10 +2457,12 @@ fn join_continued_lines(
             } else {
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));
-                if wikidot_compatibility
-                    && (wikidot_continuation_inside_double_at(text, index)
-                        || crosses_angle_raw)
-                {
+                let splits_double_at = wikidot_compatibility
+                    && text[..index].ends_with("@\\")
+                    && text[index + 1..].starts_with('@');
+                let inside_double_at = wikidot_compatibility
+                    && wikidot_continuation_inside_double_at(text, index);
+                if splits_double_at || inside_double_at || crosses_angle_raw {
                     buffer.push('\u{001f}');
                 } else if wikidot_compatibility && text[index + 1..].starts_with("[!--") {
                     buffer.push(character);
@@ -3158,6 +3160,16 @@ fn wikidot_angle_raw_continuations_leave_syntax_barriers() {
         let mut text = source.to_owned();
         substitute_wikidot(&mut text);
         assert!(!text.contains('\u{001f}'), "{source:?} -> {text:?}");
+    }
+}
+
+#[test]
+fn wikidot_split_double_at_delimiters_keep_a_barrier() {
+    for source in ["@\\\n@x@@", "@@x@\\\n@", "@\\\n@x@\\\n@"] {
+        let mut text = source.to_owned();
+        substitute_wikidot(&mut text);
+        assert!(text.contains('\u{001f}'), "{source:?} -> {text:?}");
+        assert!(!text.contains("\\\n"), "{source:?} -> {text:?}");
     }
 }
 

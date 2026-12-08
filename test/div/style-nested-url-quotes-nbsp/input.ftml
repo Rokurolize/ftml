@@ -1,0 +1,7 @@
+[[div style="a: url("b"); c: 0 1px;"]]
+hi
+[[/div]]
+
+[[div style="background: url("https://example.com/a.png"); box-shadow: 0 1px 2 3px;" class="c"]]
+body 0 1px
+[[/div]]

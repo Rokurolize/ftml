@@ -42,6 +42,12 @@ pub enum ImageSource<'t> {
         alt: Cow<'t, str>,
         size: ImageSize,
     },
+
+    FirstAttachment,
+
+    Flickr {
+        photo_id: Cow<'t, str>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Hash, Copy, Clone, PartialEq, Eq)]
@@ -84,6 +90,8 @@ impl<'t> ImageSource<'t> {
         match self {
             ImageSource::Direct(source) => source.name(),
             ImageSource::ImplicitAttachment { .. } => "implicit-attachment",
+            ImageSource::FirstAttachment => "first-attachment",
+            ImageSource::Flickr { .. } => "flickr",
         }
     }
 
@@ -100,6 +108,10 @@ impl<'t> ImageSource<'t> {
                 page: page.as_ref().map(|page| string_to_owned(page)),
                 alt: string_to_owned(alt),
                 size: *size,
+            },
+            ImageSource::FirstAttachment => ImageSource::FirstAttachment,
+            ImageSource::Flickr { photo_id } => ImageSource::Flickr {
+                photo_id: string_to_owned(photo_id),
             },
         }
     }

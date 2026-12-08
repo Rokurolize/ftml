@@ -335,6 +335,18 @@ fn parse_wikidot_image_source<'t>(
             size: explicit_attachment_size.unwrap_or(ImageSize::Medium),
         });
     }
+    if source.starts_with(":first") {
+        return Some(ImageSource::FirstAttachment);
+    }
+    if source.contains("flickr:") {
+        let photo_id = match source {
+            Cow::Borrowed(text) => Cow::Borrowed(extract_wikidot_flickr_photo_id(text)),
+            Cow::Owned(text) => {
+                Cow::Owned(extract_wikidot_flickr_photo_id(&text).to_owned())
+            }
+        };
+        return Some(ImageSource::Flickr { photo_id });
+    }
     let quoted_inner = match source.as_bytes().first() {
         Some(b'\'') => source
             .strip_prefix('\'')
@@ -438,6 +450,20 @@ fn parse_wikidot_image_source<'t>(
                 explicit_attachment_size,
             ))
         }
+    }
+}
+
+fn extract_wikidot_flickr_photo_id(source: &str) -> &str {
+    let prefix_len = "flickr:".len();
+    if source
+        .get(..prefix_len)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("flickr:"))
+    {
+        let rest = &source[prefix_len..];
+        let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+        &rest[..digits_len]
+    } else {
+        ""
     }
 }
 
@@ -1711,5 +1737,42 @@ mod tests {
                 "</div>",
             ),
         );
+    }
+
+    #[test]
+    fn wikidot_flickr_and_first_special_source_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let tokenization = crate::tokenize(input);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{input}: {errors:#?}");
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        assert_eq!(
+            render("[[image flickr:51150934201_abc123 size=\"medium\"]]"),
+            "<span class=\"error-inline\">Cannot fetch Flickr photo (id: 51150934201). The photo either does not exist, or is private</span>",
+        );
+        assert_eq!(
+            render("[[=image flickr:51150934201]]"),
+            "<span class=\"error-inline\">Cannot fetch Flickr photo (id: 51150934201). The photo either does not exist, or is private</span>",
+        );
+        assert_eq!(
+            render("[[image foo/flickr:123]]"),
+            "<span class=\"error-inline\">Cannot fetch Flickr photo (id: ). The photo either does not exist, or is private</span>",
+        );
+        assert_eq!(
+            render("[[image flickr:abc]]"),
+            "<span class=\"error-inline\">Cannot fetch Flickr photo (id: ). The photo either does not exist, or is private</span>",
+        );
+        assert!(render("[[image FLICKR:123]]").contains("/local--resized-images/"));
+
+        assert_eq!(render("[[=image :first]]"), "");
+        assert_eq!(render("[[image :first-extra]]"), "");
+        assert!(render("[[image :FIRST]]").contains("/local--resized-images/"));
     }
 }

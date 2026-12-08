@@ -1263,20 +1263,6 @@ fn parse_link_location<'r, 't>(
     }
 
     if url.starts_with('/') || is_url(&url) {
-        if parser.settings().layout.legacy() && url.starts_with('/') {
-            let (page, anchor) = match url.split_once('#') {
-                Some((page, anchor)) => (page, Some(anchor)),
-                None => (url.as_ref(), None),
-            };
-            if page.contains(':') {
-                let mut lowered = page.to_ascii_lowercase();
-                if let Some(anchor) = anchor {
-                    lowered.push('#');
-                    lowered.push_str(anchor);
-                }
-                url = Cow::Owned(lowered);
-            }
-        }
         if url.contains(' ') {
             url = Cow::Owned(url.replace(' ', "%20"));
         }

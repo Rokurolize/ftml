@@ -180,6 +180,12 @@ fn next_token(
         return scan_identifier_or_email(bytes, start);
     }
 
+    if matches!(byte, b'_' | b'-')
+        && let Some(end) = scan_email(bytes, start)
+    {
+        return (Token::Email, end);
+    }
+
     if let Some(end) = scan_variable(bytes, start) {
         return (Token::Variable, end);
     }
@@ -1029,18 +1035,25 @@ fn scan_identifier_or_email(bytes: &[u8], start: usize) -> (Token, usize) {
         _ => {}
     }
 
+    match scan_email(bytes, start) {
+        Some(end) => (Token::Email, end),
+        None => (Token::Identifier, identifier_end),
+    }
+}
+
+fn scan_email(bytes: &[u8], start: usize) -> Option<usize> {
     let local_end = scan_email_dotted(bytes, start, is_email_local_byte);
-    if bytes.get(local_end) != Some(&b'@') {
-        return (Token::Identifier, identifier_end);
+    if local_end == start || bytes.get(local_end) != Some(&b'@') {
+        return None;
     }
     let domain_start = local_end + 1;
     let domain_end = scan_email_dotted(bytes, domain_start, is_email_label_byte);
     let has_second_label = bytes[domain_start..domain_end].contains(&b'.');
     if domain_end == domain_start || !has_second_label {
-        return (Token::Identifier, identifier_end);
+        return None;
     }
 
-    (Token::Email, domain_end)
+    Some(domain_end)
 }
 
 fn is_email_local_byte(byte: u8) -> bool {

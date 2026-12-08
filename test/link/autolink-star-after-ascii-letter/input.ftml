@@ -1,0 +1,17 @@
+a*http://example.com/a
+
+Z*https://example.com/a
+
+a*mailto:x@y.com
+
+1*http://example.com/a
+
+(*http://example.com/a)
+
+a *http://example.com/a
+
+*http://example.com/a
+
+a**http://example.com/a
+
+_*http://example.com/a

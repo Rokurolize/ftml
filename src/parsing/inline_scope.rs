@@ -10371,6 +10371,15 @@ fn lower_children<'t>(
                 *trim_next_break = false;
             }
         }
+        // A module that ends a block frame (align/div/note/collapsible/blockquote)
+        // already consumed its own trailing newline inside the frame; leaving
+        // `trim_next_break` set leaks out and drops the `<br />` after `</div>`.
+        if frame_children
+            && *trim_next_break
+            && matches!(children.last(), Some(Element::Module(_)))
+        {
+            *trim_next_break = false;
+        }
         if eject {
             eject_segment_trailing_space(children);
             strip_trailing_space_from_vec(children);

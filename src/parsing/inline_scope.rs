@@ -6647,6 +6647,8 @@ fn lower_sequence<'t>(
                 {
                     run.push(text!(" "));
                     run_has_content = true;
+                    preserve_space_before_footnote |=
+                        matches!(source.peek(), Some(Element::Footnote(_)));
                 }
             } else {
                 if !close_source.trim().is_empty() {
@@ -6837,6 +6839,8 @@ fn lower_sequence<'t>(
                 && matches!(source.peek(), Some(Element::Footnote(_)))
                 && sequence_starts_with_repeated_list_marker(&output, &run)
                 && sequence_ends_with_space(&output, &run);
+            let hoisted_trailing_space =
+                matches!(output.last(), Some(Element::Text(text)) if text == " ");
             let (last_is_space, rest_ends_with_space) = match output.split_last() {
                 Some((Element::Text(text), rest)) if text == " " => {
                     (true, elements_end_with_space(rest))
@@ -6861,7 +6865,7 @@ fn lower_sequence<'t>(
             if resolved.is_some() || active.has_active_scope() {
                 active.tidy_close(InlineTag::Span);
             }
-            if trailing_space
+            if (trailing_space || hoisted_trailing_space)
                 && !next_starts_with_space
                 && !matches!(
                     source.peek(),
@@ -9568,7 +9572,12 @@ fn span_leading_space_hoists(
     active: &ActiveScopes<'_>,
     output: &[Element<'_>],
 ) -> bool {
-    !at_start && !active.has_active_scope() && !elements_end_with_space(output)
+    !at_start
+        && !elements_end_with_space(output)
+        && (!active.has_active_scope()
+            || active
+                .active_tail
+                .is_some_and(|position| active.scope_has_content(position)))
 }
 
 fn elements_end_with_space(elements: &[Element<'_>]) -> bool {

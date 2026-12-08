@@ -417,6 +417,19 @@ fn replace_low_quote_surrounds(
     std::mem::swap(text, buffer);
 }
 
+fn literal_region_end(
+    literal_regions: &LiteralRegionIndex,
+    offset: usize,
+) -> Option<usize> {
+    let ranges = literal_regions.ranges();
+    let insertion = ranges.partition_point(|range| range.start <= offset);
+    if insertion > 0 && offset < ranges[insertion - 1].end {
+        Some(ranges[insertion - 1].end)
+    } else {
+        None
+    }
+}
+
 fn replace_surround_outside_closed_iftags(
     replacer: &Replacer,
     text: &mut String,
@@ -433,17 +446,32 @@ fn replace_surround_outside_closed_iftags(
     let quote_boundary_lines = wikidot_quote_boundary_lines(text);
     buffer.clear();
     buffer.reserve(text.len());
-    for captures in regex.captures_iter(text.as_str()) {
+    let mut search_from = 0usize;
+    while let Some(captures) = regex.captures_at(text.as_str(), search_from) {
         crate::work::record_work(1);
         let full = captures.get(0).unwrap();
-        if literal_regions.contains(source_offset + full.start())
-            || ranges_contain(protected_ranges, source_offset + full.start())
-            || ranges_contain(owner_ranges, source_offset + full.end() - 1)
+        if let Some(region_end) =
+            literal_region_end(literal_regions, source_offset + full.start())
         {
+            let next_start = region_end
+                .saturating_sub(source_offset)
+                .max(full.start() + 1)
+                .min(text.len());
+            search_from = next_start;
             continue;
         }
-        if wikidot_quote_crosses_boundary(&quote_boundary_lines, full.start(), full.end())
+        if ranges_contain(protected_ranges, source_offset + full.start())
+            || ranges_contain(owner_ranges, source_offset + full.end() - 1)
+            || wikidot_quote_crosses_boundary(
+                &quote_boundary_lines,
+                full.start(),
+                full.end(),
+            )
         {
+            search_from = text[full.start()..]
+                .chars()
+                .next()
+                .map_or(text.len(), |ch| full.start() + ch.len_utf8());
             continue;
         }
         if contains_closed_conditional(
@@ -452,6 +480,7 @@ fn replace_surround_outside_closed_iftags(
             source_offset + full.start(),
             literal_regions,
         ) {
+            search_from = full.end();
             continue;
         }
         let content = captures.get(1).unwrap();
@@ -460,6 +489,7 @@ fn replace_surround_outside_closed_iftags(
         buffer.push_str(content.as_str());
         buffer.push_str(end);
         last_copied = full.end();
+        search_from = full.end();
     }
     if last_copied == 0 {
         return;

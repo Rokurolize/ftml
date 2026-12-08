@@ -176,6 +176,40 @@ fn wikidot_rawold_body_without_code_blocks(body: &str) -> Option<String> {
     Some(output)
 }
 
+fn normalize_wikidot_rawold_newlines(body: &str) -> Cow<'_, str> {
+    if !body.contains(['\n', '\r']) {
+        return Cow::Borrowed(body);
+    }
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if matches!(ch, ' ' | '\t' | '\r' | '\n') {
+            let mut run = String::new();
+            let mut has_newline = matches!(ch, '\r' | '\n');
+            run.push(ch);
+            while let Some(&next) = chars.peek() {
+                if matches!(next, ' ' | '\t' | '\r' | '\n') {
+                    if matches!(next, '\r' | '\n') {
+                        has_newline = true;
+                    }
+                    run.push(next);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            if has_newline {
+                out.push(' ');
+            } else {
+                out.push_str(&run);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Cow::Owned(out)
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -222,23 +256,32 @@ fn try_consume_fn<'r, 't>(
     if !crate::wikidot_raw_escape::raw_escapes(body).is_empty() {
         return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
     }
-    let opaque_body = matches!(body, "**" | "//" | "__" | "^^" | ",," | "{{")
-        || (!body.is_empty() && body.bytes().all(|byte| byte == b'-'))
-        || body.contains("...")
-        || body.contains(". . .")
-        || !crate::preproc::typography::wikidot_nbsp_space_positions(body).is_empty();
-    let text = Cow::Owned(body.to_owned());
-    let element = if opaque_body {
+    let normalized = normalize_wikidot_rawold_newlines(body);
+    let trimmed = normalized.trim_end_matches(' ');
+    let trailing_spaces = normalized.len() - trimmed.len();
+    let opaque_body = matches!(trimmed, "**" | "//" | "__" | "^^" | ",," | "{{")
+        || (!trimmed.is_empty() && trimmed.bytes().all(|byte| byte == b'-'))
+        || trimmed.contains("...")
+        || trimmed.contains(". . .")
+        || trimmed.contains('\u{a0}')
+        || !crate::preproc::typography::wikidot_nbsp_space_positions(trimmed).is_empty();
+    let text = Cow::Owned(trimmed.to_owned());
+    let main_element = if opaque_body {
         Element::LiteralText(text)
     } else {
         Element::Text(text)
     };
-    if tail_elements.is_empty() {
-        return ok!(element);
+    if trailing_spaces == 0 && tail_elements.is_empty() {
+        ok!(main_element)
+    } else {
+        let mut elements = Vec::with_capacity(1 + trailing_spaces + tail_elements.len());
+        elements.push(main_element);
+        for _ in 0..trailing_spaces {
+            elements.push(Element::Text(Cow::Borrowed(" ")));
+        }
+        elements.extend(tail_elements);
+        ok!(Elements::Multiple(elements))
     }
-    let mut elements = vec![element];
-    elements.extend(tail_elements);
-    ok!(Elements::Multiple(elements))
 }
 
 #[cfg(test)]
@@ -273,5 +316,26 @@ mod tests {
         );
         assert_eq!(render_wikidot("`` ``"), "");
         assert_eq!(render_wikidot("``  ``"), "");
+    }
+
+    /// Live-pinned against P5 (`p5-opaque-audit-20261208-135353-b3e40dfd`, rev 0 / 1548881482):
+    /// `p28_rawold_triple_multiline`, `p29_rawold_nbsp_edge`, and `p30_rawold_basic_apos`.
+    #[test]
+    fn rawold_matches_p5_live_pins_for_smart_quotes_nbsp_trailing_space_and_newline() {
+        assert_eq!(
+            render_wikidot(
+                "``**not bold** <tag> & \"q\"`` and ``it's **bold**`` and ````"
+            ),
+            "<p>**not bold** &lt;tag&gt; &amp; &quot;q&quot; and &#8216;`it&#8217;s <strong>bold</strong> and ``</p>",
+        );
+        assert_eq!(
+            render_wikidot("``a & b &amp; c\u{a0}d`` and ``a` ``"),
+            "<p>a &amp; b &amp;amp; c&nbsp;d and a`</p>",
+        );
+        assert_eq!(render_wikidot("``a` ``tail"), "<p>a` tail</p>",);
+        assert_eq!(
+            render_wikidot("```**triple**``` and ``line1\nline2``"),
+            "<p>`**triple**` and line1 line2</p>",
+        );
     }
 }

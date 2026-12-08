@@ -940,7 +940,12 @@ proptest! {
             format!("@@{body}@@")
         };
         let (_, _, text) = render_parts(&source, Layout::Wikidot);
-        prop_assert_eq!(text, body, "opaque body changed for {:?}", source);
+        let expected = if flavor == 0 {
+            body.replace('\n', " ")
+        } else {
+            body
+        };
+        prop_assert_eq!(text, expected, "opaque body changed for {:?}", source);
     }
 
     // The original statement asserted that the `@@` body stays visible as opaque

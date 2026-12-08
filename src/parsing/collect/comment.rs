@@ -172,6 +172,34 @@ where
     collect_comment_elided_keep_from(parser, start, closes, invalids, kind, link_memo)
 }
 
+/// Collects like [`collect_comment_elided_keep`], but a closed raw span in the
+/// collected range fails the rule instead of being kept as literal text.
+pub(crate) fn collect_comment_elided_keep_forbidding_raw<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    closes: &[ParseCondition],
+    invalids: &[ParseCondition],
+    kind: Option<ParseErrorKind>,
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken<'t>), ParseError>
+where
+    'r: 't,
+{
+    let start = parser.current().span.start;
+    let spec = CommentKeepSpec {
+        closes,
+        invalids,
+        kind,
+    };
+    let mut traversed = Vec::new();
+    collect_comment_elided_keep_from_inner(
+        parser,
+        start,
+        &spec,
+        None,
+        RawInRange::Forbid,
+        &mut traversed,
+    )
+}
+
 pub(crate) fn collect_comment_elided_keep_from<'r, 't>(
     parser: &mut Parser<'r, 't>,
     start: usize,
@@ -194,6 +222,7 @@ where
         start,
         &spec,
         link_memo,
+        RawInRange::Keep,
         &mut traversed,
     );
     if let (Some(memo), Err(_)) = (link_memo, &result) {
@@ -212,11 +241,42 @@ struct CommentKeepSpec<'a> {
     kind: Option<ParseErrorKind>,
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum RawInRange {
+    Keep,
+    Forbid,
+}
+
+fn closed_raw_span_at(parser: &Parser<'_, '_>) -> bool {
+    let alternate = parser.current().token == Token::LeftRaw;
+    let terminator = if alternate {
+        Token::RightRaw
+    } else {
+        Token::Raw
+    };
+    let mut probe = parser.clone();
+    if probe.step().is_err() {
+        return false;
+    }
+    loop {
+        match probe.current().token {
+            token if token == terminator => return true,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return false,
+            _ => {
+                if probe.step().is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+}
+
 fn collect_comment_elided_keep_from_inner<'r, 't>(
     parser: &mut Parser<'r, 't>,
     start: usize,
     spec: &CommentKeepSpec<'_>,
     link_memo: Option<LinkTargetScanMemo>,
+    raw_in_range: RawInRange,
     traversed: &mut Vec<usize>,
 ) -> Result<(CommentElidedText<'t>, &'r ExtractedToken<'t>), ParseError>
 where
@@ -274,6 +334,13 @@ where
         }
         if parser.current().token == Token::InputEnd {
             return Err(parser.make_err(ParseErrorKind::EndOfInput));
+        }
+
+        if raw_in_range == RawInRange::Forbid
+            && matches!(parser.current().token, Token::Raw | Token::LeftRaw)
+            && closed_raw_span_at(parser)
+        {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
 
         if parser.current().token == Token::LeftComment {

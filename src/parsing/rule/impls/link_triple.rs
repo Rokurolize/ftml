@@ -23,7 +23,7 @@ use super::prelude::*;
 use super::{is_wikidot_only_autolink_url, starts_wikidot_only_scheme_url};
 use crate::data::PageRef;
 use crate::parsing::collect::{
-    collect_comment_elided_keep, collect_text_resolved_fused,
+    collect_comment_elided_keep_forbidding_raw, collect_text_resolved_fused,
     complete_fused_bracket_close, consume_iftags_segment_fused, consume_valid_comment,
     iftags_segment_fused,
 };
@@ -136,8 +136,12 @@ fn try_consume_link<'r, 't>(
             if parser.link_target_reaches_input_end(parser.current().span.start, true) {
                 return Err(parser.make_end_of_input_err());
             }
-            let (url, last) =
-                collect_comment_elided_keep(parser, url_close, url_invalid, None, None)?;
+            let (url, last) = collect_comment_elided_keep_forbidding_raw(
+                parser,
+                url_close,
+                url_invalid,
+                None,
+            )?;
             let prefix = url.prefix_before_first_comment().trim_start();
             let authored = AuthoredUrlFlags {
                 is_url: is_url(prefix),

@@ -403,6 +403,7 @@ pub(crate) fn compute_wikidot_inline_markers(
                         block_structure_barrier,
                         prev_list_clean || list_clean,
                         &mut markers,
+                        pairs,
                     );
                 }
                 prev_list_clean = list_clean;
@@ -426,6 +427,7 @@ pub(crate) fn compute_wikidot_inline_markers(
                 true,
                 prev_list_clean,
                 &mut markers,
+                pairs,
             );
         }
     }
@@ -753,6 +755,7 @@ fn scan_chunk(
     block_structure_barrier: bool,
     list_clean: bool,
     markers: &mut WikidotInlineMarkers,
+    pairs: &WikidotBlockPairs,
 ) {
     if block_structure_barrier {
         let mut marker_positions: Vec<usize> = Vec::new();
@@ -802,10 +805,18 @@ fn scan_chunk(
             return;
         }
     }
+    let mut removed = vec![false; range.len()];
+    let mut delegated = vec![false; range.len()];
+    for (offset, token) in tokens[range.clone()].iter().enumerate() {
+        if is_marker(token.token) && pairs.in_footnote_body_range(token.span.start) {
+            removed[offset] = true;
+            delegated[offset] = true;
+        }
+    }
     let mut scan = ChunkScan {
         tokens,
-        removed: vec![false; range.len()],
-        delegated: vec![false; range.len()],
+        removed,
+        delegated,
         range: range.clone(),
         pairs: Vec::new(),
     };
@@ -967,13 +978,14 @@ fn pair_symmetric(scan: &mut ChunkScan<'_, '_>, token: Token, kind: InlineFormat
 fn pair_monospace(scan: &mut ChunkScan<'_, '_>) -> bool {
     let mut index = scan.range.start;
     while index < scan.range.end {
-        if scan.tokens[index].token != Token::LeftMonospace {
+        if scan.tokens[index].token != Token::LeftMonospace || scan.is_removed(index) {
             index += 1;
             continue;
         }
-        let Some(first) = (index + 1..scan.range.end)
-            .find(|&candidate| scan.tokens[candidate].token == Token::RightMonospace)
-        else {
+        let Some(first) = (index + 1..scan.range.end).find(|&candidate| {
+            scan.tokens[candidate].token == Token::RightMonospace
+                && !scan.is_removed(candidate)
+        }) else {
             return true;
         };
         let mut close = first;
@@ -1004,7 +1016,7 @@ fn pair_monospace(scan: &mut ChunkScan<'_, '_>) -> bool {
 fn pair_color(scan: &mut ChunkScan<'_, '_>) {
     let mut index = scan.range.start;
     while index < scan.range.end {
-        if scan.tokens[index].token != Token::Color {
+        if scan.tokens[index].token != Token::Color || scan.is_removed(index) {
             index += 1;
             continue;
         }
@@ -1034,8 +1046,9 @@ fn pair_color(scan: &mut ChunkScan<'_, '_>) {
             index = end;
             continue;
         }
-        let close = (pipe + 2..scan.range.end)
-            .find(|&candidate| scan.tokens[candidate].token == Token::Color);
+        let close = (pipe + 2..scan.range.end).find(|&candidate| {
+            scan.tokens[candidate].token == Token::Color && !scan.is_removed(candidate)
+        });
         let Some(close) = close else {
             index += 1;
             continue;

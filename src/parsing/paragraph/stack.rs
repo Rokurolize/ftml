@@ -2369,9 +2369,7 @@ impl<'t> ParagraphStack<'t> {
                 self.current_run.unwrapped = true;
                 self.current_run.trim_unwrapped_trailing_line_break = true;
             } else if nested_literal_collapsible {
-                self.current.push(Element::LineBreak);
                 self.current_run.unwrapped = true;
-                self.current_run.suppress_next_line_break = true;
             }
         }
     }

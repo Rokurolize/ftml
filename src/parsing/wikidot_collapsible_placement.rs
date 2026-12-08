@@ -24,7 +24,6 @@ pub(crate) fn repair_wikidot_collapsible_placement<'t>(
 
     if has_collapsible {
         visit_elements_mut(elements, unwrap_literal_div_tail_after_collapsible);
-        visit_elements_mut(elements, drop_nested_collapsible_boundary_break);
     }
     if source.contains('>') {
         repair_quote_elements(elements, source, false);
@@ -122,51 +121,6 @@ fn paragraph_is_literal_div_pair(elements: &[Element<'_>]) -> bool {
         && elements[1..]
             .iter()
             .any(|element| matches!(element, Element::Text(text) if text.eq_ignore_ascii_case("[[/div]]")))
-}
-
-fn drop_nested_collapsible_boundary_break<'t>(elements: &mut Vec<Element<'t>>) {
-    let mut index = 0;
-    while index + 1 < elements.len() {
-        let drop = match (&elements[index], &elements[index + 1]) {
-            (Element::Collapsible { elements: body, .. }, Element::LineBreak) => {
-                let mut text = String::new();
-                for element in body {
-                    collect_element_text(element, &mut text);
-                }
-                text.to_ascii_lowercase().contains("[[collapsible]]")
-            }
-            _ => false,
-        };
-        if drop {
-            elements.remove(index + 1);
-        }
-        index += 1;
-    }
-}
-
-fn collect_element_text(element: &Element<'_>, output: &mut String) {
-    match element {
-        Element::Text(text) | Element::Raw(text) => output.push_str(text),
-        Element::Container(container) => {
-            for child in container.elements() {
-                collect_element_text(child, output);
-            }
-        }
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => {
-            for child in elements {
-                collect_element_text(child, output);
-            }
-        }
-        Element::WikidotBlockFrame { children, .. } => {
-            for child in children {
-                collect_element_text(child, output);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn flatten_nested_heading_label<'t>(elements: &mut Vec<Element<'t>>) {

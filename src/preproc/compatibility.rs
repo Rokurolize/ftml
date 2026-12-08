@@ -3158,6 +3158,12 @@ fn preserve_wikidot_div_label_close_link_boundary(text: &mut String) {
             if let Some(inner_close_relative) =
                 lower[inner_start + 3..line_end].find("]]")
             {
+                let inner_name =
+                    lower[inner_start + 3..inner_start + 3 + inner_close_relative].trim();
+                if matches!(inner_name, "iftags" | "ifcategory") {
+                    cursor = div_start + 5;
+                    continue;
+                }
                 let inner_close_end = inner_start + 3 + inner_close_relative + 2;
                 let after = lower.as_bytes().get(inner_close_end).copied();
                 let label = lower.as_bytes().get(inner_close_end + 1).copied();

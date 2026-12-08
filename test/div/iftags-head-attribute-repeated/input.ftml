@@ -1,0 +1,6 @@
+[[div [[iftags +foo]]style="display: flex;"[[/iftags]] class="Dendo"]]
+hi
+[[/div]]
+[[div_ [[iftags +foo]]id="x"[[/iftags]] [[iftags -foo]]style="color:red;"[[/iftags]] class="Dendo"]]
+hi
+[[/div]]

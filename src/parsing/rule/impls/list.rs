@@ -888,7 +888,25 @@ where
     if sub_parser.current().token != Token::Whitespace {
         return Ok(ListItemStep::End);
     }
-    sub_parser.step()?;
+    let lone_underscore_break = parser.settings().layout.legacy()
+        && sub_parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::Underscore)
+        && sub_parser.look_ahead(1).is_some_and(|token| {
+            matches!(
+                token.token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            )
+        });
+    let mut leading_underscore_break = false;
+    if lone_underscore_break {
+        if sub_parser.current().slice == " " {
+            return Ok(ListItemStep::End);
+        }
+        leading_underscore_break = true;
+    } else {
+        sub_parser.step()?;
+    }
     let content_start = sub_parser.current().span.start;
 
     if parser.settings().layout.legacy() {
@@ -1188,6 +1206,10 @@ where
             .any(|element| matches!(element, Element::Collapsible { .. }))
     {
         ends_run = true;
+    }
+
+    if leading_underscore_break && wikidot_native_item_has_no_visible_body(&elements) {
+        elements.push(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
     }
 
     errors.append(&mut item_errors);

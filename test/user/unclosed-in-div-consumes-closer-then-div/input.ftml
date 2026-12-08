@@ -1,0 +1,5 @@
+[[div]]
+[[*user foo
+[[/div]]
+[[div id="a"]]
+[[/div]]

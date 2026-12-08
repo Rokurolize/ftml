@@ -706,6 +706,13 @@ where
         || non_ascii_space_boundary
         || crate::parsing::token::wikidot_trailing_format_pair(source.as_bytes(), end);
     let mut trailing = Vec::new();
+    if parser.settings().layout.legacy()
+        && source[end..].starts_with("[[$")
+        && url.ends_with('|')
+    {
+        trailing.push('|');
+        url = without_last_character(url);
+    }
     let quote_follows = matches!(source[end..].chars().next(), Some('\'') | Some('"'));
     if url.ends_with('|') && quote_follows {
         trailing.push('|');

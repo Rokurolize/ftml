@@ -99,6 +99,21 @@ static NUMBER_UNITS: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+static WIKIDOT_NUMERIC_SIZE_HEAD: LazyLock<Regex> = LazyLock::new(|| {
+    regex::RegexBuilder::new(
+        r"\[\[(?i:size)[ \t\x0B\x0C]+(?P<value>[0-9.]{1,5}(?:em|px|%))[ \t\x0B\x0C]*\]\]",
+    )
+    .build()
+    .unwrap()
+});
+
+static WIKIDOT_SIZE_CLOSER: LazyLock<Regex> = LazyLock::new(|| {
+    regex::RegexBuilder::new(r"\[\[/size\]\]")
+        .case_insensitive(true)
+        .build()
+        .unwrap()
+});
+
 static TIGHT_HORIZONTAL_ELLIPSIS: LazyLock<Replacer> =
     LazyLock::new(|| Replacer::RegexReplace {
         regex: Regex::new(r"(?<repl>\.\.\.)").unwrap(),
@@ -729,6 +744,29 @@ fn typography_owner_ranges(text: &str) -> Vec<Range<usize>> {
     super::merge_sorted_ranges(ranges)
 }
 
+fn wikidot_numeric_size_value_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut hidden_closer_ranges = crate::wikidot_code::active_ranges(text);
+    hidden_closer_ranges.extend(
+        crate::wikidot_raw_escape::rawold_escapes(text)
+            .into_iter()
+            .map(|escape| escape.start..escape.end),
+    );
+    let hidden_closer_ranges = super::merge_sorted_ranges(hidden_closer_ranges);
+    WIKIDOT_NUMERIC_SIZE_HEAD
+        .captures_iter(text)
+        .filter_map(|captures| {
+            let whole = captures.get(0)?;
+            let value = captures.name("value")?;
+            WIKIDOT_SIZE_CLOSER
+                .find_iter(&text[whole.end()..])
+                .any(|closer| {
+                    !index_in_ranges(&hidden_closer_ranges, whole.end() + closer.start())
+                })
+                .then_some(value.range())
+        })
+        .collect()
+}
+
 fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
     let mut ranges = wikidot_angle_quote_protected_ranges(text, wikidot);
     ranges.extend(wikidot_inline_math_ranges(text));
@@ -736,6 +774,7 @@ fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
     ranges.extend(wikidot_local_link_separator_ranges(text));
     if wikidot {
         ranges.extend(wikidot_date_head_ranges(text));
+        ranges.extend(wikidot_numeric_size_value_ranges(text));
     }
     if !wikidot {
         ranges.extend(native_head_value_ranges(text));

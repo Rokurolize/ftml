@@ -370,17 +370,12 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         }
     }
 
-    if parser.settings().layout.legacy()
-        && !elements.is_empty()
-        && wikidot_footnote_trailing_empty_definition_term(
+    if parser.settings().layout.legacy() {
+        restore_wikidot_footnote_trailing_colon_line(
+            &mut elements,
             parser.full_text().inner(),
             opener_start,
-        )
-    {
-        if !matches!(elements.last(), Some(Element::LineBreak)) {
-            elements.push(Element::LineBreak);
-        }
-        elements.push(text!(":"));
+        );
     }
 
     if parser.settings().layout.legacy() {
@@ -590,7 +585,7 @@ fn wikidot_footnote_separator_visible(body: &str) -> bool {
 }
 
 fn wikidot_footnote_edge_control_witness(byte: u8) -> bool {
-    matches!(byte, 0x01..=0x08 | 0x0e..=0x1a | 0x1c..=0x1f)
+    matches!(byte, 0x01..=0x08 | 0x0c | 0x0e..=0x1a | 0x1c..=0x1f)
 }
 
 fn wikidot_footnote_has_trailing_control_witness(body: &str) -> bool {
@@ -910,23 +905,59 @@ fn wikidot_marked_bare_close(source: &str, opener_start: usize) -> Option<&'stat
     None
 }
 
-fn wikidot_footnote_trailing_empty_definition_term(
+fn restore_wikidot_footnote_trailing_colon_line<'t>(
+    elements: &mut Vec<Element<'t>>,
     source: &str,
     opener_start: usize,
-) -> bool {
-    let Some(closer) = source[opener_start..].find("[[/footnote]]") else {
-        return false;
+) {
+    let Some(body) = wikidot_footnote_body_source(source, opener_start) else {
+        return;
     };
-    let prefix = &source[opener_start..opener_start + closer];
-    let Some(prefix) = prefix.strip_suffix('\n') else {
-        return false;
-    };
-    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
-    let line = &prefix[line_start..];
-    if line.is_empty() || line.as_bytes()[0] != b':' || line[1..].contains(':') {
-        return false;
+    let trimmed = wikidot_footnote_trimmed_body(body);
+    let line_start = trimmed.rfind('\n').map_or(0, |index| index + 1);
+    if &trimmed[line_start..] != ":" {
+        return;
     }
-    line.len() > 1 && line[1..].chars().all(|ch| matches!(ch, ' ' | '\t'))
+
+    let paragraph = trimmed[..line_start]
+        .split('\n')
+        .any(|line| line.starts_with(": "));
+    let trailing_colon = matches!(
+        elements.last(),
+        Some(Element::Text(text)) if text.as_ref() == ":"
+    );
+    let trailing_colon_paragraph = matches!(
+        elements.last(),
+        Some(Element::Container(container))
+            if container.ctype() == ContainerType::Paragraph
+                && matches!(container.elements(), [Element::Text(text)] if text.as_ref() == ":")
+    );
+    if !paragraph {
+        if trailing_colon || trailing_colon_paragraph {
+            return;
+        }
+        if !elements.is_empty() && !matches!(elements.last(), Some(Element::LineBreak)) {
+            elements.push(Element::LineBreak);
+        }
+        elements.push(text!(":"));
+        return;
+    }
+    if trailing_colon_paragraph {
+        return;
+    }
+    if trailing_colon {
+        elements.pop();
+    } else if matches!(
+        elements.last(),
+        Some(Element::Text(_) | Element::LiteralText(_))
+    ) {
+        elements.push(Element::LineBreak);
+    }
+    elements.push(Element::Container(Container::new(
+        ContainerType::Paragraph,
+        vec![text!(":")],
+        AttributeMap::new(),
+    )));
 }
 
 fn wikidot_joined_definition_term_swallows_footnote(

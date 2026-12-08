@@ -1245,6 +1245,70 @@ fn div_stream_resolved_name<'a>(
     (!name.is_empty()).then_some(name)
 }
 
+fn div_stream_user_eating_head_end(
+    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    index: usize,
+) -> Option<usize> {
+    let name_token = tokens.get(index + 1)?;
+    if name_token.token != Token::Identifier {
+        return None;
+    }
+    let name = name_token
+        .slice
+        .strip_suffix('_')
+        .unwrap_or(name_token.slice);
+    if !name.eq_ignore_ascii_case("user") {
+        return None;
+    }
+    let sep = tokens.get(index + 2)?;
+    if sep.token != Token::Whitespace
+        && !matches!(
+            source.as_bytes().get(sep.span.start.saturating_sub(1)),
+            Some(b' ' | b'\t')
+        )
+    {
+        return None;
+    }
+    let mut j = index + 2;
+    let head_close = loop {
+        let token = tokens.get(j)?;
+        match token.token {
+            Token::RightBlock | Token::RightLink => break j,
+            Token::LineBreak | Token::ParagraphBreak => {
+                let mut k = j + 1;
+                let closes_on_line = loop {
+                    match tokens.get(k) {
+                        None => break false,
+                        Some(ahead) => match ahead.token {
+                            Token::RightBlock | Token::RightLink => break true,
+                            Token::LineBreak
+                            | Token::ParagraphBreak
+                            | Token::InputEnd => break false,
+                            _ => k += 1,
+                        },
+                    }
+                };
+                if !closes_on_line {
+                    return None;
+                }
+                j += 1;
+            }
+            Token::InputEnd => return None,
+            _ => j += 1,
+        }
+        crate::work::record_work(1);
+        if j - index > 16384 {
+            return None;
+        }
+    };
+    let body = source.get(sep.span.start..tokens[head_close].span.start)?;
+    if !body.contains('\n') || body.contains(']') || !body.contains("[[/") {
+        return None;
+    }
+    Some(head_close + 1)
+}
+
 pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     tokens: &[ExtractedToken<'_>],
     source: &str,
@@ -1314,6 +1378,12 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
         }
         if token.token == Token::LeftComment {
             index = div_stream_skip_comment(tokens, index).unwrap_or(tokens.len());
+            continue;
+        }
+        if matches!(token.token, Token::LeftBlock | Token::LeftBlockStar)
+            && let Some(next) = div_stream_user_eating_head_end(tokens, source, index)
+        {
+            index = next;
             continue;
         }
         if token.token == Token::LeftBlock {

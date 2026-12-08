@@ -1,0 +1,86 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {
+                    "class": "d4"
+                },
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {
+                                        "class": "folded"
+                                    },
+                                    "elements": [
+                                        {
+                                            "element": "container",
+                                            "data": {
+                                                "type": {
+                                                    "align": "center"
+                                                },
+                                                "attributes": {},
+                                                "elements": [
+                                                    {
+                                                        "element": "table",
+                                                        "data": {
+                                                            "type": "simple",
+                                                            "attributes": {},
+                                                            "rows": [
+                                                                {
+                                                                    "attributes": {},
+                                                                    "cells": [
+                                                                        {
+                                                                            "header": true,
+                                                                            "column-span": 1,
+                                                                            "align": null,
+                                                                            "attributes": {},
+                                                                            "elements": [
+                                                                                {
+                                                                                    "element": "text",
+                                                                                    "data": "A"
+                                                                                }
+                                                                            ]
+                                                                        }
+                                                                    ]
+                                                                },
+                                                                {
+                                                                    "attributes": {},
+                                                                    "cells": [
+                                                                        {
+                                                                            "header": false,
+                                                                            "column-span": 1,
+                                                                            "align": null,
+                                                                            "attributes": {},
+                                                                            "elements": [
+                                                                                {
+                                                                                    "element": "text",
+                                                                                    "data": "B"
+                                                                                }
+                                                                            ]
+                                                                        }
+                                                                    ]
+                                                                }
+                                                            ]
+                                                        }
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

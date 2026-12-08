@@ -503,7 +503,12 @@ impl Parser<'_, '_> {
 
     #[inline]
     pub(crate) fn in_wikidot_literal_alias_body(&self) -> bool {
-        self.wikidot.scored_div_body_depth > 0 || self.wikidot.scored_span_body_depth > 0
+        self.wikidot.scored_div_body_depth > 0 || self.in_wikidot_scored_span_body()
+    }
+
+    #[inline]
+    pub(crate) fn in_wikidot_scored_span_body(&self) -> bool {
+        self.wikidot.scored_span_body_depth > 0
     }
 
     #[inline]

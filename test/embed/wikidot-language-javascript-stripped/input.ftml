@@ -1,0 +1,2 @@
+[[embed]]<iframe src="  javascript:alert(1)"></iframe>[[/embed]]
+[[embed]]<iframe src="https://example.com/" language="JavaScript1.2"></iframe>[[/embed]]

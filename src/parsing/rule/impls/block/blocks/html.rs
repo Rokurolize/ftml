@@ -146,13 +146,12 @@ fn parse_fn<'r, 't>(
         }
         _ => (html, Vec::new()),
     };
-    let code_substituted = !code_placeholder_offsets.is_empty();
     let (stored_html, leading_newline) = if parser.settings().layout.legacy() {
         let leading_newline = !fused_residual
             && body_start == BlockBodyStart::NextPhysicalLine
             && !html_started_with_newline;
         let trailing_newline = html_was_borrowed
-            && !code_substituted
+            && !html.ends_with('\n')
             && parser.full_text().inner()[body_content_start + source_body_len..]
                 .starts_with('\n');
         let stored = if leading_newline || trailing_newline {
@@ -293,6 +292,9 @@ fn substitute_wikidot_code_in_html<'t>(
             wikidot_code_format_wrappers: Vec::new(),
         });
         cursor = owner_end;
+        if cursor < body_end && source.as_bytes().get(cursor) == Some(&b'\n') {
+            cursor += 1;
+        }
     }
     output.push_str(&source[cursor..body_end]);
 

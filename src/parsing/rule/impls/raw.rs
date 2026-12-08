@@ -205,22 +205,25 @@ fn try_consume_fn<'r, 't>(
         _ => panic!("Current token is not a starting raw"),
     };
 
-    if parser.settings().layout.legacy()
-        && ending_token == Token::Raw
-        && !wikidot_raw_has_preceding_content(parser, opener_start)
-    {
+    if parser.settings().layout.legacy() && ending_token == Token::Raw {
         let source = parser.full_text().inner();
+        let bytes = source.as_bytes();
         let run_end = opener_start
             + source[opener_start..]
                 .bytes()
                 .take_while(|byte| *byte == b'@')
                 .count();
-        if run_end - opener_start >= 10 {
+        let run_len = run_end - opener_start;
+        let keeps_angle_opener = bytes.get(run_end) == Some(&b'<');
+        if run_len >= 4 && !keeps_angle_opener {
             while parser.current().span.start < run_end {
                 parser.step()?;
             }
-            let literal = "@".repeat(run_end - opener_start - 4);
-            return ok!(Element::Text(Cow::Owned(literal)));
+            let residue = run_len - 4;
+            if residue == 0 {
+                return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
+            }
+            return ok!(Element::Text(Cow::Owned("@".repeat(residue))));
         }
     }
 

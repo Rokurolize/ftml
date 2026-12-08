@@ -1,0 +1,11 @@
+T1
+
+* item
+
+T2
+
+: term : def
+
+T3
+
+Banana

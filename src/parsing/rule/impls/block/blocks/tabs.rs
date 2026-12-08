@@ -2577,6 +2577,17 @@ fn parse_tab<'r, 't>(
     if restore_literal_residuals {
         parser.set_quote_body_literal_residuals(true);
     }
+    // Live Wikidot re-parses the tab body as its own chunk, so a native
+    // list or definition list starting on the opener line is at a line
+    // start there even though the tab head precedes it physically.
+    if legacy
+        && matches!(
+            parser.current().token,
+            Token::BulletItem | Token::NumberedItem | Token::Colon
+        )
+    {
+        parser.mark_virtual_start_of_line();
+    }
     let body = parser.get_body_elements(&BLOCK_TAB, true);
     if restore_literal_residuals {
         parser.set_quote_body_literal_residuals(false);

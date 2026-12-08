@@ -737,10 +737,20 @@ fn parse_fn<'r, 't>(
                 | Token::TableColumnCenter
                 | Token::TableColumnRight
         );
+    // Live Wikidot re-parses the collapsible body as its own chunk, so a
+    // native list or definition list starting on the opener line is at a
+    // line start there even though the block head precedes it physically.
+    let inline_list_start = parser.settings().layout.legacy()
+        && body_start == BlockBodyStart::Inline
+        && matches!(
+            parser.current().token,
+            Token::BulletItem | Token::NumberedItem | Token::Colon
+        );
+    let mark_inline_start = inline_pipe_table || inline_list_start;
     let body = if borrowed_quote_rows {
         let saved_depth = parser.native_blockquote_depth();
         parser.set_native_blockquote_depth(None);
-        if inline_pipe_table {
+        if mark_inline_start {
             parser.mark_virtual_start_of_line();
         }
         let collected = parser.get_body_elements(&BLOCK_COLLAPSIBLE, true);
@@ -757,7 +767,7 @@ fn parse_fn<'r, 't>(
         parser.set_native_blockquote_depth(saved_depth);
         collected
     } else {
-        if inline_pipe_table {
+        if mark_inline_start {
             parser.mark_virtual_start_of_line();
         }
         parser.get_body_elements_with_literal_quote_context(

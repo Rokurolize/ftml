@@ -178,6 +178,9 @@ mod wikidot_block_head_trailing_whitespace;
 #[path = "wikidot_collapsible_state.rs"]
 mod wikidot_collapsible_state;
 
+#[path = "wikidot_collapsible_tab_same_line_lists.rs"]
+mod wikidot_collapsible_tab_same_line_lists;
+
 #[path = "yossistyle_wikidot_syntax.rs"]
 mod yossistyle_wikidot_syntax;
 

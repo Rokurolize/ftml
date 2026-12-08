@@ -783,7 +783,41 @@ fn leading_at_run_closes_span(bytes: &[u8], start: usize) -> bool {
     while bytes.get(end).is_some_and(u8::is_ascii_alphanumeric) {
         end += 1;
     }
-    end > start && has(bytes, end, b"@@")
+    if end > start && has(bytes, end, b"@@") {
+        return true;
+    }
+    let inline_closer = has(bytes, start, b"}}")
+        || has(bytes, start, b"**")
+        || has(bytes, start, b"//")
+        || has(bytes, start, b"__")
+        || has(bytes, start, b"--")
+        || has(bytes, start, b"^^")
+        || has(bytes, start, b",,");
+    if !inline_closer {
+        return false;
+    }
+    let mut cursor = start + 2;
+    while cursor < bytes.len() {
+        if has(bytes, cursor, b"@@") {
+            return true;
+        }
+        let byte = bytes[cursor];
+        if matches!(byte, b'\n' | b'\r' | b' ' | b'\t') {
+            return false;
+        }
+        if byte.is_ascii() {
+            cursor += 1;
+        } else {
+            let Some(ch) = char_at(bytes, cursor) else {
+                return false;
+            };
+            if ch.is_whitespace() {
+                return false;
+            }
+            cursor += ch.len_utf8();
+        }
+    }
+    false
 }
 
 fn empty_host_has_continuation(bytes: &[u8], start: usize) -> bool {

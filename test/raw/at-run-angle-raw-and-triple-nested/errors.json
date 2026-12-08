@@ -1,0 +1,20 @@
+[
+    {
+        "token": "paragraph-break",
+        "rule": "raw",
+        "span": [
+            91,
+            93
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "raw",
+        "rule": "fallback",
+        "span": [
+            83,
+            85
+        ],
+        "kind": "no-rules-match"
+    }
+]

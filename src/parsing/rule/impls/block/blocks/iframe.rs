@@ -249,14 +249,14 @@ pub(crate) fn wikidot_greedy_tail(
 /// When the head is exactly `[[iframe URL]]`, live keeps scanning past the
 /// head close while the following text (up to the last `[[/name]]` closer)
 /// contains no spaces or tabs. Newlines in the absorbed span are dropped.
-/// Closed `[[code]]` spans are opaque to the scan, matching live extracting
-/// code blocks before iframes. Returns the absorbed tail starting at the
-/// head close (newlines removed) and the match end, both relative to the
-/// head close.
+/// Closed `[[code]]` and line-start `[[html]]` spans are opaque to the scan,
+/// matching live extracting those blocks before iframes. Returns the absorbed
+/// tail starting at the head close (newlines removed) and the match end, both
+/// relative to the head close.
 fn greedy_tail(rest: &str) -> Option<(String, usize)> {
     debug_assert!(rest.starts_with("]]"));
     let tail = rest.get(2..)?;
-    let spans = code_spans(tail);
+    let spans = opaque_spans(tail);
     let bytes = tail.as_bytes();
     let mut candidates = Vec::new();
     let mut index = 0;
@@ -322,6 +322,12 @@ fn bare_url_close(tail: &str, index: usize) -> Option<usize> {
     Some(index + 2 + close)
 }
 
+fn opaque_spans(tail: &str) -> Vec<(usize, usize)> {
+    let mut spans = code_spans(tail);
+    spans.extend(html_spans(tail));
+    spans
+}
+
 fn code_spans(tail: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let lower = tail.to_ascii_lowercase();
@@ -345,6 +351,51 @@ fn code_spans(tail: &str) -> Vec<(usize, usize)> {
             continue;
         };
         let close_end = open_end + close + "[[/code]]".len();
+        spans.push((open, close_end));
+        from = close_end;
+    }
+    spans
+}
+
+fn html_spans(tail: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let lower = tail.to_ascii_lowercase();
+    let bytes = tail.as_bytes();
+    let mut from = 0;
+    while let Some(offset) = lower[from..].find("[[html") {
+        let open = from + offset;
+        let after_name = open + "[[html".len();
+        if open == 0
+            || bytes[open - 1] != b'\n'
+            || !matches!(
+                bytes.get(after_name).copied(),
+                Some(b' ' | b'\t' | b'\r' | b'\n' | b']')
+            )
+        {
+            from = after_name;
+            continue;
+        }
+        let Some(open_end) = tail[after_name..].find("]]") else {
+            break;
+        };
+        let open_end = after_name + open_end + "]]".len();
+        let mut search = open_end;
+        let mut close_end = None;
+        while let Some(close) = lower[search..].find("[[/html]]") {
+            let end = search + close + "[[/html]]".len();
+            if matches!(
+                bytes.get(end).copied(),
+                None | Some(b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)
+            ) {
+                close_end = Some(end);
+                break;
+            }
+            search = end;
+        }
+        let Some(close_end) = close_end else {
+            from = open_end;
+            continue;
+        };
         spans.push((open, close_end));
         from = close_end;
     }

@@ -193,6 +193,14 @@ where
     if crate::parsing::rule::impls::link_single::wikidot_target_has_discarded_control_inside_scheme_prefix(
         target,
     ) {
+        if !triple_open
+            && target.split_once(['\u{000b}', '\u{000c}']).is_some_and(|(name, _)| {
+                get_block_rule_with_name_for_layout(name, parser.settings().layout)
+                    .is_some()
+            })
+        {
+            return None;
+        }
         let mut attempt = parser.clone();
         attempt.step().ok()?;
         while attempt.current().span.start < end {

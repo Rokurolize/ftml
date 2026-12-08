@@ -452,7 +452,9 @@ pub use self::ifcategory::BLOCK_IFCATEGORY;
 pub use self::iframe::BLOCK_IFRAME;
 pub(crate) use self::iframe::wikidot_greedy_tail;
 pub use self::iftags::BLOCK_IFTAGS;
-pub(crate) use self::iftags::{iftags_conditions_match, iftags_head_keeps_inline_body};
+pub(crate) use self::iftags::{
+    check_iftags, iftags_conditions_match, iftags_head_keeps_inline_body,
+};
 pub use self::image::BLOCK_IMAGE;
 pub use self::include_elements::BLOCK_INCLUDE_ELEMENTS;
 pub use self::include_wikidot::BLOCK_INCLUDE_WIKIDOT;

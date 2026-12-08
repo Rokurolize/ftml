@@ -133,7 +133,7 @@ where
             target: None,
         });
         if !trailing.is_empty() {
-            elements.push(Element::Text(Cow::Owned(trailing.to_string())));
+            elements.push(text!(" "));
         }
         elements.push(text!("]"));
         if residual_closer {
@@ -237,5 +237,23 @@ mod tests {
 
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html, "<p>[<a href=\"javascript:;\">symbol$%_foo</a>]</p>",);
+    }
+
+    // Live pin: https://sandbox-for-codex.wikidot.com/p4-link-typo-audit-20261208-135258-e80dd7fb
+    // (page_id 1470238813, rev 0, revision_id 1548881473, case a02).
+    #[test]
+    fn wikidot_named_anchor_invalid_trailing_spaces_collapse_to_single_space() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[# invalid name!]] [[#  spaced  ]] [[# ]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            "<p>[<a href=\"javascript:;\">invalid name!</a>] [ <a href=\"javascript:;\">spaced</a> ] [[# ]]</p>",
+        );
     }
 }

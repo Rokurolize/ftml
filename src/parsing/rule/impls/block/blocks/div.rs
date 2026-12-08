@@ -1444,12 +1444,18 @@ fn skip_trailing_head_space<'r, 't>(
     }
 }
 
+enum ScoredAliasDivHead {
+    LiteralHead(String),
+    AbsorbSiblingDiv,
+}
+
 fn try_consume_wikidot_div_scored_alias_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
     head_end: usize,
     body_start: BlockBodyStart,
-) -> Result<Option<Element<'t>>, ParseError>
+    outer_in_head: bool,
+) -> Result<Option<ScoredAliasDivHead>, ParseError>
 where
     'r: 't,
 {
@@ -1495,6 +1501,60 @@ where
     {
         return Ok(None);
     }
+    // When the outer `[[div ...]]` carries whitespace/attributes after `div`,
+    // live Wikidot's `/\[\[div(_?)(\s.*?)?\]\] *\n/msi` rule scans across the
+    // scored alias and the `[[/div]][[div ...]]\n` boundary into the sibling
+    // div's body, keeping the outer div's attributes and closing at the
+    // sibling's `[[/div]]`.
+    if outer_in_head && scan.get_body_text(block).is_ok() {
+        let mut after_alias = scan.clone();
+        while matches!(
+            after_alias.current().token,
+            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+        ) {
+            if after_alias.step().is_err() {
+                break;
+            }
+        }
+        if after_alias.current().token == Token::LeftBlockEnd
+            && after_alias
+                .get_end_block()
+                .is_ok_and(|end_name| end_name.eq_ignore_ascii_case("div"))
+        {
+            while matches!(
+                after_alias.current().token,
+                Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+            ) {
+                if after_alias.step().is_err() {
+                    break;
+                }
+            }
+            if after_alias.current().token == Token::LeftBlock
+                && let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                    name: sibling_name,
+                    in_head: sibling_in_head,
+                    ..
+                }) = after_alias.get_block_name(false)
+                && (sibling_name.eq_ignore_ascii_case("div")
+                    || sibling_name.eq_ignore_ascii_case("div_"))
+                && let Ok((_, mut sibling_body_start)) = after_alias
+                    .get_head_map_with_body_start_wikidot(&BLOCK_DIV, sibling_in_head)
+            {
+                if sibling_body_start == BlockBodyStart::Inline
+                    && let Ok(next_start) =
+                        skip_trailing_head_space(&mut after_alias, sibling_body_start)
+                {
+                    sibling_body_start = next_start;
+                }
+                if sibling_body_start == BlockBodyStart::NextPhysicalLine
+                    && after_alias.has_body_end_block(&BLOCK_DIV)
+                {
+                    parser.update(&after_alias);
+                    return Ok(Some(ScoredAliasDivHead::AbsorbSiblingDiv));
+                }
+            }
+        }
+    }
     let source = parser.full_text().inner();
     let alias_start = gap_end.current().span.start;
     let gap = &source[head_end..alias_start];
@@ -1508,7 +1568,7 @@ where
         literal.push_str(gap);
     }
     parser.update(&gap_end);
-    Ok(Some(Element::Text(literal.into())))
+    Ok(Some(ScoredAliasDivHead::LiteralHead(literal)))
 }
 
 fn same_line_div_drops_tail_after_wrapped_center(
@@ -1736,14 +1796,44 @@ fn parse_fn<'r, 't>(
     // the alias inline.
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
-        && let Some(head_literal) = try_consume_wikidot_div_scored_alias_head(
+        && let Some(outcome) = try_consume_wikidot_div_scored_alias_head(
             parser,
             opener_start,
             head_end,
             body_start,
+            in_head,
         )?
     {
-        return ok!(head_literal);
+        match outcome {
+            ScoredAliasDivHead::LiteralHead(head_literal) => {
+                return ok!(Element::Text(head_literal.into()));
+            }
+            ScoredAliasDivHead::AbsorbSiblingDiv => {
+                parser.enter_wikidot_div_body();
+                let body = parser.get_body_elements_with_context(
+                    &BLOCK_DIV,
+                    true,
+                    BlockBodyStart::NextPhysicalLine,
+                    None,
+                );
+                parser.leave_wikidot_div_body();
+                let (mut elements, errors, _) = body?.into();
+                let closer_byte = parser.current().span.start;
+                let trailing_raw = crate::parsing::consume::wikidot_trailing_raw_shape(
+                    parser.full_text().inner(),
+                    closer_byte,
+                );
+                normalize_wikidot_div_elements(&mut elements, flag_score, trailing_raw);
+                let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
+                arguments.insert_explicit_empty_marker(&mut attributes);
+                let element = Element::Container(Container::new(
+                    ContainerType::Div,
+                    elements,
+                    attributes,
+                ));
+                return ok!(element, errors);
+            }
+        }
     }
     if parser.settings().layout.legacy()
         && !flag_score
@@ -3109,6 +3199,35 @@ mod tests {
         assert_eq!(
             html,
             "<table class=\"wiki-content-table\">\n<tr>\n<td>[[div]]<strong>a</strong>[[/div]]</td>\n</tr>\n</table>",
+        );
+    }
+
+    // Live pin: https://sandbox-for-codex.wikidot.com/p4-link-typo-audit-20261208-135258-e80dd7fb
+    // (page_id 1470238813, rev 0, revision_id 1548881473, cases a04 + a05).
+    #[test]
+    fn wikidot_scored_anchor_in_div_absorbs_sibling_div_opener() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = concat!(
+            "[[div class=\"case-a04\"]]\n",
+            "[[a_ href=\"#sec-1\" title=\"Tip\"]]scored body[[/a]]\n",
+            "[[/div]]\n",
+            "\n",
+            "[[div class=\"case-a05\"]]\n",
+            "[[a href=\"javascript:alert(1)\" onclick=\"alert(1)\" data-x=\"1\"]]js-bad[[/a]] [[a]]no-href[[/a]] [[a href=\"mailto:a@b.com\"]]mail[[/a]]\n",
+            "[[/div]]",
+        );
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            concat!(
+                "<div class=\"case-a04\"><p><a data-x=\"1\" href=\"javascript:alert-1\">js-bad</a> ",
+                "<a href=\"\">no-href</a> <a href=\"mailto:a@b.com\">mail</a></p></div>",
+            ),
         );
     }
 }

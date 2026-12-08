@@ -142,6 +142,27 @@ fn root_collapsible_multibyte_boundary_matrix_never_panics() {
 }
 
 #[test]
+fn centered_line_before_multibyte_follower_keeps_rendering() {
+    for follower in ["> ██", "> 漢字", "> 🦀🦀"] {
+        let source =
+            format!("[[ul]]\n[[li]]\nfoo\n= title\n{follower}\n[[/li]]\n[[/ul]]\n");
+        exercise_public_pipeline(&source, Layout::Wikidot);
+        exercise_public_pipeline(&source, Layout::Wikijump);
+
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut preprocessed = source.clone();
+        ftml::preprocess_for_layout(&mut preprocessed, Layout::Wikidot);
+        let tokens = ftml::tokenize(&preprocessed);
+        let page_info = page_info();
+        let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{follower}: {errors:?}");
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(html.contains("text-align: center;"), "{follower}: {html}");
+        assert!(html.contains("<blockquote>"), "{follower}: {html}");
+    }
+}
+
+#[test]
 fn malformed_getattrs_delimiter_after_multibyte_value_never_panics() {
     for value in ["é==", "漢==", "🦀==", "e\u{301}=="] {
         let source = format!(r#"[[span data-x="{value}"]]body[[/span]]"#);

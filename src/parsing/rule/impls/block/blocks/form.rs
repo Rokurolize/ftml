@@ -142,7 +142,7 @@ mod tests {
         );
         assert_eq!(
             render("prefix [[form]]\n[!-- c --]\n[[/form]]"),
-            "<p>prefix <span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[!--&#32;c&#32;--]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+            "<p>prefix [[form]]<br />\n[[/form]]</p>",
         );
         assert_eq!(
             render("[[form]]\n[[#if 1 | a | b]]\n[[/form]]"),

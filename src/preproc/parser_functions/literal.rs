@@ -703,6 +703,12 @@ fn wikidot_form_block_end_filtered(
     {
         return None;
     }
+    let line_start = source[..opener_start]
+        .rfind(['\n', '\r'])
+        .map_or(0, |index| index + 1);
+    if line_start != opener_start {
+        return None;
+    }
     let after_open = opener_start + "[[form]]".len();
     let bytes = source.as_bytes();
     let mut pos = after_open;

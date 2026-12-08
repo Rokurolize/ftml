@@ -192,7 +192,7 @@ fn parse_fn<'r, 't>(
                 link,
                 target,
                 alignment,
-                attributes: arguments.to_attribute_map(parser.settings()),
+                attributes: arguments.to_wikidot_image_attribute_map(parser.settings()),
                 attribute,
                 suffix: Cow::Borrowed(suffix),
                 id: slot.id,
@@ -204,7 +204,7 @@ fn parse_fn<'r, 't>(
         source,
         link,
         alignment,
-        attributes: arguments.to_attribute_map(parser.settings()),
+        attributes: arguments.to_wikidot_image_attribute_map(parser.settings()),
         target,
     };
 

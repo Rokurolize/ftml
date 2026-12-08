@@ -210,9 +210,11 @@ fn wikidot_center_line_followed_by_list_item_close(
     while matches!(bytes.get(next), Some(b' ' | b'\t')) {
         next += 1;
     }
-    source
-        .get(next..)
-        .is_some_and(|tail| tail.len() >= 7 && tail[..7].eq_ignore_ascii_case("[[/li]]"))
+    source.get(next..).is_some_and(|tail| {
+        tail.as_bytes()
+            .get(..7)
+            .is_some_and(|head| head.eq_ignore_ascii_case(b"[[/li]]"))
+    })
 }
 
 fn wikidot_center_line_enclosing_div_close<'r, 't>(

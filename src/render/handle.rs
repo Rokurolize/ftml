@@ -102,13 +102,20 @@ impl UserInfoResolver for Handle {
     }
 }
 
-fn wikidot_user_slug(name: &str) -> String {
+pub(crate) fn wikidot_user_slug(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());
     let mut pending_separator = false;
+    let mut leading_underscore = false;
+    let mut seen_character = false;
 
     for character in name.nfkd() {
         if is_user_slug_combining_mark(character) {
             continue;
+        }
+
+        if !seen_character {
+            seen_character = true;
+            leading_underscore = character == '_';
         }
 
         if character.is_ascii_alphanumeric() {
@@ -121,6 +128,10 @@ fn wikidot_user_slug(name: &str) -> String {
         } else {
             pending_separator = true;
         }
+    }
+
+    if slug.is_empty() && leading_underscore {
+        slug.push('_');
     }
 
     slug
@@ -473,6 +484,10 @@ fn handle_fallbacks_cover_rendering_helpers() {
     assert_eq!(user.user_name, "exampleuser");
     assert_eq!(user.user_profile_url, "/user:info/exampleuser");
     assert!(handle.get_user_info("missing").is_none());
+    assert_eq!(
+        handle.get_user_info("_").unwrap().user_profile_url,
+        "/user:info/_",
+    );
 
     assert_eq!(
         handle

@@ -19,8 +19,17 @@
  */
 
 use super::prelude::*;
+use crate::render::handle::wikidot_user_slug;
 use crate::url::normalize_href;
 use std::borrow::Cow;
+
+fn wikidot_user_info<'a>(
+    ctx: &HtmlContext,
+    name: &str,
+) -> Option<crate::data::UserInfo<'a>> {
+    ctx.user_info(name)
+        .filter(|_| !wikidot_user_slug(name).is_empty())
+}
 
 pub fn render_user(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
     debug!("Rendering user block (name '{name}', show-avatar {show_avatar})");
@@ -38,14 +47,14 @@ pub(super) fn wikidot_user_ends_open_anchor(
     let Element::User { name, .. } = element else {
         return false;
     };
-    !name.eq_ignore_ascii_case("anonymous") && ctx.user_info(name).is_some()
+    !name.eq_ignore_ascii_case("anonymous") && wikidot_user_info(ctx, name).is_some()
 }
 
 pub(super) fn render_wikidot_user_bare(ctx: &mut HtmlContext, element: &Element) {
     let Element::User { name, show_avatar } = element else {
         return;
     };
-    let Some(user_info) = ctx.user_info(name) else {
+    let Some(user_info) = wikidot_user_info(ctx, name) else {
         return;
     };
     render_wikidot_user_anchors(ctx, &user_info, *show_avatar);
@@ -59,7 +68,7 @@ fn render_user_wikidot(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
 
     let handle = ctx.handle();
 
-    match ctx.user_info(name) {
+    match wikidot_user_info(ctx, name) {
         Some(user_info) => {
             let printuser_class = if show_avatar {
                 "printuser avatarhover"

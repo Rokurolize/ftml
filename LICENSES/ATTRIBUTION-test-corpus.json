@@ -764,6 +764,25 @@
         "test--size--empty-pair-inside-div-vanishes",
         "test--tabview--panel-id-zero-every-view"
       ]
+    },
+    {
+      "id": "l3-embed-security-2401-2402",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "https://sandbox-for-codex.wikidot.com/ftml-l3-audit-20261208-101327-bd2b2ad2 revision 0/1548876801 (l3-18-embed-js-lang-src, l3-19-embed-entity-on)"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "The fixture inputs are the saved-page case sources from L3 live audit and the expected Wikidot HTML is the saved render; no page prose was carried into them.",
+      "cases": [
+        "test--embed--wikidot-iframe-js-language-and-suppressed-break",
+        "test--embed--wikidot-iframe-entity-scheme-and-digit-attr"
+      ]
     }
   ]
 }

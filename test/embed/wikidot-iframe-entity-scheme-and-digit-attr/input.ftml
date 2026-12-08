@@ -1,0 +1,4 @@
+[[embed]]<iframe src="&#106;avascript:alert(1)"></iframe>[[/embed]]
+[[embed]]<iframe src='vbscript:msgbox(1)'></iframe>[[/embed]]
+[[embed]]<iframe src="https://example.com/" 1onclick="1"></iframe>[[/embed]]
+[[embed]]<iframe src="data:text/html,hi"></iframe>[[/embed]]

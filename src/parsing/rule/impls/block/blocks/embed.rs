@@ -98,7 +98,12 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
     };
     match wikidot_embed_body(&body) {
         WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(embed)),
-        WikidotEmbedBody::Suppressed => ok!(false; Elements::None),
+        WikidotEmbedBody::Suppressed => {
+            if parser.current().token == Token::LineBreak {
+                parser.mark_wikidot_vanished_pair_line();
+            }
+            ok!(true; Elements::None)
+        }
         WikidotEmbedBody::NoMatch => {
             let mut attributes = AttributeMap::new();
             attributes.insert("class", cow!("error-block"));
@@ -327,18 +332,21 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
         return WikidotEmbedBody::NoMatch;
     }
 
-    let source = attributes
+    let raw_source = attributes
         .iter()
         .find(|(name, _)| name == "src")
         .and_then(|(_, value)| value.as_ref())
         .map_or("", |(_, value)| value.as_str());
-    let source = wikidot_embed_source(source);
-    if is_wikidot_embed_suppressed(&source) {
+    if is_wikidot_embed_suppressed(raw_source) {
         return WikidotEmbedBody::Suppressed;
     }
+    let source = wikidot_embed_source(raw_source);
 
     let mut html = String::from("<iframe");
     for (name, value) in &attributes {
+        if is_wikidot_embed_stripped_attribute(name, value.as_ref()) {
+            continue;
+        }
         html.push(' ');
         html.push_str(name);
         match value {
@@ -368,6 +376,24 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
     })
 }
 
+fn is_wikidot_embed_stripped_attribute(
+    name: &str,
+    value: Option<&(char, String)>,
+) -> bool {
+    if name.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return true;
+    }
+    if name == "language"
+        && let Some(('"', value)) = value
+        && value
+            .get(..10)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("javascript"))
+    {
+        return true;
+    }
+    false
+}
+
 fn wikidot_embed_source(source: &str) -> String {
     let mut encoded = String::with_capacity(source.len());
     for character in source.trim().chars() {
@@ -388,8 +414,20 @@ fn wikidot_embed_source(source: &str) -> String {
 }
 
 fn is_wikidot_embed_suppressed(source: &str) -> bool {
+    let decoded = crate::parsing::rule::impls::entity::decode_semicolon_entities(source);
+    let trimmed = decoded.trim_start();
+    let normalized: Cow<'_, str> = if trimmed.contains(['\t', '\n', '\r']) {
+        Cow::Owned(
+            trimmed
+                .chars()
+                .filter(|&ch| !matches!(ch, '\t' | '\n' | '\r'))
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(trimmed)
+    };
     ["javascript:", "vbscript:"].iter().any(|scheme| {
-        source
+        normalized
             .get(..scheme.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
     })
@@ -716,4 +754,86 @@ fn wikidot_embed_error_block_inside_a_div_keeps_the_line_break() {
             "</div>",
         ),
     );
+}
+
+#[test]
+fn wikidot_embed_strips_js_language_and_keeps_suppressed_break() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokenization = crate::tokenize(concat!(
+        "[[embed]]<iframe src=\"  javascript:alert(1)\"></iframe>[[/embed]]\n",
+        "[[embed]]<iframe src=\"https://example.com/\" language=\"JavaScript1.2\"></iframe>[[/embed]]",
+    ));
+    let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    let html = crate::render::html::HtmlRender
+        .render(&tree, &page_info, &settings)
+        .body;
+
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert_eq!(
+        html,
+        "<p><br />\n<iframe src=\"https://example.com/\"></iframe></p>",
+    );
+}
+
+#[test]
+fn wikidot_embed_suppresses_entity_encoded_script_and_strips_digit_attr() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokenization = crate::tokenize(concat!(
+        "[[embed]]<iframe src=\"&#106;avascript:alert(1)\"></iframe>[[/embed]]\n",
+        "[[embed]]<iframe src='vbscript:msgbox(1)'></iframe>[[/embed]]\n",
+        "[[embed]]<iframe src=\"https://example.com/\" 1onclick=\"1\"></iframe>[[/embed]]\n",
+        "[[embed]]<iframe src=\"data:text/html,hi\"></iframe>[[/embed]]",
+    ));
+    let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    let html = crate::render::html::HtmlRender
+        .render(&tree, &page_info, &settings)
+        .body;
+
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert_eq!(
+        html,
+        concat!(
+            "<p><br />\n",
+            "<br />\n",
+            "<iframe src=\"https://example.com/\"></iframe><br />\n",
+            "<iframe src=\"data:text/html,hi\"></iframe></p>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_embed_suppresses_hex_entity_script_scheme() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for input in [
+        r#"[[embed]]<iframe src="&#x6a;avascript:alert(1)"></iframe>[[/embed]]"#,
+        r#"[[embed]]<iframe src="&#X6A;avascript:alert(1)"></iframe>[[/embed]]"#,
+        r#"[[embed]]<iframe src="&#32;&#106;avascript:alert(1)"></iframe>[[/embed]]"#,
+        r#"[[embed]]<iframe src="&#118;bscript:msgbox(1)"></iframe>[[/embed]]"#,
+    ] {
+        let tokenization = crate::tokenize(input);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(html, "", "expected suppression for {input}");
+    }
 }

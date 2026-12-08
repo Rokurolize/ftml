@@ -1,0 +1,11 @@
+[[image https://example.com/a.png class="a  b"]]
+
+[[image https://example.com/a.png class="a	b"]]
+
+[[image https://example.com/a.png style="color:  red"]]
+
+[[image https://example.com/a.png title="a
+b"]]
+
+[[image https://example.com/a.png alt="a  b	c
+d"]]

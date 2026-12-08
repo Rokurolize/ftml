@@ -358,11 +358,23 @@ pub(crate) fn gallery_head_end(source: &str) -> Option<usize> {
     None
 }
 
+pub(crate) fn gallery_head_end_wikidot(source: &str) -> Option<usize> {
+    gallery_head_end(source).or_else(|| {
+        let rest = source.strip_prefix("[[")?;
+        let close = rest.find(']')?;
+        (rest.as_bytes().get(close + 1) == Some(&b']')).then_some(2 + close + 2)
+    })
+}
+
 pub(crate) fn parse_gallery_head_arguments(
     source: &str,
     recover_non_assignment: bool,
 ) -> Option<Vec<GalleryArgument<'_>>> {
-    let head_end = gallery_head_end(source)?;
+    let head_end = if recover_non_assignment {
+        gallery_head_end_wikidot(source)?
+    } else {
+        gallery_head_end(source)?
+    };
     if head_end != source.len() {
         return None;
     }
@@ -375,8 +387,11 @@ pub(crate) fn parse_gallery_head_arguments(
         return None;
     }
     let tail = &inner[name_end..];
-    parse_gallery_arguments(tail, false)
-        .or_else(|| (recover_non_assignment && !tail.contains('=')).then(Vec::new))
+    parse_gallery_arguments(tail, false).or_else(|| {
+        recover_non_assignment
+            .then(|| parse_gallery_arguments(tail, true))
+            .flatten()
+    })
 }
 
 pub(crate) struct ExplicitGalleryBody<'t> {

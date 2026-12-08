@@ -108,6 +108,12 @@ fn parse_fn<'r, 't>(
             literal_elements(&source[opener_start..owner_end])
         };
         parser.update(&owner);
+        if parser
+            .fused_name_residual()
+            .is_some_and(|position| position > opener_start && position <= owner_end)
+        {
+            parser.clear_fused_name_residual();
+        }
         if source[..opener_start].ends_with('\n')
             && let Elements::Multiple(elements) = &mut elements
         {
@@ -118,9 +124,20 @@ fn parse_fn<'r, 't>(
 
     let body_content_start = parser.current().span.start;
     let html = parser.get_body_text(&BLOCK_HTML)?;
+    let fused_residual = parser.settings().layout.legacy()
+        && parser
+            .fused_name_residual()
+            .is_some_and(|position| position <= body_content_start);
+    let html = if fused_residual {
+        parser.clear_fused_name_residual();
+        Cow::Owned(format!("]{html}"))
+    } else {
+        html
+    };
     let stored_html = if parser.settings().layout.legacy() {
-        let leading_newline =
-            body_start == BlockBodyStart::NextPhysicalLine && !html.starts_with('\n');
+        let leading_newline = !fused_residual
+            && body_start == BlockBodyStart::NextPhysicalLine
+            && !html.starts_with('\n');
         let trailing_newline = matches!(html, Cow::Borrowed(_))
             && parser.full_text().inner()[body_content_start + html.len()..]
                 .starts_with('\n');
@@ -169,8 +186,20 @@ fn parse_fn<'r, 't>(
     };
     parser.push_html_block(stored_html);
     if parser.settings().layout.legacy() && opener_start > 0 {
-        if parser.full_text().inner()[..opener_start].ends_with('\n')
-            && (html.is_empty() || inline_boundary)
+        let source = parser.full_text().inner();
+        let prev_line_ends_footnote = source[..opener_start]
+            .strip_suffix('\n')
+            .map(|before| before.trim_end_matches([' ', '\t', '\r']))
+            .is_some_and(|before| {
+                before.rfind("[[").is_some_and(|open| {
+                    let token = &before[open..];
+                    token.len() >= "[[/footnote]]".len()
+                        && token.starts_with("[[/footnote")
+                        && token.ends_with("]]")
+                })
+            });
+        if source[..opener_start].ends_with('\n')
+            && (inline_boundary || (html.is_empty() && prev_line_ends_footnote))
         {
             return success_elements_with_paragraph_safety(
                 true,

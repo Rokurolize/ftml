@@ -33,7 +33,7 @@ struct WikidotFileHead<'t> {
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
-    _opener_start: usize,
+    opener_start: usize,
     flag_star: bool,
     flag_score: bool,
     in_head: bool,
@@ -44,7 +44,7 @@ fn parse_fn<'r, 't>(
     assert_block_name(&BLOCK_FILE, name);
 
     let (file, label, trailing_bracket) = if parser.settings().layout.legacy() {
-        let head = parse_wikidot_file_head(parser, in_head)?;
+        let head = parse_wikidot_file_head(parser, opener_start, name, in_head)?;
         (head.file, head.label, head.trailing_bracket)
     } else {
         let (file, label) = parser.get_head_value_resolved(
@@ -65,6 +65,8 @@ fn parse_fn<'r, 't>(
 
 fn parse_wikidot_file_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
+    opener_start: usize,
+    name: &str,
     in_head: bool,
 ) -> Result<WikidotFileHead<'t>, ParseError>
 where
@@ -157,8 +159,36 @@ where
         };
 
         let span = start..current.span.start;
-        let value =
-            CommentElidedText::new(parser.full_text().inner(), span, elisions).into_cow();
+        let source = parser.full_text().inner();
+        let value = CommentElidedText::new(source, span, elisions.clone()).into_cow();
+        if value.ends_with('|')
+            && !has_wikidot_file_separator(&value)
+            && !is_blank_wikidot_file_part(&value[..value.len() - 1])
+        {
+            let after_close = current.span.start + 2;
+            let line_end = source[after_close..]
+                .find('\n')
+                .map_or(source.len(), |offset| after_close + offset);
+            if source[after_close..line_end].contains("]]") {
+                parser.step()?;
+                continue;
+            }
+        }
+        if trim_wikidot_ascii(&value).is_empty() {
+            let head_ws_start = opener_start + 2 + name.len();
+            let raw_head = source.get(head_ws_start..current.span.start).unwrap_or("");
+            if raw_head.len() >= 2
+                && raw_head.bytes().all(|byte| byte.is_ascii_whitespace())
+            {
+                parser.step()?;
+                return Ok(WikidotFileHead {
+                    file: Cow::Borrowed(""),
+                    label: Cow::Borrowed(""),
+                    trailing_bracket,
+                });
+            }
+            return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
+        }
         let has_pipe = value.contains('|');
         let (file, mut label) = parse_evidenced_file_link(parser, Some(value))?;
         if saw_nested_user && has_pipe {
@@ -244,6 +274,14 @@ fn parse_evidenced_file_link_str<'t, 'v>(
     }
 
     Ok(parse_wikidot_file_link_parts(value))
+}
+
+fn has_wikidot_file_separator(value: &str) -> bool {
+    value.match_indices('|').any(|(index, _)| {
+        let file = &value[..index];
+        let label = &value[index + 1..];
+        !is_blank_wikidot_file_part(file) && !label.is_empty()
+    })
 }
 
 fn parse_wikidot_file_link_parts(value: &str) -> (Cow<'_, str>, Cow<'_, str>) {

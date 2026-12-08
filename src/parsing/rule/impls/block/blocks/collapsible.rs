@@ -1781,4 +1781,39 @@ mod tests {
             "{html}",
         );
     }
+
+    /// Live-pinned against saved Wikidot page
+    /// `https://sandbox-for-codex.wikidot.com/n10-en-triage-20261208-120156-5cf1a104`
+    /// (rev 0, `revision_id=1548880178`, case `n10_16_bq_collapsible_singleline_table`).
+    #[test]
+    fn quoted_collapsible_singleline_explicit_table_renders_table() {
+        let source = concat!(
+            "> [[collapsible show=\"S\" hide=\"H\"]]\n",
+            "> [[table]][[row]][[cell]]\n",
+            "> [[/cell]][[/row]][[/table]]\n",
+            "> [[/collapsible]]",
+        );
+        let (html, _, errors) = render(source);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            concat!(
+                "<blockquote>",
+                "<div class=\"collapsible-block\">",
+                "<div class=\"collapsible-block-folded\">",
+                "<a class=\"collapsible-block-link\" href=\"javascript:;\">S</a>",
+                "</div>",
+                "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+                "<div class=\"collapsible-block-unfolded-link\">",
+                "<a class=\"collapsible-block-link\" href=\"javascript:;\">H</a>",
+                "</div>",
+                "<div class=\"collapsible-block-content\">",
+                "<table>\n<tr>\n<td></td>\n</tr>\n</table>",
+                "</div>",
+                "</div>",
+                "</div>",
+                "</blockquote>",
+            ),
+        );
+    }
 }

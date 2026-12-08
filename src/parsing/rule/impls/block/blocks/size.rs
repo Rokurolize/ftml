@@ -112,6 +112,7 @@ pub(crate) struct WikidotSizeOpenerScan {
     block_end: Option<usize>,
     shadow_status: WikidotSizeShadowStatus,
     demoted: bool,
+    valid: bool,
 }
 
 impl WikidotSizeOpenerScan {
@@ -125,6 +126,10 @@ impl WikidotSizeOpenerScan {
 
     fn demoted(self) -> bool {
         self.demoted
+    }
+
+    fn valid(self) -> bool {
+        self.valid
     }
 }
 
@@ -291,6 +296,7 @@ impl WikidotSizeScan {
                     block_end: target_end,
                     shadow_status,
                     demoted: demoted[index],
+                    valid,
                 },
             );
             if !valid && let Some(end) = target_end {
@@ -310,6 +316,7 @@ impl WikidotSizeScan {
                 block_end: None,
                 shadow_status: WikidotSizeShadowStatus::OutsideInvalid,
                 demoted: false,
+                valid: false,
             })
     }
 }
@@ -341,8 +348,17 @@ fn parse_fn<'r, 't>(
     assert!(!flag_score, "Size doesn't allow score flag");
     assert_block_name(&BLOCK_SIZE, name);
 
-    let size_result =
-        parser.get_head_value_resolved(&BLOCK_SIZE, in_head, parse_size_argument);
+    let spanning_breaks = parser.settings().layout.legacy()
+        && parser.wikidot_size_opener_scan(opener_start).valid();
+    let size_result = if spanning_breaks {
+        parser.get_head_value_resolved_spanning_breaks(
+            &BLOCK_SIZE,
+            in_head,
+            parse_size_argument,
+        )
+    } else {
+        parser.get_head_value_resolved(&BLOCK_SIZE, in_head, parse_size_argument)
+    };
     let head_source = super::span::wikidot_head_source(parser, opener_start);
 
     if parser.settings().layout.legacy()

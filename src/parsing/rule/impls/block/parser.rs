@@ -125,6 +125,13 @@ enum HeadlessCloseFollower {
     List,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeadBreakPolicy {
+    Reject,
+    AllowLine,
+    AllowAll,
+}
+
 /// How a no-blank quoted `[[/li]]` pairing consumed its quote prefix
 /// (BRIEF-NB69). `None` also covers the with-blank and non-item paths,
 /// where the NB69 accounting never runs.
@@ -11856,8 +11863,31 @@ where
     where
         F: FnOnce(&Self, Option<Cow<'t, str>>) -> Result<T, ParseError>,
     {
-        self.get_head_value_resolved_impl(block_rule, in_head, convert, true)
-            .map(|(value, _)| value)
+        self.get_head_value_resolved_impl(
+            block_rule,
+            in_head,
+            convert,
+            HeadBreakPolicy::AllowLine,
+        )
+        .map(|(value, _)| value)
+    }
+
+    pub(crate) fn get_head_value_resolved_spanning_breaks<F, T>(
+        &mut self,
+        block_rule: &BlockRule,
+        in_head: bool,
+        convert: F,
+    ) -> Result<T, ParseError>
+    where
+        F: FnOnce(&Self, Option<Cow<'t, str>>) -> Result<T, ParseError>,
+    {
+        self.get_head_value_resolved_impl(
+            block_rule,
+            in_head,
+            convert,
+            HeadBreakPolicy::AllowAll,
+        )
+        .map(|(value, _)| value)
     }
 
     pub(crate) fn get_head_value_resolved_with_body_start<F, T>(
@@ -11869,7 +11899,12 @@ where
     where
         F: FnOnce(&Self, Option<Cow<'t, str>>) -> Result<T, ParseError>,
     {
-        self.get_head_value_resolved_impl(block_rule, in_head, convert, false)
+        self.get_head_value_resolved_impl(
+            block_rule,
+            in_head,
+            convert,
+            HeadBreakPolicy::Reject,
+        )
     }
 
     fn get_head_value_resolved_impl<F, T>(
@@ -11877,7 +11912,7 @@ where
         block_rule: &BlockRule,
         in_head: bool,
         convert: F,
-        allow_line_break: bool,
+        break_policy: HeadBreakPolicy,
     ) -> Result<(T, BlockBodyStart), ParseError>
     where
         F: FnOnce(&Self, Option<Cow<'t, str>>) -> Result<T, ParseError>,
@@ -11887,9 +11922,11 @@ where
                 ParseCondition::current(Token::RightBlock),
                 ParseCondition::current(Token::RightLink),
             ];
-            let mut reject_conditions =
-                vec![ParseCondition::current(Token::ParagraphBreak)];
-            if !allow_line_break {
+            let mut reject_conditions = Vec::new();
+            if break_policy != HeadBreakPolicy::AllowAll {
+                reject_conditions.push(ParseCondition::current(Token::ParagraphBreak));
+            }
+            if break_policy == HeadBreakPolicy::Reject {
                 reject_conditions.push(ParseCondition::current(Token::LineBreak));
             }
             let rule = self.rule();

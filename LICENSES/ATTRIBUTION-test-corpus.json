@@ -691,6 +691,27 @@
         "test--image--wikidot-link-leading-space-internal",
         "test--iframe--attributes-nbsp"
       ]
+    },
+    {
+      "id": "form-prefix-probes",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "ftml-adopt-2235-20261208-033436-1043a042 revision 0/1548872817"
+        ]
+      },
+      "reduction": "structural-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "The form cases are synthetic line bodies; no page prose was carried into the fixtures.",
+      "cases": [
+        "test--form--colon-prefix",
+        "test--form--quote-prefix",
+        "test--form--text-prefix",
+        "test--form--quoted-lines"
+      ]
     }
   ]
 }

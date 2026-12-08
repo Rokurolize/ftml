@@ -173,6 +173,66 @@ fn wikidot_list_item_scaffold_suppresses_center_line(
     false
 }
 
+fn wikidot_advanced_table_cell_has_blank_line_ahead(source: &str, from: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut index = from;
+    let mut depth = 0usize;
+    while index < bytes.len() {
+        if depth == 0 && bytes[index] == b'\n' && bytes.get(index + 1) == Some(&b'\n') {
+            return true;
+        }
+        if bytes[index] == b'[' && bytes.get(index + 1) == Some(&b'[') {
+            let rest = &source[index + 2..];
+            if let Some(end_offset) = rest.find("]]") {
+                let inner = &rest[..end_offset];
+                if let Some(close_name) = inner.strip_prefix('/') {
+                    let close_name = close_name.trim_end_matches([' ', '\t']);
+                    if close_name.eq_ignore_ascii_case("cell")
+                        || close_name.eq_ignore_ascii_case("hcell")
+                    {
+                        if depth == 0 {
+                            return false;
+                        }
+                        depth -= 1;
+                        index += 2 + end_offset + 2;
+                        continue;
+                    }
+                } else {
+                    let open_name = inner
+                        .split(|ch: char| ch.is_ascii_whitespace())
+                        .next()
+                        .unwrap_or("");
+                    if open_name.eq_ignore_ascii_case("cell")
+                        || open_name.eq_ignore_ascii_case("hcell")
+                    {
+                        depth += 1;
+                        index += 2 + end_offset + 2;
+                        continue;
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
+fn wikidot_advanced_table_cell_suppresses_center_line(
+    source: &str,
+    line_start: usize,
+) -> bool {
+    let immediately_after_opener = source.get(..line_start).is_some_and(|prefix| {
+        wikidot_opener_ends_line(prefix, "cell", false)
+            || wikidot_opener_ends_line(prefix, "hcell", false)
+    }) || wikidot_previous_line(source, line_start)
+        .is_some_and(|previous| {
+            wikidot_opener_ends_line(previous, "cell", false)
+                || wikidot_opener_ends_line(previous, "hcell", false)
+        });
+    immediately_after_opener
+        && !wikidot_advanced_table_cell_has_blank_line_ahead(source, line_start)
+}
+
 fn wikidot_center_line_suppressed_after_scaffold(parser: &Parser<'_, '_>) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
@@ -303,7 +363,11 @@ fn try_consume_fn<'r, 't>(
     debug!("Trying to create centered container");
 
     if parser.settings().layout.legacy()
-        && (parser.in_wikidot_advanced_table_cell_body()
+        && ((parser.in_wikidot_advanced_table_cell_body()
+            && wikidot_advanced_table_cell_suppresses_center_line(
+                parser.full_text().inner(),
+                parser.current().span.start,
+            ))
             || parser.wikidot_line_follows_explicit_list(parser.current().span.start))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));

@@ -115,6 +115,34 @@ fn link_new_tab<'r, 't>(
     try_consume_link(parser, RULE_LINK_SINGLE_NEW_TAB, Some(AnchorTarget::NewTab))
 }
 
+pub(super) fn wikidot_single_link_matches<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    let state = parser.get_mutable_state();
+    let mut probe = parser.clone();
+    let matched = match probe.current().token {
+        Token::LeftBracket => RULE_LINK_SINGLE.try_consume(&mut probe).is_ok(),
+        Token::LeftBracketAnchor => super::link_anchor::RULE_LINK_ANCHOR
+            .try_consume(&mut probe)
+            .is_ok(),
+        Token::LeftBracketStar => {
+            probe.step().is_ok()
+                && if probe.current().slice == "#" {
+                    super::link_anchor::try_consume_wikidot_star_anchor(&mut probe)
+                        .is_ok()
+                } else {
+                    try_consume_wikidot_link(&mut probe, Some(AnchorTarget::NewTab))
+                        .is_ok()
+                }
+        }
+        _ => false,
+    };
+    drop(probe);
+    parser.reset_mutable_state(state);
+    matched
+}
+
 fn try_consume_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
     rule: Rule,

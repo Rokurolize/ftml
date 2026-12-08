@@ -1,0 +1,11 @@
+https://example.com/a.jpg|caption=SCP-3999，作者是[https://example.com b]
+
+https://example.com/a[https://example.com/b b]
+
+https://example.com/a，[*https://example.com/b b]
+
+https://example.com/a，[/start b]
+
+https://example.com/a，[#top b]
+
+https://example.com/a，[https://example.com/b

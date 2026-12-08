@@ -1,0 +1,11 @@
+[[size 0%]] http://example.com/あいう[[/size]]
+
+[[size 80%]]http://example.com/pathあいう[[/size]]
+
+[[span]]http://example.com/あいう[[/span]]
+
+https://example.com/あいう/abc
+
+http://example.com/あいう**太字**
+
+http://example.com/a**bold**

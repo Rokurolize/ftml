@@ -21,7 +21,7 @@
 use super::iframe::render_wikidot_inline_html_run;
 use super::prelude::*;
 use crate::tree::{
-    Container, ContainerType, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
+    Container, ContainerType, Embed, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
     WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER, WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
     WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, WIKIDOT_HEADING_BARRIER_MARKER,
     WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
@@ -40,6 +40,10 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
     }
 
     if render_plain_div_chain(ctx, container) {
+        return;
+    }
+
+    if wikidot_suppressed_embed_paragraph(ctx, container) {
         return;
     }
 
@@ -87,6 +91,18 @@ fn render_wikidot_split_tab_panel(ctx: &mut HtmlContext, container: &Container) 
         .attr(attr!("id" => &id, "style" => "display:none"))
         .contents(container.elements());
     true
+}
+
+fn wikidot_suppressed_embed_paragraph(ctx: &HtmlContext, container: &Container) -> bool {
+    ctx.layout().legacy()
+        && container.ctype() == ContainerType::Paragraph
+        && !container.elements().is_empty()
+        && container.elements().iter().all(|element| {
+            matches!(
+                element,
+                Element::Embed(Embed::Iframe { html, .. }) if html.is_empty()
+            )
+        })
 }
 
 fn render_plain_div_chain(ctx: &mut HtmlContext, container: &Container) -> bool {

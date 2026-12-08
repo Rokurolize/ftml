@@ -917,6 +917,23 @@ impl<'a, 't> Scanner<'a, 't> {
         scanner.index.crossed_html_host_closers =
             scanner.compute_crossed_html_host_closers();
         scanner.output.iftags_elisions = scanner.compute_iftags_elisions();
+        let mut math_zones = scanner.compute_math_zones();
+        if !math_zones.is_empty() {
+            let mut zones = std::mem::take(&mut scanner.index.zones);
+            zones.append(&mut math_zones);
+            zones.sort_unstable();
+            let mut merged: Vec<(usize, usize)> = Vec::with_capacity(zones.len());
+            for (start, end) in zones {
+                if let Some(last) = merged.last_mut()
+                    && start <= last.1
+                {
+                    last.1 = last.1.max(end);
+                } else {
+                    merged.push((start, end));
+                }
+            }
+            scanner.index.zones = merged;
+        }
         // Live forms a single-line div head inside an enclosing div when its
         // own-line closer is followed by two further closers separated only
         // by whitespace. The own-line closer is consumed with the head and
@@ -3138,6 +3155,31 @@ impl<'a, 't> Scanner<'a, 't> {
                 );
             }
         }
+    }
+
+    fn compute_math_zones(&self) -> Vec<(usize, usize)> {
+        let mut zones = Vec::new();
+        let mut index = 0;
+        while index < self.tokens.len() {
+            if let Some(zone_end) = self.zone_end(index) {
+                index = zone_end;
+                continue;
+            }
+            if matches!(
+                self.tokens[index].token,
+                Token::LeftBlock | Token::LeftBlockStar
+            ) && let Some(end_byte) = self.skip_line_start_math(index)
+            {
+                let end = self.token_at_or_after(end_byte);
+                if index < end {
+                    zones.push((index, end));
+                }
+                index = end;
+                continue;
+            }
+            index += 1;
+        }
+        zones
     }
 
     fn skip_line_start_math(&self, i: usize) -> Option<usize> {

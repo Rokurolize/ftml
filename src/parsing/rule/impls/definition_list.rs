@@ -20,6 +20,7 @@
 
 use super::line_owner::try_consume_definition_list_block;
 use super::prelude::*;
+use crate::layout::Layout;
 use crate::parsing::collect::{
     CollectSplitEscape, CollectSplitSegment, SplitEscapeLayout,
     collect_consume_keep_split,
@@ -788,6 +789,16 @@ fn has_definition_separator<'r, 't>(parser: &Parser<'r, 't>) -> bool {
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
         );
     }
+    if parser.settings().layout.legacy()
+        && wikidot_definition_separator_byte(
+            parser.full_text().inner(),
+            cursor.current().span.start,
+            parser.settings().layout,
+        )
+        .is_none()
+    {
+        return false;
+    }
     loop {
         if cursor.next_two_tokens() == (Token::Whitespace, Some(Token::Colon)) {
             return cursor.step_n(2).is_ok()
@@ -831,7 +842,11 @@ fn append_collected_elements<'t>(
     }
 }
 
-fn wikidot_definition_separator_byte(source: &str, start: usize) -> Option<usize> {
+fn wikidot_definition_separator_byte(
+    source: &str,
+    start: usize,
+    layout: Layout,
+) -> Option<usize> {
     let bytes = source.as_bytes();
     let line_end = bytes[start..]
         .iter()
@@ -887,12 +902,53 @@ fn wikidot_definition_separator_byte(source: &str, start: usize) -> Option<usize
             index += 3;
             continue;
         }
+        if bytes[index..].starts_with(b"[[")
+            && let Some(end) =
+                wikidot_definition_inline_token_end(source, index, line_end, layout)
+        {
+            index = end;
+            continue;
+        }
         if bytes[index] == b' ' && bytes[index + 1] == b':' && bytes[index + 2] == b' ' {
             return Some(index);
         }
         index += 1;
     }
     None
+}
+
+fn wikidot_definition_inline_token_end(
+    source: &str,
+    start: usize,
+    line_end: usize,
+    layout: Layout,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut index = start + 2;
+    if index >= line_end {
+        return None;
+    }
+    if bytes[index] == b'/' {
+        return source[index..line_end]
+            .find("]]")
+            .map(|offset| index + offset + 2);
+    }
+    let name_start = index;
+    while index < line_end
+        && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+    {
+        index += 1;
+    }
+    if index == name_start {
+        return None;
+    }
+    let name = &source[name_start..index];
+    crate::parsing::rule::impls::block::get_block_rule_with_name_for_layout(
+        name, layout,
+    )?;
+    source[index..line_end]
+        .find("]]")
+        .map(|offset| index + offset + 2)
 }
 
 fn wikidot_crossing_inline_before_separator(
@@ -984,6 +1040,7 @@ where
         && let Some(separator_byte) = wikidot_definition_separator_byte(
             parser.full_text().inner(),
             start_token.span.start,
+            parser.settings().layout,
         )
         && wikidot_crossing_inline_before_separator(
             parser.full_text().inner(),
@@ -1092,6 +1149,13 @@ where
                 parser.step()?;
             }
             Token::InputEnd => {
+                return Ok(KeyScan::Residue(Box::new(ResidueElements {
+                    swallowed_span_close: take_swallowed_span_close(&key_elements),
+                    swallowed_inline_open: take_swallowed_inline_open(&key_elements),
+                    collapsible_body: take_swallowed_collapsible_body(&key_elements),
+                })));
+            }
+            Token::LeftBlockEnd if parser.settings().layout.legacy() => {
                 return Ok(KeyScan::Residue(Box::new(ResidueElements {
                     swallowed_span_close: take_swallowed_span_close(&key_elements),
                     swallowed_inline_open: take_swallowed_inline_open(&key_elements),

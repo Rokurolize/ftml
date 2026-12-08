@@ -2463,3 +2463,17 @@ fn anchor_head_text_stays_out_of_typography() {
     crate::preproc::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
     assert_eq!(text, "[# page 1 2]");
 }
+
+#[test]
+fn wikidot_single_bracket_links_keep_ellipsis_and_quotes_literal() {
+    for source in [
+        "[# hello... world]",
+        "[*https://example.com Dear Dr...]",
+        "[# hello . . . world]",
+        "[# ``hello'' -- world]",
+    ] {
+        let mut text = source.to_owned();
+        crate::preproc::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
+        assert_eq!(text, source, "{source:?}");
+    }
+}

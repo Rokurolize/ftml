@@ -1,0 +1,181 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "他"
+                    },
+                    {
+                        "element": "text",
+                        "data": "に"
+                    },
+                    {
+                        "element": "text",
+                        "data": "無"
+                    },
+                    {
+                        "element": "text",
+                        "data": "い"
+                    },
+                    {
+                        "element": "text",
+                        "data": "—"
+                    },
+                    {
+                        "element": "text",
+                        "data": "そ"
+                    },
+                    {
+                        "element": "text",
+                        "data": "し"
+                    },
+                    {
+                        "element": "text",
+                        "data": "て"
+                    },
+                    {
+                        "element": "line-break"
+                    },
+                    {
+                        "element": "text",
+                        "data": "—"
+                    },
+                    {
+                        "element": "text",
+                        "data": "1950"
+                    },
+                    {
+                        "element": "text",
+                        "data": "年"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "他"
+                    },
+                    {
+                        "element": "text",
+                        "data": "に"
+                    },
+                    {
+                        "element": "text",
+                        "data": "無"
+                    },
+                    {
+                        "element": "text",
+                        "data": "い"
+                    },
+                    {
+                        "element": "text",
+                        "data": "—"
+                    },
+                    {
+                        "element": "text",
+                        "data": "そ"
+                    },
+                    {
+                        "element": "text",
+                        "data": "し"
+                    },
+                    {
+                        "element": "text",
+                        "data": "て"
+                    },
+                    {
+                        "element": "line-break"
+                    },
+                    {
+                        "element": "text",
+                        "data": "—"
+                    },
+                    {
+                        "element": "text",
+                        "data": "1950"
+                    },
+                    {
+                        "element": "text",
+                        "data": "年"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "foo"
+                    },
+                    {
+                        "element": "text",
+                        "data": "**"
+                    },
+                    {
+                        "element": "text",
+                        "data": "bar"
+                    },
+                    {
+                        "element": "line-break"
+                    },
+                    {
+                        "element": "text",
+                        "data": "**"
+                    },
+                    {
+                        "element": "text",
+                        "data": "baz"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "foo"
+                    },
+                    {
+                        "element": "text",
+                        "data": "—"
+                    },
+                    {
+                        "element": "text",
+                        "data": "bar"
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "—"
+                    },
+                    {
+                        "element": "text",
+                        "data": "baz"
+                    }
+                ]
+            }
+        }
+    ]
+}

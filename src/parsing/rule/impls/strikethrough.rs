@@ -437,4 +437,16 @@ mod tests {
         assert_eq!(html.matches("explanatory prose").count(), 200);
         assert!(!html.contains("<s>"), "{html}");
     }
+
+    #[test]
+    fn double_dashes_do_not_pair_across_leading_space_linebreak_or_spaced_quote_blank() {
+        assert_eq!(
+            render_html("他に無い--そして\n --1950年"),
+            "<p>他に無い&#8212;そして<br />\n&#8212;1950年</p>"
+        );
+        assert_eq!(
+            render_html("> 합의했 --\n> \n> **A:** hi\n> \n> **B:** 안 되는--"),
+            "<blockquote><p>합의했 &#8212;</p><p><strong>A:</strong> hi</p><p><strong>B:</strong> 안 되는&#8212;</p></blockquote>"
+        );
+    }
 }

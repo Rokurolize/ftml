@@ -803,6 +803,26 @@ pub(super) fn validate_reachable_close(
             Token::LineBreak if opener_on_center_line => {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
+            Token::LineBreak
+                if parser.settings().layout.legacy()
+                    && (parser.quote_body_cursor().is_some()
+                        || parser.native_blockquote_depth().is_some())
+                    && pb_stack.is_empty()
+                    && tokens
+                        .get(index + 1)
+                        .is_some_and(|t| t.token == Token::Quote)
+                    && tokens.get(index + 2).is_some_and(|t| {
+                        t.token == Token::Whitespace && t.slice == " "
+                    })
+                    && tokens.get(index + 3).is_some_and(|t| {
+                        matches!(
+                            t.token,
+                            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                        )
+                    }) =>
+            {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
             Token::LeftBlock
                 if wikidot_extraction_block_boundary(parser, tokens, index) =>
             {

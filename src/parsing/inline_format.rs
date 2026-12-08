@@ -6508,7 +6508,10 @@ fn element_starts_with_ascii_space(element: &Element<'_>) -> bool {
 }
 
 fn element_ends_with_ascii_space(element: &Element<'_>) -> bool {
-    text(element).is_some_and(|value| value.ends_with(' '))
+    matches!(
+        element,
+        Element::Delayed(delayed) if delayed.is_wikidot_line_leading_space()
+    ) || text(element).is_some_and(|value| value.ends_with(' '))
 }
 
 #[cfg(test)]

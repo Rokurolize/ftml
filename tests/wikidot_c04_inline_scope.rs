@@ -47,10 +47,16 @@ fn c04_blockquote_crossed_bold_color_paragraphs_split_like_live() {
 
 #[test]
 fn c04_blockquote_guards_keep_live_crossings_and_padded_markers() {
-    // A bold pair genuinely crossing the blank quote line stays one
-    // paragraph (the split repair must not fire: scopes are unbalanced).
+    // A single-space empty quote row (`> `) splits paragraphs on live Wikidot
+    // (#2353), so bold markers do not pair across it.
     assert_eq!(
         render("> **a\n> \n> b**"),
+        "<blockquote><p>**a</p><p>b**</p></blockquote>",
+    );
+    // A multi-space empty quote row (`>  `) keeps the crossing bold pair in
+    // one paragraph (the C04 split repair must not fire: scopes are unbalanced).
+    assert_eq!(
+        render("> **a\n>  \n> b**"),
         "<blockquote><p><strong>a<br />\n<br />\nb</strong></p></blockquote>",
     );
     assert_eq!(

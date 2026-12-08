@@ -4632,6 +4632,41 @@ where
         if !self.settings().layout.legacy() || self.discarding_hidden_body() {
             return false;
         }
+        if matches!(
+            rule_name,
+            "block-table-cell-regular"
+                | "block-table-cell-header"
+                | "block-table-cell-body"
+        ) {
+            if self.current().token != Token::LeftBlockEnd {
+                return false;
+            }
+            let start = self.current().span.start;
+            let mut probe = self.clone();
+            let Ok(raw_name) = probe.get_end_block() else {
+                return false;
+            };
+            let end = probe.current().span.start;
+            let source = &self.full_text().inner()[start..end];
+            if !source.eq_ignore_ascii_case(&format!("[[/{raw_name}]]")) {
+                return false;
+            }
+            let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
+            if !(name.eq_ignore_ascii_case("li")
+                || name.eq_ignore_ascii_case("ul")
+                || name.eq_ignore_ascii_case("ol"))
+            {
+                return false;
+            }
+            if !self.wikidot_ancestor_boundary_accepts(name) {
+                return false;
+            }
+            self.update(&probe);
+            if self.current().token == Token::LineBreak {
+                let _ = self.step();
+            }
+            return true;
+        }
         if !matches!(rule_name, "block-div" | "block-collapsible" | "block-note") {
             return false;
         }

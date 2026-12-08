@@ -1666,7 +1666,9 @@ fn parse_fn<'r, 't>(
     let head = parser.get_head_map_with_body_start_wikidot(&BLOCK_DIV, in_head)?;
     let (mut arguments, mut body_start) = head;
     let attributed_inline_surplus = !flag_score
+        && body_start == BlockBodyStart::Inline
         && (!arguments.is_empty() || arguments.has_empty_key())
+        && parser.has_body_end_block_on_line(&BLOCK_DIV)
         && parser.wikidot_div_opener_has_inline_surplus(opener_start);
     let source_bytes = parser.full_text().inner().as_bytes();
     let mut head_end = parser.current().span.start;

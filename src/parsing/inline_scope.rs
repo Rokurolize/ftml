@@ -1528,6 +1528,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
             root_structural_boundary: false,
             segment: false,
             bare_root: false,
+            after_collapsible: false,
         },
     );
     eject_segment_trailing_space(elements);
@@ -1571,6 +1572,7 @@ pub(crate) fn lower_wikidot_bibliography_scopes<'t>(bibliography: &mut Bibliogra
                 root_structural_boundary: false,
                 segment: false,
                 bare_root: false,
+                after_collapsible: false,
             },
         );
         eject_segment_trailing_space(elements);
@@ -5174,36 +5176,40 @@ fn lower_root_sequence<'t>(
                     root_structural_boundary: false,
                     segment: true,
                     bare_root: false,
+                    after_collapsible: matches!(
+                        output.last(),
+                        Some(Element::Collapsible { .. })
+                    ),
                 },
             );
-            if !effects.scored_span_opened_unwrapped_at_start {
-                active.pend_all();
-            }
-            let joins_previous =
-                previous_scored_close || effects.scored_span_opened_at_start;
+            active.pend_all();
+            let is_centered_paragraph = paragraph_attributes.get().contains_key("style");
+            let joins_previous = !is_centered_paragraph
+                && (previous_scored_close || effects.scored_span_opened_at_start);
 
             if !joins_previous {
                 flush_paragraph_group(&mut output, &mut paragraph_group, false);
             }
             let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
-                wrapped: !empty_footnote_tail_bare
-                    && !collapsible_heading_tail
-                    && !tail_break
-                    && !tail_bare
-                    && !tail_lead
-                    && !tail_fold
-                    && !label_break
-                    && !label_bare
-                    && !understrike_break
-                    && !understrike_bare
-                    && !understrike_lead
-                    && !understrike_fold_bare
-                    && (follows_table
-                        || reopens_paragraph_after_separator
-                        || blank_tail_split && !close_only_paragraph
-                        || !effects.scored_span_opened_unwrapped_at_start
-                            && !starts_in_scored_span
-                            && (!starts_in_inline_scope || continued_from_paragraph)),
+                wrapped: is_centered_paragraph
+                    || (!empty_footnote_tail_bare
+                        && !collapsible_heading_tail
+                        && !tail_break
+                        && !tail_bare
+                        && !tail_lead
+                        && !tail_fold
+                        && !label_break
+                        && !label_bare
+                        && !understrike_break
+                        && !understrike_bare
+                        && !understrike_lead
+                        && !understrike_fold_bare
+                        && (follows_table
+                            || reopens_paragraph_after_separator
+                            || blank_tail_split && !close_only_paragraph
+                            || starts_in_scored_span
+                            || !starts_in_inline_scope
+                            || continued_from_paragraph)),
                 attributes: paragraph_attributes,
                 elements: Vec::new(),
                 ends_with_scored_span: false,
@@ -5279,6 +5285,10 @@ fn lower_root_sequence<'t>(
                 root_structural_boundary: true,
                 segment: true,
                 bare_root: true,
+                after_collapsible: matches!(
+                    output.last(),
+                    Some(Element::Collapsible { .. })
+                ),
             },
         );
         active.heading.next_is_reopen_collapsible = previous_next_reopen;
@@ -5685,6 +5695,7 @@ fn flush_root_pending<'t>(
             root_structural_boundary: false,
             segment: true,
             bare_root: !table_foster_precedes,
+            after_collapsible: matches!(output.last(), Some(Element::Collapsible { .. })),
         },
     );
     drop_segment_trailing_space(&mut sequence);
@@ -6276,7 +6287,9 @@ fn flush_paragraph_group<'t>(
     // Captured 2026-11-05 against PagePreview. An advanced table is the one
     // block rule that inserts a blank line in front of itself, so the span
     // chunk before it does get its paragraph wrapper.
-    let wrapped = wrapped && !(ends_with_scored_span && !ends_at_advanced_table);
+    let is_centered_paragraph = attributes.get().contains_key("style");
+    let wrapped = wrapped
+        && (is_centered_paragraph || !(ends_with_scored_span && !ends_at_advanced_table));
     let keep_empty = attributes
         .get()
         .contains_key(WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER)
@@ -6403,6 +6416,7 @@ struct LowerSeqFlags {
     root_structural_boundary: bool,
     segment: bool,
     bare_root: bool,
+    after_collapsible: bool,
 }
 
 fn lower_sequence<'t>(
@@ -6418,6 +6432,7 @@ fn lower_sequence<'t>(
         root_structural_boundary,
         segment,
         bare_root,
+        after_collapsible,
     } = flags;
     split_code_children_of_format_containers(elements);
     let mut output = Vec::with_capacity(elements.len());
@@ -6558,6 +6573,7 @@ fn lower_sequence<'t>(
                 active.record_open_instance(current);
             } else if !head_source.is_empty() {
                 run.push(Element::Text(head_source));
+                run_has_content = true;
             }
             continue;
         }
@@ -6626,6 +6642,9 @@ fn lower_sequence<'t>(
                     run_has_content = true;
                 }
             } else {
+                if !close_source.trim().is_empty() {
+                    run_has_content = true;
+                }
                 run.push(Element::Text(close_source));
             }
             continue;
@@ -6718,6 +6737,7 @@ fn lower_sequence<'t>(
                 }
             } else if !scored && !head_source.is_empty() {
                 run.push(Element::Text(head_source));
+                run_has_content = true;
             }
             continue;
         }
@@ -6725,6 +6745,9 @@ fn lower_sequence<'t>(
             let current = *ordinal;
             *ordinal += 1;
             if !valid.contains(&current) {
+                if !close_source.trim().is_empty() {
+                    run_has_content = true;
+                }
                 run.push(Element::Text(close_source));
                 continue;
             }
@@ -7020,8 +7043,16 @@ fn lower_sequence<'t>(
                     trim_trailing_space(&mut output);
                 }
                 if let Some(position) = resolved {
-                    if !active.scope_has_content(position)
-                        || !active.scope_materialized(position)
+                    let crossed_collapsible_empty_close = active
+                        .scope_is_pending(position)
+                        && (after_collapsible
+                            || matches!(
+                                output.last(),
+                                Some(Element::Collapsible { .. })
+                            ));
+                    if !crossed_collapsible_empty_close
+                        && (!active.scope_has_content(position)
+                            || !active.scope_materialized(position))
                     {
                         run.push(Element::Partial(
                             PartialElement::WikidotEmptyInlineOwner,
@@ -7056,6 +7087,9 @@ fn lower_sequence<'t>(
                 }
                 preserve_space_before_footnote |= preserve_empty_owner_space;
             } else {
+                if !close_source.trim().is_empty() {
+                    run_has_content = true;
+                }
                 run.push(Element::Text(close_source));
             }
             continue;
@@ -7076,6 +7110,7 @@ fn lower_sequence<'t>(
                 active.record_open_instance(current);
             } else {
                 run.push(Element::Text(Cow::Borrowed(kind.open_marker())));
+                run_has_content = true;
             }
             continue;
         }
@@ -7098,6 +7133,7 @@ fn lower_sequence<'t>(
                 );
             } else {
                 run.push(Element::Text(Cow::Borrowed(kind.close_marker())));
+                run_has_content = true;
             }
             continue;
         }
@@ -7136,6 +7172,7 @@ fn lower_sequence<'t>(
                 );
             } else {
                 run.push(text!("##"));
+                run_has_content = true;
             }
             continue;
         }
@@ -7749,6 +7786,7 @@ fn lower_bibliography_block<'t>(
                 root_structural_boundary: false,
                 segment: false,
                 bare_root: false,
+                after_collapsible: false,
             },
         );
         eject_segment_trailing_space(elements);
@@ -9725,6 +9763,7 @@ fn lower_cell_like_inner<'t>(
             root_structural_boundary: false,
             segment: false,
             bare_root: false,
+            after_collapsible: false,
         },
     );
     if preserve_foster_residual_newline {
@@ -9812,6 +9851,7 @@ fn lower_wikidot_heading_barrier<'t>(
             root_structural_boundary: false,
             segment,
             bare_root: false,
+            after_collapsible: false,
         },
     );
     let next_is_reopen_collapsible = active.heading.next_is_reopen_collapsible;
@@ -9846,6 +9886,7 @@ fn lower_wikidot_heading_barrier<'t>(
             root_structural_boundary: false,
             segment,
             bare_root: false,
+            after_collapsible: false,
         },
     );
     active.wrap_suppression = outer_wrap_suppression;
@@ -10074,6 +10115,7 @@ fn lower_children<'t>(
                     root_structural_boundary: false,
                     segment,
                     bare_root: false,
+                    after_collapsible: false,
                 },
             );
             active.wrap_suppression = outer_wrap_suppression;
@@ -10117,6 +10159,7 @@ fn lower_children<'t>(
                 root_structural_boundary: false,
                 segment,
                 bare_root: false,
+                after_collapsible: false,
             },
         );
         if segment {
@@ -10238,6 +10281,7 @@ fn lower_children<'t>(
                     root_structural_boundary: false,
                     segment,
                     bare_root: false,
+                    after_collapsible: false,
                 },
             );
             saw_empty_inline_owner = effects.saw_empty_inline_owner;

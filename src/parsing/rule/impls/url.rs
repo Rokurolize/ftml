@@ -456,6 +456,7 @@ where
         == Some(b'[');
     let mut bracket_fallback = false;
     let mut non_ascii_space_boundary = false;
+    let mut stopped_before_inline_link = false;
     loop {
         if parser.at_body_end_boundary() {
             break;
@@ -580,6 +581,16 @@ where
         {
             break;
         }
+        if parser.current().span.start == end
+            && matches!(
+                parser.current().token,
+                Token::LeftBracket | Token::LeftBracketAnchor | Token::LeftBracketStar
+            )
+            && super::link_single::wikidot_single_link_matches(parser)
+        {
+            stopped_before_inline_link = true;
+            break;
+        }
 
         let token = parser.current();
         let token_text = &source[token.span.clone()];
@@ -631,7 +642,11 @@ where
         parser.step()?;
     }
 
-    let angle_run_absorbed = wikidot_angle_run_absorbed(parser, source, end);
+    let following_block_opens = parser.current().token == Token::LeftBlock
+        && parser.current().span.start == end
+        && wikidot_following_block_opens(parser);
+    let angle_run_absorbed =
+        !following_block_opens && wikidot_angle_run_absorbed(parser, source, end);
     let mut adjacent_residue = None;
     if !bracket_fallback && source[end..].starts_with("[[") {
         let inner_start = end + 2;
@@ -684,6 +699,8 @@ where
             | Token::RightLink
     ) || suffix.is_some()
         || declined_triple_link
+        || following_block_opens
+        || stopped_before_inline_link
         || wikidot_wrapper_final_body_close(parser, source, end)
         || parser.at_body_end_boundary()
         || non_ascii_space_boundary
@@ -908,9 +925,7 @@ where
     {
         return false;
     }
-    parser.current().token == Token::LeftBlock
-        && parser.current().span.start == end
-        && !wikidot_following_block_opens(parser)
+    parser.current().token == Token::LeftBlock && parser.current().span.start == end
 }
 
 fn wikidot_following_block_opens<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
@@ -982,7 +997,6 @@ fn wikidot_wrapper_final_body_close(
     end: usize,
 ) -> bool {
     if !parser.settings().layout.legacy()
-        || !(parser.in_wikidot_span_body() || parser.in_wikidot_anchor_body())
         || parser.current().token != Token::LeftBlockEnd
         || parser.current().span.start != end
     {
@@ -992,7 +1006,9 @@ fn wikidot_wrapper_final_body_close(
         return false;
     };
     let name = name.split(']').next().unwrap_or("").trim();
-    name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("a")
+    (parser.in_wikidot_span_body() && name.eq_ignore_ascii_case("span"))
+        || (parser.in_wikidot_anchor_body() && name.eq_ignore_ascii_case("a"))
+        || (parser.in_wikidot_size_body() && name.eq_ignore_ascii_case("size"))
 }
 
 fn wikidot_url_bold_pair_closes(parser: &Parser<'_, '_>) -> bool {

@@ -1757,6 +1757,34 @@ impl<'a, 't> Scanner<'a, 't> {
             )
     }
 
+    fn user_closer_eating_range(
+        &self,
+        index: usize,
+        head: &HeadRead,
+    ) -> Option<(usize, usize)> {
+        let sep = self.tokens.get(head.name_end)?;
+        if sep.token != Token::Whitespace
+            && !matches!(
+                self.source.as_bytes().get(sep.span.start.saturating_sub(1)),
+                Some(b' ' | b'\t')
+            )
+        {
+            return None;
+        }
+        let head_start = self.tokens[index].span.start;
+        let head_close_token = self.tokens.get(head.head_end.checked_sub(1)?)?;
+        if !matches!(head_close_token.token, Token::RightBlock | Token::RightLink) {
+            return None;
+        }
+        let body = self
+            .source
+            .get(sep.span.start..head_close_token.span.start)?;
+        if !body.contains('\n') || body.contains(']') || !body.contains("[[/") {
+            return None;
+        }
+        Some((head_start, head_close_token.span.end))
+    }
+
     fn iframe_greedy_tail_range(
         &self,
         index: usize,
@@ -3129,6 +3157,12 @@ impl<'a, 't> Scanner<'a, 't> {
         {
             self.output.greedy_ranges.push(range);
             return self.token_at_or_after(range.1);
+        }
+        if rule_kind == BlockKind::User
+            && let Some(range) = self.user_closer_eating_range(i, &head)
+        {
+            self.output.greedy_ranges.push(range);
+            return head.head_end;
         }
         if let Some(kind) = Self::kind_of(rule_kind)
             && kind.footnote_zone_gated()

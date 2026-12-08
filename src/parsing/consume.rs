@@ -417,15 +417,17 @@ where
         return Ok(None);
     }
 
-    while parser.current().span.end <= close {
-        parser.step()?;
+    let mut attempt = parser.clone();
+    while attempt.current().span.end <= close {
+        attempt.step()?;
     }
-    let closer = parser.current();
+    let closer = attempt.current();
     if closer.span.start != close || !closer.slice.starts_with(']') {
         return Ok(None);
     }
     let residual_closer = &closer.slice[1..];
-    parser.step()?;
+    attempt.step()?;
+    parser.update(&attempt);
 
     let trailing_start = raw_label.trim_end_matches([' ', '\t']).len();
     let trailing = &raw_label[trailing_start..];
@@ -553,15 +555,17 @@ where
         return Ok(None);
     }
 
-    while parser.current().span.end <= close {
-        parser.step()?;
+    let mut attempt = parser.clone();
+    while attempt.current().span.end <= close {
+        attempt.step()?;
     }
-    let closer = parser.current();
+    let closer = attempt.current();
     if closer.span.start != close || !closer.slice.starts_with(']') {
         return Ok(None);
     }
     let residual_closer = &closer.slice[1..];
-    parser.step()?;
+    attempt.step()?;
+    parser.update(&attempt);
 
     let target = &source[start + 2..marker_end];
     let mut elements = vec![
@@ -608,7 +612,13 @@ fn wikidot_label_region_has_owner_opener(region: &str) -> bool {
     let bytes = region.as_bytes();
     let mut offset = 0;
     while let Some(found) = region[offset..].find("[[") {
-        let name_start = offset + found + 2;
+        let mut name_start = offset + found + 2;
+        if matches!(bytes.get(name_start), Some(b'$' | b'#')) {
+            return true;
+        }
+        if bytes.get(name_start) == Some(&b'*') {
+            name_start += 1;
+        }
         let name_end = bytes[name_start..]
             .iter()
             .position(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_'))
@@ -617,7 +627,7 @@ fn wikidot_label_region_has_owner_opener(region: &str) -> bool {
         let name = name.strip_suffix('_').unwrap_or(name);
         if matches!(
             name.to_ascii_lowercase().as_str(),
-            "footnote" | "span" | "size" | "a"
+            "footnote" | "span" | "size" | "a" | "eref" | "date" | "user" | "image"
         ) {
             return true;
         }

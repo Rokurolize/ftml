@@ -1,0 +1,20 @@
+[
+    {
+        "token": "input-end",
+        "rule": "link-triple",
+        "span": [
+            182,
+            182
+        ],
+        "kind": "end-of-input"
+    },
+    {
+        "token": "left-link",
+        "rule": "fallback",
+        "span": [
+            151,
+            154
+        ],
+        "kind": "no-rules-match"
+    }
+]

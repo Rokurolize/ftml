@@ -38,11 +38,22 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
         .rfind('\n')
         .map_or(0, |index| index + 1);
     let prefix = &source[line_start..opener_start];
-    prefix.is_empty()
+    if prefix.is_empty()
         || (prefix.starts_with('>')
             && prefix
                 .bytes()
                 .all(|byte| matches!(byte, b'>' | b' ' | b'\t')))
+    {
+        return true;
+    }
+    let trimmed = prefix.trim_end_matches([' ', '\t']);
+    trimmed
+        .get(trimmed.len().saturating_sub("[[/math]]".len())..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]"))
+        || (trimmed.starts_with("[[footnoteblock")
+            && trimmed
+                .strip_suffix("]]")
+                .is_some_and(|inner| !inner.contains("]]")))
 }
 
 fn wikidot_toc_greedy_head_end(parser: &Parser<'_, '_>) -> Option<usize> {
@@ -50,9 +61,44 @@ fn wikidot_toc_greedy_head_end(parser: &Parser<'_, '_>) -> Option<usize> {
     let start = parser.current().span.start;
     let line = &source[start..];
     let line_end = line.find(['\r', '\n']).unwrap_or(line.len());
-    line[..line_end]
-        .rfind("]]")
-        .map(|offset| start + offset + 2)
+    let slice = &line[..line_end];
+    let mut search_end = slice.len();
+    while let Some(offset) = slice[..search_end].rfind("]]") {
+        let abs_close = start + offset;
+        if !wikidot_toc_close_belongs_to_earlier_construct(source, start, abs_close) {
+            return Some(abs_close + 2);
+        }
+        search_end = offset;
+    }
+    None
+}
+
+fn wikidot_toc_close_belongs_to_earlier_construct(
+    source: &str,
+    line_start: usize,
+    close_pos: usize,
+) -> bool {
+    let Some(rel_open) = source[line_start..close_pos].rfind("[[") else {
+        return false;
+    };
+    let open_pos = line_start + rel_open;
+    let inner = &source[open_pos + 2..close_pos];
+    if inner.contains("]]") {
+        return false;
+    }
+    if let Some(after_eref) = inner.strip_prefix("eref")
+        && after_eref.starts_with([' ', '\t'])
+        && !after_eref.trim().is_empty()
+    {
+        return true;
+    }
+    if inner == "footnote" && source[close_pos + 2..].contains("[[/footnote]]") {
+        return true;
+    }
+    if inner == "/footnote" && source[line_start..open_pos].contains("[[footnote]]") {
+        return true;
+    }
+    false
 }
 
 fn wikidot_toc_head_has_space_after_name(
@@ -76,8 +122,10 @@ fn wikidot_toc_tail_begins_bare_footnote<'r: 't, 't>(parser: &Parser<'r, 't>) ->
     else {
         return false;
     };
-    name.eq_ignore_ascii_case("footnote")
+    name == "footnote"
         && probe.get_head_none(&BLOCK_FOOTNOTE, in_head).is_ok()
+        && parser.full_text().inner()[probe.current().span.start..]
+            .contains("[[/footnote]]")
 }
 
 fn parse_fn<'r, 't>(

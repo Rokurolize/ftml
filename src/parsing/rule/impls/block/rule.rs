@@ -1281,6 +1281,27 @@ fn wikidot_block_has_physical_line_ownership(
     if opener_start == 0 || source.get(opener_start - 1) == Some(&b'\n') {
         return true;
     }
+    if matches!(
+        block.kind,
+        BlockKind::TableOfContents | BlockKind::Bibliography
+    ) {
+        let line_start = source[..opener_start]
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |index| index + 1);
+        let prefix = parser.full_text().inner()[line_start..opener_start]
+            .trim_end_matches([' ', '\t']);
+        let after_math_close = prefix
+            .get(prefix.len().saturating_sub("[[/math]]".len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]"));
+        let after_footnoteblock = prefix.starts_with("[[footnoteblock")
+            && prefix
+                .strip_suffix("]]")
+                .is_some_and(|inner| !inner.contains("]]"));
+        if after_math_close || after_footnoteblock {
+            return true;
+        }
+    }
 
     if block.kind == BlockKind::TabView
         && (parser.in_wikidot_collapsible()

@@ -544,6 +544,9 @@ fn substitute(text: &mut String) {
 
 pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
     crate::work::observe_input(text.len());
+    if wikidot {
+        elide_empty_wikidot_footnote_block(text);
+    }
     let mut lines = text
         .split_inclusive('\n')
         .map(str::to_owned)
@@ -697,6 +700,46 @@ pub(super) fn inject_wikidot_footnote_block_lines(text: &mut String) {
     *text = output;
 }
 
+fn elide_empty_wikidot_footnote_block(text: &mut String) {
+    let Some((start, end)) = first_footnoteblock_range(text) else {
+        return;
+    };
+    if footnoteblock_in_single_bracket_url(text, start) {
+        return;
+    }
+    let inner = &text[start + "[[footnoteblock".len()..end - 2];
+    if inner.contains("[[") {
+        return;
+    }
+    let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = text[end..]
+        .find('\n')
+        .map_or(text.len(), |index| end + index);
+    let before = &text[line_start..start];
+    let after = &text[end..line_end];
+    if before.trim().is_empty() && after.trim().is_empty() {
+        return;
+    }
+    if before
+        .rfind("[[")
+        .is_some_and(|open| !before[open..].contains("]]"))
+    {
+        return;
+    }
+    let literal_ranges = super::whitespace::wikidot_literal_body_ranges(text);
+    if literal_ranges
+        .iter()
+        .any(|range| range.contains(&start) || range.contains(&end))
+    {
+        return;
+    }
+    if !has_wikidot_footnote_reference(text, &literal_ranges)
+        && first_footnoteblock_range(&text[end..]).is_none()
+    {
+        text.replace_range(start..end, "");
+    }
+}
+
 pub(super) fn split_wikidot_bibliography_footnoteblock(text: &mut String) {
     const FOOTNOTEBLOCK: &str = "[[footnoteblock]]";
     const BIB_CLOSE: &str = "[[/bibliography]]";
@@ -797,6 +840,9 @@ fn wikidot_footnoteblock_line_follower(after: &str) -> bool {
         return true;
     }
     matches!(bytes, [b'=' | b'+' | b'*' | b'>', b' ' | b'\t', ..])
+        || rule.starts_with("[[toc")
+        || rule.starts_with("[[f<toc")
+        || rule.starts_with("[[f>toc")
 }
 
 fn bibliography_open_end(lower: &str, pos: usize) -> Option<usize> {
@@ -881,7 +927,7 @@ fn first_footnoteblock_range(text: &str) -> Option<(usize, usize)> {
     while cursor + NEEDLE.len() <= bytes.len() {
         let relative = bytes[cursor..]
             .windows(NEEDLE.len())
-            .position(|window| window.eq_ignore_ascii_case(NEEDLE))?;
+            .position(|window| window == NEEDLE)?;
         let start = cursor + relative;
         let after_name = start + NEEDLE.len();
         let ends_name = matches!(
@@ -1105,6 +1151,7 @@ fn close_unclosed_div_after_literal_iftags(
 fn canonicalize_quote_prefixed_iftags(lines: &mut [String], literal_lines: &[bool]) {
     let mut openers = Vec::new();
     let mut pairs = Vec::new();
+    let mut tight_unquoted_closers = Vec::new();
 
     for (index, (line, literal)) in lines.iter().zip(literal_lines).enumerate() {
         if *literal {
@@ -1118,10 +1165,12 @@ fn canonicalize_quote_prefixed_iftags(lines: &mut [String], literal_lines: &[boo
         match marker {
             IfTagsMarker::Open => openers.push((index, prefix.contains('>'))),
             IfTagsMarker::Close => {
-                if let Some((open_index, quoted)) = openers.pop()
-                    && quoted
-                {
-                    pairs.push((open_index, index));
+                if let Some((open_index, quoted)) = openers.pop() {
+                    if quoted {
+                        pairs.push((open_index, index));
+                    } else if prefix.contains('>') && quote_prefix_shape(prefix).tight {
+                        tight_unquoted_closers.push(index);
+                    }
                 }
             }
         }
@@ -1150,6 +1199,9 @@ fn canonicalize_quote_prefixed_iftags(lines: &mut [String], literal_lines: &[boo
                 );
             }
         }
+    }
+    for close_index in tight_unquoted_closers {
+        hoist_tight_iftags_marker(&mut lines[close_index]);
     }
 }
 

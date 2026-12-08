@@ -60,7 +60,6 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && parser.in_footnote()
         && !math_opener_starts_line(parser, opener_start)
-        && wikidot_math_opener_line_has_body(parser, opener_start)
         && !wikidot_math_has_close_before_footnote_close(parser, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -185,19 +184,6 @@ fn wikidot_math_has_later_own_line_close(
         pos = idx + CLOSER.len();
     }
     false
-}
-
-fn wikidot_math_opener_line_has_body(
-    parser: &Parser<'_, '_>,
-    opener_start: usize,
-) -> bool {
-    let source = parser.full_text().inner();
-    let Some(offset) = source.get(opener_start..).and_then(|rest| rest.find("]]")) else {
-        return false;
-    };
-    let after_head = &source[opener_start + offset + 2..];
-    let line = after_head.split('\n').next().unwrap_or(after_head);
-    line.chars().any(|character| !character.is_whitespace())
 }
 
 fn wikidot_math_has_close_before_footnote_close(

@@ -754,6 +754,11 @@ where
                     {
                         stack.pop_line_break();
                     }
+                    if parser.in_footnote()
+                        && wikidot_previous_line_has_no_trailing_space(parser)
+                    {
+                        stack.note_wikidot_empty_raw_prefix_before_break();
+                    }
                     stack.end_paragraph_at_break();
                 }
 
@@ -2031,6 +2036,16 @@ fn elements_begin_with_wikidot_center(elements: &Elements<'_>) -> bool {
         ))) => *alignment == crate::tree::Alignment::Center,
         _ => false,
     }
+}
+
+fn wikidot_previous_line_has_no_trailing_space(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let bytes = source.as_bytes();
+    let mut end = parser.current().span.start.min(bytes.len());
+    while end > 0 && matches!(bytes[end - 1], b'\r' | b'\n') {
+        end -= 1;
+    }
+    end > 0 && !matches!(bytes[end - 1], b' ' | b'\t')
 }
 
 fn wikidot_empty_raw_line_kind(

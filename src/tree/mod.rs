@@ -131,6 +131,9 @@ pub(crate) const WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER: &str =
     "data-ftml-footnote-blank-span";
 pub(crate) const WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER: &str =
     "data-ftml-definition-term-nested-span";
+/// Marks the paragraph that follows a line holding only empty raw spans, so the
+/// footnote separator knows the visible projection starts at a block boundary.
+pub(crate) const WIKIDOT_AFTER_EMPTY_RAW_MARKER: &str = "data-ftml-after-empty-raw";
 
 /// Stands in for a label whose Wikidot head value evaluated to empty through
 /// raw inline markup (which live renders as an empty label, unlike an authored

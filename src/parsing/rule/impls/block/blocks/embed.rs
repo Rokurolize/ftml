@@ -333,7 +333,8 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
         .and_then(|(_, value)| value.as_ref())
         .map_or("", |(_, value)| value.as_str());
     let source = wikidot_embed_source(source);
-    if is_wikidot_embed_suppressed(&source) {
+    let decoded_source = crate::parsing::decode_semicolon_entities(&source);
+    if is_wikidot_embed_suppressed(&decoded_source) {
         return WikidotEmbedBody::Suppressed;
     }
 

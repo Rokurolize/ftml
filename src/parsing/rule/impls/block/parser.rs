@@ -970,11 +970,20 @@ fn wikidot_head_scan(block_rule: &BlockRule) -> WikidotHeadScan {
 
 fn wikidot_head_terminator_ends_line(parser: &Parser<'_, '_>) -> bool {
     let mut offset = 0;
+    let mut saw_whitespace = false;
     loop {
         match parser.look_ahead(offset) {
             None => return true,
             Some(token) => match token.token {
-                Token::Whitespace => offset += 1,
+                Token::RightBracket | Token::RightBlock | Token::RightLink
+                    if !saw_whitespace =>
+                {
+                    offset += 1;
+                }
+                Token::Whitespace => {
+                    saw_whitespace = true;
+                    offset += 1;
+                }
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
                     return true;
                 }
@@ -1002,6 +1011,7 @@ fn wikidot_head_rejects_triple_close(parser: &Parser<'_, '_>, head_start: usize)
 fn wikidot_line_greedy_head_is_usable(parser: &Parser<'_, '_>) -> bool {
     let mut probe = parser.clone();
     let mut in_quote = false;
+    let mut saw_right_block = false;
     loop {
         match probe.current().token {
             Token::InputEnd => return true,
@@ -1011,12 +1021,30 @@ fn wikidot_line_greedy_head_is_usable(parser: &Parser<'_, '_>) -> bool {
                     return true;
                 }
             }
-            Token::LeftBlockEnd if !in_quote => return false,
+            Token::LeftBlock if saw_right_block && !in_quote => return false,
+            Token::LeftBlockEnd
+                if !in_quote
+                    || !probe
+                        .remaining()
+                        .iter()
+                        .take_while(|token| {
+                            !matches!(
+                                token.token,
+                                Token::LineBreak
+                                    | Token::ParagraphBreak
+                                    | Token::InputEnd
+                            )
+                        })
+                        .any(|token| token.token == Token::DoubleQuote) =>
+            {
+                return false;
+            }
             Token::LeftLink => return false,
             Token::RightBlock | Token::RightLink => {
                 if wikidot_head_terminator_ends_line(&probe) {
                     return true;
                 }
+                saw_right_block = true;
                 if probe.step().is_err() {
                     return true;
                 }
@@ -11322,6 +11350,16 @@ where
                                         self.step()?;
                                         continue;
                                     }
+                                    while matches!(
+                                        self.look_ahead(0).map(|token| token.token),
+                                        Some(
+                                            Token::RightBracket
+                                                | Token::RightBlock
+                                                | Token::RightLink
+                                        )
+                                    ) {
+                                        self.step()?;
+                                    }
                                     break;
                                 }
                                 _ => {}
@@ -11568,10 +11606,19 @@ where
                 let head =
                     CommentElidedText::new(self.full_text().inner(), span, comments)
                         .with_segments(elisions);
-                let fused_close =
-                    head_terminated || self.current().token == Token::RightLink;
+                let line_end_greedy_extra_close = !same_line
+                    && scan == WikidotHeadScan::LineEndGreedy
+                    && matches!(
+                        self.current().token,
+                        Token::RightBracket | Token::RightLink
+                    );
+                let fused_close = head_terminated
+                    || self.current().token == Token::RightLink
+                    || line_end_greedy_extra_close;
                 if fused_close && !head_terminated {
-                    self.note_fused_name_residual(self.current().span.end);
+                    if !line_end_greedy_extra_close {
+                        self.note_fused_name_residual(self.current().span.end);
+                    }
                     self.step()?;
                 }
                 let mut arguments = parse_arguments(&head);

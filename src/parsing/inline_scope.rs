@@ -248,6 +248,7 @@ struct ActiveScopes<'t> {
     /// or `<span><br></span>`); scopes opened inside the children do not
     /// take this path.
     frame_entry: Option<Vec<usize>>,
+    drop_empty_inline_owner_paragraph: bool,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -5239,7 +5240,10 @@ fn lower_root_sequence<'t>(
                 ends_at_advanced_table: false,
             });
             group.elements.append(container.elements_mut());
-            if effects.saw_empty_inline_owner && group.elements.is_empty() {
+            if effects.saw_empty_inline_owner
+                && group.elements.is_empty()
+                && !active.drop_empty_inline_owner_paragraph
+            {
                 group
                     .attributes
                     .insert(WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, Cow::Borrowed(""));
@@ -10285,6 +10289,20 @@ fn lower_children<'t>(
         element,
         Element::Container(container) if container.ctype() == ContainerType::Paragraph
     );
+    let outer_drop_empty_inline_owner_paragraph =
+        active.drop_empty_inline_owner_paragraph;
+    let next_drop_empty_inline_owner_paragraph = match element {
+        Element::Collapsible { .. }
+        | Element::TabView(_)
+        | Element::WikidotBlockFrame { .. } => true,
+        Element::Container(container) if container.ctype() == ContainerType::Div => true,
+        Element::Container(container)
+            if container.ctype() == ContainerType::Blockquote =>
+        {
+            false
+        }
+        _ => outer_drop_empty_inline_owner_paragraph,
+    };
     let mut retained_empty_children = Vec::new();
     let mut visit = |children: &mut Vec<Element<'t>>| {
         lowered = true;
@@ -10315,6 +10333,7 @@ fn lower_children<'t>(
         let barrier_pended_outer = active.heading.barrier_pended;
         active.heading.barrier_pended = false;
         let mut saw_empty_inline_owner = false;
+        active.drop_empty_inline_owner_paragraph = next_drop_empty_inline_owner_paragraph;
         if root_tail_vehicle
             && frame_children_need_root_tail_assembly(
                 children,
@@ -10341,7 +10360,9 @@ fn lower_children<'t>(
             saw_empty_inline_owner = effects.saw_empty_inline_owner;
         }
         let retain = if is_paragraph {
-            saw_empty_inline_owner && children.is_empty()
+            saw_empty_inline_owner
+                && children.is_empty()
+                && !outer_drop_empty_inline_owner_paragraph
         } else {
             saw_empty_inline_owner
                 && !children.is_empty()
@@ -10413,6 +10434,8 @@ fn lower_children<'t>(
         frame_post_list_close = active.list_crossing.post_list_crossed_close;
         active.list_crossing.post_list_crossed_close = outer_post_list_close;
         active.frame_entry = outer_entry;
+        active.drop_empty_inline_owner_paragraph =
+            outer_drop_empty_inline_owner_paragraph;
     };
     visit_children_mut(element, &mut visit);
     if let Element::Container(container) = element

@@ -1,0 +1,8 @@
+[[[https://example.com/a b|label]]]
+[[[http://example.com/a b|label]]]
+[[[https://example.com/a  b|label]]]
+[[[https://example.com/a b]]]
+[[[https://example.com/a b#c d|label]]]
+[[[https://music.163.com/#/song?id=1 2|label]]]
+[[[*https://example.com/a b|label]]]
+[[[/a b|label]]]

@@ -214,6 +214,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                 wikidot_footnote_malformed_trailing_colon_line(body)
             {
                 wikidot_footnote_strip_trailing_text(&mut elements, line);
+                wikidot_footnote_strip_malformed_empty_definition(&mut elements, line);
                 if !blank_before
                     && !elements.is_empty()
                     && !matches!(elements.last(), Some(Element::LineBreak))
@@ -627,6 +628,31 @@ fn wikidot_footnote_malformed_trailing_colon_line(body: &str) -> Option<(&str, b
         return None;
     }
     Some((line, blank_before))
+}
+
+fn wikidot_footnote_strip_malformed_empty_definition<'t>(
+    elements: &mut Vec<Element<'t>>,
+    line: &str,
+) {
+    let Some(rest) = line.strip_prefix(": ").or_else(|| line.strip_prefix(":\t")) else {
+        return;
+    };
+    let Some(key) = rest.strip_suffix(" :") else {
+        return;
+    };
+    if key.trim().is_empty() {
+        return;
+    }
+    let matches_empty_definition = matches!(
+        elements.last(),
+        Some(Element::DefinitionList(items))
+            if items.len() == 1
+                && items[0].key_string == key
+                && items[0].value_elements.is_empty()
+    );
+    if matches_empty_definition {
+        elements.pop();
+    }
 }
 
 fn wikidot_footnote_strip_trailing_text<'t>(

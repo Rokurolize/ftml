@@ -239,6 +239,30 @@ pub(super) enum ReachableCloseMode {
     BlockBarrier,
 }
 
+/// Block names whose body end is a hard barrier for BlockBarrier inline
+/// formats: live extracts these bodies before inline pairing, so a
+/// delimiter whose only reachable close sits past the enclosing block's
+/// own closer never pairs. Segment and inline-container bodies whose
+/// pairs live splits at the boundary instead (list items, `span`, and
+/// the like) are deliberately absent.
+const BLOCK_BARRIER_NAMES: &[&str] = &[
+    "div",
+    "collapsible",
+    "footnote",
+    "center",
+    "bibliography",
+    "note",
+    "=",
+    "<",
+    ">",
+    "table",
+    "row",
+    "cell",
+    "hcell",
+    "tabview",
+    "tab",
+];
+
 fn post_list_gap_before(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
     let mut pos = index;
     loop {
@@ -686,6 +710,7 @@ pub(super) fn validate_reachable_close(
         )
     });
     let mut forgave_post_list_gap = false;
+    let mut crossed_list_item = false;
     let mut open_blocks: Vec<(String, bool)> = Vec::new();
     let mut pb_stack: Vec<String> = Vec::new();
     let mut saw_break = false;
@@ -754,6 +779,9 @@ pub(super) fn validate_reachable_close(
                 }
             }
             _ => {}
+        }
+        if matches!(tokens[index].token, Token::BulletItem | Token::NumberedItem) {
+            crossed_list_item = true;
         }
         match tokens[index].token {
             Token::LineBreak if opener_on_center_line => {
@@ -833,6 +861,14 @@ pub(super) fn validate_reachable_close(
                 saw_block_pairing = true;
                 let name = block_name_at(tokens, index);
                 if !is_block_name(&name) {
+                    // Symbol-named blocks (the alignment blocks `=`, `<`,
+                    // `>`) never enter `open_blocks`, so a closer with
+                    // such a name is always an enclosing barrier when a
+                    // body boundary accepts it: an unclosed delimiter
+                    // inside the block must not pair past it.
+                    if end_block_fails(parser, &name, mode) {
+                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    }
                 } else if let Some(pos) =
                     open_blocks.iter().rposition(|(n, _)| *n == name)
                 {
@@ -863,7 +899,17 @@ pub(super) fn validate_reachable_close(
                     open_blocks.truncate(pos);
                 } else if end_block_fails(parser, &name, mode)
                     && !unicode_space_body_at_anchor_close(token, &name, tokens, index)
+                    && !(mode == ReachableCloseMode::BlockBarrier
+                        && crossed_list_item
+                        && matches!(name.as_str(), "table" | "row" | "cell" | "hcell"))
                 {
+                    // In BlockBarrier mode, a table-family closer the
+                    // scan reached only by crossing native list items is
+                    // fostered list content, not the enclosing cell's
+                    // own end (the splice shapes pinned by the cell
+                    // foster-tail fixtures), so it does not barrier the
+                    // pair. Standard-mode scans keep barriering there,
+                    // as their pinned splice behavior requires.
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
             }
@@ -927,16 +973,22 @@ fn block_end_can_reject(parser: &Parser<'_, '_>, mode: ReachableCloseMode) -> bo
         return true;
     }
     match mode {
-        ReachableCloseMode::BlockBarrier => [
-            "div",
-            "collapsible",
-            "footnote",
-            "center",
-            "bibliography",
-            "note",
-        ]
-        .into_iter()
-        .any(|name| end_block_fails(parser, name, mode)),
+        ReachableCloseMode::BlockBarrier => {
+            parser
+                .body_end_boundary_names()
+                .iter()
+                .any(|name| BLOCK_BARRIER_NAMES.contains(name))
+                || [
+                    "div",
+                    "collapsible",
+                    "footnote",
+                    "center",
+                    "bibliography",
+                    "note",
+                ]
+                .into_iter()
+                .any(|name| end_block_fails(parser, name, mode))
+        }
         ReachableCloseMode::Standard => {
             !parser.body_end_boundaries_is_empty()
                 || parser.in_wikidot_span_body()
@@ -973,14 +1025,20 @@ fn end_block_fails(
                 || (name == "bibliography" && parser.in_wikidot_bibliography_body())
         }
         ReachableCloseMode::BlockBarrier => {
-            matches!(
-                name,
-                "div" | "collapsible" | "footnote" | "center" | "bibliography" | "note"
-            ) && (parser.body_end_boundary_accepts(name)
-                || (name == "div" && parser.in_wikidot_div_body())
-                || (name == "center" && parser.in_wikidot_center_body())
-                || (name == "bibliography" && parser.in_wikidot_bibliography_body())
-                || (name == "collapsible" && parser.in_wikidot_collapsible()))
+            (BLOCK_BARRIER_NAMES.contains(&name)
+                && parser.body_end_boundary_accepts(name))
+                || (matches!(
+                    name,
+                    "div"
+                        | "collapsible"
+                        | "footnote"
+                        | "center"
+                        | "bibliography"
+                        | "note"
+                ) && ((name == "div" && parser.in_wikidot_div_body())
+                    || (name == "center" && parser.in_wikidot_center_body())
+                    || (name == "bibliography" && parser.in_wikidot_bibliography_body())
+                    || (name == "collapsible" && parser.in_wikidot_collapsible())))
         }
     }
 }

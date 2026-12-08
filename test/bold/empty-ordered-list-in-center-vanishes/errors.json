@@ -24,7 +24,7 @@
             38,
             40
         ],
-        "kind": "end-of-input"
+        "kind": "rule-failed"
     },
     {
         "token": "bold",

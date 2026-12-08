@@ -69,7 +69,7 @@ pub fn resolve_wikidot_parser_functions_with_options(
 ) -> String {
     let mut budget = CandidateBudget::default();
     let mut scan_budget = ConditionalScanBudget::new(source.len());
-    resolve_function_pass(source, options, false, &mut budget, &mut scan_budget)
+    resolve_function_pass(source, options, false, false, &mut budget, &mut scan_budget)
 }
 
 pub(super) fn substitute(text: &mut String) {
@@ -77,6 +77,22 @@ pub(super) fn substitute(text: &mut String) {
         return;
     }
     *text = resolve_wikidot_parser_functions(text);
+}
+
+pub(super) fn substitute_wikidot(text: &mut String) {
+    if !text.contains("[[#") {
+        return;
+    }
+    let mut budget = CandidateBudget::default();
+    let mut scan_budget = ConditionalScanBudget::new(text.len());
+    *text = resolve_function_pass(
+        text,
+        WikidotParserFunctionOptions::default(),
+        false,
+        true,
+        &mut budget,
+        &mut scan_budget,
+    );
 }
 
 #[derive(Debug)]
@@ -218,6 +234,7 @@ fn resolve_function_pass(
     source: &str,
     options: WikidotParserFunctionOptions,
     post_comment: bool,
+    wikidot_html_barrier: bool,
     budget: &mut CandidateBudget,
     scan_budget: &mut ConditionalScanBudget,
 ) -> String {
@@ -294,6 +311,16 @@ fn resolve_function_pass(
 
         match resolution {
             ScanResult::Found((end, replacement)) => {
+                let replacement = if wikidot_html_barrier {
+                    neutralize_synthesized_html_openers(
+                        source,
+                        function_start..end,
+                        replacement,
+                        &literal_regions,
+                    )
+                } else {
+                    replacement
+                };
                 replacements.push((function_start..end, replacement));
                 search_start = end;
             }
@@ -368,19 +395,23 @@ fn resolve_conditional_candidate(
     delimiter_index: &WikidotDelimiterIndex,
     scan_budget: &mut ConditionalScanBudget,
 ) -> ScanResult<(usize, String)> {
-    let flat_parts =
-        match find_flat_conditional_parts(source, candidate.body_start, scan_budget) {
-            ScanResult::Found(parts) => parts,
-            ScanResult::NotFound => {
-                return resolve_single_bracket_candidate(
-                    source,
-                    candidate,
-                    literal_regions,
-                    scan_budget,
-                );
-            }
-            ScanResult::Exhausted => return ScanResult::Exhausted,
-        };
+    let flat_parts = match find_flat_conditional_parts(
+        source,
+        candidate.body_start,
+        literal_regions,
+        scan_budget,
+    ) {
+        ScanResult::Found(parts) => parts,
+        ScanResult::NotFound => {
+            return resolve_single_bracket_candidate(
+                source,
+                candidate,
+                literal_regions,
+                scan_budget,
+            );
+        }
+        ScanResult::Exhausted => return ScanResult::Exhausted,
+    };
 
     let has_branches = flat_parts.when_true.is_some();
     let crossing_link_candidate = flat_parts
@@ -443,6 +474,8 @@ fn resolve_conditional_candidate(
                     || condition.starts_with("0 |")
                     || condition.starts_with("1 |")
                     || condition.contains("[[#")
+                    || condition.contains('|')
+                    || condition.contains("[!--")
                 {
                     return ScanResult::Found((parts.end, String::new()));
                 }
@@ -633,6 +666,7 @@ fn branch_end_before(bytes: &[u8], sep: usize) -> usize {
 fn find_flat_conditional_parts(
     source: &str,
     condition_start: usize,
+    literal_regions: &LiteralRegionIndex,
     scan_budget: &mut ConditionalScanBudget,
 ) -> ScanResult<FlatConditionalParts> {
     let bytes = source.as_bytes();
@@ -651,6 +685,10 @@ fn find_flat_conditional_parts(
     while cursor + 1 < bytes.len() {
         if !scan_budget.take() {
             return ScanResult::Exhausted;
+        }
+        if let Some(region) = literal_regions.range_containing(cursor) {
+            cursor = region.end;
+            continue;
         }
         if bytes[cursor..].starts_with(b"]]") {
             let condition_end = first_separator.unwrap_or(cursor);
@@ -1060,6 +1098,63 @@ fn apply_replacements(source: &str, replacements: Vec<(Range<usize>, String)>) -
     resolved
 }
 
+fn starts_with_html_block_opener(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("[[") else {
+        return false;
+    };
+    let Some(prefix) = rest.get(..4) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case("html") {
+        return false;
+    }
+    match rest.as_bytes().get(4) {
+        None => true,
+        Some(byte) => matches!(byte, b']' | b' ' | b'\t' | b'\n' | b'\r'),
+    }
+}
+
+fn neutralize_synthesized_html_openers(
+    source: &str,
+    range: Range<usize>,
+    replacement: String,
+    literal_regions: &LiteralRegionIndex,
+) -> String {
+    let at_line_start = range.start == 0 || source.as_bytes()[range.start - 1] == b'\n';
+    if replacement.is_empty() {
+        if at_line_start && starts_with_html_block_opener(&source[range.end..]) {
+            return "\0".to_owned();
+        }
+        return replacement;
+    }
+    let has_preexisting_html = literal_regions.ranges().iter().any(|region| {
+        region.start >= range.start
+            && region.end <= range.end
+            && starts_with_html_block_opener(&source[region.start..region.end])
+    });
+    if has_preexisting_html {
+        return replacement;
+    }
+    let mut needs_barrier = at_line_start && starts_with_html_block_opener(&replacement);
+    if !needs_barrier && replacement.contains('\n') {
+        needs_barrier = replacement
+            .split('\n')
+            .skip(1)
+            .any(starts_with_html_block_opener);
+    }
+    if !needs_barrier {
+        return replacement;
+    }
+    let mut out = String::with_capacity(replacement.len() + 4);
+    for (index, line) in replacement.split_inclusive('\n').enumerate() {
+        if (index > 0 || at_line_start) && starts_with_html_block_opener(line) {
+            out.push('\0');
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1331,6 +1426,7 @@ mod tests {
             let _ = resolve_function_pass(
                 source,
                 WikidotParserFunctionOptions::default(),
+                false,
                 false,
                 &mut candidate_budget,
                 &mut scan_budget,

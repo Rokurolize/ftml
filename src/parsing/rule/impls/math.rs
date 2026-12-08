@@ -264,6 +264,9 @@ where
 
     loop {
         count_scan_token_visit();
+        if parser.discarding_hidden_body() && parser.at_hidden_body_boundary() {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
         match parser.current().token {
             Token::RightMath => {
                 let end = parser.current().span.start;

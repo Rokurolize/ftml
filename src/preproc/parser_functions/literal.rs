@@ -166,6 +166,15 @@ impl LiteralRegionIndex {
         insertion > 0 && offset < self.ranges[insertion - 1].end
     }
 
+    pub(crate) fn range_containing(&self, offset: usize) -> Option<&Range<usize>> {
+        let insertion = self.ranges.partition_point(|range| range.start <= offset);
+        if insertion > 0 && offset < self.ranges[insertion - 1].end {
+            Some(&self.ranges[insertion - 1])
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn ranges(&self) -> &[Range<usize>] {
         &self.ranges
     }

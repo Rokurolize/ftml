@@ -946,8 +946,8 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
 
     replace!(DOS_MAC_NEWLINES);
 
-    if wikidot_compatibility {
-        preserve_document_leading_indentation_barrier(text);
+    if wikidot_compatibility && STRIP_DOCUMENT_LEADING_WHITESPACE.get() {
+        preserve_wikidot_document_indentation_barrier(text);
     }
     strip_document_leading_whitespace(text, &mut buffer, wikidot_compatibility);
 
@@ -2068,27 +2068,6 @@ fn wikidot_bibliography_opener_end(
         return close;
     }
     None
-}
-
-fn preserve_document_leading_indentation_barrier(text: &mut String) {
-    let leading_len = text
-        .bytes()
-        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
-        .count();
-    if leading_len == 0 {
-        return;
-    }
-    if wikidot_spaced_inner_include_example(text, leading_len) {
-        return;
-    }
-    let own_line_indented = text[..leading_len]
-        .rsplit('\n')
-        .next()
-        .is_some_and(|line| line.bytes().any(|byte| matches!(byte, b' ' | b'\t')));
-    let structural = text.as_bytes().get(leading_len).copied();
-    if own_line_indented && structural == Some(b'>') {
-        text.replace_range(..leading_len, "\0");
-    }
 }
 
 fn wikidot_spaced_inner_include_example(text: &str, leading_len: usize) -> bool {

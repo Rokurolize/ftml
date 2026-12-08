@@ -958,3 +958,96 @@ fn expr_min_max_loose_bool_null_arguments_match_live_wikidot() {
         assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
     }
 }
+
+#[test]
+fn wikidot_parser_functions_and_iftags_cross_construct_regressions() {
+    for (source, expected) in [
+        ("[[#if 0 |  ]] || a || b ||", "<p>|| a || b ||</p>"),
+        ("[[#ifexpr 0 | a]] || a || b ||", "<p>|| a || b ||</p>"),
+        ("[[#if 0 |  ]] : term : def", "<p>: term : def</p>"),
+        (
+            "[[#if 0 |  ]] [[math]]\nx\n[[/math]]",
+            "<p>[[math]]<br />\nx<br />\n[[/math]]</p>",
+        ),
+        (
+            "[[#expr ]] [[tabview]]\n[[tab T]]\nx\n[[/tab]]\n[[/tabview]]",
+            "<p>[[tabview]]<br />\n[[tab T]]<br />\nx<br />\n[[/tab]]<br />\n[[/tabview]]</p>",
+        ),
+        ("[[#if 0 |  ]]\n || a || b ||", "<p>|| a || b ||</p>"),
+        (
+            "[[#if 0 |  ]]|| a || b ||",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+        ),
+        ("[[iftags +foo]][[$ \na[[/iftags]]\n $]]", "<p>$]]</p>"),
+        ("[[iftags +foo]][[$ a[[/iftags]] $]]", "<p>$]]</p>"),
+        (
+            "[[iftags +foo]][[$ a[[/iftags]] $]]\n\n[[iftags +foo]][[$ b[[/iftags]] $]]",
+            "<p>$]]</p><p>$]]</p>",
+        ),
+        (
+            "[[iftags -foo]]\nx\n[[/iftags]]\n|| a || b ||",
+            "<p>x</p><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+        ),
+        (
+            "[[iftags -foo]]\nx\n[[/iftags]]\n: t : d",
+            "<p>x</p><dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n",
+        ),
+        (
+            "[[iftags -foo]]\nx\n[[/iftags]]\n[[=]]\ny\n[[/=]]",
+            "<p>x</p><div style=\"text-align: center;\"><p>y</p></div>",
+        ),
+        (
+            "[[iftags -foo]]\nx\n[[/iftags]]\n|| a || b ||\n\n[[iftags -foo]]\ny\n[[/iftags]]\n: t : d",
+            "<p>x</p><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>y</p><dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n",
+        ),
+        (
+            "[[#if yes | [[html]]\na | x]]\nb\n[[#if yes | [[/html]] | y]]",
+            "<p>[[html<br />\na | x]]<br />\nb<br />\n[<a href=\"/html\">| y</a>]</p>",
+        ),
+        (
+            "[[#ifexpr 1 | [[html]]\na | x]]\nb\n[[#ifexpr 1 | [[/html]] | y]]",
+            "<p>[[html<br />\na | x]]<br />\nb<br />\n[<a href=\"/html\">| y</a>]</p>",
+        ),
+        (
+            "[[#if yes | [[html]]\na | x]]\n[[/html]]",
+            "<p>[[html<br />\na | x]]<br />\n[[/html]]</p>",
+        ),
+        (
+            "[[#if 1 | [[html]]]]\na\n[[#if 1 | [[/html]]]]",
+            "<p>[[html]]<br />\na<br />\n[[/html]]</p>",
+        ),
+        (
+            "[[#if 0 | x | [[html]]]]\na\n[[#if 0 | y | [[/html]]]]",
+            "<p>[[html]]<br />\na<br />\n[[/html]]</p>",
+        ),
+        (
+            "[[#if 0 | x]][[html]]\nb\n[[/html]]",
+            "<p>[[html]]<br />\nb<br />\n[[/html]]</p>",
+        ),
+        (
+            "[[#if yes |\n[[html]]\na | x]]\nb\n[[#if yes |\n[[/html]] | y]]",
+            "<p>y</p>",
+        ),
+        ("[[#if |[!-- a]]b --]", "<p>b &#8212;]</p>"),
+        ("[!-- [[#if x|\n[!-- x --]]] --]", ""),
+        (
+            "[[#if |[!-- a]]b --]\n\n[[#if |[!-- c]]d --]",
+            "<p>b &#8212;]</p><p>d &#8212;]</p>",
+        ),
+        (
+            "[!-- [[#if x|\n[!-- x --]]] --]\n\n[!-- [[#if y|\n[!-- y --]]] --]",
+            "",
+        ),
+    ] {
+        assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
+    }
+
+    let html_inside_if = render_html_with_recovery(
+        "[[#if yes | \n[[html]]\na | x]]\nb\n[[#if yes | \n[[/html]] | y]]",
+    );
+    assert!(
+        html_inside_if.contains("class=\"html-block-iframe\"")
+            && !html_inside_if.contains("| y]]"),
+        "expected pre-existing column-0 html block inside #if to keep its iframe without trailing branch text, got: {html_inside_if:?}",
+    );
+}

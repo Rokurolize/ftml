@@ -11575,6 +11575,24 @@ where
                                         self.step()?;
                                         continue;
                                     }
+                                    Token::RightBlock | Token::RightLink
+                                        if block_rule.kind == BlockKind::Module
+                                            && wikidot_head_terminator_ends_line(
+                                                self,
+                                            ) =>
+                                    {
+                                        while matches!(
+                                            self.look_ahead(0).map(|token| token.token),
+                                            Some(
+                                                Token::RightBracket
+                                                    | Token::RightBlock
+                                                    | Token::RightLink
+                                            )
+                                        ) {
+                                            self.step()?;
+                                        }
+                                        break;
+                                    }
                                     Token::RightBlock | Token::RightLink => break,
                                     _ => {}
                                 }
@@ -11775,7 +11793,9 @@ where
                     CommentElidedText::new(self.full_text().inner(), span, comments)
                         .with_segments(elisions);
                 let line_end_greedy_extra_close = !same_line
-                    && scan == WikidotHeadScan::LineEndGreedy
+                    && (scan == WikidotHeadScan::LineEndGreedy
+                        || (block_rule.kind == BlockKind::Module
+                            && wikidot_head_terminator_ends_line(self)))
                     && matches!(
                         self.current().token,
                         Token::RightBracket | Token::RightLink
@@ -12229,7 +12249,9 @@ where
             };
             if last.token == Token::RightLink {
                 if !(self.settings().layout.legacy()
-                    && (fused_name_close || segment_consumed))
+                    && (fused_name_close
+                        || segment_consumed
+                        || block_rule.kind == BlockKind::User))
                 {
                     return Err(self.make_err(ParseErrorKind::BlockMalformedArguments));
                 }

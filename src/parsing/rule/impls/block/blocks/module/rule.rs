@@ -1343,4 +1343,22 @@ mod tests {
         crate::preprocess_for_layout(&mut unclosed, Layout::Wikidot);
         assert!(unclosed.contains("foobar"), "{unclosed:?}");
     }
+
+    #[test]
+    fn wikidot_module_triple_close_bracket_absorbs_extra_brackets() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for input in [
+            "[[module ListPages order=\"random\"]]]\n%%title%%\n[[/module]]",
+            "[[module ListPages order=\"random\"]]]]\n%%title%%\n[[/module]]",
+            "[[module ListPages limit=\"1\"]]]",
+        ] {
+            let tokenization = crate::tokenize(input);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+            assert_eq!(html, "<p>TODO: module ListPages</p>", "{input:?}");
+        }
+    }
 }

@@ -136,6 +136,9 @@ fn try_consume_link<'r, 't>(
             if parser.link_target_reaches_input_end(parser.current().span.start, true) {
                 return Err(parser.make_end_of_input_err());
             }
+            if wikidot_url_raw_forbids_link(parser)? {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
             let (url, last) =
                 collect_comment_elided_keep(parser, url_close, url_invalid, None, None)?;
             let prefix = url.prefix_before_first_comment().trim_start();
@@ -478,6 +481,107 @@ fn build_separate<'r, 't>(
     };
 
     success_elements(element)
+}
+
+// Live pin (sandbox-for-codex ftml-batch-verify-20261208-145125-3baa378e rev
+// 1548882402): a complete raw span inside an unpiped `[[[...]]]` target
+// breaks the freelink, mirroring how a raw span inside a piped label
+// already fails the rule in `collect_wikidot_separate_label`. An unclosed
+// raw delimiter is ordinary target text and does not forbid the link.
+fn wikidot_url_raw_forbids_link<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    use super::raw::RULE_RAW;
+
+    let mut probe = parser.clone();
+    let mut found_raw = false;
+    let mut no_raw_close = false;
+    let mut no_alt_raw_close = false;
+
+    loop {
+        match probe.current().token {
+            Token::RightLink => return Ok(found_raw),
+
+            Token::Pipe
+            | Token::TableColumn
+            | Token::LineBreak
+            | Token::ParagraphBreak
+            | Token::InputEnd => return Ok(false),
+
+            Token::LeftComment => {
+                let mut comment_probe = probe.clone();
+                if consume_valid_comment(&mut comment_probe).is_err() {
+                    return Ok(false);
+                }
+                probe.update(&comment_probe);
+            }
+
+            _ if iftags_segment_fused(&probe).is_some() => {
+                consume_iftags_segment_fused(&mut probe)?;
+            }
+
+            Token::Raw | Token::LeftRaw => {
+                let alternate = probe.current().token == Token::LeftRaw;
+                let known_unclosed = if alternate {
+                    no_alt_raw_close
+                } else {
+                    no_raw_close
+                };
+                if known_unclosed {
+                    probe.step()?;
+                    continue;
+                }
+
+                let terminator = if alternate {
+                    Token::RightRaw
+                } else {
+                    Token::Raw
+                };
+                let mut close_probe = probe.clone();
+                close_probe.step()?;
+                let mut has_close = false;
+                loop {
+                    match close_probe.current().token {
+                        token if token == terminator => {
+                            has_close = true;
+                            break;
+                        }
+                        Token::RightLink
+                        | Token::LineBreak
+                        | Token::ParagraphBreak
+                        | Token::InputEnd => break,
+                        _ => {
+                            close_probe.step()?;
+                        }
+                    }
+                }
+                if !has_close {
+                    if alternate {
+                        no_alt_raw_close = true;
+                    } else {
+                        no_raw_close = true;
+                    }
+                    probe.step()?;
+                    continue;
+                }
+
+                let mut raw_probe = probe.clone();
+                if RULE_RAW.try_consume(&mut raw_probe).is_ok() {
+                    found_raw = true;
+                    probe.update(&raw_probe);
+                    continue;
+                }
+                probe.step()?;
+            }
+
+            _ => {
+                probe.step()?;
+            }
+        }
+    }
 }
 
 fn native_label_raw_forbids_link<'r, 't>(

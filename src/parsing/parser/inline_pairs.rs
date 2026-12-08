@@ -13,6 +13,7 @@
 //! Wikidot tokenizes before any inline construct runs.
 
 use super::block_pairs::WikidotBlockPairs;
+use crate::parsing::collect::is_table_column_token;
 use crate::parsing::rule::impls::block::get_block_rule_with_name;
 use crate::parsing::rule::impls::normalize_wikidot_color;
 use crate::parsing::{ExtractedToken, Token};
@@ -24,7 +25,11 @@ use std::ops::Range;
 pub(crate) enum InlineMarkerRole {
     Open(InlineFormatKind),
     Close(InlineFormatKind),
-    ColorOpen { color: String, body_start: usize },
+    ColorOpen {
+        color: String,
+        body_start: usize,
+        body_prefix: String,
+    },
     ColorClose,
     Literal,
     Removed,
@@ -247,6 +252,14 @@ fn classify(
         Token::ParagraphBreak | Token::InputEnd => TokenClass::Barrier(index + 1),
         Token::LeftBlock | Token::LeftBlockEnd => classify_block(tokens, index, pairs),
         Token::Equals | Token::Colon if line_start => TokenClass::Opaque,
+        Token::TableColumn
+        | Token::TableColumnTitle
+        | Token::TableColumnCenter
+        | Token::TableColumnRight
+            if color_separator_at(tokens, index) =>
+        {
+            TokenClass::Inert
+        }
         Token::Identifier
         | Token::Other
         | Token::Whitespace
@@ -502,11 +515,13 @@ fn pair_hidden_color_closer(
             index += 1;
             continue;
         };
+        let (body_start, body_prefix) = color_body_parts(&tokens[pipe]);
         markers.roles.insert(
             tokens[index].span.start,
             InlineMarkerRole::ColorOpen {
                 color,
-                body_start: tokens[pipe].span.end,
+                body_start,
+                body_prefix,
             },
         );
         markers
@@ -881,13 +896,17 @@ fn scan_chunk(
             PairKind::Format(kind) => {
                 (InlineMarkerRole::Open(kind), InlineMarkerRole::Close(kind))
             }
-            PairKind::Color { color, pipe } => (
-                InlineMarkerRole::ColorOpen {
-                    color,
-                    body_start: tokens[pipe].span.end,
-                },
-                InlineMarkerRole::ColorClose,
-            ),
+            PairKind::Color { color, pipe } => {
+                let (body_start, body_prefix) = color_body_parts(&tokens[pipe]);
+                (
+                    InlineMarkerRole::ColorOpen {
+                        color,
+                        body_start,
+                        body_prefix,
+                    },
+                    InlineMarkerRole::ColorClose,
+                )
+            }
         };
         markers.roles.insert(tokens[pair.open].span.start, open);
         markers.roles.insert(tokens[pair.close].span.start, close);
@@ -1074,7 +1093,11 @@ fn color_head(
     let head_end = end.min(open + 1 + MAX_COLOR_HEAD_TOKENS);
     for (offset, token) in tokens[open + 1..head_end].iter().enumerate() {
         match token.token {
-            Token::Pipe => {
+            Token::Pipe
+            | Token::TableColumn
+            | Token::TableColumnTitle
+            | Token::TableColumnCenter
+            | Token::TableColumnRight => {
                 let color = normalize_wikidot_color(&text)?.into_owned();
                 return Some((color, open + 1 + offset));
             }
@@ -1090,6 +1113,22 @@ fn color_head(
         }
     }
     None
+}
+
+fn color_separator_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+    let start = index.saturating_sub(MAX_COLOR_HEAD_TOKENS);
+    (start..index).rev().any(|open| {
+        tokens[open].token == Token::Color
+            && color_head(tokens, open, index + 1).is_some_and(|(_, pipe)| pipe == index)
+    })
+}
+
+fn color_body_parts(token: &ExtractedToken<'_>) -> (usize, String) {
+    if is_table_column_token(token.token) {
+        (token.span.start + 1, token.slice[1..].to_owned())
+    } else {
+        (token.span.end, String::new())
+    }
 }
 
 fn pairs_interleave(pairs: &[Pair]) -> bool {

@@ -3073,17 +3073,25 @@ fn try_consume_wikidot_inline_marker<'r, 't>(
         InlineMarkerRole::Close(kind) => {
             Element::Partial(PartialElement::InlineFormatClose(kind))
         }
-        InlineMarkerRole::ColorOpen { color, body_start } => {
+        InlineMarkerRole::ColorOpen {
+            color,
+            body_start,
+            body_prefix,
+        } => {
             while parser.current().span.start < body_start {
                 parser.step()?;
             }
-            return Ok(Some(
-                Element::Partial(PartialElement::InlineColorOpen(
-                    Cow::Owned(color),
-                    false,
-                ))
-                .into(),
+            let open = Element::Partial(PartialElement::InlineColorOpen(
+                Cow::Owned(color),
+                false,
             ));
+            if body_prefix.is_empty() {
+                return Ok(Some(open.into()));
+            }
+            return Ok(Some(Elements::Multiple(vec![
+                open,
+                Element::Text(Cow::Owned(body_prefix)),
+            ])));
         }
         InlineMarkerRole::ColorClose => {
             Element::Partial(PartialElement::InlineColorClose)

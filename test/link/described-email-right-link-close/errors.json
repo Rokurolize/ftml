@@ -1,0 +1,11 @@
+[
+    {
+        "token": "right-link",
+        "rule": "fallback",
+        "span": [
+            12,
+            15
+        ],
+        "kind": "no-rules-match"
+    }
+]

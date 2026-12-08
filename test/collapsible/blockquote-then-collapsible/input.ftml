@@ -1,0 +1,6 @@
+[[collapsible show="a" hide="b"]]
+> hi
+[[/collapsible]]
+[[collapsible show="c" hide="d"]]
+bye
+[[/collapsible]]

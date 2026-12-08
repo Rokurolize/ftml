@@ -1,0 +1,4 @@
+[[collapsible show="a" hide="b"]]
+>> hi
+[[/collapsible]]
+hello

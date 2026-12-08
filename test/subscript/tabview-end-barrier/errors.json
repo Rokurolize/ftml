@@ -1,0 +1,38 @@
+[
+    {
+        "token": "subscript",
+        "rule": "subscript",
+        "span": [
+            23,
+            25
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "subscript",
+        "rule": "fallback",
+        "span": [
+            23,
+            25
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "subscript",
+        "rule": "subscript",
+        "span": [
+            50,
+            52
+        ],
+        "kind": "end-of-input"
+    },
+    {
+        "token": "subscript",
+        "rule": "fallback",
+        "span": [
+            50,
+            52
+        ],
+        "kind": "no-rules-match"
+    }
+]

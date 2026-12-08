@@ -984,6 +984,31 @@ pub(crate) fn wikidot_head_at_user(parser: &Parser<'_, '_>) -> bool {
     close_bracket > 0 && after_space[close_bracket..].starts_with("]]")
 }
 
+pub(crate) fn wikidot_image_head_at_enclosing_inline_close<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> bool
+where
+    'r: 't,
+{
+    if parser.current().token != Token::LeftBlockEnd {
+        return false;
+    }
+    if !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_size_body()
+        && !parser.in_wikidot_anchor_body()
+    {
+        return false;
+    }
+    let mut probe = parser.clone();
+    let Ok(name) = probe.get_end_block() else {
+        return false;
+    };
+    let bare = name.strip_suffix('_').unwrap_or(&name);
+    (parser.in_wikidot_span_body() && bare.eq_ignore_ascii_case("span"))
+        || (parser.in_wikidot_size_body() && bare.eq_ignore_ascii_case("size"))
+        || (parser.in_wikidot_anchor_body() && bare.eq_ignore_ascii_case("a"))
+}
+
 fn consume_wikidot_head_raw(parser: &mut Parser<'_, '_>) -> Result<bool, ParseError> {
     let close = match parser.current().token {
         Token::Raw => Token::Raw,
@@ -11756,7 +11781,9 @@ where
                         }
                         if block_rule.kind == BlockKind::Image
                             && (wikidot_head_at_footnote(self)
-                                || wikidot_head_at_user(self))
+                                || wikidot_head_at_user(self)
+                                || self.at_body_end_boundary()
+                                || wikidot_image_head_at_enclosing_inline_close(self))
                         {
                             return Err(self.make_err(ParseErrorKind::RuleFailed));
                         }
@@ -11818,7 +11845,10 @@ where
                         break;
                     }
                     if block_rule.kind == BlockKind::Image
-                        && (wikidot_head_at_footnote(self) || wikidot_head_at_user(self))
+                        && (wikidot_head_at_footnote(self)
+                            || wikidot_head_at_user(self)
+                            || self.at_body_end_boundary()
+                            || wikidot_image_head_at_enclosing_inline_close(self))
                     {
                         return Err(self.make_err(ParseErrorKind::RuleFailed));
                     }

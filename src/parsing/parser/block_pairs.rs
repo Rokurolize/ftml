@@ -3381,6 +3381,13 @@ impl<'a, 't> Scanner<'a, 't> {
                     self.walk.tabview_banned_lines[line] = previous;
                     return after;
                 }
+                if rule_kind == BlockKind::Image
+                    && self.tokens[i + 1..head.head_end].iter().any(|token| {
+                        matches!(token.token, Token::LeftBlock | Token::LeftBlockEnd)
+                    })
+                {
+                    return i + 1;
+                }
                 head.head_end
             }
         }
@@ -4253,6 +4260,12 @@ impl<'a, 't> Scanner<'a, 't> {
                         None => self.record_reach(limit + 1),
                     }
                     skipped
+                } else if rule_kind == BlockKind::Image
+                    && self.tokens[j + 1..head.head_end].iter().any(|token| {
+                        matches!(token.token, Token::LeftBlock | Token::LeftBlockEnd)
+                    })
+                {
+                    Some(j + 1)
                 } else {
                     Some(head.head_end)
                 }

@@ -1,0 +1,15 @@
+STAR
+[[collapsible]]* item[[/collapsible]]
+
+HASH
+[[collapsible]]# item[[/collapsible]]
+
+DEF
+[[collapsible]]: term : def[[/collapsible]]
+
+TEXT
+[[collapsible]]Banana[[/collapsible]]
+
+TWO
+[[collapsible]]* item
+* item2[[/collapsible]]

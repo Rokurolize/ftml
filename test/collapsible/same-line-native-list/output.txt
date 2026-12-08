@@ -1,0 +1,20 @@
+STAR
+
+* item
+
+HASH
+
+# item
+
+DEF
+
+: term : def
+
+TEXT
+
+Banana
+
+TWO
+
+* item
+item2

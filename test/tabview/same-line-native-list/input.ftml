@@ -1,0 +1,5 @@
+[[tabview]]
+[[tab T1]]* item[[/tab]]
+[[tab T2]]: term : def[[/tab]]
+[[tab T3]]Banana[[/tab]]
+[[/tabview]]

@@ -829,9 +829,7 @@ fn scan_chunk(
         Token::DoubleDash,
         InlineFormatKind::Strikethrough,
     );
-    if !pair_monospace(&mut scan) {
-        return;
-    }
+    pair_monospace(&mut scan);
     pair_symmetric(&mut scan, Token::Superscript, InlineFormatKind::Superscript);
     pair_symmetric(&mut scan, Token::Subscript, InlineFormatKind::Subscript);
 
@@ -975,7 +973,7 @@ fn pair_symmetric(scan: &mut ChunkScan<'_, '_>, token: Token, kind: InlineFormat
     }
 }
 
-fn pair_monospace(scan: &mut ChunkScan<'_, '_>) -> bool {
+fn pair_monospace(scan: &mut ChunkScan<'_, '_>) {
     let mut index = scan.range.start;
     while index < scan.range.end {
         if scan.tokens[index].token != Token::LeftMonospace || scan.is_removed(index) {
@@ -986,7 +984,7 @@ fn pair_monospace(scan: &mut ChunkScan<'_, '_>) -> bool {
             scan.tokens[candidate].token == Token::RightMonospace
                 && !scan.is_removed(candidate)
         }) else {
-            return true;
+            return;
         };
         let mut close = first;
         while close + 1 < scan.range.end
@@ -995,7 +993,10 @@ fn pair_monospace(scan: &mut ChunkScan<'_, '_>) -> bool {
             close += 1;
         }
         if close + 1 < scan.range.end && scan.tokens[close + 1].slice.starts_with('}') {
-            return false;
+            scan.delegate(index);
+            scan.delegate(close);
+            index = close + 1;
+            continue;
         }
         if scan.next_visible(index) == Some(close) {
             scan.remove(index);
@@ -1009,7 +1010,6 @@ fn pair_monospace(scan: &mut ChunkScan<'_, '_>) -> bool {
         }
         index = close + 1;
     }
-    true
 }
 
 /// `##(.+?)\|(.+?)##`, with a color Wikidot accepts.

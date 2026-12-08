@@ -1,0 +1,8 @@
+{
+    "elements": [
+        {
+            "element": "style",
+            "data": "[[module Rate]]\n+ Heading\n[[module ListPages limit=\"1\"]]\n%%title%%"
+        }
+    ]
+}

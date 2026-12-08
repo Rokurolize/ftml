@@ -1,0 +1,6 @@
+[[iftags [[#if {$x} | - | + ]]]]
+[[div class="w"]]
+[[/iftags]]
+[[iftags [[#if {$y} | - | + ]]]]
+[[/div]]
+[[/iftags]]

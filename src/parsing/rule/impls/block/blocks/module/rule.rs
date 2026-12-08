@@ -196,6 +196,7 @@ fn parse_fn<'r, 't>(
                     body = Cow::Owned(format!("{body}{extra}"));
                 }
                 parser.update(&probe);
+                parser.record_wikidot_module_end(parser.current().span.start);
                 return ok!(false; Element::Module(Module::Runtime {
                     name: cow!(subname),
                     arguments: arguments.into_raw_vec(),
@@ -210,6 +211,7 @@ fn parse_fn<'r, 't>(
             } else {
                 Cow::Borrowed("")
             };
+            parser.record_wikidot_module_end(parser.current().span.start);
             if is_standard_runtime {
                 return ok!(false; Element::Module(Module::Runtime {
                     name: cow!(subname),
@@ -258,6 +260,10 @@ fn parse_fn<'r, 't>(
     let output = (module_rule.parse_fn)(parser, subname, arguments, opener_start)?;
     let (elements, errors, paragraph_safe) = output.into();
     let _ = parser.take_wikidot_module_empty_body();
+
+    if parser.settings().layout.legacy() && !paragraph_safe {
+        parser.record_wikidot_module_end(parser.current().span.start);
+    }
 
     let mut success =
         success_elements_with_paragraph_safety(paragraph_safe, elements, errors);

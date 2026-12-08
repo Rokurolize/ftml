@@ -1554,4 +1554,34 @@ mod tests {
             "<p><strong>bold mid end</strong><br />\n<strong>open mid close</strong></p><blockquote><p>quoted<br />\nline2</p></blockquote><blockquote><p>quoted-block</p></blockquote>",
         );
     }
+
+    // Live pin: https://sandbox-for-codex.wikidot.com/n10-en-triage-20261208-120156-5cf1a104
+    // rev 0 (revision_id=1548880178, case n10_17_iftags_nested_if).
+    #[test]
+    fn wikidot_iftags_nested_hash_if_wrapping_div_open_and_close() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = concat!(
+            "[[iftags [[#if {$x} | - | + ]]]]\n",
+            "[[div class=\"w\"]]\n",
+            "[[/iftags]]\n",
+            "[[iftags [[#if {$y} | - | + ]]]]\n",
+            "[[/div]]\n",
+            "[[/iftags]]",
+        )
+        .to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, errors) = crate::parse(&tokenization, &info, &legacy).into();
+        let html = crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            &tree,
+            &info,
+            &legacy,
+        )
+        .body;
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(html, "<div class=\"w\"></div>");
+    }
 }

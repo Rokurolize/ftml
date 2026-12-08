@@ -416,8 +416,7 @@ impl CssModuleScan {
 
         if body_probe.step().is_err() {
             return CssModuleStep::Boundary(
-                (self.open_modules == 0 && self.nested_end_blocks > 0)
-                    .then_some(CssModuleBoundary::Unclosed),
+                (self.nested_end_blocks > 0).then_some(CssModuleBoundary::Unclosed),
             );
         }
         self.first = false;
@@ -964,5 +963,70 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(output.body, "<p>AFTER</p>");
         assert!(output.styles.is_empty());
+    }
+
+    // Live pin: https://sandbox-for-codex.wikidot.com/n10-en-triage-20261208-120156-5cf1a104
+    // rev 0 (revision_id=1548880178, cases n10_09_module_css_same_line and
+    // n10_10_module_css_unclosed_listpages).
+    #[test]
+    fn wikidot_same_line_chained_css_modules_both_parse() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = concat!(
+            "[[module CSS]]\n",
+            ".n10-a { color: red; }\n",
+            "[[/module]][[module CSS]]\n",
+            ".n10-b { color: blue; }\n",
+            "[[/module]]",
+        );
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(output.body, "");
+        assert_eq!(
+            output.styles,
+            vec![
+                ".n10-a{color:red}".to_owned(),
+                ".n10-b{color:#00f}".to_owned()
+            ],
+        );
+    }
+
+    #[test]
+    fn wikidot_unclosed_css_before_rate_and_list_pages_stays_standalone() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = concat!(
+            "[[module CSS]]\n",
+            "[[module Rate]]\n",
+            "+ Heading\n",
+            "[[module ListPages limit=\"1\"]]\n",
+            "%%title%%\n",
+            "[[/module]]",
+        );
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(output.styles.is_empty(), "{:?}", output.styles);
+        assert!(tree.elements.iter().any(|element| matches!(
+            element,
+            Element::Module(crate::tree::Module::Rate)
+        )));
+        assert!(tree.elements.iter().any(|element| matches!(
+            element,
+            Element::Module(crate::tree::Module::ListPages { body, .. })
+                if body == "%%title%%"
+        )));
+        assert!(
+            output
+                .body
+                .contains("<h1 id=\"toc0\"><span>Heading</span></h1>"),
+            "{}",
+            output.body,
+        );
     }
 }

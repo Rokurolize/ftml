@@ -648,6 +648,7 @@ pub(super) struct ParseCursorState<'t> {
     cross_li_terminated_at: Option<usize>,
     quote_escaped_units: Vec<QuoteEscapedUnit<'t>>,
     last_virtual_gate_end: Cell<Option<usize>>,
+    last_wikidot_module_end: Cell<Option<usize>>,
     wikidot_post_list_follower_wrap: Option<PostListFollowerWrap>,
     wikidot_a2_crossed_follower_bare: Cell<Option<CrossedFollowerBare>>,
 }
@@ -5223,6 +5224,25 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow()
             .last_virtual_gate_end
             .set(Some(gate_end));
+    }
+
+    #[inline]
+    pub(crate) fn record_wikidot_module_end(&self, module_end: usize) {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .last_wikidot_module_end
+            .set(Some(module_end));
+    }
+
+    #[inline]
+    pub(crate) fn wikidot_module_end_matches(&self, opener_start: usize) -> bool {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .last_wikidot_module_end
+            .get()
+            == Some(opener_start)
     }
 
     pub(crate) fn virtual_gate_chain_reaches(&self, gate_open: usize) -> bool {

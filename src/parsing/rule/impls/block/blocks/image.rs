@@ -311,7 +311,9 @@ fn raw_image_head<'t>(
         return None;
     }
     while parser.current().span.start < close {
-        if matches!(parser.current().token, Token::LeftComment | Token::InputEnd,) {
+        if matches!(parser.current().token, Token::LeftComment | Token::InputEnd)
+            || crate::parsing::rule::impls::block::parser::wikidot_head_at_user(parser)
+        {
             return None;
         }
         parser.step().ok()?;
@@ -1951,6 +1953,47 @@ mod tests {
         assert_eq!(
             render("[[image http://e/ @@\n@@]]"),
             r#"<img src="http://e/" alt="e" class="image">"#,
+        );
+    }
+
+    /// Live-pinned in N10 (`n10_06_unclosed_img_user`, `n10_07_unclosed_img_newline`):
+    /// `https://sandbox-for-codex.wikidot.com/n10-en-triage-20261208-120156-5cf1a104`,
+    /// rev 0 (`revision_id=1548880178`).
+    #[test]
+    fn wikidot_unclosed_image_does_not_swallow_following_user_block() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for source in [
+            "> **Source:** [[image https://example.com/a\n> **Author:** [[*user DrDapper]]",
+            "> **Source:** [[image https://example.com/a\n> **Author:** [[user DrDapper]]",
+            "> **Source:** [[image https://example.com/a width=\"100px\"\n> **Author:** [[*user DrDapper]]",
+            "[[image https://example.com/a [[*user DrDapper]]",
+            "[[image https://example.com/a [[*user DrDapper]] ]]",
+            "[[image https://example.com/a alt=\"[[*user DrDapper]]\"]]",
+            "[[image https://example.com/a[[*user DrDapper]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            let html = crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body;
+            assert!(html.contains("[[image "), "{source:?} => {html}");
+            assert!(html.contains("class=\"printuser"), "{source:?} => {html}");
+            assert!(!html.contains("class=\"image\""), "{source:?} => {html}");
+        }
+
+        // Negative control (live-pinned N10 `n10_07_unclosed_img_newline`, rev 0 / 1548880178):
+        // a plain newline before `]]` without a user block still forms an image.
+        let tokenization = crate::tokenize("[[image https://example.com/a\n]]");
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            html.contains("<img src=\"https://example.com/a\""),
+            "{html}",
         );
     }
 }

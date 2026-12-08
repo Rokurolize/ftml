@@ -945,6 +945,45 @@ fn wikidot_head_at_footnote(parser: &Parser<'_, '_>) -> bool {
             .is_some_and(|token| token.token == Token::RightBlock)
 }
 
+/// Returns true when `parser` is positioned at a complete Wikidot
+/// `[[user ...]]` or `[[*user ...]]` block.
+///
+/// In Wikidot's `Text_Wiki`, `User` runs before `Image` and replaces matched
+/// user blocks with a delimited token, so an unclosed `[[image ...` head
+/// cannot cross into or swallow a following `[[user ...]]` / `[[*user ...]]`
+/// (pinned in live N10 `n10_06_unclosed_img_user`,
+/// `https://sandbox-for-codex.wikidot.com/n10-en-triage-20261208-120156-5cf1a104`,
+/// rev 0 / `1548880178`).
+pub(crate) fn wikidot_head_at_user(parser: &Parser<'_, '_>) -> bool {
+    let current = parser.current();
+    let prefix_len = match current.token {
+        Token::LeftBlock => 2,
+        Token::LeftBlockStar => 3,
+        _ => return false,
+    };
+    let rest = &parser.full_text().inner()[current.span.start..];
+    let Some(after_open) = rest.get(prefix_len..) else {
+        return false;
+    };
+    let Some(name) = after_open.get(..4) else {
+        return false;
+    };
+    if !name.eq_ignore_ascii_case("user") {
+        return false;
+    }
+    let after_name = &after_open[4..];
+    let Some(after_space) = after_name
+        .strip_prefix(' ')
+        .or_else(|| after_name.strip_prefix('\t'))
+    else {
+        return false;
+    };
+    let Some(close_bracket) = after_space.find(']') else {
+        return false;
+    };
+    close_bracket > 0 && after_space[close_bracket..].starts_with("]]")
+}
+
 fn consume_wikidot_head_raw(parser: &mut Parser<'_, '_>) -> Result<bool, ParseError> {
     let close = match parser.current().token {
         Token::Raw => Token::Raw,
@@ -11625,7 +11664,8 @@ where
                             },
                         }
                         if block_rule.kind == BlockKind::Image
-                            && wikidot_head_at_footnote(self)
+                            && (wikidot_head_at_footnote(self)
+                                || wikidot_head_at_user(self))
                         {
                             return Err(self.make_err(ParseErrorKind::RuleFailed));
                         }
@@ -11687,7 +11727,7 @@ where
                         break;
                     }
                     if block_rule.kind == BlockKind::Image
-                        && wikidot_head_at_footnote(self)
+                        && (wikidot_head_at_footnote(self) || wikidot_head_at_user(self))
                     {
                         return Err(self.make_err(ParseErrorKind::RuleFailed));
                     }
@@ -12046,6 +12086,7 @@ where
             ParseCondition::current(Token::LineBreak),
             ParseCondition::current(Token::ParagraphBreak),
         ];
+        let mut field_scan = self.clone();
         let (field, last) = collect_comment_elided_keep(
             self,
             &closes,
@@ -12053,6 +12094,25 @@ where
             Some(ParseErrorKind::recoverable_local_failure()),
             None,
         )?;
+        let field_start = field_scan.current().span.start;
+        let field_end = self.current().span.start;
+        if block_rule.kind == BlockKind::Image
+            && self.full_text().inner()[field_start..field_end].contains("[[")
+        {
+            while field_scan.current().span.start < field_end {
+                if field_scan.current().token == Token::LeftComment {
+                    let mut candidate = field_scan.clone();
+                    if consume_valid_comment(&mut candidate).is_ok() {
+                        field_scan.update(&candidate);
+                        continue;
+                    }
+                }
+                if wikidot_head_at_user(&field_scan) {
+                    return Err(self.make_err(ParseErrorKind::RuleFailed));
+                }
+                field_scan.step()?;
+            }
+        }
         let head_ended = matches!(last.token, Token::RightBlock | Token::RightBracket);
         let arguments = self.get_head_map_wikidot(block_rule, !head_ended)?;
         Ok((field, arguments))

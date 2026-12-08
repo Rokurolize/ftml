@@ -1,0 +1,14 @@
+> **Source:** [[image https://example.com/a
+> **Author:** [[user DrDapper]]
+
+> **Source:** [[image https://example.com/a width="100px"
+> **Author:** [[*user DrDapper]]
+
+[[image https://example.com/a [[*user DrDapper]]
+
+[[image https://example.com/a alt="[[*user DrDapper]]"]]
+
+[[image https://example.com/a[[*user DrDapper]]
+
+[[image https://example.com/a
+]]

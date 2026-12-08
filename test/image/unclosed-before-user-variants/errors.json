@@ -1,0 +1,56 @@
+[
+    {
+        "token": "quote",
+        "rule": "block-image",
+        "span": [
+            44,
+            45
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            14,
+            16
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "quote",
+        "rule": "block-image",
+        "span": [
+            135,
+            136
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            91,
+            93
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "left-block-star",
+        "rule": "block-image",
+        "span": [
+            199,
+            202
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            169,
+            171
+        ],
+        "kind": "no-rules-match"
+    }
+]

@@ -1,0 +1,38 @@
+[
+    {
+        "token": "line-break",
+        "rule": "raw",
+        "span": [
+            45,
+            46
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "left-raw",
+        "rule": "fallback",
+        "span": [
+            42,
+            44
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "paragraph-break",
+        "rule": "raw",
+        "span": [
+            63,
+            65
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "left-raw",
+        "rule": "fallback",
+        "span": [
+            55,
+            57
+        ],
+        "kind": "no-rules-match"
+    }
+]

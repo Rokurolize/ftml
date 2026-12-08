@@ -172,11 +172,27 @@ const BODYLESS_MODULES: [&str; 5] =
     ["rate", "backlinks", "categories", "join", "pagetree"];
 
 fn collect_rawold_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
+    if !source.contains("``") {
+        return;
+    }
+    let raw_escapes = if source.contains("@<") || source.contains("@@") {
+        crate::wikidot_raw_escape::raw_escapes(source)
+    } else {
+        Vec::new()
+    };
+    let in_raw_escape = |pos: usize| {
+        raw_escapes
+            .iter()
+            .any(|range| pos >= range.start && pos < range.end)
+    };
     let bytes = source.as_bytes();
     let mut cursor = 0usize;
     while let Some(relative) = source[cursor..].find("``") {
         let start = cursor + relative;
-        if start > 0 && bytes[start - 1] == b'`' {
+        if (start > 0 && bytes[start - 1] == b'`')
+            || in_raw_escape(start)
+            || in_raw_escape(start + 1)
+        {
             cursor = start + 1;
             continue;
         }
@@ -185,6 +201,10 @@ fn collect_rawold_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
             break;
         };
         let body_end = body_start + relative_close;
+        if in_raw_escape(body_end) || in_raw_escape(body_end + 1) {
+            cursor = start + 1;
+            continue;
+        }
         let body = &source[body_start..body_end];
         if !body.is_empty()
             && !body

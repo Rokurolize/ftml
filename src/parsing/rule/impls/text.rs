@@ -54,6 +54,17 @@ fn try_consume_fn<'r, 't>(
         {
             return ok!(Elements::None);
         }
+        if parser.settings().layout.legacy()
+            && slice.len() > 1
+            && parser.current().span.start > 0
+            && parser.full_text().inner().as_bytes()[parser.current().span.start - 1]
+                .is_ascii_digit()
+        {
+            return ok!(Elements::Multiple(vec![
+                Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+                text!(" "),
+            ]));
+        }
         return ok!(text!(" "));
     }
     ok!(text!(slice))

@@ -1133,25 +1133,10 @@ fn wikidot_html_closer_at(source: &str, from: usize) -> Option<usize> {
 }
 
 fn wikidot_inline_raw_body_ranges(source: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut line_offset = 0usize;
-    for line in source.split_inclusive('\n') {
-        crate::work::record_work(1);
-        let mut cursor = 0usize;
-        while let Some(relative_open) = line[cursor..].find("@@") {
-            crate::work::record_work(1);
-            let open = cursor + relative_open;
-            let body_start = open + 2;
-            let Some(relative_close) = line[body_start..].find("@@") else {
-                break;
-            };
-            let close = body_start + relative_close;
-            ranges.push(line_offset + body_start..line_offset + close);
-            cursor = close + 2;
-        }
-        line_offset += line.len();
-    }
-    ranges
+    crate::wikidot_raw_escape::raw_escapes(source)
+        .into_iter()
+        .map(|escape| escape.start + 2..escape.end - 2)
+        .collect()
 }
 
 #[inline]
@@ -1440,7 +1425,7 @@ fn append_wikidot_prose_tabs(output: &mut String, input: &str) {
         let open = cursor + offset;
         output.push_str(&input[cursor..open]);
         let Some(close_offset) = input[open + 1..].find(']') else {
-            append_replaced_tabs(output, &input[open..], 1);
+            append_wikidot_prose_text_tabs(output, &input[open..]);
             return;
         };
         let close = open + 1 + close_offset;
@@ -1460,7 +1445,23 @@ fn append_wikidot_prose_tabs(output: &mut String, input: &str) {
         output.push(']');
         cursor = close + 1;
     }
-    append_replaced_tabs(output, &input[cursor..], 1);
+    append_wikidot_prose_text_tabs(output, &input[cursor..]);
+}
+
+fn append_wikidot_prose_text_tabs(output: &mut String, input: &str) {
+    for ch in input.chars() {
+        crate::work::record_work(1);
+        if ch == '\t' {
+            let spaces = if output.as_bytes().last().is_some_and(u8::is_ascii_digit) {
+                "  "
+            } else {
+                " "
+            };
+            output.push_str(spaces);
+        } else {
+            output.push(ch);
+        }
+    }
 }
 
 fn append_wikidot_block_head_tabs(output: &mut String, head: &str) {

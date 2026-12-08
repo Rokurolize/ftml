@@ -461,7 +461,6 @@ impl ExpressionParser<'_> {
             if self.offset + 1 == self.input.len() {
                 return Err(ExpressionError::SyntaxNear(".".to_owned()));
             }
-            self.offset += 1;
             return Err(ExpressionError::Invalid);
         }
         if self.peek_binary_operator().is_some() {
@@ -958,6 +957,24 @@ mod tests {
             evaluate(&"1+".repeat(129), options),
             Err(ExpressionError::TooFewParameters("+", 2, 1)),
         );
+    }
+
+    #[test]
+    fn leading_double_dot_error_tail_starts_at_the_first_dot() {
+        let options = WikidotParserFunctionOptions::default();
+        for (expression, expected) in [
+            ("..1", "syntax error near `..1`"),
+            ("..", "syntax error near `..`"),
+            (".x", "syntax error near `.x`"),
+            (".. 1", "syntax error near `.. 1`"),
+            ("1+..2", "syntax error near `..2`"),
+        ] {
+            assert_eq!(
+                evaluate(expression, options).unwrap_err().runtime_message(),
+                Some(expected.to_owned()),
+                "{expression}",
+            );
+        }
     }
 
     #[test]

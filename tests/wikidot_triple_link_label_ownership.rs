@@ -259,7 +259,7 @@ fn malformed_nested_closers_preserve_exact_residual_source() {
     );
     assert_eq!(
         render("[[[start|A[https://example.com B C]]]"),
-        r#"<p>[[[start|A[<a href="https://example.com">https://example.com</a> B C]]]</p>"#,
+        r#"<p>[[[start|A<a href="https://example.com">B C</a>]]</p>"#,
     );
 }
 

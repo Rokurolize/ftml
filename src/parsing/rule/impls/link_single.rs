@@ -487,6 +487,7 @@ where
     let closes = [
         ParseCondition::current(Token::RightBracket),
         ParseCondition::current(Token::RightBlock),
+        ParseCondition::current(Token::RightLink),
     ];
     let invalids = [
         ParseCondition::current(Token::Whitespace),
@@ -495,7 +496,10 @@ where
     ];
     let (field, last) =
         collect_comment_elided_keep(&mut attempt, &closes, &invalids, None, None).ok()?;
-    if !matches!(last.token, Token::RightBracket | Token::RightBlock) {
+    if !matches!(
+        last.token,
+        Token::RightBracket | Token::RightBlock | Token::RightLink
+    ) {
         return None;
     }
 
@@ -524,10 +528,10 @@ where
         label: LinkLabel::Text(label),
         target: None,
     };
-    if last.token == Token::RightBlock {
-        Some(Elements::Multiple(vec![link, text!("]")]))
-    } else {
+    if last.token == Token::RightBracket {
         Some(Elements::Single(link))
+    } else {
+        Some(Elements::Multiple(vec![link, text!(&last.slice[1..])]))
     }
 }
 
@@ -1339,9 +1343,6 @@ where
                 if parser.in_wikidot_simple_table_cell()
                     && is_table_column_token(token) =>
             {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
-            Token::RightLink if parser.in_wikidot_literal_triple_link() => {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             Token::RightBracket | Token::RightBlock | Token::RightLink => {

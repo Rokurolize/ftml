@@ -4131,6 +4131,9 @@ impl<'a, 't> Scanner<'a, 't> {
             {
                 return Some(self.token_at_or_after(candidate.owner_end));
             }
+            if let Some(end_byte) = self.skip_line_start_math(j) {
+                return Some(self.token_at_or_after(end_byte));
+            }
             if let Some(segment) = self.segment_at(j) {
                 return Some(if segment.include_body {
                     segment.head_end
@@ -5785,6 +5788,25 @@ mod tests {
                 "a promoted div head consumes its collapsible terminator as junk"
             );
         }
+    }
+
+    #[test]
+    fn block_pairs_footnote_body_skips_line_start_math() {
+        let info = PageInfo::dummy();
+        let source = include_str!(
+            "../../../test/math/forward-bound-footnote-keeps-div-separator/input.ftml"
+        );
+        let tokenization = crate::tokenize(source);
+        let pairs = compute_wikidot_block_pairs(
+            tokenization.tokens(),
+            tokenization.full_text().inner(),
+            &info,
+        );
+        assert!(
+            pairs.is_empty(),
+            "line-start math inside a footnote swallows the intervening footnote closer and div opener: {:?}",
+            pairs.pairs()
+        );
     }
 
     struct DifferentialOutput {

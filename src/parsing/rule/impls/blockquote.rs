@@ -1146,6 +1146,11 @@ fn try_consume_fn<'r, 't>(
         } = result?;
         errors.extend(line_errors);
         paragraph_safe &= line_safe;
+        let ends_quote_run = if line.crossed_multiline_inline {
+            line.ended_at_paragraph_break
+        } else {
+            ends_quote_run
+        };
         // BRIEF-QR45 part (b): the fresh run's paired `[[ /ul]]`/`[[ /ol]]`
         // row renders as an empty-list-style break, not literal text. The
         // pending flag survives across non-close rows (v2m `> [[li]]b` first)
@@ -2144,6 +2149,8 @@ struct NativeQuoteLine<'t> {
     elements: Vec<Element<'t>>,
     paragraph_split: Option<Vec<ParagraphSplitEntry>>,
     escaped_units: Vec<QuoteEscapedUnit<'t>>,
+    crossed_multiline_inline: bool,
+    ended_at_paragraph_break: bool,
 }
 
 fn native_quote_line<'t>(
@@ -2151,6 +2158,8 @@ fn native_quote_line<'t>(
     layout: Vec<ParagraphSplitEntry>,
     layout_live: bool,
     escaped_units: Vec<QuoteEscapedUnit<'t>>,
+    crossed_multiline_inline: bool,
+    ended_at_paragraph_break: bool,
 ) -> NativeQuoteLine<'t> {
     let paragraph_split = if layout_live
         && layout.len() >= 2
@@ -2164,6 +2173,8 @@ fn native_quote_line<'t>(
         elements,
         paragraph_split,
         escaped_units,
+        crossed_multiline_inline,
+        ended_at_paragraph_break,
     }
 }
 
@@ -2306,45 +2317,71 @@ fn subtree_has_list(element: &Element<'_>) -> bool {
     found
 }
 
-fn collect_native_blockquote_line<'r, 't>(
-    parser: &mut Parser<'r, 't>,
-    close: &[ParseCondition],
-    resume_crossed_row: Option<usize>,
-) -> ParseResult<'r, 't, NativeQuoteLine<'t>> {
-    let line_end_token = std::iter::once(parser.current())
+fn next_line_break_end(parser: &Parser<'_, '_>) -> usize {
+    std::iter::once(parser.current())
         .chain(parser.remaining().iter())
         .find(|token| {
             token.token == Token::LineBreak
                 || token.token == Token::ParagraphBreak
                 || token.token == Token::InputEnd
         })
-        .expect("tokenization always ends with input-end");
-    let line_end = line_end_token.span.end;
+        .expect("tokenization always ends with input-end")
+        .span
+        .end
+}
+
+fn is_wikidot_multiline_inline_token(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::Link { .. } | Element::Footnote(_) | Element::User { .. }
+    )
+}
+
+fn collect_native_blockquote_line<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    close: &[ParseCondition],
+    resume_crossed_row: Option<usize>,
+) -> ParseResult<'r, 't, NativeQuoteLine<'t>> {
+    let mut line_end = next_line_break_end(parser);
     let mut elements = Vec::new();
     let mut errors = Vec::new();
     let mut paragraph_safe = true;
     let mut layout: Vec<ParagraphSplitEntry> = Vec::new();
     let mut layout_live = false;
     let mut escaped_units: Vec<QuoteEscapedUnit<'t>> = Vec::new();
+    let mut crossed_multiline_inline = false;
 
     loop {
         if parser.evaluate_any(close) {
+            let ended_at_paragraph_break =
+                parser.current().token == Token::ParagraphBreak;
             if parser.current().token != Token::InputEnd {
                 parser.step()?;
             }
-            return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units), errors);
+            return ok!(
+                paragraph_safe;
+                native_quote_line(
+                    elements,
+                    layout,
+                    layout_live,
+                    escaped_units,
+                    crossed_multiline_inline,
+                    ended_at_paragraph_break,
+                ),
+                errors
+            );
         }
 
         if wikidot_footnote_close_ahead(parser) {
-            return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units), errors);
+            return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units, crossed_multiline_inline, false), errors);
         }
 
         if wikidot_div_close_ahead(parser) {
-            return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units), errors);
+            return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units, crossed_multiline_inline, false), errors);
         }
 
         if !parser.discarding_hidden_body() && parser.at_body_end_boundary() {
-            return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units), errors);
+            return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units, crossed_multiline_inline, false), errors);
         }
 
         let success = consume(parser)?;
@@ -2362,6 +2399,9 @@ fn collect_native_blockquote_line<'r, 't>(
             Elements::Single(element) => vec![element],
             Elements::None => Vec::new(),
         };
+        let consumed_multiline_inline_token = parser.settings().layout.legacy()
+            && chunk.len() == 1
+            && is_wikidot_multiline_inline_token(&chunk[0]);
         merge_quote_line_chunk(
             &mut layout,
             &mut layout_live,
@@ -2377,6 +2417,15 @@ fn collect_native_blockquote_line<'r, 't>(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             );
+            // In Wikidot Text_Wiki, inline/token rules (Freelink, Footnote, User)
+            // run before Blockquote and replace multiline tokens with single-line
+            // placeholders, so trailing text on the closing line stays in the
+            // same logical quote row even without a leading `>`.
+            if consumed_multiline_inline_token && !at_break {
+                crossed_multiline_inline = true;
+                line_end = next_line_break_end(parser);
+                continue;
+            }
             let row_marker_ahead = parser.current().token == Token::Quote;
             let source = parser.full_text().inner();
             let here = parser.current().span.start.min(source.len());
@@ -2402,7 +2451,7 @@ fn collect_native_blockquote_line<'r, 't>(
                 continue;
             }
             if at_break || row_marker_ahead || !quoted_line {
-                return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units), errors);
+                return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units, crossed_multiline_inline, false), errors);
             }
         }
     }

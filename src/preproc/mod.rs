@@ -229,9 +229,8 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
         whitespace::preserve_wikidot_document_indentation_barrier(text);
         whitespace::expose_wikidot_replacement_markers(text);
         whitespace::preserve_wikidot_terminal_backslash_run(text);
-        parser_functions::substitute_if(text);
+        parser_functions::substitute(text);
         comments::substitute_wikidot(text);
-        parser_functions::substitute_post_comment(text);
         whitespace::substitute_wikidot(text);
     } else {
         parser_functions::substitute(text);
@@ -302,10 +301,13 @@ fn wikidot_preproc_crlf_comments_and_parser_functions_match_php() {
     assert_eq!(render_wikidot("\r\n > quote"), "<p>&gt; quote</p>");
     assert_eq!(render_wikidot("  \r\n + Heading"), "<p>+ Heading</p>");
     assert_eq!(render_wikidot("[!-- c --]\r + Heading"), "<p>+ Heading</p>");
-    assert_eq!(render_wikidot("[[#expr 1 [!-- c --] + 1]]"), "<p>2</p>",);
+    assert_eq!(
+        render_wikidot("[[#expr 1 [!-- c --] + 1]]"),
+        "<p>syntax error near ``</p>",
+    );
     assert_eq!(
         render_wikidot("[[#ifexpr 1 [!-- c --] == 1 | yes | no]]"),
-        "<p>yes</p>",
+        "<p>syntax error near ``</p>",
     );
     assert_eq!(render_wikidot("[!-- [[#expr 1 + 1]] --]"), "");
     assert_eq!(

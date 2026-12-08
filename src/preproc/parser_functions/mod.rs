@@ -21,8 +21,9 @@
 mod expression;
 mod literal;
 
-use self::expression::{evaluate, format_value, truthy};
+use self::expression::{ExpressionError, evaluate, format_value, truthy};
 pub(crate) use self::literal::{LiteralRegionIndex, wikidot_form_block_end};
+use std::borrow::Cow;
 use std::ops::Range;
 
 const MAX_DOCUMENT_CANDIDATES: usize = 65_536;
@@ -68,43 +69,7 @@ pub fn resolve_wikidot_parser_functions_with_options(
 ) -> String {
     let mut budget = CandidateBudget::default();
     let mut scan_budget = ConditionalScanBudget::new(source.len());
-    resolve_function_pass(
-        source,
-        options,
-        ParserFunctionPassFilter::All,
-        &mut budget,
-        &mut scan_budget,
-    )
-}
-
-pub(super) fn substitute_if(text: &mut String) {
-    if !text.contains("[[#if") {
-        return;
-    }
-    let mut budget = CandidateBudget::default();
-    let mut scan_budget = ConditionalScanBudget::new(text.len());
-    *text = resolve_function_pass(
-        text,
-        WikidotParserFunctionOptions::default(),
-        ParserFunctionPassFilter::IfOnly,
-        &mut budget,
-        &mut scan_budget,
-    );
-}
-
-pub(super) fn substitute_post_comment(text: &mut String) {
-    if !text.contains("[[#") {
-        return;
-    }
-    let mut budget = CandidateBudget::default();
-    let mut scan_budget = ConditionalScanBudget::new(text.len());
-    *text = resolve_function_pass(
-        text,
-        WikidotParserFunctionOptions::default(),
-        ParserFunctionPassFilter::PostComment,
-        &mut budget,
-        &mut scan_budget,
-    );
+    resolve_function_pass(source, options, false, &mut budget, &mut scan_budget)
 }
 
 pub(super) fn substitute(text: &mut String) {
@@ -199,13 +164,6 @@ impl CandidateBudget {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ParserFunctionPassFilter {
-    All,
-    IfOnly,
-    PostComment,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ParserFunctionKind {
     If,
     IfExpr,
@@ -226,7 +184,9 @@ struct FlatConditionalParts {
     end: usize,
     condition: Range<usize>,
     when_true: Option<Range<usize>>,
+    when_true_at_close: bool,
     when_false: Option<Range<usize>>,
+    when_false_at_close: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,23 +209,22 @@ struct ConditionalParts {
     end: usize,
     condition: Range<usize>,
     when_true: Range<usize>,
+    when_true_at_close: bool,
     when_false: Option<Range<usize>>,
+    when_false_at_close: bool,
 }
 
 fn resolve_function_pass(
     source: &str,
     options: WikidotParserFunctionOptions,
-    filter: ParserFunctionPassFilter,
+    post_comment: bool,
     budget: &mut CandidateBudget,
     scan_budget: &mut ConditionalScanBudget,
 ) -> String {
-    let literal_regions = match filter {
-        ParserFunctionPassFilter::PostComment => {
-            LiteralRegionIndex::for_post_comment_parser_functions(source)
-        }
-        ParserFunctionPassFilter::All | ParserFunctionPassFilter::IfOnly => {
-            LiteralRegionIndex::for_parser_functions(source)
-        }
+    let literal_regions = if post_comment {
+        LiteralRegionIndex::for_post_comment_parser_functions(source)
+    } else {
+        LiteralRegionIndex::for_parser_functions(source)
     };
     let delimiter_index = WikidotDelimiterIndex::new(source);
     let mut replacements = Vec::new();
@@ -281,20 +240,6 @@ fn resolve_function_pass(
         let Some(candidate) = classify_candidate(source, function_start) else {
             continue;
         };
-        match filter {
-            ParserFunctionPassFilter::All => {}
-            ParserFunctionPassFilter::IfOnly
-                if candidate.kind != ParserFunctionKind::If =>
-            {
-                continue;
-            }
-            ParserFunctionPassFilter::PostComment
-                if candidate.kind == ParserFunctionKind::If =>
-            {
-                continue;
-            }
-            _ => {}
-        }
 
         if literal_regions.contains(function_start) {
             continue;
@@ -326,13 +271,18 @@ fn resolve_function_pass(
                     source,
                     candidate,
                     options,
+                    &literal_regions,
                     &delimiter_index,
                     scan_budget,
                 )
             }
-            ParserFunctionKind::Expr => {
-                resolve_expression_candidate(source, candidate, options, scan_budget)
-            }
+            ParserFunctionKind::Expr => resolve_expression_candidate(
+                source,
+                candidate,
+                options,
+                &literal_regions,
+                scan_budget,
+            ),
             ParserFunctionKind::Unsupported
             | ParserFunctionKind::UnsupportedEmptyName => {
                 resolve_unsupported_candidate(source, candidate, scan_budget)
@@ -414,6 +364,7 @@ fn resolve_conditional_candidate(
     source: &str,
     candidate: ParserFunctionCandidate,
     options: WikidotParserFunctionOptions,
+    literal_regions: &LiteralRegionIndex,
     delimiter_index: &WikidotDelimiterIndex,
     scan_budget: &mut ConditionalScanBudget,
 ) -> ScanResult<(usize, String)> {
@@ -421,7 +372,12 @@ fn resolve_conditional_candidate(
         match find_flat_conditional_parts(source, candidate.body_start, scan_budget) {
             ScanResult::Found(parts) => parts,
             ScanResult::NotFound => {
-                return resolve_single_bracket_candidate(source, candidate, scan_budget);
+                return resolve_single_bracket_candidate(
+                    source,
+                    candidate,
+                    literal_regions,
+                    scan_budget,
+                );
             }
             ScanResult::Exhausted => return ScanResult::Exhausted,
         };
@@ -430,7 +386,7 @@ fn resolve_conditional_candidate(
     let crossing_link_candidate = flat_parts
         .when_true
         .as_ref()
-        .map(|range| source[range.clone()].trim_start_matches([' ', '\t']))
+        .map(|range| source[range.start..].trim_start_matches([' ', '\t']))
         .is_some_and(is_wikidot_crossing_link_opener);
     if !crossing_link_candidate {
         match contains_wikidot_double_bracket_link(
@@ -443,13 +399,6 @@ fn resolve_conditional_candidate(
             ScanResult::Found(false) | ScanResult::NotFound => {}
             ScanResult::Exhausted => return ScanResult::Exhausted,
         }
-    }
-    if candidate.kind == ParserFunctionKind::IfExpr
-        && source[flat_parts.end..]
-            .trim_start_matches([' ', '\t'])
-            .starts_with("[[a ")
-    {
-        return ScanResult::NotFound;
     }
     let mut crossing_link = false;
     let parts = if crossing_link_candidate {
@@ -474,7 +423,9 @@ fn resolve_conditional_candidate(
             when_true: flat_parts
                 .when_true
                 .unwrap_or(candidate.body_start..candidate.body_start),
+            when_true_at_close: flat_parts.when_true_at_close,
             when_false: flat_parts.when_false,
+            when_false_at_close: flat_parts.when_false_at_close,
         }
     };
 
@@ -499,21 +450,14 @@ fn resolve_conditional_candidate(
             Ok(simple_condition(raw_condition))
         }
         ParserFunctionKind::IfExpr => {
-            let condition = if has_branches {
-                condition
+            let raw_expr = if has_branches {
+                raw_condition
             } else {
-                source[candidate.body_start..parts.end - 2].trim_matches([' ', '\t'])
+                &source[candidate.body_start..parts.end - 2]
             };
-            if condition.is_empty() {
-                Ok(false)
-            } else {
-                match evaluate(condition, options) {
-                    Ok(value) => Ok(truthy(value)),
-                    Err(error) => match error.runtime_message() {
-                        Some(message) => Err(message),
-                        None => return ScanResult::NotFound,
-                    },
-                }
+            match evaluate_ifexpr_condition(raw_expr, options) {
+                Some(result) => result,
+                None => return ScanResult::NotFound,
             }
         }
         _ => unreachable!("only conditionals reach conditional resolution"),
@@ -526,12 +470,22 @@ fn resolve_conditional_candidate(
     }
 
     let replacement = match truth {
-        Ok(true) if has_branches => source[parts.when_true].trim_matches(' ').to_owned(),
-        Ok(false) if has_branches => parts
-            .when_false
-            .map_or("", |range| &source[range])
-            .trim_matches(' ')
-            .to_owned(),
+        Ok(true) if has_branches => {
+            let branch = &source[parts.when_true];
+            if parts.when_true_at_close {
+                branch.trim_end_matches([' ', '\t']).to_owned()
+            } else {
+                branch.to_owned()
+            }
+        }
+        Ok(false) if has_branches => {
+            let branch = parts.when_false.map_or("", |range| &source[range]);
+            if parts.when_false_at_close {
+                branch.trim_end_matches([' ', '\t']).to_owned()
+            } else {
+                branch.to_owned()
+            }
+        }
         Ok(_) => String::new(),
         Err(message) => message,
     };
@@ -611,6 +565,64 @@ fn is_safe_legacy_payload(payload: &str) -> bool {
     })
 }
 
+fn evaluate_ifexpr_condition(
+    raw: &str,
+    options: WikidotParserFunctionOptions,
+) -> Option<Result<bool, String>> {
+    let normalized: Cow<'_, str> = if raw.contains(" _\n") {
+        Cow::Owned(raw.replace(" _\n", "\n"))
+    } else {
+        Cow::Borrowed(raw)
+    };
+    let condition = normalized
+        .trim_start_matches([' ', '\t'])
+        .trim_end_matches([' ', '\t', '\n']);
+    if condition.is_empty() {
+        return Some(Ok(false));
+    }
+    if let Some(nl_pos) = condition.find('\n') {
+        let prefix = &condition[..nl_pos];
+        let err_pos = match evaluate(prefix, options) {
+            Err(ExpressionError::SyntaxNear(tail)) => {
+                find_syntax_error_offset(prefix, &tail).unwrap_or(nl_pos)
+            }
+            _ => nl_pos,
+        };
+        let excerpt: String = condition[err_pos..].chars().take(10).collect();
+        return Some(Err(format!("syntax error near `{excerpt}`")));
+    }
+    match evaluate(condition, options) {
+        Ok(value) => Some(Ok(truthy(value))),
+        Err(error) => error.runtime_message().map(Err),
+    }
+}
+
+fn find_syntax_error_offset(prefix: &str, tail: &str) -> Option<usize> {
+    if tail.is_empty() {
+        return None;
+    }
+    if prefix.ends_with(tail) {
+        return Some(prefix.len() - tail.len());
+    }
+    prefix.rfind(tail)
+}
+
+fn branch_start_after(bytes: &[u8], sep: usize) -> usize {
+    if bytes.get(sep + 1) == Some(&b' ') {
+        sep + 2
+    } else {
+        sep + 1
+    }
+}
+
+fn branch_end_before(bytes: &[u8], sep: usize) -> usize {
+    if sep > 0 && bytes[sep - 1] == b' ' {
+        sep - 1
+    } else {
+        sep
+    }
+}
+
 fn find_flat_conditional_parts(
     source: &str,
     condition_start: usize,
@@ -619,8 +631,14 @@ fn find_flat_conditional_parts(
     let bytes = source.as_bytes();
     let mut cursor = condition_start;
     let mut first_separator = None;
-    let mut last_separator = None;
-    let mut separator_count = 0usize;
+    let mut second_separator = None;
+    let mut third_separator = None;
+    let mut min_sep_ws_start =
+        if condition_start > 0 && bytes[condition_start - 1] == b'\t' {
+            condition_start - 1
+        } else {
+            condition_start
+        };
     let mut nested_candidates = 0usize;
 
     while cursor + 1 < bytes.len() {
@@ -630,22 +648,24 @@ fn find_flat_conditional_parts(
         if bytes[cursor..].starts_with(b"]]") {
             let condition_end = first_separator.unwrap_or(cursor);
             let when_true = first_separator.map(|first| {
-                let true_end = if separator_count > 1 {
-                    last_separator.expect("multiple separators have a last separator")
-                } else {
-                    cursor
-                };
-                first + 1..true_end
+                let true_start = branch_start_after(bytes, first);
+                let true_end = second_separator
+                    .map_or(cursor, |second| branch_end_before(bytes, second));
+                true_start.min(true_end)..true_end
             });
-            let when_false = (separator_count > 1).then(|| {
-                last_separator.expect("multiple separators have a last separator") + 1
-                    ..cursor
+            let when_false = second_separator.map(|second| {
+                let false_start = branch_start_after(bytes, second);
+                let false_end = third_separator
+                    .map_or(cursor, |third| branch_end_before(bytes, third));
+                false_start.min(false_end)..false_end
             });
             return ScanResult::Found(FlatConditionalParts {
                 end: cursor + 2,
                 condition: condition_start..condition_end,
                 when_true,
+                when_true_at_close: second_separator.is_none(),
                 when_false,
+                when_false_at_close: third_separator.is_none(),
             });
         }
         if cursor > condition_start && bytes[cursor..].starts_with(b"[[#") {
@@ -655,16 +675,20 @@ fn find_flat_conditional_parts(
             }
         }
         if bytes[cursor] == b'|'
-            && bytes
-                .get(cursor.wrapping_sub(1))
-                .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+            && cursor > min_sep_ws_start
+            && matches!(bytes[cursor - 1], b' ' | b'\t')
             && bytes
                 .get(cursor + 1)
                 .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
         {
-            first_separator.get_or_insert(cursor);
-            last_separator = Some(cursor);
-            separator_count += 1;
+            if first_separator.is_none() {
+                first_separator = Some(cursor);
+            } else if second_separator.is_none() {
+                second_separator = Some(cursor);
+            } else if third_separator.is_none() {
+                third_separator = Some(cursor);
+            }
+            min_sep_ws_start = cursor + 2;
         }
         cursor += 1;
     }
@@ -696,12 +720,18 @@ fn resolve_expression_candidate(
     source: &str,
     candidate: ParserFunctionCandidate,
     options: WikidotParserFunctionOptions,
+    literal_regions: &LiteralRegionIndex,
     scan_budget: &mut ConditionalScanBudget,
 ) -> ScanResult<(usize, String)> {
     let close_start = match find_closer(source, candidate.body_start, scan_budget) {
         ScanResult::Found(close_start) => close_start,
         ScanResult::NotFound => {
-            return resolve_single_bracket_candidate(source, candidate, scan_budget);
+            return resolve_single_bracket_candidate(
+                source,
+                candidate,
+                literal_regions,
+                scan_budget,
+            );
         }
         ScanResult::Exhausted => return ScanResult::Exhausted,
     };
@@ -745,6 +775,7 @@ fn resolve_empty_candidate(
 fn resolve_single_bracket_candidate(
     source: &str,
     candidate: ParserFunctionCandidate,
+    literal_regions: &LiteralRegionIndex,
     scan_budget: &mut ConditionalScanBudget,
 ) -> ScanResult<(usize, String)> {
     let bytes = source.as_bytes();
@@ -753,7 +784,7 @@ fn resolve_single_bracket_candidate(
         if !scan_budget.take() {
             return ScanResult::Exhausted;
         }
-        if bytes[cursor] == b']' {
+        if bytes[cursor] == b']' && !literal_regions.contains(cursor) {
             return ScanResult::Found((
                 cursor + 1,
                 format!("[{}", &source[candidate.body_start..cursor]),
@@ -876,12 +907,19 @@ fn find_conditional_parts_indexed(
                 let Some(first) = separators[0] else {
                     return ConditionalSearch::NotFound;
                 };
-                let true_end = separators[1].unwrap_or(cursor);
+                let true_start = branch_start_after(bytes, first);
+                let true_end = separators[1]
+                    .map_or(cursor, |second| branch_end_before(bytes, second));
                 return ConditionalSearch::Found(ConditionalParts {
                     end: cursor + 2,
                     condition: condition_start..first,
-                    when_true: first + 1..true_end,
-                    when_false: separators[1].map(|second| second + 1..cursor),
+                    when_true: true_start.min(true_end)..true_end,
+                    when_true_at_close: separators[1].is_none(),
+                    when_false: separators[1].map(|second| {
+                        let false_start = branch_start_after(bytes, second);
+                        false_start.min(cursor)..cursor
+                    }),
+                    when_false_at_close: true,
                 });
             }
             if crossing_link_depth == Some(depth)
@@ -894,8 +932,11 @@ fn find_conditional_parts_indexed(
                     crossing_link_fallback = Some(ConditionalParts {
                         end: close_end,
                         condition: condition_start..first,
-                        when_true: first + 1..close_end,
+                        when_true: branch_start_after(bytes, first).min(close_end)
+                            ..close_end,
+                        when_true_at_close: true,
                         when_false: None,
+                        when_false_at_close: true,
                     });
                     if close_end == source.len() {
                         crossing_link_confirmed = true;
@@ -1094,7 +1135,7 @@ mod tests {
             resolve_wikidot_parser_functions(source),
             concat!(
                 "[[span data-value=\"a|b\"shown[[/span]] | hidden]]",
-                "[[#ifexpr 0 | no | outer-hidden]]",
+                "[[#ifexpr 0 | outer-hidden]]",
                 "[[a href=\"/target\" | linked ]][[#if 1 | adjacent | no]]",
             ),
         );
@@ -1160,7 +1201,7 @@ mod tests {
                     "[[a href=\"/x\" | hidden ]]",
                     "[[#if 1 | adjacent | no]]",
                 ),
-                "[[#ifexpr 0 | prefix [[a href=\"/x\" | hidden ]]adjacent",
+                "prefix [[a href=\"/x\" | hidden ]]adjacent",
             ),
             (
                 concat!(
@@ -1283,7 +1324,7 @@ mod tests {
             let _ = resolve_function_pass(
                 source,
                 WikidotParserFunctionOptions::default(),
-                ParserFunctionPassFilter::All,
+                false,
                 &mut candidate_budget,
                 &mut scan_budget,
             );
@@ -1336,7 +1377,7 @@ mod tests {
 
         assert_eq!(
             resolve_wikidot_parser_functions(source),
-            "chosen open [[#if 1 | nested",
+            "chosen open [[#if 1",
         );
     }
 
@@ -1464,18 +1505,11 @@ mod tests {
         crate::preprocess_for_layout(&mut nested_ifexpr, crate::layout::Layout::Wikidot);
         assert_eq!(nested_ifexpr, "[[#expr 2+3 | NO ]]");
 
-        let mut deferred_comment = "[!-- a [[#expr 1 --] + 1]]".to_owned();
+        let mut comment_in_ifexpr = "[[#ifexpr 1 [!-- c --] == 1 | yes | no]]".to_owned();
         crate::preprocess_for_layout(
-            &mut deferred_comment,
+            &mut comment_in_ifexpr,
             crate::layout::Layout::Wikidot,
         );
-        assert!(
-            !deferred_comment.contains("syntax error"),
-            "{deferred_comment}"
-        );
-        assert!(
-            !deferred_comment.contains("run-time error"),
-            "{deferred_comment}"
-        );
+        assert_eq!(comment_in_ifexpr, "syntax error near ``");
     }
 }

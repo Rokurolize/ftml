@@ -709,3 +709,107 @@ fn expr_resource_limits_remain_literal_both_bare_and_on_rhs() {
         );
     }
 }
+
+#[test]
+fn wikidot_if_and_ifexpr_pipe_trim_newline_comment_nesting_and_raw_match_live() {
+    for (source, expected) in [
+        ("[[#if 0 | a | b | c]]", "<p>b</p>"),
+        ("[[#if 1 | a | b | c]]", "<p>a</p>"),
+        ("[[#ifexpr | T | F]]", "<p>syntax error near `| T`</p>"),
+        ("[[#ifexpr  | T | F]]", "<p>F</p>"),
+        ("[[#ifexpr     | T | F]]", "<p>F</p>"),
+        ("[[#ifexpr\t| T | F]]", "<p>F</p>"),
+        ("[[#ifexpr 1 | a | b | c]]", "<p>a</p>"),
+        ("[[#ifexpr 0 | a | b | c]]", "<p>b</p>"),
+        (
+            "[[#ifexpr 1 | [[#ifexpr 0 | innerT | innerF]] | outerF]]",
+            "<p>[<a href=\"#ifexpr\">0 | outerF</a>]</p>",
+        ),
+        ("X[[#ifexpr 1 | | b]]Y", "<p>X| bY</p>"),
+        ("X[[#if 1 | | b]]Y", "<p>X| bY</p>"),
+        ("X[[#ifexpr 1 |   a   | b]]Y", "<p>X a Y</p>"),
+        ("X[[#ifexpr 0 | a |   b   ]]Y", "<p>X bY</p>"),
+        ("X[[#ifexpr 1 |\ta\t| b]]Y", "<p>X a Y</p>"),
+        ("X[[#ifexpr 0 | a |\tb\t]]Y", "<p>X bY</p>"),
+        ("X[[#if 1 |   a   | b]]Y", "<p>X a Y</p>"),
+        ("X[[#if 0 | a |   b   ]]Y", "<p>X bY</p>"),
+        ("X[[#if 0 | a |\tb\t]]Y", "<p>X bY</p>"),
+        (
+            "[[#ifexpr 1 +\n1 == 2 | yes | no]]",
+            "<p>syntax error near `<br />\n1 == 2`</p>",
+        ),
+        (
+            "X[[#ifexpr 1 |\na\n| b]]Y",
+            "<p>Xsyntax error near `|<br />\na<br />\n| b`Y</p>",
+        ),
+        (
+            "[[#ifexpr 1\n| yes\n| no]]",
+            "<p>syntax error near `<br />\n| yes<br />\n| n`</p>",
+        ),
+        (
+            "[[#ifexpr 1 |\n\nyes\n\n| no]]",
+            "<p>syntax error near `|</p><p>yes</p><p>| `</p>",
+        ),
+        (
+            "[[#ifexpr 1 _\n| yes | no]]",
+            "<p>syntax error near `<br />\n| yes`</p>",
+        ),
+        ("[[#ifexpr 1\n | yes | no]]", "<p>yes</p>"),
+        (
+            "[[#ifexpr 1 [!-- c --] == 1 | yes | no]]",
+            "<p>syntax error near ``</p>",
+        ),
+        (
+            "[[#ifexpr 1 [!-- | --] | yes | no]]",
+            "<p>syntax error near `[!&#8212;`</p>",
+        ),
+        ("[[#ifexpr 1 | a[!-- c --]b | no]]", "<p>ab</p>"),
+        ("[!-- [[#ifexpr 1 | --] | ]]SHOW[!-- --]", "<p>SHOW</p>"),
+        (
+            "[[#ifexpr 1 | [[#ifexpr 0 | a | b]] | c]]",
+            "<p>[<a href=\"#ifexpr\">0 | c</a>]</p>",
+        ),
+        (
+            "[[#ifexpr 0 | a | [[#ifexpr 1 | b | c]]]]",
+            "<p>[<a href=\"#ifexpr\">1</a>]</p>",
+        ),
+        (
+            "[[#ifexpr 0 | [[#ifexpr 1/0 | bad | worse]] | safe]]",
+            "<p>bad | safe]]</p>",
+        ),
+        (
+            "[[#ifexpr 1 | [[#if 1 | a | b]] | c]]",
+            "<p>[<a href=\"#if\">1 | c</a>]</p>",
+        ),
+        (
+            "[[#if 1 | [[#ifexpr 1 | a | b]] | c]]",
+            "<p>[<a href=\"#ifexpr\">1 | c</a>]</p>",
+        ),
+        (
+            "[[#ifexpr [[#if 1 | 1 | 0]] | yes | no]]",
+            "<p>syntax error near `[<a href=\"#if\">1` | yes | no</a>]</p>",
+        ),
+        (
+            "[[#ifexpr 0 | a | [[#if 1 | b | c]]]]",
+            "<p>[<a href=\"#if\">1</a>]</p>",
+        ),
+        (
+            "[[#ifexpr 1 | YES | NO]] [[a href=\"/foo\"]]link[[/a]]",
+            "<p>YES <a href=\"/foo\">link</a></p>",
+        ),
+        (
+            "[[#ifexpr 0 | YES | NO]] [[a href=\"/foo\"]]link[[/a]]",
+            "<p>NO <a href=\"/foo\">link</a></p>",
+        ),
+        (
+            "[[#ifexpr 1 | YES | NO]][[a href=\"/foo\"]]link[[/a]]",
+            "<p>YES<a href=\"/foo\">link</a></p>",
+        ),
+        (
+            "[[#ifexpr 0 | YES | NO]][[a href=\"/foo\"]]link[[/a]]",
+            "<p>NO<a href=\"/foo\">link</a></p>",
+        ),
+    ] {
+        assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
+    }
+}

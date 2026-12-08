@@ -1547,7 +1547,7 @@ where
                     sibling_body_start = next_start;
                 }
                 if sibling_body_start == BlockBodyStart::NextPhysicalLine
-                    && after_alias.has_body_end_block(&BLOCK_DIV)
+                    && wikidot_div_body_end_ahead(&after_alias, &BLOCK_DIV)
                 {
                     parser.update(&after_alias);
                     return Ok(Some(ScoredAliasDivHead::AbsorbSiblingDiv));
@@ -1569,6 +1569,45 @@ where
     }
     parser.update(&gap_end);
     Ok(Some(ScoredAliasDivHead::LiteralHead(literal)))
+}
+
+fn wikidot_div_body_end_ahead<'r, 't>(
+    parser: &Parser<'r, 't>,
+    block_rule: &BlockRule,
+) -> bool
+where
+    'r: 't,
+{
+    if parser.has_body_end_block(block_rule) {
+        return true;
+    }
+    let mut scan = parser.clone();
+    let mut first = true;
+    loop {
+        if block_rule.kind != BlockKind::IfTags
+            && scan.skip_discarded_iftags_segment(false)
+        {
+            first = false;
+            continue;
+        }
+        if scan.skip_line_raw_segment() {
+            first = false;
+            continue;
+        }
+        if scan.consume_body_end_block(first, block_rule) {
+            return true;
+        }
+        if scan.current().token == Token::InputEnd {
+            return false;
+        }
+        if scan.at_hard_body_end_boundary() {
+            return false;
+        }
+        if scan.step().is_err() {
+            return false;
+        }
+        first = false;
+    }
 }
 
 fn same_line_div_drops_tail_after_wrapped_center(
@@ -2100,7 +2139,7 @@ fn parse_fn<'r, 't>(
     }
     if parser.settings().layout.legacy()
         && !parser.in_wikidot_div_body()
-        && !parser.has_body_end_block(&BLOCK_DIV)
+        && !wikidot_div_body_end_ahead(parser, &BLOCK_DIV)
     {
         return Err(parser.make_err(ParseErrorKind::BlockExpectedEnd));
     }
@@ -3228,6 +3267,79 @@ mod tests {
                 "<div class=\"case-a04\"><p><a data-x=\"1\" href=\"javascript:alert-1\">js-bad</a> ",
                 "<a href=\"\">no-href</a> <a href=\"mailto:a@b.com\">mail</a></p></div>",
             ),
+        );
+    }
+
+    #[test]
+    fn wikidot_div_unclosed_line_raw_does_not_hide_close_from_later_raw() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, expected) in [
+            (
+                "[[div]]\n@@x\n[[/div]]\n@@ @@",
+                "<div><p>@@x</p></div><br />\n<span style=\"white-space: pre-wrap;\">&#32;</span>",
+            ),
+            (
+                "[[div]]\n[!-- a@@ --]@@@@x\n[[/div]]\n@@ @@",
+                "<div><p>[!&#8212; a<span style=\"white-space: pre-wrap;\">&#32;--]</span>@@x</p></div><br />\n<span style=\"white-space: pre-wrap;\">&#32;</span>",
+            ),
+            (
+                "[[div class=\"foo\"]]\n@@x\n[[/div]]\n@@ @@",
+                "<div class=\"foo\"><p>@@x</p></div><br />\n<span style=\"white-space: pre-wrap;\">&#32;</span>",
+            ),
+            (
+                "[[div]]\n[[div]]\n@@x\n[[/div]]\n[[/div]]\n@@ @@",
+                "<div><div><p>@@x</p></div></div><br />\n<span style=\"white-space: pre-wrap;\">&#32;</span>",
+            ),
+            ("[[div]]\n@@x\n[[/div]] @@", "<div><p>@@x</p></div>\n@@"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+            assert_eq!(html, expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_scored_div_unclosed_line_raw_does_not_hide_close_from_later_raw() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[div_]]\n@@x\n[[/div]]\n@@ @@";
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert_eq!(
+            html,
+            "<div>@@x</div><br />\n<span style=\"white-space: pre-wrap;\">&#32;</span>",
+        );
+    }
+
+    #[test]
+    fn wikidot_div_same_line_closed_raw_still_hides_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let only_raw_close = "[[div]]\n@@[[/div]]@@";
+        let tokenization = crate::tokenize(only_raw_close);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(
+            html,
+            "<p>[[div]]<br />\n<span style=\"white-space: pre-wrap;\">[[/div]]</span></p>",
+        );
+
+        let raw_then_real_close = "[[div]]\n@@[[/div]]@@\n[[/div]]";
+        let tokenization = crate::tokenize(raw_then_real_close);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            "<div><p><span style=\"white-space: pre-wrap;\">[[/div]]</span></p></div>",
         );
     }
 }

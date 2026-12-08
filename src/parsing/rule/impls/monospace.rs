@@ -115,6 +115,12 @@ fn try_consume_fn<'r, 't>(
     let collected = collected?;
     let ((mut elements, terminator), errors, paragraph_safe) = collected.into();
 
+    if parser.in_footnote()
+        && super::bold::slice_contains_literal_footnote_close(&elements)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     if parser.settings().layout.legacy()
         && terminator.token == Token::RightMonospace
         && let Some(MonospaceShedClose {

@@ -1268,6 +1268,11 @@ pub(super) fn validate_and_clean_inline_format<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
     }
+    if parser.in_footnote()
+        && super::bold::body_contains_literal_footnote_close(&elements)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     if legacy && checks.table && legacy_format_body_contains_table(&elements) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

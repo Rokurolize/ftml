@@ -574,6 +574,29 @@ fn finish_collected<'r, 't>(
 /// markers re-pair after the note); an unbalanced head, or the same text
 /// outside a note body, keeps the pair. Shared with italics and underline
 /// (BRIEF-IU84), whose probes show the identical rejection + re-pairing.
+/// A literal footnote close inside a format body that is itself being
+/// collected inside a footnote body: the format's own close was crossed
+/// inside a nested format, so its collect ran past the footnote's end and
+/// swallowed the `[[/footnote]]` as inert text (along with whatever followed
+/// up to the next same-format delimiter, typically the next footnote's
+/// opener). Live ends the footnote at that close, so the collected body is
+/// impossible; rejecting the format lets the crossed-scope reparse produce
+/// the live shape. Raw and code content never contributes plain text here,
+/// so a close written inside one does not trigger the rejection.
+pub(super) fn body_contains_literal_footnote_close(elements: &Elements<'_>) -> bool {
+    let mut text = String::new();
+    body_text_into(elements, &mut text);
+    text.contains("[[/footnote]]")
+}
+
+pub(super) fn slice_contains_literal_footnote_close(elements: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    for element in elements {
+        body_element_text_into(element, &mut text);
+    }
+    text.contains("[[/footnote]]")
+}
+
 pub(super) fn body_contains_literal_note_region(elements: &Elements<'_>) -> bool {
     let mut text = String::new();
     body_text_into(elements, &mut text);

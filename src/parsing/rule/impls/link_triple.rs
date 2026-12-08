@@ -460,7 +460,7 @@ fn build_separate<'r, 't>(
         }
     } else if label.is_empty() {
         LinkLabel::Page
-    } else if legacy && matches!(link, LinkLocation::Page(_)) {
+    } else if legacy {
         LinkLabel::Text(Cow::Owned(
             collapse_whitespace_runs(&label)
                 .trim_matches(' ')
@@ -904,7 +904,7 @@ fn normalize_triple_slug(text: &str) -> String {
         text
     };
     if text.matches(':').count() > 1 {
-        return normalize_triple_slug_multi(text);
+        return truncate_triple_slug(normalize_triple_slug_multi(text));
     }
 
     // Live keeps a trailing `:_` (an underscore directly after a category
@@ -930,7 +930,18 @@ fn normalize_triple_slug(text: &str) -> String {
     text = collapse_colon_runs(&text);
     strip_default_category(&mut text);
     normalize(&mut text);
-    text
+    truncate_triple_slug(text)
+}
+
+fn truncate_triple_slug(mut slug: String) -> String {
+    const MAX_UNIX_NAME_LEN: usize = 60;
+    if slug.len() > MAX_UNIX_NAME_LEN {
+        let cutoff = slug.floor_char_boundary(MAX_UNIX_NAME_LEN);
+        slug.truncate(cutoff);
+        let trimmed_len = slug.trim_end_matches(['-', ':']).len();
+        slug.truncate(trimmed_len);
+    }
+    slug
 }
 
 fn normalize_triple_slug_multi(text: &str) -> String {
@@ -1188,6 +1199,14 @@ fn parse_link_location<'r, 't>(
     }
 
     if leading_space && is_url(&url) && authored.is_url {
+        if let Some((page, extra)) = url.split_once("/#/") {
+            let mut page_ref = triple_page_ref(&replace_page_slashes(page));
+            page_ref.extra = Some(format!(
+                "#/{}",
+                collapse_whitespace_runs(extra).replace(' ', "%20")
+            ));
+            return Some((LinkLocation::Page(page_ref), LinkType::Page));
+        }
         let page = url.replace("://", ":");
         let page = page.trim_end_matches('/');
         return Some((LinkLocation::Page(PageRef::page_only(page)), LinkType::Page));
@@ -1219,12 +1238,6 @@ fn parse_link_location<'r, 't>(
         ));
     }
 
-    if let Some((page, extra)) = url.split_once("/#/") {
-        let mut page_ref = triple_page_ref(page);
-        page_ref.extra = Some(format!("#/{extra}"));
-        return Some((LinkLocation::Page(page_ref), LinkType::Page));
-    }
-
     if is_freelink_target(&url, leading_space, authored) {
         let empty_bracket_host = is_wikidot_only_autolink_url(&url)
             && url.find("://").is_some_and(|scheme| {
@@ -1235,7 +1248,16 @@ fn parse_link_location<'r, 't>(
         if empty_bracket_host {
             return None;
         }
+        if url.bytes().any(|byte| matches!(byte, b' ' | b'\t')) {
+            url = Cow::Owned(collapse_whitespace_runs(&url).replace(' ', "%20"));
+        }
         return Some((LinkLocation::Url(url), LinkType::Freelink));
+    }
+
+    if let Some((page, extra)) = url.split_once("/#/") {
+        let mut page_ref = triple_page_ref(page);
+        page_ref.extra = Some(format!("#/{extra}"));
+        return Some((LinkLocation::Page(page_ref), LinkType::Page));
     }
 
     if url.starts_with("svn://") {
@@ -1263,8 +1285,8 @@ fn parse_link_location<'r, 't>(
     }
 
     if url.starts_with('/') || is_url(&url) {
-        if url.contains(' ') {
-            url = Cow::Owned(url.replace(' ', "%20"));
+        if url.bytes().any(|byte| matches!(byte, b' ' | b'\t')) {
+            url = Cow::Owned(collapse_whitespace_runs(&url).replace(' ', "%20"));
         }
         return LinkLocation::parse_with_interwiki(url, parser.settings());
     }

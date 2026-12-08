@@ -1,0 +1,42 @@
+{
+    "elements": [
+        {
+            "element": "collapsible",
+            "data": {
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "before"
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "element": "collapsible",
+                        "data": {
+                            "elements": [],
+                            "attributes": {},
+                            "start-open": false,
+                            "show-text": null,
+                            "hide-text": null,
+                            "show-top": true,
+                            "show-bottom": false
+                        }
+                    }
+                ],
+                "attributes": {},
+                "start-open": false,
+                "show-text": null,
+                "hide-text": null,
+                "show-top": true,
+                "show-bottom": false
+            }
+        }
+    ]
+}

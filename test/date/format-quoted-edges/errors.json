@@ -1,0 +1,56 @@
+[
+    {
+        "token": "paragraph-break",
+        "rule": "block-date",
+        "span": [
+            208,
+            210
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            178,
+            180
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            206,
+            208
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "paragraph-break",
+        "rule": "block-date",
+        "span": [
+            254,
+            256
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            210,
+            212
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            252,
+            254
+        ],
+        "kind": "no-rules-match"
+    }
+]

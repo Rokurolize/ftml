@@ -661,6 +661,38 @@
         "test--footnote--group-arg-empty-block-empty-p1470232962-r0-1548869244",
         "test--footnote--group-arg-second-block-literal-p1470232961-r0-1548869240"
       ]
+    },
+    {
+      "id": "refcorr87-s110-repin",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "dom-e-math-20261207-113848-6ab9c6bd revision 0/1548857423",
+          "ftml-batch-verify-20261207-195012-0907a430 revision 0/1548868923",
+          "ftml-batch-verify-20261207-201523-98df5cf8 revision 0/1548869125",
+          "ftml-c-root-explicit-20261208a-plainul-two-paragraph-root revision 0/1548868322",
+          "snapshot-110 REFCORR87 conformance round (tag b036349a47a4e18dd1d28b2376b6917043597540)"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "qualification": "The fixture inputs are the saved-page case sources and the expected Wikidot HTML is the saved render; no page prose was carried into them, and the image fixture keeps the harness-relative attachment URL.",
+      "cases": [
+        "test--math--inline-iframe-suppressed",
+        "test--math--inline-iframe-invalid-literal",
+        "test--math--inline-file-suppressed",
+        "test--math--inline-file-attrs-suppressed",
+        "test--math--inline-embed-suppressed",
+        "test--math--inline-footnote-suppressed",
+        "test--math--inline-table-cell-suppressed",
+        "test--strikethrough--span-end-after-opener",
+        "test--list--wikidot-li-plainul-two-runs-root",
+        "test--image--wikidot-link-leading-space-internal",
+        "test--iframe--attributes-nbsp"
+      ]
     }
   ]
 }

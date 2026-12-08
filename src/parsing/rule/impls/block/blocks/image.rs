@@ -540,9 +540,6 @@ fn split_wikidot_image_link_target<'t>(
 ) -> Option<(Cow<'t, str>, Option<AnchorTarget>)> {
     let starred = value.starts_with('*');
     let start = usize::from(starred);
-    if value[start..].starts_with(char::is_whitespace) {
-        return None;
-    }
     let target = starred.then_some(AnchorTarget::NewTab);
     if start == 0 {
         return Some((value, target));

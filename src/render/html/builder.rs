@@ -218,6 +218,20 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
         self.chain()
     }
 
+    pub fn attr_iframe_single_quoted(
+        &mut self,
+        key: &str,
+        value_parts: &[&str],
+    ) -> &mut Self {
+        self.attr_key(key, true);
+        self.ctx.push_raw('"');
+        for part in value_parts {
+            self.ctx.push_escaped_wikidot_iframe_attribute(part);
+        }
+        self.ctx.push_raw('"');
+        self.chain()
+    }
+
     fn attr_value_wikidot(&mut self, value_parts: &[&str]) {
         self.ctx.push_raw('"');
 

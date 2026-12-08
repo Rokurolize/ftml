@@ -269,10 +269,11 @@ where
                 if wikidot_math_suppresses_block(source, construct_start) {
                     suppress_formula = true;
                 }
-                if wikidot_image_block_opens(parser) {
+                let block_open = wikidot_math_block_open(parser);
+                if block_open.image {
                     suppress_formula = true;
                     parser.mark_wikidot_math_image_occupied();
-                } else if wikidot_date_block_opens(parser) {
+                } else if block_open.placeholder || wikidot_date_block_opens(parser) {
                     suppress_formula = true;
                 } else if let Some((name, actionable)) =
                     wikidot_math_inline_block_open(parser)
@@ -282,6 +283,16 @@ where
                     size_open |= name.eq_ignore_ascii_case("size");
                     a_open |= name.eq_ignore_ascii_case("a");
                 }
+                parser.step()?;
+            }
+
+            Token::TableColumn
+            | Token::TableColumnRight
+            | Token::TableColumnCenter
+            | Token::TableColumnTitle
+                if parser.in_wikidot_simple_table_cell() =>
+            {
+                suppress_formula = true;
                 parser.step()?;
             }
 
@@ -488,28 +499,49 @@ fn wikidot_date_block_opens(parser: &Parser<'_, '_>) -> bool {
             && after_number.contains("]]"))
 }
 
-fn wikidot_image_block_opens<'r, 't>(parser: &Parser<'r, 't>) -> bool
+#[derive(Default)]
+struct WikidotMathBlockOpen {
+    image: bool,
+    placeholder: bool,
+}
+
+fn wikidot_math_block_open<'r, 't>(parser: &Parser<'r, 't>) -> WikidotMathBlockOpen
 where
     'r: 't,
 {
     let Some(name) = parser.block_head_name_here() else {
-        return false;
+        return WikidotMathBlockOpen::default();
     };
-    if !matches!(
-        get_block_rule_with_name_for_layout(&name, parser.settings().layout),
-        Some(rule) if rule.name() == "block-image"
-    ) {
-        return false;
+    let rule = get_block_rule_with_name_for_layout(&name, parser.settings().layout);
+    let image_rule = matches!(rule, Some(rule) if rule.name() == "block-image");
+    let placeholder_rule = matches!(
+        rule,
+        Some(rule)
+            if matches!(
+                rule.name(),
+                "block-iframe"
+                    | "block-file"
+                    | "block-embed"
+                    | "block-embed-audio"
+                    | "block-embedvideo"
+            )
+    );
+    if !image_rule && !placeholder_rule {
+        return WikidotMathBlockOpen::default();
     }
     let mut block = parser.clone();
     let Ok(parsed) = RULE_BLOCK.try_consume(&mut block) else {
-        return false;
+        return WikidotMathBlockOpen::default();
     };
-    parsed
-        .item
-        .as_ref()
-        .iter()
-        .any(|element| matches!(element, Element::Image { .. }))
+    let mut open = WikidotMathBlockOpen::default();
+    for element in parsed.item.as_ref().iter() {
+        open.image |= matches!(element, Element::Image { .. });
+        open.placeholder |= matches!(
+            element,
+            Element::Iframe { .. } | Element::FileLink { .. } | Element::Embed(_)
+        );
+    }
+    open
 }
 
 fn comment_joined_math_close<'r, 't>(

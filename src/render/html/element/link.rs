@@ -220,6 +220,44 @@ pub fn render_anchor_target(ctx: &mut HtmlContext, target: &str) {
     }
 }
 
+fn wikidot_freelink_escape_suffix(url: &str) -> Cow<'_, str> {
+    let Some(hash) = url.find('#') else {
+        return Cow::Borrowed(url);
+    };
+    let suffix = &url[hash..];
+    if !suffix
+        .bytes()
+        .any(|byte| matches!(byte, b'&' | b'"' | b'<' | b'>'))
+    {
+        return Cow::Borrowed(url);
+    }
+    let mut out = String::with_capacity(url.len() + 8);
+    out.push_str(&url[..hash]);
+    for ch in suffix.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn push_wikidot_interwiki_href(ctx: &mut HtmlContext, url: &str) {
+    // Live Wikidot interpolates interwiki hrefs without HTML-escaping `&`,
+    // matching Text_Wiki_Render_Xhtml_Interwiki.
+    for ch in url.chars() {
+        match ch {
+            '"' => ctx.push_raw_str("&quot;"),
+            '<' => ctx.push_raw_str("&lt;"),
+            '>' => ctx.push_raw_str("&gt;"),
+            _ => ctx.push_raw(ch),
+        }
+    }
+}
+
 pub fn render_link(
     ctx: &mut HtmlContext,
     link: &LinkLocation,
@@ -238,8 +276,16 @@ pub fn render_link(
     }
 
     let site = ctx.info().site.as_ref().to_string();
-    let normalized_url = match (ltype, link) {
-        (LinkType::Freelink, LinkLocation::Url(url)) => percent_encode_non_ascii(url),
+    let normalized_url = match (layout, ltype, link) {
+        (Layout::Wikidot, LinkType::Freelink, LinkLocation::Url(url)) => {
+            match wikidot_freelink_escape_suffix(url) {
+                Cow::Borrowed(escaped) => percent_encode_non_ascii(escaped),
+                Cow::Owned(escaped) => {
+                    Cow::Owned(percent_encode_non_ascii(&escaped).into_owned())
+                }
+            }
+        }
+        (_, LinkType::Freelink, LinkLocation::Url(url)) => percent_encode_non_ascii(url),
         _ => normalize_link(link, ctx.handle()),
     };
     let url = match (label, link) {
@@ -309,13 +355,32 @@ pub fn render_link(
             LinkLocation::Url(_) => {
                 if ltype == LinkType::Interwiki {
                     // Live renders a resolved interwiki link in a new window
-                    // through an inline handler on the anchor, not a target.
-                    write_a!(attr!(
-                        "href" => &url,
-                        "onclick" => "window.open(this.href, '_blank'); return false;",
-                        "target" => target_value; if target.is_some(),
-                        "rel" => "noopener noreferrer"; if opens_new_tab,
-                    ));
+                    // through an inline handler on the anchor, not a target,
+                    // and leaves `&` raw in the interpolated href.
+                    ctx.push_raw_str(r#"<a href=""#);
+                    push_wikidot_interwiki_href(ctx, &url);
+                    ctx.push_raw_str(
+                        r#"" onclick="window.open(this.href, '_blank'); return false;""#,
+                    );
+                    if target.is_some() {
+                        ctx.push_raw_str(r#" target=""#);
+                        ctx.push_escaped_wikidot_attribute(target_value);
+                        ctx.push_raw('"');
+                    }
+                    ctx.push_raw('>');
+                    if let LinkLabel::TextPreservingNul(text) = label {
+                        for (index, part) in text.split('\0').enumerate() {
+                            if index > 0 {
+                                ctx.push_raw('\0');
+                            }
+                            ctx.push_escaped_text(part);
+                        }
+                    } else {
+                        handle.get_link_label(&site, link, label, |label| {
+                            ctx.push_escaped_text(label);
+                        });
+                    }
+                    ctx.push_raw_str("</a>");
                 } else if ltype == LinkType::Freelink {
                     write_a!(attr!(
                         "target" => target_value; if target.is_some(),
@@ -604,6 +669,56 @@ mod tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             let html = HtmlRender.render(&tree, &page_info, &settings).body;
             assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert_eq!(html, expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_p4_and_p3_live_pinned_link_fixes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        // P4 live pin: https://sandbox-for-codex.wikidot.com/p4-link-typo-audit-20261208-135258-e80dd7fb
+        // (page_id 1470238813, rev 0, revision_id 1548881473)
+        // P3 live pin: https://sandbox-for-codex.wikidot.com/p3-parser-fn-audit-20261208-135303-82097556
+        // (page_id 1470238816, rev 0, revision_id 1548881479)
+        for (source, expected) in [
+            // #2513 (P4 case-f01): external freelink #fragment and /#/route ampersands are double-encoded
+            (
+                "[[[https://example.com/a(b)?x=1&y=2#c&d|label|two]]] [[[https://example.com/a?x=1&y=2/#/r&s|lbl]]]",
+                r#"<p><a href="https://example.com/a(b)?x=1&amp;y=2#c&amp;amp;d">label|two</a> <a href="https://example.com/a?x=1&amp;y=2/#/r&amp;amp;s">lbl</a></p>"#,
+            ),
+            // #2514 (P4 case-f05): leading-slash absolute freelink with /#/route stays direct
+            (
+                "[[[/Old:Page  Name/#/route|Abs]]] [[[/Old:Page/|]]]",
+                r#"<p><a href="/Old:Page%20Name/#/route">Abs</a> <a href="/Old:Page/">old:page</a></p>"#,
+            ),
+            // #2515 (P4 case-i04): interwiki target ampersand stays raw in href
+            (
+                "[wikipedia.pl:Polska] [pl.wikipedia:Polska PL] [google:a+b&c=d Search]",
+                r#"<p><a href="https://pl.wikipedia.org/wiki/Polska" onclick="window.open(this.href, '_blank'); return false;">Polska</a> <a href="https://pl.wikipedia.org/wiki/Polska" onclick="window.open(this.href, '_blank'); return false;">PL</a> <a href="https://www.google.com/search?q=a+b&c=d" onclick="window.open(this.href, '_blank'); return false;">Search</a></p>"#,
+            ),
+            // #2531 (P3 case p3-16 C): stray [[/span]] after truncated opener captures [/span]] ...]
+            (
+                r#"C:[[#if 1 | [[span style="color:red"]]red[[/span]] | no]]"#,
+                r#"<p>C:[[span style=&quot;color:red&quot;red[<a href="/span]]">| no</a>]</p>"#,
+            ),
+            // #2531 (P3 case p3-22 E/F): stray [[/iftags]] captures [/iftags]] ...]
+            (
+                "t[[/iftags]] tail[[/iftags]]",
+                r#"<p>t[<a href="/iftags]]">tail[[/iftags</a>]</p>"#,
+            ),
+            // #2531 (P3 case p3-21 B): stray [[/iftags]] with trailing space before ]]
+            (
+                "1[[/iftags]] B:[[iftags   ]]2",
+                r#"<p>1[<a href="/iftags]]">B:[[iftags</a> ]2</p>"#,
+            ),
+        ] {
+            let mut preprocessed = source.to_owned();
+            crate::preprocess(&mut preprocessed);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
             assert_eq!(html, expected, "{source:?}");
         }
     }

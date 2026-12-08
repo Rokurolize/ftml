@@ -1095,11 +1095,17 @@ where
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let label = discard_wikidot_link_label_controls(label);
+    let had_trailing_ws = link_memo
+        && label
+            .as_bytes()
+            .last()
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'));
     let label = if label_start.is_some() {
         trim_wikidot_ascii_end_cow(label)
     } else {
         trim_wikidot_ascii_cow(label)
     };
+    let emit_trailing_space = had_trailing_ws && !label.is_empty();
 
     let element = match (disposition, interwiki_url) {
         (WikidotLinkDisposition::LabelOnly, Some(expanded)) => {
@@ -1133,11 +1139,17 @@ where
         (WikidotLinkDisposition::Literal, _) => unreachable!(),
     };
 
-    if residual_closer.is_empty() {
-        success_elements(element)
-    } else {
-        success_elements(vec![element, text!(residual_closer)])
+    if !emit_trailing_space && residual_closer.is_empty() {
+        return success_elements(element);
     }
+    let mut elements = vec![element];
+    if emit_trailing_space {
+        elements.push(text!(" "));
+    }
+    if !residual_closer.is_empty() {
+        elements.push(text!(residual_closer));
+    }
+    success_elements(elements)
 }
 
 fn discard_wikidot_link_target_controls<'a>(value: Cow<'a, str>) -> Cow<'a, str> {

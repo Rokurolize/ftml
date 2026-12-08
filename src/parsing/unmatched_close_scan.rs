@@ -95,9 +95,8 @@ pub(crate) struct LinkLabelScanMemo {
 pub(super) struct OwnerLineScan {
     line_start: usize,
     line_end: usize,
-    open_len: usize,
     close_len: usize,
-    opens: Vec<usize>,
+    opens: Vec<(usize, usize)>,
     closes: Vec<usize>,
 }
 
@@ -128,6 +127,7 @@ fn precompute_owner_line(
     let close = format!("[[/{name}");
     let mut opens = Vec::new();
     let mut closes = Vec::new();
+    let mut next_right_block = line_start;
     let mut offset = line_start;
     while offset < line_end {
         let rest = &bytes[offset..];
@@ -137,7 +137,15 @@ fn precompute_owner_line(
                 .get(offset + open.len())
                 .is_some_and(|byte| is_owner_follow(*byte))
         {
-            opens.push(offset);
+            let head_search = offset + open.len();
+            if next_right_block < head_search {
+                next_right_block = source[head_search..line_end]
+                    .find("]]")
+                    .map_or(line_end + 1, |rel| head_search + rel + 2);
+            }
+            if next_right_block <= line_end {
+                opens.push((offset, next_right_block));
+            }
         }
         if rest.len() >= close.len()
             && rest[..close.len()].eq_ignore_ascii_case(close.as_bytes())
@@ -152,7 +160,6 @@ fn precompute_owner_line(
     OwnerLineScan {
         line_start,
         line_end,
-        open_len: open.len(),
         close_len: close.len(),
         opens,
         closes,
@@ -160,11 +167,12 @@ fn precompute_owner_line(
 }
 
 fn owner_opener_before_scan(scan: &OwnerLineScan, close_start: usize) -> bool {
-    let open_bound = close_start.saturating_sub(scan.open_len);
     let close_bound = close_start.saturating_sub(scan.close_len);
-    let open_count = scan.opens.partition_point(|&start| start < open_bound);
+    let open_count = scan
+        .opens
+        .partition_point(|&(_, head_end)| head_end <= close_start);
     let close_count = scan.closes.partition_point(|&start| start < close_bound);
-    let last_open = scan.opens[..open_count].last().copied();
+    let last_open = scan.opens[..open_count].last().map(|&(start, _)| start);
     let last_close = scan.closes[..close_count].last().copied();
     last_open.is_some_and(|open| last_close.is_none_or(|close| open > close))
 }

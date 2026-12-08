@@ -738,19 +738,25 @@ fn relocate_empty_collapsible_list_tail<'t>(elements: &mut Vec<Element<'t>>) {
 fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0;
     while index < elements.len() {
-        let empty_collapsible = matches!(
-            &elements[index],
-            Element::Collapsible { elements: body, .. } if body.is_empty()
-        );
-        if !empty_collapsible {
+        let Some(body_empty) = (match &elements[index] {
+            Element::Collapsible { elements: body, .. } => Some(body.is_empty()),
+            _ => None,
+        }) else {
             index += 1;
             continue;
-        }
+        };
         let newline = matches!(
             elements.get(index + 1),
             Some(Element::Text(text)) if text.as_ref() == "\n"
         );
         let body_index = index + 1 + usize::from(newline);
+        if !body_empty {
+            if newline && elements.get(body_index).is_some_and(inline_tail_element) {
+                elements.remove(index + 1);
+            }
+            index += 1;
+            continue;
+        }
         let inline_count = elements[body_index..]
             .iter()
             .take_while(|element| inline_tail_element(element))

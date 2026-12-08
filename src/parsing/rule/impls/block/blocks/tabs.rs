@@ -956,6 +956,36 @@ fn consume_degraded_tabview_close<'r, 't>(
 where
     'r: 't,
 {
+    if parser.current().token == Token::LineBreak {
+        let mut probe = parser.clone();
+        probe.step()?;
+        if end_block_tag_at(&probe) == Some("tabview") {
+            parser.step()?;
+            let saved_cursor = parser.quote_body_cursor();
+            parser.set_quote_body_cursor(None);
+            let result = parser.get_body_elements(&BLOCK_TABVIEW, false);
+            parser.set_quote_body_cursor(saved_cursor);
+            let (_elements, close_errors, _) = result?.into();
+            errors.extend(close_errors);
+            if parser.current().token == Token::LineBreak {
+                parser.step()?;
+            }
+            return Ok(());
+        }
+    } else if end_block_tag_at(parser) == Some("tabview")
+        && parser.wikidot_tabview_ejected()
+    {
+        let saved_cursor = parser.quote_body_cursor();
+        parser.set_quote_body_cursor(None);
+        let result = parser.get_body_elements(&BLOCK_TABVIEW, false);
+        parser.set_quote_body_cursor(saved_cursor);
+        let (_elements, close_errors, _) = result?.into();
+        errors.extend(close_errors);
+        if parser.current().token == Token::LineBreak {
+            parser.step()?;
+        }
+        return Ok(());
+    }
     let Some((depth, after_prefix)) = classify_quote_line(parser) else {
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
     };
@@ -1312,6 +1342,27 @@ where
                 }
             }
             _ => {
+                if let Some(tag) = end_block_tag_at(parser) {
+                    match tag {
+                        "tabview" => {
+                            return Err(parser.make_err(ParseErrorKind::EndOfInput));
+                        }
+                        "tab" => {
+                            let saved_cursor = parser.quote_body_cursor();
+                            parser.set_quote_body_cursor(None);
+                            let close_result = parser.get_body_elements(&BLOCK_TAB, true);
+                            parser.set_quote_body_cursor(saved_cursor);
+                            let (_elements, close_errors, _) = close_result?.into();
+                            errors.extend(close_errors);
+                            if parser.current().token == Token::LineBreak {
+                                parser.step()?;
+                            }
+                            flush_quote_scan_segment(&mut units, &mut pending_segment);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
                 saw_content = true;
                 flush_quote_scan_segment(&mut units, &mut pending_segment);
                 let (elements, safe) = gather_quote_ejecta_run(parser, errors)?;
@@ -2588,7 +2639,12 @@ fn parse_tab<'r, 't>(
     {
         parser.mark_virtual_start_of_line();
     }
+    let previous_soft_ended = parser.take_wikidot_body_soft_ended();
     let body = parser.get_body_elements(&BLOCK_TAB, true);
+    let tab_soft_ended = parser.take_wikidot_body_soft_ended();
+    if previous_soft_ended {
+        parser.set_wikidot_body_soft_ended(true);
+    }
     if restore_literal_residuals {
         parser.set_quote_body_literal_residuals(false);
     }
@@ -2603,7 +2659,11 @@ fn parse_tab<'r, 't>(
             probe.prepare_quote_body_line(),
             Ok(QuoteBodyLineStatus::Boundary)
         ) {
-            scan_tab_close_after_soft_end(parser, required_depth, &mut errors)?;
+            if tab_soft_ended {
+                scan_tab_close_after_soft_end(parser, required_depth, &mut errors)?;
+            } else if parser.current().token != Token::ParagraphBreak {
+                parser.set_wikidot_tabview_ejected(true);
+            }
         }
     }
     if let Some(leftover) = leftover {

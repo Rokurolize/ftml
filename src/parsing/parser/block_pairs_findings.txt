@@ -216,3 +216,5 @@ corpus-test/div/attributed-div-footnote-first-footer-only-fire-quoted-class/inpu
 corpus-test/div/scored-multi-span-absorbs-sibling-div/input.ftml	Div@0..155 scan-only
 corpus-test/div/scored-multi-span-absorbs-sibling-div/input.ftml	Div@157..294 scan-only
 corpus-test/div/scored-multi-span-absorbs-sibling-div/input.ftml	Div@0..294 descent-only
+corpus-test/tabview/blockquote-unprefixed-closes/input.ftml	TabView@2..53 descent-only
+corpus-test/tabview/blockquote-unprefixed-closes/input.ftml	Tab@16..39 descent-only

@@ -487,6 +487,9 @@ where
         let quote_line_status = parser.prepare_quote_body_line()?;
         if quote_line_status == QuoteBodyLineStatus::Boundary {
             if parser.quote_boundary_closes_body() {
+                if parser.wikidot_tab_quote_ejection() {
+                    parser.set_wikidot_body_soft_ended(true);
+                }
                 stack.pop_line_break();
                 finished = true;
                 continue;

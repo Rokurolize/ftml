@@ -8,15 +8,17 @@
 //! chunk this scan assigns every marker token a role, and `consume` emits the
 //! flat events directly. The lowering stack then nests them.
 //!
-//! Any other chunk gets no roles and parses normally. So does a chunk holding
-//! anything whose text the scan cannot see through, such as a link, whose label
-//! Wikidot tokenizes before any inline construct runs.
+//! A completed earlier inline construct is one opaque non-space atom in that
+//! scan: its interior markers are hidden, while pairing continues around it.
+//! Chunks holding opaque tokenization this pass cannot account for still get no
+//! roles and parse normally.
 
 use super::block_pairs::WikidotBlockPairs;
 use crate::parsing::collect::is_table_column_token;
 use crate::parsing::rule::impls::block::get_block_rule_with_name;
 use crate::parsing::rule::impls::normalize_wikidot_color;
 use crate::parsing::{ExtractedToken, Token};
+use crate::settings::WIKIDOT_INTERWIKI;
 use crate::tree::InlineFormatKind;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -278,6 +280,287 @@ fn classify(
     }
 }
 
+fn mark_opaque_range(
+    opaque_tokens: &mut [bool],
+    opaque_representatives: &mut [bool],
+    open: usize,
+    close: usize,
+) {
+    opaque_tokens[open..=close].fill(true);
+    opaque_representatives[open] = true;
+}
+
+fn mark_raw_opaque_ranges(
+    tokens: &[ExtractedToken<'_>],
+    opaque_tokens: &mut [bool],
+    opaque_representatives: &mut [bool],
+) {
+    let mut index = 0;
+    while index < tokens.len() {
+        if tokens[index].token == Token::Raw {
+            let mut close = index + 1;
+            let mut line_breaks = 0;
+            while close < tokens.len() {
+                match tokens[close].token {
+                    Token::Raw => break,
+                    Token::ParagraphBreak | Token::InputEnd => break,
+                    Token::LineBreak => line_breaks += 1,
+                    _ => {}
+                }
+                close += 1;
+            }
+            if close < tokens.len() && tokens[close].token == Token::Raw {
+                let line_break = (index + 1..close)
+                    .find(|&index| tokens[index].token == Token::LineBreak);
+                let cross_line_valid = line_break.is_none_or(|line_break| {
+                    (line_break + 1..close)
+                        .all(|index| tokens[index].token == Token::Whitespace)
+                });
+                if line_breaks <= 1 && cross_line_valid {
+                    mark_opaque_range(
+                        opaque_tokens,
+                        opaque_representatives,
+                        index,
+                        close,
+                    );
+                    index = close + 1;
+                    continue;
+                }
+            }
+        } else if tokens[index].token == Token::LeftRaw
+            && let Some(close) = (index + 1..tokens.len()).find(|&index| {
+                matches!(
+                    tokens[index].token,
+                    Token::RightRaw
+                        | Token::LineBreak
+                        | Token::ParagraphBreak
+                        | Token::InputEnd
+                )
+            })
+            && tokens[close].token == Token::RightRaw
+        {
+            mark_opaque_range(opaque_tokens, opaque_representatives, index, close);
+            index = close + 1;
+            continue;
+        }
+        index += 1;
+    }
+}
+
+fn bracket_close_at(tokens: &[ExtractedToken<'_>], start: usize) -> Option<usize> {
+    (start..tokens.len())
+        .find(|&index| {
+            matches!(
+                tokens[index].token,
+                Token::RightBracket
+                    | Token::RightBlock
+                    | Token::RightLink
+                    | Token::ParagraphBreak
+                    | Token::InputEnd
+            )
+        })
+        .filter(|&index| {
+            matches!(
+                tokens[index].token,
+                Token::RightBracket | Token::RightBlock | Token::RightLink
+            )
+        })
+}
+
+fn target_source(tokens: &[ExtractedToken<'_>], start: usize, end: usize) -> String {
+    tokens[start..end].iter().map(|token| token.slice).collect()
+}
+
+fn valid_interwiki_target(target: &str) -> bool {
+    target.split_once(':').is_some_and(|(site, _)| {
+        WIKIDOT_INTERWIKI.build_ignore_ascii_case(target).is_some()
+            && site
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.'))
+    })
+}
+
+fn valid_single_link_target(
+    tokens: &[ExtractedToken<'_>],
+    open: usize,
+    close: usize,
+) -> bool {
+    if open + 1 >= close {
+        return false;
+    }
+    if tokens[open].token == Token::LeftBracketAnchor {
+        return true;
+    }
+    let first = open + 1;
+    let whitespace =
+        (first..close).find(|&index| tokens[index].token == Token::Whitespace);
+    let Some(whitespace) = whitespace else {
+        if tokens[first].token == Token::Identifier {
+            let target = target_source(tokens, first, close);
+            return valid_interwiki_target(&target);
+        }
+        return false;
+    };
+    if whitespace == first {
+        return false;
+    }
+    match tokens[first].token {
+        Token::Url | Token::UrlStar | Token::Email => true,
+        Token::Other => tokens[first].slice == "/",
+        Token::Identifier => {
+            let target = target_source(tokens, first, whitespace);
+            valid_interwiki_target(&target)
+        }
+        _ => false,
+    }
+}
+
+fn mark_empty_footnote_opaque_ranges(
+    tokens: &[ExtractedToken<'_>],
+    opaque_tokens: &mut [bool],
+    opaque_representatives: &mut [bool],
+) {
+    for index in 0..tokens.len() {
+        if empty_footnote_pair_at(tokens, index)
+            && tokens[index].token == Token::LeftBlock
+        {
+            mark_opaque_range(opaque_tokens, opaque_representatives, index, index + 5);
+        }
+    }
+}
+
+fn mark_link_like_opaque_ranges(
+    tokens: &[ExtractedToken<'_>],
+    opaque_tokens: &mut [bool],
+    opaque_representatives: &mut [bool],
+) {
+    for index in 0..tokens.len() {
+        match tokens[index].token {
+            Token::LeftBracket | Token::LeftBracketStar | Token::LeftBracketAnchor => {
+                if let Some(close) = bracket_close_at(tokens, index + 1)
+                    && valid_single_link_target(tokens, index, close)
+                {
+                    mark_opaque_range(
+                        opaque_tokens,
+                        opaque_representatives,
+                        index,
+                        close,
+                    );
+                }
+            }
+            Token::LeftLink | Token::LeftLinkStar => {
+                if let Some(close) = (index + 1..tokens.len()).find(|&close| {
+                    matches!(
+                        tokens[close].token,
+                        Token::RightLink | Token::ParagraphBreak | Token::InputEnd
+                    )
+                }) && tokens[close].token == Token::RightLink
+                {
+                    let interior_valid = (index + 1..close).all(|inner| {
+                        !matches!(
+                            tokens[inner].token,
+                            Token::LeftBracket
+                                | Token::LeftBracketAnchor
+                                | Token::LeftBracketStar
+                                | Token::RightBracket
+                                | Token::LeftLink
+                                | Token::LeftLinkStar
+                        )
+                    });
+                    let target_end = (index + 1..close)
+                        .find(|&inner| tokens[inner].token == Token::Pipe)
+                        .unwrap_or(close);
+                    let target = target_source(tokens, index + 1, target_end);
+                    if interior_valid
+                        && !target.is_empty()
+                        && !target.starts_with(['#', '|'])
+                    {
+                        mark_opaque_range(
+                            opaque_tokens,
+                            opaque_representatives,
+                            index,
+                            close,
+                        );
+                    }
+                }
+            }
+            Token::LeftBlockAnchor => {
+                if let Some(close) = (index + 1..tokens.len()).find(|&close| {
+                    matches!(
+                        tokens[close].token,
+                        Token::RightBlock | Token::ParagraphBreak | Token::InputEnd
+                    )
+                }) && tokens[close].token == Token::RightBlock
+                {
+                    mark_opaque_range(
+                        opaque_tokens,
+                        opaque_representatives,
+                        index,
+                        close,
+                    );
+                }
+            }
+            Token::LeftMath => {
+                if let Some(close) = (index + 1..tokens.len()).find(|&close| {
+                    matches!(
+                        tokens[close].token,
+                        Token::RightMath | Token::ParagraphBreak | Token::InputEnd
+                    )
+                }) && tokens[close].token == Token::RightMath
+                {
+                    mark_opaque_range(
+                        opaque_tokens,
+                        opaque_representatives,
+                        index,
+                        close,
+                    );
+                }
+            }
+            Token::LeftParentheses
+                if tokens.get(index + 1).is_some_and(|token| {
+                    token.token == Token::Identifier
+                        && token.slice.eq_ignore_ascii_case("bibcite")
+                }) =>
+            {
+                if let Some(close) = (index + 2..tokens.len()).find(|&close| {
+                    matches!(
+                        tokens[close].token,
+                        Token::RightParentheses | Token::ParagraphBreak | Token::InputEnd
+                    )
+                }) && tokens[close].token == Token::RightParentheses
+                {
+                    mark_opaque_range(
+                        opaque_tokens,
+                        opaque_representatives,
+                        index,
+                        close,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn opaque_inline_tokens(tokens: &[ExtractedToken<'_>]) -> (Vec<bool>, Vec<bool>) {
+    let mut opaque_tokens = vec![false; tokens.len()];
+    let mut opaque_representatives = vec![false; tokens.len()];
+    mark_raw_opaque_ranges(tokens, &mut opaque_tokens, &mut opaque_representatives);
+    mark_link_like_opaque_ranges(tokens, &mut opaque_tokens, &mut opaque_representatives);
+    mark_empty_footnote_opaque_ranges(
+        tokens,
+        &mut opaque_tokens,
+        &mut opaque_representatives,
+    );
+    for (index, token) in tokens.iter().enumerate() {
+        if matches!(token.token, Token::Url | Token::UrlStar | Token::Email) {
+            opaque_tokens[index] = true;
+            opaque_representatives[index] = true;
+        }
+    }
+    (opaque_tokens, opaque_representatives)
+}
+
 fn list_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
     block_name(tokens, index).is_some_and(|name| {
         name.eq_ignore_ascii_case("ul")
@@ -373,6 +656,7 @@ pub(crate) fn compute_wikidot_inline_markers(
     pairs: &WikidotBlockPairs,
 ) -> WikidotInlineMarkers {
     let mut markers = WikidotInlineMarkers::default();
+    let (opaque_tokens, opaque_representatives) = opaque_inline_tokens(tokens);
     let mut start = 0;
     let mut opaque = false;
     let mut after_image = false;
@@ -384,7 +668,9 @@ pub(crate) fn compute_wikidot_inline_markers(
         match classify(tokens, index, line_start, pairs) {
             TokenClass::Inert => index += 1,
             TokenClass::Opaque => {
-                opaque = true;
+                if !opaque_tokens[index] {
+                    opaque = true;
+                }
                 index += 1;
             }
             TokenClass::InlineScope(end) => index = end,
@@ -417,11 +703,13 @@ pub(crate) fn compute_wikidot_inline_markers(
                         prev_list_clean || list_clean,
                         &mut markers,
                         pairs,
+                        &opaque_tokens,
+                        &opaque_representatives,
                     );
                 }
+                opaque = false;
                 prev_list_clean = list_clean;
                 start = end;
-                opaque = false;
                 after_image = image;
                 index = end;
             }
@@ -441,6 +729,8 @@ pub(crate) fn compute_wikidot_inline_markers(
                 prev_list_clean,
                 &mut markers,
                 pairs,
+                &opaque_tokens,
+                &opaque_representatives,
             );
         }
     }
@@ -763,6 +1053,7 @@ impl ChunkScan<'_, '_> {
 
 /// `image_bounded`: the chunk ends or starts at an aligned image, where the
 /// legacy inline parser would otherwise pair markers across the image.
+#[allow(clippy::too_many_arguments)]
 fn scan_chunk(
     tokens: &[ExtractedToken<'_>],
     range: Range<usize>,
@@ -771,6 +1062,8 @@ fn scan_chunk(
     list_clean: bool,
     markers: &mut WikidotInlineMarkers,
     pairs: &WikidotBlockPairs,
+    opaque_tokens: &[bool],
+    opaque_representatives: &[bool],
 ) {
     if block_structure_barrier {
         let mut marker_positions: Vec<usize> = Vec::new();
@@ -823,7 +1116,12 @@ fn scan_chunk(
     let mut removed = vec![false; range.len()];
     let mut delegated = vec![false; range.len()];
     for (offset, token) in tokens[range.clone()].iter().enumerate() {
-        if is_marker(token.token) && pairs.in_footnote_body_range(token.span.start) {
+        let index = range.start + offset;
+        if (opaque_tokens[index] && !opaque_representatives[index])
+            || (is_marker(token.token)
+                && (pairs.in_footnote_body_range(token.span.start)
+                    || opaque_tokens[index]))
+        {
             removed[offset] = true;
             delegated[offset] = true;
         }

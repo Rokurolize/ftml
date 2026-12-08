@@ -247,6 +247,8 @@ pub enum Element<'t> {
         /// compatibility wrappers, not authored collapsible attributes.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         wikidot_label_spans: Vec<AttributeMap<'t>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wikidot_bottom_label_spans: Option<Vec<AttributeMap<'t>>>,
         /// Inline scopes that were pending when this collapsible opened in
         /// the Wikidot layout materialise as its first children, before the
         /// folded handle.
@@ -893,6 +895,7 @@ impl<'t> Element<'t> {
                 elements,
                 unfolded_tail_start,
                 wikidot_label_spans,
+                wikidot_bottom_label_spans,
                 wikidot_block_open_elements,
                 attributes,
                 start_open,
@@ -907,6 +910,9 @@ impl<'t> Element<'t> {
                     .iter()
                     .map(AttributeMap::to_owned)
                     .collect(),
+                wikidot_bottom_label_spans: wikidot_bottom_label_spans
+                    .as_ref()
+                    .map(|spans| spans.iter().map(AttributeMap::to_owned).collect()),
                 wikidot_block_open_elements: elements_to_owned(
                     wikidot_block_open_elements,
                 ),

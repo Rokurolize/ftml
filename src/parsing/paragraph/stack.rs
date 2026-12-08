@@ -1957,11 +1957,16 @@ impl<'t> ParagraphStack<'t> {
             )
             && self.current.is_empty()
             && !paragraph_break_separated
-            && matches!(
-                self.finished.last(),
-                Some(Element::Container(container))
-                    if matches!(container.ctype(), ContainerType::Align(_))
-            )
+            && self.finished.last().is_some_and(|last| {
+                matches!(
+                    last,
+                    Element::Container(container)
+                        if matches!(
+                            container.ctype(),
+                            ContainerType::Align(_) | ContainerType::Note
+                        )
+                ) || matches!(last, Element::Collapsible { .. })
+            })
         {
             self.finished.push(Element::LineBreak);
         }
@@ -1979,6 +1984,9 @@ impl<'t> ParagraphStack<'t> {
                 self.finished.last(),
                 Some(Element::Partial(PartialElement::WikidotBlockClose(
                     WikidotBlockCloseKind::Align { .. }
+                        | WikidotBlockCloseKind::Note { .. }
+                        | WikidotBlockCloseKind::Collapsible { .. }
+                        | WikidotBlockCloseKind::CollapsibleCrossedBottom { .. }
                 )))
             )
         {

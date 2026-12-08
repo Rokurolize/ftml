@@ -1282,6 +1282,15 @@ fn wikidot_block_has_physical_line_ownership(
         return true;
     }
 
+    if block.kind == BlockKind::TabView
+        && (parser.in_wikidot_collapsible()
+            || parser.body_end_boundary_accepts("tab")
+            || matches!(parent_rule.name(), "block-collapsible" | "block-tab"))
+        && wikidot_tabview_follows_collapsible_or_tab_head(source, opener_start)
+    {
+        return true;
+    }
+
     // In a delayed (List) fragment, the input's first line is a partial
     // line by construction, and a head on it keeps its ownership
     // (wikidot_code_list_mode_keeps_its_existing_inline_owner). A head
@@ -1297,4 +1306,45 @@ fn wikidot_block_has_physical_line_ownership(
     }
 
     false
+}
+
+fn wikidot_tabview_follows_collapsible_or_tab_head(
+    source: &[u8],
+    opener_start: usize,
+) -> bool {
+    let line_start = source[..opener_start]
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |index| index + 1);
+    let mut pos = line_start;
+    while pos < opener_start && source[pos] == b'>' {
+        pos += 1;
+        if pos < opener_start && source[pos] == b' ' {
+            pos += 1;
+        }
+    }
+    let mut matched = false;
+    while pos < opener_start {
+        let rest = &source[pos..opener_start];
+        if !rest.starts_with(b"[[") {
+            return false;
+        }
+        let Some(close_rel) = rest.windows(2).position(|pair| pair == b"]]") else {
+            return false;
+        };
+        let inner = &rest[2..close_rel];
+        let name_end = inner
+            .iter()
+            .position(|byte| byte.is_ascii_whitespace())
+            .unwrap_or(inner.len());
+        let name = &inner[..name_end];
+        if !(name.eq_ignore_ascii_case(b"collapsible")
+            || name.eq_ignore_ascii_case(b"tab"))
+        {
+            return false;
+        }
+        pos += close_rel + 2;
+        matched = true;
+    }
+    matched && pos == opener_start
 }

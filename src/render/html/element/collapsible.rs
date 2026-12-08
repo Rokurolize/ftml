@@ -26,6 +26,7 @@ pub struct Collapsible<'a> {
     pub(super) elements: &'a [Element<'a>],
     pub(super) unfolded_tail_start: Option<usize>,
     pub(super) wikidot_label_spans: &'a [AttributeMap<'a>],
+    pub(super) wikidot_bottom_label_spans: Option<&'a [AttributeMap<'a>]>,
     pub(super) wikidot_block_open_elements: &'a [Element<'a>],
     pub(super) attributes: &'a AttributeMap<'a>,
     pub(super) start_open: bool,
@@ -58,6 +59,7 @@ pub fn render_collapsible(ctx: &mut HtmlContext, collapsible: Collapsible) {
         elements,
         unfolded_tail_start,
         wikidot_label_spans,
+        wikidot_bottom_label_spans,
         wikidot_block_open_elements,
         attributes,
         start_open,
@@ -88,6 +90,7 @@ pub fn render_collapsible(ctx: &mut HtmlContext, collapsible: Collapsible) {
                 elements,
                 unfolded_tail,
                 wikidot_label_spans,
+                wikidot_bottom_label_spans,
                 wikidot_block_open_elements,
                 CollapsibleLabels {
                     start_open,
@@ -126,6 +129,7 @@ fn render_collapsible_wikidot(
     elements: &[Element],
     unfolded_tail: &[Element],
     label_spans: &[AttributeMap],
+    bottom_label_spans: Option<&[AttributeMap]>,
     block_open_elements: &[Element],
     labels: CollapsibleLabels,
 ) {
@@ -176,7 +180,11 @@ fn render_collapsible_wikidot(
                     render_elements(ctx, unfolded_tail);
 
                     if show_bottom {
-                        render_wikidot_hide_link(ctx, hide_text, label_spans);
+                        render_wikidot_hide_link(
+                            ctx,
+                            hide_text,
+                            bottom_label_spans.unwrap_or(label_spans),
+                        );
                     }
                 });
         });

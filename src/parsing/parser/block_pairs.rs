@@ -1974,6 +1974,10 @@ impl<'a, 't> Scanner<'a, 't> {
                     && !(kind == WikidotBlockKind::Note
                         && self.bare_note_head_trailing_break(head_index))
                     && (self.followed_by_break(head.head_end)
+                        || (kind == WikidotBlockKind::Note
+                            && self
+                                .read_kind_closer(head.head_end, WikidotBlockKind::Tab)
+                                .is_some())
                         || (kind == WikidotBlockKind::Div
                             && self.index.surplus_div_heads.contains(&head_index)))
             }
@@ -2005,6 +2009,44 @@ impl<'a, 't> Scanner<'a, 't> {
             }
         }
         true
+    }
+
+    fn tabview_line_prefix_clean(&self, index: usize) -> bool {
+        if self.line_prefix_clean(index) {
+            return true;
+        }
+        let line = self.index.line_of[index];
+        let mut pos = self.index.line_first[line];
+        let mut previous_quote = false;
+        while pos < index {
+            match self.tokens[pos].token {
+                Token::Quote => {
+                    previous_quote = true;
+                    pos += 1;
+                }
+                Token::InputStart => pos += 1,
+                Token::Whitespace if previous_quote && self.tokens[pos].slice == " " => {
+                    previous_quote = false;
+                    pos += 1;
+                }
+                Token::LeftBlock => {
+                    let Some(head) = self.read_head(pos, false) else {
+                        return false;
+                    };
+                    if !matches!(
+                        self.classify(&head),
+                        Some(BlockKind::Collapsible | BlockKind::Tab)
+                    ) || head.head_end > index
+                    {
+                        return false;
+                    }
+                    previous_quote = false;
+                    pos = head.head_end;
+                }
+                _ => return false,
+            }
+        }
+        pos == index
     }
 
     fn line_head_indented(&self, index: usize) -> bool {
@@ -3184,7 +3226,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
             }
             Some(WikidotBlockKind::TabView) => {
-                if self.tabview_banned(i) || !self.line_prefix_clean(i) {
+                if self.tabview_banned(i) || !self.tabview_line_prefix_clean(i) {
                     return head.head_end;
                 }
                 if let Some(measure) = self.measure_tabview(i, &head, end, depth) {
@@ -3484,17 +3526,17 @@ impl<'a, 't> Scanner<'a, 't> {
         for (start, end) in spans {
             self.walk_range(start, end, depth + 1, &mut tabview_events);
         }
-        let kept = Self::forward_unmatched_block_closers(tabview_events, events);
+        let kept = Self::forward_unmatched_block_events(tabview_events, events);
         self.pair_events(kept);
     }
 
-    fn forward_unmatched_block_closers(
+    fn forward_unmatched_block_events(
         child_events: Vec<Event>,
         outer_events: &mut Vec<Event>,
     ) -> Vec<Event> {
-        let mut open_depth = [0usize; 7];
-        let mut kept = Vec::with_capacity(child_events.len());
-        for event in child_events {
+        let mut open_stacks: [Vec<usize>; 7] = Default::default();
+        let mut forward = vec![false; child_events.len()];
+        for (idx, event) in child_events.iter().enumerate() {
             let kind_idx = match event.kind {
                 WikidotBlockKind::Div => Some(0),
                 WikidotBlockKind::Collapsible => Some(1),
@@ -3505,17 +3547,26 @@ impl<'a, 't> Scanner<'a, 't> {
                 WikidotBlockKind::AlignJustify => Some(6),
                 _ => None,
             };
-            if let Some(idx) = kind_idx {
+            if let Some(kind_slot) = kind_idx {
                 if !event.is_close {
-                    open_depth[idx] += 1;
-                } else if open_depth[idx] > 0 {
-                    open_depth[idx] -= 1;
-                } else {
-                    outer_events.push(event);
-                    continue;
+                    open_stacks[kind_slot].push(idx);
+                } else if open_stacks[kind_slot].pop().is_none() {
+                    forward[idx] = true;
                 }
             }
-            kept.push(event);
+        }
+        for stack in open_stacks.into_iter().skip(1) {
+            for idx in stack {
+                forward[idx] = true;
+            }
+        }
+        let mut kept = Vec::with_capacity(child_events.len());
+        for (idx, event) in child_events.into_iter().enumerate() {
+            if forward[idx] {
+                outer_events.push(event);
+            } else {
+                kept.push(event);
+            }
         }
         kept
     }
@@ -4087,7 +4138,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 // only its head is skipped. An unformed inner view's first
                 // tab closer then ends the enclosing tab, as live does
                 // (muse-probe-tvp-o5; BRIEF-TVP (16)).
-                if self.tabview_banned(j) || !self.line_prefix_clean(j) {
+                if self.tabview_banned(j) || !self.tabview_line_prefix_clean(j) {
                     return Some(head.head_end);
                 }
                 match self.measure_tabview(j, &head, limit, depth + 1) {

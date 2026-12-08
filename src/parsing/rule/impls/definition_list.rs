@@ -990,6 +990,7 @@ fn wikidot_literal_key_opener(token: Token) -> bool {
             | Token::LeftMonospace
             | Token::Color
             | Token::LeftBracket
+            | Token::LeftBlockAnchor
             | Token::LeftMath
     )
 }

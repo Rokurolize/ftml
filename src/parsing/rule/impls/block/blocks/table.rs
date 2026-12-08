@@ -2177,12 +2177,13 @@ fn trim_cell_paragraph(elements: &mut Vec<Element<'_>>, keep_trailing_break: boo
 }
 
 fn trim_cell_whitespace(elements: &mut Vec<Element<'_>>) {
-    let skippable = |element: &Element<'_>| {
-        element.is_whitespace()
-            || matches!(
-                element,
-                Element::Delayed(delayed) if delayed.is_suppression_seam()
-            )
+    let skippable = |element: &Element<'_>| match element {
+        Element::LineBreak => true,
+        Element::Text(text) => text.chars().all(|character| {
+            matches!(character, ' ' | '\t' | '\n' | '\r' | '\0' | '\u{000b}')
+        }),
+        Element::Delayed(delayed) => delayed.is_suppression_seam(),
+        _ => false,
     };
     let start = elements
         .iter()

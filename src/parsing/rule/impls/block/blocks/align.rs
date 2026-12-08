@@ -833,4 +833,83 @@ mod tests {
             "<div style=\"text-align: center;\"><div style=\"text-align: center;\"><p><span><br /></span></p><div style=\"text-align: center;\"><span><br />\n<br /></span><h1 id=\"toc0\"><span><span>h</span></span></h1></div><br />\n</div></div>",
         );
     }
+
+    #[test]
+    fn wikidot_unaligned_image_before_heading_stays_bare_in_align_and_div() {
+        // Pinned against live Wikidot sandbox page
+        // `sandbox-for-codex/ftml-2408-align-img-20261208-115236-28b7dcb2`
+        // (rev 0 / 1548880107).
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source| {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{errors:?}");
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[[=]]\n[[image http://example.com/a.jpg]]\n\n++++ h\n\n[[/=]]"),
+            "<div style=\"text-align: center;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"> <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render("[[=]]\n[[image http://example.com/a.jpg]]\n++++ h\n[[/=]]"),
+            "<div style=\"text-align: center;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"><h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render("[[>]]\n[[image http://example.com/a.jpg]]\n\n++++ h\n\n[[/>]]"),
+            "<div style=\"text-align: right;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"> <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render("[[<]]\n[[image http://example.com/a.jpg]]\n\n++++ h\n\n[[/<]]"),
+            "<div style=\"text-align: left;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"> <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render("[[==]]\n[[image http://example.com/a.jpg]]\n\n++++ h\n\n[[/==]]"),
+            "<div style=\"text-align: justify;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"> <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render("[[div]]\n[[image http://example.com/a.jpg]]\n\n++++ h\n\n[[/div]]"),
+            "<div><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"> <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render(
+                "[[=]]\ncaption [[image http://example.com/a.jpg]]\n\n++++ h\n\n[[/=]]",
+            ),
+            "<div style=\"text-align: center;\">caption <img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"> <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render(
+                "[[=]]\n[[image http://example.com/a.jpg]]\n\n[[image http://example.com/b.jpg]]\n\n++++ h\n\n[[/=]]",
+            ),
+            "<div style=\"text-align: center;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"><img src=\"http://example.com/b.jpg\" alt=\"b.jpg\" class=\"image\"> <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render(
+                "[[=]]\n[[image http://example.com/a.jpg link=\"http://example.com\"]]\n\n++++ h\n\n[[/=]]",
+            ),
+            "<div style=\"text-align: center;\"><a href=\"http://example.com\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"></a> <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        assert_eq!(
+            render(
+                "[[=]]\n[[image http://example.com/a.jpg]]\ncaption\n\n++++ h\n\n[[/=]]",
+            ),
+            "<div style=\"text-align: center;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"><br />\ncaption <h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+        // Controls: image before paragraph / HR stays bare, while plain text
+        // before heading still wraps in `<p>`.
+        assert_eq!(
+            render("[[=]]\n[[image http://example.com/a.jpg]]\n\nhello\n\n[[/=]]"),
+            "<div style=\"text-align: center;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"> <p>hello</p></div>",
+        );
+        assert_eq!(
+            render("[[=]]\n[[image http://example.com/a.jpg]]\n\n----\n\n[[/=]]"),
+            "<div style=\"text-align: center;\"><img src=\"http://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\"> <hr></div>",
+        );
+        assert_eq!(
+            render("[[=]]\nhello\n\n++++ h\n\n[[/=]]"),
+            "<div style=\"text-align: center;\"><p>hello</p><h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+    }
 }

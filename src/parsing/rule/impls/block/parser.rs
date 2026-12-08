@@ -11532,6 +11532,22 @@ where
                         }
                         if current.token == Token::LeftBlock
                             && let Some((range, head_closed)) =
+                                if block_rule.kind == BlockKind::Collapsible {
+                                    self.try_consume_collapsible_head_size()?
+                                } else {
+                                    None
+                                }
+                        {
+                            elisions.push(range.clone());
+                            footnote_elisions.push(range);
+                            if head_closed {
+                                head_terminated = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        if current.token == Token::LeftBlock
+                            && let Some((range, head_closed)) =
                                 self.try_consume_collapsible_head_footnote()?
                         {
                             elisions.push(range.clone());
@@ -11763,6 +11779,52 @@ where
             self.step()?;
         }
         Ok(Some((start..self.current().span.start, head_closed)))
+    }
+
+    fn try_consume_collapsible_head_size(
+        &mut self,
+    ) -> Result<Option<(std::ops::Range<usize>, bool)>, ParseError> {
+        if self.current().token != Token::LeftBlock {
+            return Ok(None);
+        }
+        let start = self.current().span.start;
+        let scan = self.wikidot_size_opener_scan(start);
+        if !scan.valid() || scan.demoted() {
+            return Ok(None);
+        }
+        let Some(end) = scan.block_end() else {
+            return Ok(None);
+        };
+        let source = self.full_text().inner();
+        if end <= start || end > source.len() || source[start..end].contains("\"]]") {
+            return Ok(None);
+        }
+        let mut probe = self.clone();
+        while probe.current().span.start < end && probe.current().token != Token::InputEnd
+        {
+            if probe.current().span.end > end {
+                break;
+            }
+            probe.step()?;
+        }
+        if probe.current().token == Token::InputEnd {
+            return Ok(None);
+        }
+        let mut head_closed = false;
+        if probe.current().span.start < end && probe.current().span.end > end {
+            let remaining = probe.current().span.end - end;
+            if remaining == 1 && probe.current().token == Token::RightLink {
+                probe.step()?;
+                if probe.current().token == Token::RightBracket {
+                    probe.step()?;
+                    head_closed = true;
+                }
+            } else {
+                return Ok(None);
+            }
+        }
+        self.update(&probe);
+        Ok(Some((start..end, head_closed)))
     }
 
     pub fn get_head_name_map(

@@ -122,7 +122,7 @@ pub(crate) struct WikidotSizeOpenerScan {
 }
 
 impl WikidotSizeOpenerScan {
-    fn block_end(self) -> Option<usize> {
+    pub(crate) fn block_end(self) -> Option<usize> {
         self.block_end
     }
 
@@ -130,11 +130,11 @@ impl WikidotSizeOpenerScan {
         self.shadow_status
     }
 
-    fn demoted(self) -> bool {
+    pub(crate) fn demoted(self) -> bool {
         self.demoted
     }
 
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         self.valid
     }
 }

@@ -5725,7 +5725,11 @@ fn flush_root_pending<'t>(
             after_collapsible: matches!(output.last(), Some(Element::Collapsible { .. })),
         },
     );
-    drop_segment_trailing_space(&mut sequence);
+    let keep_space_before_collapsible = matches!(next, Some(Element::Collapsible { .. }))
+        && sequence.iter().any(element_has_real_content);
+    if !keep_space_before_collapsible {
+        drop_segment_trailing_space(&mut sequence);
+    }
     if crossed_close_abuts_list
         && let Some(Element::Container(tail)) = sequence.first_mut()
         && matches!(tail.ctype(), ContainerType::Span | ContainerType::Size)

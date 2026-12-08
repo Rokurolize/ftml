@@ -3306,6 +3306,10 @@ impl<'t> ParagraphStack<'t> {
         self.paragraph_break_since_element = true;
     }
 
+    pub(crate) fn mark_paragraph_break(&mut self) {
+        self.paragraph_break_since_element = true;
+    }
+
     fn unwrap_bare_bold_before_explicit_list(&mut self) {
         if !self.wikidot {
             return;

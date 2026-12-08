@@ -35,7 +35,7 @@ use crate::parsing::{
 };
 use crate::tree::{
     AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement, Tab,
-    TabViewItem,
+    TabViewItem, WikidotBlockShell,
 };
 
 const MAX_BLOCKQUOTE_DEPTH: usize = 128;
@@ -45,14 +45,23 @@ enum QuoteRowKind {
     #[default]
     Content,
     EmptySpaced,
+    EmptySpacePadded,
     ControlOnly,
 }
 
 impl QuoteRowKind {
-    fn from_flags(empty_spaced: bool, control_only: bool) -> Self {
+    fn from_flags(
+        empty_spaced: bool,
+        empty_space_padded: bool,
+        control_only: bool,
+    ) -> Self {
+        debug_assert!(!(empty_spaced && empty_space_padded));
         debug_assert!(!(empty_spaced && control_only));
+        debug_assert!(!(empty_space_padded && control_only));
         if empty_spaced {
             Self::EmptySpaced
+        } else if empty_space_padded {
+            Self::EmptySpacePadded
         } else if control_only {
             Self::ControlOnly
         } else {
@@ -62,6 +71,10 @@ impl QuoteRowKind {
 
     fn is_empty_spaced(self) -> bool {
         self == Self::EmptySpaced
+    }
+
+    fn is_empty_space_padded(self) -> bool {
+        self == Self::EmptySpacePadded
     }
 
     fn is_control_only(self) -> bool {
@@ -1523,6 +1536,11 @@ fn try_consume_fn<'r, 't>(
         }
         let empty_spaced_row =
             row_is_empty && spaced_after_marker && single_space_after_marker;
+        let empty_space_padded_row = row_is_empty
+            && !retained_empty_quote
+            && !consumed_past_line
+            && spaced_after_marker
+            && !single_space_after_marker;
         if row_is_empty
             && !retained_empty_quote
             && (consumed_past_line || !spaced_after_marker)
@@ -1770,7 +1788,11 @@ fn try_consume_fn<'r, 't>(
             split.rows.push((
                 depth,
                 NativeQuoteRow {
-                    kind: QuoteRowKind::from_flags(empty_spaced_row, false),
+                    kind: QuoteRowKind::from_flags(
+                        empty_spaced_row,
+                        empty_space_padded_row,
+                        false,
+                    ),
                     indent: row_indent,
                     source_line,
                     ..NativeQuoteRow::content(elements, paragraph_safe)
@@ -1893,7 +1915,11 @@ fn try_consume_fn<'r, 't>(
             elements,
             paragraph_safe,
             paragraph_split,
-            kind: QuoteRowKind::from_flags(empty_spaced_row, control_only_row),
+            kind: QuoteRowKind::from_flags(
+                empty_spaced_row,
+                empty_space_padded_row,
+                control_only_row,
+            ),
             indent: row_indent,
             source_line,
             boundary: QuoteRowBoundary {
@@ -2778,6 +2804,10 @@ fn demote_ungrounded_indented_list_rows(
             DepthItem::Item(mut row) => {
                 if row.kind.is_empty_spaced() {
                     previous_grounded = false;
+                } else if row.kind.is_empty_space_padded() {
+                    // Space-padded blank quote lines (`>  `) do not split a
+                    // native list run on live Wikidot, so preserve list
+                    // grounding across them.
                 } else if native_list_element(&mut row).is_some() {
                     if row.indent == 0 {
                         previous_grounded = true;
@@ -2910,6 +2940,20 @@ fn merge_adjacent_native_list_rows(
                     && (merge_native_list_rows(previous, &mut row)
                         || merge_native_definition_list_rows(previous, &mut row))
                 {
+                    continue;
+                }
+                if !row.kind.is_empty_space_padded()
+                    && let Some(prev_index) = merged.iter().rposition(|item| {
+                        !matches!(
+                            item,
+                            DepthItem::Item(r) if r.kind.is_empty_space_padded()
+                        )
+                    })
+                    && prev_index + 1 < merged.len()
+                    && let Some(DepthItem::Item(previous)) = merged.get_mut(prev_index)
+                    && merge_native_list_rows(previous, &mut row)
+                {
+                    merged.truncate(prev_index + 1);
                     continue;
                 }
                 merged.push(DepthItem::Item(row));
@@ -3510,6 +3554,9 @@ fn push_native_quote_row<'t>(
     if row.kind.is_empty_spaced() {
         stack.pop_line_break();
         stack.end_paragraph();
+        if wikidot {
+            stack.mark_paragraph_break();
+        }
         stack.mark_wikidot_simple_table_boundary();
         stack.record_next_element_line_start(true);
         return;
@@ -3530,8 +3577,17 @@ fn push_native_quote_row<'t>(
                 if matches!(container.ctype(), ContainerType::Align(_))
         )
     });
+    let alignment_open_block = wikidot
+        && row.elements.iter().any(|element| {
+            matches!(
+                element,
+                Element::Partial(PartialElement::WikidotBlockOpen(
+                    WikidotBlockShell::Align { .. }
+                ))
+            )
+        });
     let note_block = row_has_note(&row.elements);
-    if wikidot && alignment_block {
+    if wikidot && (alignment_block || alignment_open_block) {
         stack.ensure_wikidot_trailing_line_break();
     }
     let empty_list_break_row = wikidot
@@ -3558,6 +3614,7 @@ fn push_native_quote_row<'t>(
     if wikidot
         && block_row
         && !alignment_block
+        && !alignment_open_block
         && !row.boundary.residual_block
         && !empty_list_break_row
         && !explicit_list_row

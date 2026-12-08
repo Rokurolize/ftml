@@ -11468,17 +11468,10 @@ where
                         break;
                     }
                     if current.token == Token::RightBlock {
-                        if !(same_line && in_quote) {
-                            break;
-                        }
-                        self.step()?;
-                        continue;
+                        break;
                     }
                     if matches!(current.token, Token::LineBreak | Token::ParagraphBreak) {
                         break;
-                    }
-                    if current.token == Token::DoubleQuote {
-                        in_quote = !in_quote;
                     }
                     if block_rule.kind == BlockKind::Image
                         && wikidot_head_at_footnote(self)

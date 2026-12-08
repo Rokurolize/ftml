@@ -890,10 +890,11 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
         rewrite_bibliography_first_dash_line(text);
     }
 
-    join_continued_lines(text, &mut buffer, wikidot_compatibility);
+    let date_head_continuations =
+        join_continued_lines(text, &mut buffer, wikidot_compatibility);
 
     if wikidot_compatibility {
-        invalidate_wikidot_continued_date_heads(text);
+        invalidate_wikidot_continued_date_heads(text, &date_head_continuations);
         if STRIP_DOCUMENT_LEADING_WHITESPACE.get() {
             preserve_wikidot_document_indentation_barrier(text);
         }
@@ -2114,11 +2115,20 @@ fn comment_opener_split_across_join(buffer: &str, rest: &str) -> Option<usize> {
     })
 }
 
-fn invalidate_wikidot_continued_date_heads(text: &mut String) {
+fn invalidate_wikidot_continued_date_heads(
+    text: &mut String,
+    date_head_continuations: &[usize],
+) {
+    if date_head_continuations.is_empty() {
+        return;
+    }
     let mut insertions = Vec::new();
     for range in crate::preproc::typography::wikidot_date_head_ranges(text) {
         let head = &text[range.clone()];
-        if !head.contains('\u{0001}') {
+        if !date_head_continuations
+            .iter()
+            .any(|offset| range.contains(offset))
+        {
             continue;
         }
         let bytes = head.as_bytes();
@@ -2148,10 +2158,11 @@ fn join_continued_lines(
     text: &mut String,
     buffer: &mut String,
     wikidot_compatibility: bool,
-) {
+) -> Vec<usize> {
     if !text.contains("\\\n") {
-        return;
+        return Vec::new();
     }
+    let mut date_head_continuations = Vec::new();
 
     let raw_body_ranges = if wikidot_compatibility {
         let mut ranges = wikidot_math_body_ranges(text);
@@ -2261,6 +2272,7 @@ fn join_continued_lines(
             } else if wikidot_compatibility && in_date_head && !in_html_body {
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));
+                date_head_continuations.push(buffer.len());
                 buffer.push('\u{0001}');
             } else if wikidot_compatibility
                 && (wikidot_continued_literal_block_opener(&text[index + 1..])
@@ -2300,6 +2312,7 @@ fn join_continued_lines(
     }
 
     std::mem::swap(text, buffer);
+    date_head_continuations
 }
 
 fn wikidot_continued_block_at_column_zero(text: &str) -> bool {

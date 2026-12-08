@@ -1,0 +1,15 @@
+[[date 1700000000 format="%Y""]]
+
+[[date 1700000000 format="%Y""%m"]]
+
+[[date 1700000000 format="%Y"""]]
+
+[[date 1700000000 format="%Y"a"]]
+
+[[date 1700000000 format="%Y]]%m"]]
+
+[[date 1700000000 format="%Y]]
+
+[[date 1700000000 format="%Y"" tz="+02:00"]]
+
+[[date 1700000000 format="%Y%m"]]

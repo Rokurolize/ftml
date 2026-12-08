@@ -440,3 +440,51 @@ fn literal_and_runtime_error_outputs_survive_the_full_pipeline() {
     assert!(text.contains("OMEGA_AFTER"), "{text}");
     assert_eq!(html.matches("<blockquote>").count(), 1, "{html}");
 }
+
+#[test]
+fn expr_comparison_unary_and_trailing_operators_match_live_wikidot() {
+    for (source, expected) in [
+        ("[[#expr 1<+ 2]]", "<p>true</p>"),
+        ("[[#expr 1<+2]]", "<p>true</p>"),
+        ("[[#expr 1 < +2]]", "<p>true</p>"),
+        ("[[#expr 1<- 2]]", "<p>false</p>"),
+        ("[[#expr 1>+ 2]]", "<p>false</p>"),
+        ("[[#expr 1==+ 2]]", "<p>false</p>"),
+        ("[[#expr 1<=+ 2]]", "<p>true</p>"),
+        (
+            "[[#expr 1 + 2>]]",
+            "<p>run-time error: too few parameters for operator &quot;&gt;&quot; (2 -&gt; 1)</p>",
+        ),
+        (
+            "[[#expr 1 + 2<]]",
+            "<p>run-time error: too few parameters for operator &quot;&lt;&quot; (2 -&gt; 1)</p>",
+        ),
+        (
+            "[[#expr 1 + 2==]]",
+            "<p>run-time error: too few parameters for operator &quot;==&quot; (2 -&gt; 1)</p>",
+        ),
+        (
+            "[[#expr 1 + 2!=]]",
+            "<p>run-time error: too few parameters for operator &quot;!=&quot; (2 -&gt; 1)</p>",
+        ),
+        (
+            "[[#expr 1 + 2>=]]",
+            "<p>run-time error: too few parameters for operator &quot;&gt;=&quot; (2 -&gt; 1)</p>",
+        ),
+        (
+            "[[#expr 1 + 2<=]]",
+            "<p>run-time error: too few parameters for operator &quot;&lt;=&quot; (2 -&gt; 1)</p>",
+        ),
+        (
+            "[[#expr 1 + 2+]]",
+            "<p>run-time error: too few parameters for operator &quot;+&quot; (2 -&gt; 1)</p>",
+        ),
+        ("[[#expr 1 < 2]]", "<p>true</p>"),
+        ("[[#expr + 2]]", "<p>2</p>"),
+        ("[[#expr 1 + + 2]]", "<p>3</p>"),
+        ("[[#expr 1 < (+ 2)]]", "<p>true</p>"),
+    ] {
+        let (_, html) = render(source);
+        assert_eq!(html, expected, "{source:?}");
+    }
+}

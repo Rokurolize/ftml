@@ -65,6 +65,12 @@ pub(crate) fn is_marker(token: Token) -> bool {
     )
 }
 
+fn comma_run_token(token: &ExtractedToken<'_>) -> bool {
+    token.token == Token::Other
+        && token.slice.len() >= 3
+        && token.slice.bytes().all(|byte| byte == b',')
+}
+
 enum TokenClass {
     Inert,
     Opaque,
@@ -1144,6 +1150,27 @@ fn scan_chunk(
     );
     pair_monospace(&mut scan);
     pair_symmetric(&mut scan, Token::Superscript, InlineFormatKind::Superscript);
+    let visible_comma_run = tokens[range.clone()]
+        .iter()
+        .enumerate()
+        .any(|(offset, token)| !scan.delegated[offset] && comma_run_token(token));
+    let visible_subscript =
+        tokens[range.clone()]
+            .iter()
+            .enumerate()
+            .any(|(offset, token)| {
+                !scan.delegated[offset] && token.token == Token::Subscript
+            });
+    let delegate_comma_run_subscripts = visible_comma_run && visible_subscript;
+    if delegate_comma_run_subscripts {
+        for offset in 0..range.len() {
+            let index = range.start + offset;
+            if tokens[index].token == Token::Subscript && !scan.delegated[offset] {
+                scan.remove(index);
+                scan.delegate(index);
+            }
+        }
+    }
     pair_symmetric(&mut scan, Token::Subscript, InlineFormatKind::Subscript);
 
     let mut kinds: Vec<Token> = Vec::new();

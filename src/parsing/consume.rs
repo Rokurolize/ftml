@@ -1955,16 +1955,28 @@ fn can_consume_as_text_token<'r, 't>(parser: &Parser<'r, 't>) -> bool {
         }
 
         Token::Underline => {
-            matches!(
-                parser.look_ahead(0).map(|token| token.token),
-                Some(Token::Whitespace | Token::LeftBlockEnd)
-            )
+            let next = parser.look_ahead(0).map(|token| token.token);
+            next == Some(Token::LeftBlockEnd)
+                || (next == Some(Token::Whitespace)
+                    && !(parser.settings().layout.legacy()
+                        && parser.remaining().split_first().is_some_and(
+                            |(first, rest)| {
+                                crate::parsing::rule::impls::inline_delimiter::is_wikidot_underscore_break(
+                                    first, rest,
+                                )
+                            },
+                        )))
         }
 
-        Token::Bold | Token::Italics | Token::Superscript | Token::Subscript => matches!(
-            parser.look_ahead(0).map(|token| token.token),
-            Some(Token::Whitespace)
-        ),
+        Token::Bold | Token::Italics | Token::Superscript | Token::Subscript => {
+            parser.look_ahead(0).map(|token| token.token) == Some(Token::Whitespace)
+                && !(parser.settings().layout.legacy()
+                    && parser.remaining().split_first().is_some_and(|(first, rest)| {
+                        crate::parsing::rule::impls::inline_delimiter::is_wikidot_underscore_break(
+                            first, rest,
+                        )
+                    }))
+        }
 
         Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight => {
             !parser.start_of_line()

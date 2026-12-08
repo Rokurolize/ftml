@@ -674,6 +674,7 @@ fn chunk_scan_pairs(
     let mut scan = ChunkScan {
         tokens,
         removed: vec![false; barrier - chunk_start],
+        delegated: vec![false; barrier - chunk_start],
         range: chunk_start..barrier,
         pairs: Vec::new(),
     };
@@ -701,6 +702,7 @@ struct ChunkScan<'a, 't> {
     tokens: &'a [ExtractedToken<'t>],
     range: Range<usize>,
     removed: Vec<bool>,
+    delegated: Vec<bool>,
     pairs: Vec<Pair>,
 }
 
@@ -711,6 +713,10 @@ impl ChunkScan<'_, '_> {
 
     fn remove(&mut self, index: usize) {
         self.removed[index - self.range.start] = true;
+    }
+
+    fn delegate(&mut self, index: usize) {
+        self.delegated[index - self.range.start] = true;
     }
 
     fn next_visible(&self, index: usize) -> Option<usize> {
@@ -725,6 +731,16 @@ impl ChunkScan<'_, '_> {
 
     fn is_space(&self, index: Option<usize>) -> bool {
         index.is_none_or(|index| self.tokens[index].token == Token::Whitespace)
+    }
+
+    fn is_opener_space(&self, index: Option<usize>) -> bool {
+        index.is_none_or(|index| {
+            self.tokens[index].token == Token::Whitespace
+                && !crate::parsing::rule::impls::inline_delimiter::is_wikidot_underscore_break(
+                    &self.tokens[index],
+                    &self.tokens[index + 1..],
+                )
+        })
     }
 }
 
@@ -789,6 +805,7 @@ fn scan_chunk(
     let mut scan = ChunkScan {
         tokens,
         removed: vec![false; range.len()],
+        delegated: vec![false; range.len()],
         range: range.clone(),
         pairs: Vec::new(),
     };
@@ -811,7 +828,7 @@ fn scan_chunk(
     let mut marker_count = 0;
     let mut removed_count = 0;
     for (offset, token) in tokens[range.clone()].iter().enumerate() {
-        if !is_marker(token.token) {
+        if !is_marker(token.token) || scan.delegated[offset] {
             continue;
         }
         if scan.removed[offset] {
@@ -833,7 +850,7 @@ fn scan_chunk(
     }
 
     for (offset, token) in tokens[range.clone()].iter().enumerate() {
-        if is_marker(token.token) {
+        if is_marker(token.token) && !scan.delegated[offset] {
             let index = range.start + offset;
             if scan.removed[offset]
                 && removed_bold_kept_for_footnote_rule(tokens, &range, &scan, index)
@@ -929,7 +946,7 @@ fn pair_symmetric(scan: &mut ChunkScan<'_, '_>, token: Token, kind: InlineFormat
             continue;
         }
         let first_candidate = slot + 1 + usize::from(adjacent);
-        let close = if scan.is_space(next) {
+        let close = if scan.is_opener_space(next) {
             None
         } else {
             next_close.get(first_candidate).copied().flatten()
@@ -995,6 +1012,28 @@ fn pair_color(scan: &mut ChunkScan<'_, '_>) {
             index += 1;
             continue;
         };
+        if scan
+            .tokens
+            .get(pipe + 1)
+            .is_some_and(|token| token.token == Token::Color)
+            && scan.tokens.get(pipe + 2).is_some_and(|token| {
+                token.span.start == scan.tokens[pipe + 1].span.end
+                    && token.slice.starts_with('#')
+            })
+        {
+            let mut end = pipe + 2;
+            while end < scan.range.end
+                && scan.tokens[end].span.start == scan.tokens[end - 1].span.end
+                && scan.tokens[end].slice.starts_with('#')
+            {
+                end += 1;
+            }
+            for delegated in index..end {
+                scan.delegate(delegated);
+            }
+            index = end;
+            continue;
+        }
         let close = (pipe + 2..scan.range.end)
             .find(|&candidate| scan.tokens[candidate].token == Token::Color);
         let Some(close) = close else {

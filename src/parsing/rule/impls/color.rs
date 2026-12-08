@@ -43,10 +43,18 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create color container");
-    let in_anchor_body = parser.in_wikidot_anchor_body();
     let starts_line = parser.start_of_line();
     let head_start = parser.current().span.start;
     assert_step(parser, Token::Color)?;
+    try_consume_after_open(parser, starts_line, head_start)
+}
+
+fn try_consume_after_open<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    starts_line: bool,
+    head_start: usize,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let in_anchor_body = parser.in_wikidot_anchor_body();
 
     let legacy = parser.settings().layout.legacy();
 
@@ -127,6 +135,55 @@ fn try_consume_fn<'r, 't>(
     }
 
     let table_owned = legacy && parser.in_wikidot_simple_table_cell();
+    if legacy && body_pipe_prefix.is_none() {
+        let body_start = parser.current().span.start;
+        let source = parser.full_text().inner();
+        let hash_count = source[body_start..]
+            .bytes()
+            .take_while(|byte| *byte == b'#')
+            .count();
+        if hash_count >= 3 {
+            let hash_end = body_start + hash_count;
+            while parser.current().span.start < hash_end
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step()?;
+            }
+            let mut output = vec![color_element(spec, vec![text!("#")])];
+            let trailing_hashes = hash_count - 3;
+            let mut errors = Vec::new();
+            let mut paragraph_safe = true;
+            if trailing_hashes >= 2 {
+                let mut probe = parser.clone();
+                if let Ok(next_color) =
+                    try_consume_after_open(&mut probe, false, hash_end - 2)
+                {
+                    let (next_elements, next_errors, next_safe) = next_color.into();
+                    parser.update(&probe);
+                    if trailing_hashes > 2 {
+                        output.push(text!(&source[body_start + 3..hash_end - 2]));
+                    }
+                    match next_elements {
+                        Elements::None => {}
+                        Elements::Single(element) => output.push(element),
+                        Elements::Multiple(elements) => output.extend(elements),
+                    }
+                    errors.extend(next_errors);
+                    paragraph_safe &= next_safe;
+                } else {
+                    output.push(text!(&source[body_start + 3..hash_end]));
+                }
+            } else if trailing_hashes > 0 {
+                output.push(text!(&source[body_start + 3..hash_end]));
+            }
+            let elements = super::bold::mark_format_stop_at_list(
+                parser,
+                in_anchor_body,
+                Elements::Multiple(output),
+            );
+            return ok!(paragraph_safe; elements, errors);
+        }
+    }
     if !table_owned {
         validate_reachable_close(
             parser,
@@ -237,6 +294,7 @@ fn try_consume_fn<'r, 't>(
         && !spaces_vanish
         && !starts_line
         && leading_space.is_none()
+        && !is_table_column_token(first_terminator.token)
         && !matches!(
             elements.first(),
             Some(Element::Text(text)) if text.starts_with([' ', '\t'])

@@ -1,0 +1,20 @@
+[
+    {
+        "token": "underline",
+        "rule": "underline",
+        "span": [
+            5,
+            7
+        ],
+        "kind": "end-of-input"
+    },
+    {
+        "token": "underline",
+        "rule": "fallback",
+        "span": [
+            5,
+            7
+        ],
+        "kind": "no-rules-match"
+    }
+]

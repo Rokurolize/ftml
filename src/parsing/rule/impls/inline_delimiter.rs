@@ -147,12 +147,29 @@ fn scope_has_content_before_code(elements: &[Element<'_>], content: &mut bool) -
     false
 }
 
+pub(crate) fn is_wikidot_underscore_break(
+    first: &ExtractedToken<'_>,
+    rest: &[ExtractedToken<'_>],
+) -> bool {
+    first.token == Token::Whitespace
+        && first.slice == " "
+        && rest
+            .first()
+            .is_some_and(|token| token.token == Token::Underscore)
+        && rest.get(1).is_some_and(|token| {
+            matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+        })
+}
+
 pub(super) fn assert_unpadded_open<'r, 't>(
     parser: &mut Parser<'r, 't>,
     token: Token,
 ) -> Result<(), ParseError> {
     assert_step(parser, token)?;
-    if parser.current().token == Token::Whitespace {
+    if parser.current().token == Token::Whitespace
+        && !(parser.settings().layout.legacy()
+            && is_wikidot_underscore_break(parser.current(), parser.remaining()))
+    {
         Err(parser.make_err(ParseErrorKind::RuleFailed))
     } else {
         Ok(())

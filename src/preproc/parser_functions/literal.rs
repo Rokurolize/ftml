@@ -102,9 +102,12 @@ impl LiteralRegionIndex {
     }
 
     pub(crate) fn for_parser_functions(source: &str) -> Self {
+        let code_ranges = crate::preproc::merge_sorted_ranges(
+            crate::wikidot_code::active_ranges(source),
+        );
         let mut ranges = Vec::new();
-        collect_parser_function_literal_blocks(source, &mut ranges);
-        ranges.extend(crate::wikidot_code::active_ranges(source));
+        collect_parser_function_literal_blocks(source, &code_ranges, &mut ranges);
+        ranges.extend(code_ranges);
         ranges.extend(
             crate::wikidot_raw_escape::rawold_escapes(source)
                 .into_iter()
@@ -253,7 +256,16 @@ fn collect_module_body_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
     }
 }
 
-fn collect_parser_function_literal_blocks(source: &str, ranges: &mut Vec<Range<usize>>) {
+fn ranges_contain(ranges: &[Range<usize>], offset: usize) -> bool {
+    let insertion = ranges.partition_point(|range| range.start <= offset);
+    insertion > 0 && offset < ranges[insertion - 1].end
+}
+
+fn collect_parser_function_literal_blocks(
+    source: &str,
+    code_ranges: &[Range<usize>],
+    ranges: &mut Vec<Range<usize>>,
+) {
     let mut offset = 0usize;
     let mut active: Option<ParserFunctionLiteralBlock> = None;
 
@@ -287,7 +299,10 @@ fn collect_parser_function_literal_blocks(source: &str, ranges: &mut Vec<Range<u
             continue;
         }
 
-        if quote_depth > 0 || !logical.starts_with("[[") {
+        if quote_depth > 0
+            || !logical.starts_with("[[")
+            || ranges_contain(code_ranges, logical_start)
+        {
             offset += line.len();
             continue;
         }
@@ -707,15 +722,7 @@ fn module_comment_opener_body_start(source: &str, offset: usize) -> Option<usize
     Some(consumed)
 }
 
-pub(crate) fn wikidot_form_block_end(source: &str, opener_start: usize) -> Option<usize> {
-    wikidot_form_block_end_filtered(source, opener_start, None)
-}
-
-fn wikidot_form_block_end_filtered(
-    source: &str,
-    opener_start: usize,
-    base: Option<&LiteralRegionIndex>,
-) -> Option<usize> {
+fn form_opener_body_start(source: &str, opener_start: usize) -> Option<usize> {
     let tail = source.get(opener_start..)?;
     if !tail
         .get(.."[[form]]".len())
@@ -732,25 +739,42 @@ fn wikidot_form_block_end_filtered(
     let after_open = opener_start + "[[form]]".len();
     let bytes = source.as_bytes();
     let mut pos = after_open;
-    let mut first_nl_end = None;
     while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
         if bytes[pos] == b'\n' {
-            first_nl_end = Some(pos + 1);
-            break;
+            return Some(pos + 1);
         }
         pos += 1;
     }
-    let body_start = first_nl_end?;
-    let lower = source.to_ascii_lowercase();
+    None
+}
+
+fn find_wikidot_form_closer(
+    source: &str,
+    body_start: usize,
+    base: Option<&LiteralRegionIndex>,
+) -> Option<usize> {
     let mut search = body_start;
-    while let Some(rel_close) = lower[search..].find("\n[[/form]]") {
+    while let Some(rel_close) = source[search..].find("\n[[/") {
         let close_start = search + rel_close + 1;
-        if base.is_none_or(|regions| !regions.contains(close_start)) {
-            return Some(close_start + "[[/form]]".len());
+        let close_end = close_start + "[[/form]]".len();
+        if source
+            .get(close_start..close_end)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[/form]]"))
+        {
+            if base.is_none_or(|regions| !regions.contains(close_start)) {
+                return Some(close_end);
+            }
+            search = close_end;
+        } else {
+            search = close_start + "[[/".len();
         }
-        search = close_start + "[[/form]]".len();
     }
     None
+}
+
+pub(crate) fn wikidot_form_block_end(source: &str, opener_start: usize) -> Option<usize> {
+    let body_start = form_opener_body_start(source, opener_start)?;
+    find_wikidot_form_closer(source, body_start, None)
 }
 
 fn collect_form_body_ranges(
@@ -758,7 +782,7 @@ fn collect_form_body_ranges(
     base: &LiteralRegionIndex,
     ranges: &mut Vec<Range<usize>>,
 ) {
-    if !source.contains("[[") {
+    if !source.contains("\n[[/") {
         return;
     }
     let lower = source.to_ascii_lowercase();
@@ -770,12 +794,16 @@ fn collect_form_body_ranges(
             cursor = after_open;
             continue;
         }
-        if let Some(close_end) = wikidot_form_block_end_filtered(source, open, Some(base))
+        let Some(body_start) = form_opener_body_start(source, open) else {
+            cursor = after_open;
+            continue;
+        };
+        if let Some(close_end) = find_wikidot_form_closer(source, body_start, Some(base))
         {
             ranges.push(open..close_end);
             cursor = close_end;
         } else {
-            cursor = after_open;
+            break;
         }
     }
 }
@@ -1018,5 +1046,40 @@ mod tests {
         let source = "``[[#expr 1+1]]``";
         let index = LiteralRegionIndex::for_parser_functions(source);
         assert!(index.contains(source.find("[[#expr").unwrap()));
+    }
+
+    #[test]
+    fn for_parser_functions_ignores_unclosed_html_inside_code_blocks() {
+        let source = concat!(
+            "[[code]]\n",
+            "[[html]]\n",
+            "[[/code]]\n",
+            "[[#expr 1+1]]\n",
+            "[[/html]]",
+        );
+        let index = LiteralRegionIndex::for_parser_functions(source);
+        assert!(index.contains(source.find("[[html]]").unwrap()));
+        assert!(!index.contains(source.find("[[#expr").unwrap()));
+
+        let typed = concat!(
+            "[[code type=\"html\"]]\n",
+            "[[html]]\n",
+            "[[/code]]\n",
+            "[[#expr 3+4]]\n",
+            "[[/html]]",
+        );
+        let typed_index = LiteralRegionIndex::for_parser_functions(typed);
+        assert!(!typed_index.contains(typed.find("[[#expr").unwrap()));
+
+        let real_html = "[[html]]\n[[#expr 1+1]]\n[[/html]]";
+        let real_index = LiteralRegionIndex::for_parser_functions(real_html);
+        assert!(real_index.contains(real_html.find("[[#expr").unwrap()));
+    }
+
+    #[test]
+    fn unclosed_form_lines_do_not_trigger_quadratic_scan() {
+        let source = format!("{}\n[[/div]]\n[[#expr 1+1]]", "[[form]]\n".repeat(4000));
+        let index = LiteralRegionIndex::for_parser_functions(&source);
+        assert!(!index.contains(source.find("[[#expr").unwrap()));
     }
 }

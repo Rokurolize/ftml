@@ -71,7 +71,6 @@ pub static SAFE_ATTRIBUTES: LazyLock<HashSet<UniCase<&'static str>>> =
             "for",
             "form",
             "frameborder",
-            "headers",
             "height",
             "hidden",
             "high",
@@ -105,7 +104,6 @@ pub static SAFE_ATTRIBUTES: LazyLock<HashSet<UniCase<&'static str>>> =
             "role",
             "rows",
             "rowspan",
-            "scope",
             "selected",
             "shape",
             "size",
@@ -219,4 +217,18 @@ pub fn is_safe_attribute(attribute: UniCase<&str>) -> bool {
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_scope_and_headers_attributes() {
+        assert!(!is_safe_attribute(UniCase::ascii("scope")));
+        assert!(!is_safe_attribute(UniCase::ascii("headers")));
+        assert!(is_safe_attribute(UniCase::ascii("colspan")));
+        assert!(is_safe_attribute(UniCase::ascii("rowspan")));
+        assert!(is_safe_attribute(UniCase::ascii("class")));
+    }
 }

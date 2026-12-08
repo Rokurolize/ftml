@@ -1,0 +1,2 @@
+[[iftags -foo]]
+[[$ a + [[iftags -foo]]b[[/iftags]] $]]

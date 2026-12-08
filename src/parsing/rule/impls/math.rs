@@ -20,10 +20,12 @@
 
 use super::anchor::RULE_ANCHOR;
 use super::bibcite::RULE_BIBCITE;
+use super::block::blocks::check_iftags;
 use super::block::{RULE_BLOCK, get_block_rule_with_name_for_layout};
 use super::link_triple::{RULE_LINK_TRIPLE, RULE_LINK_TRIPLE_NEW_TAB};
 use super::prelude::*;
 use super::raw::RULE_RAW;
+use crate::parsing::ElementCondition;
 use crate::parsing::collect::consume_valid_comment;
 use crate::parsing::parser::closer_scan::count_scan_token_visit;
 use crate::parsing::{discard_wikidot_controls, trim_wikidot_ascii_cow};
@@ -49,6 +51,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create inline math equation");
+    let math_start = parser.current().span.start;
     assert_step(parser, Token::LeftMath)?;
     let WikidotMathSource {
         latex_source,
@@ -73,6 +76,11 @@ fn try_consume_fn<'r, 't>(
             closed_outer_size: false,
             closed_outer_anchor: false,
         }
+    };
+    let latex_source = if parser.settings().layout.legacy() {
+        rewrite_math_iftags(latex_source, parser, math_start)
+    } else {
+        latex_source
     };
 
     let element = Element::MathInline { latex_source };
@@ -104,6 +112,76 @@ fn try_consume_fn<'r, 't>(
         }
         success_elements(out)
     }
+}
+
+fn math_iftags_pending_before(source: &str, math_start: usize) -> usize {
+    let lower = source[..math_start.min(source.len())].to_ascii_lowercase();
+    let opens = lower.match_indices("[[iftags").count();
+    let closes = lower.match_indices("[[/iftags").count();
+    opens.saturating_sub(closes)
+}
+
+fn rewrite_math_iftags<'t>(
+    formula: Cow<'t, str>,
+    parser: &Parser<'_, 't>,
+    math_start: usize,
+) -> Cow<'t, str> {
+    let mut pending_outer =
+        math_iftags_pending_before(parser.full_text().inner(), math_start);
+    let mut text = formula.into_owned();
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut pos = 0;
+    loop {
+        let lower = text.to_ascii_lowercase();
+        let open = lower[pos..].find("[[iftags").map(|rel| pos + rel);
+        let next_close = lower[pos..].find("[[/iftags").map(|rel| pos + rel);
+        let close_end =
+            |close: usize| lower[close..].find("]]").map(|rel| close + rel + 2);
+        if pending_outer > 0 {
+            let Some(close) = next_close else {
+                break;
+            };
+            let Some(end) = close_end(close) else {
+                break;
+            };
+            edits.push((close, end, String::new()));
+            pending_outer -= 1;
+            pos = end;
+            continue;
+        }
+        let last_close = lower.rfind("[[/iftags");
+        let paired = open.zip(last_close).filter(|(open, close)| close > open);
+        if let Some((open, close)) = paired {
+            let Some(head_end) = lower[open..].find("]]").map(|rel| open + rel) else {
+                break;
+            };
+            let Some(end) = close_end(close) else {
+                break;
+            };
+            let spec = text[open + "[[iftags".len()..head_end].to_owned();
+            let conditions = ElementCondition::parse_cow_with_commas(Cow::Owned(spec));
+            let body = text[head_end + 2..close].to_owned();
+            let replacement = if check_iftags(parser.page_info(), &conditions) {
+                body
+            } else {
+                String::new()
+            };
+            edits.push((open, end, replacement));
+            pos = end;
+            continue;
+        }
+        match next_close {
+            Some(close) => match close_end(close) {
+                Some(end) => pos = end,
+                None => break,
+            },
+            None => break,
+        }
+    }
+    for (start, end, replacement) in edits.into_iter().rev() {
+        text.replace_range(start..end, &replacement);
+    }
+    trim_wikidot_ascii_cow(Cow::Owned(text))
 }
 
 fn collect_wikidot_math_source<'r, 't>(

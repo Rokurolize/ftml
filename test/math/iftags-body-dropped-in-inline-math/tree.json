@@ -1,0 +1,19 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "math-inline",
+                        "data": {
+                            "latex-source": "a + [[iftags +none]]b[[/iftags]]"
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

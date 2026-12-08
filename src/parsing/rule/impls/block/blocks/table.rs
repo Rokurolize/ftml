@@ -2200,10 +2200,15 @@ fn trim_cell_whitespace(elements: &mut Vec<Element<'_>>) {
 }
 
 fn unwrap_single_cell_paragraph(elements: &mut Vec<Element<'_>>) {
-    if !matches!(
-        elements.as_slice(),
-        [Element::Container(container)] if container.ctype() == ContainerType::Paragraph
-    ) {
+    let [Element::Container(paragraph)] = elements.as_slice() else {
+        return;
+    };
+    if paragraph.ctype() != ContainerType::Paragraph
+        || paragraph
+            .elements()
+            .iter()
+            .any(|element| matches!(element, Element::Html { .. }))
+    {
         return;
     }
 

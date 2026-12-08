@@ -918,3 +918,24 @@ fn wikidot_q22_tab_separators_and_lone_dot_live_pinned_parity() {
         assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
     }
 }
+
+#[test]
+fn expr_trailing_comma_and_large_float_scientific_notation_match_live_wikidot() {
+    // Live-pinned on https://sandbox-for-codex.wikidot.com/ftml-batch-verify-20261208-071256-b211f5c9
+    // (rev 0 / revision_id 1548875410):
+    // - #2339 (`j7-05-expr-minmax-empty-comma`): `[[#expr min()]] | [[#expr min(1,)]]`
+    // - #2340 (`j7-08-expr-pow-large`): `[[#expr 10^20]]`
+    for (source, expected) in [
+        (
+            "[[#expr min()]] | [[#expr min(1,)]]",
+            "<p>run-time error: too few arguments for function &quot;min&quot;(2 -&gt; 0) | 0</p>",
+        ),
+        ("[[#expr min(1,)]]", "<p>0</p>"),
+        ("[[#expr max(-5,)]]", "<p>0</p>"),
+        ("[[#expr 10^20]]", "<p>1.0E+20</p>"),
+        ("[[#expr 1/1000000000000]]", "<p>1.0E-12</p>"),
+    ] {
+        let (_, html) = render(source);
+        assert_eq!(html, expected, "{source:?}");
+    }
+}

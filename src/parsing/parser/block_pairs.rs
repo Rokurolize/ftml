@@ -1137,7 +1137,12 @@ impl<'a, 't> Scanner<'a, 't> {
                         return token.span.end;
                     }
                 }
-                Token::Whitespace | Token::DiscardedControl | Token::InputStart => {}
+                Token::Whitespace | Token::InputStart => {}
+                Token::DiscardedControl => {
+                    if token.slice == "\u{000c}" {
+                        line_has_content = true;
+                    }
+                }
                 Token::LeftBlockEnd => {
                     if let Some((name, _)) = segment_head_name(self.tokens, index, true)
                         && self.source[name].eq_ignore_ascii_case("footnote")

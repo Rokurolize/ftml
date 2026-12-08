@@ -1,0 +1,46 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "x"
+                    },
+                    {
+                        "element": "footnote",
+                        "data": 1
+                    }
+                ]
+            }
+        }
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "definition-list",
+                "data": [
+                    {
+                        "key_string": "a",
+                        "key": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            }
+                        ],
+                        "value": [
+                            {
+                                "element": "text",
+                                "data": "b"
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    ],
+    "needs-footnote-block": true
+}

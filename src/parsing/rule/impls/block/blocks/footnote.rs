@@ -130,11 +130,15 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
     let (mut elements, errors, _) = body.into();
     let sole_dissolved_list_break = parser.settings().layout.legacy()
         && matches!(elements.as_slice(), [Element::LineBreak]);
+    let preserve_leading_ff_paragraph = parser.settings().layout.legacy()
+        && wikidot_footnote_body_source(parser.full_text().inner(), opener_start)
+            .is_some_and(wikidot_footnote_has_leading_ff_paragraph_break);
 
     if elements.len() == 1 {
         match elements.pop().unwrap() {
             Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph =>
+                if container.ctype() == ContainerType::Paragraph
+                    && !preserve_leading_ff_paragraph =>
             {
                 let mut new_elements: Vec<Element> = container.into();
                 elements.append(&mut new_elements);
@@ -143,6 +147,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
             element => elements.push(element),
         };
     } else if parser.settings().layout.legacy()
+        && !preserve_leading_ff_paragraph
         && matches!(
             elements.first(),
             Some(Element::Container(container))
@@ -155,6 +160,10 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         let mut first: Vec<Element> = container.into();
         first.append(&mut elements);
         elements = first;
+    }
+
+    if preserve_leading_ff_paragraph {
+        wikidot_wrap_leading_ff_literal_div(&mut elements);
     }
 
     if parser.settings().layout.legacy()
@@ -492,6 +501,42 @@ fn wikidot_footnote_body_source(source: &str, opener_start: usize) -> Option<&st
 
 fn wikidot_footnote_trimmed_body(body: &str) -> &str {
     body.trim_matches(WIKIDOT_PHP_TRIM)
+}
+
+fn wikidot_wrap_leading_ff_literal_div<'t>(elements: &mut [Element<'t>]) {
+    if elements.len() != 1 {
+        return;
+    }
+    let stripped = match &elements[0] {
+        Element::Text(text) => text
+            .strip_prefix('\n')
+            .filter(|stripped| stripped.starts_with("[[div]]"))
+            .map(str::to_owned),
+        _ => None,
+    };
+    if let Some(stripped) = stripped {
+        elements[0] = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Owned(stripped))],
+            AttributeMap::new(),
+        ));
+    }
+}
+
+fn wikidot_footnote_has_leading_ff_paragraph_break(body: &str) -> bool {
+    let bytes = body.as_bytes();
+    let mut index = 0;
+    let mut form_feed = false;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\n' => break,
+            0x0c => form_feed = true,
+            b' ' | b'\t' | b'\r' | 0x00 | 0x0b => {}
+            _ => return false,
+        }
+        index += 1;
+    }
+    form_feed && bytes.get(index) == Some(&b'\n') && bytes.get(index + 1) == Some(&b'\n')
 }
 
 fn wikidot_footnote_has_trimmed_leading_break(body: &str) -> bool {
@@ -1933,7 +1978,12 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
                     return token.span.end;
                 }
             }
-            Token::Whitespace | Token::DiscardedControl => {}
+            Token::Whitespace => {}
+            Token::DiscardedControl => {
+                if token.slice == "\u{000c}" {
+                    line_has_content = true;
+                }
+            }
             Token::LeftComment => {
                 in_comment = true;
             }

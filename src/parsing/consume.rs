@@ -3709,7 +3709,17 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
         None
     };
     if parser.settings().layout.legacy() && current.token == Token::LeftComment {
+        let literal_at_line_start = parser.start_of_line();
         parser.step()?;
+        let preserve_space = literal_at_line_start
+            && parser.current().token == Token::Whitespace
+            && !matches!(
+                parser.look_ahead(0).map(|next| next.token),
+                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
+            );
+        if preserve_space {
+            parser.step()?;
+        }
         if let Some(error) = all_errors.last()
             && error.kind() == ParseErrorKind::RecursionDepthExceeded
         {
@@ -3719,10 +3729,12 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
         let error = ParseError::new(ParseErrorKind::NoRulesMatch, RULE_FALLBACK, current);
         all_errors.push(error);
         parser.depth_decrement();
-        return ok!(
-            Elements::Multiple(vec![text!("[!"), text!("--")]),
-            all_errors
-        );
+        let elements = if preserve_space {
+            Elements::Multiple(vec![text!("[!"), text!("--"), text!(" ")])
+        } else {
+            Elements::Multiple(vec![text!("[!"), text!("--")])
+        };
+        return ok!(elements, all_errors);
     }
 
     let element = if parser.settings().layout.legacy()

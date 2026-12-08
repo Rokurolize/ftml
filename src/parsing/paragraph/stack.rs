@@ -2023,12 +2023,7 @@ impl<'t> ParagraphStack<'t> {
             self.current.push(Element::LineBreak);
         }
 
-        if self.wikidot
-            && matches!(
-                element,
-                Element::Container(ref container)
-                    if matches!(container.ctype(), ContainerType::Align(_))
-            )
+        if wikidot_alignment
             && self.current.is_empty()
             && !paragraph_break_separated
             && self.finished.last().is_some_and(|last| {
@@ -2037,32 +2032,22 @@ impl<'t> ParagraphStack<'t> {
                     Element::Container(container)
                         if matches!(
                             container.ctype(),
-                            ContainerType::Align(_) | ContainerType::Note
+                            ContainerType::Div
+                                | ContainerType::Align(_)
+                                | ContainerType::Note
                         )
                 ) || matches!(last, Element::Collapsible { .. })
+                    || matches!(
+                        last,
+                        Element::Partial(PartialElement::WikidotBlockClose(
+                            WikidotBlockCloseKind::Div { .. }
+                                | WikidotBlockCloseKind::Align { .. }
+                                | WikidotBlockCloseKind::Note { .. }
+                                | WikidotBlockCloseKind::Collapsible { .. }
+                                | WikidotBlockCloseKind::CollapsibleCrossedBottom { .. }
+                        ))
+                    )
             })
-        {
-            self.finished.push(Element::LineBreak);
-        }
-
-        if self.wikidot
-            && matches!(
-                element,
-                Element::Partial(PartialElement::WikidotBlockOpen(
-                    WikidotBlockShell::Align { .. }
-                ))
-            )
-            && self.current.is_empty()
-            && !paragraph_break_separated
-            && matches!(
-                self.finished.last(),
-                Some(Element::Partial(PartialElement::WikidotBlockClose(
-                    WikidotBlockCloseKind::Align { .. }
-                        | WikidotBlockCloseKind::Note { .. }
-                        | WikidotBlockCloseKind::Collapsible { .. }
-                        | WikidotBlockCloseKind::CollapsibleCrossedBottom { .. }
-                )))
-            )
         {
             self.finished.push(Element::LineBreak);
         }

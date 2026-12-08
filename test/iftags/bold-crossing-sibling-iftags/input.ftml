@@ -1,0 +1,1 @@
+[[iftags -foo]]**open[[/iftags]] mid [[iftags -foo]]close**[[/iftags]]

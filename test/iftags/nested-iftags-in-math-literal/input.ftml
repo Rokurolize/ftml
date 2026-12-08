@@ -1,0 +1,6 @@
+[[iftags -foo]]
+[[math]]
+[[iftags -foo]]x^2[[/iftags]][[iftags +foo]]y^2[[/iftags]]
+[[/math]]
+[[$ [[iftags -foo]]a+b[[/iftags]][[iftags +foo]]c+d[[/iftags]] $]]
+[[/iftags]]

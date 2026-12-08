@@ -692,7 +692,18 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn in_wikidot_iftags_span(&self) -> bool {
+        self.in_wikidot_iftags_span_at(self.current().span.start)
+    }
+
+    pub(crate) fn in_wikidot_iftags_span_flag(&self) -> bool {
         self.wikidot.flags & IFTAGS_LITERAL_SPAN != 0
+    }
+
+    pub(crate) fn in_wikidot_iftags_span_at(&self, position: usize) -> bool {
+        self.in_wikidot_iftags_span_flag()
+            && self
+                .wikidot_iftags_body_end()
+                .is_none_or(|designated| position < designated)
     }
 
     pub(crate) fn set_in_wikidot_iftags_span(&mut self, value: bool) {

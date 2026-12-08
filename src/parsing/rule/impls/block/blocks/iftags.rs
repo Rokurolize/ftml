@@ -291,7 +291,7 @@ pub(crate) fn iftags_head_keeps_inline_body<'r, 't>(parser: &Parser<'r, 't>) -> 
 where
     'r: 't,
 {
-    if !parser.settings().layout.legacy() {
+    if !parser.settings().layout.legacy() || parser.in_wikidot_iftags_span() {
         return false;
     }
 
@@ -379,6 +379,9 @@ where
     'r: 't,
 {
     pub(crate) fn skip_discarded_iftags_segment(&mut self, same_line: bool) -> bool {
+        if self.settings().layout.legacy() && self.in_wikidot_iftags_span() {
+            return false;
+        }
         if self.current().token != Token::LeftBlock {
             return false;
         }
@@ -518,7 +521,7 @@ fn parse_fn<'r, 't>(
         || (parser.settings().layout.legacy()
             && parser.virtual_gate_chain_reaches(opener_start));
 
-    if parser.in_wikidot_iftags_span() {
+    if parser.in_wikidot_iftags_span_at(opener_start) {
         return literal_span_gate(parser, name, opener_start);
     }
 
@@ -604,7 +607,7 @@ fn parse_fn<'r, 't>(
     }
 
     let previous_body_end = parser.wikidot_iftags_body_end();
-    let previous_span = parser.in_wikidot_iftags_span();
+    let previous_span = parser.in_wikidot_iftags_span_flag();
     if designated_end.is_some() {
         parser.set_wikidot_iftags_body_end(designated_end);
         parser.set_in_wikidot_iftags_span(true);
@@ -1409,6 +1412,99 @@ mod tests {
         assert_eq!(
             html,
             "<p>[[iftags -bar]]<strong>one</strong>[[/iftags]]</p><p>[[iftags -foo]][[iftags -baz]]<em>two</em></p>",
+        );
+    }
+
+    /// Live Wikidot pin: https://sandbox-for-codex.wikidot.com/p3-parser-fn-audit-20261208-135303-82097556
+    /// (rev 0, revision_id=1548881479, cases p3-25 and p3-29).
+    #[test]
+    fn wikidot_iftags_non_recursive_nested_math_and_crossed_inline_siblings() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &info,
+                &legacy,
+            )
+            .body
+        };
+
+        // #2532 (p3-25): truthy outer [[iftags -foo]] keeps nested [[iftags]] literal in block/inline math.
+        let nested_math_block = concat!(
+            "[[iftags -foo]]\n",
+            "[[math]]\n",
+            "[[iftags -foo]]x^2[[/iftags]][[iftags +foo]]y^2[[/iftags]]\n",
+            "[[/math]]\n",
+            "[[/iftags]]",
+        );
+        assert_eq!(
+            render(nested_math_block),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} [[iftags -foo]]x^2[[/iftags]][[iftags +foo]]y^2[[/iftags]] \\end{equation}</div>",
+        );
+
+        let nested_math_inline = concat!(
+            "[[iftags -foo]]\n",
+            "[[$ [[iftags -foo]]a+b[[/iftags]][[iftags +foo]]c+d[[/iftags]] $]]\n",
+            "[[/iftags]]",
+        );
+        assert_eq!(
+            render(nested_math_inline),
+            "<p><span class=\"math-inline\">$[[iftags -foo]]a+b[[/iftags]][[iftags +foo]]c+d[[/iftags]]$</span></p>",
+        );
+
+        // Top-level math still evaluates top-level sibling [[iftags]] blocks.
+        assert_eq!(
+            render(
+                "[[math]]\n[[iftags -foo]]x^2[[/iftags]][[iftags +foo]]y^2[[/iftags]]\n[[/math]]"
+            ),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x^2 \\end{equation}</div>",
+        );
+        assert_eq!(
+            render("[[$ [[iftags -foo]]a+b[[/iftags]][[iftags +foo]]c+d[[/iftags]] $]]"),
+            "<p><span class=\"math-inline\">$a+b$</span></p>",
+        );
+        assert_eq!(
+            render("[[iftags -foo]][[$ A [[/iftags]] [[iftags -foo]]B[[/iftags]] $]]"),
+            "<p><span class=\"math-inline\">$A  B$</span></p>",
+        );
+
+        // #2533 (p3-29): inline formatting crossing sibling [[iftags]] blocks strips the second gate.
+        assert_eq!(
+            render(
+                "[[iftags -foo]]**open[[/iftags]] mid [[iftags -foo]]close**[[/iftags]]"
+            ),
+            "<p><strong>open mid close</strong></p>",
+        );
+        assert_eq!(
+            render(
+                "[[iftags -foo]]//open[[/iftags]] mid [[iftags -foo]]close//[[/iftags]]"
+            ),
+            "<p><em>open mid close</em></p>",
+        );
+        assert_eq!(
+            render(
+                "[[iftags -foo]]**open[[/iftags]] mid [[iftags +foo]]drop[[/iftags]][[iftags -foo]]close**[[/iftags]]"
+            ),
+            "<p><strong>open mid close</strong></p>",
+        );
+        let p3_29 = concat!(
+            "**bold [[iftags -foo]]mid[[/iftags]][[iftags +foo]]no[[/iftags]] end**\n",
+            "[[iftags -foo]]**open[[/iftags]] mid [[iftags -foo]]close**[[/iftags]]\n",
+            "> [[iftags -foo]]quoted\n",
+            "> line2[[/iftags]]\n",
+            "[[iftags -foo]]\n",
+            "> quoted-block\n",
+            "[[/iftags]]",
+        );
+        assert_eq!(
+            render(p3_29),
+            "<p><strong>bold mid end</strong><br />\n<strong>open mid close</strong></p><blockquote><p>quoted<br />\nline2</p></blockquote><blockquote><p>quoted-block</p></blockquote>",
         );
     }
 }

@@ -712,6 +712,26 @@
         "test--form--text-prefix",
         "test--form--quoted-lines"
       ]
+    },
+    {
+      "id": "image-text-whitespace-probes",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "ftml-adopt-2247-20261208-033732-67344754 revision 0/1548873061"
+        ]
+      },
+      "reduction": "structural-syntax-only",
+      "expected_output": "saved-page-rendering",
+      "qualification": "The image cases use a synthetic example.com URL; no page prose was carried into the fixtures.",
+      "cases": [
+        "test--image--wikidot-alt-space-only",
+        "test--image--wikidot-title-space-only",
+        "test--image--wikidot-alt-collapse"
+      ]
     }
   ]
 }

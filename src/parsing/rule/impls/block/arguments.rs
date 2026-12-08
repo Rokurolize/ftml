@@ -130,6 +130,43 @@ fn normalize_wikidot_html_attribute_value_with_preservation<'t>(
     }
 }
 
+fn normalize_wikidot_text_attribute_value<'t>(value: &Cow<'t, str>) -> Cow<'t, str> {
+    let input = value.as_ref();
+    let mut output = String::with_capacity(input.len());
+    let mut pending_space = false;
+    let mut changed = false;
+
+    for ch in input.chars() {
+        match ch {
+            ' ' | '\t' | '\n' | '\r' => {
+                pending_space = true;
+                changed = true;
+            }
+            '\0'..='\u{001F}' | '\u{007F}' => {
+                changed = true;
+            }
+            _ => {
+                if pending_space {
+                    output.push(' ');
+                    pending_space = false;
+                }
+                output.push(ch);
+            }
+        }
+    }
+
+    if pending_space {
+        output.push(' ');
+        changed = true;
+    }
+
+    if changed {
+        Cow::Owned(output)
+    } else {
+        value.clone()
+    }
+}
+
 fn is_c0_control(character: char) -> bool {
     matches!(character as u32, 0x00..=0x1f)
 }
@@ -625,6 +662,28 @@ impl<'t> Arguments<'t> {
         map
     }
 
+    pub(crate) fn to_wikidot_image_attribute_map(
+        &self,
+        settings: &WikitextSettings,
+    ) -> AttributeMap<'t> {
+        let mut map = if settings.layout.legacy() {
+            self.attribute_map_from_entries_with_control_preservation_and_text_whitespace(
+                settings,
+                |_, _| true,
+                false,
+                |key| {
+                    key.as_str().eq_ignore_ascii_case("alt")
+                        || key.as_str().eq_ignore_ascii_case("title")
+                },
+            )
+        } else {
+            self.attribute_map_from_entries(settings, |_, _| true)
+        };
+        map.isolate_id(settings);
+        self.insert_explicit_empty_marker(&mut map);
+        map
+    }
+
     pub(crate) fn take_wikidot_block_attribute_map(
         &mut self,
         settings: &WikitextSettings,
@@ -640,11 +699,13 @@ impl<'t> Arguments<'t> {
                 self.mark_explicit_empty(key);
             }
         }
-        let mut map = self.attribute_map_from_entries_with_control_preservation(
-            settings,
-            |_, _| true,
-            true,
-        );
+        let mut map = self
+            .attribute_map_from_entries_with_control_preservation_and_text_whitespace(
+                settings,
+                |_, _| true,
+                true,
+                |_| false,
+            );
         map.isolate_id(settings);
         // Live keeps an emptied id present, so retain the key that the
         // isolation pass drops. The explicit-empty marker makes the renderer
@@ -791,16 +852,20 @@ impl<'t> Arguments<'t> {
         settings: &WikitextSettings,
         include: impl Fn(&ArgumentKey<'t>, &Cow<'t, str>) -> bool,
     ) -> AttributeMap<'t> {
-        self.attribute_map_from_entries_with_control_preservation(
-            settings, include, false,
+        self.attribute_map_from_entries_with_control_preservation_and_text_whitespace(
+            settings,
+            include,
+            false,
+            |_| false,
         )
     }
 
-    fn attribute_map_from_entries_with_control_preservation(
+    fn attribute_map_from_entries_with_control_preservation_and_text_whitespace(
         &self,
         settings: &WikitextSettings,
         include: impl Fn(&ArgumentKey<'t>, &Cow<'t, str>) -> bool,
         preserve_block_controls: bool,
+        text_whitespace: impl Fn(&ArgumentKey<'t>) -> bool,
     ) -> AttributeMap<'t> {
         let mut attributes = AttributeMap::new();
 
@@ -827,8 +892,10 @@ impl<'t> Arguments<'t> {
 
             let legacy_id =
                 settings.layout.legacy() && key.as_str().eq_ignore_ascii_case("id");
+            let text_whitespace = settings.layout.legacy() && text_whitespace(key);
+            let whitespace_empty = self.whitespace_empty.contains(key) && !legacy_id;
             let explicit_empty = self.explicit_empty.contains(key)
-                || (self.whitespace_empty.contains(key) && !legacy_id);
+                || (whitespace_empty && !text_whitespace);
             let key = key.as_str();
             if settings.layout.legacy() && key.eq_ignore_ascii_case("hidden") {
                 continue;
@@ -850,7 +917,9 @@ impl<'t> Arguments<'t> {
             let value = if explicit_empty {
                 Cow::Borrowed("")
             } else if settings.layout.legacy() {
-                if key.eq_ignore_ascii_case("id") {
+                if text_whitespace {
+                    normalize_wikidot_text_attribute_value(value)
+                } else if key.eq_ignore_ascii_case("id") {
                     if preserve_block_controls {
                         normalize_wikidot_html_id_value_preserving_interior_c0(
                             value, settings,

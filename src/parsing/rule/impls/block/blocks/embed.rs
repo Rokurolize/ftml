@@ -87,9 +87,6 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
 
     let body_start = parser.current().span.start;
     let body = parser.get_body_text(rule)?;
-    let suppressed_keeps_paragraph = source
-        .get(opener_start..parser.current().span.start)
-        .is_some_and(|span| !span.contains(['\n', '\r']));
     let body = if parser
         .fused_name_residual()
         .is_some_and(|position| position <= body_start)
@@ -102,17 +99,10 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
     match wikidot_embed_body(&body) {
         WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(embed)),
         WikidotEmbedBody::Suppressed => {
-            if suppressed_keeps_paragraph {
-                ok!(
-                    true;
-                    Element::Embed(Embed::Iframe {
-                        url: Cow::Borrowed(""),
-                        html: Cow::Borrowed(""),
-                    })
-                )
-            } else {
-                ok!(false; Elements::None)
+            if parser.current().token == Token::LineBreak {
+                parser.mark_wikidot_vanished_pair_line();
             }
+            ok!(true; Elements::None)
         }
         WikidotEmbedBody::NoMatch => {
             let mut attributes = AttributeMap::new();
@@ -751,4 +741,71 @@ fn wikidot_embed_error_block_inside_a_div_keeps_the_line_break() {
             "</div>",
         ),
     );
+}
+
+#[test]
+fn wikidot_embed_standalone_suppressed_emits_empty_html() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for input in [
+        "[[embed]]<iframe src=\"&#106;avascript:alert(1)\"></iframe>[[/embed]]",
+        "[[embed]]<iframe src='&#118;bscript:msgbox(1)'></iframe>[[/embed]]",
+        "[[embed]]<iframe src=\"&#106;avascript:alert(1)\"></iframe>[[/embed]]\n",
+        "[[embed]]\n<iframe src=\"javascript:alert(1)\"></iframe>\n[[/embed]]\n",
+    ] {
+        let tokenization = crate::tokenize(input);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+
+        assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+        assert_eq!(html, "", "{input:?}");
+    }
+}
+
+#[test]
+fn wikidot_embed_multiline_suppressed_keeps_breaks_and_paragraph() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+    let cases = [
+        (
+            concat!(
+                "[[embed]]<iframe src=\"  javascript:alert(1)\"></iframe>[[/embed]]\n",
+                "[[embed]]<iframe src=\"https://example.com/\" language=\"JavaScript1.2\"></iframe>[[/embed]]",
+            ),
+            "<p><br />\n<iframe src=\"https://example.com/\"></iframe></p>",
+        ),
+        (
+            concat!(
+                "[[embed]]<iframe src=\"&#106;avascript:alert(1)\"></iframe>[[/embed]]\n",
+                "[[embed]]<iframe src='vbscript:msgbox(1)'></iframe>[[/embed]]\n",
+                "[[embed]]<iframe src=\"https://example.com/\" 1onclick=\"1\"></iframe>[[/embed]]\n",
+                "[[embed]]<iframe src=\"data:text/html,hi\"></iframe>[[/embed]]",
+            ),
+            "<p><br />\n<br />\n<iframe src=\"https://example.com/\"></iframe><br />\n<iframe src=\"data:text/html,hi\"></iframe></p>",
+        ),
+    ];
+
+    for (input, expected) in cases {
+        let tokenization = crate::tokenize(input);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+
+        assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+        assert_eq!(html, expected, "{input:?}");
+    }
 }

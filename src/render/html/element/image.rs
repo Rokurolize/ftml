@@ -95,6 +95,19 @@ pub fn render_image(
                 None => render_image_missing(ctx),
             }
         }
+        ImageSource::FirstAttachment => {}
+        ImageSource::Flickr { photo_id } => {
+            ctx.html()
+                .span()
+                .attr(attr!("class" => "error-inline"))
+                .inner(|ctx| {
+                    ctx.push_escaped_text("Cannot fetch Flickr photo (id: ");
+                    ctx.push_escaped_text(photo_id);
+                    ctx.push_escaped_text(
+                        "). The photo either does not exist, or is private",
+                    );
+                });
+        }
     }
 }
 

@@ -1,0 +1,24 @@
+{
+    "elements": [
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "file1",
+                        "data": {
+                            "file": ":first"
+                        }
+                    }
+                },
+                "link": "#",
+                "alignment": null,
+                "attributes": {
+                    "title": "test"
+                },
+                "target": null
+            }
+        }
+    ]
+}

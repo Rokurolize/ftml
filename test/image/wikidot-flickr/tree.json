@@ -1,0 +1,24 @@
+{
+    "elements": [
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "file1",
+                        "data": {
+                            "file": "flickr:51150934201"
+                        }
+                    }
+                },
+                "link": null,
+                "alignment": null,
+                "attributes": {
+                    "width": "300px"
+                },
+                "target": null
+            }
+        }
+    ]
+}

@@ -1795,6 +1795,41 @@ fn try_consume_inner<'r, 't>(
                     }
 
                     (Token::Whitespace, Some(Token::Underscore))
+                        if !elements.is_empty()
+                            && parser.settings().layout.legacy()
+                            && wikidot_underscore_break_follows(parser)
+                            && parser.look_ahead(2).is_some_and(|token| {
+                                matches!(token.token, Token::Quote | Token::Heading)
+                            }) =>
+                    {
+                        rollback_discarded_cell_scopes(
+                            parser,
+                            &elements,
+                            &mut span_open_heads,
+                            &mut size_open_heads,
+                            &mut anchor_open_heads,
+                        );
+                        elements.clear();
+                        if cells.is_empty() {
+                            let empty_cell_start = TableCellStart {
+                                align: None,
+                                header: false,
+                                column_span: NonZeroU32::new(1).unwrap(),
+                                literal_prefix: None,
+                            };
+                            push_cell(
+                                &mut cells,
+                                &mut elements,
+                                empty_cell_start,
+                                &mut pending_inline_scopes,
+                            );
+                        }
+                        push_row(&mut rows, &mut cells);
+                        parser.step_n(3)?;
+                        return finish_simple_table(rows, errors);
+                    }
+
+                    (Token::Whitespace, Some(Token::Underscore))
                         if elements.is_empty()
                             && !cells.is_empty()
                             && parser.settings().layout.legacy()

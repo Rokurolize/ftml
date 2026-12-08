@@ -109,7 +109,26 @@ fn render_html_with_tail(
 ) {
     debug!("Rendering html block (submitting to remote for iframe)");
 
-    let iframe_url = ctx.handle().post_html(ctx.info(), contents);
+    let placeholder_offsets: Vec<usize> = if ctx.layout().legacy() {
+        attributes
+            .get()
+            .get(crate::tree::WIKIDOT_HTML_CODE_PLACEHOLDER_MARKER)
+            .map(|offsets| {
+                offsets
+                    .split(',')
+                    .filter_map(|offset| offset.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let iframe_url = if ctx.layout().legacy() {
+        ctx.handle()
+            .post_html_wikidot(ctx.info(), contents, &placeholder_offsets)
+    } else {
+        ctx.handle().post_html(ctx.info(), contents)
+    };
     let src = normalize_href(&iframe_url, None);
 
     if ctx.layout().legacy() {

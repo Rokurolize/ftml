@@ -134,14 +134,27 @@ fn parse_fn<'r, 't>(
     } else {
         html
     };
-    let stored_html = if parser.settings().layout.legacy() {
+    let html_started_with_newline = html.starts_with('\n');
+    let html_was_borrowed = matches!(html, Cow::Borrowed(_));
+    let source_body_len = html.len();
+    let (html, mut code_placeholder_offsets) = match &html {
+        Cow::Borrowed(html)
+            if parser.settings().layout.legacy()
+                && html.to_ascii_lowercase().contains("[[code") =>
+        {
+            substitute_wikidot_code_in_html(parser, body_content_start, html)
+        }
+        _ => (html, Vec::new()),
+    };
+    let (stored_html, leading_newline) = if parser.settings().layout.legacy() {
         let leading_newline = !fused_residual
             && body_start == BlockBodyStart::NextPhysicalLine
-            && !html.starts_with('\n');
-        let trailing_newline = matches!(html, Cow::Borrowed(_))
-            && parser.full_text().inner()[body_content_start + html.len()..]
+            && !html_started_with_newline;
+        let trailing_newline = html_was_borrowed
+            && !html.ends_with('\n')
+            && parser.full_text().inner()[body_content_start + source_body_len..]
                 .starts_with('\n');
-        if leading_newline || trailing_newline {
+        let stored = if leading_newline || trailing_newline {
             let mut stored = String::with_capacity(
                 html.len() + usize::from(leading_newline) + usize::from(trailing_newline),
             );
@@ -155,10 +168,16 @@ fn parse_fn<'r, 't>(
             Cow::Owned(stored)
         } else {
             html.clone()
-        }
+        };
+        (stored, leading_newline)
     } else {
-        html.clone()
+        (html.clone(), false)
     };
+    if leading_newline {
+        for offset in &mut code_placeholder_offsets {
+            *offset += 1;
+        }
+    }
     let mut attributes = arguments.to_attribute_map(parser.settings());
     let source = parser.full_text().inner();
     let legacy_own_line = parser.settings().layout.legacy()
@@ -178,6 +197,17 @@ fn parse_fn<'r, 't>(
         attributes.insert_raw(
             Cow::Borrowed(crate::tree::WIKIDOT_HTML_CROSSED_INLINE_MARKER),
             Cow::Borrowed(""),
+        );
+    }
+    if !code_placeholder_offsets.is_empty() {
+        let offsets = code_placeholder_offsets
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        attributes.insert_raw(
+            Cow::Borrowed(crate::tree::WIKIDOT_HTML_CODE_PLACEHOLDER_MARKER),
+            Cow::Owned(offsets),
         );
     }
     let element = Element::Html {
@@ -212,6 +242,66 @@ fn parse_fn<'r, 't>(
         }
     }
     ok!(parser.settings().layout.legacy(); element)
+}
+
+fn substitute_wikidot_code_in_html<'t>(
+    parser: &mut Parser<'_, 't>,
+    body_start: usize,
+    html: &'t str,
+) -> (Cow<'t, str>, Vec<usize>) {
+    let body_end = body_start + html.len();
+    let source = parser.full_text().inner();
+    let candidates = crate::wikidot_code::candidates(source);
+    let mut selected: Vec<(usize, std::ops::Range<usize>, usize)> = Vec::new();
+    for (&opener, candidate) in &candidates {
+        if opener >= body_start
+            && candidate.owner_end <= body_end
+            && selected.last().is_none_or(|(_, _, end)| opener >= *end)
+        {
+            selected.push((opener, candidate.body.clone(), candidate.owner_end));
+        }
+    }
+    if selected.is_empty() {
+        return (Cow::Borrowed(html), Vec::new());
+    }
+
+    let base = parser.code_block_count();
+    let mut output = String::with_capacity(html.len());
+    let mut offsets = Vec::new();
+    let mut cursor = body_start;
+    let mut blocks = Vec::with_capacity(selected.len());
+    for (opener, body, owner_end) in selected {
+        output.push_str(&source[cursor..opener]);
+        let index = base + blocks.len() + 1;
+        let digits = index.to_string();
+        output.push_str("\n\n");
+        offsets.push(output.len());
+        output.push('\u{fffd}');
+        output.push_str(&digits);
+        offsets.push(output.len());
+        output.push('\u{fffd}');
+        output.push('\n');
+        blocks.push(crate::tree::CodeBlock {
+            contents: Cow::Borrowed(&source[body]),
+            language: None,
+            name: None,
+            show_lines: None,
+            show_link: None,
+            wikidot_block_open_elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_code_format_wrappers: Vec::new(),
+        });
+        cursor = owner_end;
+        if cursor < body_end && source.as_bytes().get(cursor) == Some(&b'\n') {
+            cursor += 1;
+        }
+    }
+    output.push_str(&source[cursor..body_end]);
+
+    for block in blocks {
+        parser.push_code_block(block);
+    }
+    (Cow::Owned(output), offsets)
 }
 
 fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) -> bool {

@@ -382,6 +382,34 @@ impl Handle {
     }
 
     pub fn post_html(&self, info: &PageInfo, html: &str) -> String {
+        self.post_html_bytes(info, html.as_bytes())
+    }
+
+    pub(crate) fn post_html_wikidot(
+        &self,
+        info: &PageInfo,
+        html: &str,
+        placeholder_offsets: &[usize],
+    ) -> String {
+        if placeholder_offsets.is_empty() {
+            return self.post_html(info, html);
+        }
+        let mut bytes = Vec::with_capacity(html.len());
+        let source = html.as_bytes();
+        let mut cursor = 0;
+        for &offset in placeholder_offsets {
+            if offset < cursor || offset >= source.len() {
+                continue;
+            }
+            bytes.extend_from_slice(&source[cursor..offset]);
+            bytes.push(0xff);
+            cursor = offset + '\u{fffd}'.len_utf8();
+        }
+        bytes.extend_from_slice(&source[cursor..]);
+        self.post_html_bytes(info, &bytes)
+    }
+
+    fn post_html_bytes(&self, info: &PageInfo, html: &[u8]) -> String {
         debug!("Submitting HTML to create iframe-able snippet");
 
         // snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6 rev 0):
@@ -392,11 +420,11 @@ impl Handle {
             }
             _ => Cow::Borrowed(info.page.as_ref()),
         };
-        let sha256 = Sha256::digest(html.as_bytes());
+        let sha256 = Sha256::digest(html);
         let token_hex = hex_lower(&sha256);
         let token = u64::from_str_radix(&token_hex[..15], 16)
             .expect("15 hex digits fit in a u64");
-        let digest = hex_lower(&Sha1::digest(html.as_bytes()));
+        let digest = hex_lower(&Sha1::digest(html));
 
         format!("/{page}/html/{digest}-{token}")
     }
@@ -663,6 +691,19 @@ fn handle_fallbacks_cover_rendering_helpers() {
     assert_eq!(
         handle.post_html(&info, "<p>text</p>"),
         "/some-page/html/86df1c1497ed07c792f444adbdbfa2f9b49c5154-597085764175513802"
+    );
+
+    let authored = "X\u{fffd}Y";
+    assert_eq!(
+        handle.post_html_wikidot(&info, authored, &[]),
+        handle.post_html(&info, authored)
+    );
+    let mixed = "A\u{fffd}B\n\n\u{fffd}1\u{fffd}\n";
+    let mut expected = b"A\xef\xbf\xbdB\n\n".to_vec();
+    expected.extend_from_slice(&[0xff, b'1', 0xff, b'\n']);
+    assert_eq!(
+        handle.post_html_wikidot(&info, mixed, &[7, 11]),
+        handle.post_html_bytes(&info, &expected)
     );
     assert_eq!(
         handle.post_code(NonZeroUsize::new(7).unwrap(), "code"),

@@ -125,6 +125,7 @@ pub(crate) struct WikidotBlockPairs {
     closer_end_bytes: BTreeMap<usize, usize>,
     demoted_table_lead_bytes: BTreeSet<usize>,
     literal_table_ranges: Vec<(usize, usize)>,
+    footnote_body_ranges: Vec<(usize, usize)>,
 }
 
 impl WikidotBlockPairs {
@@ -136,6 +137,13 @@ impl WikidotBlockPairs {
         self.literal_table_ranges
             .iter()
             .any(|(start, end)| *start <= byte && byte < *end)
+    }
+
+    pub(crate) fn in_footnote_body_range(&self, byte: usize) -> bool {
+        let index = self
+            .footnote_body_ranges
+            .partition_point(|(start, _)| *start <= byte);
+        index > 0 && byte < self.footnote_body_ranges[index - 1].1
     }
 
     pub(crate) fn heading_line_range(&self, byte: usize) -> Option<(usize, usize)> {
@@ -688,6 +696,7 @@ struct ScanOutput {
     iftags_elisions: Vec<Range<usize>>,
     demoted_table_lead_bytes: BTreeSet<usize>,
     literal_table_ranges: Vec<(usize, usize)>,
+    footnote_body_ranges: std::cell::RefCell<BTreeSet<(usize, usize)>>,
 }
 
 struct ScanIndex<'t> {
@@ -2554,6 +2563,10 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut greedy_ranges = self.output.greedy_ranges;
         greedy_ranges.sort_unstable();
         greedy_ranges.dedup();
+        let footnote_body_ranges =
+            std::mem::take(&mut *self.output.footnote_body_ranges.borrow_mut())
+                .into_iter()
+                .collect();
         WikidotBlockPairs {
             pairs: self.output.pairs,
             by_head_byte,
@@ -2567,6 +2580,7 @@ impl<'a, 't> Scanner<'a, 't> {
             closer_end_bytes,
             demoted_table_lead_bytes: self.output.demoted_table_lead_bytes,
             literal_table_ranges: self.output.literal_table_ranges,
+            footnote_body_ranges,
         }
     }
 
@@ -4193,6 +4207,12 @@ impl<'a, 't> Scanner<'a, 't> {
                 Token::LeftBlockEnd => {
                     if let Some(close) = self.read_head(j, true) {
                         if self.classify(&close) == Some(BlockKind::Footnote) {
+                            if head.head_end < j {
+                                self.output.footnote_body_ranges.borrow_mut().insert((
+                                    self.tokens[head.head_end].span.start,
+                                    self.tokens[j - 1].span.end,
+                                ));
+                            }
                             return Some(FootnoteBodySpan {
                                 body_start: head.head_end,
                                 body_end: j,

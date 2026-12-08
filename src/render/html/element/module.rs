@@ -15,7 +15,9 @@ use crate::tree::Module;
 
 pub fn render_module(ctx: &mut HtmlContext, module: &Module<'_>) {
     match (ctx.layout(), module) {
-        (Layout::Wikidot, Module::Runtime { name, .. }) => {
+        (Layout::Wikidot, Module::Runtime { name, .. })
+            if !Module::is_wikidot_standard_runtime_name(name) =>
+        {
             ctx.html()
                 .div()
                 .attr(attr!("class" => "error-block"))

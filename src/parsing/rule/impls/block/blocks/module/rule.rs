@@ -118,7 +118,15 @@ fn parse_fn<'r, 't>(
     let module_rule = match resolved_module {
         Some(rule) => rule,
         None if parser.settings().layout.legacy() => {
+            let is_standard_runtime = Module::is_wikidot_standard_runtime_name(subname);
             if reemit_code_or_html {
+                if is_standard_runtime {
+                    return ok!(false; Element::Module(Module::Runtime {
+                        name: cow!(subname),
+                        arguments: arguments.into_raw_vec(),
+                        body: Cow::Borrowed(""),
+                    }));
+                }
                 return ok!(false; wikidot_unknown_module_error(subname));
             }
             let has_body_end = match wikidot_boundary.as_ref() {
@@ -194,15 +202,20 @@ fn parse_fn<'r, 't>(
                     body,
                 }));
             }
-            if has_body_end {
+            let body = if has_body_end {
                 match wikidot_boundary.as_ref().and_then(|scan| scan.closer) {
-                    Some(closer) => {
-                        let _ = consume_wikidot_module_body_at(parser, closer)?;
-                    }
-                    None => {
-                        let _ = parser.get_body_text(&BLOCK_MODULE)?;
-                    }
+                    Some(closer) => consume_wikidot_module_body_at(parser, closer)?,
+                    None => parser.get_body_text(&BLOCK_MODULE)?,
                 }
+            } else {
+                Cow::Borrowed("")
+            };
+            if is_standard_runtime {
+                return ok!(false; Element::Module(Module::Runtime {
+                    name: cow!(subname),
+                    arguments: arguments.into_raw_vec(),
+                    body,
+                }));
             }
             return ok!(false; wikidot_unknown_module_error(subname));
         }
@@ -1093,5 +1106,101 @@ mod tests {
 
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html, "<p>TODO: module ListPages</p>");
+    }
+
+    #[test]
+    fn wikidot_standard_runtime_modules_are_recognized_without_error_block() {
+        // Live-verified on sandbox-for-codex.wikidot.com:
+        // ftml-m2-modules-20261208-105513-16386831 (rev 0, revision_id 1548877449).
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (input, expected_name, expected_body) in [
+            (
+                "[[module ListUsers users=\".\"]]\n%%title%%\n[[/module]]",
+                "ListUsers",
+                "%%title%%",
+            ),
+            (
+                "[[module listusers users=\".\"]]\n%%title%%\n[[/module]]",
+                "listusers",
+                "%%title%%",
+            ),
+            (
+                "[[module MailForm]]\n# name\n * title: Name\n[[/module]]",
+                "MailForm",
+                "# name\n * title: Name",
+            ),
+            ("[[module MailForm]]", "MailForm", ""),
+            ("[[module ThemePreviewer]]", "ThemePreviewer", ""),
+            ("[[module CountPages]]", "CountPages", ""),
+            ("[[module Countpages]]", "Countpages", ""),
+            (
+                "[[module CountPages]]\n%%total%%\n[[/module]]",
+                "CountPages",
+                "%%total%%",
+            ),
+            ("[[module PageCalendar]]", "PageCalendar", ""),
+            ("[[module Members]]", "Members", ""),
+            ("[[module Comments]]", "Comments", ""),
+            ("[[module NewPage]]", "NewPage", ""),
+            ("[[module MembershipApply]]", "MembershipApply", ""),
+            ("[[module SiteChanges]]", "SiteChanges", ""),
+            (
+                "[[module Feed src=\"https://example.com/rss.xml\"]]",
+                "Feed",
+                "",
+            ),
+        ] {
+            let tokenization = crate::tokenize(input);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+            assert!(
+                matches!(
+                    tree.elements.as_slice(),
+                    [Element::Module(Module::Runtime { name, body, .. })]
+                        if name == expected_name && body == expected_body
+                ),
+                "{input:?}: {tree:#?}",
+            );
+
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(!html.contains("No such module"), "{input:?}: {html}");
+            assert_eq!(
+                html,
+                format!("<p>TODO: module {expected_name}</p>"),
+                "{input:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn wikidot_unknown_module_control_still_renders_no_such_module() {
+        // Live-verified on sandbox-for-codex.wikidot.com:
+        // ftml-m2-modules-20261208-105513-16386831 (rev 0, revision_id 1548877449).
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let expected = concat!(
+            r#"<div class="error-block">[[module <em>UnknownModuleControl</em>]] No such module, please "#,
+            r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
+            " and fix this page.</div>",
+        );
+
+        for input in [
+            "[[module UnknownModuleControl]]",
+            "[[module UnknownModuleControl]]\nbody text\n[[/module]]",
+        ] {
+            let tokenization = crate::tokenize(input);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+            assert_eq!(
+                HtmlRender.render(&tree, &page_info, &settings).body,
+                expected,
+                "{input:?}",
+            );
+        }
     }
 }

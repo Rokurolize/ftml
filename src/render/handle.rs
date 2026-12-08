@@ -151,8 +151,16 @@ fn is_user_slug_combining_mark(character: char) -> bool {
 
 impl Handle {
     pub fn render_module(&self, buffer: &mut String, module: &Module) {
-        debug!("Rendering module '{}'", module.name());
-        str_write!(buffer, "<p>TODO: module {}</p>", module.name());
+        match module {
+            Module::Runtime { name, .. } => {
+                debug!("Rendering runtime module '{name}'");
+                str_write!(buffer, "<p>TODO: module {name}</p>");
+            }
+            _ => {
+                debug!("Rendering module '{}'", module.name());
+                str_write!(buffer, "<p>TODO: module {}</p>", module.name());
+            }
+        }
     }
 
     pub fn get_page_title(&self, _site: &str, _page: &str) -> Option<String> {

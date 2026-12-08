@@ -114,10 +114,60 @@ pub enum Module<'t> {
     },
 }
 
+/// Standard Wikidot modules that are evaluated at runtime by the application
+/// layer rather than having dedicated parser rules in `MODULE_RULES`.
+///
+/// Live-verified against `sandbox-for-codex.wikidot.com`
+/// (`ftml-m2-modules-20261208-105513-16386831`, rev 0) and Wikidot's standard
+/// module set.
+const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
+    "ChildPages",
+    "Comments",
+    "CountPages",
+    "Feed",
+    "Files",
+    "ForumCategory",
+    "ForumNewThread",
+    "ForumStart",
+    "ForumThread",
+    "FrontForum",
+    "ListDrafts",
+    "ListUsers",
+    "MailForm",
+    "ManageSite",
+    "Members",
+    "MembershipApply",
+    "MiniActiveThreads",
+    "MiniRecentPosts",
+    "MiniRecentThreads",
+    "NewPage",
+    "OrphanedPages",
+    "PageCalendar",
+    "RecentPosts",
+    "RecentThreads",
+    "Search",
+    "SiteChanges",
+    "SiteGrid",
+    "ThemePreviewer",
+    "UserInfo",
+    "WantedPages",
+    "Watchers",
+    "WhoInvited",
+];
+
 impl Module<'_> {
     #[inline]
     pub fn name(&self) -> &'static str {
         self.into()
+    }
+
+    /// Returns `true` if `name` matches a standard Wikidot runtime module
+    /// (case-insensitive ASCII).
+    #[inline]
+    pub fn is_wikidot_standard_runtime_name(name: &str) -> bool {
+        WIKIDOT_STANDARD_RUNTIME_MODULES
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(name))
     }
 
     pub fn to_owned(&self) -> Module<'static> {

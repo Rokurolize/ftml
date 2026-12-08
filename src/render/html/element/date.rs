@@ -60,15 +60,16 @@ fn render_date_wikidot(
     let timestamp = date.timestamp();
     let mut class = format!("odate time_{timestamp}");
     // Live Wikidot substitutes every %g with "ago" in the format class and
-    // omits the format class entirely for an empty format string.
+    // omits the format class for an empty or `0` format string.
     let substituted;
-    let date_format = match date_format.filter(|format| !format.is_empty()) {
-        Some(format) if format.contains("%g") => {
-            substituted = format.replace("%g", "ago");
-            Some(substituted.as_str())
-        }
-        format => format,
-    };
+    let date_format =
+        match date_format.filter(|format| !format.is_empty() && *format != "0") {
+            Some(format) if format.contains("%g") => {
+                substituted = format.replace("%g", "ago");
+                Some(substituted.as_str())
+            }
+            format => format,
+        };
     push_date_format_class(&mut class, date_format, hover);
     ctx.html()
         .span()

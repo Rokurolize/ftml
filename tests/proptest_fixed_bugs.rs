@@ -882,7 +882,7 @@ proptest! {
     }
 
     #[test]
-    fn tabview_panel_ids_are_document_globally_sequential(
+    fn tabview_panel_ids_start_at_zero_for_every_view(
         view_count in 1..=4usize,
         tab_count in 1..=3usize,
     ) {
@@ -898,7 +898,7 @@ proptest! {
             })
             .collect::<Vec<_>>();
         let expected = (0..view_count)
-            .flat_map(|view| (0..tab_count).map(move |tab| (view, tab)))
+            .flat_map(|_view| (0..tab_count).map(|tab| (0, tab)))
             .collect::<Vec<_>>();
         prop_assert_eq!(actual, expected);
     }

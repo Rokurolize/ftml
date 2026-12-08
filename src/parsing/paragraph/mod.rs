@@ -541,7 +541,7 @@ where
                 stack.mark_wikidot_complete_raw_line_occupancy();
             }
             Some(WikidotEmptyRawLineKind::Paired) => {
-                stack.mark_wikidot_invisible_line_occupancy();
+                stack.mark_wikidot_empty_raw_pair_paragraph();
             }
             None => {}
         }

@@ -317,6 +317,8 @@ pub struct ParagraphStack<'t> {
 
     current_run: CurrentRunLifecycle,
 
+    wikidot_empty_raw_pair_paragraph: bool,
+
     paragraph_break_since_element: bool,
 
     pending_aligned_image_separator: Option<usize>,
@@ -1509,6 +1511,13 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn mark_control_only_line(&mut self) {
         self.mark_wikidot_invisible_line_occupancy();
         self.current_run.has_empty_line_control = true;
+    }
+
+    #[inline]
+    pub(crate) fn mark_wikidot_empty_raw_pair_paragraph(&mut self) {
+        if self.wikidot {
+            self.wikidot_empty_raw_pair_paragraph = true;
+        }
     }
 
     #[inline]
@@ -2819,9 +2828,11 @@ impl<'t> ParagraphStack<'t> {
                 Element::Delayed(delayed) if delayed.is_discarded_control_boundary()
             )
         });
+        let empty_raw_pair_paragraph =
+            std::mem::take(&mut self.wikidot_empty_raw_pair_paragraph);
         let control_only_paragraph = self.wikidot
-            && !has_visible_content
-            && self.current_run.has_empty_line_control;
+            && ((!has_visible_content && self.current_run.has_empty_line_control)
+                || empty_raw_pair_paragraph);
         if !has_visible_content && !control_only_paragraph {
             return None;
         }

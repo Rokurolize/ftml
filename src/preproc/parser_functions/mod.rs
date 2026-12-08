@@ -442,6 +442,7 @@ fn resolve_conditional_candidate(
                     || condition.starts_with("1|")
                     || condition.starts_with("0 |")
                     || condition.starts_with("1 |")
+                    || condition.contains("[[#")
                 {
                     return ScanResult::Found((parts.end, String::new()));
                 }
@@ -548,9 +549,15 @@ fn recover_branch_residual(
         return None;
     };
     let before_closing = &source[replacement_end..closing_start];
+    if before_closing.contains("]]") {
+        return None;
+    }
     let after_closing = source[after_closing..outer_close]
         .strip_prefix(' ')
         .unwrap_or(&source[after_closing..outer_close]);
+    if after_closing.contains("[[") || after_closing.contains('\n') {
+        return None;
+    }
     Some((
         outer_close + 2,
         format!("{replacement}{before_closing}{closing} {after_closing}]]"),
@@ -835,8 +842,8 @@ fn find_bytes(
 }
 
 fn simple_condition(condition: &str) -> bool {
-    let authored = condition.strip_suffix([' ', '\t']).unwrap_or(condition);
-    let semantic = condition.trim_matches([' ', '\t']);
+    let authored = condition.strip_suffix(' ').unwrap_or(condition);
+    let semantic = condition.trim_matches(' ');
     !authored.is_empty()
         && semantic != "0"
         && semantic != "null"

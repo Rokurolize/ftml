@@ -2886,33 +2886,48 @@ fn insert_native_list_item<'t>(
         });
         return true;
     }
-    if !matches!(items.last(), Some(ListItem::Elements { .. })) {
-        items.push(ListItem::Elements {
-            attributes: AttributeMap::new(),
-            elements: Vec::new(),
-        });
+    match items.last_mut() {
+        Some(ListItem::Elements {
+            elements: last_elements,
+            ..
+        }) => {
+            if !matches!(last_elements.last(), Some(Element::List { .. })) {
+                last_elements.push(Element::List {
+                    ltype,
+                    items: Vec::new(),
+                    attributes: AttributeMap::new(),
+                    wikidot_explicit_block: false,
+                    wikidot_marker_head_spawn: false,
+                    wikidot_unclosed: false,
+                });
+            }
+            let Some(sublist) = last_elements.last_mut() else {
+                return false;
+            };
+            insert_native_list_item(sublist, depth - 1, ltype, elements)
+        }
+        Some(ListItem::SubList { element: sublist }) => {
+            insert_native_list_item(sublist, depth - 1, ltype, elements)
+        }
+        None => {
+            let mut sublist = Element::List {
+                ltype,
+                items: Vec::new(),
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            };
+            let inserted =
+                insert_native_list_item(&mut sublist, depth - 1, ltype, elements);
+            if inserted {
+                items.push(ListItem::SubList {
+                    element: Box::new(sublist),
+                });
+            }
+            inserted
+        }
     }
-    let Some(ListItem::Elements {
-        elements: last_elements,
-        ..
-    }) = items.last_mut()
-    else {
-        return false;
-    };
-    if !matches!(last_elements.last(), Some(Element::List { .. })) {
-        last_elements.push(Element::List {
-            ltype,
-            items: Vec::new(),
-            attributes: AttributeMap::new(),
-            wikidot_explicit_block: false,
-            wikidot_marker_head_spawn: false,
-            wikidot_unclosed: false,
-        });
-    }
-    let Some(sublist) = last_elements.last_mut() else {
-        return false;
-    };
-    insert_native_list_item(sublist, depth - 1, ltype, elements)
 }
 
 fn merge_native_list_rows<'t>(

@@ -162,6 +162,10 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         elements = first;
     }
 
+    if preserve_leading_ff_paragraph {
+        wikidot_wrap_leading_ff_literal_div(&mut elements);
+    }
+
     if parser.settings().layout.legacy()
         && !keep_swallowed_token_break
         && let Some(Element::Container(container)) = elements.last_mut()
@@ -494,6 +498,26 @@ fn wikidot_footnote_body_source(source: &str, opener_start: usize) -> Option<&st
 
 fn wikidot_footnote_trimmed_body(body: &str) -> &str {
     body.trim_matches(WIKIDOT_PHP_TRIM)
+}
+
+fn wikidot_wrap_leading_ff_literal_div<'t>(elements: &mut [Element<'t>]) {
+    if elements.len() != 1 {
+        return;
+    }
+    let stripped = match &elements[0] {
+        Element::Text(text) => text
+            .strip_prefix('\n')
+            .filter(|stripped| stripped.starts_with("[[div]]"))
+            .map(str::to_owned),
+        _ => None,
+    };
+    if let Some(stripped) = stripped {
+        elements[0] = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Owned(stripped))],
+            AttributeMap::new(),
+        ));
+    }
 }
 
 fn wikidot_footnote_has_leading_ff_paragraph_break(body: &str) -> bool {

@@ -24,9 +24,7 @@
                 "element": "container",
                 "data": {
                     "type": "div",
-                    "attributes": {
-                        "class": "footnote-live-block"
-                    },
+                    "attributes": {},
                     "elements": [
                         {
                             "element": "container",

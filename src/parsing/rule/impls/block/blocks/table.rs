@@ -173,6 +173,9 @@ where
         if advanced_cell_body {
             parser.set_in_wikidot_advanced_table_cell_body(true);
             parser.arm_wikidot_advanced_cell_paragraph();
+            if parser.current().token == Token::Equals {
+                parser.mark_virtual_start_of_line();
+            }
         }
         let body = parser.get_body_elements_with_context(
             block_rule,
@@ -2015,6 +2018,7 @@ fn parse_cell<'r, 't>(
         }
         if !preserve_single_paragraph {
             unwrap_single_cell_paragraph(&mut elements);
+            unwrap_cell_paragraph_before_centered(&mut elements);
         }
         if legacy {
             unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
@@ -2217,6 +2221,42 @@ fn unwrap_single_cell_paragraph(elements: &mut Vec<Element<'_>>) {
         unreachable!("matched one paragraph container");
     };
     *elements = paragraph.into();
+}
+
+fn is_centered_paragraph(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    container.ctype() == ContainerType::Paragraph
+        && container
+            .attributes()
+            .get()
+            .get("style")
+            .is_some_and(|style| style.as_ref() == "text-align: center;")
+}
+
+fn unwrap_cell_paragraph_before_centered(elements: &mut Vec<Element<'_>>) {
+    if elements.len() < 2 || !is_centered_paragraph(&elements[1]) {
+        return;
+    }
+    let Element::Container(paragraph) = &elements[0] else {
+        return;
+    };
+    if paragraph.ctype() != ContainerType::Paragraph
+        || !paragraph.attributes().get().is_empty()
+        || paragraph
+            .elements()
+            .iter()
+            .any(|element| matches!(element, Element::Html { .. }))
+    {
+        return;
+    }
+    let Element::Container(paragraph) = elements.remove(0) else {
+        unreachable!("checked leading paragraph container");
+    };
+    let mut unwrapped: Vec<Element<'_>> = paragraph.into();
+    unwrapped.push(text!("\n"));
+    elements.splice(0..0, unwrapped);
 }
 
 /// Whether the pre-trim cell body starts with a paragraph ending in a line

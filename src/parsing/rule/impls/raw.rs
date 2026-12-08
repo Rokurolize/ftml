@@ -350,7 +350,10 @@ fn try_consume_fn<'r, 't>(
                 && parser.generated_for(trailing).is_none()
         });
         if ending_token == Token::RightRaw
-            && token == Token::Quote
+            && matches!(
+                token,
+                Token::Quote | Token::TableColumnRight | Token::ClearFloatRight
+            )
             && parser.look_ahead(0).is_some_and(|trailing| {
                 ((trailing.token == Token::Other && trailing.slice == "@")
                     || (trailing.token == Token::Raw && trailing.slice == "@@"))

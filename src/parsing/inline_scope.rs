@@ -5113,15 +5113,22 @@ fn lower_root_sequence<'t>(
                 || previous_heading_collapsible_tail
                 || matches!(
                     output.last(),
-                    Some(Element::List { .. } | Element::Table(_))
+                    Some(
+                        Element::List { .. }
+                            | Element::Table(_)
+                            | Element::Collapsible { .. }
+                    )
                 )
                 || matches!(
-                                output.last(),
-                                Some(Element::Container(container))
-                                    if matches!(
-                                        container.ctype(),
-                                        ContainerType::Header(_) | ContainerType::Blockquote
-                                    )
+                    output.last(),
+                    Some(Element::Container(container))
+                        if matches!(
+                            container.ctype(),
+                            ContainerType::Header(_)
+                                | ContainerType::Blockquote
+                                | ContainerType::Align(_)
+                                | ContainerType::Note
+                        )
                 );
             let reopens_paragraph_after_separator = starts_in_inline_scope
                 && output.last().is_some_and(|element| {
@@ -7637,6 +7644,18 @@ fn lower_sequence<'t>(
                     segment,
                     bib,
                 );
+                if let Element::Collapsible {
+                    show_bottom: true,
+                    wikidot_label_spans,
+                    wikidot_bottom_label_spans,
+                    ..
+                } = &mut element
+                {
+                    let after_spans = active.wikidot_label_spans();
+                    if after_spans != *wikidot_label_spans {
+                        *wikidot_bottom_label_spans = Some(after_spans);
+                    }
+                }
                 active.heading.next_is_reopen_collapsible = previous_next_reopen;
                 // 62(b) defect 2, B-open-P (adi4-note-then-align): when an
                 // align follows a block+preserved-break sibling, live drops the

@@ -1,0 +1,5 @@
+[[tabview]]
+[[tab A]][[tabview]]
+[[tab B]]inner[[/tab]]
+[[/tabview]][[/tab]]
+[[/tabview]]

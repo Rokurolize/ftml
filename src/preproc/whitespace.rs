@@ -135,7 +135,10 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
         .chain([text.len()])
         .collect::<Vec<_>>();
     let code_ranges = crate::wikidot_code::active_body_ranges(text);
+    let mut raw_escapes = crate::wikidot_raw_escape::numbered_escapes(text);
+    raw_escapes.sort_by_key(|escape| escape.start);
     let mut code_index = 0usize;
+    let mut swallowed_raw_end = None;
     let mut output = String::with_capacity(text.len());
     let mut index = 0;
     let mut line_has_content = false;
@@ -321,7 +324,22 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                 }
                 line_has_content = true;
             }
-            Some(_) => {}
+            Some(_) => {
+                let escape_start = byte_offsets[index];
+                if Some(byte_offsets[run_start]) != swallowed_raw_end
+                    && let Ok(escape_index) = raw_escapes
+                        .binary_search_by_key(&escape_start, |escape| escape.start)
+                {
+                    let escape = raw_escapes[escape_index];
+                    output.push_str(&escape.ordinal.to_string());
+                    index = byte_offsets
+                        .binary_search(&escape.end)
+                        .expect("raw escape end must be a character boundary");
+                    swallowed_raw_end = Some(escape.end);
+                    line_has_content = true;
+                    document_has_content = true;
+                }
+            }
         }
     }
 

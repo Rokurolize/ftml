@@ -6528,7 +6528,16 @@ where
         }
         let allow_inline_quote_close = self.settings().layout.legacy()
             && !self.discarding_hidden_body()
-            && matches!(block_rule.kind, BlockKind::Collapsible | BlockKind::Div);
+            && matches!(
+                block_rule.kind,
+                BlockKind::Collapsible
+                    | BlockKind::Div
+                    | BlockKind::Table
+                    | BlockKind::TableRow
+                    | BlockKind::TableCellRegular
+                    | BlockKind::TableCellHeader
+                    | BlockKind::TableCellBody
+            );
         let tabview_quote_ejection = self.settings().layout.legacy()
             && !self.discarding_hidden_body()
             && block_rule.kind == BlockKind::TabView;

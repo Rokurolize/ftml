@@ -1618,7 +1618,11 @@ fn try_consume_fn<'r, 't>(
 fn try_consume_inner<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    if parser.settings().layout.legacy() && parser.in_wikidot_literal_alias_body() {
+    if parser.settings().layout.legacy()
+        && (parser.in_wikidot_scored_span_body()
+            || parser
+                .wikidot_scored_div_first_line_suppresses_at(parser.current().span.start))
+    {
         let literal = parser.current().slice;
         parser.step()?;
         return ok!(text!(literal));
@@ -1788,6 +1792,20 @@ fn try_consume_inner<'r, 't>(
                             (_, true) => break 'cell std::convert::identity(()),
                             _ => unreachable!("cell boundary must finish row or cell"),
                         }
+                    }
+
+                    (Token::Whitespace, Some(Token::Underscore))
+                        if elements.is_empty()
+                            && !cells.is_empty()
+                            && parser.settings().layout.legacy()
+                            && wikidot_underscore_break_joins_row(parser) =>
+                    {
+                        parser.step_n(3)?;
+                        if is_table_column_token(parser.current().token) {
+                            break 'row std::convert::identity(());
+                        }
+                        push_row(&mut rows, &mut cells);
+                        return finish_simple_table(rows, errors);
                     }
 
                     (Token::Whitespace, Some(next))
@@ -2480,6 +2498,12 @@ fn wikidot_cell_marker_without_space<'t>(
         return Some(None);
     }
     Some(Some(marker))
+}
+
+fn wikidot_underscore_break_joins_row(parser: &Parser<'_, '_>) -> bool {
+    parser
+        .look_ahead(1)
+        .is_some_and(|token| token.token == Token::ParagraphBreak)
 }
 
 fn wikidot_underscore_break_follows(parser: &Parser<'_, '_>) -> bool {

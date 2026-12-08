@@ -385,19 +385,27 @@ impl Handle {
         self.post_html_bytes(info, html.as_bytes())
     }
 
-    pub(crate) fn post_html_wikidot(&self, info: &PageInfo, html: &str) -> String {
-        if !html.contains('\u{fffd}') {
+    pub(crate) fn post_html_wikidot(
+        &self,
+        info: &PageInfo,
+        html: &str,
+        placeholder_offsets: &[usize],
+    ) -> String {
+        if placeholder_offsets.is_empty() {
             return self.post_html(info, html);
         }
         let mut bytes = Vec::with_capacity(html.len());
-        for character in html.chars() {
-            if character == '\u{fffd}' {
-                bytes.push(0xff);
-            } else {
-                let mut buffer = [0u8; 4];
-                bytes.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
+        let source = html.as_bytes();
+        let mut cursor = 0;
+        for &offset in placeholder_offsets {
+            if offset < cursor || offset >= source.len() {
+                continue;
             }
+            bytes.extend_from_slice(&source[cursor..offset]);
+            bytes.push(0xff);
+            cursor = offset + '\u{fffd}'.len_utf8();
         }
+        bytes.extend_from_slice(&source[cursor..]);
         self.post_html_bytes(info, &bytes)
     }
 
@@ -683,6 +691,19 @@ fn handle_fallbacks_cover_rendering_helpers() {
     assert_eq!(
         handle.post_html(&info, "<p>text</p>"),
         "/some-page/html/86df1c1497ed07c792f444adbdbfa2f9b49c5154-597085764175513802"
+    );
+
+    let authored = "X\u{fffd}Y";
+    assert_eq!(
+        handle.post_html_wikidot(&info, authored, &[]),
+        handle.post_html(&info, authored)
+    );
+    let mixed = "A\u{fffd}B\n\n\u{fffd}1\u{fffd}\n";
+    let mut expected = b"A\xef\xbf\xbdB\n\n".to_vec();
+    expected.extend_from_slice(&[0xff, b'1', 0xff, b'\n']);
+    assert_eq!(
+        handle.post_html_wikidot(&info, mixed, &[7, 11]),
+        handle.post_html_bytes(&info, &expected)
     );
     assert_eq!(
         handle.post_code(NonZeroUsize::new(7).unwrap(), "code"),

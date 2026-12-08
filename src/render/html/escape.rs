@@ -18,6 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::preproc::typography::{
+    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+};
+
 pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
     let buffer_start = buffer.len();
     let mut start = 0;
@@ -150,8 +154,8 @@ fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: 
             '&' => "&amp;",
             '"' => "&quot;",
             '\0' if !preserve_nul => " ",
-            '\u{ab}' => "&#171;",
-            '\u{bb}' => "&#187;",
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL => "&#171;",
+            WIKIDOT_RIGHT_GUILLEMET_SENTINEL => "&#187;",
             '\u{a0}' => "&#160;",
             '\u{2014}' => "&#8212;",
             '\u{2018}' => "&#8216;",
@@ -213,8 +217,8 @@ fn escape_wikidot_text_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
             '\'' => "&#39;",
             '"' => "&quot;",
             '\0' if !preserve_nul => " ",
-            '\u{ab}' => "&#171;",
-            '\u{bb}' => "&#187;",
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL => "&#171;",
+            WIKIDOT_RIGHT_GUILLEMET_SENTINEL => "&#187;",
             '\u{a0}' => "&#160;",
             '\u{2014}' => "&#8212;",
             '\u{2018}' => "&#8216;",

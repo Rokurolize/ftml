@@ -71,9 +71,14 @@ static NATIVE_LOW_DOUBLE_QUOTES: LazyLock<Replacer> =
         end: "\u{201d}",
     });
 
+pub(crate) const WIKIDOT_LEFT_GUILLEMET_SENTINEL: char = '\u{fdd0}';
+pub(crate) const WIKIDOT_RIGHT_GUILLEMET_SENTINEL: char = '\u{fdd1}';
+pub(crate) const WIKIDOT_LEFT_GUILLEMET_SENTINEL_STR: &str = "\u{fdd0}";
+pub(crate) const WIKIDOT_RIGHT_GUILLEMET_SENTINEL_STR: &str = "\u{fdd1}";
+
 static LEFT_ANGLE_QUOTES: LazyLock<Replacer> = LazyLock::new(|| Replacer::RegexReplace {
     regex: Regex::new(r"<<").unwrap(),
-    replacement: "\u{ab}",
+    replacement: WIKIDOT_LEFT_GUILLEMET_SENTINEL_STR,
 });
 
 static NUMBER_UNITS: LazyLock<Regex> = LazyLock::new(|| {
@@ -1375,7 +1380,7 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
         if seam_touches_run(run_start, run_end, seams) {
             edits.push(WikidotSeamEdit {
                 range,
-                replacement: "\u{ab}",
+                replacement: WIKIDOT_LEFT_GUILLEMET_SENTINEL_STR,
             });
         }
     }
@@ -1410,7 +1415,7 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
                 crate::work::record_work(1);
                 edits.push(WikidotSeamEdit {
                     range: start + pair * 2..start + pair * 2 + 2,
-                    replacement: "\u{bb}",
+                    replacement: WIKIDOT_RIGHT_GUILLEMET_SENTINEL_STR,
                 });
             }
         }
@@ -1613,7 +1618,7 @@ fn replace_right_angle_quotes(
         if eligible && count >= 2 {
             for _ in 0..count / 2 {
                 crate::work::record_work(1);
-                buffer.push('\u{00bb}');
+                buffer.push(WIKIDOT_RIGHT_GUILLEMET_SENTINEL);
             }
             if count % 2 != 0 {
                 buffer.push('>');
@@ -1958,7 +1963,7 @@ const TEST_CASES: [(&str, &str); 39] = [
     ("... ... ...", "… … …"),
     ("... . . . ...", "… … …"),
     ("x... ...y. . . z", "x… …y… z"),
-    ("<<French quotes>>", "«French quotes»"),
+    ("<<French quotes>>", "\u{fdd0}French quotes\u{fdd1}"),
     ("1 234 567", "1\u{a0}234\u{a0}567"),
     ("12 kg", "12\u{a0}kg"),
     ("12 m", "12\u{a0}m"),
@@ -2120,7 +2125,7 @@ fn wikidot_angle_quotes_respect_literal_and_link_owners() {
 
     substitute_wikidot(&mut text);
 
-    assert!(text.contains("PROSE:«A»"), "{text}");
+    assert!(text.contains("PROSE:\u{fdd0}A\u{fdd1}"), "{text}");
     assert!(text.contains("<<CODE>>"), "{text}");
     assert!(text.contains("<<MATH>>"), "{text}");
     assert!(text.contains("[[[scp-002|<<LINK>>]]]"), "{text}");
@@ -2183,10 +2188,10 @@ fn deferring_conditionals_still_converts_undeferred_runs() {
 
     const CONVERTED_CASES: [(&str, &str); 9] = [
         ("[[/iftags]]...", "[[/iftags]]\u{2026}"),
-        ("[[/iftags]]<<<", "[[/iftags]]\u{ab}<"),
+        ("[[/iftags]]<<<", "[[/iftags]]\u{fdd0}<"),
         (
             "<[[iftags -zz-no-such-tag]]<<<",
-            "<[[iftags -zz-no-such-tag]]\u{ab}<",
+            "<[[iftags -zz-no-such-tag]]\u{fdd0}<",
         ),
         (
             "[[code]][[iftags +x]][[/code]]y[[/iftags]]...",
@@ -2202,15 +2207,15 @@ fn deferring_conditionals_still_converts_undeferred_runs() {
         ),
         (
             "[[iftags +a]]<<<[[iftags +b]]x[[/iftags]]",
-            "[[iftags +a]]\u{ab}<[[iftags +b]]x[[/iftags]]",
+            "[[iftags +a]]\u{fdd0}<[[iftags +b]]x[[/iftags]]",
         ),
         (
             "x[[iftags +a]]y[[/iftags]]<>>",
-            "x[[iftags +a]]y[[/iftags]]<\u{bb}",
+            "x[[iftags +a]]y[[/iftags]]<\u{fdd1}",
         ),
         (
             "x[[iftags +a]]y[[/iftags]]<<>>",
-            "x[[iftags +a]]y[[/iftags]]<<\u{bb}",
+            "x[[iftags +a]]y[[/iftags]]<<\u{fdd1}",
         ),
     ];
     test_substitution(
@@ -2256,7 +2261,7 @@ fn seam_edits_expand_runs_touching_a_seam() {
         wikidot_seam_edits("<<<", &[0]),
         vec![WikidotSeamEdit {
             range: 0..2,
-            replacement: "\u{ab}",
+            replacement: WIKIDOT_LEFT_GUILLEMET_SENTINEL_STR,
         }],
     );
     assert_eq!(

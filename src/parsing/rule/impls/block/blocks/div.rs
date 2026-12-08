@@ -1508,19 +1508,48 @@ where
     // sibling's `[[/div]]`.
     if outer_in_head && scan.get_body_text(block).is_ok() {
         let mut after_alias = scan.clone();
-        while matches!(
-            after_alias.current().token,
-            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
-        ) {
-            if after_alias.step().is_err() {
-                break;
+        let mut found_div_close = false;
+        loop {
+            crate::work::record_work(1);
+            match after_alias.current().token {
+                Token::InputEnd => break,
+                Token::LeftBlockEnd => {
+                    let mut probe = after_alias.clone();
+                    if probe
+                        .get_end_block()
+                        .is_ok_and(|end_name| end_name.eq_ignore_ascii_case("div"))
+                    {
+                        after_alias.update(&probe);
+                        found_div_close = true;
+                        break;
+                    }
+                    if after_alias.step().is_err() {
+                        break;
+                    }
+                }
+                Token::LeftBlock => {
+                    let mut probe = after_alias.clone();
+                    if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                        name: nested_name,
+                        ..
+                    }) = probe.get_block_name(false)
+                        && (nested_name.eq_ignore_ascii_case("div")
+                            || nested_name.eq_ignore_ascii_case("div_"))
+                    {
+                        break;
+                    }
+                    if after_alias.step().is_err() {
+                        break;
+                    }
+                }
+                _ => {
+                    if after_alias.step().is_err() {
+                        break;
+                    }
+                }
             }
         }
-        if after_alias.current().token == Token::LeftBlockEnd
-            && after_alias
-                .get_end_block()
-                .is_ok_and(|end_name| end_name.eq_ignore_ascii_case("div"))
-        {
+        if found_div_close {
             while matches!(
                 after_alias.current().token,
                 Token::Whitespace | Token::LineBreak | Token::ParagraphBreak

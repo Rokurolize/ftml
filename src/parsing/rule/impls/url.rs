@@ -908,7 +908,7 @@ fn substitute_left_angle_pairs(value: &str) -> Cow<'_, str> {
     while let Some(character) = characters.next() {
         if character == '<' && characters.peek() == Some(&'<') {
             characters.next();
-            output.push('\u{00ab}');
+            output.push(crate::preproc::typography::WIKIDOT_LEFT_GUILLEMET_SENTINEL);
         } else {
             output.push(character);
         }

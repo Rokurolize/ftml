@@ -1773,7 +1773,7 @@ fn left_angle_and_ellipsis_runs_touching_a_suppressed_seam_convert_with_joined_g
     assert_eq!(render("a[!-- %%title_linked%% --]..."), "<p>a&#8230;</p>");
     assert_eq!(
         render("<[!-- %%title_linked%% --]\u{ab}<"),
-        "<p>&lt;&#171;&lt;</p>",
+        "<p>&lt;«&lt;</p>",
     );
 }
 

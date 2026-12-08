@@ -467,7 +467,15 @@ fn repair_quote_span_boundary_spaces(elements: &mut Vec<Element<'_>>) {
                 repaired.remove(0);
                 changed = true;
             }
-            for marker in ["\u{2014}", "\u{2026}", "\u{00ab}", "--", "...", "<<"] {
+            for marker in [
+                "\u{2014}",
+                "\u{2026}",
+                "\u{00ab}",
+                crate::preproc::typography::WIKIDOT_LEFT_GUILLEMET_SENTINEL_STR,
+                "--",
+                "...",
+                "<<",
+            ] {
                 let spaced = format!(" {marker}");
                 if repaired.ends_with(&spaced) {
                     let at = repaired.len() - spaced.len();
@@ -486,7 +494,15 @@ fn repair_quote_span_boundary_spaces(elements: &mut Vec<Element<'_>>) {
             let mut cursor = index + 1;
             while cursor + 1 < elements.len() {
                 let whitespace = matches!(&elements[cursor], Element::Text(text) if text.chars().all(|c| c == ' ' || c == '\t'));
-                let typography = matches!(&elements[cursor + 1], Element::Text(text) if matches!(text.as_ref(), "--" | "..." | "<<" | "\u{2014}" | "\u{2026}" | "\u{00ab}"));
+                let typography = matches!(
+                    &elements[cursor + 1],
+                    Element::Text(text)
+                        if matches!(
+                            text.as_ref(),
+                            "--" | "..." | "<<" | "\u{2014}" | "\u{2026}" | "\u{00ab}"
+                        ) || text.as_ref()
+                            == crate::preproc::typography::WIKIDOT_LEFT_GUILLEMET_SENTINEL_STR
+                );
                 if whitespace && typography {
                     elements.remove(cursor);
                 } else {

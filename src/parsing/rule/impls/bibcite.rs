@@ -58,6 +58,9 @@ fn try_consume_fn<'r, 't>(
         let separator_ok = match parser.current().token {
             Token::Whitespace => parser.current().slice == " ",
             Token::LineBreak => true,
+            Token::DiscardedControl => {
+                matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
+            }
             _ => false,
         };
         if !separator_ok {

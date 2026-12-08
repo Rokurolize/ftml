@@ -87,6 +87,9 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
 
     let body_start = parser.current().span.start;
     let body = parser.get_body_text(rule)?;
+    let suppressed_keeps_paragraph = source
+        .get(opener_start..parser.current().span.start)
+        .is_some_and(|span| !span.contains(['\n', '\r']));
     let body = if parser
         .fused_name_residual()
         .is_some_and(|position| position <= body_start)
@@ -98,7 +101,19 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
     };
     match wikidot_embed_body(&body) {
         WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(embed)),
-        WikidotEmbedBody::Suppressed => ok!(false; Elements::None),
+        WikidotEmbedBody::Suppressed => {
+            if suppressed_keeps_paragraph {
+                ok!(
+                    true;
+                    Element::Embed(Embed::Iframe {
+                        url: Cow::Borrowed(""),
+                        html: Cow::Borrowed(""),
+                    })
+                )
+            } else {
+                ok!(false; Elements::None)
+            }
+        }
         WikidotEmbedBody::NoMatch => {
             let mut attributes = AttributeMap::new();
             attributes.insert("class", cow!("error-block"));
@@ -165,6 +180,22 @@ const WIKIDOT_EMBED_BOOLEAN_ATTRIBUTES: &[&str] =
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 const WIKIDOT_EMBED_EDGE_SPACE_ATTRIBUTES: &[&str] = &["alt", "title", "value"];
+
+fn wikidot_embed_attribute_kept(name: &str, value: &Option<(char, String)>) -> bool {
+    if name.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    if name == "language"
+        && let Some((quote, value)) = value
+        && *quote == '"'
+        && value
+            .get(..10)
+            .is_some_and(|head| head.eq_ignore_ascii_case("JavaScript"))
+    {
+        return false;
+    }
+    true
+}
 
 fn normalize_wikidot_embed_attribute_value(value: &str, name: &str) -> String {
     let mut normalized = String::with_capacity(value.len());
@@ -340,6 +371,9 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
 
     let mut html = String::from("<iframe");
     for (name, value) in &attributes {
+        if !wikidot_embed_attribute_kept(name, value) {
+            continue;
+        }
         html.push(' ');
         html.push_str(name);
         match value {

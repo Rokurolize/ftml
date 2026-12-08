@@ -24,6 +24,30 @@ fn batch1988_unclosed_literal_blocks_do_not_shield_parser_functions() {
 }
 
 #[test]
+fn malformed_code_heads_do_not_shield_parser_functions() {
+    for (source, expected) in [
+        (
+            "[[code type=\"a]b\"]][[#expr 1+1]][[/code]]",
+            "[[code type=\"a]b\"]]2[[/code]]",
+        ),
+        (
+            "[[code type=\"a]b\"]]x[[/code]]",
+            "[[code type=\"a]b\"]]x[[/code]]",
+        ),
+        (
+            "[[code]][[#expr 1+1]][[/code]]",
+            "[[code]][[#expr 1+1]][[/code]]",
+        ),
+    ] {
+        assert_eq!(
+            ftml::resolve_wikidot_parser_functions(source),
+            expected,
+            "{source:?}",
+        );
+    }
+}
+
+#[test]
 fn parser_function_openers_follow_the_live_case_and_spacing_grammar() {
     for (source, expected) in [
         ("[[#if 1 | YES | NO ]]", "YES"),
@@ -105,6 +129,8 @@ fn expression_failures_emit_only_the_evidenced_live_errors() {
             "[[#expr abs(1,2) ]]",
             r#"run-time error: too many arguments for function "abs"(1 -> 2)"#,
         ),
+        ("[[#expr ..1]]", "syntax error near `..1`"),
+        ("[[#expr ..]]", "syntax error near `..`"),
     ] {
         assert_eq!(
             ftml::resolve_wikidot_parser_functions(source),

@@ -307,7 +307,7 @@ fn code_opener_end_checked(
         .unwrap_or(head.len());
     let name = &head[..name_end];
 
-    name.eq_ignore_ascii_case("code").then_some(head_end + 2)
+    (name.eq_ignore_ascii_case("code") && !head.contains(']')).then_some(head_end + 2)
 }
 
 fn code_closer_end(
@@ -563,6 +563,19 @@ mod tests {
         assert_eq!(&source[candidate.body.clone()], "thon[[/iftags]]\"]]x = 1",);
         assert_eq!(candidate.owner_end, source.len());
         assert_eq!(candidate.end_blocks_to_skip, 0);
+    }
+
+    #[test]
+    fn candidate_rejects_a_close_bracket_in_the_head() {
+        for source in [
+            "[[code type=\"a]b\"]]\nbody\n[[/code]]",
+            "[[code]x]]\nbody\n[[/code]]",
+        ] {
+            assert!(candidates(source).is_empty(), "{source:?}");
+        }
+
+        let source = "[[code type=\"ab\"]]\nbody\n[[/code]]";
+        assert!(candidate_at(source, 0).is_some());
     }
 
     #[test]

@@ -19,7 +19,6 @@
  */
 
 use super::prelude::*;
-use crate::parsing::trim_wikidot_ascii;
 use crate::tree::AttributeMap;
 use crate::tree::PartialElement;
 use std::borrow::Cow;
@@ -55,7 +54,7 @@ fn parse_size_argument<'r, 't>(
 }
 
 fn wikidot_size_value(size: &str) -> Option<&str> {
-    let size = trim_wikidot_ascii(size);
+    let size = size.trim_matches(wikidot_size_whitespace_char);
     if matches!(
         size,
         "xx-small"
@@ -101,6 +100,13 @@ fn wikidot_ascii_case_eq(bytes: &[u8], start: usize, text: &[u8]) -> bool {
 
 fn wikidot_size_whitespace(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+fn wikidot_size_whitespace_char(character: char) -> bool {
+    matches!(
+        character,
+        ' ' | '\t' | '\n' | '\r' | '\u{000b}' | '\u{000c}'
+    )
 }
 
 fn wikidot_size_closer_at(source: &str, start: usize) -> Option<usize> {

@@ -88,8 +88,20 @@ fn try_consume_after_open<'r, 't>(
         Cow::Borrowed(text) => {
             let text: &'t str = text;
             if legacy {
-                normalize_wikidot_color(text)
-                    .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?
+                match normalize_wikidot_color(text) {
+                    Some(color) => color,
+                    None if first_terminator.token == Token::Pipe
+                        && text.contains(['\u{000b}', '\u{000c}']) =>
+                    {
+                        let source = parser.full_text().inner();
+                        let literal =
+                            crate::parsing::discard_wikidot_controls(Cow::Borrowed(
+                                &source[head_start..parser.current().span.start],
+                            ));
+                        return ok!(Element::Text(literal));
+                    }
+                    None => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
+                }
             } else {
                 normalize_color(text)
             }

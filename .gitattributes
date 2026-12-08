@@ -35,6 +35,7 @@ tests/fixtures/parity-gaps/content-separator-trailing-tab/input.ftml whitespace=
 # These whitespace witnesses intentionally contain CRLF or bare CR bytes.
 tests/fixtures/parity-gaps/whitespace-crlf-code-body/input.ftml -text
 tests/fixtures/parity-gaps/whitespace-mac-newline/input.ftml -text
+test/line-breaks/overlapped-cr-cr-lf/input.ftml -text
 
 # This whitespace witness intentionally contains a NUL byte.
 tests/fixtures/parity-gaps/whitespace-nul-prose/input.ftml -text

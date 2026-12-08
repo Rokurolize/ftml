@@ -1256,7 +1256,7 @@ fn preserve_adjacent_wikidot_tab_link_spacing(text: &mut String) {
 
         let target = &text[target_start..target_end];
         if target.is_empty()
-            || target.ends_with(']')
+            || target.contains(']')
             || !(crate::url::is_url(target) || target.starts_with('/'))
         {
             continue;

@@ -321,7 +321,6 @@ struct CurrentRunLifecycle {
     embed_error_residual: bool,
     trim_unwrapped_trailing_line_break: bool,
     suppress_next_line_break: bool,
-    suppressed_line_break_restarts_paragraph: bool,
 }
 
 impl CurrentRunLifecycle {
@@ -1843,14 +1842,8 @@ impl<'t> ParagraphStack<'t> {
         if self.current_run.suppress_next_line_break {
             self.current_run.suppress_next_line_break = false;
             if element == Element::LineBreak {
-                if self.current_run.suppressed_line_break_restarts_paragraph {
-                    self.current_run.unwrapped = false;
-                    self.current_run.unwrapped_after_block_line = false;
-                    self.current_run.suppressed_line_break_restarts_paragraph = false;
-                }
                 return;
             }
-            self.current_run.suppressed_line_break_restarts_paragraph = false;
         }
         if self.literal_div_run.pending
             && !paragraph_break_separated
@@ -1911,16 +1904,6 @@ impl<'t> ParagraphStack<'t> {
 
         let wikidot_collapsible =
             self.wikidot && matches!(element, Element::Collapsible { .. });
-        let wikidot_collapsible_ends_with_blockquote = self.wikidot
-            && matches!(
-                &element,
-                Element::Collapsible { elements, .. }
-                    if matches!(
-                        elements.last(),
-                        Some(Element::Container(container))
-                            if container.ctype() == ContainerType::Blockquote
-                    )
-            );
 
         if wikidot_collapsible
             && !self.current.is_empty()
@@ -2375,12 +2358,7 @@ impl<'t> ParagraphStack<'t> {
                 self.wikidot_note_explicit_pre_candidate(!paragraph_break_separated);
             }
             if wikidot_collapsible {
-                self.current_run.unwrapped_after_block_line =
-                    !wikidot_collapsible_ends_with_blockquote;
-                if wikidot_collapsible_ends_with_blockquote {
-                    self.current_run.suppress_next_line_break = true;
-                    self.current_run.suppressed_line_break_restarts_paragraph = true;
-                }
+                self.current_run.unwrapped_after_block_line = true;
             }
             if invisible_block_line {
                 self.current_run.unwrapped = true;
@@ -3709,7 +3687,6 @@ mod tests {
             embed_error_residual: true,
             trim_unwrapped_trailing_line_break: true,
             suppress_next_line_break: true,
-            suppressed_line_break_restarts_paragraph: true,
         };
         run.reset();
         assert_eq!(run, CurrentRunLifecycle::default());

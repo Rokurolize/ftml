@@ -1051,3 +1051,132 @@ fn wikidot_parser_functions_and_iftags_cross_construct_regressions() {
         "expected pre-existing column-0 html block inside #if to keep its iframe without trailing branch text, got: {html_inside_if:?}",
     );
 }
+
+#[test]
+fn live_pinned_k3_ifexpr_edge_matrix_matches_wikidot() {
+    // Live Wikidot pins:
+    // - #2338, #2341: https://sandbox-for-codex.wikidot.com/ftml-batch-verify-20261208-071256-b211f5c9 (rev 0 / 1548875410)
+    // - #2344-#2348:  https://sandbox-for-codex.wikidot.com/ftml-k3-ifexpr-edge-20261208-081641-09dea41c (rev 0 / 1548875902)
+    for (source, expected) in [
+        // #2338: case-sensitive false/null in [[#if]]
+        (
+            "[[#if false | T | F]] / [[#if FALSE | T | F]] / [[#if null | T | F]] / [[#if NULL | T | F]]",
+            "<p>F / T / F / T</p>",
+        ),
+        // #2341: [[module ...]] inside [[#ifexpr]] branch closes at first ]] and stays literal
+        (
+            "[[#ifexpr 1 | [[module Rate]] | NO]]",
+            "<p>[[module Rate | NO]]</p>",
+        ),
+        // #2344: branch-synthesized or split-tag [[code]], @@...@@, @<...>@ stay literal
+        ("[[#if 1 | [[code]]]][[/code]]", "<p>[[code]][[/code]]</p>"),
+        (
+            "[[code[[#if 1 |  type=\"c\" | ]]]]\nx=1\n[[/code]]",
+            "<p>[[code type=&quot;c&quot;]]<br />\nx=1<br />\n[[/code]]</p>",
+        ),
+        (
+            "[[#ifexpr 1 | @ | ]]@**bold**@@",
+            "<p>@@<strong>bold</strong>@@</p>",
+        ),
+        (
+            "[[#ifexpr 1 | @ | ]]<<b>x</b>>@",
+            "<p>@&#171;b&gt;x&lt;/b&#187;@</p>",
+        ),
+        (
+            "[[#if 1 | @ | ]]@**bold**@@",
+            "<p>@@<strong>bold</strong>@@</p>",
+        ),
+        (
+            "[[#if 1 | @@**bold**@@ | NO]]",
+            "<p><span style=\"white-space: pre-wrap;\">**bold**</span></p>",
+        ),
+        (
+            "[[#ifexpr 1 | [[code]] | ]]\nx=1\n[[/code]]",
+            "<p>[[code | ]]<br />\nx=1<br />\n[[/code]]</p>",
+        ),
+        // #2345: ]] and | inside @@...@@ / @<...>@ raw spans do not close/split parser functions
+        (
+            "[[#ifexpr @@]]@@",
+            "<p>[[#ifexpr <span style=\"white-space: pre-wrap;\">]]</span></p>",
+        ),
+        (
+            "[[#ifexpr @<]]>@",
+            "<p>[[#ifexpr <span style=\"white-space: pre-wrap;\">]]</span></p>",
+        ),
+        (
+            "[[#expr @@]]@@",
+            "<p>[[#expr <span style=\"white-space: pre-wrap;\">]]</span></p>",
+        ),
+        (
+            "[[#if @@]]@@",
+            "<p>[[#if <span style=\"white-space: pre-wrap;\">]]</span></p>",
+        ),
+        (
+            "[[#if 1 | @@]]@@ | NO]]",
+            "<p><span style=\"white-space: pre-wrap;\">]]</span></p>",
+        ),
+        (
+            "[[#ifexpr 1 | @@]]@@ | NO]]",
+            "<p><span style=\"white-space: pre-wrap;\">]]</span></p>",
+        ),
+        (
+            "[[#if 1 | @@A | B@@ | NO]]",
+            "<p><span style=\"white-space: pre-wrap;\">A&#32;|&#32;B</span></p>",
+        ),
+        (
+            "[[#ifexpr 1 | @<]]>@ | NO]]",
+            "<p><span style=\"white-space: pre-wrap;\">]]</span></p>",
+        ),
+        ("[[#if @@]]@@ | Y | N]]", "<p>Y</p>"),
+        // #2346: trailing [[/footnote]] must not strip space before [[footnote]] inside parser functions
+        (
+            "[[#ifexpr 1 | [[footnote]] | X]]a[[/footnote]]",
+            "<p>[[footnote | X]]a[[/footnote]]</p>",
+        ),
+        (
+            "[[#ifexpr 0 | [[footnote]] | X]]a[[/footnote]]",
+            "<p>| X]]a[[/footnote]]</p>",
+        ),
+        (
+            "[[#if 1 | [[footnote]] | X]]a[[/footnote]]",
+            "<p>[[footnote | X]]a[[/footnote]]</p>",
+        ),
+        (
+            "[[#if 0 | [[footnote]] | X]]a[[/footnote]]",
+            "<p>| X]]a[[/footnote]]</p>",
+        ),
+        (
+            "[[#ifexpr 1 | [[footnote]] | X]]",
+            "<p>[[footnote | X]]</p>",
+        ),
+        // #2347: [[#if]] without branch separator evaluates to empty string on live Wikidot
+        ("[[#if [[$x$]] | Y | N]]", "<p>| Y | N]]</p>"),
+        (
+            "[[#if [[table]][[row]][[cell]]a|b[[/cell]][[/row]][[/table]] | Y | N]]",
+            "<p>[[row]][[cell]]a|b[<a href=\"/cell]][[/row]][[/table]]\">| Y | N</a>]</p>",
+        ),
+        (
+            "[[#if [[collapsible show=\"S\" hide=\"H\"]]a|b[[/collapsible]] | Y | N]]",
+            "<p>a|b[<a href=\"/collapsible]]\">| Y | N</a>]</p>",
+        ),
+        ("[[#if [[$x$]]", ""),
+        // #2348: [[#expr]] internal newline emits syntax error while trailing newline is trimmed
+        (
+            "[[#expr 1\n+ 2]]",
+            "<p>syntax error near `</p><h1 id=\"toc0\"><span>2`</span></h1>",
+        ),
+        (
+            "[[#expr _\n]]",
+            "<p>run-time error: undefined constant &quot;_&quot;</p>",
+        ),
+        (
+            "[[#expr 1 _\n+ 2]]",
+            "<p>syntax error near `</p><h1 id=\"toc0\"><span>2`</span></h1>",
+        ),
+        ("[[#expr\n1 + 2]]", "<p>[[#expr<br />\n1 + 2]]</p>"),
+        ("[[#expr 1 + 2\n]]", "<p>3</p>"),
+        ("[[#expr \n]]", ""),
+    ] {
+        assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
+    }
+}

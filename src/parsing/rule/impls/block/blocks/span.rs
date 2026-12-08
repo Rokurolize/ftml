@@ -103,6 +103,25 @@ fn wikidot_blank_body_span_in_footnote(parser: &Parser<'_, '_>) -> bool {
         && body.bytes().filter(|byte| *byte == b'\n').count() >= 2
 }
 
+fn find_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn wikidot_footnote_span_has_post_footnoteblock_close(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let Some(fnb_pos) = find_ascii_case_insensitive(source, b"[[footnoteblock") else {
+        return false;
+    };
+    let rest = &source[fnb_pos + "[[footnoteblock".len()..];
+    find_ascii_case_insensitive(rest, b"[[/span]]").is_some()
+}
+
 struct SpeculativeSpanFailureCache {
     enabled: bool,
     owner_start: usize,
@@ -222,9 +241,14 @@ fn parse_fn<'r, 't>(
     let has_close = parser.has_body_end_block(&BLOCK_SPAN)
         || parser.settings().layout.legacy()
             && has_wikidot_composite_span_close_on_line(parser);
+    let post_footnoteblock_close = !has_close
+        && parser.settings().layout.legacy()
+        && parser.in_footnote()
+        && !flag_score
+        && wikidot_footnote_span_has_post_footnoteblock_close(parser);
 
     if parser.settings().layout.legacy() {
-        if !has_close {
+        if !has_close && !post_footnoteblock_close {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         let mut attributes =
@@ -263,7 +287,9 @@ fn parse_fn<'r, 't>(
         if flag_score && in_head && parser.current().token == Token::Whitespace {
             parser.step()?;
         }
-        parser.enter_wikidot_span_body(flag_score);
+        if !post_footnoteblock_close {
+            parser.enter_wikidot_span_body(flag_score);
+        }
         return if generated.is_empty() {
             ok!(span)
         } else {

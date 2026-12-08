@@ -612,6 +612,12 @@ where
                     &mut elements,
                     !has_footnote_block && !footnotes.is_empty(),
                 );
+                if has_footnote_block && !footnotes.is_empty() {
+                    footnote::resolve_wikidot_footnote_trailing_spans(
+                        &mut elements,
+                        &mut footnotes,
+                    );
+                }
                 let lowered_bibliographies =
                     inline_scope::lower_wikidot_inline_size_scopes_with_bibliographies(
                         &mut elements,

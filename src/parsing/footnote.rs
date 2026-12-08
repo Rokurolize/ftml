@@ -1385,6 +1385,138 @@ fn trim_hoisted_before(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+fn collect_unclosed_footnote_spans<'t>(
+    elements: &[Element<'t>],
+    footnote_idx: usize,
+    unclosed: &mut Vec<(usize, AttributeMap<'t>)>,
+) {
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::InlineSpanOpen(attrs, _, _)) => {
+                unclosed.push((footnote_idx, attrs.clone()));
+            }
+            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                if unclosed.last().is_some_and(|(idx, _)| *idx == footnote_idx) {
+                    unclosed.pop();
+                }
+            }
+            Element::Container(container) => {
+                collect_unclosed_footnote_spans(
+                    container.elements(),
+                    footnote_idx,
+                    unclosed,
+                );
+            }
+            Element::WikidotBlockFrame { children, .. } => {
+                collect_unclosed_footnote_spans(children, footnote_idx, unclosed);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn find_first_unmatched_span_close_in_slice(
+    elements: &[Element<'_>],
+    local_open_depth: &mut usize,
+) -> Option<usize> {
+    for (idx, element) in elements.iter().enumerate() {
+        match element {
+            Element::Partial(PartialElement::InlineSpanOpen(..)) => {
+                *local_open_depth += 1;
+            }
+            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                if *local_open_depth > 0 {
+                    *local_open_depth -= 1;
+                } else {
+                    return Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Pair unclosed `[[span]]` openers inside footnotes with trailing unmatched
+/// `[[/span]]` closers appearing after `[[footnoteblock]]`, mirroring live
+/// Wikidot where `Footnoteblock` splices footnote bodies before `Span` runs.
+pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
+    elements: &mut Vec<Element<'t>>,
+    footnotes: &mut [Vec<Element<'t>>],
+) {
+    let mut unclosed = Vec::new();
+    for (idx, footnote) in footnotes.iter().enumerate() {
+        collect_unclosed_footnote_spans(footnote, idx, &mut unclosed);
+    }
+    if unclosed.is_empty() {
+        return;
+    }
+    let Some(fnb_idx) = elements
+        .iter()
+        .position(|element| matches!(element, Element::FootnoteBlock { .. }))
+    else {
+        return;
+    };
+
+    let mut local_open_depth = 0usize;
+    let mut idx = fnb_idx + 1;
+    while idx < elements.len() && !unclosed.is_empty() {
+        match &mut elements[idx] {
+            Element::Partial(PartialElement::InlineSpanOpen(..)) => {
+                local_open_depth += 1;
+                idx += 1;
+            }
+            Element::Partial(PartialElement::InlineSpanClose(_))
+                if local_open_depth > 0 =>
+            {
+                local_open_depth -= 1;
+                idx += 1;
+            }
+            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                let (footnote_idx, _attrs) = unclosed.pop().unwrap();
+                footnotes[footnote_idx].push(Element::Partial(
+                    PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
+                ));
+                elements.remove(idx);
+            }
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                if let Some(close_pos) = find_first_unmatched_span_close_in_slice(
+                    container.elements(),
+                    &mut local_open_depth,
+                ) {
+                    let (footnote_idx, attrs) = unclosed.pop().unwrap();
+                    footnotes[footnote_idx].push(Element::Partial(
+                        PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
+                    ));
+                    if close_pos == 0 {
+                        container.elements_mut().remove(0);
+                        if container.elements().is_empty() {
+                            elements.remove(idx);
+                            continue;
+                        }
+                    } else {
+                        container.elements_mut().insert(
+                            0,
+                            Element::Partial(PartialElement::InlineSpanOpen(
+                                attrs,
+                                Cow::Borrowed(""),
+                                false,
+                            )),
+                        );
+                    }
+                    continue;
+                }
+                idx += 1;
+            }
+            _ => {
+                idx += 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1525,6 +1657,59 @@ mod tests {
             "work {} exceeded linear bound for {} input bytes",
             crate::work_units(),
             crate::input_bytes(),
+        );
+    }
+
+    /// Live pin: https://sandbox-for-codex.wikidot.com/n10-en-triage-20261208-120156-5cf1a104
+    /// (rev 0 / revision_id=1548880178, case n10_20_span_unclosed_in_footnote; #2475).
+    #[test]
+    fn wikidot_unclosed_span_in_footnote_pairs_with_trailing_close_after_footnoteblock() {
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            use crate::render::Render;
+            crate::preprocess(&mut text);
+            let tokens = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        let exact = render(
+            "[[span class=\"a\"]][[footnote]][[span class=\"b\"]]note[[/footnote]][[/span]]\n[[footnoteblock]]\n[[/span]]",
+        );
+        assert!(exact.contains("<span class=\"b\">note</span>"), "{exact}");
+        assert!(!exact.contains("[[/span]]"), "{exact}");
+
+        let no_trailing = render(
+            "[[span class=\"a\"]][[footnote]][[span class=\"b\"]]note[[/footnote]][[/span]]\n[[footnoteblock]]",
+        );
+        assert!(
+            no_trailing.contains("[[span class=&quot;b&quot;]]note"),
+            "{no_trailing}"
+        );
+
+        let text_after_fnb = render(
+            "[[span class=\"a\"]][[footnote]][[span class=\"b\"]]note[[/footnote]][[/span]]\n[[footnoteblock]]\nafter[[/span]]",
+        );
+        assert!(
+            text_after_fnb.contains("<span class=\"b\">note</span>")
+                && text_after_fnb.contains("<p><span class=\"b\">after</span></p>"),
+            "{text_after_fnb}"
+        );
+
+        let no_fnb = render(
+            "[[span class=\"a\"]][[footnote]][[span class=\"b\"]]note[[/footnote]][[/span]]\n[[/span]]",
+        );
+        assert!(
+            no_fnb.contains("[[/span]]</p>")
+                && no_fnb.contains("[[span class=&quot;b&quot;]]note"),
+            "{no_fnb}"
         );
     }
 }

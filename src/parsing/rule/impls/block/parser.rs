@@ -8559,7 +8559,19 @@ where
                     self.update(&probe);
                     return true;
                 }
-                Token::InputEnd => return false,
+                Token::LineBreak => {
+                    if probe
+                        .look_ahead(0)
+                        .is_some_and(|next| next.token == Token::Raw)
+                    {
+                        if probe.step().is_err() {
+                            return false;
+                        }
+                        continue;
+                    }
+                    return false;
+                }
+                Token::ParagraphBreak | Token::InputEnd => return false,
                 _ => {
                     if probe.step().is_err() {
                         return false;

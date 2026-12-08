@@ -1750,4 +1750,35 @@ mod tests {
             "{html_unclosed}",
         );
     }
+
+    #[test]
+    fn wikidot_quoted_size_wrapped_collapsible_keeps_body_inside_content() {
+        let repro = concat!(
+            "> [[size 100%]] [[collapsible show=\"a\" hide=\"b\"]] [[/size]]\n",
+            "> body\n",
+            "> [[size 100%]] [[/collapsible]] [[/size]]",
+        );
+        let (html, _, errors) = render(repro);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            html.contains(
+                "<div class=\"collapsible-block-content\"><p><br />\nbody<br /></p></div>"
+            ),
+            "{html}",
+        );
+        assert!(!html.contains("</div></div></div> <p>body</p>"), "{html}");
+
+        let multiline = concat!(
+            ">> [[size 100%]] [[collapsible show=\"a\" hide=\"b\"]] [[/size]]\n",
+            ">> line1\n",
+            ">> line2\n",
+            ">> [[size 100%]] [[/collapsible]] [[/size]]",
+        );
+        let (html, _, errors) = render(multiline);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            html.contains("<div class=\"collapsible-block-content\"><p><br />\nline1<br />\nline2<br /></p></div>"),
+            "{html}",
+        );
+    }
 }

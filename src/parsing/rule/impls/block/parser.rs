@@ -6609,10 +6609,18 @@ where
         let Some(required_depth) = self.native_blockquote_depth() else {
             return self.get_body_elements(block_rule, as_paragraphs);
         };
+        let same_line_collapsible_close = self
+            .full_text()
+            .inner()
+            .get(self.current().span.start..)
+            .and_then(|rest| rest.split('\n').next())
+            .is_some_and(|line| line.to_ascii_lowercase().contains("[[/collapsible]]"));
         let inline_quoted_collapsible = body_start == BlockBodyStart::Inline
             && self.settings().layout.legacy()
             && !self.discarding_hidden_body()
             && block_rule.kind == BlockKind::Collapsible;
+        let multiline_inline_quoted_collapsible =
+            inline_quoted_collapsible && !same_line_collapsible_close;
         if body_start != BlockBodyStart::NextPhysicalLine && !inline_quoted_collapsible {
             return self.get_body_elements(block_rule, as_paragraphs);
         }
@@ -6633,6 +6641,25 @@ where
             && block_rule.kind == BlockKind::TabView;
         let has_close = if tabview_quote_ejection {
             self.has_native_blockquote_body_end_tolerant(block_rule)
+        } else if multiline_inline_quoted_collapsible {
+            let mut next_line = self.clone();
+            while !matches!(
+                next_line.current().token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            ) {
+                if next_line.step().is_err() {
+                    break;
+                }
+            }
+            if next_line.current().token == Token::LineBreak && next_line.step().is_ok() {
+                next_line.has_native_blockquote_body_end_with_mode(
+                    block_rule,
+                    required_depth,
+                    allow_inline_quote_close,
+                )
+            } else {
+                false
+            }
         } else {
             self.has_native_blockquote_body_end_with_mode(
                 block_rule,
@@ -6726,7 +6753,15 @@ where
                 ..Default::default()
             },
         );
-        if literal_residual_quotes {
+        if multiline_inline_quoted_collapsible {
+            if literal_residual_quotes {
+                self.install_quote_body_cursor_at_current_line_with_literal_residuals(
+                    required_depth,
+                );
+            } else {
+                self.install_quote_body_cursor_at_current_line(required_depth);
+            }
+        } else if literal_residual_quotes {
             self.install_quote_body_cursor_with_literal_residuals(required_depth);
         } else {
             self.install_quote_body_cursor(required_depth);
@@ -6746,7 +6781,11 @@ where
             false
         };
         if ended_at_boundary {
-            self.set_pending_wikidot_collapsible_closer(true);
+            if block_rule.kind == BlockKind::Div {
+                self.set_pending_wikidot_div_closer(true);
+            } else {
+                self.set_pending_wikidot_collapsible_closer(true);
+            }
         }
         self.set_quote_boundary_closes_body(previous_boundary_policy);
         self.set_quote_body_cursor(previous_cursor);

@@ -382,6 +382,26 @@ impl Handle {
     }
 
     pub fn post_html(&self, info: &PageInfo, html: &str) -> String {
+        self.post_html_bytes(info, html.as_bytes())
+    }
+
+    pub(crate) fn post_html_wikidot(&self, info: &PageInfo, html: &str) -> String {
+        if !html.contains('\u{fffd}') {
+            return self.post_html(info, html);
+        }
+        let mut bytes = Vec::with_capacity(html.len());
+        for character in html.chars() {
+            if character == '\u{fffd}' {
+                bytes.push(0xff);
+            } else {
+                let mut buffer = [0u8; 4];
+                bytes.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
+            }
+        }
+        self.post_html_bytes(info, &bytes)
+    }
+
+    fn post_html_bytes(&self, info: &PageInfo, html: &[u8]) -> String {
         debug!("Submitting HTML to create iframe-able snippet");
 
         // snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6 rev 0):
@@ -392,11 +412,11 @@ impl Handle {
             }
             _ => Cow::Borrowed(info.page.as_ref()),
         };
-        let sha256 = Sha256::digest(html.as_bytes());
+        let sha256 = Sha256::digest(html);
         let token_hex = hex_lower(&sha256);
         let token = u64::from_str_radix(&token_hex[..15], 16)
             .expect("15 hex digits fit in a u64");
-        let digest = hex_lower(&Sha1::digest(html.as_bytes()));
+        let digest = hex_lower(&Sha1::digest(html));
 
         format!("/{page}/html/{digest}-{token}")
     }

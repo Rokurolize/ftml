@@ -5506,6 +5506,10 @@ impl<'r, 't> Parser<'r, 't> {
         self.code_blocks.borrow_mut().push(new_block);
     }
 
+    pub(crate) fn code_block_count(&self) -> usize {
+        self.code_blocks.borrow().len()
+    }
+
     pub fn push_code_block_element(&mut self, code_block: CodeBlock<'t>) -> Element<'t> {
         self.push_code_block(code_block.clone());
         Element::Code(code_block)

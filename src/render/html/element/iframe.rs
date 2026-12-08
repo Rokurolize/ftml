@@ -109,7 +109,11 @@ fn render_html_with_tail(
 ) {
     debug!("Rendering html block (submitting to remote for iframe)");
 
-    let iframe_url = ctx.handle().post_html(ctx.info(), contents);
+    let iframe_url = if ctx.layout().legacy() {
+        ctx.handle().post_html_wikidot(ctx.info(), contents)
+    } else {
+        ctx.handle().post_html(ctx.info(), contents)
+    };
     let src = normalize_href(&iframe_url, None);
 
     if ctx.layout().legacy() {

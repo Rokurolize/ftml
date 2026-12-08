@@ -134,10 +134,20 @@ fn parse_fn<'r, 't>(
     } else {
         html
     };
+    let html_started_with_newline = html.starts_with('\n');
+    let html = match &html {
+        Cow::Borrowed(html)
+            if parser.settings().layout.legacy()
+                && html.to_ascii_lowercase().contains("[[code") =>
+        {
+            substitute_wikidot_code_in_html(parser, body_content_start, html)
+        }
+        _ => html,
+    };
     let stored_html = if parser.settings().layout.legacy() {
         let leading_newline = !fused_residual
             && body_start == BlockBodyStart::NextPhysicalLine
-            && !html.starts_with('\n');
+            && !html_started_with_newline;
         let trailing_newline = matches!(html, Cow::Borrowed(_))
             && parser.full_text().inner()[body_content_start + html.len()..]
                 .starts_with('\n');
@@ -212,6 +222,55 @@ fn parse_fn<'r, 't>(
         }
     }
     ok!(parser.settings().layout.legacy(); element)
+}
+
+fn substitute_wikidot_code_in_html<'t>(
+    parser: &mut Parser<'_, 't>,
+    body_start: usize,
+    html: &'t str,
+) -> Cow<'t, str> {
+    let body_end = body_start + html.len();
+    let source = parser.full_text().inner();
+    let candidates = crate::wikidot_code::candidates(source);
+    let mut selected: Vec<(usize, std::ops::Range<usize>, usize)> = Vec::new();
+    for (&opener, candidate) in &candidates {
+        if opener >= body_start
+            && candidate.owner_end <= body_end
+            && selected.last().is_none_or(|(_, _, end)| opener >= *end)
+        {
+            selected.push((opener, candidate.body.clone(), candidate.owner_end));
+        }
+    }
+    if selected.is_empty() {
+        return Cow::Borrowed(html);
+    }
+
+    let base = parser.code_block_count();
+    let mut output = String::with_capacity(html.len());
+    let mut cursor = body_start;
+    let mut blocks = Vec::with_capacity(selected.len());
+    for (opener, body, owner_end) in selected {
+        output.push_str(&source[cursor..opener]);
+        let index = base + blocks.len() + 1;
+        output.push_str(&format!("\n\n\u{fffd}{index}\u{fffd}\n"));
+        blocks.push(crate::tree::CodeBlock {
+            contents: Cow::Borrowed(&source[body]),
+            language: None,
+            name: None,
+            show_lines: None,
+            show_link: None,
+            wikidot_block_open_elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_code_format_wrappers: Vec::new(),
+        });
+        cursor = owner_end;
+    }
+    output.push_str(&source[cursor..body_end]);
+
+    for block in blocks {
+        parser.push_code_block(block);
+    }
+    Cow::Owned(output)
 }
 
 fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) -> bool {

@@ -1,0 +1,35 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "bold",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "color",
+                                    "data": {
+                                        "color": "red",
+                                        "background": false,
+                                        "elements": [],
+                                        "attributes": {}
+                                    }
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "##"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

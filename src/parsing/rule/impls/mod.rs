@@ -50,7 +50,7 @@ mod fallback;
 mod footnote_first;
 mod header;
 mod horizontal_rule;
-mod inline_delimiter;
+pub(crate) mod inline_delimiter;
 mod italics;
 mod line_break;
 mod line_owner;

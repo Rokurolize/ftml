@@ -188,6 +188,13 @@ fn try_consume_strikethrough<'r, 't>(
         && parser
             .look_ahead(0)
             .is_some_and(|next| next.token == Token::Whitespace)
+        && !(parser.settings().layout.legacy()
+            && parser
+                .remaining()
+                .split_first()
+                .is_some_and(|(first, rest)| {
+                    super::inline_delimiter::is_wikidot_underscore_break(first, rest)
+                }))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

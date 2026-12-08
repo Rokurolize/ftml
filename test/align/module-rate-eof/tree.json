@@ -1,0 +1,21 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": {
+                    "align": "right"
+                },
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "module",
+                        "data": {
+                            "module": "rate"
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

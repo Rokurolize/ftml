@@ -340,6 +340,14 @@ fn try_consume_fn<'r, 't>(
 
         trace!("Received token '{}' inside raw", token.name());
 
+        if parser.settings().layout.legacy()
+            && ending_token == Token::RightRaw
+            && token == Token::DiscardedControl
+            && parser.current().slice == "\u{001f}"
+        {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+
         // Live Wikidot closes an angle-raw at the final `>@` even when that
         // `>` is glued to a preceding `>` run. The tokenizer emits the run
         // as a single Quote token, so no RightRaw token follows; the `@`

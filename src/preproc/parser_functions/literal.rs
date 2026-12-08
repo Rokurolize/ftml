@@ -584,6 +584,12 @@ fn collect_same_line_paired_ranges(
             }) else {
                 break;
             };
+            if opening == "@<"
+                && bytes[body_start..body_start + relative_end].contains(&0x1f)
+            {
+                cursor = body_start;
+                continue;
+            }
             let end = body_start + relative_end + closing.len();
             ranges.push(line_offset + start..line_offset + end);
             cursor = end;

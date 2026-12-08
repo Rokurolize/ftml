@@ -60,7 +60,7 @@ fn scan_raw_html_escapes(source: &str) -> Vec<RawEscape> {
             let mut probe = index + 2;
             let mut close = None;
             while probe + 1 < bytes.len() {
-                if matches!(bytes[probe], b'\n' | b'\r') {
+                if matches!(bytes[probe], b'\n' | b'\r' | 0x1f) {
                     break;
                 }
                 if bytes[probe] == b'>' && bytes[probe + 1] == b'@' {

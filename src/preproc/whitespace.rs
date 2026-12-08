@@ -2228,6 +2228,69 @@ fn invalidate_wikidot_continued_date_heads(
     }
 }
 
+fn wikidot_angle_raw_continuation_barriers(source: &str) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    let mut barriers = Vec::new();
+    let mut group_start = 0usize;
+    let mut line_start = 0usize;
+
+    while line_start < bytes.len() {
+        let line_end = source[line_start..]
+            .find('\n')
+            .map_or(bytes.len(), |offset| line_start + offset);
+        if line_end < bytes.len() && line_end > line_start && bytes[line_end - 1] == b'\\'
+        {
+            line_start = line_end + 1;
+            continue;
+        }
+
+        let group_end = line_end;
+        let mut normalized = String::with_capacity(group_end - group_start);
+        let mut joins = Vec::new();
+        let mut cursor = group_start;
+        while cursor < group_end {
+            crate::work::record_work(1);
+            let Some(relative_newline) = source[cursor..group_end].find('\n') else {
+                break;
+            };
+            let newline = cursor + relative_newline;
+            normalized.push_str(&source[cursor..newline - 1]);
+            joins.push((normalized.len(), newline));
+            cursor = newline + 1;
+        }
+        normalized.push_str(&source[cursor..group_end]);
+
+        let mut scan = 0usize;
+        while let Some(relative_open) = normalized[scan..].find("@<") {
+            crate::work::record_work(1);
+            let open = scan + relative_open;
+            let Some(relative_close) = normalized[open + 2..].find(">@") else {
+                break;
+            };
+            let close = open + 2 + relative_close;
+            let end = close + 2;
+            let first_join = joins.partition_point(|(boundary, _)| *boundary <= open);
+            for (boundary, newline) in &joins[first_join..] {
+                crate::work::record_work(1);
+                if *boundary >= end {
+                    break;
+                }
+                barriers.push(*newline);
+            }
+            scan = end;
+        }
+
+        if line_end == bytes.len() {
+            break;
+        }
+        line_start = line_end + 1;
+        group_start = line_start;
+    }
+
+    barriers.sort_unstable();
+    barriers
+}
+
 fn join_continued_lines(
     text: &mut String,
     buffer: &mut String,
@@ -2237,6 +2300,13 @@ fn join_continued_lines(
         return Vec::new();
     }
     let mut date_head_continuations = Vec::new();
+
+    let angle_raw_continuation_barriers = if wikidot_compatibility {
+        wikidot_angle_raw_continuation_barriers(text)
+    } else {
+        Vec::new()
+    };
+    let mut angle_raw_continuation_barrier_index = 0usize;
 
     let raw_body_ranges = if wikidot_compatibility {
         let mut ranges = wikidot_math_body_ranges(text);
@@ -2277,6 +2347,15 @@ fn join_continued_lines(
                 buffer.as_bytes().last() == Some(&b'\\')
             };
         if paired {
+            while angle_raw_continuation_barriers
+                .get(angle_raw_continuation_barrier_index)
+                .is_some_and(|newline| *newline < index)
+            {
+                angle_raw_continuation_barrier_index += 1;
+            }
+            let crosses_angle_raw = angle_raw_continuation_barriers
+                .get(angle_raw_continuation_barrier_index)
+                .is_some_and(|newline| *newline == index);
             while raw_body_ranges
                 .get(raw_body_index)
                 .is_some_and(|range| range.end <= index)
@@ -2361,7 +2440,8 @@ fn join_continued_lines(
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));
                 if wikidot_compatibility
-                    && wikidot_continuation_inside_double_at(text, index)
+                    && (wikidot_continuation_inside_double_at(text, index)
+                        || crosses_angle_raw)
                 {
                     buffer.push('\u{001f}');
                 } else if wikidot_compatibility && text[index + 1..].starts_with("[!--") {
@@ -3044,6 +3124,22 @@ fn malformed_div_like_lines_remain_ordinary_continuations() {
         let mut text = format!("alpha\\\n{opener}");
         substitute_wikidot(&mut text);
         assert_eq!(text, format!("alpha{opener}"));
+    }
+}
+
+#[test]
+fn wikidot_angle_raw_continuations_leave_syntax_barriers() {
+    for source in ["@<a\\\nb>@", "@\\\n<ab>@", "@<ab>\\\n@", "@<a\\\nb\\\nc>@"] {
+        let mut text = source.to_owned();
+        substitute_wikidot(&mut text);
+        assert!(text.contains('\u{001f}'), "{source:?} -> {text:?}");
+        assert!(!text.contains("\\\n"), "{source:?} -> {text:?}");
+    }
+
+    for source in ["x\\\n@<ab>@", "@<ab>@ x\\\ny"] {
+        let mut text = source.to_owned();
+        substitute_wikidot(&mut text);
+        assert!(!text.contains('\u{001f}'), "{source:?} -> {text:?}");
     }
 }
 

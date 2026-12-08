@@ -329,10 +329,8 @@ fn try_consume_fn<'r, 't>(
     step_expected(parser, Token::Whitespace)?;
 
     if parser.settings().layout.legacy()
-        && (matches!(
-            parser.current().token,
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        ) || wikidot_vertical_whitespace_before_unlabeled_footnote(parser))
+        && (parser.current().token == Token::InputEnd
+            || wikidot_vertical_whitespace_before_unlabeled_footnote(parser))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -344,6 +342,10 @@ fn try_consume_fn<'r, 't>(
     ];
     if parser.settings().layout.legacy() {
         let body_start = parser.current().span.start;
+        let empty_center_line = matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        );
         let collected = match legacy_inline_div_close {
             Some(close_byte) => {
                 collect_legacy_center_paragraph_before(parser, close_byte)?
@@ -412,7 +414,7 @@ fn try_consume_fn<'r, 't>(
                 .attributes_mut()
                 .insert("style", cow!(Alignment::Center.wd_html_style()))
         );
-        if wikidot_self_removing_run_body(parser, body_start) {
+        if empty_center_line || wikidot_self_removing_run_body(parser, body_start) {
             paragraph
                 .attributes_mut()
                 .insert(crate::tree::WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER, cow!(""));

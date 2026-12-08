@@ -383,7 +383,7 @@ fn parse_fn<'r, 't>(
             WikidotSizeShadowStatus::InsideDemoted => false,
             WikidotSizeShadowStatus::OutsideInvalid => malformed,
         };
-        if structurally_closed && shadowed {
+        if structurally_closed && shadowed && !head_source.is_empty() {
             return ok!(wikidot_shadow_size_open_elements(head_source));
         }
     }

@@ -2220,32 +2220,40 @@ where
             }
             Token::Equals => {
                 !leading_space_keeps_break
-                    && (following == Some(Token::Whitespace) || {
-                        let equals_after = parser
-                            .remaining()
-                            .iter()
-                            .skip(next_offset + 1)
-                            .take_while(|next| next.token == Token::Equals)
-                            .count();
-                        equals_after >= 3 && {
-                            let mut index = next_offset + 1 + equals_after;
-                            if !parser.settings().layout.legacy()
-                                && parser
-                                    .look_ahead(index)
-                                    .is_some_and(|token| token.token == Token::Whitespace)
-                            {
-                                index += 1;
-                            }
-                            matches!(
-                                parser.look_ahead(index).map(|token| token.token),
-                                Some(
-                                    Token::LineBreak
-                                        | Token::ParagraphBreak
-                                        | Token::InputEnd
+                    && ((following == Some(Token::Whitespace)
+                        && !(parser.settings().layout.legacy()
+                            && matches!(
+                                parser
+                                    .look_ahead(next_offset + 2)
+                                    .map(|token| token.token),
+                                None | Some(Token::InputEnd)
+                            )))
+                        || {
+                            let equals_after = parser
+                                .remaining()
+                                .iter()
+                                .skip(next_offset + 1)
+                                .take_while(|next| next.token == Token::Equals)
+                                .count();
+                            equals_after >= 3 && {
+                                let mut index = next_offset + 1 + equals_after;
+                                if !parser.settings().layout.legacy()
+                                    && parser.look_ahead(index).is_some_and(|token| {
+                                        token.token == Token::Whitespace
+                                    })
+                                {
+                                    index += 1;
+                                }
+                                matches!(
+                                    parser.look_ahead(index).map(|token| token.token),
+                                    Some(
+                                        Token::LineBreak
+                                            | Token::ParagraphBreak
+                                            | Token::InputEnd
+                                    )
                                 )
-                            )
-                        }
-                    })
+                            }
+                        })
             }
             Token::TripleDash => {
                 !leading_space_keeps_break

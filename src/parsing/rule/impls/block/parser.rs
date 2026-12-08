@@ -6220,9 +6220,10 @@ where
             }
             if token.token == Token::LeftBlock {
                 let head_start = token.span.start;
-                if gated
-                    .iter()
-                    .any(|&(lo, hi)| head_start >= lo && head_start < hi)
+                if self.in_wikidot_iftags_span_at(head_start)
+                    || gated
+                        .iter()
+                        .any(|&(lo, hi)| head_start >= lo && head_start < hi)
                 {
                     if walk.step().is_err() {
                         break;

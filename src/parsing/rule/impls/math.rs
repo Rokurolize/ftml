@@ -121,13 +121,59 @@ fn math_iftags_pending_before(source: &str, math_start: usize) -> usize {
     opens.saturating_sub(closes)
 }
 
+fn find_balanced_iftags_close(lower: &str, body_start: usize) -> Option<usize> {
+    let mut depth = 1_usize;
+    let mut scan = body_start;
+    let mut last_close = None;
+    while scan < lower.len() {
+        let next_open = lower[scan..].find("[[iftags").map(|rel| scan + rel);
+        let next_close = lower[scan..].find("[[/iftags").map(|rel| scan + rel);
+        match (next_open, next_close) {
+            (Some(open), Some(close)) if open < close => {
+                depth += 1;
+                scan = open + "[[iftags".len();
+            }
+            (_, Some(close)) => {
+                depth -= 1;
+                last_close = Some(close);
+                if depth == 0 {
+                    return Some(close);
+                }
+                scan = close + "[[/iftags".len();
+            }
+            _ => break,
+        }
+    }
+    last_close
+}
+
 fn rewrite_math_iftags<'t>(
     formula: Cow<'t, str>,
     parser: &Parser<'_, 't>,
     math_start: usize,
 ) -> Cow<'t, str> {
-    let mut pending_outer =
-        math_iftags_pending_before(parser.full_text().inner(), math_start);
+    let math_end = parser.current().span.start;
+    let mut skip_nested_closes = 0_usize;
+    let mut pending_outer = if parser.in_wikidot_iftags_span_at(math_start) {
+        match parser.wikidot_iftags_body_end() {
+            None => return trim_wikidot_ascii_cow(formula),
+            Some(designated) if designated >= math_end => {
+                return trim_wikidot_ascii_cow(formula);
+            }
+            Some(designated) => {
+                let source = parser.full_text().inner();
+                let prefix =
+                    &source[math_start.min(source.len())..designated.min(source.len())];
+                skip_nested_closes = prefix
+                    .to_ascii_lowercase()
+                    .match_indices("[[/iftags")
+                    .count();
+                1
+            }
+        }
+    } else {
+        math_iftags_pending_before(parser.full_text().inner(), math_start)
+    };
     let mut text = formula.into_owned();
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut pos = 0;
@@ -144,17 +190,22 @@ fn rewrite_math_iftags<'t>(
             let Some(end) = close_end(close) else {
                 break;
             };
+            if skip_nested_closes > 0 {
+                skip_nested_closes -= 1;
+                pos = end;
+                continue;
+            }
             edits.push((close, end, String::new()));
             pending_outer -= 1;
             pos = end;
             continue;
         }
-        let last_close = lower.rfind("[[/iftags");
-        let paired = open.zip(last_close).filter(|(open, close)| close > open);
-        if let Some((open, close)) = paired {
-            let Some(head_end) = lower[open..].find("]]").map(|rel| open + rel) else {
-                break;
-            };
+        let paired = open.and_then(|open| {
+            let head_end = lower[open..].find("]]").map(|rel| open + rel)?;
+            let close = find_balanced_iftags_close(&lower, head_end + 2)?;
+            Some((open, head_end, close))
+        });
+        if let Some((open, head_end, close)) = paired {
             let Some(end) = close_end(close) else {
                 break;
             };

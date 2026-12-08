@@ -122,6 +122,7 @@ pub(crate) struct SegmentCtx<'a, 't> {
     tags: &'a [Cow<'t, str>],
     legacy: bool,
     in_iftags_span: bool,
+    iftags_body_end: Option<usize>,
 }
 
 impl<'a, 't> SegmentCtx<'a, 't> {
@@ -130,8 +131,16 @@ impl<'a, 't> SegmentCtx<'a, 't> {
             source: parser.full_text().inner(),
             tags: &parser.page_info().tags,
             legacy: parser.settings().layout.legacy(),
-            in_iftags_span: parser.in_wikidot_iftags_span(),
+            in_iftags_span: parser.in_wikidot_iftags_span_flag(),
+            iftags_body_end: parser.wikidot_iftags_body_end(),
         }
+    }
+
+    fn in_iftags_span_at(&self, position: usize) -> bool {
+        self.in_iftags_span
+            && self
+                .iftags_body_end
+                .is_none_or(|designated| position < designated)
     }
 }
 
@@ -202,7 +211,7 @@ fn scan_segment_ctx<'a, 't>(
     ctx: SegmentCtx<'_, 't>,
     allow_fused_closer: bool,
 ) -> Option<IftagsSegment> {
-    if ctx.legacy && ctx.in_iftags_span {
+    if ctx.legacy && ctx.in_iftags_span_at(window.first().span.start) {
         return None;
     }
 

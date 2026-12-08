@@ -4603,6 +4603,7 @@ fn wrap_post_heading_segments<'t>(
                         Flush::Soft | Flush::CodeOrAlign | Flush::BeforeMath => true,
                     })
                     || (after_blank_boundary && matches!(kind, Flush::Soft))
+                    || (after_blockquote && !suppress_trail && !chunk_has_partial)
                     || (after_ref_block
                         && !suppress_trail
                         && !chunk_has_partial

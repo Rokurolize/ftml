@@ -1256,7 +1256,7 @@ fn wikidot_underscore_continuations_and_quote_close_boundaries_match_reference_s
         ),
         (
             "> [[ul]]\n> [[li]]a[[/li]]\n> [[/ul]]",
-            "<blockquote><ul>\n<li>a</li>\n</ul></blockquote>",
+            "<blockquote><ul>\n<li>a</li>\n</ul><br /></blockquote>",
         ),
         (
             "* a _\n+ Heading",
@@ -1272,5 +1272,37 @@ fn wikidot_shallower_unrelated_prose_still_closes_quote_body() {
     assert_eq!(
         render(">> [[div]]\n>> a\n> unrelated"),
         "<blockquote><blockquote><p>[[div]]<br />\na</p></blockquote><p>unrelated</p></blockquote>",
+    );
+}
+
+#[test]
+fn wikidot_p2_live_pinned_explicit_list_in_blockquote_prefixed_2494() {
+    // Live-pinned: https://sandbox-for-codex.wikidot.com/p-wave-p2-crossnest-20261208-135222-0c0b95ab
+    // rev 0 (revision_id=1548881466), div.case-p17_explicit_list_in_blockquote_prefixed
+    let source = "> [[ul]]\n> [[li]]one[[/li]]\n> [[li]]two[[/li]]\n> [[/ul]]";
+    assert_eq!(
+        render(source),
+        "<blockquote><ul>\n<li>one</li>\n<li>two</li>\n</ul><br /></blockquote>",
+    );
+    let wrapped = format!("[[div]]\n{source}\n[[/div]]");
+    assert_eq!(
+        render(&wrapped),
+        "<div><blockquote><ul>\n<li>one</li>\n<li>two</li>\n</ul><br /></blockquote></div>",
+    );
+}
+
+#[test]
+fn wikidot_p2_live_pinned_blockquote_in_explicit_li_2496() {
+    // Live-pinned: https://sandbox-for-codex.wikidot.com/p-wave-p2-crossnest-20261208-135222-0c0b95ab
+    // rev 0 (revision_id=1548881466), div.case-p19_blockquote_in_explicit_li
+    let source = "[[ul]]\n[[li]]\n> q1\n>> q2\nafter\n[[/li]]\n[[/ul]]";
+    assert_eq!(
+        render(source),
+        "<ul>\n<li><blockquote><p>q1</p><blockquote><p>q2</p></blockquote></blockquote>\n<p>after<br /></p>\n</li>\n</ul><br />\n",
+    );
+    let wrapped = format!("[[div]]\n{source}\n[[/div]]");
+    assert_eq!(
+        render(&wrapped),
+        "<div><ul>\n<li><blockquote><p>q1</p><blockquote><p>q2</p></blockquote></blockquote>\n<p>after<br /></p>\n</li>\n</ul></div>",
     );
 }

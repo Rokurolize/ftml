@@ -274,3 +274,36 @@ fn a2_normal_nesting_unchanged() {
     assert!(html.contains("<div><p>inner</p></div>"), "html: {html}");
     assert_list_closed_before(&html, "</ul>", "after");
 }
+
+#[test]
+fn p2_live_pinned_crossed_ul_li_and_table_cell_2492() {
+    // Live-pinned: https://sandbox-for-codex.wikidot.com/p-wave-p2-crossnest-20261208-135222-0c0b95ab
+    // rev 0 (revision_id=1548881466), div.case-p05_crossed_ul_tadv
+    let source = concat!(
+        "[[ul]]\n",
+        "[[li]]\n",
+        "[[table]]\n",
+        "[[row]]\n",
+        "[[cell]]X[[/li]]\n",
+        "[[/ul]]\n",
+        "[[/cell]]\n",
+        "[[/row]]\n",
+        "[[/table]]",
+    );
+    assert_eq!(
+        render(source),
+        "<ul>\n<li><table>\n<tr>\n<td>X</td>\n</tr>\n</table></li>\n</ul><br />\n",
+    );
+    let wrapped = format!("[[div]]\n{source}\n[[/div]]");
+    assert_eq!(
+        render(&wrapped),
+        "<div><ul>\n<li><table>\n<tr>\n<td>X</td>\n</tr>\n</table></li>\n</ul></div>",
+    );
+    // Without enclosing explicit list, stray [[/li]]/[[/ul]] inside [[cell]] stay literal.
+    let stray =
+        "[[table]]\n[[row]]\n[[cell]]X[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]";
+    assert_eq!(
+        render(stray),
+        "<table>\n<tr>\n<td>X[[/li]]<br />\n[[/ul]]</td>\n</tr>\n</table>",
+    );
+}

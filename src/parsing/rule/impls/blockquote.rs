@@ -1606,21 +1606,8 @@ fn try_consume_fn<'r, 't>(
         // closer of a DEGRADED item absorbs its row's break (live renders
         // none). The paired (LI closed) family keeps it (BRIEF-UQ57d).
         absorb_unquoted_close_break |= text_hoist && !li_closed;
-        let standalone_inline_li_close = quote_end_list_row
-            && depths.is_empty()
-            && !wikidot_spaced_quote_prefix_at_byte(
-                parser.full_text().inner(),
-                content_start,
-            )
-            && wikidot_inline_li_close_before_byte(
-                parser.full_text().inner(),
-                parser.current().span.start,
-            );
-        let quote_end_list_break = quote_end_list_row
-            && !standalone_inline_li_close
-            && !boundary_list_close
-            && !li_auto_close
-            && !text_hoist;
+        let quote_end_list_break =
+            quote_end_list_row && !boundary_list_close && !li_auto_close && !text_hoist;
         if quote_end_list_row && boundary_list_close {
             append_unquoted_close_break = true;
             append_from_list_boundary = true;
@@ -2409,39 +2396,6 @@ fn quote_line_marker_count(prefix: &str) -> usize {
         }
     }
     markers
-}
-
-fn wikidot_spaced_quote_prefix_at_byte(source: &str, byte: usize) -> bool {
-    let byte = byte.min(source.len());
-    let line_start = source[..byte].rfind('\n').map_or(0, |index| index + 1);
-    let bytes = source.as_bytes();
-    let mut index = line_start;
-    if bytes.get(index) != Some(&b'>') {
-        return false;
-    }
-    index += 1;
-    let spaces_start = index;
-    while matches!(bytes.get(index), Some(b' ' | b'\t')) {
-        index += 1;
-    }
-    index > spaces_start && bytes.get(index) == Some(&b'>')
-}
-
-fn wikidot_inline_li_close_before_byte(source: &str, byte: usize) -> bool {
-    let before = &source[..byte.min(source.len())];
-    let ul_close = before.rfind("[[/ul]]");
-    let ol_close = before.rfind("[[/ol]]");
-    let list_close = match (ul_close, ol_close) {
-        (Some(ul), Some(ol)) => ul.max(ol),
-        (Some(ul), None) => ul,
-        (None, Some(ol)) => ol,
-        (None, None) => return false,
-    };
-    let Some(li_close) = before[..list_close].rfind("[[/li]]") else {
-        return false;
-    };
-    let line_start = before[..li_close].rfind('\n').map_or(0, |index| index + 1);
-    before[line_start..li_close].contains("[[li]]")
 }
 
 fn quote_row_line_ends_with_marker(source: &str, start: usize, end: usize) -> bool {

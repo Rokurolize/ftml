@@ -1,0 +1,29 @@
+{
+    "elements": [
+        {
+            "element": "module",
+            "data": {
+                "module": "rate"
+            }
+        },
+        {
+            "element": "module",
+            "data": {
+                "module": "list-pages",
+                "data": {
+                    "arguments": [
+                        {
+                            "name": "limit",
+                            "value": "1"
+                        },
+                        {
+                            "name": "category",
+                            "value": "_default"
+                        }
+                    ],
+                    "body": "f2-2244-true-visible"
+                }
+            }
+        }
+    ]
+}

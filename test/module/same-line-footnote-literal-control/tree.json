@@ -1,0 +1,32 @@
+{
+    "elements": [
+        {
+            "element": "module",
+            "data": {
+                "module": "rate"
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "footnote",
+                        "data": 1
+                    }
+                ]
+            }
+        }
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "text",
+                "data": "z"
+            }
+        ]
+    ],
+    "needs-footnote-block": true
+}

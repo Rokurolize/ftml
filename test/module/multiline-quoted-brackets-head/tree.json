@@ -1,0 +1,212 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "[["
+                    },
+                    {
+                        "element": "text",
+                        "data": "module"
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "ListPages"
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "prependLine"
+                    },
+                    {
+                        "element": "text",
+                        "data": "="
+                    },
+                    {
+                        "element": "text",
+                        "data": "\""
+                    },
+                    {
+                        "element": "text",
+                        "data": "||"
+                    },
+                    {
+                        "element": "text",
+                        "data": "||~"
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "size",
+                            "attributes": {
+                                "style": "font-size: 120%;"
+                            },
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "SCPs"
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "||"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "table",
+            "data": {
+                "type": "simple",
+                "attributes": {},
+                "rows": [
+                    {
+                        "attributes": {},
+                        "cells": [
+                            {
+                                "header": true,
+                                "column-span": 1,
+                                "align": null,
+                                "attributes": {},
+                                "elements": [
+                                    {
+                                        "element": "text",
+                                        "data": "Title"
+                                    }
+                                ]
+                            },
+                            {
+                                "header": true,
+                                "column-span": 1,
+                                "align": null,
+                                "attributes": {},
+                                "elements": [
+                                    {
+                                        "element": "text",
+                                        "data": "Rating"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "attributes": {},
+                        "cells": [
+                            {
+                                "header": false,
+                                "column-span": 1,
+                                "align": null,
+                                "attributes": {},
+                                "elements": [
+                                    {
+                                        "element": "text",
+                                        "data": "%"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "%"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "title"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "_"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "linked"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "%"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "%"
+                                    }
+                                ]
+                            },
+                            {
+                                "header": false,
+                                "column-span": 1,
+                                "align": null,
+                                "attributes": {},
+                                "elements": [
+                                    {
+                                        "element": "text",
+                                        "data": "+"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "%"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "%"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "rating"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "%"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "%"
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "[[/"
+                    },
+                    {
+                        "element": "text",
+                        "data": "module"
+                    },
+                    {
+                        "element": "text",
+                        "data": "]]"
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -588,6 +588,12 @@ fn raw_block_span_end(
         return None;
     }
     while i < tokens.len() {
+        if whole_line
+            && span_token_at_line_start(source, tokens, i)
+            && is_line_module_opener_at(source, tokens, i)
+        {
+            return None;
+        }
         if let Some(end) = named_block_end_head_end(tokens, i, name) {
             let qualifies = if whole_line {
                 span_token_at_line_start(source, tokens, i)
@@ -601,6 +607,26 @@ fn raw_block_span_end(
         i += 1;
     }
     None
+}
+
+fn is_line_module_opener_at(
+    source: &str,
+    tokens: &[&ExtractedToken<'_>],
+    index: usize,
+) -> bool {
+    if tokens
+        .get(index)
+        .is_none_or(|token| token.token != Token::LeftBlock)
+    {
+        return false;
+    }
+    let start = tokens[index].span.start;
+    let Some(rest) = source.get(start..) else {
+        return false;
+    };
+    rest.len() > "[[module".len()
+        && rest.as_bytes()[.."[[module".len()].eq_ignore_ascii_case(b"[[module")
+        && matches!(rest.as_bytes().get("[[module".len()), Some(b' ' | b'\t'))
 }
 
 fn offset_inside_comment(source: &str, offset: usize) -> bool {
@@ -11401,20 +11427,9 @@ where
                                     Token::RightBlock | Token::RightLink
                                         if in_quote
                                             && (block_rule.kind != BlockKind::Module
-                                                || self
-                                                    .remaining()
-                                                    .iter()
-                                                    .take_while(|token| {
-                                                        !matches!(
-                                                            token.token,
-                                                            Token::LineBreak
-                                                                | Token::ParagraphBreak
-                                                                | Token::InputEnd
-                                                        )
-                                                    })
-                                                    .any(|token| {
-                                                        token.token == Token::DoubleQuote
-                                                    })) =>
+                                                || !wikidot_head_terminator_ends_line(
+                                                    self,
+                                                )) =>
                                     {
                                         self.step()?;
                                         continue;

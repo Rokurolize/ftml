@@ -1,0 +1,4 @@
+[[module ListPages prependLine="||||~ [[size 120%]]SCPs[[/size]] ||
+||~ Title ||~ Rating ||"]]
+|| %%title_linked%% || +%%rating%% ||
+[[/module]]

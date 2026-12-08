@@ -1,0 +1,6 @@
+> [[div class="outer"]]
+> [[image foo.png]]
+> [[div class="cap"]]
+> caption
+> [[/div]]
+> [[/div]]

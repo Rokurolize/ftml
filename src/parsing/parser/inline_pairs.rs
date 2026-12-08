@@ -1150,7 +1150,25 @@ fn scan_chunk(
     );
     pair_monospace(&mut scan);
     pair_symmetric(&mut scan, Token::Superscript, InlineFormatKind::Superscript);
-    pair_symmetric(&mut scan, Token::Subscript, InlineFormatKind::Subscript);
+    let has_comma_run =
+        tokens[range.clone()]
+            .iter()
+            .enumerate()
+            .any(|(offset, token)| {
+                !scan.delegated[offset]
+                    && token.token == Token::Other
+                    && token.slice.len() >= 3
+                    && token.slice.bytes().all(|byte| byte == b',')
+            });
+    if has_comma_run {
+        for (offset, token) in tokens[range.clone()].iter().enumerate() {
+            if token.token == Token::Subscript && !scan.delegated[offset] {
+                scan.delegate(range.start + offset);
+            }
+        }
+    } else {
+        pair_symmetric(&mut scan, Token::Subscript, InlineFormatKind::Subscript);
+    }
 
     let mut kinds: Vec<Token> = Vec::new();
     let mut marker_count = 0;

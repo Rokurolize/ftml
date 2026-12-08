@@ -27,7 +27,10 @@ use crate::parsing::collect::{
 };
 use crate::parsing::{ParagraphSplitKind, ParseSuccess};
 use crate::parsing::{Token, strip_whitespace};
-use crate::tree::{DefinitionListItem, ListType, PartialElement};
+use crate::tree::{
+    DefinitionListItem, ListType, PartialElement,
+    WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
+};
 
 pub const RULE_DEFINITION_LIST: Rule = Rule {
     name: "definition-list",
@@ -478,6 +481,10 @@ where
             key_elements,
             key_string,
         }) => {
+            let mut key_elements = key_elements;
+            if !span_open_at_line_start {
+                mark_nested_unclosed_term_spans(&mut key_elements);
+            }
             let (value_elements, last, value_escape) =
                 collect_value(parser, &mut errors, &mut paragraph_safe)?;
             if let Some(value_escape) = value_escape {
@@ -1174,6 +1181,38 @@ where
                 })));
             }
             _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
+        }
+    }
+}
+
+fn mark_nested_unclosed_term_spans(elements: &mut [Element<'_>]) {
+    let mut unmatched = Vec::new();
+    for (index, element) in elements.iter().enumerate() {
+        match element {
+            Element::Partial(PartialElement::InlineSpanOpen(..)) => unmatched.push(index),
+            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                unmatched.pop();
+            }
+            Element::Partial(
+                PartialElement::InlineSizeOpen(..)
+                | PartialElement::InlineSizeClose(_)
+                | PartialElement::InlineColorOpen(..)
+                | PartialElement::InlineColorClose,
+            ) => return,
+            _ => {}
+        }
+    }
+    if unmatched.len() < 2 {
+        return;
+    }
+    for index in unmatched.into_iter().skip(1) {
+        if let Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) =
+            &mut elements[index]
+        {
+            attributes.insert(
+                WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
+                std::borrow::Cow::Borrowed(""),
+            );
         }
     }
 }

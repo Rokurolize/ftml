@@ -3525,6 +3525,7 @@ where
         let mut tail_br_blanks: Vec<usize> = Vec::new();
         let mut tail_terminator: Option<usize> = None;
         let mut tail_region_end: Option<usize> = None;
+        let mut tail_has_content = false;
 
         macro_rules! pop_through {
             ($index:expr) => {{
@@ -3580,7 +3581,11 @@ where
                                 .eq_ignore_ascii_case("li"),
                             Err(_) => false,
                         };
-                        if !is_li || scan.step().is_err() {
+                        if !is_li {
+                            break;
+                        }
+                        tail_has_content = true;
+                        if scan.step().is_err() {
                             break;
                         }
                     }
@@ -3601,9 +3606,7 @@ where
                                     tail_li_close = Some(pos);
                                 }
                             }
-                            if scan.step().is_err() {
-                                break;
-                            }
+                            scan.update(&probe);
                         } else if name.eq_ignore_ascii_case("ul")
                             || name.eq_ignore_ascii_case("ol")
                         {
@@ -3623,15 +3626,11 @@ where
                                     tail_region_end = Some(pos);
                                 }
                             }
-                            if scan.step().is_err() {
-                                break;
-                            }
+                            scan.update(&probe);
                         } else if name.eq_ignore_ascii_case("footnote")
                             && !self.wikidot_li_cross_byte_opaque(pos)
                         {
-                            if scan.step().is_err() {
-                                break;
-                            }
+                            scan.update(&probe);
                         } else {
                             if tail_terminator.is_none() {
                                 tail_terminator = Some(pos);
@@ -3660,7 +3659,15 @@ where
                             break;
                         }
                     }
+                    Token::LineBreak | Token::Whitespace => {
+                        if scan.step().is_err() {
+                            break;
+                        }
+                    }
                     _ => {
+                        if tail_list_close.is_none() {
+                            tail_has_content = true;
+                        }
                         if scan.step().is_err() {
                             break;
                         }
@@ -3887,9 +3894,20 @@ where
                             } else {
                                 (CrossFrame::Note, WikidotLiCrossKind::Note)
                             };
-                            if let Some(index) = stack
-                                .iter()
-                                .rposition(|(stack_kind, _, _)| *stack_kind == frame)
+                            let frame_matches = |stack_kind: CrossFrame| -> bool {
+                                if matches!(frame, CrossFrame::Div | CrossFrame::Align) {
+                                    matches!(
+                                        stack_kind,
+                                        CrossFrame::Div | CrossFrame::Align
+                                    )
+                                } else {
+                                    stack_kind == frame
+                                }
+                            };
+                            if let Some(index) =
+                                stack.iter().rposition(|(stack_kind, _, _)| {
+                                    frame_matches(*stack_kind)
+                                })
                             {
                                 let open_byte = stack[index].1;
                                 let crossed = li_events
@@ -3907,7 +3925,7 @@ where
                                         tail_breach = Some(close_pos);
                                     }
                                 }
-                            } else if sat.front() == Some(&frame) {
+                            } else if sat.front().is_some_and(|k| frame_matches(*k)) {
                                 sat.pop_front();
                             }
                             // The frame is nowhere in stack or sat-front:
@@ -3918,7 +3936,7 @@ where
                             // and must not stop the item or eat the break
                             // before them (note/align precedent; l1/divpair/
                             // dint orphan probes, BRIEF-F7R83 (d)).
-                            else if sat.contains(&frame)
+                            else if sat.iter().any(|k| frame_matches(*k))
                                 || self
                                     .wikidot_block_pair_at_closer_byte(close_pos)
                                     .is_some()
@@ -3993,6 +4011,7 @@ where
                 tail_li_pre_join,
                 tail_br_blanks,
                 tail_terminator,
+                tail_has_content,
             });
             return;
         }
@@ -4012,6 +4031,7 @@ where
             tail_li_pre_join: None,
             tail_br_blanks: Vec::new(),
             tail_terminator: None,
+            tail_has_content: false,
         });
     }
 
@@ -4146,6 +4166,15 @@ where
             .copied()
     }
 
+    pub(crate) fn wikidot_li_cross_region_start(&self) -> Option<usize> {
+        self.shared_parse_store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .map(|scan| scan.region_start)
+    }
+
     pub(crate) fn wikidot_li_cross_redundant_at(&self, byte: usize) -> bool {
         self.shared_parse_store
             .memos
@@ -4235,6 +4264,15 @@ where
             .wikidot_li_cross_scan
             .as_ref()?
             .tail_terminator
+    }
+
+    pub(crate) fn wikidot_li_cross_tail_has_content(&self) -> bool {
+        self.shared_parse_store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .is_some_and(|scan| scan.tail_has_content)
     }
 
     pub(crate) fn wikidot_li_cross_clear(&self) {
@@ -4627,9 +4665,16 @@ where
             // crossed close stops the item too; non-flat cross pairs keep the
             // recursive path.
             if let Some(pair) = self.wikidot_block_pair_at_closer_byte(pos)
-                && !self.wikidot_li_cross_head_in_region(pair.head_byte)
                 && (kind.is_note()
                     || (pair.flat && self.wikidot_li_cross_pair_crossed(pos)))
+                && (!self.wikidot_li_cross_head_in_region(pair.head_byte)
+                    || (matches!(
+                        kind,
+                        crate::parsing::parser::block_pairs::WikidotLiCrossKind::Div
+                            | crate::parsing::parser::block_pairs::WikidotLiCrossKind::Align
+                    ) && self
+                        .wikidot_li_cross_region_start()
+                        .is_some_and(|start| self.wikidot_flat_pair_open_at(start))))
             {
                 return true;
             }

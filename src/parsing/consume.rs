@@ -1575,6 +1575,27 @@ where
     if !scored_close && normalized.eq_ignore_ascii_case("a") {
         parser.leave_wikidot_anchor_body();
     }
+    if matches!(
+        &element,
+        Element::Partial(PartialElement::WikidotBlockClose(_))
+    ) && crossed_tail.is_none()
+        && !parser.wikidot_li_cross_tail_has_content()
+        && parser.current().token == Token::LineBreak
+    {
+        let mut probe = parser.clone();
+        if probe.step().is_ok()
+            && probe.current().token == Token::LeftBlockEnd
+            && parser.wikidot_li_cross_tail_list_at(probe.current().span.start)
+            && probe.get_end_block().is_ok()
+        {
+            if probe.current().token == Token::LineBreak {
+                let _ = probe.step();
+            }
+            if probe.current().token == Token::InputEnd {
+                let _ = parser.step();
+            }
+        }
+    }
     let fused_residual = resolved_close && parser.fused_name_residual() == Some(end) && {
         parser.clear_fused_name_residual();
         true
@@ -3089,8 +3110,14 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
         let _ = parser.step();
     } else if parser.wikidot_li_cross_tail_list_at(position)
         && parser.current().token == Token::InputEnd
-        && parser.current().token == Token::InputEnd
     {
+        if !parser.wikidot_li_cross_tail_has_content() {
+            return Some(Ok(crate::parsing::ParseSuccess::new(
+                Elements::None,
+                Vec::new(),
+                true,
+            )));
+        }
         // g10: the swallowed tail `[[/ul]]` at EOF leaves one break
         // (g10e: `z<br />\n<br />`).
         if is_tail_ol {

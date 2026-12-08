@@ -347,6 +347,9 @@ pub(crate) struct WikidotLiCrossScan {
     /// break when this pairs with its own opener; the ol remainder loop
     /// leaves a paired closer unconsumed and consumes an orphan once.
     pub(crate) tail_terminator: Option<usize>,
+    /// Whether any literal content (non-whitespace, non-closer token) appeared
+    /// between the crossed breach closer and the swallowed tail list closer.
+    pub(crate) tail_has_content: bool,
 }
 
 #[derive(Debug, Clone, Default)]

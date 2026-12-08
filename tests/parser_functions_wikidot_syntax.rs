@@ -868,3 +868,27 @@ fn wikidot_p3_expr_and_if_live_pinned_parity() {
         "expected <h1 id=\"toc0\"><span>Heading</span></h1> in rendered p3-18 HTML, got: {p3_18_html:?}",
     );
 }
+
+// Live Wikidot pin:
+// https://sandbox-for-codex.wikidot.com/q22-parserfn-20261209-20261208-172309-4421bef9
+// rev 0 (revision_id=1548884085, page_id=1470239350)
+#[test]
+fn wikidot_q22_tab_separators_and_lone_dot_live_pinned_parity() {
+    for (source, expected) in [
+        // #2592: live keeps tabs adjacent to a branch separator in the condition
+        // text and trims only spaces, so tab-padded false/0 are truthy. snapshot-118
+        // trims the separator tabs too, so this is a reference divergence, not an
+        // FTML bug.
+        ("[[#if false\t|\ty\t|\tn]]", "<p>y</p>"),
+        ("[[#if 0\t|\ty\t|\tn]]", "<p>y</p>"),
+        ("[[#if false\t | y | n]]", "<p>y</p>"),
+        ("[[#if false \t| y | n]]", "<p>y</p>"),
+        ("[[#if\t1\t|\tYES\t|\tNO\t]]", "<p>YES</p>"),
+        ("[[#if 0\t|\tY\t|\tN\t]]", "<p>Y</p>"),
+        // #2593: a lone dot is reported as the syntax-error tail instead of being
+        // left to single-bracket anchor recovery.
+        ("[[#expr .]]", "<p>syntax error near `.`</p>"),
+    ] {
+        assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
+    }
+}

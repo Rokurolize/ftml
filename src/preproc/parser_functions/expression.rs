@@ -458,6 +458,9 @@ impl ExpressionParser<'_> {
             return self.parse_number();
         }
         if byte == b'.' {
+            if self.offset + 1 == self.input.len() {
+                return Err(ExpressionError::SyntaxNear(".".to_owned()));
+            }
             self.offset += 1;
             return Err(ExpressionError::Invalid);
         }
@@ -845,7 +848,10 @@ mod tests {
                 "{expression}",
             );
         }
-        assert_eq!(evaluate(".", options), Err(ExpressionError::Invalid));
+        assert_eq!(
+            evaluate(".", options),
+            Err(ExpressionError::SyntaxNear(".".to_owned())),
+        );
         for expression in [deep_parentheses.as_str(), deep_functions.as_str()] {
             assert_eq!(
                 evaluate(expression, options),

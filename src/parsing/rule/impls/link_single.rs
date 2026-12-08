@@ -321,16 +321,21 @@ where
         text: label,
         residual_closer,
     } = collect_wikidot_label(&mut attempt, false, None).ok()?;
-    if !residual_closer.is_empty() || (label.is_empty() && ws_len < 2) {
+    if label.is_empty() && ws_len < 2 {
         return None;
     }
 
     parser.update(&attempt);
-    Some(Elements::Single(Element::EmailDescribed {
+    let element = Element::EmailDescribed {
         email,
         label,
         claimed_placeholder: None,
-    }))
+    };
+    if residual_closer.is_empty() {
+        Some(Elements::Single(element))
+    } else {
+        Some(Elements::Multiple(vec![element, text!(residual_closer)]))
+    }
 }
 
 fn wikidot_described_email_claim<'r, 't>(
@@ -354,15 +359,19 @@ where
     attempt.step().ok()?;
 
     let claim_start = attempt.current().span.start;
-    let (label, claimed_raw) = match attempt.current().token {
+    let (label, claimed_raw, residual_closer) = match attempt.current().token {
         Token::Url => {
             let label = cow!(attempt.current().slice);
             attempt.step().ok()?;
-            if attempt.current().token != Token::RightBracket {
+            if !matches!(
+                attempt.current().token,
+                Token::RightBracket | Token::RightBlock | Token::RightLink
+            ) {
                 return None;
             }
+            let residual_closer = &attempt.current().slice[1..];
             attempt.step().ok()?;
-            (label, false)
+            (label, false, residual_closer)
         }
         Token::Raw | Token::LeftRaw => {
             let mut raw_attempt = attempt.clone();
@@ -370,23 +379,32 @@ where
             let Elements::Single(Element::Raw(label)) = elements else {
                 return None;
             };
-            if raw_attempt.current().token != Token::RightBracket {
+            if !matches!(
+                raw_attempt.current().token,
+                Token::RightBracket | Token::RightBlock | Token::RightLink
+            ) {
                 return None;
             }
+            let residual_closer = &raw_attempt.current().slice[1..];
             raw_attempt.step().ok()?;
             attempt = raw_attempt;
-            (label, true)
+            (label, true, residual_closer)
         }
         _ => return None,
     };
 
     let index = wikidot_claimed_placeholder_index(parser, claim_start, claimed_raw);
     parser.update(&attempt);
-    Some(Elements::Single(Element::EmailDescribed {
+    let element = Element::EmailDescribed {
         email,
         label,
         claimed_placeholder: Some(index),
-    }))
+    };
+    if residual_closer.is_empty() {
+        Some(Elements::Single(element))
+    } else {
+        Some(Elements::Multiple(vec![element, text!(residual_closer)]))
+    }
 }
 
 fn wikidot_claimed_placeholder_index(

@@ -93,11 +93,12 @@ fn try_consume_fn<'r, 't>(
         if !paragraph_break {
             parser.mark_wikidot_break_join_head(line_start);
         }
-        if !stripped_quote
-            && !paragraph_break
-            && !pre_break_line_rule(parser.current().token)
-        {
-            parser.clear_start_of_line();
+        if !stripped_quote && !paragraph_break {
+            if pre_break_line_rule(parser.current().token) {
+                parser.mark_wikidot_underscore_break_before_pre_break_line();
+            } else {
+                parser.clear_start_of_line();
+            }
         }
     }
 

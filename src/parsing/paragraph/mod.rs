@@ -867,20 +867,28 @@ where
                         stack.mark_wikidot_footnote_joined_math_break();
                     }
                     if parser.settings().layout.legacy()
+                        && !parser.discarding_hidden_body()
                         && parser.current().token == Token::LineBreak
                         && parser.current().slice != "\\"
                         && let Some(next_token) = parser.look_ahead(0)
                         && next_token.token == Token::LeftBlockEnd
-                        && parser.has_pending_iftags_end_swallow(next_token.span.start)
+                        && (parser.has_pending_iftags_end_swallow(next_token.span.start)
+                            || (!parser.body_end_boundary_accepts("iftags")
+                                && parser.wikidot_iftags_body_end()
+                                    == Some(next_token.span.start)))
                     {
                         let pos = next_token.span.start;
                         let mut probe = parser.clone();
                         if probe.step().is_ok()
-                            && crate::parsing::consume::step_over_wikidot_designated_end(
-                                &mut probe,
+                            && let Some(fused) =
+                                crate::parsing::consume::step_over_wikidot_designated_end(
+                                    &mut probe,
+                                )
+                            && !fused
+                            && matches!(
+                                probe.current().token,
+                                Token::LineBreak | Token::ParagraphBreak
                             )
-                            .is_some()
-                            && probe.current().token == Token::LineBreak
                             && probe.current().slice != "\\"
                         {
                             let _ = parser.take_pending_iftags_end_swallow(pos);
@@ -925,6 +933,8 @@ where
             let colon_line_vanished = parser.take_wikidot_colon_line_vanished();
             let quote_boundary_break_leads_paragraph =
                 parser.take_wikidot_quote_boundary_break_leads_paragraph();
+            let underscore_break_before_pre_break_line =
+                parser.take_wikidot_underscore_break_before_pre_break_line();
             let mut consumed = consumed;
             let paragraph_split = consumed.paragraph_split.take();
             let (mut elements, mut errors, paragraph_safe) = consumed.into();
@@ -1287,6 +1297,9 @@ where
             }
             if terminal_spaced_underscore {
                 stack.mark_wikidot_terminal_backslash();
+            }
+            if underscore_break_before_pre_break_line {
+                stack.mark_wikidot_underscore_break_before_pre_break_line();
             }
             if comment_started_line
                 && !stack.current_empty()

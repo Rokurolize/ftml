@@ -4,8 +4,8 @@ use crate::tree::{
     ListItem, PartialElement, TabViewItem, TableType, WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER,
     WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER,
     WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER, WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER,
-    WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, WIKIDOT_EMPTY_FOOTNOTE_TAIL_BARE_MARKER,
-    WIKIDOT_FORMAT_LABEL_INSIDE_LIST_MARKER,
+    WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
+    WIKIDOT_EMPTY_FOOTNOTE_TAIL_BARE_MARKER, WIKIDOT_FORMAT_LABEL_INSIDE_LIST_MARKER,
     WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK_MARKER,
     WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
@@ -185,6 +185,7 @@ struct ActiveScope<'t> {
     wrapper: ScopeWrapper<'t>,
     kind: ScopeKind,
     scored: bool,
+    definition_term_nested: bool,
     content: ScopeContentState,
     lifecycle: ScopeLifecycle,
     origin: usize,
@@ -283,6 +284,7 @@ impl<'t> ActiveScopes<'t> {
             wrapper,
             kind,
             scored,
+            definition_term_nested: false,
             content: ScopeContentState::default(),
             lifecycle: ScopeLifecycle::default(),
             origin,
@@ -883,6 +885,20 @@ impl<'t> ActiveScopes<'t> {
             }
         }
         for position in retired {
+            self.kill_scope(position);
+        }
+    }
+
+    fn kill_definition_term_nested_span_scopes(&mut self) {
+        let mut positions = Vec::new();
+        let mut current = self.active_tail;
+        while let Some(position) = current {
+            current = self.scopes[position].previous_active;
+            if self.scopes[position].definition_term_nested {
+                positions.push(position);
+            }
+        }
+        for position in positions {
             self.kill_scope(position);
         }
     }
@@ -6693,6 +6709,9 @@ fn lower_sequence<'t>(
         {
             let at_start = output.is_empty() && run.is_empty();
             let scored = attributes.remove("data-ftml-score-span").is_some();
+            let definition_term_nested = attributes
+                .remove(WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER)
+                .is_some();
             let scored_starts_next_physical_line = attributes
                 .remove(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE)
                 .is_some();
@@ -6734,6 +6753,9 @@ fn lower_sequence<'t>(
                     },
                     scored,
                 );
+                if definition_term_nested && let Some(tail) = active.active_tail {
+                    active.scopes[tail].definition_term_nested = true;
+                }
                 if leading_space && let Some(tail) = active.active_tail {
                     active.scopes[tail].content.had_leading_space = true;
                 }
@@ -7770,6 +7792,7 @@ fn lower_sequence<'t>(
     effects.scored_span_at_end =
         effects.scored_span_closed_anywhere && !effects.scored_span_content_after;
     flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+    active.kill_definition_term_nested_span_scopes();
     if segment && active.any_live_unmaterialized() {
         emit_segment_copies(&mut output, &mut run, active, &mut last_run_outer_scope);
     }

@@ -210,9 +210,12 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
             {
                 elements.insert(0, Element::LiteralText(Cow::Borrowed(" ")));
             }
-            if let Some(line) = wikidot_footnote_malformed_trailing_colon_line(body) {
+            if let Some((line, blank_before)) =
+                wikidot_footnote_malformed_trailing_colon_line(body)
+            {
                 wikidot_footnote_strip_trailing_text(&mut elements, line);
-                if !elements.is_empty()
+                if !blank_before
+                    && !elements.is_empty()
                     && !matches!(elements.last(), Some(Element::LineBreak))
                 {
                     elements.push(Element::LineBreak);
@@ -597,12 +600,13 @@ fn wikidot_footnote_has_trailing_control_witness(body: &str) -> bool {
     end < bytes.len() && end >= 2 && bytes[end - 1] == b'\n' && bytes[end - 2] != b'\n'
 }
 
-fn wikidot_footnote_malformed_trailing_colon_line(body: &str) -> Option<&str> {
+fn wikidot_footnote_malformed_trailing_colon_line(body: &str) -> Option<(&str, bool)> {
     let trimmed = wikidot_footnote_trimmed_body(body);
     let line_start = trimmed.rfind('\n').map_or(0, |index| index + 1);
     if line_start == 0 {
         return None;
     }
+    let blank_before = line_start >= 2 && trimmed.as_bytes()[line_start - 2] == b'\n';
     let previous = &trimmed[..line_start - 1];
     let previous_start = previous.rfind('\n').map_or(0, |index| index + 1);
     let previous = &previous[previous_start..];
@@ -622,7 +626,7 @@ fn wikidot_footnote_malformed_trailing_colon_line(body: &str) -> Option<&str> {
     if line[2..].contains(" : ") {
         return None;
     }
-    Some(line)
+    Some((line, blank_before))
 }
 
 fn wikidot_footnote_strip_trailing_text<'t>(

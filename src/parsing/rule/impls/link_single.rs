@@ -311,16 +311,17 @@ where
 
     let mut attempt = parser.clone();
     attempt.step().ok()?;
-    if attempt.current().token != Token::Whitespace || attempt.current().slice != " " {
+    if attempt.current().token != Token::Whitespace {
         return None;
     }
+    let ws_len = attempt.current().slice.len();
     attempt.step().ok()?;
 
     let WikidotLabel {
         text: label,
         residual_closer,
     } = collect_wikidot_label(&mut attempt, false, None).ok()?;
-    if !residual_closer.is_empty() || label.is_empty() {
+    if !residual_closer.is_empty() || (label.is_empty() && ws_len < 2) {
         return None;
     }
 
@@ -347,7 +348,7 @@ where
 
     let mut attempt = parser.clone();
     attempt.step().ok()?;
-    if attempt.current().token != Token::Whitespace || attempt.current().slice != " " {
+    if attempt.current().token != Token::Whitespace {
         return None;
     }
     attempt.step().ok()?;

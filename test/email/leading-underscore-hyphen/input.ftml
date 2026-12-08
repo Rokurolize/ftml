@@ -1,0 +1,13 @@
+_foo@bar.com
+
+-foo@bar.com
+
+[_foo@bar.com Click]
+
+[-foo@bar.com Click]
+
+__foo@bar.com__
+
+--foo@bar.com--
+
+.foo@bar.com

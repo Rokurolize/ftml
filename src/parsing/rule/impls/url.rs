@@ -293,10 +293,30 @@ where
         parser.step()?;
         return Ok(Elements::Single(Element::Text(Cow::Owned(literal))));
     }
+    let literal_star =
+        starred && start > 0 && source.as_bytes()[start - 1].is_ascii_alphabetic();
     let comments = Vec::new();
     parser.step()?;
 
-    wikidot_url_elements_rest(parser, source, start, url_start, end, starred, comments)
+    let rest = wikidot_url_elements_rest(
+        parser,
+        source,
+        if literal_star { url_start } else { start },
+        url_start,
+        end,
+        starred && !literal_star,
+        comments,
+    )?;
+    if !literal_star {
+        return Ok(rest);
+    }
+    let mut elements = vec![text!("*")];
+    match rest {
+        Elements::None => {}
+        Elements::Single(element) => elements.push(element),
+        Elements::Multiple(mut rest) => elements.append(&mut rest),
+    }
+    Ok(Elements::Multiple(elements))
 }
 
 pub(super) fn wikidot_star_link_fallback<'r, 't>(

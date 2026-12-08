@@ -135,9 +135,6 @@ discarded_control = @{
 }
 
 email = @{
-    // Wikidot: `word(.word)*@label(.label)+`; local words are ASCII
-    // alphanumeric, `_`, or `-`, and domain labels ASCII alphanumeric or `-`.
-    &(ASCII_ALPHANUMERIC) ~
     (ASCII_ALPHANUMERIC | "_" | "-")+ ~ ("." ~ (ASCII_ALPHANUMERIC | "_" | "-")+)* ~
     "@" ~
     (ASCII_ALPHANUMERIC | "-")+ ~ ("." ~ (ASCII_ALPHANUMERIC | "-")+)+

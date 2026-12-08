@@ -1,0 +1,11 @@
+[foo@bar.com  Label]
+
+[foo@bar.com   Label]
+
+[foo@bar.com  ]
+
+[foo@bar.com	Label]
+
+[foo@bar.com 	Label]
+
+[_foo@bar.com  Label]

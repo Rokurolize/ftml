@@ -1,0 +1,5 @@
+[[tabview]]
+[[tab A]]||~ H1 ||~ H2 ||
+|| C1 || C2 ||
+[[/tab]]
+[[/tabview]]

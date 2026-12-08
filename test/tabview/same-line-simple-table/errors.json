@@ -1,0 +1,56 @@
+[
+    {
+        "token": "table-column-title",
+        "rule": "block-tab",
+        "span": [
+            21,
+            24
+        ],
+        "kind": "not-start-of-line"
+    },
+    {
+        "token": "table-column-title",
+        "rule": "fallback",
+        "span": [
+            21,
+            24
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "table-column-title",
+        "rule": "block-tab",
+        "span": [
+            28,
+            31
+        ],
+        "kind": "not-start-of-line"
+    },
+    {
+        "token": "table-column-title",
+        "rule": "fallback",
+        "span": [
+            28,
+            31
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "table-column",
+        "rule": "block-tab",
+        "span": [
+            35,
+            37
+        ],
+        "kind": "not-start-of-line"
+    },
+    {
+        "token": "table-column",
+        "rule": "fallback",
+        "span": [
+            35,
+            37
+        ],
+        "kind": "no-rules-match"
+    }
+]

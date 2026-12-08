@@ -654,6 +654,14 @@ fn wikidot_fold_crossed_break_at_residue<'t>(item: Elements<'t>) -> Elements<'t>
     }
 }
 
+fn wikidot_literal_text<'t>(source: &'t str) -> Element<'t> {
+    if source.contains('\u{001f}') {
+        Element::Text(Cow::Owned(source.replace('\u{001f}', "")))
+    } else {
+        Element::Text(Cow::Borrowed(source))
+    }
+}
+
 fn finish_double_at_raw<'r, 't>(
     parser: &mut Parser<'r, 't>,
     element: Element<'t>,
@@ -744,7 +752,7 @@ where
         parser.update(&candidate);
         ok!(Elements::Multiple(vec![
             element.clone(),
-            text!(&source[start..end]),
+            wikidot_literal_text(&source[start..end]),
         ]))
     };
 
@@ -807,13 +815,13 @@ where
         parser.update(&at_close);
         ok!(Elements::Multiple(vec![
             element,
-            text!(&source[start..close_start]),
+            wikidot_literal_text(&source[start..close_start]),
         ]))
     } else {
         parser.update(&after_close);
         ok!(Elements::Multiple(vec![
             element,
-            text!(&source[start..close_end]),
+            wikidot_literal_text(&source[start..close_end]),
         ]))
     }
 }

@@ -958,8 +958,18 @@ fn wikidot_crossing_inline_before_separator(
 ) -> bool {
     let text = &source[start..end];
     let count = |needle: &str| text.matches(needle).count();
+    let italic_count = text
+        .match_indices("//")
+        .filter(|(idx, _)| {
+            !(text[..*idx].ends_with(':')
+                && idx
+                    .checked_sub(2)
+                    .and_then(|pos| text.as_bytes().get(pos))
+                    .is_some_and(u8::is_ascii_alphanumeric))
+        })
+        .count();
     count("**") % 2 == 1
-        || count("//") % 2 == 1
+        || italic_count % 2 == 1
         || count("__") % 2 == 1
         || count("--") % 2 == 1
         || count("~~") % 2 == 1

@@ -1,0 +1,4 @@
+: [http://e.co l] : def
+: [https://example.com label] : def
+: **bold** [http://e.co l] : def
+: term : [http://e.co l]

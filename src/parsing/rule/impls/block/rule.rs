@@ -154,7 +154,10 @@ where
         .count();
     let target_start = open_count - 1;
     let mut index = target_start;
-    while index < bytes.len() && !matches!(bytes[index], b' ' | b'\t' | b'\n' | b'\r') {
+    while index < bytes.len()
+        && !matches!(bytes[index], b' ' | b'\t' | b'\n' | b'\r')
+        && !(triple_open && bytes[index] == b']')
+    {
         index += 1;
     }
     let target = &inner[target_start..index];

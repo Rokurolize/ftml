@@ -2055,6 +2055,12 @@ where
 
     let token = parser.current().token;
     let slice = parser.current().slice;
+    let multi_space_after_digit = token == Token::Whitespace
+        && parser.settings().layout.legacy()
+        && slice.len() > 1
+        && parser.current().span.start > 0
+        && parser.full_text().inner().as_bytes()[parser.current().span.start - 1]
+            .is_ascii_digit();
     let trailing_whitespace = token == Token::Whitespace
         && matches!(
             parser.look_ahead(0).map(|next| next.token),
@@ -2084,7 +2090,14 @@ where
     } else if trailing_whitespace && !keep_trailing_space {
         Ok(Some(Elements::None))
     } else if token == Token::Whitespace {
-        Ok(Some(text!(" ").into()))
+        if multi_space_after_digit {
+            Ok(Some(Elements::Multiple(vec![
+                Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+                text!(" "),
+            ])))
+        } else {
+            Ok(Some(text!(" ").into()))
+        }
     } else {
         Ok(Some(text!(slice).into()))
     }

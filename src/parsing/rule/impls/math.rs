@@ -406,6 +406,37 @@ where
                 parser.update(&raw);
             }
 
+            Token::Other if parser.current().slice == "`" => {
+                let mut rawold = parser.clone();
+                if super::rawold::RULE_RAWOLD.try_consume(&mut rawold).is_err() {
+                    parser.step()?;
+                    continue;
+                }
+
+                saw_jump = true;
+                let rawold_end = rawold.current().span.start;
+                let mut owner = parser.clone();
+                while owner.current().span.start < rawold_end {
+                    if owner.current().token == Token::RightMath {
+                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    }
+                    if owner.current_generated().is_some()
+                        || matches!(
+                            owner.current().token,
+                            Token::RuntimeText
+                                | Token::GeneratedPageLink
+                                | Token::GeneratedTagLinks
+                        )
+                    {
+                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    }
+                    owner.step()?;
+                }
+
+                suppress_formula = true;
+                parser.update(&rawold);
+            }
+
             _ => {
                 parser.step()?;
             }

@@ -248,6 +248,11 @@ fn scan_rawold_escapes(
     let bytes = source.as_bytes();
     let mut escapes = Vec::new();
     let mut index = 0;
+    let in_raw = |pos: usize| {
+        html.iter()
+            .chain(at.iter())
+            .any(|range| pos >= range.start && pos < range.end)
+    };
 
     while index + 1 < bytes.len() {
         if bytes[index] != b'`'
@@ -257,11 +262,19 @@ fn scan_rawold_escapes(
             index += 1;
             continue;
         }
+        if in_raw(index) || in_raw(index + 1) {
+            index += 1;
+            continue;
+        }
         let body_start = index + 2;
         let mut cursor = body_start;
         let mut body_end = None;
         while let Some(offset) = source.get(cursor..).and_then(|rest| rest.find("``")) {
             let candidate_end = cursor + offset;
+            if in_raw(candidate_end) || in_raw(candidate_end + 1) {
+                cursor = candidate_end + 1;
+                continue;
+            }
             let body = &source[body_start..candidate_end];
             if !body.is_empty()
                 && !body
@@ -279,14 +292,6 @@ fn scan_rawold_escapes(
             continue;
         };
         let end = body_end + 2;
-        if html
-            .iter()
-            .chain(at.iter())
-            .any(|range| index >= range.start && index < range.end)
-        {
-            index = end;
-            continue;
-        }
         escapes.push(RawEscape { start: index, end });
         index = end;
     }

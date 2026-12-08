@@ -37,10 +37,28 @@ pub(crate) fn wikidot_code_token_body_end(source: &str, start: usize) -> Option<
         return None;
     }
 
+    let raw_escapes = if source.contains("@<") || source.contains("@@") {
+        crate::wikidot_raw_escape::raw_escapes(source)
+    } else {
+        Vec::new()
+    };
+    let in_raw_escape = |pos: usize| {
+        raw_escapes
+            .iter()
+            .any(|range| pos >= range.start && pos < range.end)
+    };
+    if in_raw_escape(start) || in_raw_escape(start + 1) {
+        return None;
+    }
+
     let body_start = start + 2;
     let mut cursor = body_start;
     while let Some(offset) = source.get(cursor..).and_then(|rest| rest.find("``")) {
         let body_end = cursor + offset;
+        if in_raw_escape(body_end) || in_raw_escape(body_end + 1) {
+            cursor = body_end + 1;
+            continue;
+        }
         let body = &source[body_start..body_end];
         if !body.is_empty()
             && !body
@@ -109,11 +127,50 @@ fn try_consume_fn<'r, 't>(
         return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
     }
     let opaque_body = matches!(body, "**" | "//" | "__" | "^^" | ",," | "{{")
-        || (!body.is_empty() && body.bytes().all(|byte| byte == b'-'));
+        || (!body.is_empty() && body.bytes().all(|byte| byte == b'-'))
+        || body.trim().is_empty()
+        || body.contains("...")
+        || body.contains(". . .")
+        || !crate::preproc::typography::wikidot_nbsp_space_positions(body).is_empty();
     let text = Cow::Owned(body.to_owned());
     ok!(if opaque_body {
         Element::LiteralText(text)
     } else {
         Element::Text(text)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render_wikidot(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = source.to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn raw_escapes_take_precedence_over_rawold_and_whitespace_body_keeps_paragraph() {
+        assert_eq!(wikidot_code_token_body_end("``@<``>@", 0), None);
+        assert_eq!(wikidot_code_token_body_end("``@@``@@", 0), None);
+        assert_eq!(
+            render_wikidot("``@<``>@"),
+            "<p>``<span style=\"white-space: pre-wrap;\">``</span></p>"
+        );
+        assert_eq!(
+            render_wikidot("``@@``@@"),
+            "<p>``<span style=\"white-space: pre-wrap;\">``</span></p>"
+        );
+        assert_eq!(render_wikidot("`` ``"), "<p> </p>");
+        assert_eq!(render_wikidot("``  ``"), "<p>  </p>");
+    }
 }

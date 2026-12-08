@@ -4131,6 +4131,9 @@ impl<'a, 't> Scanner<'a, 't> {
             {
                 return Some(self.token_at_or_after(candidate.owner_end));
             }
+            if let Some(end_byte) = self.skip_line_start_math(j) {
+                return Some(self.token_at_or_after(end_byte));
+            }
             if let Some(segment) = self.segment_at(j) {
                 return Some(if segment.include_body {
                     segment.head_end

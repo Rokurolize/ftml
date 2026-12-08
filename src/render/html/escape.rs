@@ -180,6 +180,16 @@ pub fn escape_wikidot_attribute(buffer: &mut String, s: &str) {
     escape_with_apostrophe(buffer, s, "'");
 }
 
+pub fn escape_wikidot_iframe_attribute(buffer: &mut String, s: &str) {
+    let buffer_start = buffer.len();
+    escape_with_apostrophe(buffer, s, "'");
+    if buffer[buffer_start..].contains('\u{a0}') {
+        let escaped = buffer[buffer_start..].replace('\u{a0}', "&nbsp;");
+        buffer.truncate(buffer_start);
+        buffer.push_str(&escaped);
+    }
+}
+
 pub fn escape_wikidot_attribute_preserving_nul(buffer: &mut String, s: &str) {
     escape_with_apostrophe_mode(buffer, s, "'", true);
 }

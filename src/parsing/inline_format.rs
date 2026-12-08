@@ -750,7 +750,8 @@ fn normalize_sequence_passes<'t>(
     }
     let mut any_changed = false;
     for _ in 0..MAX_NORMALIZATION_PASSES {
-        let mut changed = repair_crossed_dash_shell_boundary_pass(elements)
+        let mut changed = repair_strike_span_close_steal_pass(elements)
+            | repair_crossed_dash_shell_boundary_pass(elements)
             | repair_literal_marker_pairs_pass(elements, inside_monospace)
             | repair_fifo_triples_pass(elements)
             | repair_same_family_pass(elements)
@@ -1389,6 +1390,65 @@ fn repair_crossed_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
 
     *elements = output;
     changed
+}
+
+fn repair_strike_span_close_steal_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    if !elements.iter().any(|element| is_exact_text(element, "--")) {
+        return false;
+    }
+    let next_closes = next_valid_dash_closes(elements);
+    let mut input = take_elements(elements);
+    let mut output = Vec::with_capacity(input.len());
+    let mut open_span = false;
+    let mut changed = false;
+    let mut index = 0;
+
+    while index < input.len() {
+        let opener = input[index].as_ref().is_some_and(|element| {
+            is_exact_text(element, "--")
+                && !dash_marker_occupies_its_line_at(&input, index)
+        });
+        let next_is_span_close = input
+            .get(index + 1)
+            .and_then(Option::as_ref)
+            .is_some_and(|element| {
+                matches!(
+                    element,
+                    Element::Partial(PartialElement::InlineSpanClose(_))
+                )
+            });
+        if !(opener && next_is_span_close && open_span) || next_closes[index].is_none() {
+            let element = take_element(&mut input, index);
+            note_open_span(&element, &mut open_span);
+            output.push(element);
+            index += 1;
+            continue;
+        }
+        let close = next_closes[index].expect("guarded dash close");
+        let span_close = take_element(&mut input, index + 1);
+        discard_range(&mut input, index..index + 1);
+        let contents = take_range(&mut input, index + 1..close);
+        discard_range(&mut input, close..close + 1);
+        for element in &contents {
+            note_open_span(element, &mut open_span);
+        }
+        output.extend(contents);
+        output.push(span_close);
+        open_span = false;
+        index = close + 1;
+        changed = true;
+    }
+
+    *elements = output;
+    changed
+}
+
+fn note_open_span(element: &Element<'_>, open_span: &mut bool) {
+    match element {
+        Element::Partial(PartialElement::InlineSpanOpen(..)) => *open_span = true,
+        Element::Partial(PartialElement::InlineSpanClose(_)) => *open_span = false,
+        _ => {}
+    }
 }
 
 fn repair_raw_strike_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {

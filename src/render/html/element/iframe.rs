@@ -61,13 +61,13 @@ pub(super) fn render_legacy_iframe(
     };
     let mut iframe = ctx.html().iframe();
     iframe.attr_wikidot_attribute("src", src.as_ref());
-    iframe.attr_single_quoted("align", &[get("align")]);
-    iframe.attr_single_quoted("frameborder", &[get("frameborder")]);
-    iframe.attr_single_quoted("height", &[get("height")]);
-    iframe.attr_single_quoted("scrolling", &[get("scrolling")]);
-    iframe.attr_single_quoted("width", &[get("width")]);
-    iframe.attr_single_quoted("class", &[get("class")]);
-    iframe.attr_single_quoted("style", &[get("style")]);
+    iframe.attr_iframe_single_quoted("align", &[get("align")]);
+    iframe.attr_iframe_single_quoted("frameborder", &[get("frameborder")]);
+    iframe.attr_iframe_single_quoted("height", &[get("height")]);
+    iframe.attr_iframe_single_quoted("scrolling", &[get("scrolling")]);
+    iframe.attr_iframe_single_quoted("width", &[get("width")]);
+    iframe.attr_iframe_single_quoted("class", &[get("class")]);
+    iframe.attr_iframe_single_quoted("style", &[get("style")]);
     if omit_close {
         iframe.omit_close();
     }

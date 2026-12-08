@@ -457,13 +457,6 @@ impl ExpressionParser<'_> {
         {
             return self.parse_number();
         }
-        if byte == b'.' {
-            if self.offset + 1 == self.input.len() {
-                return Err(ExpressionError::SyntaxNear(".".to_owned()));
-            }
-            self.offset += 1;
-            return Err(ExpressionError::Invalid);
-        }
         if self.peek_binary_operator().is_some() {
             return Err(ExpressionError::MissingOperand);
         }
@@ -980,5 +973,29 @@ mod tests {
                 "{expression}",
             );
         }
+    }
+
+    #[test]
+    fn leading_double_dot_preserves_offending_dot_in_syntax_near_tail() {
+        let options = WikidotParserFunctionOptions::default();
+        for (expression, expected) in [
+            ("..1", "syntax error near `..1`"),
+            (".", "syntax error near `.`"),
+            ("..", "syntax error near `..`"),
+            (".a", "syntax error near `.a`"),
+            ("1+..1", "syntax error near `..1`"),
+            ("1..", "syntax error near `.`"),
+        ] {
+            assert_eq!(
+                evaluate(expression, options).unwrap_err().runtime_message(),
+                Some(expected.to_owned()),
+                "{expression}",
+            );
+        }
+        assert_eq!(evaluate(".1", options), number(0.1));
+        assert_eq!(
+            evaluate("1..1", options),
+            Err(ExpressionError::TooManyValues),
+        );
     }
 }

@@ -300,6 +300,9 @@ fn code_opener_end_checked(
     let relative_end = close_brackets.next_at(head_start)? - head_start;
     let head_end = head_start + relative_end;
     let head = &source[head_start..head_end];
+    if head.as_bytes().contains(&b']') {
+        return None;
+    }
     let name_end = head
         .find(|character: char| {
             character.is_ascii_whitespace() || character == '\u{000b}'
@@ -578,5 +581,40 @@ mod tests {
             assert!(candidate.body.start <= candidate.body.end);
             assert!(candidate.body.end <= candidate.owner_end);
         }
+    }
+
+    #[test]
+    fn malformed_code_head_with_inner_bracket_does_not_shield_parser_functions() {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::render::{Render, html::HtmlRender};
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        for source in [
+            "[[code type=\"a]b\"]][[#expr 1+1]][[/code]] ",
+            "[[code ]a]][[#expr 1+1]][[/code]]",
+        ] {
+            assert!(candidates(source).is_empty(), "{source:?}");
+        }
+
+        let render_wikidot = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let rendered = render_wikidot("[[code type=\"a]b\"]][[#expr 1+1]][[/code]] ");
+        assert_eq!(
+            rendered.trim(),
+            "<p>[[code type=&quot;a]b&quot;]]2[[/code]]</p>"
+        );
+
+        let valid = render_wikidot("[[code]][[#expr 1+1]][[/code]] ");
+        assert!(valid.contains("[[#expr 1+1]]"), "{valid:?}");
     }
 }

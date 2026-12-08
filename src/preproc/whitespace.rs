@@ -914,8 +914,15 @@ pub(super) fn normalize_line_endings(text: &mut String) {
     if !text.contains('\r') {
         return;
     }
-    let mut buffer = String::new();
-    DOS_MAC_NEWLINES.replace(text, &mut buffer);
+    if text.contains("\r\n") {
+        *text = text.replace("\r\n", "\n");
+        if text.contains("\r\n") {
+            *text = text.replace("\r\n", "\n");
+        }
+    }
+    if text.contains('\r') {
+        *text = text.replace('\r', "\n");
+    }
 }
 
 pub(super) fn substitute_wikidot(text: &mut String) {
@@ -944,7 +951,11 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
         };
     }
 
-    replace!(DOS_MAC_NEWLINES);
+    if wikidot_compatibility {
+        normalize_line_endings(text);
+    } else {
+        replace!(DOS_MAC_NEWLINES);
+    }
 
     if wikidot_compatibility {
         preserve_document_leading_indentation_barrier(text);
@@ -3292,4 +3303,37 @@ fn wikidot_bibcite_tab_scan_tolerates_multibyte_text_after_double_paren() {
     let mut upper = "((BIBCITE\tlabel".to_owned();
     preserve_wikidot_bibcite_tab_separator(&mut upper);
     assert_eq!(upper, "((BIBCITE \tlabel");
+}
+
+#[test]
+fn wikidot_overlapped_cr_normalization_collapses_double_cr_lf() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    for (input, expected) in [
+        ("a\r\r\nb", "a\nb"),
+        ("a\r\r\r\nb", "a\n\nb"),
+        ("a\r\nb", "a\nb"),
+        ("a\rb", "a\nb"),
+        ("a\r\rb", "a\n\nb"),
+        ("a\n\rb", "a\n\nb"),
+        ("a\r\n\rb", "a\n\nb"),
+        ("a\r\n\r\nb", "a\n\nb"),
+    ] {
+        let mut text = input.to_owned();
+        super::preprocess_for_layout(&mut text, Layout::Wikidot);
+        assert_eq!(text, expected, "input {input:?}");
+    }
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut text = "a\r\r\nb".to_owned();
+    super::preprocess_for_layout(&mut text, Layout::Wikidot);
+    let tokenization = crate::tokenize(&text);
+    let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    assert!(errors.is_empty(), "{errors:?}");
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert_eq!(html.trim(), "<p>a<br />\nb</p>");
 }

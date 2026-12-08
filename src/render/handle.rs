@@ -179,10 +179,14 @@ impl Handle {
             return None;
         }
 
+        let slug = wikidot_user_slug(name);
+        if slug.is_empty() {
+            return None;
+        }
+
         let mut info = UserInfo::fallback();
-        info.user_name = Cow::Owned(name.to_lowercase());
-        info.user_profile_url =
-            Cow::Owned(format!("/user:info/{}", wikidot_user_slug(name)));
+        info.user_name = Cow::Owned(slug.clone());
+        info.user_profile_url = Cow::Owned(format!("/user:info/{slug}"));
         Some(info)
     }
 
@@ -488,6 +492,28 @@ fn handle_fallbacks_cover_rendering_helpers() {
         handle.get_user_info("_").unwrap().user_profile_url,
         "/user:info/_",
     );
+
+    let paren_user = handle.get_user_info("syutaro)").unwrap();
+    assert_eq!(paren_user.user_name, "syutaro");
+    assert_eq!(paren_user.user_profile_url, "/user:info/syutaro");
+
+    let rlm_user = handle.get_user_info("den_wgC73NFT9I\u{200f}").unwrap();
+    assert_eq!(rlm_user.user_name, "den-wgc73nft9i");
+    assert_eq!(rlm_user.user_profile_url, "/user:info/den-wgc73nft9i");
+
+    let double_dash = handle.get_user_info("dino--draws").unwrap();
+    assert_eq!(double_dash.user_name, "dino-draws");
+    assert_eq!(double_dash.user_profile_url, "/user:info/dino-draws");
+
+    let trailing_dash = handle.get_user_info("shirasutaro-").unwrap();
+    assert_eq!(trailing_dash.user_name, "shirasutaro");
+    assert_eq!(trailing_dash.user_profile_url, "/user:info/shirasutaro");
+
+    assert!(handle.get_user_info("日本語ユーザー").is_none());
+    assert!(handle.get_user_info("テスト_太郎").is_none());
+    assert!(handle.get_user_info("---").is_none());
+    assert!(handle.get_user_info("!@#").is_none());
+    assert!(handle.get_user_info("   ").is_none());
 
     assert_eq!(
         handle

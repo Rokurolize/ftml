@@ -88,17 +88,31 @@ def validate_pr_evidence(*, title, body, labels, files):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--github-event", required=True)
+    parser.add_argument("--github-event")
+    parser.add_argument("--title", default="")
+    parser.add_argument("--body-file")
+    parser.add_argument("--labels", default="")
     parser.add_argument("--paths-file", required=True)
     args = parser.parse_args(argv)
 
-    event = read_event(args.github_event)
-    pull_request = event_pull_request(event)
+    if args.github_event:
+        event = read_event(args.github_event)
+        pull_request = event_pull_request(event)
+        title = pull_request.get("title") or ""
+        body = pull_request.get("body") or ""
+        labels = [label.get("name", "") for label in pull_request.get("labels", []) if isinstance(label, dict)]
+    elif args.body_file:
+        title = args.title or ""
+        body = Path(args.body_file).read_text(encoding="utf-8")
+        labels = [item.strip() for item in args.labels.split(",") if item.strip()]
+    else:
+        parser.error("either --github-event or --body-file is required")
+
     files = [line.strip() for line in Path(args.paths_file).read_text(encoding="utf-8").splitlines() if line.strip()]
     errors = validate_pr_evidence(
-        title=pull_request.get("title") or "",
-        body=pull_request.get("body") or "",
-        labels=[label.get("name", "") for label in pull_request.get("labels", []) if isinstance(label, dict)],
+        title=title,
+        body=body,
+        labels=labels,
         files=files,
     )
     if errors:

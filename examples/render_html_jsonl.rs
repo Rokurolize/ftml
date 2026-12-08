@@ -27,7 +27,7 @@ use ftml::render::{PageExistenceResolver, Render};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, BufWriter, Write};
 
 const INPUT_SCHEMA: &str = "wikijump_syntax_differential.syntax_case.v1";
 const OUTPUT_SCHEMA: &str = "wikijump_syntax_differential.ftml_render_result.v1";
@@ -144,7 +144,7 @@ fn page_info(title: String, context: Option<PageContext>) -> PageInfo<'static> {
     }
 }
 
-fn render_case(case: SyntaxCase) -> RenderResult {
+fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
     if case.schema != INPUT_SCHEMA {
         return RenderResult::input_error(
             Some(case.case_id),
@@ -171,39 +171,57 @@ fn render_case(case: SyntaxCase) -> RenderResult {
         }
         None => HtmlRender.render(&tree, &page_info, &settings).body,
     };
-    let text = TextRender.render(&tree, &page_info, &settings);
+    let text = (!html_only).then(|| TextRender.render(&tree, &page_info, &settings));
 
     RenderResult {
         schema: OUTPUT_SCHEMA,
         case_id: Some(case.case_id),
         status: Status::Rendered,
         html: Some(html),
-        text: Some(text),
+        text,
         parse_errors,
         engine: Engine::current(),
         error: None,
     }
 }
 
-fn process_lines(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-    for line in input.lines() {
-        let result = match line {
-            Ok(line) => match serde_json::from_str(&line) {
-                Ok(case) => render_case(case),
-                Err(error) => RenderResult::input_error(None, error.to_string()),
-            },
+fn process_lines_with_options(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    html_only: bool,
+) -> io::Result<()> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let result = match input.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+                match serde_json::from_str(trimmed) {
+                    Ok(case) => render_case(case, html_only),
+                    Err(error) => RenderResult::input_error(None, error.to_string()),
+                }
+            }
             Err(error) => RenderResult::input_error(None, error.to_string()),
         };
 
         serde_json::to_writer(&mut output, &result).map_err(io::Error::other)?;
         output.write_all(b"\n")?;
+        output.flush()?;
     }
 
     Ok(())
 }
 
+#[cfg(test)]
+fn process_lines(input: impl BufRead, output: impl Write) -> io::Result<()> {
+    process_lines_with_options(input, output, false)
+}
+
 fn main() -> io::Result<()> {
-    process_lines(io::stdin().lock(), io::stdout().lock())
+    let html_only = std::env::args().any(|arg| arg == "--html-only");
+    let writer = BufWriter::with_capacity(256 * 1024, io::stdout().lock());
+    process_lines_with_options(io::stdin().lock(), writer, html_only)
 }
 
 #[cfg(test)]

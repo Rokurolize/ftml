@@ -928,7 +928,7 @@ mod tests {
                 r#"<div class="error-block">[[module <em>UnknownOracleModule</em>]] No such module, please "#,
                 r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
                 " and fix this page.</div>",
-                "<p>body</p>",
+                "<p>body</p>\n",
                 r#"<div class="error-block">[[module <em>RandomPage</em>]] No such module, please "#,
                 r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
                 " and fix this page.</div>",

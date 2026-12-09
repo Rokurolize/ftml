@@ -802,4 +802,54 @@ mod error_quote_tests {
         assert!(html.contains(r#"class="error-block""#), "{html}");
         assert!(html.contains("bad\"'env"), "{html}");
     }
+
+    /// Live-pinned against P5 (`p5-opaque-audit-20261208-135353-b3e40dfd`, rev 0 / 1548881482):
+    /// `p19_math_raw_inside`, `p20_math_rawold_inside`, and `p18_math_starred_envs`.
+    #[test]
+    fn wikidot_math_raw_and_rawold_inside_empty_equation_div_and_consecutive_newline() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[[math]]\nx + @@y@@\n[[/math]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\"></div>",
+        );
+        assert_eq!(
+            render("[[math]]\nx + ``y``\n[[/math]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\"></div>",
+        );
+        assert_eq!(
+            render("[[math]]\nx + @<y>@\n[[/math]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\"></div>",
+        );
+        assert_eq!(
+            render("[[math]]\n@@unclosed\n[[/math]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} @@unclosed \\end{equation}</div>",
+        );
+        assert_eq!(
+            render("[[math]]\n``it's``\n[[/math]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} ``it's`` \\end{equation}</div>",
+        );
+        assert_eq!(
+            render(
+                "[[math type=\"align*\"]]\na &= b\n[[/math]]\n[[math]]\n\\begin{gather*} c \\\\ d \\end{gather*}\n[[/math]]"
+            ),
+            concat!(
+                "<span class=\"equation-number\">(1)</span>\n",
+                "<div class=\"math-equation\" id=\"equation-1\">\\begin{align} a &amp;= b \\end{align}</div>\n",
+                "<span class=\"equation-number\">(2)</span>\n",
+                "<div class=\"math-equation\" id=\"equation-2\">\\begin{gather} c \\\\ d \\end{gather}</div>",
+            ),
+        );
+    }
 }

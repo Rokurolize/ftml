@@ -199,7 +199,9 @@ fn strip_wikidot_internal_sentinel(elements: &mut [Element<'_>]) {
 
 pub(crate) fn lower_wikidot_code_span_text(elements: &mut Vec<Element<'_>>) {
     for element in elements.iter_mut() {
-        if let Element::LiteralText(text) = element {
+        if let Element::LiteralText(text) = element
+            && !text.contains('\u{a0}')
+        {
             let value = mem::take(text);
             *element = Element::Text(value);
         }

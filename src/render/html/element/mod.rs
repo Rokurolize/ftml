@@ -256,8 +256,35 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 render_element(ctx, element);
                 index += 1;
                 if ctx.layout().legacy()
-                    && matches!(element, Element::HorizontalRule)
-                    && matches!(elements.get(index), Some(Element::HorizontalRule))
+                    && (matches!(
+                        (element, elements.get(index)),
+                        (Element::HorizontalRule, Some(Element::HorizontalRule))
+                    ) || matches!(
+                        (element, elements.get(index)),
+                        (
+                            Element::Math {
+                                environment: prev_env,
+                                latex_source: prev_src,
+                                ..
+                            },
+                            Some(Element::Math {
+                                environment: next_env,
+                                latex_source: next_src,
+                                ..
+                            }),
+                        ) if self::math::wikidot_math_number_will_render(prev_env.as_deref(), prev_src)
+                            && self::math::wikidot_math_number_will_render(next_env.as_deref(), next_src)
+                    ) || matches!(
+                        (element, elements.get(index)),
+                        (Element::Container(prev), Some(Element::Container(next)))
+                            if prev.ctype() == ContainerType::Paragraph
+                                && next.ctype() == ContainerType::Div
+                                && next
+                                    .attributes()
+                                    .get()
+                                    .get("class")
+                                    .is_some_and(|class| class.as_ref() == "error-block")
+                    ))
                 {
                     ctx.push_raw('\n');
                 }
@@ -422,7 +449,19 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
     match element {
         Element::Container(container) => render_container(ctx, container),
         Element::Module(module) => render_module(ctx, module),
-        Element::Text(text) | Element::LiteralText(text) => ctx.push_escaped_text(text),
+        Element::Text(text) => ctx.push_escaped_text(text),
+        Element::LiteralText(text) => {
+            if ctx.layout().legacy() && text.contains('\u{a0}') {
+                let mut escaped = String::new();
+                crate::render::html::escape::escape_wikidot_text_content(
+                    &mut escaped,
+                    text,
+                );
+                ctx.push_raw_str(&escaped.replace("&#160;", "&nbsp;"));
+            } else {
+                ctx.push_escaped_text(text);
+            }
+        }
         Element::Raw(text) => render_wikitext_raw(ctx, text),
         Element::AngleRaw(text) => render_wikitext_angle_raw(ctx, text),
         Element::Form(text) => render_form_line(ctx, text),
@@ -713,6 +752,38 @@ fn wikidot_layout_preserves_the_text_node_after_a_line_break() {
 
     let output = HtmlRender.render(&tree, &page_info, &settings);
     assert_eq!(output.body, "<p>A<br />\nB</p>");
+}
+
+/// Live-pinned against P5 (`p5-opaque-audit-20261208-135353-b3e40dfd`, rev 0 / 1548881482):
+/// `p15_embed_inline_rejected` and `p16_embed_inline_case_attr`.
+#[test]
+fn wikidot_separates_paragraph_and_embed_error_block_with_newline() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let render = |source: &str| {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = source.to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    assert_eq!(
+        render("Before [[embed]]<script>alert(1)</script>[[/embed]] after"),
+        "<p>Before</p>\n<div class=\"error-block\">Sorry, no match for the embedded content.</div>\nafter",
+    );
+    assert_eq!(
+        render(
+            "Before [[EMBED]]<iframe src=\"https://example.com/e\" width=\"100\" data-onclick=\"x\"></iframe>[[/EmBeD]] after"
+        ),
+        "<p>Before</p>\n<div class=\"error-block\">Sorry, no match for the embedded content.</div>\nafter",
+    );
 }
 
 fn render_partial(ctx: &mut HtmlContext, partial: &PartialElement) {

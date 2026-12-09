@@ -266,6 +266,18 @@ fn parse_list_block_impl<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if wikidot
+        && parser.wikidot_li_pairing_depth() > 1
+        && name == block_rule.accepts_names[0]
+        && same_kind_closers_ahead(parser, block_rule.accepts_names[0]) < 2
+        && enclosing_same_kind_list_has_no_li_close(
+            parser.full_text().inner(),
+            opener_start,
+            block_rule.accepts_names[0],
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
 
     let this_list_ordinal = if wikidot
         && parser.wikidot_li_pairing_depth() == 1
@@ -1239,6 +1251,7 @@ fn parse_list_block_impl<'r, 't>(
             } else if !closer_drops_break
                 && !closer_anchor
                 && !never_close
+                && !wikidot_explicit_list_ends_with_simple_table(&output[0])
                 && !parser.wikidot_next_skipping_blanks_is_center_line()
             {
                 output.push(Element::LineBreak);
@@ -2552,6 +2565,60 @@ where
     same_kind_closers_ahead(parser, kind) < 2
 }
 
+fn enclosing_same_kind_list_has_no_li_close(
+    source: &str,
+    opener_start: usize,
+    kind: &str,
+) -> bool {
+    let end = opener_start.min(source.len());
+    let before = &source[..end];
+    let mut depth = 0i32;
+    let mut outer_start = None;
+    let mut index = 0usize;
+    while let Some(found) = before[index..].find("[[") {
+        let start = index + found;
+        match list_marker_at(before, start, kind) {
+            Some(true) => {
+                if depth == 0 {
+                    let raw_name = before.get(start + 2..start + 2 + kind.len());
+                    outer_start = (raw_name == Some(kind)).then_some(start);
+                }
+                depth += 1;
+            }
+            Some(false) => {
+                depth -= 1;
+                if depth <= 0 {
+                    depth = 0;
+                    outer_start = None;
+                }
+            }
+            None => {}
+        }
+        index = start + 2;
+    }
+    let Some(outer_start) = outer_start else {
+        return false;
+    };
+    if depth <= 0 {
+        return false;
+    }
+    let mut scan = (opener_start + 2).min(source.len());
+    let mut first_close = None;
+    while let Some(found) = source[scan..].find("[[/") {
+        let pos = scan + found;
+        if list_marker_at(source, pos, kind) == Some(false) {
+            first_close = Some(pos);
+            break;
+        }
+        scan = pos + 3;
+    }
+    let Some(first_close) = first_close else {
+        return false;
+    };
+    let span = &source[outer_start..first_close];
+    !span.to_ascii_lowercase().contains("[[/li]]")
+}
+
 fn same_kind_list_depth_before(source: &str, opener_start: usize, kind: &str) -> i32 {
     let end = opener_start.min(source.len());
     let mut depth = 0i32;
@@ -2640,6 +2707,30 @@ fn list_marker_at(text: &str, start: usize, kind: &str) -> Option<bool> {
     } else {
         None
     }
+}
+
+fn wikidot_explicit_list_ends_with_simple_table(element: &Element<'_>) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let Some(ListItem::Elements {
+        elements,
+        attributes,
+    }) = items.last()
+    else {
+        return false;
+    };
+    let is_none_item = attributes
+        .get()
+        .get("style")
+        .is_some_and(|style| style.starts_with("list-style: none"));
+    if !is_none_item {
+        return false;
+    }
+    matches!(
+        elements.last(),
+        Some(Element::Table(table)) if table.table_type == TableType::Simple
+    )
 }
 
 fn wikidot_next_list_close(
@@ -5647,5 +5738,105 @@ Alpha
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html, "<ul>\n<li>hi</li>\n</ul><br />\n");
+    }
+
+    #[test]
+    fn wikidot_underclosed_nested_explicit_list_pairs_outer_and_keeps_inner_literal() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let repro = concat!(
+            "[[div_ class=\"a\"]]\n",
+            "[[ul]][[li class=\"b\"]][[ul]]_[[/ul]][[div class=\"c\"]]\n",
+            "x[[/div]][[/div]][[div class=\"d\"]]",
+        );
+        assert_eq!(
+            render(repro),
+            concat!(
+                "<div class=\"a\"><ul>\n",
+                "<li style=\"list-style: none\">[[li class=&quot;b&quot;]][[ul]]_</li>\n",
+                "</ul>\n",
+                "<div class=\"c\"><p>x</p></div></div>\n",
+                "[[div class=&quot;d&quot;]]",
+            ),
+        );
+        assert_eq!(
+            render("[[ul]][[ul]]_[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none\">[[ul]]_</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render("[[ol]][[ol]]_[[/ol]]"),
+            "<ol>\n<li style=\"list-style: none\">[[ol]]_</li>\n</ol><br />\n",
+        );
+        assert_eq!(
+            render("[[ul]][[li]]a[[/li]][[ul]]_[[/ul]][[/ul]]"),
+            "<ul>\n<li>a\n<ul>\n<li style=\"list-style: none\">_</li>\n</ul>\n</li>\n</ul><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_simple_table_immediately_in_explicit_list_keeps_first_row_literal() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[[ul]]\n|| a || b ||\n|| c || d ||\n[[/ul]]"),
+            concat!(
+                "<ul>\n",
+                "<li style=\"list-style: none\">|| a || b ||<br />\n",
+                "<table class=\"wiki-content-table\">\n",
+                "<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n",
+                "</table></li>\n",
+                "</ul>",
+            ),
+        );
+        assert_eq!(
+            render("[[ol]]\n|| a || b ||\n|| c || d ||\n[[/ol]]"),
+            concat!(
+                "<ol>\n",
+                "<li style=\"list-style: none\">|| a || b ||<br />\n",
+                "<table class=\"wiki-content-table\">\n",
+                "<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n",
+                "</table></li>\n",
+                "</ol>",
+            ),
+        );
+        assert_eq!(
+            render("[[ul]]\n|| a || b ||\n[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none\">|| a || b ||</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render("[[ul]]\n\n|| a || b ||\n|| c || d ||\n[[/ul]]"),
+            concat!(
+                "<ul>\n",
+                "<li style=\"list-style: none\">|| a || b ||<br />\n",
+                "<table class=\"wiki-content-table\">\n",
+                "<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n",
+                "</table></li>\n",
+                "</ul>",
+            ),
+        );
+        assert_eq!(
+            render("[[ul]]\nfoo\n|| a || b ||\n|| c || d ||\n[[/ul]]"),
+            concat!(
+                "<ul>\n",
+                "<li style=\"list-style: none\">foo<br />\n",
+                "<table class=\"wiki-content-table\">\n",
+                "<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n",
+                "<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n",
+                "</table></li>\n",
+                "</ul>",
+            ),
+        );
     }
 }

@@ -385,9 +385,6 @@ fn wikidot_div_follows_inline_structural_close(
     parser: &Parser<'_, '_>,
     body_start: BlockBodyStart,
 ) -> bool {
-    if parser.accepts_partial() != AcceptsPartial::ListItem {
-        return false;
-    }
     let source = parser.full_text().inner();
     let head_end = parser.current().span.start;
     let literal_end = if body_start == BlockBodyStart::NextPhysicalLine {
@@ -402,12 +399,18 @@ fn wikidot_div_follows_inline_structural_close(
         .rfind("[[")
         .map_or(line_start, |offset| line_start + offset);
     let prefix = source[line_start..opener_start].trim_end();
-    prefix
-        .get(prefix.len().saturating_sub(8)..)
-        .is_some_and(|close| close.eq_ignore_ascii_case("[[/div]]"))
-        || prefix
-            .get(prefix.len().saturating_sub(7)..)
-            .is_some_and(|close| close.eq_ignore_ascii_case("[[/ul]]"))
+    if prefix
+        .get(prefix.len().saturating_sub(7)..)
+        .is_some_and(|close| {
+            close.eq_ignore_ascii_case("[[/ul]]") || close.eq_ignore_ascii_case("[[/ol]]")
+        })
+    {
+        return true;
+    }
+    parser.accepts_partial() == AcceptsPartial::ListItem
+        && prefix
+            .get(prefix.len().saturating_sub(8)..)
+            .is_some_and(|close| close.eq_ignore_ascii_case("[[/div]]"))
 }
 
 fn wikidot_div_is_inline_scored_line_literal(
@@ -3531,6 +3534,34 @@ mod tests {
         assert_eq!(
             html,
             "<div><p><span style=\"white-space: pre-wrap;\">[[/div]]</span></p></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_quoted_div_blank_line_before_close_consumes_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("> [[div]]\n> hello\n\n> [[/div]]"),
+            "<blockquote><div><p>hello</p></div></blockquote>",
+        );
+        assert_eq!(
+            render("> [[div]]\n> hello\n\n> world\n> [[/div]]"),
+            "<blockquote><div><p>hello</p></div></blockquote><blockquote><p>world</p></blockquote>",
+        );
+        assert_eq!(
+            render(">> [[div]]\n>> hello\n\n>> [[/div]]"),
+            "<blockquote><blockquote><div><p>hello</p></div></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> [[div]]\n> hello\n\n> world"),
+            "<blockquote><p>[[div]]<br />\nhello</p></blockquote><blockquote><p>world</p></blockquote>",
         );
     }
 }

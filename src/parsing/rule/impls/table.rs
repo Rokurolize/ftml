@@ -856,15 +856,21 @@ fn wikidot_simple_table_preserves_break(parser: &Parser<'_, '_>) -> bool {
     line.eq_ignore_ascii_case("[[/div]]")
         || line.eq_ignore_ascii_case("[[/code]]")
         || line.eq_ignore_ascii_case("[[/=]]")
+        || (parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
+            && parser.wikidot_li_collect_head().is_none()
+            && parser.native_blockquote_depth().is_none()
+            && !line.trim().is_empty())
 }
 
-fn strip_wikidot_quote_prefix(line: &str) -> &str {
+fn split_wikidot_quote_prefix(line: &str) -> (usize, &str) {
+    let mut depth = 0usize;
     let mut rest = line;
     loop {
         let trimmed = rest.trim_start_matches([' ', '\t']);
         let Some(tail) = trimmed.strip_prefix('>') else {
-            return trimmed;
+            return (depth, trimmed);
         };
+        depth += 1;
         rest = tail;
     }
 }
@@ -891,33 +897,54 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
         .find(['\r', '\n'])
         .map(|offset| table_token_start + offset)
         .unwrap_or(text.len());
-    let line = strip_wikidot_quote_prefix(&text[line_start..line_end]);
+    let (line_quote_depth, line) =
+        split_wikidot_quote_prefix(&text[line_start..line_end]);
     if !line.starts_with("||") {
         return false;
     }
-    let prev_nl = line_start - 1;
-    if text.as_bytes()[prev_nl] != b'\n' {
-        return false;
+    let mut cursor = line_start;
+    while cursor > 0 {
+        let prev_nl = cursor - 1;
+        if text.as_bytes()[prev_nl] != b'\n' {
+            return false;
+        }
+        let prev_line_start = text[..prev_nl]
+            .rfind('\n')
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        let prev_raw = &text[prev_line_start..prev_nl];
+        let (prev_quote_depth, prev_line) = split_wikidot_quote_prefix(
+            prev_raw
+                .trim_start()
+                .strip_suffix('\r')
+                .unwrap_or(prev_raw)
+                .trim_end(),
+        );
+        if prev_line.is_empty() {
+            cursor = prev_line_start;
+            continue;
+        }
+        if prev_quote_depth != line_quote_depth {
+            return false;
+        }
+        let lower = prev_line.to_ascii_lowercase();
+        let explicit_marker = is_wikidot_explicit_list_opener_line(&lower);
+        return explicit_marker
+            && parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem;
     }
-    let prev_line_start = text[..prev_nl]
-        .rfind('\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    let prev_raw = &text[prev_line_start..prev_nl];
-    let prev_line = strip_wikidot_quote_prefix(
-        prev_raw
-            .trim_start()
-            .strip_suffix('\r')
-            .unwrap_or(prev_raw)
-            .trim_end(),
-    );
-    if prev_line.is_empty() {
-        return false;
+    false
+}
+
+fn is_wikidot_explicit_list_opener_line(lower: &str) -> bool {
+    for tag in ["[[li", "[[ul", "[[ol"] {
+        if let Some(rest) = lower.strip_prefix(tag) {
+            let rest = rest.strip_prefix('_').unwrap_or(rest);
+            if rest == "]]" || rest.starts_with([' ', '\t']) {
+                return true;
+            }
+        }
     }
-    let lower = prev_line.to_ascii_lowercase();
-    let explicit_marker =
-        lower == "[[li]]" || lower.starts_with("[[li ") || lower.starts_with("[[li\t");
-    explicit_marker && parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
+    false
 }
 
 struct UnclosedRow {

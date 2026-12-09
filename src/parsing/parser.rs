@@ -4142,6 +4142,27 @@ impl<'r, 't> Parser<'r, 't> {
         self.quote_body_cursor = cursor;
     }
 
+    pub(crate) fn restore_quote_body_cursor_preserving_prepared_line(
+        &mut self,
+        previous_cursor: Option<QuoteBodyCursor>,
+    ) {
+        let active = self.quote_body_cursor;
+        self.quote_body_cursor = match (previous_cursor, active) {
+            (
+                Some(mut prev),
+                Some(QuoteBodyCursor {
+                    required_depth,
+                    line_state: line_state @ QuoteBodyLineState::PreparedContent { .. },
+                    ..
+                }),
+            ) if prev.required_depth == required_depth => {
+                prev.line_state = line_state;
+                Some(prev)
+            }
+            _ => previous_cursor,
+        };
+    }
+
     pub(crate) fn quote_body_literal_residuals(&self) -> Option<bool> {
         self.quote_body_cursor
             .map(|cursor| cursor.literal_residual_quotes)

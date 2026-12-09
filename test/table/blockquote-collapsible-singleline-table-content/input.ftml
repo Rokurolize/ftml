@@ -1,0 +1,7 @@
+> [[collapsible show="S" hide="H"]]
+> [[table]][[row]][[hcell]]
+> H1
+> [[/hcell]][[cell]]
+> C1
+> [[/cell]][[/row]][[/table]]
+> [[/collapsible]]

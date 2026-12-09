@@ -6859,7 +6859,17 @@ where
             }
         }
         self.set_quote_boundary_closes_body(previous_boundary_policy);
-        self.set_quote_body_cursor(previous_cursor);
+        if result.is_ok()
+            && !ended_at_boundary
+            && !matches!(
+                self.current().token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            )
+        {
+            self.restore_quote_body_cursor_preserving_prepared_line(previous_cursor);
+        } else {
+            self.set_quote_body_cursor(previous_cursor);
+        }
         self.restore_wikidot_quote_boundary_body_mode(previous_body_mode);
 
         match result {

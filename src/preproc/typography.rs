@@ -504,7 +504,7 @@ fn contains_closed_conditional(
 }
 
 fn wikidot_local_link_separator_ranges(text: &str) -> Vec<Range<usize>> {
-    if !text.contains("[/") {
+    if !text.contains("[/") && !text.contains("[*/") {
         return Vec::new();
     }
 
@@ -539,8 +539,9 @@ fn wikidot_local_link_separator_ranges(text: &str) -> Vec<Range<usize>> {
             continue;
         };
         let target = &body[..separator];
-        if target.starts_with('/')
-            && target.len() > 1
+        let local_target = target.strip_prefix('*').unwrap_or(target);
+        if local_target.starts_with('/')
+            && local_target.len() > 1
             && !target.contains(char::is_whitespace)
         {
             let separator = body_start + separator;
@@ -823,12 +824,14 @@ fn wikidot_block_attribute_ranges(text: &str) -> Vec<Range<usize>> {
         while let Some(relative_delimiter) = head[value_cursor..].find("=\"") {
             crate::work::record_work(1);
             let value_start = value_cursor + relative_delimiter + 2;
-            let Some(relative_quote) = head[value_start..].find('"') else {
-                break;
-            };
-            let value_end = value_start + relative_quote;
-            ranges.push(open + value_start..open + value_end);
-            value_cursor = value_end + 1;
+            let section_end = head[value_start..]
+                .find("=\"")
+                .map_or(head.len(), |next| value_start + next);
+            if let Some(relative_quote) = head[value_start..section_end].rfind('"') {
+                let value_end = value_start + relative_quote;
+                ranges.push(open + value_start..open + value_end);
+            }
+            value_cursor = section_end;
         }
         cursor = head_end.max(open + 2);
         if cursor >= text.len() {
@@ -1689,9 +1692,11 @@ fn collect_link_ranges(
                 single_start = Some(token.span.start);
             }
             Token::LeftBracketStar
-                if tokens
-                    .get(index + 1)
-                    .is_some_and(|next| next.token == Token::Url) =>
+                if tokens.get(index + 1).is_some_and(|next| {
+                    next.token == Token::Url
+                        || ((next.slice.starts_with('/') || next.slice.starts_with('#'))
+                            && !next.slice.contains(['\'', '"']))
+                }) || wikidot_colon_target_after(tokens, index) =>
             {
                 single_start = Some(token.span.start);
             }
@@ -2085,6 +2090,75 @@ fn wikidot_unit_typography_keeps_local_link_label_separators() {
     assert!(text.contains("[/scp-536-fr/offset/0 V]"), "{text}");
     assert!(text.contains("[/other/12 M]"), "{text}");
     assert!(text.contains("PROSE: 0\u{00a0}V"), "{text}");
+}
+
+#[test]
+fn wikidot_typography_skips_nested_quotes_in_block_attributes() {
+    let mut text = concat!(
+        "[[div style=\"a: url(\"b\"); c: 0 1px;\"]]\nhi\n[[/div]]\n",
+        "[[div style=\"background: url(\"https://example.com/a.png\"); box-shadow: 0 1px 2 3px;\" class=\"c\"]]\nbody 0 1px\n[[/div]]\n",
+        "[[span style=\"a: url(\"b\"); c: 0 1px;\"]]hi 0 2px[[/span]]",
+    )
+    .to_owned();
+
+    substitute_wikidot(&mut text);
+
+    assert!(text.contains(r#"style="a: url("b"); c: 0 1px;""#), "{text}");
+    assert!(
+        text.contains(
+            r#"style="background: url("https://example.com/a.png"); box-shadow: 0 1px 2 3px;" class="c""#,
+        ),
+        "{text}",
+    );
+    assert!(text.contains("body 0\u{00a0}1px"), "{text}");
+    assert!(text.contains("hi 0\u{00a0}2px"), "{text}");
+}
+
+#[test]
+fn wikidot_typography_skips_starred_local_and_anchor_links() {
+    let mut text = concat!(
+        "[*/a-1 2 b]\n",
+        "[*/terror-contest-2024 2024년 공포 경연]\n",
+        "[*/page-1 2 3 10 kg]\n",
+        "[*#sec-1 2 b]\n",
+        "[*not-a-link-1 2 b]",
+    )
+    .to_owned();
+
+    substitute_wikidot(&mut text);
+
+    assert!(text.contains("[*/a-1 2 b]"), "{text}");
+    assert!(
+        text.contains("[*/terror-contest-2024 2024년 공포 경연]"),
+        "{text}"
+    );
+    assert!(text.contains("[*/page-1 2 3 10 kg]"), "{text}");
+    assert!(text.contains("[*#sec-1 2 b]"), "{text}");
+    assert!(text.contains("[*not-a-link-1\u{00a0}2\u{00a0}b]"), "{text}");
+
+    let render_wikidot = |input: &str| {
+        use crate::prelude::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+        let page_info = PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let mut pre = input.to_owned();
+        crate::preprocess_for_layout(&mut pre, settings.layout);
+        let tokens = crate::tokenize(&pre);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+    assert_eq!(
+        render_wikidot("[*#sec-1 2 b]"),
+        r##"<p><a href="#sec-1" target="_blank">2 b</a></p>"##,
+    );
+    assert_eq!(
+        render_wikidot("[*not-a-link-1 2 b]"),
+        "<p>[*not-a-link-1&#160;2&#160;b]</p>",
+    );
 }
 
 #[test]

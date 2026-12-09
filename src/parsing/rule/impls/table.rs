@@ -2576,12 +2576,20 @@ fn wikidot_underscore_break_follows(parser: &Parser<'_, '_>) -> bool {
             .is_some_and(|token| token.token == Token::LineBreak)
 }
 
+/// Decide whether the line after an underscore break starts a block that
+/// live Wikidot releases from an unterminated simple-table row.
+///
+/// A quote qualifies unless it stays at the active native-blockquote depth
+/// without starting a real heading. A heading only qualifies when the plus
+/// signs are followed by whitespace or the line ends; plus-led plain text
+/// such as `+13 more` is ordinary cell content that the continuation joins
+/// into the cell instead.
 fn wikidot_underscore_break_releases_row(parser: &Parser<'_, '_>) -> bool {
     let Some(next_line) = parser.look_ahead(2) else {
         return false;
     };
     match next_line.token {
-        Token::Heading => true,
+        Token::Heading => wikidot_heading_starts_at(parser, 2),
         Token::Quote => match parser.native_blockquote_depth() {
             Some(active_depth) if next_line.slice.len() == active_depth => {
                 let mut offset = 3;
@@ -2591,14 +2599,27 @@ fn wikidot_underscore_break_releases_row(parser: &Parser<'_, '_>) -> bool {
                 {
                     offset += 1;
                 }
-                parser
-                    .look_ahead(offset)
-                    .is_some_and(|token| token.token == Token::Heading)
+                wikidot_heading_starts_at(parser, offset)
             }
             _ => true,
         },
         _ => false,
     }
+}
+
+fn wikidot_heading_starts_at(parser: &Parser<'_, '_>, offset: usize) -> bool {
+    parser
+        .look_ahead(offset)
+        .is_some_and(|token| token.token == Token::Heading)
+        && parser.look_ahead(offset + 1).is_some_and(|token| {
+            matches!(
+                token.token,
+                Token::Whitespace
+                    | Token::LineBreak
+                    | Token::ParagraphBreak
+                    | Token::InputEnd
+            )
+        })
 }
 
 fn parse_cell_start<'r, 't>(
@@ -3039,6 +3060,74 @@ mod tests {
                 "<tr>\n<th>H</th>\n</tr>\n",
                 "<tr>\n<td>a</td>\n</tr>\n",
                 "</table>",
+            ),
+        );
+    }
+
+    #[test]
+    fn wikidot_simple_table_underscore_break_plus_text_joins_cell() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        // Plus-led plain text after an underscore break is cell content, not
+        // a heading: the continuation joins the cell and the row completes.
+        // Live pin: https://sandbox-for-codex.wikidot.com/ftml-mw02-t3-table-cont-20261208-151600-aa5e232f rev 1548882833
+        for (source, expected) in [
+            (
+                "||~ A ||~ B ||\n|| X _\n+13 more || Y ||",
+                concat!(
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n",
+                    "<tr>\n<td>X<br />\n+13 more</td>\n<td>Y</td>\n</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "||~ A ||~ B ||\n|| X || Y _\n+7 more || Z ||",
+                concat!(
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n",
+                    "<tr>\n<td>X</td>\n<td>Y<br />\n+7 more</td>\n<td>Z</td>\n</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "||~ A ||~ B ||\n|| X _\n+13 more\n|| Y ||",
+                concat!(
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n",
+                    "<tr>\n<td></td>\n</tr>\n",
+                    "<tr>\n<td>Y</td>\n</tr>\n",
+                    "</table>",
+                ),
+            ),
+        ] {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert_eq!(html, expected, "{source:?}");
+        }
+
+        // A real heading (plus signs followed by a space) is still released
+        // from the unterminated row.
+        let source = "|| a || b _\n+ H";
+        let mut text = source.to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            concat!(
+                "<table class=\"wiki-content-table\">\n",
+                "<tr>\n<td>a</td>\n</tr>\n",
+                "</table><h1 id=\"toc0\"><span>H</span></h1>",
             ),
         );
     }

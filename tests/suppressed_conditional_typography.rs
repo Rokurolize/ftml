@@ -144,7 +144,7 @@ fn url_and_escape_owners_are_hard_typography_boundaries_on_both_sides() {
     assert_eq!(
         html,
         concat!(
-            "<p>left—<a href=\"https://example.com/tail\">",
+            "<p>left&#8212;<a href=\"https://example.com/tail\">",
             "https://example.com/tail</a></p>",
         ),
     );

@@ -1,6 +1,88 @@
 use super::parser_functions::LiteralRegionIndex;
 use std::collections::BTreeSet;
 
+struct CommentLiteralRegions {
+    ranges: Vec<std::ops::Range<usize>>,
+    invalidated_openers: Vec<usize>,
+}
+
+impl CommentLiteralRegions {
+    fn new(text: &str) -> Self {
+        let base = LiteralRegionIndex::for_comments(text);
+        let mut ranges = Vec::with_capacity(base.ranges().len());
+        let mut invalidated_openers = BTreeSet::new();
+        refine_comment_literal_ranges(
+            text,
+            0,
+            base.ranges(),
+            &mut ranges,
+            &mut invalidated_openers,
+        );
+        Self {
+            ranges: super::merge_sorted_ranges(ranges),
+            invalidated_openers: invalidated_openers.into_iter().collect(),
+        }
+    }
+
+    fn contains(&self, offset: usize) -> bool {
+        super::index_in_ranges(&self.ranges, offset)
+    }
+}
+
+fn refine_comment_literal_ranges(
+    text: &str,
+    base_offset: usize,
+    source_ranges: &[std::ops::Range<usize>],
+    out: &mut Vec<std::ops::Range<usize>>,
+    invalidated_openers: &mut BTreeSet<usize>,
+) {
+    for relative in source_ranges {
+        let start = base_offset + relative.start;
+        let end = base_offset + relative.end;
+        if let Some((opener_end, has_head_comment)) =
+            invalid_bracketed_literal_opener(text, start, end)
+        {
+            if has_head_comment {
+                invalidated_openers.insert(start + "[[".len());
+            }
+            if opener_end < end {
+                let inner = LiteralRegionIndex::for_comments(&text[opener_end..end]);
+                refine_comment_literal_ranges(
+                    text,
+                    opener_end,
+                    inner.ranges(),
+                    out,
+                    invalidated_openers,
+                );
+            }
+        } else {
+            out.push(start..end);
+        }
+    }
+}
+
+fn invalid_bracketed_literal_opener(
+    text: &str,
+    start: usize,
+    end: usize,
+) -> Option<(usize, bool)> {
+    let slice = &text[start..end];
+    let after_open = slice.strip_prefix("[[")?;
+    let line_end = after_open.find('\n').unwrap_or(after_open.len());
+    let line = &after_open[..line_end];
+    let close_rel = line.find("]]")?;
+    let head = &line[..close_rel];
+    let name = head.trim_start().split_ascii_whitespace().next()?;
+    if !name.eq_ignore_ascii_case("code") || !head.contains(']') {
+        return None;
+    }
+    let has_head_comment = head.contains("[!--") && head.contains("--]");
+    Some((
+        start + "[[".len() + close_rel + "]]".len(),
+        has_head_comment,
+    ))
+}
+
 pub(super) fn substitute_wikidot(text: &mut String) {
     crate::work::observe_input(text.len());
     if !text.contains("[!--") {
@@ -12,7 +94,7 @@ pub(super) fn substitute_wikidot(text: &mut String) {
         return;
     }
 
-    let literal_regions = LiteralRegionIndex::for_comments(text);
+    let literal_regions = CommentLiteralRegions::new(text);
     let block_name_comments = regular_block_name_comment_starts(text);
     let spec_comments = iftags_spec_comment_starts(text);
     let code_closer_comments = code_closer_comment_starts(text);
@@ -59,7 +141,13 @@ pub(super) fn substitute_wikidot(text: &mut String) {
         }
         let (remove_start, remove_end) =
             comment_only_subscript(text, open, close).unwrap_or((span_start, span_end));
-        push_copied_range(&mut output, text, copied_until..remove_start, &break_drops);
+        push_copied_range(
+            &mut output,
+            text,
+            copied_until..remove_start,
+            &break_drops,
+            &literal_regions.invalidated_openers,
+        );
         seams.push(output.len());
         if remove_start == span_start
             && comment_elision_needs_raw_barrier(text, span_start, span_end)
@@ -72,7 +160,13 @@ pub(super) fn substitute_wikidot(text: &mut String) {
     }
 
     if removed || !break_drops.is_empty() {
-        push_copied_range(&mut output, text, copied_until..text.len(), &break_drops);
+        push_copied_range(
+            &mut output,
+            text,
+            copied_until..text.len(),
+            &break_drops,
+            &literal_regions.invalidated_openers,
+        );
         collapse_comment_seams(&mut output, &seams);
         *text = output;
     }
@@ -85,7 +179,7 @@ pub(super) fn substitute_wikidot(text: &mut String) {
 /// ordinary comment path. Comments that open inside another comment (a closer
 /// written as `[!----]`) are never treated as lines of their own.
 fn elide_comment_only_lines(text: &mut String) {
-    let literal_regions = LiteralRegionIndex::for_comments(text);
+    let literal_regions = CommentLiteralRegions::new(text);
     let block_name_comments = regular_block_name_comment_starts(text);
     let spec_comments = iftags_spec_comment_starts(text);
     let code_closer_comments = code_closer_comment_starts(text);
@@ -187,7 +281,7 @@ struct TableCommentRun {
 fn table_comment_run(
     text: &str,
     run_start: usize,
-    literal_regions: &LiteralRegionIndex,
+    literal_regions: &CommentLiteralRegions,
     block_name_comments: &BTreeSet<usize>,
     spec_comments: &BTreeSet<usize>,
     code_closer_comments: &BTreeSet<usize>,
@@ -268,7 +362,7 @@ fn line_break_start(text: &str, line_start: usize) -> Option<usize> {
 fn comment_close_end(
     source: &str,
     search_start: usize,
-    literal_regions: &LiteralRegionIndex,
+    literal_regions: &CommentLiteralRegions,
 ) -> Option<usize> {
     let mut cursor = search_start;
     while let Some(relative_close) = source[cursor..].find("--]") {
@@ -449,7 +543,7 @@ fn comment_contains_iftags_head(comment: &str) -> bool {
 fn line_remainder_splices(
     source: &str,
     mut pos: usize,
-    literal_regions: &LiteralRegionIndex,
+    literal_regions: &CommentLiteralRegions,
     block_name_comments: &std::collections::BTreeSet<usize>,
 ) -> bool {
     let bytes = source.as_bytes();
@@ -497,7 +591,7 @@ fn line_remainder_splices(
 fn chained_comment_close(
     source: &str,
     open: usize,
-    literal_regions: &LiteralRegionIndex,
+    literal_regions: &CommentLiteralRegions,
     block_name_comments: &std::collections::BTreeSet<usize>,
 ) -> Option<usize> {
     if !source[open..].starts_with("[!--")
@@ -518,6 +612,7 @@ fn push_copied_range(
     text: &str,
     range: std::ops::Range<usize>,
     break_drops: &[std::ops::Range<usize>],
+    barriers: &[usize],
 ) {
     let mut cursor = range.start;
     for drop in break_drops {
@@ -529,9 +624,30 @@ fn push_copied_range(
             break;
         }
         if drop.start > cursor {
-            output.push_str(&text[cursor..drop.start]);
+            push_slice_with_barriers(output, text, cursor..drop.start, barriers);
         }
         cursor = cursor.max(drop.end);
+    }
+    if cursor < range.end {
+        push_slice_with_barriers(output, text, cursor..range.end, barriers);
+    }
+}
+
+fn push_slice_with_barriers(
+    output: &mut String,
+    text: &str,
+    range: std::ops::Range<usize>,
+    barriers: &[usize],
+) {
+    let mut cursor = range.start;
+    let start_idx = barriers.partition_point(|&barrier| barrier < range.start);
+    for &barrier in &barriers[start_idx..] {
+        if barrier >= range.end {
+            break;
+        }
+        output.push_str(&text[cursor..barrier]);
+        output.push('\0');
+        cursor = barrier;
     }
     if cursor < range.end {
         output.push_str(&text[cursor..range.end]);
@@ -594,7 +710,7 @@ fn comment_elision_needs_raw_barrier(source: &str, open: usize, close: usize) ->
 fn leading_comment_remains_an_owner_barrier(
     source: &str,
     open: usize,
-    literal_regions: &LiteralRegionIndex,
+    literal_regions: &CommentLiteralRegions,
 ) -> bool {
     let mut line_start = source[..open].rfind('\n').map_or(0, |newline| newline + 1);
     if open
@@ -1038,5 +1154,56 @@ mod tests {
         assert!(html.contains("Body two"), "{html}");
         assert!(html.contains("collapsible-block"), "{html}");
         assert!(html.contains("Inside"), "{html}");
+    }
+
+    #[test]
+    fn commented_code_head_elides_comments_and_recovers_literally() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render_allow_errors = |input: &str| {
+            let mut preprocessed = input.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, Layout::Wikidot);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            (tree.code_blocks.len(), errors.len(), html)
+        };
+
+        let (code_count, error_count, html) =
+            render_allow_errors("[[code type=\"A[!--x--]B\"]]X[[/code]]");
+        assert_eq!(code_count, 0);
+        assert!(error_count > 0);
+        assert_eq!(html, "<p>[[code type=&quot;AB&quot;]]X[[/code]]</p>");
+
+        let (code_count, error_count, html) = render_allow_errors(
+            "[[code type=\"A[!--x--]B\" id=\"C[!--y--]D\"]]X[[/code]]",
+        );
+        assert_eq!(code_count, 0);
+        assert!(error_count > 0);
+        assert_eq!(
+            html,
+            "<p>[[code type=&quot;AB&quot; id=&quot;CD&quot;]]X[[/code]]</p>",
+        );
+
+        let (code_count, _, html) =
+            render_allow_errors("[[code type=\"A[!--x--]B\"]]\nC[!--y--]D\n[[/code]]");
+        assert_eq!(code_count, 0);
+        assert!(html.contains("[[code type=&quot;AB&quot;]]"), "{html}");
+        assert!(html.contains("CD"), "{html}");
+        assert!(!html.contains("[!--"), "{html}");
+
+        let (code_count, _, html) = render_allow_errors(
+            "[[code type=\"A[!--x--]B\"]]\n@@C[!--kept--]D@@\n[[/code]]",
+        );
+        assert_eq!(code_count, 0);
+        assert!(html.contains("C[!--kept--]D"), "{html}");
+
+        let (code_count, error_count, html) =
+            render_allow_errors("[[code type=\"rust\"]]\nA[!--kept--]B\n[[/code]]");
+        assert_eq!(code_count, 1);
+        assert_eq!(error_count, 0);
+        assert!(html.contains("A[!--kept--]B"), "{html}");
     }
 }

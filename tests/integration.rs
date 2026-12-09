@@ -211,6 +211,9 @@ mod wikidot_code_blocks;
 #[path = "wikidot_iftags_pairing.rs"]
 mod wikidot_iftags_pairing;
 
+#[path = "iftags_trailing_space_closer.rs"]
+mod iftags_trailing_space_closer;
+
 #[path = "wikidot_comment_rollback.rs"]
 mod wikidot_comment_rollback;
 

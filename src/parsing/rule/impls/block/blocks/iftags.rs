@@ -580,6 +580,16 @@ fn parse_fn<'r, 't>(
         && parser.current().token == Token::Whitespace
         && !spaced_head
         && !whitespace_only_body
+        && !(parser.settings().layout.legacy()
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::Underscore)
+            && parser.look_ahead(1).is_some_and(|token| {
+                matches!(
+                    token.token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                )
+            }))
     {
         parser.step()?;
     }
@@ -848,9 +858,25 @@ fn parse_fn<'r, 't>(
                                 parser.step()?;
                                 trail_paragraph_break = true;
                             }
+                            Token::InputEnd
+                                if parser.settings().layout.legacy()
+                                    && parser
+                                        .full_text()
+                                        .inner()
+                                        .get(..parser.current().span.start)
+                                        .is_some_and(|before| {
+                                            before.ends_with([' ', '\t'])
+                                        }) =>
+                            {
+                                trail_elements.push(Element::LineBreak);
+                            }
                             Token::ParagraphBreak
                             | Token::InputEnd
                             | Token::LeftBlockEnd => {}
+                            Token::Whitespace if parser.settings().layout.legacy() => {
+                                parser.step()?;
+                                trail_elements.push(Element::LineBreak);
+                            }
                             _ => {
                                 trail_elements.push(Element::LineBreak);
                             }
@@ -979,8 +1005,17 @@ fn parse_fn<'r, 't>(
                             counts.push((count, safe, segment_kinds[index]));
                         }
                     }
-                    batch.extend(trail_elements);
-                    batch.push(Element::Delayed(DelayedElement::typography_boundary()));
+                    if insulated_tail_break {
+                        batch.extend(trail_elements);
+                        batch.push(Element::Delayed(
+                            DelayedElement::typography_boundary(),
+                        ));
+                    } else {
+                        batch.push(Element::Delayed(
+                            DelayedElement::typography_boundary(),
+                        ));
+                        batch.extend(trail_elements);
+                    }
                     let mut success = crate::parsing::ParseSuccess::new(
                         Elements::Multiple(batch),
                         errors,

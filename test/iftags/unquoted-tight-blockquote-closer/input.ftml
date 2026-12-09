@@ -1,0 +1,9 @@
+[[iftags -foo]]
+>[[/iftags]]
+
+[[iftags -foo]]
+> hi
+>[[/iftags]]
+
+[[iftags foo]]
+>[[/iftags]]

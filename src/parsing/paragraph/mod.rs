@@ -576,6 +576,9 @@ where
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                 )
             });
+        let iftags_underscore_break_head = parser.settings().layout.legacy()
+            && parser.current().token == Token::LeftBlock
+            && wikidot_iftags_head_followed_by_underscore_break(parser);
         let comment = parser.current().token == Token::LeftComment;
         let comment_started_line = comment && parser.start_of_line();
         let empty_quote_control =
@@ -1180,6 +1183,15 @@ where
                     let toc_spaced_tail = parser.settings().layout.legacy()
                         && elements_contain_toc(&elements)
                         && wikidot_toc_spaced_tail(parser);
+                    let mut elements = elements;
+                    if iftags_underscore_break_head
+                        && paragraph_safe
+                        && let Elements::Multiple(ref mut items) = elements
+                        && matches!(items.first(), Some(Element::LineBreak))
+                    {
+                        items.remove(0);
+                        stack.push_element(Element::LineBreak, true);
+                    }
                     push_elements(
                         &mut stack,
                         elements,
@@ -1277,6 +1289,15 @@ where
             if comment_started_line
                 && parser.settings().layout.legacy()
                 && parser.current().token == Token::Whitespace
+                && !(parser
+                    .look_ahead(0)
+                    .is_some_and(|token| token.token == Token::Underscore)
+                    && parser.look_ahead(1).is_some_and(|token| {
+                        matches!(
+                            token.token,
+                            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                        )
+                    }))
             {
                 parser.step()?;
             }
@@ -2406,6 +2427,36 @@ fn defer_suppression_seams<'t>(
 }
 
 #[inline]
+fn wikidot_iftags_head_followed_by_underscore_break(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start;
+    let Some(rest) = source.get(start..) else {
+        return false;
+    };
+    let Some(after_open) = rest.strip_prefix("[[") else {
+        return false;
+    };
+    let after_space = after_open.trim_start_matches([' ', '\t']);
+    if !after_space
+        .get(.."iftags".len())
+        .is_some_and(|word| word.eq_ignore_ascii_case("iftags"))
+    {
+        return false;
+    }
+    let Some(close_rel) = after_space.find("]]") else {
+        return false;
+    };
+    let after_close = &after_space[close_rel + 2..];
+    let trimmed = after_close.trim_start_matches([' ', '\t']);
+    if trimmed.len() == after_close.len() {
+        return false;
+    }
+    matches!(
+        trimmed.strip_prefix('_').and_then(|s| s.as_bytes().first()),
+        Some(b'\n' | b'\r') | None
+    ) && trimmed.starts_with('_')
+}
+
 fn push_element<'t>(
     stack: &mut ParagraphStack<'t>,
     element: Element<'t>,

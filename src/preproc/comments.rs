@@ -106,6 +106,7 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
     let block_name_comments = regular_block_name_comment_starts(text);
     let spec_comments = iftags_spec_comment_starts(text);
     let code_closer_comments = code_closer_comment_starts(text);
+    let module_head_comments = module_head_comment_starts(text);
     let mut output = String::with_capacity(text.len());
     let mut copied_until = 0usize;
     let mut scan = 0usize;
@@ -120,6 +121,7 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
             || block_name_comments.contains(&open)
             || spec_comments.contains(&open)
             || code_closer_comments.contains(&open)
+            || module_head_comments.contains(&open)
         {
             scan = open + "[!--".len();
             continue;
@@ -191,6 +193,7 @@ fn elide_comment_only_lines(text: &mut String, after_iftags: bool) {
     let block_name_comments = regular_block_name_comment_starts(text);
     let spec_comments = iftags_spec_comment_starts(text);
     let code_closer_comments = code_closer_comment_starts(text);
+    let module_head_comments = module_head_comment_starts(text);
 
     let mut output = String::with_capacity(text.len());
     let mut copied_until = 0usize;
@@ -203,6 +206,7 @@ fn elide_comment_only_lines(text: &mut String, after_iftags: bool) {
             || block_name_comments.contains(&open)
             || spec_comments.contains(&open)
             || code_closer_comments.contains(&open)
+            || module_head_comments.contains(&open)
         {
             scan = open + "[!--".len();
             continue;
@@ -839,6 +843,62 @@ fn iftags_spec_comment_starts(source: &str) -> BTreeSet<usize> {
                 let comment = pos + relative;
                 comments.insert(comment);
                 pos = comment + "[!--".len();
+            }
+        }
+        cursor = open + 2;
+    }
+    comments
+}
+
+fn module_head_comment_starts(source: &str) -> BTreeSet<usize> {
+    let mut comments = BTreeSet::new();
+    let mut cursor = 0usize;
+    while let Some(relative_open) = source[cursor..].find("[[") {
+        crate::work::record_work(1);
+        let open = cursor + relative_open;
+        let mut at = open + 2;
+        if source.as_bytes().get(at) == Some(&b'[') {
+            cursor = at + 1;
+            continue;
+        }
+        while matches!(source.as_bytes().get(at), Some(b' ' | b'\t')) {
+            crate::work::record_work(1);
+            at += 1;
+        }
+        let Some(head_tail) = source.get(at..) else {
+            break;
+        };
+        if head_tail
+            .get(.."module".len())
+            .is_some_and(|word| word.eq_ignore_ascii_case("module"))
+            && matches!(
+                head_tail.as_bytes().get("module".len()),
+                Some(b' ' | b'\t' | b'\r' | b'\n' | b'[')
+            )
+        {
+            let after_name = at + "module".len();
+            let region_end = source[after_name..]
+                .find("]]")
+                .map(|relative| after_name + relative)
+                .unwrap_or(source.len());
+            let mut pos = after_name;
+            while pos < region_end {
+                crate::work::record_work(1);
+                let Some(relative) = source[pos..region_end].find("[!--") else {
+                    break;
+                };
+                let comment = pos + relative;
+                comments.insert(comment);
+                pos = comment + "[!--".len();
+            }
+            if region_end + 2 <= source.len() && source[region_end..].starts_with("]]") {
+                let mut after_close = region_end + 2;
+                while matches!(source.as_bytes().get(after_close), Some(b' ' | b'\t')) {
+                    after_close += 1;
+                }
+                if source[after_close..].starts_with("[!--") {
+                    comments.insert(after_close);
+                }
             }
         }
         cursor = open + 2;

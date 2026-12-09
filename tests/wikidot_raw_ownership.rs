@@ -218,37 +218,9 @@ fn incomplete_raw_marker_inside_math_does_not_gain_owner_authority() {
 }
 
 #[test]
-fn raw_escapes_shield_size_link_and_code_like_wikidot() {
-    for (source, expected_html) in [
-        (
-            "@@[[size larger]]@@\n[[size small]]a[[/size]]",
-            concat!(
-                r#"<p><span style="white-space: pre-wrap;">[[size&#32;larger]]</span>"#,
-                "<br />\n",
-                r#"<span style="font-size:small;">a</span></p>"#,
-            ),
-        ),
-        (
-            "[[size @@120%@@]]hi[[/size]]",
-            concat!(
-                "<p>[[size ",
-                r#"<span style="white-space: pre-wrap;">120%</span>"#,
-                "]]hi[[/size]]</p>",
-            ),
-        ),
-        (
-            "--[[[page|@<1]]]-->@",
-            concat!(
-                "<p>&#8212;[[[page|",
-                r#"<span style="white-space: pre-wrap;">1]]]--</span>"#,
-                "</p>",
-            ),
-        ),
-        ("``\n[[code]]\n**x**\n[[/code]]\n``", ""),
-    ] {
-        let (html, _text, _errors) = render(source);
-        assert_eq!(html, expected_html, "{source:?}");
-    }
+fn rawold_wrapped_code_block_renders_empty_like_wikidot() {
+    let (html, _text, _errors) = render("``\n[[code]]\n**x**\n[[/code]]\n``");
+    assert_eq!(html, "");
 }
 
 #[test]

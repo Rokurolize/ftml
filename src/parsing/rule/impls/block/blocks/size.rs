@@ -178,44 +178,10 @@ impl WikidotSizeScan {
             kind: TokenKind,
         }
 
-        let mut raw_ranges: Vec<std::ops::Range<usize>> = Vec::new();
-        if source.contains('@') {
-            raw_ranges.extend(
-                crate::wikidot_raw_escape::raw_escapes(source)
-                    .into_iter()
-                    .map(|escape| escape.start..escape.end),
-            );
-        }
-        if source.contains("``") {
-            raw_ranges.extend(
-                crate::wikidot_raw_escape::rawold_escapes(source)
-                    .into_iter()
-                    .map(|escape| escape.start..escape.end),
-            );
-        }
-        raw_ranges.sort_unstable_by_key(|range| range.start);
-
         let mut tokens = Vec::with_capacity(bracket_positions.len());
         let mut right_index = 0usize;
-        let mut raw_index = 0usize;
         for start in bracket_positions {
             crate::work::record_work(1);
-            while raw_ranges
-                .get(raw_index)
-                .is_some_and(|range| range.end <= start)
-            {
-                raw_index += 1;
-            }
-            if raw_ranges
-                .get(raw_index)
-                .is_some_and(|range| range.start <= start)
-            {
-                tokens.push(ScanToken {
-                    start,
-                    kind: TokenKind::Other,
-                });
-                continue;
-            }
             let mut kind = TokenKind::Other;
             if wikidot_size_closer_at(source, start).is_some() {
                 kind = TokenKind::Closer;
@@ -361,56 +327,8 @@ impl WikidotSizeScan {
     }
 }
 
-fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-    if head.contains('@') {
-        ranges.extend(
-            crate::wikidot_raw_escape::raw_escapes(head)
-                .into_iter()
-                .map(|escape| escape.start..escape.end),
-        );
-    }
-    if head.contains("``") {
-        ranges.extend(
-            crate::wikidot_raw_escape::rawold_escapes(head)
-                .into_iter()
-                .map(|escape| escape.start..escape.end),
-        );
-    }
-    ranges.sort_unstable_by_key(|range| range.start);
-    let mut elements = Vec::new();
-    let mut cursor = 0;
-    for range in ranges {
-        if range.start < cursor {
-            continue;
-        }
-        if range.start > cursor {
-            elements.push(Element::Text(Cow::Owned(
-                head[cursor..range.start].to_owned(),
-            )));
-        }
-        let body = &head[range.start + 2..range.end - 2];
-        if head[range.start..].starts_with("@<") {
-            let decoded = crate::parsing::rule::impls::decode_semicolon_entities(body);
-            elements.push(Element::AngleRaw(Cow::Owned(decoded.into_owned())));
-        } else if head[range.start..].starts_with("@@") {
-            elements.push(Element::Raw(Cow::Owned(body.to_owned())));
-        } else {
-            elements.push(Element::Text(Cow::Owned(body.to_owned())));
-        }
-        cursor = range.end;
-    }
-    if cursor < head.len() {
-        elements.push(Element::Text(Cow::Owned(head[cursor..].to_owned())));
-    }
-    if elements.is_empty() {
-        elements.push(Element::Text(Cow::Owned(head.to_owned())));
-    }
-    elements
-}
-
 fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<'t> {
-    let mut elements = wikidot_shadow_head_elements(&head_source);
+    let mut elements = vec![Element::Text(head_source)];
     for _ in 0..2 {
         elements.push(Element::Partial(PartialElement::InlineSizeOpen(
             Cow::Borrowed(""),

@@ -939,3 +939,24 @@ fn expr_trailing_comma_and_large_float_scientific_notation_match_live_wikidot() 
         assert_eq!(html, expected, "{source:?}");
     }
 }
+
+#[test]
+fn expr_min_max_loose_bool_null_arguments_match_live_wikidot() {
+    for (source, expected) in [
+        ("[[#expr min(null, -1)]]", "<p>0</p>"),
+        ("[[#expr max(false, -1)]]", "<p>-1</p>"),
+        ("[[#expr min(false, -1)]]", "<p>0</p>"),
+        ("[[#expr max(null, -1)]]", "<p>-1</p>"),
+        ("[[#expr min(-1, true)]]", "<p>-1</p>"),
+        ("[[#expr min(true, -1)]]", "<p>1</p>"),
+        ("[[#expr min(2, true)]]", "<p>2</p>"),
+        ("[[#expr max(true, 2)]]", "<p>1</p>"),
+        (
+            "D: [[#expr min(null, -1)]] / E: [[#expr max(false, -1)]]",
+            "<p>D: 0 / E: -1</p>",
+        ),
+        ("[[#expr null]]", ""),
+    ] {
+        assert_eq!(render_html_with_recovery(source), expected, "{source:?}");
+    }
+}

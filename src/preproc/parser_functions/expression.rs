@@ -18,6 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use std::cmp::Ordering;
+
 use super::{WikidotParserFunctionOptions, WikidotZeroOperatorPolicy};
 
 const MAX_EXPRESSION_BYTES: usize = 16 * 1024;
@@ -542,20 +544,8 @@ impl ExpressionParser<'_> {
             b"min" | b"max" if arguments.len() < 2 => Err(
                 ExpressionError::TooFewArguments(name_string, 2, arguments.len()),
             ),
-            b"min" => Ok(Value::Number(
-                arguments
-                    .into_iter()
-                    .map(Value::number)
-                    .reduce(f64::min)
-                    .expect("minimum arity checked"),
-            )),
-            b"max" => Ok(Value::Number(
-                arguments
-                    .into_iter()
-                    .map(Value::number)
-                    .reduce(f64::max)
-                    .expect("minimum arity checked"),
-            )),
+            b"min" => Ok(Value::Number(loose_extremum(arguments, true))),
+            b"max" => Ok(Value::Number(loose_extremum(arguments, false))),
             _ => Err(ExpressionError::UndefinedFunction(name_string)),
         }
     }
@@ -634,7 +624,7 @@ impl ExpressionParser<'_> {
     fn parse_function_arg(&mut self) -> Result<Value, ExpressionError> {
         self.skip_space();
         if matches!(self.input.get(self.offset), Some(b')' | b',')) {
-            return Ok(Value::Null);
+            return Ok(Value::Number(0.0));
         }
         match self.parse_or() {
             Ok(value) => Ok(value),
@@ -713,6 +703,44 @@ pub(super) fn truthy(value: Value) -> bool {
         Value::Boolean(value) => value,
         Value::Null => false,
     }
+}
+
+fn loose_extremum(arguments: Vec<Value>, minimum: bool) -> f64 {
+    if arguments
+        .iter()
+        .all(|value| matches!(value, Value::Number(_)))
+    {
+        return arguments
+            .into_iter()
+            .map(Value::number)
+            .reduce(if minimum { f64::min } else { f64::max })
+            .expect("minimum arity checked");
+    }
+    let mut arguments = arguments.into_iter();
+    let mut result = arguments.next().expect("minimum arity checked");
+    for next in arguments {
+        let ordering = loose_ordering(next, result);
+        let replace = if minimum {
+            ordering == Ordering::Less
+        } else {
+            ordering == Ordering::Greater
+        };
+        if replace {
+            result = next;
+        }
+    }
+    result.number()
+}
+
+fn loose_ordering(left: Value, right: Value) -> Ordering {
+    if matches!(left, Value::Boolean(_) | Value::Null)
+        || matches!(right, Value::Boolean(_) | Value::Null)
+    {
+        return u8::from(truthy(left)).cmp(&u8::from(truthy(right)));
+    }
+    left.number()
+        .partial_cmp(&right.number())
+        .unwrap_or(Ordering::Equal)
 }
 
 fn compare_values(operator: &str, left: Value, right: Value) -> bool {
@@ -816,6 +844,29 @@ mod tests {
         );
         assert_eq!(evaluate("1 || 0", options), Ok(Value::Boolean(true)));
         assert_eq!(evaluate("0 && 1", options), Ok(Value::Boolean(false)));
+    }
+
+    #[test]
+    fn min_max_select_by_loose_comparison_for_bool_and_null_arguments() {
+        let options = WikidotParserFunctionOptions::default();
+        assert_eq!(evaluate("min(null, -1)", options), number(0.0));
+        assert_eq!(evaluate("max(false, -1)", options), number(-1.0));
+        assert_eq!(evaluate("min(false, -1)", options), number(0.0));
+        assert_eq!(evaluate("max(null, -1)", options), number(-1.0));
+        assert_eq!(evaluate("null", options), Ok(Value::Null));
+        assert_eq!(format_value(Value::Null), "");
+        assert_eq!(evaluate("min(1,)", options), number(0.0));
+        assert_eq!(evaluate("max(-5,)", options), number(0.0));
+        assert_eq!(evaluate("min(-1, true)", options), number(-1.0));
+        assert_eq!(evaluate("min(true, -1)", options), number(1.0));
+        assert_eq!(evaluate("min(2, true)", options), number(2.0));
+        assert_eq!(evaluate("min(true, 2)", options), number(1.0));
+        assert_eq!(evaluate("min(true, 5)", options), number(1.0));
+        assert_eq!(evaluate("min(5, true)", options), number(5.0));
+        assert_eq!(evaluate("max(-1, true)", options), number(-1.0));
+        assert_eq!(evaluate("max(true, -1)", options), number(1.0));
+        assert_eq!(evaluate("max(2, true)", options), number(2.0));
+        assert_eq!(evaluate("max(true, 2)", options), number(1.0));
     }
 
     #[test]

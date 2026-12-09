@@ -72,6 +72,10 @@ fn raw_span_and_brackets_roll_back_the_outer_link() {
         ),
         ("[[[start|A[B]]]", "<p>[[[start|A[B]]]</p>"),
         ("[[[start|A]B]]]", "<p>[[[start|A]B]]]</p>"),
+        (
+            "--[[[page|@<1]]]-->@",
+            r#"<p>&#8212;[[[page|<span style="white-space: pre-wrap;">1]]]--</span></p>"#,
+        ),
     ];
 
     for (source, expected) in cases {

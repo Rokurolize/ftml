@@ -27,45 +27,33 @@ fn render(source: &str) -> String {
 #[test]
 fn wikidot_heading_content_matrix_matches_live_dom() {
     for (case_id, source, expected) in [
-        (
-            "scout-heading-focus-h1-empty",
-            "+ ",
-            "<h1 id=\"toc0\"><span></span></h1>",
-        ),
-        (
-            "scout-heading-focus-h1-space",
-            "+  ",
-            "<h1 id=\"toc0\"><span></span></h1>",
-        ),
-        (
-            "scout-heading-focus-h1-comment",
-            "+ [!--hidden--]",
-            "<h1 id=\"toc0\"><span></span></h1>",
-        ),
+        ("scout-heading-focus-h1-empty", "+ ", ""),
+        ("scout-heading-focus-h1-space", "+  ", ""),
+        ("scout-heading-focus-h1-comment", "+ [!--hidden--]", ""),
         (
             "scout-heading-focus-h1-raw-empty",
             "+ @@@@",
-            "<h1 id=\"toc0\"><span></span></h1>",
+            "<h1 id=\"toc0\"></h1>",
         ),
         (
             "scout-heading-focus-h1-bold-empty",
             "+ ****",
-            "<h1 id=\"toc0\"><span></span></h1>",
+            "<h1 id=\"toc0\"></h1>",
         ),
         (
             "scout-heading-focus-h1-italic-empty",
             "+ ////",
-            "<h1 id=\"toc0\"><span></span></h1>",
+            "<h1 id=\"toc0\"></h1>",
         ),
         (
             "scout-heading-focus-h1-mono-empty",
             "+ {{}}",
-            "<h1 id=\"toc0\"><span></span></h1>",
+            "<h1 id=\"toc0\"></h1>",
         ),
         (
             "scout-heading-focus-h1-span-empty",
             "+ [[span]][[/span]]",
-            "<h1 id=\"toc0\"><span></span></h1>",
+            "<h1 id=\"toc0\"></h1>",
         ),
         (
             "scout-heading-focus-h1-text",
@@ -107,45 +95,33 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
             "+ A[[footnote]]N[[/footnote]]",
             "<h1 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h1><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
-        (
-            "scout-heading-focus-h2-empty",
-            "++ ",
-            "<h2 id=\"toc0\"><span></span></h2>",
-        ),
-        (
-            "scout-heading-focus-h2-space",
-            "++  ",
-            "<h2 id=\"toc0\"><span></span></h2>",
-        ),
-        (
-            "scout-heading-focus-h2-comment",
-            "++ [!--hidden--]",
-            "<h2 id=\"toc0\"><span></span></h2>",
-        ),
+        ("scout-heading-focus-h2-empty", "++ ", ""),
+        ("scout-heading-focus-h2-space", "++  ", ""),
+        ("scout-heading-focus-h2-comment", "++ [!--hidden--]", ""),
         (
             "scout-heading-focus-h2-raw-empty",
             "++ @@@@",
-            "<h2 id=\"toc0\"><span></span></h2>",
+            "<h2 id=\"toc0\"></h2>",
         ),
         (
             "scout-heading-focus-h2-bold-empty",
             "++ ****",
-            "<h2 id=\"toc0\"><span></span></h2>",
+            "<h2 id=\"toc0\"></h2>",
         ),
         (
             "scout-heading-focus-h2-italic-empty",
             "++ ////",
-            "<h2 id=\"toc0\"><span></span></h2>",
+            "<h2 id=\"toc0\"></h2>",
         ),
         (
             "scout-heading-focus-h2-mono-empty",
             "++ {{}}",
-            "<h2 id=\"toc0\"><span></span></h2>",
+            "<h2 id=\"toc0\"></h2>",
         ),
         (
             "scout-heading-focus-h2-span-empty",
             "++ [[span]][[/span]]",
-            "<h2 id=\"toc0\"><span></span></h2>",
+            "<h2 id=\"toc0\"></h2>",
         ),
         (
             "scout-heading-focus-h2-text",
@@ -187,45 +163,33 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
             "++ A[[footnote]]N[[/footnote]]",
             "<h2 id=\"toc0\"><span>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></h2><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. N</div></div>",
         ),
-        (
-            "scout-heading-focus-h6-empty",
-            "++++++ ",
-            "<h6 id=\"toc0\"><span></span></h6>",
-        ),
-        (
-            "scout-heading-focus-h6-space",
-            "++++++  ",
-            "<h6 id=\"toc0\"><span></span></h6>",
-        ),
-        (
-            "scout-heading-focus-h6-comment",
-            "++++++ [!--hidden--]",
-            "<h6 id=\"toc0\"><span></span></h6>",
-        ),
+        ("scout-heading-focus-h6-empty", "++++++ ", ""),
+        ("scout-heading-focus-h6-space", "++++++  ", ""),
+        ("scout-heading-focus-h6-comment", "++++++ [!--hidden--]", ""),
         (
             "scout-heading-focus-h6-raw-empty",
             "++++++ @@@@",
-            "<h6 id=\"toc0\"><span></span></h6>",
+            "<h6 id=\"toc0\"></h6>",
         ),
         (
             "scout-heading-focus-h6-bold-empty",
             "++++++ ****",
-            "<h6 id=\"toc0\"><span></span></h6>",
+            "<h6 id=\"toc0\"></h6>",
         ),
         (
             "scout-heading-focus-h6-italic-empty",
             "++++++ ////",
-            "<h6 id=\"toc0\"><span></span></h6>",
+            "<h6 id=\"toc0\"></h6>",
         ),
         (
             "scout-heading-focus-h6-mono-empty",
             "++++++ {{}}",
-            "<h6 id=\"toc0\"><span></span></h6>",
+            "<h6 id=\"toc0\"></h6>",
         ),
         (
             "scout-heading-focus-h6-span-empty",
             "++++++ [[span]][[/span]]",
-            "<h6 id=\"toc0\"><span></span></h6>",
+            "<h6 id=\"toc0\"></h6>",
         ),
         (
             "scout-heading-focus-h6-text",
@@ -475,12 +439,12 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-heading-before-empty",
             "+ Real\n+ ",
-            "<h1 id=\"toc0\"><span>Real</span></h1><h1 id=\"toc1\"><span></span></h1>",
+            "<h1 id=\"toc0\"><span>Real</span></h1>",
         ),
         (
             "scout-heading-focus-empty-before-heading",
             "+ \n+ Real",
-            "<h1 id=\"toc0\"><span></span></h1><h1 id=\"toc1\"><span>Real</span></h1>",
+            "<h1 id=\"toc0\"><span>Real</span></h1>",
         ),
         (
             "scout-heading-focus-h1-notoc-nbsp",

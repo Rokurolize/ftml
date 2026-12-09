@@ -31,7 +31,7 @@ use crate::parsing::{
     discard_wikidot_controls, is_discarded_control, trim_cow, trim_wikidot_ascii_cow,
 };
 use crate::tree::{AnchorTarget, LinkLabel, LinkLocation, LinkType};
-use crate::url::{is_freelink_url, is_url};
+use crate::url::{is_case_folded_opaque_freelink_scheme, is_freelink_url, is_url};
 use std::borrow::Cow;
 use wikidot_normalize::normalize;
 
@@ -337,7 +337,8 @@ fn build_same<'r, 't>(
         label
     };
 
-    let parsed_link = parse_link_location(parser, url, leading_space, authored);
+    let parsed_link =
+        parse_link_location(parser, url, leading_space, target.is_some(), authored);
     let Some((link, ltype)) = parsed_link else {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     };
@@ -446,7 +447,13 @@ fn build_separate<'r, 't>(
         trim_cow(label)
     };
 
-    let parsed_link = parse_link_location(parser, url.clone(), leading_space, authored);
+    let parsed_link = parse_link_location(
+        parser,
+        url.clone(),
+        leading_space,
+        context.target.is_some(),
+        authored,
+    );
     let Some((link, ltype)) = parsed_link else {
         if legacy && (url.contains("###") || url.contains("/##/")) {
             return ok!(Element::Text(Cow::Owned(format!("[[[{url}|{label}]]]"))));
@@ -1170,6 +1177,7 @@ fn parse_link_location<'r, 't>(
     parser: &Parser<'r, 't>,
     mut url: Cow<'t, str>,
     leading_space: bool,
+    starred: bool,
     authored: AuthoredUrlFlags,
 ) -> Option<(LinkLocation<'t>, LinkType)> {
     if !parser.settings().layout.legacy() {
@@ -1265,12 +1273,19 @@ fn parse_link_location<'r, 't>(
         return Some((LinkLocation::Url(url), LinkType::Freelink));
     }
 
+    let local_ltype =
+        if !leading_space && !starred && is_case_folded_opaque_freelink_scheme(&url) {
+            LinkType::Freelink
+        } else {
+            LinkType::Page
+        };
+
     if let Some((page, extra)) = url.split_once("/#/")
         && !page.starts_with('/')
     {
         let mut page_ref = triple_page_ref(page);
         page_ref.extra = Some(format!("#/{extra}"));
-        return Some((LinkLocation::Page(page_ref), LinkType::Page));
+        return Some((LinkLocation::Page(page_ref), local_ltype));
     }
 
     if url.starts_with("svn://") {
@@ -1283,7 +1298,7 @@ fn parse_link_location<'r, 't>(
     if url.contains('/') && !url.starts_with('/') && (!is_url(&url) || !authored.is_url) {
         return Some((
             LinkLocation::Page(triple_page_ref(&replace_page_slashes(&url))),
-            LinkType::Page,
+            local_ltype,
         ));
     }
 
@@ -1306,7 +1321,7 @@ fn parse_link_location<'r, 't>(
 
     Some((
         LinkLocation::Page(triple_page_ref(url.as_ref())),
-        LinkType::Page,
+        local_ltype,
     ))
 }
 
@@ -1637,6 +1652,62 @@ mod wikidot_tests {
             render_with_existence("[[[scp-055|object]]]", false),
             r#"<p><a class="newpage" href="/scp-055">object</a></p>"#,
         );
+    }
+
+    #[test]
+    fn wikidot_uppercase_opaque_scheme_triple_links_omit_newpage_when_unstarred() {
+        for (source, expected) in [
+            (
+                "[[[MAILTO:a@b.com]]]",
+                r#"<p><a href="/mailto:a-b-com">a@b.com</a></p>"#,
+            ),
+            (
+                "[[[MAILTO:Boss@Example.com]]]",
+                r#"<p><a href="/mailto:boss-example-com">Boss@Example.com</a></p>"#,
+            ),
+            (
+                "[[[MAILTO:a@b.com|Email Us]]]",
+                r#"<p><a href="/mailto:a-b-com">Email Us</a></p>"#,
+            ),
+            (
+                "[[[Tel:12345]]]",
+                r#"<p><a href="/tel:12345">12345</a></p>"#,
+            ),
+            (
+                "[[[NEWS:comp.lang.rust]]]",
+                r#"<p><a href="/news:comp-lang-rust">comp.lang.rust</a></p>"#,
+            ),
+            (
+                "[[[SMS:+1234567890]]]",
+                r#"<p><a href="/sms:1234567890">+1234567890</a></p>"#,
+            ),
+            (
+                "[[[mailto:a@b.com]]]",
+                r#"<p><a href="mailto:a@b.com">mailto:a@b.com</a></p>"#,
+            ),
+            (
+                "[[[foo:bar]]]",
+                r#"<p><a class="newpage" href="/foo:bar">bar</a></p>"#,
+            ),
+            (
+                "[[[ MAILTO:a@b.com]]]",
+                r#"<p><a class="newpage" href="/mailto:a-b-com">a@b.com</a></p>"#,
+            ),
+            (
+                "[[[*MAILTO:a@b.com]]]",
+                r#"<p><a class="newpage" href="/mailto:a-b-com">a@b.com</a></p>"#,
+            ),
+            (
+                "[[[*MAILTO:a@b.com|Email Us]]]",
+                r#"<p><a class="newpage" href="/mailto:a-b-com">Email Us</a></p>"#,
+            ),
+            (
+                "[[[ MAILTO:a@b.com|Email Us]]]",
+                r#"<p><a class="newpage" href="/mailto:a-b-com">Email Us</a></p>"#,
+            ),
+        ] {
+            assert_eq!(render_with_existence(source, false), expected, "{source}");
+        }
     }
 
     #[test]

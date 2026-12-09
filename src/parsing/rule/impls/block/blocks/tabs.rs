@@ -24,6 +24,7 @@ use super::trim_wikidot_trailing_explicit_list_break;
 use crate::parsing::ParserWrap;
 use crate::parsing::collect::{
     consume_iftags_segment_fused, consume_valid_comment, iftags_segment_fused,
+    is_table_column_token,
 };
 use crate::parsing::consume::consume;
 use crate::parsing::paragraph::{ParagraphStack, gather_paragraphs};
@@ -2624,13 +2625,16 @@ fn parse_tab<'r, 't>(
         parser.set_quote_body_literal_residuals(true);
     }
     // Live Wikidot re-parses the tab body as its own chunk, so a native
-    // list or definition list starting on the opener line is at a line
-    // start there even though the tab head precedes it physically.
+    // list, definition list, or same-line simple table starting on the opener
+    // line is at a line start there even though the tab head precedes it
+    // physically.
     if legacy
-        && matches!(
+        && (matches!(
             parser.current().token,
             Token::BulletItem | Token::NumberedItem | Token::Colon
-        )
+        ) || (leftover.is_none()
+            && !parser.start_of_line()
+            && is_table_column_token(parser.current().token)))
     {
         parser.mark_virtual_start_of_line();
     }

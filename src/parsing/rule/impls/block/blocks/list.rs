@@ -1910,7 +1910,17 @@ fn push_literal_list_item<'t>(
                 matches!(
                     element,
                     Element::Container(container)
-                        if container.ctype() == ContainerType::Blockquote
+                        if matches!(
+                            container.ctype(),
+                            ContainerType::Blockquote | ContainerType::Div
+                        )
+                ) || matches!(
+                    element,
+                    Element::WikidotBlockFrame { .. }
+                        | Element::Partial(PartialElement::WikidotBlockOpen(
+                            crate::tree::WikidotBlockShell::Div { .. }
+                                | crate::tree::WikidotBlockShell::Align { .. }
+                        ))
                 )
             }) || deeper_blank_before_content)
         {

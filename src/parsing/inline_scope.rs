@@ -7522,6 +7522,28 @@ fn lower_sequence<'t>(
                         blank_anchor_reopen,
                     );
                 }
+                let synthetic_non_empty_before: Vec<bool> =
+                    match &element {
+                        Element::List {
+                            items,
+                            wikidot_unclosed: false,
+                            ..
+                        } => items
+                            .iter()
+                            .map(|item| match item {
+                                ListItem::Elements {
+                                    elements,
+                                    attributes,
+                                } => !elements.is_empty()
+                                    && attributes.get().get("style").is_some_and(|s| {
+                                        s == "list-style: none"
+                                            || s == "list-style: none; display: inline"
+                                    }),
+                                _ => false,
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
                 lower_children(
                     &mut element,
                     valid,
@@ -7531,6 +7553,21 @@ fn lower_sequence<'t>(
                     segment,
                     bib,
                 );
+                if !synthetic_non_empty_before.is_empty()
+                    && let Element::List { items, .. } = &mut element
+                    && items.len() == synthetic_non_empty_before.len()
+                {
+                    let mut idx = 0usize;
+                    items.retain(|item| {
+                        let was_non_empty = synthetic_non_empty_before[idx];
+                        idx += 1;
+                        !(was_non_empty
+                            && matches!(
+                                item,
+                                ListItem::Elements { elements, .. } if elements.is_empty()
+                            ))
+                    });
+                }
                 if stopped_pair_ends_at_list {
                     // A stopped pair whose body is only breaks + the list ends
                     // at the list: live retires the enclosing span/size scopes
@@ -7747,6 +7784,30 @@ fn lower_sequence<'t>(
                     root_parts.is_some() && active.hoisted_trailing_space_out;
                 active.hoist_trailing_space_at_end = prev_hoist_at_end;
                 active.hoisted_trailing_space_out = prev_hoisted_out;
+                if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
+                    && let Some(id_spans) = active_id_span_wrappers(active)
+                    && let Element::Container(c) = &mut element
+                    && !c.elements().is_empty()
+                {
+                    c.elements_mut().push(Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        wrap_scope_elements(&id_spans, Vec::new()),
+                        AttributeMap::new(),
+                    )));
+                }
+                if matches!(&element, Element::Container(c) if c.ctype() == ContainerType::Div)
+                    && let Some(id_spans) = active_id_span_wrappers(active)
+                    && let Element::Container(c) = &mut element
+                    && matches!(
+                        c.elements().first(),
+                        Some(Element::Container(first))
+                            if first.ctype() == ContainerType::Paragraph
+                    )
+                {
+                    let mut leading = wrap_scope_elements(&id_spans, Vec::new());
+                    leading.append(c.elements_mut());
+                    *c.elements_mut() = leading;
+                }
                 if let Element::Collapsible {
                     show_bottom: true,
                     wikidot_label_spans,
@@ -7811,9 +7872,12 @@ fn lower_sequence<'t>(
                 }
             }
             let is_tabview = matches!(element, Element::TabView(_));
+            let is_vanished_empty_list =
+                matches!(&element, Element::List { items, .. } if items.is_empty());
             if !vanished_empty_explicit_list
                 && !is_empty_paragraph(&element)
                 && !is_vanished_empty_div(&element)
+                && !is_vanished_empty_list
             {
                 output.push(element);
                 last_run_outer_scope.reset();
@@ -8004,6 +8068,27 @@ fn wrap_scope_elements<'t>(
         ))];
     }
     elements
+}
+
+fn active_id_span_wrappers<'t>(
+    active: &ActiveScopes<'t>,
+) -> Option<Vec<(ContainerType, AttributeMap<'t>)>> {
+    let mut spans = Vec::new();
+    for scope in active.iter_active_rev() {
+        if scope.kind == ScopeKind::Span
+            && let ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes,
+            } = &scope.wrapper
+            && attributes
+                .get()
+                .get("id")
+                .is_some_and(|value| !value.is_empty())
+        {
+            spans.push((ContainerType::Span, attributes.clone()));
+        }
+    }
+    (!spans.is_empty()).then_some(spans)
 }
 
 /// The outermost still-live span/size wrapper that entered the current frame

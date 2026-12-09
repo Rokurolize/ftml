@@ -56,18 +56,6 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
 
         _ => render_container_internal(ctx, container),
     }
-
-    // Live's libtidy repair of a numbered list crossing the quote boundary
-    // leaves a lone unclosed `<ul>` opener after the blockquote.
-    if ctx.layout().legacy()
-        && container.ctype() == ContainerType::Blockquote
-        && container
-            .attributes()
-            .get()
-            .contains_key(WIKIDOT_QUOTE_LIST_REPAIR_MARKER)
-    {
-        ctx.push_raw_str("<ul>");
-    }
 }
 
 /// A tab panel that live renders as a bare div in a later quote segment of a
@@ -307,7 +295,7 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         tag.inner(|ctx| render_wikidot_inline_html_run(ctx, container.elements()));
     } else if layout.legacy() && matches!(container.ctype(), ContainerType::Header(_)) {
         if heading_barrier
-            || (heading_emptied && container.elements().is_empty())
+            || container.elements().is_empty()
             || has_wikidot_heading_label_span(container.elements())
         {
             tag.contents(container.elements());

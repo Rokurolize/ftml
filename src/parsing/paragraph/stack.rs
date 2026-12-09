@@ -25,6 +25,7 @@ use crate::tree::{
 };
 use std::borrow::Cow;
 use std::mem;
+use std::num::NonZeroU32;
 
 fn wikidot_literal_div_line_text(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
@@ -420,6 +421,10 @@ impl<'t> ParagraphStack<'t> {
     /// pending keep: bulk appends never pop, so keeping is automatic.
     pub(crate) fn clear_wikidot_row_suffix_break(&mut self) {
         self.wikidot_row_suffix_break = false;
+    }
+
+    pub(crate) fn paragraph_break_separated(&self) -> bool {
+        self.paragraph_break_since_element
     }
 
     pub(crate) fn wikidot_line_break_follows_block(&self) -> bool {
@@ -2299,6 +2304,11 @@ impl<'t> ParagraphStack<'t> {
             ) {
                 self.wikidot_keep_chunk_trailing_space = true;
             }
+            if !self.current_run.unwrapped
+                && Self::trailing_break_collapses_before(&element)
+            {
+                self.collapse_trailing_line_breaks();
+            }
             self.end_paragraph();
             self.wikidot_keep_chunk_trailing_space = false;
             if !invisible_block_line {
@@ -2821,6 +2831,49 @@ impl<'t> ParagraphStack<'t> {
         {
             self.finished.remove(index);
             self.shift_wikidot_div_literal_run_before(index);
+        }
+    }
+
+    fn trailing_break_collapses_before(element: &Element<'_>) -> bool {
+        match element {
+            Element::Container(container) => matches!(
+                container.ctype(),
+                ContainerType::Div
+                    | ContainerType::Blockquote
+                    | ContainerType::Note
+                    | ContainerType::Align(_)
+                    | ContainerType::Header(_)
+            ),
+            Element::List { .. }
+            | Element::DefinitionList(_)
+            | Element::Code { .. }
+            | Element::Collapsible { .. }
+            | Element::Math { .. }
+            | Element::HorizontalRule
+            | Element::ClearFloat(_)
+            | Element::ContentSeparator => true,
+            _ => false,
+        }
+    }
+
+    fn collapse_trailing_line_breaks(&mut self) {
+        if !self.wikidot {
+            return;
+        }
+        let Some(index) = self.current.iter().rposition(|element| {
+            !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+        }) else {
+            return;
+        };
+        if let Element::LineBreaks(count) = &self.current[index] {
+            let amount = count.get();
+            if amount > 1 {
+                self.current[index] = if amount == 2 {
+                    Element::LineBreak
+                } else {
+                    Element::LineBreaks(NonZeroU32::new(amount - 1).unwrap())
+                };
+            }
         }
     }
 

@@ -899,7 +899,9 @@ impl<'t> ParagraphStack<'t> {
         self.wikidot_stash_br.note_blank();
     }
 
-    fn wikidot_element_contains_unaligned_image(element: &Element<'_>) -> bool {
+    pub(crate) fn wikidot_element_contains_unaligned_image(
+        element: &Element<'_>,
+    ) -> bool {
         match element {
             Element::Image {
                 alignment: None, ..

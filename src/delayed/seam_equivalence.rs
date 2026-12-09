@@ -355,8 +355,5 @@ fn plain_parse_hidden_iftags_typography_matches_joined_text() {
         "the run still converts: {unclosed}"
     );
 
-    assert_eq!(
-        render(&format!("<\u{ab}{HIDDEN}<")),
-        "<p>&lt;&#171;&lt;</p>",
-    );
+    assert_eq!(render(&format!("<\u{ab}{HIDDEN}<")), "<p>&lt;«&lt;</p>",);
 }

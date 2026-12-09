@@ -1,0 +1,12 @@
+[[div class="case-r4_10_span_scored_vs_unscored"]]
+[[span_ class="s"]]a
+b[[/span]] and [[span_]]**bold**[[/span]] and [[span_ class="c"]][[/span]]
+[[/div]]
+
+[[div class="case-r4_11_span_size_multiline_space"]]
+[[size 120%]]
+line1
+
+line2
+[[/size]] and [[span class="x"]]  pad  [[/span]]
+[[/div]]

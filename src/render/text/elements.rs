@@ -19,6 +19,9 @@
  */
 
 use super::TextContext;
+use crate::preproc::typography::{
+    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+};
 use crate::render::html::element::text::{
     wikidot_obfuscated_email, wikidot_obfuscated_email_claimed,
     wikidot_obfuscated_email_described,
@@ -103,7 +106,20 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
         | Element::Raw(text)
         | Element::AngleRaw(text)
         | Element::Form(text) => {
-            ctx.push_str(text);
+            if text.contains([
+                WIKIDOT_LEFT_GUILLEMET_SENTINEL,
+                WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+            ]) {
+                for ch in text.chars() {
+                    match ch {
+                        WIKIDOT_LEFT_GUILLEMET_SENTINEL => ctx.push_str("«"),
+                        WIKIDOT_RIGHT_GUILLEMET_SENTINEL => ctx.push_str("»"),
+                        _ => ctx.push(ch),
+                    }
+                }
+            } else {
+                ctx.push_str(text);
+            }
         }
         Element::Email(email) => {
             // Table-of-contents entries show the rendered heading text, so

@@ -897,7 +897,9 @@ fn restore_wikidot_footnote_first_body_line(
     }
     let quote_len = line.bytes().take_while(|byte| *byte == b'>').count();
     if quote_len >= 2 {
-        let mut replacement = "»".repeat(quote_len / 2);
+        let mut replacement =
+            crate::preproc::typography::WIKIDOT_RIGHT_GUILLEMET_SENTINEL_STR
+                .repeat(quote_len / 2);
         if quote_len % 2 == 1 {
             replacement.push('>');
         }

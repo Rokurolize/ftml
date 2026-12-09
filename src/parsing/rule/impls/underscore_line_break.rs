@@ -169,7 +169,9 @@ mod tests {
     fn render(source: &str) -> String {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let tokenization = crate::tokenize(source);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{source:?}: {errors:#?}");
         HtmlRender.render(&tree, &page_info, &settings).body
@@ -180,6 +182,52 @@ mod tests {
         assert_eq!(
             render("+ A _\nB"),
             "<h1 id=\"toc0\"><span>A _</span></h1><p>B</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_underscore_break_paragraph_boundaries() {
+        assert_eq!(render("[[div]]\n _\n[[/div]]"), "<div><p><br /></p></div>",);
+        assert_eq!(
+            render("[[div]]\n _\n[[div]]\n[[/div]]\n[[/div]]"),
+            "<div><br />\n</div>",
+        );
+        assert_eq!(
+            render(" _\n\n> x"),
+            "<p><br /></p><blockquote><p>x</p></blockquote>",
+        );
+        assert_eq!(
+            render("[[div]]\n[[/div]]\n\n _\n**a**"),
+            "<p><br />\n<strong>a</strong></p>",
+        );
+        assert_eq!(
+            render("x\n\n _\n**a**"),
+            "<p>x</p><p><br />\n<strong>a</strong></p>",
+        );
+        assert_eq!(
+            render("[[div]]\n _\nx\n[[/div]]"),
+            "<div><p><br />\nx</p></div>"
+        );
+        assert_eq!(
+            render("A _\n\n* item"),
+            "<p>A<br /></p><ul>\n<li>item</li>\n</ul>",
+        );
+        assert_eq!(
+            render("A _\n\n[[div]]\nx\n[[/div]]"),
+            "<p>A<br /></p><div><p>x</p></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_underscore_break_kept_shapes_are_preserved() {
+        assert_eq!(render(" _\n\nB"), "<p><br />\n<br />\nB</p>");
+        assert_eq!(
+            render("[[div]]\n[[/div]]\n _\n**a**"),
+            "<br />\n<br />\n<strong>a</strong>",
+        );
+        assert_eq!(
+            render("A _\n\n||a||"),
+            "A<br />\n<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
         );
     }
 

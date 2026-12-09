@@ -562,6 +562,17 @@ where
             && parser
                 .look_ahead(1)
                 .is_some_and(|token| token.token == Token::InputEnd);
+        let underscore_break_ahead = parser.settings().layout.legacy()
+            && parser.current().token == Token::Whitespace
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::Underscore)
+            && parser.look_ahead(1).is_some_and(|token| {
+                matches!(
+                    token.token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                )
+            });
         let comment = parser.current().token == Token::LeftComment;
         let comment_started_line = comment && parser.start_of_line();
         let empty_quote_control =
@@ -720,7 +731,7 @@ where
                 if parser.settings().layout.legacy()
                     && parser.wikidot_li_cross_tail_blank_at(parser.current().span.start)
                 {
-                    push_element(&mut stack, Element::LineBreak, true);
+                    push_element(&mut stack, Element::LineBreak, true, false);
                     parser.step()?;
                     line_prefix_whitespace_only = true;
                     continue;
@@ -743,7 +754,7 @@ where
                         None
                     };
                 if demote_chain_end.is_some() {
-                    push_element(&mut stack, Element::LineBreak, true);
+                    push_element(&mut stack, Element::LineBreak, true, false);
                     stack.mark_wikidot_demoted_comment_break();
                 } else {
                     // A paragraph break right after the absorbed stray
@@ -1138,7 +1149,7 @@ where
                             } else {
                                 *segment_safe
                             };
-                            push_element(&mut stack, element, element_safe);
+                            push_element(&mut stack, element, element_safe, false);
                         }
                     }
                 } else if mixed_paragraph_ownership {
@@ -1148,15 +1159,20 @@ where
                         );
                     };
                     let owner = elements.remove(0);
-                    push_element(&mut stack, owner, false);
+                    push_element(&mut stack, owner, false, false);
                     for element in elements {
-                        push_element(&mut stack, element, true);
+                        push_element(&mut stack, element, true, false);
                     }
                 } else {
                     let toc_spaced_tail = parser.settings().layout.legacy()
                         && elements_contain_toc(&elements)
                         && wikidot_toc_spaced_tail(parser);
-                    push_elements(&mut stack, elements, paragraph_safe);
+                    push_elements(
+                        &mut stack,
+                        elements,
+                        paragraph_safe,
+                        underscore_break_ahead,
+                    );
                     if toc_spaced_tail {
                         stack.set_wikidot_toc_next_paragraph_leads_with_br(true);
                     }
@@ -1228,7 +1244,7 @@ where
                 if div_like {
                     stack.mark_wikidot_same_line_div_residual();
                 }
-                push_element(&mut stack, text!("]"), true);
+                push_element(&mut stack, text!("]"), true, false);
             }
             if note_has_same_line_residual {
                 stack.mark_wikidot_same_line_note_residual();
@@ -2251,11 +2267,14 @@ fn push_elements<'t>(
     stack: &mut ParagraphStack<'t>,
     elements: Elements<'t>,
     paragraph_safe: bool,
+    underscore_break: bool,
 ) {
     match elements {
         Elements::None if paragraph_safe => {}
         Elements::None => stack.mark_current_unwrapped(),
-        Elements::Single(element) => push_element(stack, element, paragraph_safe),
+        Elements::Single(element) => {
+            push_element(stack, element, paragraph_safe, underscore_break)
+        }
         Elements::Multiple(elements) if paragraph_safe => {
             stack.push_paragraph_safe_elements(elements);
         }
@@ -2279,7 +2298,7 @@ fn push_elements<'t>(
                 } else {
                     paragraph_safe
                 };
-                push_element(stack, element, element_safe);
+                push_element(stack, element, element_safe, false);
             }
             if row_suffix_tail {
                 stack.mark_wikidot_row_suffix_break();
@@ -2375,22 +2394,24 @@ fn push_element<'t>(
     stack: &mut ParagraphStack<'t>,
     element: Element<'t>,
     paragraph_safe: bool,
+    underscore_break: bool,
 ) {
     if paragraph_safe && stack.wikidot_inline_residual_follows_collapsible() {
         stack.mark_next_unwrapped_after_block();
     }
 
+    let follows_block = stack.wikidot_line_break_follows_block();
     if !(paragraph_safe
         && stack.current_empty()
         && element == Element::LineBreak
-        && !stack.wikidot_line_break_follows_block())
+        && !follows_block
+        && !underscore_break)
     {
-        if paragraph_safe
-            && element == Element::LineBreak
-            && stack.wikidot_line_break_follows_block()
-        {
+        if paragraph_safe && element == Element::LineBreak && follows_block {
             stack.clear_crossed_collapsible_tail();
-            stack.mark_next_unwrapped_after_block();
+            if !stack.paragraph_break_separated() {
+                stack.mark_next_unwrapped_after_block();
+            }
             stack.clear_wikidot_row_suffix_break();
         }
         stack.push_element(element, paragraph_safe);
@@ -2495,6 +2516,7 @@ mod tests {
             &mut stack,
             Elements::Multiple(vec![Element::HorizontalRule, Element::HorizontalRule]),
             false,
+            false,
         );
 
         assert_eq!(stack.current_capacity(), 0);
@@ -2506,7 +2528,7 @@ mod tests {
         stack.push_element(text!("alpha"), true);
         stack.push_element(Element::LineBreak, true);
 
-        push_elements(&mut stack, Elements::None, false);
+        push_elements(&mut stack, Elements::None, false, false);
 
         assert_eq!(
             stack.into_elements(),

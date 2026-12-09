@@ -178,6 +178,12 @@ pub(crate) fn wikidot_math_number_will_render(
     resolve_wikidot_math_environment(environment, &source).is_ok()
 }
 
+fn wikidot_math_body_suppressed_by_raw(latex_source: &str) -> bool {
+    !crate::wikidot_raw_escape::raw_escapes(latex_source).is_empty()
+        || !crate::wikidot_raw_escape::rawold_escapes(latex_source).is_empty()
+        || latex_source.contains("@@@@")
+}
+
 struct WikidotMathBlock<'a, 't> {
     index: NonZeroUsize,
     environment: Option<&'a str>,
@@ -209,7 +215,9 @@ fn render_wikidot_math_block(ctx: &mut HtmlContext, block: WikidotMathBlock<'_, 
                 });
         }
         Ok((environment, source)) => {
-            let wrapped = if source.is_empty() {
+            let wrapped = if wikidot_math_body_suppressed_by_raw(latex_source) {
+                String::new()
+            } else if source.is_empty() {
                 format!("\\begin{{{environment}}} \\end{{{environment}}}")
             } else {
                 format!("\\begin{{{environment}}} {source} \\end{{{environment}}}")

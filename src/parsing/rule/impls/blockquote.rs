@@ -34,7 +34,8 @@ use crate::parsing::{
     DepthItem, DepthList, ParagraphSplitEntry, ParagraphSplitKind, process_depths,
 };
 use crate::tree::{
-    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
+    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement, Tab,
+    TabViewItem,
 };
 
 const MAX_BLOCKQUOTE_DEPTH: usize = 128;
@@ -1311,6 +1312,27 @@ fn try_consume_fn<'r, 't>(
         if stopped_at_div_close && elements.is_empty() {
             consumed_pruned_row = true;
             continue;
+        }
+
+        if parser.settings().layout.legacy() {
+            let tabview_end = parser
+                .current()
+                .span
+                .start
+                .min(parser.full_text().inner().len());
+            if let Some(tabview_source) =
+                parser.full_text().inner().get(content_start..tabview_end)
+            {
+                for element in &mut elements {
+                    if let Element::TabView(tabs) = element {
+                        repair_quoted_tabview_native_lists(
+                            tabs,
+                            tabview_source,
+                            physical_depth,
+                        );
+                    }
+                }
+            }
         }
 
         let opened_tab_tail = parser.settings().layout.legacy()
@@ -2867,6 +2889,211 @@ fn quote_row_indent(source: &str, content_start: usize) -> usize {
         tail.len().saturating_sub(1)
     } else {
         0
+    }
+}
+
+#[derive(Copy, Clone)]
+struct QuotedTabListLine {
+    ltype: ListType,
+    indent: usize,
+    continues_prev: bool,
+}
+
+fn strip_quote_prefix_with_indent(
+    line: &str,
+    physical_depth: usize,
+) -> Option<(usize, &str)> {
+    let bytes = line.as_bytes();
+    if bytes.len() < physical_depth
+        || !bytes[..physical_depth].iter().all(|byte| *byte == b'>')
+    {
+        return None;
+    }
+    let after_quotes = &line[physical_depth..];
+    let ws_len = after_quotes
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    let indent = ws_len.saturating_sub(1);
+    Some((indent, &after_quotes[ws_len..]))
+}
+
+fn scan_quoted_tabview_list_lines(
+    source: &str,
+    physical_depth: usize,
+) -> Option<Vec<Vec<QuotedTabListLine>>> {
+    let mut tabs_meta = Vec::new();
+    let mut current_tab = Vec::new();
+    let mut in_tab = false;
+    let mut prev_was_list = false;
+
+    for line in source.lines().skip(1) {
+        let (indent, rest) = strip_quote_prefix_with_indent(line, physical_depth)?;
+        let trimmed = rest.trim_end_matches([' ', '\t', '\r']);
+        let trimmed_bytes = trimmed.as_bytes();
+        if trimmed_bytes
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[tabview"))
+        {
+            return None;
+        }
+        if trimmed_bytes
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[tab"))
+            && trimmed_bytes
+                .get(5)
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b']'))
+            && !in_tab
+        {
+            in_tab = true;
+            current_tab.clear();
+            prev_was_list = false;
+            continue;
+        }
+        if trimmed.eq_ignore_ascii_case("[[/tab]]") && in_tab {
+            in_tab = false;
+            tabs_meta.push(std::mem::take(&mut current_tab));
+            prev_was_list = false;
+            continue;
+        }
+        if !in_tab {
+            continue;
+        }
+        let ltype = if rest.starts_with("* ") || rest.starts_with("*\t") {
+            Some(ListType::Bullet)
+        } else if rest.starts_with("# ") || rest.starts_with("#\t") {
+            Some(ListType::Numbered)
+        } else {
+            None
+        };
+        if let Some(ltype) = ltype {
+            current_tab.push(QuotedTabListLine {
+                ltype,
+                indent,
+                continues_prev: prev_was_list,
+            });
+            prev_was_list = true;
+        } else {
+            prev_was_list = false;
+        }
+    }
+    if in_tab {
+        return None;
+    }
+    Some(tabs_meta)
+}
+
+fn is_single_item_native_list(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::List {
+            items,
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+            ..
+        } if items.len() == 1 && matches!(items.first(), Some(ListItem::Elements { .. }))
+    )
+}
+
+fn repair_quoted_tabview_native_lists<'t>(
+    items: &mut [TabViewItem<'t>],
+    source: &str,
+    physical_depth: usize,
+) {
+    let Some(tabs_meta) = scan_quoted_tabview_list_lines(source, physical_depth) else {
+        return;
+    };
+    let mut tabs: Vec<&mut Tab<'t>> = Vec::with_capacity(items.len());
+    for item in items {
+        if let TabViewItem::Tab(tab) = item {
+            tabs.push(tab);
+        } else {
+            return;
+        }
+    }
+    if tabs_meta.len() != tabs.len() {
+        return;
+    }
+    for (tab, meta) in tabs.iter_mut().zip(tabs_meta) {
+        if meta.len() < 2 || !meta.iter().any(|line| line.continues_prev) {
+            continue;
+        }
+        let list_count = tab
+            .elements
+            .iter()
+            .filter(|element| is_single_item_native_list(element))
+            .count();
+        if list_count != meta.len() {
+            continue;
+        }
+        let types_match = tab
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::List { ltype, .. } if is_single_item_native_list(element) => {
+                    Some(*ltype)
+                }
+                _ => None,
+            })
+            .zip(meta.iter())
+            .all(|(ltype, info)| ltype == info.ltype);
+        if !types_match {
+            continue;
+        }
+        let mut merged: Vec<Element<'t>> = Vec::with_capacity(tab.elements.len());
+        let mut meta_idx = 0usize;
+        let mut active_base_indent: Option<usize> = None;
+        let mut active_root_type: Option<ListType> = None;
+        for element in std::mem::take(&mut tab.elements) {
+            if is_single_item_native_list(&element) {
+                let info = meta[meta_idx];
+                meta_idx += 1;
+                let Element::List {
+                    ltype,
+                    mut items,
+                    attributes,
+                    wikidot_explicit_block,
+                    wikidot_marker_head_spawn,
+                    wikidot_unclosed,
+                } = element
+                else {
+                    unreachable!()
+                };
+                if info.continues_prev
+                    && let Some(base_indent) = active_base_indent
+                    && merged
+                        .last()
+                        .is_some_and(|prev| matches!(prev, Element::List { .. }))
+                {
+                    let depth = info.indent.saturating_sub(base_indent);
+                    if (depth > 0 || active_root_type == Some(ltype))
+                        && let Some(prev_list @ Element::List { .. }) = merged.last_mut()
+                        && let Some(ListItem::Elements { elements, .. }) = items.pop()
+                    {
+                        let inserted =
+                            insert_native_list_item(prev_list, depth, ltype, elements);
+                        debug_assert!(inserted);
+                        continue;
+                    }
+                }
+                active_base_indent = Some(info.indent);
+                active_root_type = Some(ltype);
+                merged.push(Element::List {
+                    ltype,
+                    items,
+                    attributes,
+                    wikidot_explicit_block,
+                    wikidot_marker_head_spawn,
+                    wikidot_unclosed,
+                });
+            } else {
+                active_base_indent = None;
+                active_root_type = None;
+                merged.push(element);
+            }
+        }
+        tab.elements = merged;
     }
 }
 

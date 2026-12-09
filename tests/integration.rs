@@ -258,3 +258,6 @@ mod wikidot_opaque_crossings;
 
 #[path = "wikidot_inline_raw_math_regression.rs"]
 mod wikidot_inline_raw_math_regression;
+
+#[path = "wikidot_tier1_toc_math_c07.rs"]
+mod wikidot_tier1_toc_math_c07;

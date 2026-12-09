@@ -78,7 +78,10 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
         source,
         opener_start,
         name,
-        rule.kind == BlockKind::EmbedVideo,
+        matches!(
+            rule.kind,
+            BlockKind::Embed | BlockKind::EmbedVideo | BlockKind::EmbedAudio
+        ),
     ) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

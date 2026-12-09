@@ -346,6 +346,8 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
         } else if rest.starts_with("__") {
             underline = !underline;
             index += 2;
+        } else if rest.starts_with("--]") {
+            index += 3;
         } else if rest.starts_with("--") {
             strikethrough = !strikethrough;
             index += 2;

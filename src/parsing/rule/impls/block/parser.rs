@@ -492,24 +492,23 @@ fn protected_span_end(
     }
 }
 
-pub(crate) fn head_word_never_resolves(block: &BlockRule) -> bool {
+pub(crate) fn head_word_never_resolves(block: &BlockRule, layout: Layout) -> bool {
     matches!(
         block.kind,
         BlockKind::Code
             | BlockKind::Raw
             | BlockKind::Html
-            | BlockKind::Math
             | BlockKind::Module
             | BlockKind::IfTags
             | BlockKind::IfCategory
-    )
+    ) || (block.kind == BlockKind::Math && !layout.legacy())
 }
 
 pub(crate) fn head_seam_forms_block(block: &BlockRule, layout: Layout) -> bool {
     if block.kind == BlockKind::Math {
         return layout.legacy();
     }
-    if head_word_never_resolves(block) {
+    if head_word_never_resolves(block, layout) {
         return false;
     }
     !layout.legacy()
@@ -531,6 +530,7 @@ pub(crate) fn head_seam_forms_block(block: &BlockRule, layout: Layout) -> bool {
                 | BlockKind::Image
                 | BlockKind::Bibliography
                 | BlockKind::Gallery
+                | BlockKind::Embed
                 | BlockKind::EmbedVideo
                 | BlockKind::ListUnordered
                 | BlockKind::ListOrdered
@@ -2084,7 +2084,7 @@ where
         if segment {
             head_seam_forms_block(block, self.settings().layout)
         } else {
-            !head_word_never_resolves(block)
+            !head_word_never_resolves(block, self.settings().layout)
         }
     }
 
@@ -2840,6 +2840,7 @@ where
                         | BlockKind::Div
                         | BlockKind::Collapsible
                         | BlockKind::Table
+                        | BlockKind::TabView
                         | BlockKind::ListUnordered
                         | BlockKind::ListOrdered
                         | BlockKind::ListItem
@@ -6269,6 +6270,11 @@ where
         let walk_start = self.clone();
         let (start, end) = self.get_body_generic(block_rule, |_| Ok(()))?;
         let closer_line_br_prefix = self.take_wikidot_math_closer_line_br_prefix();
+        if self.wikidot_iftags_resolved() {
+            self.set_wikidot_math_closer_line_br_prefix(closer_line_br_prefix);
+            let slice = self.full_text().slice_partial(start, end);
+            return Ok(Cow::Borrowed(slice));
+        }
         let body_start = start.span.start;
         let body_end = end.span.start;
         let mut removals: Vec<(usize, usize)> = Vec::new();

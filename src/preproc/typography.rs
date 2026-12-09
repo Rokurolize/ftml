@@ -1062,6 +1062,11 @@ pub(crate) fn substitute_wikidot_deferring_conditionals(text: &mut String) {
     substitute_wikidot_impl(text, true);
 }
 
+pub(crate) fn substitute_wikidot_after_iftags(text: &mut String) {
+    crate::work::observe_input(text.len());
+    substitute_wikidot_impl(text, false);
+}
+
 fn remove_empty_inline_tokens_in_typography_runs(text: &mut String) {
     if !text.contains("{{}}")
         && !text.contains("****")

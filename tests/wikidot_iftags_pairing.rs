@@ -163,7 +163,7 @@ fn sequential_pairs_pair_independently() {
         render(&format!(
             "[[iftags {T}]]a[[iftags {T}]]b[[/iftags]]c[[iftags {T}]]d[[/iftags]]e"
         )),
-        format!("a[[iftags {T}]]b[[/iftags]]c[[iftags {T}]]de"),
+        format!("a[[iftags {T}]]b[{T}]de"),
     );
 }
 
@@ -297,4 +297,67 @@ fn native_layout_pairs_the_same_way() {
         ),
         "d",
     );
+}
+
+#[test]
+fn refcorr113_iftags_resolves_before_block_and_inline_owners() {
+    assert_eq!(
+        render_layout("[[iftags +missing]][[$[[/iftags]]a+b$]]", &[]),
+        "<p>a+b$]]</p>"
+    );
+    assert_eq!(
+        render_layout(
+            "[[iftags -missing]][[div class=\"d\"]][[/iftags]]\ndivtext\n[[/div]]",
+            &[]
+        ),
+        "<div class=\"d\"><p>divtext</p></div>"
+    );
+    assert_eq!(
+        render_layout("[[iftags -missing]]+ [[/iftags]]Title", &[]),
+        "<h1 id=\"toc0\"><span>Title</span></h1>"
+    );
+    assert_eq!(
+        render_layout("[[iftags -missing]]> [[/iftags]]Quoted", &[]),
+        "<blockquote><p>Quoted</p></blockquote>"
+    );
+    assert_eq!(
+        render_layout("[[iftags -missing]]* [[/iftags]]Item", &[]),
+        "<ul>\n<li>Item</li>\n</ul>"
+    );
+    assert_eq!(
+        render_layout(
+            "[[iftags -missing]]* [[/iftags]]One\n[[iftags -missing]]* [[/iftags]]Two",
+            &[]
+        ),
+        "<ul>\n<li>One</li>\n<li>Two</li>\n</ul>"
+    );
+}
+
+#[test]
+fn refcorr113_iftags_post_expansion_comments_and_unmatched_spec_comments() {
+    assert_eq!(
+        render_layout("[!-- [[iftags +missing]] --]after", &[]),
+        "<p>after</p>"
+    );
+    assert_eq!(
+        render_layout("[[iftags +fruit [!--x--] -component]]KEPT[[/iftags]]", &[]),
+        "<p>[[iftags +fruit -component]]KEPT[[/iftags]]</p>"
+    );
+}
+
+#[test]
+fn refcorr115_comment_slicing_and_opaque_shielding() {
+    assert_eq!(
+        render_layout("[[ma[!-- c --]th]]\nx+1\n[[/math]]", &[]),
+        "<p>[[math]]<br />\nx+1<br />\n[[/math]]</p>"
+    );
+    assert_eq!(
+        render_layout("[[em[!-- c --]bed]]\n<p>x</p>\n[[/embed]]", &[]),
+        "<p>[[embed]]<br />\n&lt;p&gt;x&lt;/p&gt;<br />\n[[/embed]]</p>"
+    );
+    assert_eq!(
+        render_layout("> line1\n  [!-- c --]\n> line2", &[]),
+        "<blockquote><p>line1</p></blockquote><blockquote><p>line2</p></blockquote>"
+    );
+    assert_eq!(render_layout("----\n  [!-- c --]\n----", &[]), "<hr>\n<hr>");
 }

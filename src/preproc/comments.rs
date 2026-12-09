@@ -84,12 +84,20 @@ fn invalid_bracketed_literal_opener(
 }
 
 pub(super) fn substitute_wikidot(text: &mut String) {
+    substitute_wikidot_impl(text, false);
+}
+
+pub(crate) fn substitute_wikidot_after_iftags(text: &mut String) {
+    substitute_wikidot_impl(text, true);
+}
+
+fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
     crate::work::observe_input(text.len());
     if !text.contains("[!--") {
         return;
     }
 
-    elide_comment_only_lines(text);
+    elide_comment_only_lines(text, after_iftags);
     if !text.contains("[!--") {
         return;
     }
@@ -126,7 +134,7 @@ pub(super) fn substitute_wikidot(text: &mut String) {
             continue;
         }
         let (span_start, span_end) = (open, close);
-        if comment_contains_iftags_head(&text[open..close]) {
+        if !after_iftags && comment_contains_iftags_head(&text[open..close]) {
             scan = close;
             continue;
         }
@@ -178,7 +186,7 @@ pub(super) fn substitute_wikidot(text: &mut String) {
 /// after the closer (even a space) keeps the line in place and is left to the
 /// ordinary comment path. Comments that open inside another comment (a closer
 /// written as `[!----]`) are never treated as lines of their own.
-fn elide_comment_only_lines(text: &mut String) {
+fn elide_comment_only_lines(text: &mut String, after_iftags: bool) {
     let literal_regions = CommentLiteralRegions::new(text);
     let block_name_comments = regular_block_name_comment_starts(text);
     let spec_comments = iftags_spec_comment_starts(text);
@@ -213,7 +221,7 @@ fn elide_comment_only_lines(text: &mut String) {
         let Some(close) = comment_close_end(text, close_search, &literal_regions) else {
             break;
         };
-        if comment_contains_iftags_head(&text[open..close])
+        if (!after_iftags && comment_contains_iftags_head(&text[open..close]))
             || has_raw_escape(&text[open..close])
         {
             scan = close;

@@ -48,6 +48,7 @@ mod token;
 mod unmatched_close_scan;
 mod wikidot_block_shapes;
 mod wikidot_collapsible_placement;
+mod wikidot_iftags;
 mod wikidot_text;
 
 mod prelude {
@@ -247,6 +248,59 @@ fn parse_on_current_stack<'r, 't>(
 where
     'r: 't,
 {
+    if settings.layout.legacy() && !tokenization.has_generated() {
+        match self::wikidot_iftags::resolve_wikidot_iftags(
+            tokenization.full_text().inner(),
+            page_info,
+        ) {
+            self::wikidot_iftags::WikidotIftagsResolution::NotApplicable => {}
+            self::wikidot_iftags::WikidotIftagsResolution::Unchanged => {
+                return parse_on_current_stack_inner(
+                    tokenization,
+                    page_info,
+                    settings,
+                    user_info,
+                    max_recursion_depth,
+                    false,
+                );
+            }
+            self::wikidot_iftags::WikidotIftagsResolution::Rewritten(rewritten) => {
+                let owned = crate::tokenize(&rewritten);
+                let (mut tree, errors) = parse_on_current_stack_inner(
+                    &owned,
+                    page_info,
+                    settings,
+                    user_info,
+                    max_recursion_depth,
+                    true,
+                )
+                .into();
+                tree.wikitext_len = tokenization.full_text().len();
+                return ParseOutcome::new(tree.to_owned(), errors);
+            }
+        }
+    }
+    parse_on_current_stack_inner(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        max_recursion_depth,
+        false,
+    )
+}
+
+fn parse_on_current_stack_inner<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+    max_recursion_depth: usize,
+    wikidot_iftags_resolved: bool,
+) -> ParseOutcome<SyntaxTree<'t>>
+where
+    'r: 't,
+{
     match repair_bracket_run_tokenization(tokenization, page_info, settings) {
         Some(repaired) => parse_repaired_tokenization(
             repaired,
@@ -254,6 +308,7 @@ where
             settings,
             user_info,
             max_recursion_depth,
+            wikidot_iftags_resolved,
         ),
         None => {
             if settings.layout.legacy()
@@ -261,12 +316,12 @@ where
             {
                 return parse_with_stripped_footnoteblock(
                     tokenization,
-                    start,
-                    end,
+                    start..end,
                     page_info,
                     settings,
                     user_info,
                     max_recursion_depth,
+                    wikidot_iftags_resolved,
                 );
             }
             if settings.layout.legacy()
@@ -275,12 +330,12 @@ where
             {
                 return parse_with_stripped_single_bracket_footnoteblock(
                     tokenization,
-                    start,
-                    end,
+                    start..end,
                     page_info,
                     settings,
                     user_info,
                     max_recursion_depth,
+                    wikidot_iftags_resolved,
                 );
             }
             parse_and_convert(
@@ -289,6 +344,7 @@ where
                 settings,
                 user_info,
                 max_recursion_depth,
+                wikidot_iftags_resolved,
             )
         }
     }
@@ -374,13 +430,14 @@ fn footnoteblock_head_end(tokens: &[ExtractedToken<'_>], index: usize) -> Option
 
 fn parse_with_stripped_footnoteblock<'r, 't>(
     tokenization: &'r Tokenization<'t>,
-    start: usize,
-    end: usize,
+    span: std::ops::Range<usize>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
+    wikidot_iftags_resolved: bool,
 ) -> ParseOutcome<SyntaxTree<'t>> {
+    let std::ops::Range { start, end } = span;
     let source = tokenization.full_text().inner();
     let stripped = format!("{}{}", &source[..start], &source[end..]);
     let shift = end - start;
@@ -405,9 +462,15 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
         .collect();
     let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
     owned.set_footnote_block_consumed();
-    let (tree, errors) =
-        parse_and_convert(&owned, page_info, settings, user_info, max_recursion_depth)
-            .into();
+    let (tree, errors) = parse_and_convert(
+        &owned,
+        page_info,
+        settings,
+        user_info,
+        max_recursion_depth,
+        wikidot_iftags_resolved,
+    )
+    .into();
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
@@ -463,20 +526,27 @@ fn single_bracket_url_footnoteblock_range(
 
 fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
     tokenization: &'r Tokenization<'t>,
-    start: usize,
-    end: usize,
+    span: std::ops::Range<usize>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
+    wikidot_iftags_resolved: bool,
 ) -> ParseOutcome<SyntaxTree<'t>> {
+    let std::ops::Range { start, end } = span;
     let source = tokenization.full_text().inner();
     let stripped = format!("{}{}", &source[..start], &source[end..]);
     let mut owned = crate::tokenize(&stripped);
     owned.set_footnote_block_consumed();
-    let (tree, errors) =
-        parse_and_convert(&owned, page_info, settings, user_info, max_recursion_depth)
-            .into();
+    let (tree, errors) = parse_and_convert(
+        &owned,
+        page_info,
+        settings,
+        user_info,
+        max_recursion_depth,
+        wikidot_iftags_resolved,
+    )
+    .into();
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
@@ -486,6 +556,7 @@ fn parse_repaired_tokenization<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
+    wikidot_iftags_resolved: bool,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let source: String = repaired.full_text().inner().into();
     let remapped: Vec<ExtractedToken<'_>> = repaired
@@ -498,9 +569,15 @@ fn parse_repaired_tokenization<'r, 't>(
         })
         .collect();
     let owned = crate::tokenize(&source).with_tokens(remapped);
-    let (tree, errors) =
-        parse_and_convert(&owned, page_info, settings, user_info, max_recursion_depth)
-            .into();
+    let (tree, errors) = parse_and_convert(
+        &owned,
+        page_info,
+        settings,
+        user_info,
+        max_recursion_depth,
+        wikidot_iftags_resolved,
+    )
+    .into();
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
@@ -510,6 +587,7 @@ fn parse_and_convert<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
+    wikidot_iftags_resolved: bool,
 ) -> ParseOutcome<SyntaxTree<'t>>
 where
     'r: 't,
@@ -520,6 +598,7 @@ where
         tokenization,
         max_recursion_depth,
         user_info,
+        wikidot_iftags_resolved,
     );
     let result = parsed.result;
     let html_blocks = parsed.html_blocks;
@@ -1703,6 +1782,7 @@ where
         tokenization,
         DEFAULT_MAX_RECURSION_DEPTH,
         user_info,
+        false,
     )
 }
 
@@ -1712,6 +1792,7 @@ fn parse_internal_with_recursion_limit_and_user_info<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     max_recursion_depth: usize,
     user_info: &'r dyn UserInfoResolver,
+    wikidot_iftags_resolved: bool,
 ) -> UnstructuredParseResult<'r, 't>
 where
     'r: 't,
@@ -1723,6 +1804,7 @@ where
         max_recursion_depth,
         user_info,
     );
+    parser.set_wikidot_iftags_resolved(wikidot_iftags_resolved);
 
     debug!("Running parser on {} tokens", tokenization.tokens().len());
     let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());

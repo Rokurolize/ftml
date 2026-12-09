@@ -389,7 +389,7 @@ fn block_for_head_word<'r, 't>(
         || if segment {
             head_seam_forms_block(block, parser.settings().layout)
         } else {
-            !head_word_never_resolves(block)
+            !head_word_never_resolves(block, parser.settings().layout)
         };
     actionable.then_some(block)
 }

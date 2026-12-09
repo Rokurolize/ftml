@@ -152,6 +152,9 @@ fn rewrite_math_iftags<'t>(
     parser: &Parser<'_, 't>,
     math_start: usize,
 ) -> Cow<'t, str> {
+    if parser.wikidot_iftags_resolved() {
+        return trim_wikidot_ascii_cow(formula);
+    }
     let math_end = parser.current().span.start;
     let mut skip_nested_closes = 0_usize;
     let mut pending_outer = if parser.in_wikidot_iftags_span_at(math_start) {

@@ -4690,8 +4690,8 @@ fn container_flattens(element: &Element<'_>) -> bool {
 #[derive(Default)]
 struct SequenceEffects {
     scored_span_opened_at_start: bool,
-    scored_span_opened_unwrapped_at_start: bool,
     scored_span_closed: bool,
+    scored_span_closed_at_start: bool,
     scored_span_closed_anywhere: bool,
     scored_span_content_after: bool,
     scored_span_at_end: bool,
@@ -5189,6 +5189,7 @@ fn lower_root_sequence<'t>(
             let continued_from_paragraph =
                 paragraph_group.is_some() || previous_is_own_chunk_block;
             active.leading_space_moves_out = false;
+            let had_elements = !container.elements().is_empty();
             let effects = lower_sequence(
                 container.elements_mut(),
                 valid,
@@ -5209,7 +5210,9 @@ fn lower_root_sequence<'t>(
             active.pend_all();
             let is_centered_paragraph = paragraph_attributes.get().contains_key("style");
             let joins_previous = !is_centered_paragraph
-                && (previous_scored_close || effects.scored_span_opened_at_start);
+                && (previous_scored_close
+                    || effects.scored_span_opened_at_start
+                    || effects.scored_span_closed_at_start);
 
             if !joins_previous {
                 flush_paragraph_group(&mut output, &mut paragraph_group, false);
@@ -5240,7 +5243,7 @@ fn lower_root_sequence<'t>(
                 ends_at_advanced_table: false,
             });
             group.elements.append(container.elements_mut());
-            if effects.saw_empty_inline_owner
+            if (effects.saw_empty_inline_owner || (is_centered_paragraph && had_elements))
                 && group.elements.is_empty()
                 && !active.drop_empty_inline_owner_paragraph
             {
@@ -6720,7 +6723,7 @@ fn lower_sequence<'t>(
             let definition_term_nested = attributes
                 .remove(WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER)
                 .is_some();
-            let scored_starts_next_physical_line = attributes
+            let _ = attributes
                 .remove(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE)
                 .is_some();
             if scored {
@@ -6770,8 +6773,6 @@ fn lower_sequence<'t>(
                 active.record_open_instance(current);
                 if scored {
                     effects.scored_span_opened_at_start |= at_start;
-                    effects.scored_span_opened_unwrapped_at_start |=
-                        at_start && scored_starts_next_physical_line;
                     *trim_next_break = true;
                 }
             } else if !scored && !head_source.is_empty() {
@@ -6805,6 +6806,7 @@ fn lower_sequence<'t>(
             }
             let scored =
                 resolved.is_some_and(|position| active.scope_is_scored(position));
+            let closed_at_start = output.is_empty() && run.is_empty();
             let empty = !resolved
                 .is_some_and(|position| active.scope_has_content(position))
                 && run.is_empty();
@@ -6923,6 +6925,7 @@ fn lower_sequence<'t>(
             if scored {
                 effects.scored_span_closed = true;
                 effects.scored_span_closed_anywhere = true;
+                effects.scored_span_closed_at_start |= closed_at_start;
                 effects.scored_span_content_after = false;
                 *trim_next_break = true;
             }
@@ -6943,7 +6946,7 @@ fn lower_sequence<'t>(
         {
             let at_start = output.is_empty() && run.is_empty();
             let scored = attributes.remove(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE).is_some();
-            let scored_starts_next_physical_line = attributes
+            let _ = attributes
                 .remove(WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE)
                 .is_some();
             if scored {
@@ -6988,8 +6991,6 @@ fn lower_sequence<'t>(
                 );
                 if scored {
                     effects.scored_span_opened_at_start |= at_start;
-                    effects.scored_span_opened_unwrapped_at_start |=
-                        at_start && scored_starts_next_physical_line;
                     *trim_next_break = true;
                 }
             } else {
@@ -7038,6 +7039,7 @@ fn lower_sequence<'t>(
             }
             let scored =
                 resolved.is_some_and(|position| active.scope_is_scored(position));
+            let closed_at_start = output.is_empty() && run.is_empty();
             let empty = !resolved
                 .is_some_and(|position| active.scope_has_content(position))
                 && run.iter().all(|element| {
@@ -7123,6 +7125,7 @@ fn lower_sequence<'t>(
                 if scored {
                     effects.scored_span_closed = true;
                     effects.scored_span_closed_anywhere = true;
+                    effects.scored_span_closed_at_start |= closed_at_start;
                     effects.scored_span_content_after = false;
                     *trim_next_break = true;
                 }
@@ -10210,6 +10213,7 @@ fn lower_children<'t>(
         }
         let scope_crosses_heading = active.has_active_scope();
         let entry_positions = active.active_positions();
+        let had_elements = !container.elements().is_empty();
         lower_sequence(
             container.elements_mut(),
             valid,
@@ -10241,6 +10245,12 @@ fn lower_children<'t>(
             for position in kill {
                 active.kill_scope(position);
             }
+        }
+        if had_elements && container.elements().is_empty() {
+            container.attributes_mut().insert(
+                crate::tree::WIKIDOT_HEADING_EMPTIED_MARKER,
+                Cow::Borrowed(""),
+            );
         }
         if scope_crosses_heading && !container.elements().is_empty() {
             insert_wikidot_heading_label_span(container.elements_mut());

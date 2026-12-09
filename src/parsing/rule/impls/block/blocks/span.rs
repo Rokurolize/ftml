@@ -197,6 +197,7 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && flag_score
         && !parser.wikidot_alias_has_compatible_close(&BLOCK_SPAN, opener_start)
+        && !wikidot_scored_span_has_close(parser, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -301,6 +302,93 @@ fn parse_fn<'r, 't>(
         success.paragraph_split = paragraph_split;
     }
     result
+}
+
+fn wikidot_scored_span_has_close<'r, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool
+where
+    'r: 't,
+{
+    const CACHE_NAME: &str = "wikidot-scored-span-close";
+    if let Some(outcome) =
+        parser.block_end_scan_outcome((CACHE_NAME, opener_start, false))
+    {
+        return outcome;
+    }
+    let mut scan = parser.clone();
+    let mut owners = vec![opener_start];
+    loop {
+        crate::work::record_work(1);
+        if scan.skip_raw_segment() {
+            continue;
+        }
+        if scan.current().token == Token::LeftComment {
+            let mut comment = scan.clone();
+            if consume_valid_comment(&mut comment).is_ok() {
+                scan.update(&comment);
+                continue;
+            }
+        }
+        match scan.current().token {
+            Token::InputEnd => {
+                let failed: Vec<(usize, bool)> =
+                    owners.into_iter().map(|start| (start, false)).collect();
+                parser.cache_block_end_scan_outcomes(CACHE_NAME, &failed, false);
+                return false;
+            }
+            Token::LeftBlock => {
+                let start = scan.current().span.start;
+                let tail = &scan.full_text().inner()[start..];
+                if tail.len() >= 7
+                    && tail[..7].eq_ignore_ascii_case("[[span_")
+                    && tail.as_bytes().get(7).is_some_and(|byte| {
+                        matches!(byte, b']' | b' ' | b'\t' | b'\r' | b'\n')
+                    })
+                {
+                    owners.push(start);
+                }
+            }
+            Token::LeftBlockEnd => {
+                let mut close = scan.clone();
+                if let Ok(name) = close.get_end_block() {
+                    if name.eq_ignore_ascii_case("span") {
+                        if let Some(resolved) = owners.pop() {
+                            parser.cache_block_end_scan_outcomes(
+                                CACHE_NAME,
+                                &[(resolved, false)],
+                                true,
+                            );
+                        }
+                        if owners.is_empty() {
+                            return true;
+                        }
+                    } else if name.eq_ignore_ascii_case("span_") {
+                        if let Some(resolved) = owners.pop() {
+                            parser.cache_block_end_scan_outcomes(
+                                CACHE_NAME,
+                                &[(resolved, false)],
+                                false,
+                            );
+                        }
+                        if owners.is_empty() {
+                            return false;
+                        }
+                    }
+                    scan.update(&close);
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        if scan.step().is_err() {
+            let failed: Vec<(usize, bool)> =
+                owners.into_iter().map(|start| (start, false)).collect();
+            parser.cache_block_end_scan_outcomes(CACHE_NAME, &failed, false);
+            return false;
+        }
+    }
 }
 
 fn wikidot_span_close_then_simple_table_delimiter_on_same_line(

@@ -661,6 +661,7 @@ pub(crate) fn line_has_unmatched_wikidot_owner_opener(
                     .as_bytes()
                     .get(index + open.len())
                     .is_some_and(|byte| matches!(byte, b']' | b' ' | b'\t' | b'_'))
+                && prefix[index + open.len()..].contains("]]")
         })
         .map(|(index, _)| index)
         .next_back();

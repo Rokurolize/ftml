@@ -1265,7 +1265,9 @@ fn parse_link_location<'r, 't>(
         return Some((LinkLocation::Url(url), LinkType::Freelink));
     }
 
-    if let Some((page, extra)) = url.split_once("/#/") {
+    if let Some((page, extra)) = url.split_once("/#/")
+        && !page.starts_with('/')
+    {
         let mut page_ref = triple_page_ref(page);
         page_ref.extra = Some(format!("#/{extra}"));
         return Some((LinkLocation::Page(page_ref), LinkType::Page));

@@ -119,7 +119,8 @@ fn all_35_live_backed_cases_preserve_gallery_ownership() {
 
         let output = render(source);
         let requirements = gallery_requirements(&output);
-        let expected_count = if inactive.contains(id) {
+        let explicit = id.contains("breaddddd-art-1");
+        let expected_count = if inactive.contains(id) || explicit {
             0
         } else if id == "focused-gallery-corpus-2-doc-wiki-syntax:images" {
             2
@@ -127,6 +128,18 @@ fn all_35_live_backed_cases_preserve_gallery_ownership() {
             1
         };
         assert_eq!(requirements.len(), expected_count, "{id}: {}", output.body);
+        if explicit {
+            assert!(
+                output.body.contains("class=\"gallery-box\""),
+                "{id}: {}",
+                output.body
+            );
+            assert!(
+                output.body.contains("lightbox-jquery.js"),
+                "{id}: {}",
+                output.body
+            );
+        }
         if let Some(requirement) = requirements.first() {
             assert!(requirement.id().starts_with("wj-gallery-"), "{id}");
             assert_eq!(
@@ -136,7 +149,6 @@ fn all_35_live_backed_cases_preserve_gallery_ownership() {
             );
             assert!(!output.body.contains("<script"), "{id}: {}", output.body);
             assert!(!output.body.contains("lightbox"), "{id}: {}", output.body);
-            let explicit = id.contains("breaddddd-art-1");
             assert_eq!(
                 matches!(
                     requirement.gallery().selection(),
@@ -177,7 +189,10 @@ fn gallery_head_and_entry_data_remain_ordered_and_inert() {
         "[[/GALLERY]]",
     );
     let output = render(source);
-    let gallery = gallery_requirements(&output)[0].gallery();
+    let (tree, _errors) = parse(source);
+    let [Element::Gallery(gallery)] = tree.elements.as_slice() else {
+        panic!("expected one Gallery: {:#?}", tree.elements);
+    };
     assert_eq!(
         gallery
             .arguments()
@@ -206,7 +221,24 @@ fn gallery_head_and_entry_data_remain_ordered_and_inert() {
             .collect::<Vec<_>>(),
         ["First", "Second"],
     );
-    assert!(!output.body.contains("example.com"), "{}", output.body);
+    assert!(
+        output.body.contains("class=\"gallery-box\""),
+        "{}",
+        output.body
+    );
+    assert!(
+        output.body.contains("gallery-item thumbnail"),
+        "{}",
+        output.body
+    );
+    assert!(output.body.contains("example.com"), "{}", output.body);
+    assert!(
+        output
+            .body
+            .contains("local--files/test:gallery-evidence/local-image.png"),
+        "{}",
+        output.body
+    );
     assert!(!output.body.contains("javascript:"), "{}", output.body);
     assert_eq!(render_text(source), "");
 }
@@ -252,7 +284,14 @@ fn opener_only_and_first_closer_recovery_preserve_residual_source() {
         "[[/gallery]]",
     );
     let output = render(source);
-    let gallery = gallery_requirements(&output)[0].gallery();
+    let (tree, _errors) = parse(source);
+    let Some(Element::Gallery(gallery)) = tree
+        .elements
+        .iter()
+        .find(|element| matches!(element, Element::Gallery(_)))
+    else {
+        panic!("expected a Gallery: {:#?}", tree.elements);
+    };
     let GallerySelection::Explicit(entries) = gallery.selection() else {
         panic!("expected explicit gallery");
     };
@@ -393,15 +432,24 @@ fn generated_and_runtime_values_cannot_forge_gallery_authority() {
     )
     .expect("authored input");
     let fragment = render_delayed(&input, &SlotBindings::empty());
-    let gallery = fragment
-        .resource_requirements()
-        .iter()
-        .find_map(|requirement| requirement.gallery_requirement())
-        .expect("authored gallery");
-    assert!(matches!(
-        gallery.gallery().selection(),
-        GallerySelection::Explicit(_)
-    ));
+    assert!(
+        fragment
+            .resource_requirements()
+            .iter()
+            .all(|requirement| requirement.gallery_requirement().is_none()),
+        "authored explicit gallery renders its box directly: {}",
+        fragment.body()
+    );
+    assert!(
+        fragment.body().contains("gallery-box"),
+        "{}",
+        fragment.body()
+    );
+    assert!(
+        !fragment.body().contains("wj-gallery"),
+        "{}",
+        fragment.body()
+    );
 
     let source = concat!(
         "[[gallery size=\"thumbnail\"]]\n",
@@ -525,8 +573,152 @@ fn malformed_and_dense_gallery_inputs_remain_bounded() {
         ftml::work_units(),
         ftml::input_bytes(),
     );
-    let gallery = gallery_requirements(&output)[0].gallery();
+    assert_eq!(output.body.matches("gallery-item").count(), 2_048);
+}
+
+#[test]
+fn wikidot_explicit_gallery_renders_gallery_box() {
+    let output = render("[[gallery]]\n: a.png\n[[/gallery]]");
+    assert!(gallery_requirements(&output).is_empty(), "{}", output.body);
+    assert!(!output.body.contains("wj-gallery"), "{}", output.body);
     assert!(
-        matches!(gallery.selection(), GallerySelection::Explicit(entries) if entries.len() == 2_048)
+        output.body.contains("class=\"gallery-box\""),
+        "{}",
+        output.body
+    );
+    assert!(
+        output.body.contains("class=\"gallery-item thumbnail\""),
+        "{}",
+        output.body
+    );
+    assert!(
+        output.body.contains(
+            "https://scp-wiki.wdfiles.com/local--files/test:gallery-evidence/a.png"
+        ),
+        "{}",
+        output.body
+    );
+    assert!(
+        output.body.contains(
+            "https://scp-wiki.wdfiles.com/local--resized-images/test:gallery-evidence/a.png/thumbnail.jpg"
+        ),
+        "{}",
+        output.body
+    );
+    assert!(
+        output
+            .body
+            .contains("class=\"gallery-image-size-thumbnail\""),
+        "{}",
+        output.body
+    );
+    assert!(output.body.contains("class=\"with-lb\""), "{}", output.body);
+    assert!(
+        output.body.contains("lightbox-jquery.js"),
+        "{}",
+        output.body
+    );
+    assert!(output.body.contains(".lightBox()"), "{}", output.body);
+
+    let output =
+        render("[[gallery size=\"small\"]]\n: https://example.com/a.png\n[[/gallery]]");
+    assert!(
+        output.body.contains("gallery-item small"),
+        "{}",
+        output.body
+    );
+    assert!(
+        output.body.contains("gallery-image-size-small"),
+        "{}",
+        output.body
+    );
+    assert!(
+        output.body.contains("href=\"https://example.com/a.png\""),
+        "{}",
+        output.body
+    );
+
+    let output = render("[[gallery]]\n: *https://example.com/a.png\n[[/gallery]]");
+    assert!(
+        output
+            .body
+            .contains("href=\"https://example.com/a.png\" target=\"_blank\""),
+        "{}",
+        output.body
+    );
+
+    let output =
+        render("[[gallery]]\n: a.png link=\"https://example.com\"\n[[/gallery]]");
+    assert!(
+        output.body.contains("href=\"https://example.com\""),
+        "{}",
+        output.body
+    );
+    assert!(
+        output
+            .body
+            .contains("local--resized-images/test:gallery-evidence/a.png/thumbnail.jpg"),
+        "{}",
+        output.body
+    );
+
+    let output = render("[[gallery]]\n: javascript:alert(1)\n[[/gallery]]");
+    assert!(!output.body.contains("javascript:"), "{}", output.body);
+
+    let output = render("[[gallery SIZE=\"small\"]]\n: a.png\n[[/gallery]]");
+    assert!(
+        output.body.contains("gallery-item thumbnail"),
+        "{}",
+        output.body
+    );
+
+    let output = render("[[gallery size=\"SMALL\"]]\n: a.png\n[[/gallery]]");
+    assert!(
+        output.body.contains("gallery-item thumbnail"),
+        "{}",
+        output.body
+    );
+
+    let output = render(
+        "[[gallery]]\n: https://example.com/a.png link=\"https://example.org\"\n[[/gallery]]",
+    );
+    assert!(
+        output.body.contains("href=\"https://example.com/a.png\""),
+        "{}",
+        output.body
+    );
+    assert!(!output.body.contains("example.org"), "{}", output.body);
+
+    let output =
+        render("[[gallery]]\n: a.png link=\"javascript:alert(1)\"\n[[/gallery]]");
+    assert!(output.body.contains("href=\"#\""), "{}", output.body);
+    assert!(!output.body.contains("javascript:"), "{}", output.body);
+
+    let output = render("[[gallery]]\n: /a.png\n[[/gallery]]");
+    assert!(
+        output
+            .body
+            .contains("https://scp-wiki.wdfiles.com/local--files/a.png"),
+        "{}",
+        output.body
+    );
+
+    let output = render("[[gallery]]\n: //a.png\n[[/gallery]]");
+    assert!(
+        output
+            .body
+            .contains("https://scp-wiki.wdfiles.com/local--files//a.png"),
+        "{}",
+        output.body
+    );
+
+    let output =
+        render("[[gallery]]\n: *a.png link=\"https://example.com\"\n[[/gallery]]");
+    assert!(
+        output
+            .body
+            .contains("href=\"https://example.com\" target=\"_blank\""),
+        "{}",
+        output.body
     );
 }

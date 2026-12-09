@@ -81,6 +81,10 @@ impl Random {
         self.generate_hex_id("wj-gallery-")
     }
 
+    pub fn generate_wikidot_gallery_id(&mut self) -> String {
+        format!("gallery-box-{}", self.rng.random_range(10000..1_000_000))
+    }
+
     pub fn generate_social_id(&mut self) -> String {
         self.generate_hex_id("wj-social-")
     }

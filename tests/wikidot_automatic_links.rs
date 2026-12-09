@@ -619,6 +619,29 @@ fn wikidot_email_and_mailto_have_distinct_authority() {
 }
 
 #[test]
+fn rawold_wrapped_url_scheme_keeps_the_following_text_and_markup() {
+    for (source, expected) in [
+        ("``http://``x", "<p>http://x</p>"),
+        (
+            "``http://``community.wikidot.com/forum/c-**12**/bugs-and-problems",
+            "<p>http://community.wikidot.com/forum/c-<strong>12</strong>/bugs-and-problems</p>",
+        ),
+        (
+            "{{``http://``//site-unix-name//.wikidot.com}}",
+            "<p><tt>http://<em>site-unix-name</em>.wikidot.com</tt></p>",
+        ),
+        ("http://``x``y", "<p>http://xy</p>"),
+        ("http://``x``**b**", "<p>http://x<strong>b</strong></p>"),
+        (
+            "``http://x``tail **b**",
+            "<p>http://xtail <strong>b</strong></p>",
+        ),
+    ] {
+        assert_eq!(render(source), expected, "{source:?}");
+    }
+}
+
+#[test]
 fn repeated_automatic_link_boundaries_stay_bounded() {
     let unit = concat!(
         "BEGIN|(http://example.com/path|END) ",

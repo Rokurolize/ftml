@@ -124,6 +124,31 @@ fn adjacent_raw_spans_split_at_their_own_url_closers() {
 }
 
 #[test]
+fn double_at_raw_closes_inside_an_empty_host_url_token() {
+    for (input, expected) in [
+        (
+            "@@http://@@x",
+            "<p><span style=\"white-space: pre-wrap;\">http://</span>x</p>",
+        ),
+        (
+            "@@https://@@**b**",
+            concat!(
+                "<p><span style=\"white-space: pre-wrap;\">https://</span>",
+                "<strong>b</strong></p>",
+            ),
+        ),
+        (
+            "@@http://@@@",
+            "<p><span style=\"white-space: pre-wrap;\">http://</span>@</p>",
+        ),
+    ] {
+        let (html, errors) = render_wikidot(input);
+        assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+        assert_eq!(html, expected, "{input:?}");
+    }
+}
+
+#[test]
 fn repeated_nested_raw_url_delimiters_parse_in_bounded_time() {
     const ROW_COUNT: usize = 4_096;
     let row = "**{{@import url(@<https://scpwiki.com/theme:yossistyle/code/1>@);}}**\n";

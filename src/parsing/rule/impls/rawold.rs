@@ -104,6 +104,78 @@ pub(crate) fn backtick_starts_rawold(parser: &Parser<'_, '_>) -> bool {
     wikidot_code_token_at(parser.full_text().inner(), parser.current().span.start)
 }
 
+pub(crate) fn wikidot_rawold_tail_elements<'r, 't>(
+    parser: &Parser<'r, 't>,
+    tail: &'t str,
+) -> Vec<Element<'t>>
+where
+    'r: 't,
+{
+    let tokenization = crate::tokenize(tail);
+    let (tree, _errors) =
+        crate::parse(&tokenization, parser.page_info(), parser.settings()).into();
+    let owned = tree.to_owned();
+    let mut elements = Vec::new();
+    for element in owned.elements {
+        match element {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                elements.extend(Vec::<Element<'static>>::from(container));
+            }
+            other => elements.push(other),
+        }
+    }
+    elements
+}
+
+fn wikidot_rawold_body_without_code_blocks(body: &str) -> Option<String> {
+    if !body.contains("[[") {
+        return None;
+    }
+    let lower = body.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut output = String::with_capacity(body.len());
+    let mut cursor = 0;
+    let mut removed = false;
+    while let Some(relative) = lower[cursor..].find("\n[[code") {
+        let newline = cursor + relative;
+        let code_start = newline + 1;
+        let after_name = code_start + 6;
+        if !matches!(bytes.get(after_name), Some(b']' | b' ' | b'\t')) {
+            output.push_str(&body[cursor..after_name]);
+            cursor = after_name;
+            continue;
+        }
+        let Some(head_relative) = lower[after_name..].find("]]") else {
+            break;
+        };
+        let head_end = after_name + head_relative + 2;
+        let Some(close_relative) = lower[head_end..].find("\n[[/code") else {
+            break;
+        };
+        let close_newline = head_end + close_relative;
+        let close_name_end = close_newline + 1 + 7;
+        if !matches!(bytes.get(close_name_end), Some(b']' | b' ' | b'\t')) {
+            output.push_str(&body[cursor..close_name_end]);
+            cursor = close_name_end;
+            continue;
+        }
+        let Some(close_head_relative) = lower[close_name_end..].find("]]") else {
+            break;
+        };
+        let close_end = close_name_end + close_head_relative + 2;
+        output.push_str(&body[cursor..newline]);
+        cursor = close_end;
+        removed = true;
+    }
+    if !removed {
+        return None;
+    }
+    output.push_str(&body[cursor..]);
+    Some(output)
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -117,12 +189,33 @@ fn try_consume_fn<'r, 't>(
         .expect("rawold opener check found a closing token");
     let body = &source[body_start..body_end];
     let end = body_end + 2;
+    let mut tail_elements: Vec<Element<'t>> = Vec::new();
     while parser.current().span.start < end {
         if parser.current().token == Token::InputEnd {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
+        let current = parser.current().clone();
+        if current.span.start < end && end < current.span.end {
+            let tail = &source[end..current.span.end];
+            let straddling_token = current.token;
+            parser.step()?;
+            if matches!(straddling_token, Token::Url | Token::UrlStar) {
+                tail_elements = wikidot_rawold_tail_elements(parser, tail);
+            } else if !tail.is_empty() {
+                tail_elements.push(Element::Text(Cow::Owned(tail.to_owned())));
+            }
+            break;
+        }
         parser.step()?;
     }
+    let filtered_body;
+    let body: &str = match wikidot_rawold_body_without_code_blocks(body) {
+        Some(filtered) => {
+            filtered_body = filtered;
+            &filtered_body
+        }
+        None => body,
+    };
     if body.trim().is_empty() {
         return ok!(Elements::None);
     }
@@ -135,11 +228,17 @@ fn try_consume_fn<'r, 't>(
         || body.contains(". . .")
         || !crate::preproc::typography::wikidot_nbsp_space_positions(body).is_empty();
     let text = Cow::Owned(body.to_owned());
-    ok!(if opaque_body {
+    let element = if opaque_body {
         Element::LiteralText(text)
     } else {
         Element::Text(text)
-    })
+    };
+    if tail_elements.is_empty() {
+        return ok!(element);
+    }
+    let mut elements = vec![element];
+    elements.extend(tail_elements);
+    ok!(Elements::Multiple(elements))
 }
 
 #[cfg(test)]

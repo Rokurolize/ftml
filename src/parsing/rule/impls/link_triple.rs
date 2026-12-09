@@ -693,6 +693,13 @@ where
                     }
                 }
                 if !has_close {
+                    let opener_start = parser.current().span.start;
+                    has_close =
+                        crate::wikidot_raw_escape::raw_escapes(&source[opener_start..])
+                            .iter()
+                            .any(|escape| escape.start == 0);
+                }
+                if !has_close {
                     if alternate {
                         no_alt_raw_close = true;
                     } else {

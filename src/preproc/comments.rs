@@ -298,7 +298,13 @@ fn has_raw_escape(comment: &str) -> bool {
         }
         cursor = end;
     }
-    false
+    if crate::wikidot_raw_escape::raw_escapes(comment)
+        .iter()
+        .any(|escape| comment[escape.start..].starts_with("@<"))
+    {
+        return true;
+    }
+    !crate::wikidot_raw_escape::rawold_escapes(comment).is_empty()
 }
 
 /// `,,[!-- c --],,` is a subscript whose body is only a comment. Live drops

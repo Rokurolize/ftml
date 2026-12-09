@@ -2,6 +2,7 @@ name: Format and per-PR checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -39,6 +40,7 @@ jobs:
         run: python3 -m unittest scripts/check_agent_text_test.py
 
   verification-formal:
+    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -95,6 +97,7 @@ jobs:
         run: python3 -m unittest scripts/check_pr_evidence_test.py
 
   cargo-target-policy:
+    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -102,12 +105,14 @@ jobs:
       - run: python3 -m unittest scripts/check_cargo_target_policy_test.py
 
   workflow-concurrency-policy:
+    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: python3 -m unittest scripts/check_workflow_concurrency_test.py
 
   parity-metadata:
+    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -144,6 +149,7 @@ jobs:
         run: python3 -m unittest scripts/check_parity_metadata_test.py
 
   fmt:
+    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

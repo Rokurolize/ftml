@@ -692,9 +692,14 @@ where
         parser.step()?;
     }
 
-    let following_block_opens = parser.current().token == Token::LeftBlock
+    let following_block = if parser.current().token == Token::LeftBlock
         && parser.current().span.start == end
-        && wikidot_following_block_opens(parser);
+    {
+        wikidot_following_block(parser)
+    } else {
+        WikidotFollowingBlock::None
+    };
+    let following_block_opens = following_block != WikidotFollowingBlock::None;
     let angle_run_absorbed =
         !following_block_opens && wikidot_angle_run_absorbed(parser, source, end);
     let mut adjacent_residue = None;
@@ -749,7 +754,7 @@ where
             | Token::RightLink
     ) || suffix.is_some()
         || declined_triple_link
-        || following_block_opens
+        || following_block == WikidotFollowingBlock::Boundary
         || stopped_before_inline_link
         || stopped_before_rawold
         || wikidot_wrapper_final_body_close(parser, source, end)
@@ -994,16 +999,48 @@ where
     parser.current().token == Token::LeftBlock && parser.current().span.start == end
 }
 
-fn wikidot_following_block_opens<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum WikidotFollowingBlock {
+    None,
+    SuppressedInline,
+    Boundary,
+}
+
+fn wikidot_following_block<'r, 't>(parser: &mut Parser<'r, 't>) -> WikidotFollowingBlock
 where
     'r: 't,
 {
     let state = parser.get_mutable_state();
     let mut probe = parser.clone();
-    let opens = super::block::RULE_BLOCK.try_consume(&mut probe).is_ok();
+    let outcome = match super::block::RULE_BLOCK.try_consume(&mut probe) {
+        Ok(result) => {
+            let suppressed = match &result.item {
+                Elements::None => true,
+                Elements::Single(element) => matches!(element, Element::Delayed(_)),
+                Elements::Multiple(elements) => elements
+                    .iter()
+                    .all(|element| matches!(element, Element::Delayed(_))),
+            };
+            let boundary_after = matches!(
+                probe.current().token,
+                Token::Whitespace
+                    | Token::InputEnd
+                    | Token::LineBreak
+                    | Token::ParagraphBreak
+                    | Token::RightBlock
+                    | Token::RightLink
+            );
+            if suppressed && !boundary_after {
+                WikidotFollowingBlock::SuppressedInline
+            } else {
+                WikidotFollowingBlock::Boundary
+            }
+        }
+        Err(_) => WikidotFollowingBlock::None,
+    };
     drop(probe);
     parser.reset_mutable_state(state);
-    opens
+    outcome
 }
 
 fn url_with_leading_host_control<'t>(raw: Cow<'t, str>) -> Cow<'t, str> {
@@ -1640,6 +1677,54 @@ mod tests {
                 "<span style=\"text-decoration: line-through;\"><a href=\"https://example.com/a\">https://example.com/a</a></span>-."
             ),
             "run-suffix paragraph missing from {html}"
+        );
+    }
+
+    #[test]
+    fn wikidot_url_before_suppressed_inline_iftags_keeps_trailing_dash() {
+        use crate::render::Render;
+
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec![cow!("present")];
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render_case = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        assert_eq!(
+            render_case(
+                "https://example.com/a-[[iftags +missing]]\nhidden\n[[/iftags]]-tail"
+            ),
+            "<p><a href=\"https://example.com/a-\">https://example.com/a-</a>-tail</p>",
+        );
+        assert_eq!(
+            render_case("https://example.com/a-[[iftags +missing]]\nhidden\n[[/iftags]]"),
+            "<p><a href=\"https://example.com/a\">https://example.com/a</a>-</p>",
+        );
+        let visible = render_case(
+            "https://example.com/a-[[iftags +present]]\nvisible\n[[/iftags]]-tail",
+        );
+        assert!(
+            visible
+                .contains("<a href=\"https://example.com/a\">https://example.com/a</a>-"),
+            "{visible}",
+        );
+        let footnote =
+            render_case("http://example.com/a.png,[[footnote]]hi[[/footnote]]");
+        assert!(
+            footnote.contains(
+                "<a href=\"http://example.com/a.png\">http://example.com/a.png</a>,<sup"
+            ),
+            "{footnote}",
         );
     }
 }

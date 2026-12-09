@@ -108,16 +108,20 @@ fn parse_with_wikidot_boundary<'r, 't>(
         match body_probe.get_body_text(&BLOCK_MODULE) {
             Ok(body) => {
                 if body.chars().all(char::is_whitespace) {
-                    let mut next_probe = parser.clone();
-                    if let Ok(css) =
-                        get_css_body_text_after_skipping_end_blocks(&mut next_probe, 1)
-                    {
-                        parser.update(&next_probe);
-                        return success_value(
-                            css_module_output(css, show),
-                            Vec::new(),
-                            false,
-                        );
+                    if body.is_empty() {
+                        let mut next_probe = parser.clone();
+                        if let Ok(css) = get_css_body_text_after_skipping_end_blocks(
+                            &mut next_probe,
+                            1,
+                        ) && wikidot_module_head_offsets(&css).is_empty()
+                        {
+                            parser.update(&next_probe);
+                            return success_value(
+                                css_module_output(css, show),
+                                Vec::new(),
+                                false,
+                            );
+                        }
                     }
                     parser.mark_wikidot_module_line_vanished();
                     let _ = get_css_body_text(parser)?;
@@ -914,5 +918,51 @@ mod tests {
             hidden_output.styles,
             vec![".r5-show{color:green}".to_owned()],
         );
+    }
+
+    #[test]
+    fn wikidot_whitespace_only_css_body_keeps_closer_literal_without_swallowing_next() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for source in [
+            "[[module CSS]]\n\n[[/module]]\nx{}\n[[/module]]",
+            "[[module CSS]]\n   \n[[/module]]\nx{}\n[[/module]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let output = HtmlRender.render(&tree, &page_info, &settings);
+
+            assert_eq!(
+                output.body, "<p>[[/module]]<br />\nx{}<br />\n[[/module]]</p>",
+                "{source:?}",
+            );
+            assert!(output.styles.is_empty(), "{source:?}");
+        }
+
+        let zero_byte_then_css = "[[module CSS]]\n[[/module]]\n[[module CSS]]\n.kept { color: blue; }\n[[/module]]";
+        let tokenization = crate::tokenize(zero_byte_then_css);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(output.styles, vec![".kept{color:#00f}".to_owned()]);
+
+        let zero_byte_then_body =
+            "[[module CSS]]\n[[/module]]\n.kept { color: red; }\n[[/module]]";
+        let tokenization = crate::tokenize(zero_byte_then_body);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(output.body.is_empty(), "{}", output.body);
+        assert_eq!(output.styles.len(), 1);
+
+        let inline_head_then_after = "[[module CSS show=\"head\"]]x{}[[/module]]\nAFTER";
+        let tokenization = crate::tokenize(inline_head_then_after);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(output.body, "<p>AFTER</p>");
+        assert!(output.styles.is_empty());
     }
 }

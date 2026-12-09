@@ -397,6 +397,22 @@ impl<'t> Arguments<'t> {
         self.bare.insert(argument_key);
     }
 
+    pub(crate) fn map_values(
+        &mut self,
+        mut transform: impl FnMut(&str) -> Option<String>,
+    ) {
+        for value in self.inner.values_mut() {
+            if let Some(updated) = transform(value.as_ref()) {
+                *value = Cow::Owned(updated);
+            }
+        }
+        for argument in &mut self.raw {
+            if let Some(updated) = transform(argument.value.as_ref()) {
+                argument.value = Cow::Owned(updated);
+            }
+        }
+    }
+
     /// Whether the quoted value of `key` evaluated to empty because it held
     /// complete raw inline markup, which live serializes as `key=""`.
     pub(crate) fn is_explicit_empty(&self, key: &str) -> bool {

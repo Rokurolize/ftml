@@ -120,3 +120,56 @@ fn wikijump_image_srcs_keep_absolute_wjfiles_urls() {
         "{html}",
     );
 }
+
+#[test]
+fn wikidot_image_crossline_empty_raw_matches_refcorr121() {
+    assert_eq!(
+        render(
+            "[[image http://e/\n@@\n@@]]",
+            Layout::Wikidot,
+            "sandbox",
+            ""
+        ),
+        r#"<img src="http://e/" alt=" " class="image">"#,
+    );
+    assert_eq!(
+        render(
+            "[[image http://e/\n@@\n@@ width=\"100\"]]",
+            Layout::Wikidot,
+            "sandbox",
+            "",
+        ),
+        r#"<img src="http://e/" width="100" alt=" " class="image">"#,
+    );
+    assert_eq!(
+        render(
+            "[[f<image http://e/\n@@\n@@]]",
+            Layout::Wikidot,
+            "sandbox",
+            "",
+        ),
+        r#"<div class="image-container floatleft"><img src="http://e/" alt=" " class="image"></div>"#,
+    );
+    assert_eq!(
+        render(
+            "[[image http://e/a@@\n@@b]]",
+            Layout::Wikidot,
+            "sandbox",
+            "",
+        ),
+        r#"<img src="http://e/a%20b" alt="a b" class="image">"#,
+    );
+    assert_eq!(
+        render("[[image foo.png\n@@\n@@]]", Layout::Wikidot, "sandbox", "",),
+        r#"<a href="/local--files//foo.png%20"><img src="/local--resized-images//foo.png%20/medium.jpg" alt="foo.png " class="image"></a>"#,
+    );
+    assert_eq!(
+        render(
+            "[[image http://e/a.png alt=\"x@@\n@@y\" link=\"http://e/x@@\n@@y\"]]",
+            Layout::Wikidot,
+            "sandbox",
+            "",
+        ),
+        r#"<a href="http://e/x%20y"><img src="http://e/a.png" alt="x y" class="image"></a>"#,
+    );
+}

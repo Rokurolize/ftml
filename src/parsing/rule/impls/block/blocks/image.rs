@@ -76,7 +76,7 @@ fn parse_fn<'r, 't>(
         _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
     };
 
-    let (source, source_prefix_is_url, mut arguments) =
+    let (mut source, source_prefix_is_url, mut arguments) =
         if parser.settings().layout.legacy() {
             let mut probe = parser.clone();
             match probe.get_head_field_map_wikidot(&BLOCK_IMAGE, in_head) {
@@ -116,13 +116,39 @@ fn parse_fn<'r, 't>(
         // A complete raw inline construct anywhere in the opener head makes
         // live reject the image block, leaving the whole opener literal.
         let head_end = parser.current().span.start;
-        if parser
-            .raw_escapes()
-            .iter()
-            .any(|escape| escape.start >= opener_start && escape.end <= head_end)
-        {
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        let head_text = &parser.full_text().inner()[opener_start..head_end];
+        match scan_wikidot_crossline_raws(head_text) {
+            CrosslineRawScan::NonEmptyRaw => {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            CrosslineRawScan::Flattened(flattened_head) => {
+                if !crate::wikidot_raw_escape::raw_escapes(&flattened_head).is_empty() {
+                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                }
+            }
+            CrosslineRawScan::Unchanged => {
+                if parser
+                    .raw_escapes()
+                    .iter()
+                    .any(|escape| escape.start >= opener_start && escape.end <= head_end)
+                {
+                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                }
+            }
         }
+        match scan_wikidot_crossline_raws(&source) {
+            CrosslineRawScan::Unchanged => {}
+            CrosslineRawScan::Flattened(flattened) => {
+                source = Cow::Owned(flattened);
+            }
+            CrosslineRawScan::NonEmptyRaw => {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+        }
+        arguments.map_values(|value| match scan_wikidot_crossline_raws(value) {
+            CrosslineRawScan::Flattened(flattened) => Some(flattened),
+            CrosslineRawScan::Unchanged | CrosslineRawScan::NonEmptyRaw => None,
+        });
     }
     let (link, target) = if parser.settings().layout.legacy() {
         match arguments.get("link") {
@@ -209,6 +235,65 @@ fn parse_fn<'r, 't>(
     };
 
     success_elements(element)
+}
+
+enum CrosslineRawScan {
+    Unchanged,
+    Flattened(String),
+    NonEmptyRaw,
+}
+
+fn scan_wikidot_crossline_raws(text: &str) -> CrosslineRawScan {
+    if !text.contains("@@") || !text.contains('\n') {
+        return CrosslineRawScan::Unchanged;
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut changed = false;
+    while i < bytes.len() {
+        if bytes[i] != b'@' {
+            let next = text[i..].find('@').map_or(bytes.len(), |rel| i + rel);
+            out.push_str(&text[i..next]);
+            i = next;
+            continue;
+        }
+        let mut j = i;
+        while j < bytes.len() && bytes[j] == b'@' {
+            j += 1;
+        }
+        let run = j - i;
+        if (run == 2 || run == 3)
+            && let Some(rel_close) = text[j..].find("@@")
+        {
+            let close = j + rel_close;
+            let mut k = close;
+            while k < bytes.len() && bytes[k] == b'@' {
+                k += 1;
+            }
+            let close_run = k - close;
+            let body = &text[j..close];
+            if body.ends_with('\n') && body.bytes().filter(|&b| b == b'\n').count() == 1 {
+                if body == "\n" {
+                    out.push(' ');
+                    for _ in 2..close_run {
+                        out.push('@');
+                    }
+                    i = k;
+                    changed = true;
+                    continue;
+                }
+                return CrosslineRawScan::NonEmptyRaw;
+            }
+        }
+        out.push_str(&text[i..j]);
+        i = j;
+    }
+    if changed {
+        CrosslineRawScan::Flattened(out)
+    } else {
+        CrosslineRawScan::Unchanged
+    }
 }
 
 fn raw_image_head<'t>(
@@ -1796,6 +1881,76 @@ mod tests {
                 "<a href=\"javascript:;\"><img src=\"https://example.com/b.png\" alt=\"b.png\" class=\"image\"></a><br />\n",
                 "<a href=\"https://example.com/go\" target=\"_blank\"><img src=\"https://example.com/c.png\" alt=\"c.png\" class=\"image\"></a>",
             ),
+        );
+    }
+
+    #[test]
+    fn wikidot_image_crossline_raw_flattening_and_rejection() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let tokenization = crate::tokenize(input);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        assert_eq!(
+            render("[[image http://e/\n@@\n@@]]"),
+            r#"<img src="http://e/" alt=" " class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/\n@@\n@@ width=\"100\"]]"),
+            r#"<img src="http://e/" width="100" alt=" " class="image">"#,
+        );
+        assert_eq!(
+            render("[[f<image http://e/\n@@\n@@]]"),
+            r#"<div class="image-container floatleft"><img src="http://e/" alt=" " class="image"></div>"#,
+        );
+        assert_eq!(
+            render("[[image http://e/@@\n@@]]"),
+            r#"<img src="http://e/" alt=" " class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/a@@\n@@b]]"),
+            r#"<img src="http://e/a%20b" alt="a b" class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/\n@@\n@@@]]"),
+            r#"<img src="http://e/%20@" alt=" @" class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/\n@@@\n@@]]"),
+            r#"<img src="http://e/" alt=" " class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/\n@@\n@@\n@@\n@@]]"),
+            r#"<img src="http://e/" alt=" " class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/a.png\n@@\n@@]]"),
+            r#"<img src="http://e/a.png" alt="a.png " class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/a.png alt=\"x@@\n@@y\"]]"),
+            r#"<img src="http://e/a.png" alt="x y" class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/a.png title=\"x@@\n@@y\"]]"),
+            r#"<img src="http://e/a.png" title="x y" alt="a.png" class="image">"#,
+        );
+        assert_eq!(
+            render("[[image http://e/a.png link=\"http://e/x@@\n@@y\"]]"),
+            r#"<a href="http://e/x%20y"><img src="http://e/a.png" alt="a.png" class="image"></a>"#,
+        );
+        assert_eq!(
+            render("[[image http://e/\n@@x\n@@]]"),
+            "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n<span style=\"white-space: pre-wrap;\">x</span> ]]</p>",
+        );
+        assert_eq!(
+            render("[[image http://e/ @@\n@@]]"),
+            r#"<img src="http://e/" alt="e" class="image">"#,
         );
     }
 }

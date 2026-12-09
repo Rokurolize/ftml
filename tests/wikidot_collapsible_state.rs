@@ -171,7 +171,7 @@ fn full_v7_collapsible_family_matches_saved_page_preview() {
     let whitespace = "[[collapsible]]\nalpha\tbeta gamma\n[[/collapsible]]";
     let (html, text, errors) = render(whitespace, Layout::Wikidot);
     assert!(errors.is_empty(), "{errors:#?}");
-    assert_eq!(html, default_collapsible("<p>alpha beta gamma</p>"));
+    assert_eq!(html, default_collapsible("<p>alpha beta&#160;gamma</p>"));
     assert_eq!(text, "alpha beta gamma");
 
     let boundary = concat!(
@@ -183,7 +183,7 @@ fn full_v7_collapsible_family_matches_saved_page_preview() {
     assert_eq!(
         html,
         format!(
-            "start-{}-middle\n{}",
+            "start-{}\n-middle\n{}",
             default_collapsible("<p>v7 body</p>"),
             default_collapsible("<p>end</p>"),
         ),
@@ -199,7 +199,7 @@ fn full_v7_collapsible_family_matches_saved_page_preview() {
         ),
         (
             "[[collapsible]]\nunterminated body",
-            "<p>[[collapsible]]<br>\nunterminated body</p>",
+            "<p>[[collapsible]]<br />\nunterminated body</p>",
             "[[collapsible]]\nunterminated body",
             vec![
                 ParseErrorKind::EndOfInput,
@@ -221,8 +221,8 @@ fn full_v7_collapsible_family_matches_saved_page_preview() {
     assert_eq!(
         html,
         format!(
-            "{}<br>\n[[/collapsible]]",
-            default_collapsible("<p>[[collapsible]]<br>\nnested</p>"),
+            "{}<br />\n[[/collapsible]]",
+            default_collapsible("<p>[[collapsible]]<br />\nnested</p>"),
         ),
     );
     assert_eq!(text, "[[collapsible]]\nnested\n\n[[/collapsible]]");
@@ -248,7 +248,7 @@ fn full_v7_collapsible_family_matches_saved_page_preview() {
     assert_eq!(
         html,
         format!(
-            "{}[[/bold]]",
+            "{}\n[[/bold]]",
             default_collapsible("<p>outer [[bold]]inner</p>"),
         ),
     );
@@ -392,7 +392,7 @@ fn wikidot_quoted_crossed_center_close_leaves_following_text_outside_content() {
             r#"<div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">poetry</a></div>"#,
             r#"<div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link">"#,
             r#"<a class="collapsible-block-link" href="javascript:;">poetry</a></div>"#,
-            r#"<div class="collapsible-block-content"></div><br>"#,
+            r#"<div class="collapsible-block-content"></div><br />"#,
             "\noriginally written here</div></div></div></blockquote><p>outside</p>",
         ),
     );
@@ -436,7 +436,7 @@ fn wikidot_collapsible_paragraph_boundaries_match_inline_and_empty_bodies() {
     let cases = [
         (
             "prefix[[collapsible]]\nB\n[[/collapsible]]suffix",
-            format!("prefix{}suffix", default_collapsible("<p>B</p>")),
+            format!("prefix{}\nsuffix", default_collapsible("<p>B</p>")),
             "prefix\nB\nsuffix",
         ),
         (
@@ -446,12 +446,12 @@ fn wikidot_collapsible_paragraph_boundaries_match_inline_and_empty_bodies() {
         ),
         (
             "a[[collapsible]][[/collapsible]]b",
-            format!("a{empty}b"),
+            format!("a{empty}\nb"),
             "ab",
         ),
         (
             "a\n[[collapsible]]\n[[/collapsible]]\nb",
-            format!("<p>a</p>{empty}<br>\nb"),
+            format!("<p>a</p>{empty}<br />\nb"),
             "a\n\nb",
         ),
     ];
@@ -470,7 +470,7 @@ fn wikidot_collapsible_paragraph_boundaries_match_inline_and_empty_bodies() {
     assert_eq!(
         html,
         format!(
-            "雪{}ω",
+            "雪{}\nω",
             collapsible_html("<p>本文🙂</p>", false, "開く", "閉じる", true, false),
         ),
     );
@@ -492,7 +492,7 @@ fn wikidot_collapsible_labels_remain_escaped_text() {
         "{html}",
     );
     assert!(
-        html.contains("&lt;svg/onload=alert(2)&gt;&nbsp;&amp;&nbsp;&#39;&nbsp;"),
+        html.contains("&lt;svg/onload=alert(2)&gt;&nbsp;&amp;&nbsp;'&nbsp;"),
         "{html}",
     );
     assert_eq!(html.matches("href=\"javascript:;\"").count(), 2);

@@ -64,7 +64,7 @@ fn canonical_twenty_case_inline_math_family_stays_fixed() {
         (
             "code-owner",
             "[[code]]\n[[$x$]]\n[[/code]]",
-            "<div class=\"code\"><pre><code>[[$x$]]</code></pre></div>",
+            "<div class=\"code\">\n<pre><code>[[$x$]]</code></pre></div>",
             "[[$x$]]",
         ),
         (

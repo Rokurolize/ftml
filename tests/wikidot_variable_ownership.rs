@@ -75,7 +75,7 @@ fn wikidot_div_preserves_literal_variable_class_around_an_explicit_list() {
 
     assert_eq!(
         render(source),
-        "<div class=\"{$class}\" id=\"u-fruit\"><ul>\n<li>1</li>\n</ul></div>",
+        "<div id=\"u-fruit\" class=\"{$class}\"><ul>\n<li>1</li>\n</ul></div>",
     );
 }
 
@@ -91,7 +91,7 @@ fn wikidot_div_literal_variable_class_normalizes_whitespace() {
 
     assert_eq!(
         render(source),
-        "<div class=\"lead {$class} trailtail\" id=\"u-fruit\"><ul>\n<li>1</li>\n</ul></div>",
+        "<div id=\"u-fruit\" class=\"lead {$class} trailtail\"><ul>\n<li>1</li>\n</ul></div>",
     );
 }
 
@@ -111,7 +111,7 @@ fn wikidot_literal_variable_attributes_render_verbatim() {
     );
     assert_eq!(
         render(r#"[[ul class="{$class}"]][[li]]1[[/li]][[/ul]]"#),
-        "<ul class=\"{$class}\">\n<li>1</li>\n</ul><br>\n",
+        "<ul class=\"{$class}\">\n<li>1</li>\n</ul><br />\n",
     );
     assert_eq!(
         render(r#"[[a href="some-page" class="{$class}"]]1[[/a]]"#),

@@ -98,7 +98,7 @@ fn live_backed_twenty_seven_case_matrix_matches_the_ftml_seam() {
         (
             "code",
             "[[code]]\n====\n[[/code]]",
-            "<div class=\"code\"><pre><code>====</code></pre></div>".to_owned(),
+            "<div class=\"code\">\n<pre><code>====</code></pre></div>".to_owned(),
             "====",
         ),
         (

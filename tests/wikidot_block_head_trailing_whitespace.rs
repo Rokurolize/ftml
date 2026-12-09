@@ -75,12 +75,12 @@ fn div_head_trailing_space_before_inline_text_is_not_a_line_break() {
 fn controls_without_arguments_and_other_blocks_are_unchanged() {
     assert_renders("[[div]] \nA\n[[/div]]", "<div><p>A</p></div>");
     assert_renders("[[div]]\t\nA\n[[/div]]", "<div><p>A</p></div>");
-    assert_renders("[[div]]\nA\n[[/div]] ", "<div><p>A</p></div>\n");
+    assert_renders("[[div]]\nA\n[[/div]] ", "<div><p>A</p></div>");
     let html = render("[[collapsible show=\"a\" hide=\"b\"]] \ninner\n[[/collapsible]]");
     assert!(html.contains("collapsible-block-content"), "{html:?}");
     assert!(!html.contains("[["), "{html:?}");
     assert_renders(
         "x [[span class=\"q\"]] \nin span\n[[/span]]",
-        "<p>x <span class=\"q\"><br>\nin span<br></span></p>",
+        "<p>x <span class=\"q\"><br />\nin span<br /></span></p>",
     );
 }

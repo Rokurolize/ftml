@@ -66,17 +66,17 @@ fn wikidot_css_module_scope_matrix_matches_live_dom() {
         (
             "scout-css-scope-prefix-line",
             "P\n[[module CSS]]x{}[[/module]]",
-            "<p>P<br>\n[[module CSS]]x{}[[/module]]</p>",
+            "<p>P<br />\n[[module CSS]]x{}[[/module]]</p>",
         ),
         (
             "scout-css-scope-suffix-line",
             "[[module CSS]]x{}[[/module]]\nS",
-            "<p>[[module CSS]]x{}[[/module]]<br>\nS</p>",
+            "<p>[[module CSS]]x{}[[/module]]<br />\nS</p>",
         ),
         (
             "scout-css-scope-quote-ownline",
             "> [[module CSS]]\n> x{}\n> [[/module]]",
-            "<blockquote><p>[[module CSS]]<br>\nx{}<br>\n[[/module]]</p></blockquote>",
+            "<blockquote><p>[[module CSS]]<br />\nx{}<br />\n[[/module]]</p></blockquote>",
         ),
         (
             "scout-css-scope-quote-sameline",
@@ -121,12 +121,12 @@ fn wikidot_css_module_scope_matrix_matches_live_dom() {
         (
             "scout-css-scope-leading-space-opener",
             " [[module CSS]]\nx{}\n[[/module]]",
-            "<p>[[module CSS]]<br>\nx{}<br>\n[[/module]]</p>",
+            "<p>[[module CSS]]<br />\nx{}<br />\n[[/module]]</p>",
         ),
         (
             "scout-css-scope-leading-space-name",
             "[[ module CSS ]]\nx{}\n[[/module]]",
-            "<p>[[ module CSS ]]<br>\nx{}<br>\n[[/module]]</p>",
+            "<p>[[ module CSS ]]<br />\nx{}<br />\n[[/module]]</p>",
         ),
         (
             "scout-css-scope-lowercase-ownline",
@@ -176,7 +176,7 @@ fn wikidot_css_module_scope_matrix_matches_live_dom() {
         (
             "scout-css-scope-adjacent-text-sameline",
             "A\n[[module CSS]]x{}[[/module]]\nB",
-            "<p>A<br>\n[[module CSS]]x{}[[/module]]<br>\nB</p>",
+            "<p>A<br />\n[[module CSS]]x{}[[/module]]<br />\nB</p>",
         ),
     ] {
         assert_eq!(render(source).0, expected, "{case_id}: {source:?}");

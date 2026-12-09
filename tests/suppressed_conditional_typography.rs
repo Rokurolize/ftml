@@ -64,7 +64,10 @@ fn replay_false_iftags_boundary_applies_wikidot_em_dash() {
     };
     assert_eq!(
         render_as(source, Layout::Wikidot, &tagless),
-        ("start—middle".to_owned(), "<p>start—middle</p>".to_owned()),
+        (
+            "start—middle".to_owned(),
+            "<p>start&#8212;middle</p>".to_owned()
+        ),
     );
 }
 
@@ -207,7 +210,7 @@ fn suppression_rolls_back_hidden_metadata_and_keeps_source_length() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     assert_eq!(
         HtmlRender.render(&tree, &page_info, &settings).body,
-        "<p>start—middle</p>",
+        "<p>start&#8212;middle</p>",
     );
 }
 

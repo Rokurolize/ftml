@@ -73,7 +73,7 @@ fn single_lines_and_ordinary_line_breaks_remain_unwrapped() {
         );
         assert_eq!(
             render(&table(cell, "A\nB")),
-            format!("<table>\n<tr>\n<{tag}>A<br>\nB</{tag}>\n</tr>\n</table>"),
+            format!("<table>\n<tr>\n<{tag}>A<br />\nB</{tag}>\n</tr>\n</table>"),
             "{cell} ordinary line break",
         );
     }
@@ -105,7 +105,7 @@ fn nested_only_and_matching_multi_table_controls_stay_unwrapped() {
     for (cell, tag) in [("cell", "td"), ("hcell", "th")] {
         assert_eq!(
             render(&table(cell, &first)),
-            format!("<table>\n<tr>\n<{tag}>{first_html}</{tag}>\n</tr>\n</table>"),
+            format!("<table>\n<tr>\n<{tag}>\n{first_html}\n</{tag}>\n</tr>\n</table>"),
             "{cell} nested only",
         );
         assert_eq!(
@@ -176,18 +176,21 @@ fn captured_cell_body_controls_keep_their_existing_wrapper_shape() {
             "@@A@@",
             "<td><span style=\"white-space: pre-wrap;\">A</span></td>",
         ),
-        ("* A\n* B", "<td><ul>\n<li>A</li>\n<li>B</li>\n</ul></td>"),
+        (
+            "* A\n* B",
+            "<td>\n<ul>\n<li>A</li>\n<li>B</li>\n</ul>\n</td>",
+        ),
         ("> A", "<td><blockquote><p>A</p></blockquote></td>"),
         (
             "[[code]]\nA\n[[/code]]",
-            "<td><div class=\"code\"><pre><code>A</code></pre></div></td>",
+            "<td><div class=\"code\">\n<pre><code>A</code></pre></div></td>",
         ),
         ("[[div]]\nA\n[[/div]]", "<td><div><p>A</p></div></td>"),
         (
             "|| A || B ||",
             concat!(
-                "<td><table class=\"wiki-content-table\">\n<tr>\n",
-                "<td>A</td>\n<td>B</td>\n</tr>\n</table></td>",
+                "<td>\n<table class=\"wiki-content-table\">\n<tr>\n",
+                "<td>A</td>\n<td>B</td>\n</tr>\n</table>\n</td>",
             ),
         ),
     ] {

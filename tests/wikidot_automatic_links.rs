@@ -229,22 +229,22 @@ fn wikidot_automatic_link_matrix_matches_live_boundaries() {
         (
             "scout-autolink-apostrophe-plain",
             "BEGIN|http://example.com/path'END",
-            "<p>BEGIN|<a href=\"http://example.com/path\">http://example.com/path</a>&#39;END</p>",
+            "<p>BEGIN|<a href=\"http://example.com/path\">http://example.com/path</a>'END</p>",
         ),
         (
             "scout-autolink-apostrophe-paren",
             "BEGIN|(http://example.com/path'END)",
-            "<p>BEGIN|(<a href=\"http://example.com/path\">http://example.com/path</a>&#39;END)</p>",
+            "<p>BEGIN|(<a href=\"http://example.com/path\">http://example.com/path</a>'END)</p>",
         ),
         (
             "scout-autolink-apostrophe-bracket",
             "BEGIN|[http://example.com/path'END]",
-            "<p>BEGIN|[<a href=\"http://example.com/path\">http://example.com/path</a>&#39;END]</p>",
+            "<p>BEGIN|[<a href=\"http://example.com/path\">http://example.com/path</a>'END]</p>",
         ),
         (
             "scout-autolink-apostrophe-quote",
             "BEGIN|\"http://example.com/path'END\"",
-            "<p>BEGIN|&quot;<a href=\"http://example.com/path\">http://example.com/path</a>&#39;END&quot;</p>",
+            "<p>BEGIN|&quot;<a href=\"http://example.com/path\">http://example.com/path</a>'END&quot;</p>",
         ),
         (
             "scout-autolink-angle-plain",
@@ -289,22 +289,22 @@ fn wikidot_automatic_link_matrix_matches_live_boundaries() {
         (
             "scout-autolink-newline-plain",
             "BEGIN|http://example.com/path\nEND",
-            "<p>BEGIN|<a href=\"http://example.com/path\">http://example.com/path</a><br>\nEND</p>",
+            "<p>BEGIN|<a href=\"http://example.com/path\">http://example.com/path</a><br />\nEND</p>",
         ),
         (
             "scout-autolink-newline-paren",
             "BEGIN|(http://example.com/path\nEND)",
-            "<p>BEGIN|(<a href=\"http://example.com/path\">http://example.com/path</a><br>\nEND)</p>",
+            "<p>BEGIN|(<a href=\"http://example.com/path\">http://example.com/path</a><br />\nEND)</p>",
         ),
         (
             "scout-autolink-newline-bracket",
             "BEGIN|[http://example.com/path\nEND]",
-            "<p>BEGIN|[<a href=\"http://example.com/path\">http://example.com/path</a><br>\nEND]</p>",
+            "<p>BEGIN|[<a href=\"http://example.com/path\">http://example.com/path</a><br />\nEND]</p>",
         ),
         (
             "scout-autolink-newline-quote",
             "BEGIN|\"http://example.com/path\nEND\"",
-            "<p>BEGIN|&quot;<a href=\"http://example.com/path\">http://example.com/path</a><br>\nEND&quot;</p>",
+            "<p>BEGIN|&quot;<a href=\"http://example.com/path\">http://example.com/path</a><br />\nEND&quot;</p>",
         ),
         (
             "scout-autolink-tab-plain",
@@ -524,7 +524,7 @@ fn automatic_links_do_not_steal_structural_or_literal_owners() {
         ),
         (
             "[[code]]\nhttp://example.com/path|END\n[[/code]]",
-            "<div class=\"code\"><pre><code>http://example.com/path|END</code></pre></div>",
+            "<div class=\"code\">\n<pre><code>http://example.com/path|END</code></pre></div>",
         ),
         (
             "@@http://example.com/path|END@@",

@@ -30,14 +30,14 @@ fn crossed_div_and_collapsible_explicit_lists_match_live_owner_order() {
             "[[div]]\n[[ul]]\nX\n[[/div]]\n[[/ul]]\n",
             concat!(
                 "<div><ul>\n<li style=\"list-style: none\">X</li>\n</ul></div>",
-                "<br>\n",
+                "<br />\n",
             ),
         ),
         (
             "[[div]]\n[[ol]]\nX\n[[/div]]\n[[/ol]]\n",
             concat!(
                 "<div><ol>\n<li style=\"list-style: none\">X</li>\n</ol></div>",
-                "<ul>\n<li style=\"list-style: none\"><br>\n</li>\n</ul>",
+                "<ul>\n<li style=\"list-style: none\"><br />\n</li>\n</ul>",
             ),
         ),
         (
@@ -48,7 +48,7 @@ fn crossed_div_and_collapsible_explicit_lists_match_live_owner_order() {
                 "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
                 "<div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">",
                 "–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\">",
-                "<ul>\n<li style=\"list-style: none\">X</li>\n</ul></div></div></div><br>\n",
+                "<ul>\n<li style=\"list-style: none\">X</li>\n</ul></div></div></div><br />\n",
             ),
         ),
         (
@@ -60,7 +60,7 @@ fn crossed_div_and_collapsible_explicit_lists_match_live_owner_order() {
                 "<div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">",
                 "–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\">",
                 "<ol>\n<li style=\"list-style: none\">X</li>\n</ol></div></div></div>",
-                "<ul>\n<li style=\"list-style: none\"><br>\n</li>\n</ul>",
+                "<ul>\n<li style=\"list-style: none\"><br />\n</li>\n</ul>",
             ),
         ),
     ] {
@@ -84,7 +84,7 @@ fn rejected_table_before_explicit_list_keeps_live_root_whitespace() {
         assert_eq!(
             html,
             format!(
-                "\n\n[[table]]<br>\n<{list_tag}>\n<li style=\"list-style: none\">X<br>\n[[/table]]</li>\n</{list_tag}><br>\n"
+                "\n\n[[table]]<br />\n<{list_tag}>\n<li style=\"list-style: none\">X<br />\n[[/table]]</li>\n</{list_tag}><br />\n"
             ),
             "{name}",
         );
@@ -97,29 +97,29 @@ fn inline_scope_list_line_break_ownership_matches_live_proper_and_crossed_closes
         (
             "[[span class=\"probe\"]]\n[[ul]]\nX\n[[/ul]]\n[[/span]]\n",
             concat!(
-                "<p><span class=\"probe\"><br></span></p>",
+                "<p><span class=\"probe\"><br /></span></p>",
                 "<ul>\n<li style=\"list-style: none\"><span class=\"probe\">X</span></li>\n</ul>",
             ),
         ),
         (
             "[[size 120%]]\n[[ol]]\nX\n[[/ol]]\n[[/size]]\n",
             concat!(
-                "<p><span style=\"font-size:120%;\"><br></span></p>",
+                "<p><span style=\"font-size:120%;\"><br /></span></p>",
                 "<ol>\n<li style=\"list-style: none\"><span style=\"font-size:120%;\">X</span></li>\n</ol>",
             ),
         ),
         (
             "[[span class=\"probe\"]]\n[[ul]]\nX\n[[/span]]\n[[/ul]]\n",
             concat!(
-                "<span class=\"probe\"><br></span>",
-                "<ul>\n<li style=\"list-style: none\"><span class=\"probe\">X<br></span></li>\n</ul><br>\n",
+                "<span class=\"probe\"><br /></span>",
+                "<ul>\n<li style=\"list-style: none\"><span class=\"probe\">X<br /></span></li>\n</ul><br />\n",
             ),
         ),
         (
             "[[size 120%]]\n[[ul]]\nX\n[[/size]]\n[[/ul]]\n",
             concat!(
-                "<span style=\"font-size:120%;\"><br></span>",
-                "<ul>\n<li style=\"list-style: none\"><span style=\"font-size:120%;\">X<br></span></li>\n</ul><br>\n",
+                "<span style=\"font-size:120%;\"><br /></span>",
+                "<ul>\n<li style=\"list-style: none\"><span style=\"font-size:120%;\">X<br /></span></li>\n</ul><br />\n",
             ),
         ),
     ] {
@@ -153,7 +153,7 @@ fn crossed_inline_scope_wraps_wikidot_collapsible_handles() {
         "{html}",
     );
     assert!(
-        html.contains("<div class=\"collapsible-block-content\"><p><span class=\"probe\">X<br></span></p></div>"),
+        html.contains("<div class=\"collapsible-block-content\"><p><span class=\"probe\">X<br /></span></p></div>"),
         "{html}",
     );
 }

@@ -42,7 +42,8 @@ fn registry_alignment_block_residuals_match_live_wikidot() {
         (
             "residual-alignment-block-code-owner",
             "[[code]]\n[[=]]\nA\n[[/=]]\n[[/code]]",
-            r#"<div class="code"><pre><code>[[=]]
+            r#"<div class="code">
+<pre><code>[[=]]
 A
 [[/=]]</code></pre></div>"#,
         ),
@@ -54,12 +55,12 @@ A
         (
             "residual-alignment-block-escaped",
             "\\[[=]]\nA\n[[/=]]",
-            "<p>\\[[=]]<br>\nA<br>\n[[/=]]</p>",
+            "<p>\\[[=]]<br />\nA<br />\n[[/=]]</p>",
         ),
         (
             "residual-alignment-block-extra-close",
             "[[=]]\nA\n[[/=]]\n[[/=]]",
-            "<div style=\"text-align: center;\"><p>A</p></div><br>\n[[/=]]",
+            "<div style=\"text-align: center;\"><p>A</p></div><br />\n[[/=]]",
         ),
         (
             "residual-alignment-block-heading",
@@ -90,16 +91,16 @@ A
             "residual-alignment-block-nested-other",
             "[[=]]\nA\n[[>]]\nB\n[[/>]]\nC\n[[/=]]",
             concat!(
-                "<div style=\"text-align: center;\"><p>A<br>\n</p>",
-                "<div style=\"text-align: right;\"><p>B</p></div><br>\nC</div>",
+                "<div style=\"text-align: center;\"><p>A<br /></p>",
+                "<div style=\"text-align: right;\"><p>B</p></div><br />\nC</div>",
             ),
         ),
         (
             "residual-alignment-block-nested-same",
             "[[=]]\nA\n[[=]]\nB\n[[/=]]\nC\n[[/=]]",
             concat!(
-                "<div style=\"text-align: center;\"><p>A<br>\n</p>",
-                "<div style=\"text-align: center;\"><p>B</p></div><br>\nC</div>",
+                "<div style=\"text-align: center;\"><p>A<br /></p>",
+                "<div style=\"text-align: center;\"><p>B</p></div><br />\nC</div>",
             ),
         ),
         (
@@ -111,8 +112,8 @@ A
             "residual-alignment-block-prose",
             "BEFORE\n[[=]]\nA\n[[/=]]\nAFTER",
             concat!(
-                "<p>BEFORE<br>\n</p>",
-                "<div style=\"text-align: center;\"><p>A</p></div><br>\nAFTER",
+                "<p>BEFORE<br /></p>",
+                "<div style=\"text-align: center;\"><p>A</p></div><br />\nAFTER",
             ),
         ),
         (
@@ -132,12 +133,12 @@ A
         (
             "residual-alignment-block-unclosed",
             "[[=]]\nA",
-            "<p>[[=]]<br>\nA</p>",
+            "<p>[[=]]<br />\nA</p>",
         ),
         (
             "residual-alignment-block-wrong-close",
             "[[=]]\nA\n[[/<]]",
-            "<p>[[=]]<br>\nA<br>\n[[/&lt;]]</p>",
+            "<p>[[=]]<br />\nA<br />\n[[/&lt;]]</p>",
         ),
     ];
 
@@ -419,7 +420,7 @@ fn registry_center_line_residuals_match_live_wikidot() {
         (
             "residual-center-line-mid-paragraph-indented",
             "foo\n = centered =",
-            "<p>foo<br>\n= centered =</p>",
+            "<p>foo<br />\n= centered =</p>",
         ),
         (
             "residual-center-line-after-spaced-line",

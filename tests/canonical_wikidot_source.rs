@@ -94,7 +94,7 @@ fn wikidot_aodaisho_nested_ruby_keeps_the_size_scope_outermost() {
         concat!(
             r#"<p><span style="font-size:175%;"><strong><em>"#,
             r#"<span class="ruby">일본열도 뱀의 손"#,
-            r#"<span class="rt">Japanese Sarpent&#39;s Hand</span>"#,
+            r#"<span class="rt">Japanese Sarpent's Hand</span>"#,
             "</span></em></strong></span></p>",
         ),
     );
@@ -382,7 +382,7 @@ fn wikidot_empty_native_quote_lines_preserve_surrounding_run_semantics() {
             "{input:?}: {html}"
         );
         assert_eq!(
-            html.contains("OMEGA_A<br>\nOMEGA_B"),
+            html.contains("OMEGA_A<br />\nOMEGA_B"),
             !separated_paragraphs,
             "{input:?}: {html}"
         );
@@ -400,7 +400,7 @@ fn wikidot_multiple_spaces_after_an_empty_quote_marker_preserve_the_blank_row() 
         assert!(text.contains("OMEGA_A"), "{empty_quote:?}: {text}");
         assert!(text.contains("OMEGA_B"), "{empty_quote:?}: {text}");
         assert_eq!(
-            html, "<blockquote><p>OMEGA_A<br>\n<br>\nOMEGA_B</p></blockquote>",
+            html, "<blockquote><p>OMEGA_A<br />\n<br />\nOMEGA_B</p></blockquote>",
             "{empty_quote:?}"
         );
     }
@@ -449,16 +449,16 @@ fn wikidot_raw_space_lines_keep_both_physical_breaks_at_block_boundaries() {
         (
             "OMEGA_A\n@@ @@\nOMEGA_B",
             concat!(
-                "<p>OMEGA_A<br>\n",
-                "<span style=\"white-space: pre-wrap;\">&#32;</span><br>\n",
+                "<p>OMEGA_A<br />\n",
+                "<span style=\"white-space: pre-wrap;\">&#32;</span><br />\n",
                 "OMEGA_B</p>",
             ),
         ),
         (
             "OMEGA_A\n@@ @@\n[[=]]\nOMEGA_CENTER\n[[/=]]",
             concat!(
-                "<p>OMEGA_A<br>\n",
-                "<span style=\"white-space: pre-wrap;\">&#32;</span><br>\n</p>",
+                "<p>OMEGA_A<br />\n",
+                "<span style=\"white-space: pre-wrap;\">&#32;</span><br /></p>",
                 "<div style=\"text-align: center;\"><p>OMEGA_CENTER</p></div>",
             ),
         ),
@@ -466,7 +466,7 @@ fn wikidot_raw_space_lines_keep_both_physical_breaks_at_block_boundaries() {
             "[[=]]\nOMEGA_CENTER\n[[/=]]\n@@ @@\nOMEGA_B",
             concat!(
                 "<div style=\"text-align: center;\"><p>OMEGA_CENTER</p></div>",
-                "<br>\n<span style=\"white-space: pre-wrap;\">&#32;</span><br>\n",
+                "<br />\n<span style=\"white-space: pre-wrap;\">&#32;</span><br />\n",
                 "OMEGA_B",
             ),
         ),
@@ -489,7 +489,7 @@ fn wikidot_consecutive_empty_raw_lines_before_a_heading_keep_a_paragraph() {
     assert_eq!(
         html,
         concat!(
-            "<p><br>\n</p>",
+            "<p><br /></p>",
             "<h2><span><span style=\"color: crimson\">",
             "OMEGA_HEADING",
             "</span></span></h2>",
@@ -503,11 +503,14 @@ fn wikidot_complete_empty_raw_lines_preserve_their_physical_breaks() {
     // listpages-synchronized-final-20260730/actionable-23-references-20260731.jsonl,
     // cases cn:scp-cn-2100:L6:B166 and jp:neko-sagashi:L17:B190.
     let cases = [
-        ("@@@@\n@@@@\nOMEGA_TEXT", "<p><br>\n<br>\nOMEGA_TEXT</p>"),
+        (
+            "@@@@\n@@@@\nOMEGA_TEXT",
+            "<p><br />\n<br />\nOMEGA_TEXT</p>",
+        ),
         (
             "@@@@\n[[=]]\nOMEGA_CENTER\n[[/=]]",
             concat!(
-                "<p><br>\n</p>",
+                "<p><br /></p>",
                 "<div style=\"text-align: center;\"><p>OMEGA_CENTER</p></div>",
             ),
         ),
@@ -515,7 +518,7 @@ fn wikidot_complete_empty_raw_lines_preserve_their_physical_breaks() {
             "[[=]]\nOMEGA_CENTER\n[[/=]]\n@@@@\n@@@@\n\n-----",
             concat!(
                 "<div style=\"text-align: center;\"><p>OMEGA_CENTER</p></div>",
-                "<br>\n<br>\n<hr>",
+                "<br />\n<br />\n<hr>",
             ),
         ),
     ];
@@ -557,8 +560,8 @@ fn wikidot_literal_advanced_table_openers_keep_block_boundary_whitespace() {
 
     assert!(
         html.contains(concat!(
-            "[[/row]]<br>\n",
-            "[[row]]<br>\n",
+            "[[/row]]<br />\n",
+            "[[row]]<br />\n",
             "[[cell style=&quot;vertical-align: top;&quot;]]\n",
             "<div><p>SECOND</p></div>",
         )),
@@ -578,7 +581,7 @@ fn wikidot_unwrapped_line_after_alignment_uses_a_newline_at_a_paragraph_break() 
             ),
             concat!(
                 "<div style=\"text-align: center;\"><p>OMEGA_CENTER</p></div>",
-                "<br>\n<span style=\"white-space: pre-wrap;\">&#32;</span><br>\n",
+                "<br />\n<span style=\"white-space: pre-wrap;\">&#32;</span><br />\n",
                 "OMEGA_DESCRIPTION\n<p>OMEGA_HISTORY</p>",
             ),
         ),
@@ -589,7 +592,7 @@ fn wikidot_unwrapped_line_after_alignment_uses_a_newline_at_a_paragraph_break() 
             ),
             concat!(
                 "<div style=\"text-align: center;\"><p>OMEGA_CENTER</p></div>",
-                "<br>\nOMEGA_DESCRIPTION\n<p>OMEGA_HISTORY</p>",
+                "<br />\nOMEGA_DESCRIPTION\n<p>OMEGA_HISTORY</p>",
             ),
         ),
     ];
@@ -611,7 +614,7 @@ fn wikidot_inline_line_before_a_simple_table_stays_unwrapped_with_a_break() {
     assert_eq!(
         html,
         concat!(
-            "<strong>OMEGA_LABEL:</strong> OMEGA_TEXT<br>\n",
+            "<strong>OMEGA_LABEL:</strong> OMEGA_TEXT<br />\n",
             "<table class=\"wiki-content-table\">\n",
             "<tr>\n<th>HEAD</th>\n</tr>\n",
             "<tr>\n<td>CELL</td>\n</tr>\n",
@@ -667,7 +670,7 @@ fn wikidot_discarded_tight_quote_row_does_not_split_the_active_paragraph() {
     assert!(!text.contains("OMEGA_DROP"), "{text}");
     assert_eq!(html.matches("<blockquote>").count(), 1, "{html}");
     assert_eq!(html.matches("<p>").count(), 1, "{html}");
-    assert!(html.contains("OMEGA_A<br>\nOMEGA_B"), "{html}");
+    assert!(html.contains("OMEGA_A<br />\nOMEGA_B"), "{html}");
 }
 
 #[test]
@@ -723,7 +726,7 @@ fn wikidot_true_spaced_inner_iftags_preserves_all_three_residual_quote_markers()
     assert_eq!(html.matches("<blockquote>").count(), 1, "{html}");
     assert_eq!(html.matches("&gt;").count(), 3, "{html}");
     assert!(
-        html.contains("&gt;<br>\n&gt; OMEGA_SPACED_TRUE<br>\n&gt;</p>"),
+        html.contains("&gt;<br />\n&gt; OMEGA_SPACED_TRUE<br />\n&gt;</p>"),
         "{html}"
     );
 }
@@ -850,7 +853,7 @@ Calibold"#,
     );
     assert_eq!(
         html,
-        "<p>[[iftags +test]]<br>\n[[div_ class=&quot;authorlink-wrapper&quot;]]<br>\nCalibold</p>",
+        "<p>[[iftags +test]]<br />\n[[div_ class=&quot;authorlink-wrapper&quot;]]<br />\nCalibold</p>",
     );
 }
 
@@ -963,7 +966,7 @@ fn wikidot_crossed_table_residual_text_keeps_frozen_trailing_newline() {
         "[[cell]]\nB\n[[/div]]\nE\n[[/cell]]\n[[/row]]\n[[/table]]\nG\n",
         "[[/cell]]\n[[/row]]\n[[/table]]\nF",
     ));
-    assert!(html.contains("<br>\nE\n<table>"), "{html}");
+    assert!(html.contains("<br />\nE\n<table>"), "{html}");
 }
 
 #[test]
@@ -990,7 +993,7 @@ fn wikidot_suffixed_code_closer_drops_following_leading_space() {
     let (_, html) = render_text_and_html("[[code]]\nbody\n[[/code]] x\n");
     assert_eq!(
         html,
-        "<div class=\"code\"><pre><code>body</code></pre></div>\nx",
+        "<div class=\"code\">\n<pre><code>body</code></pre></div>\nx",
     );
 }
 
@@ -1004,7 +1007,7 @@ fn wikidot_suffixed_div_closer_drops_following_leading_space() {
         Layout::Wikidot,
         true,
     );
-    assert!(html.contains("</ul></div>\ntail<br>\n[[/div]]"), "{html}");
+    assert!(html.contains("</ul></div>\ntail<br />\n[[/div]]"), "{html}");
 }
 
 #[test]

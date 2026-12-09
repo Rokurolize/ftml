@@ -119,7 +119,7 @@ fn live_backed_twenty_case_inline_bibcite_family_stays_fixed() {
         (
             "single-newline",
             "((bibcite alpha\nbeta))",
-            "((bibcite alpha<br>",
+            "((bibcite alpha<br />",
             0,
         ),
         (

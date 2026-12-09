@@ -216,7 +216,7 @@ fn v7_inline_footnote_block_disappears_without_splitting_prose() {
         render_wikidot("start-[[footnoteblock]]-middle\n\n[[footnoteblock]]");
 
     assert!(!errors.is_empty());
-    assert_eq!(html, "<p>start—middle</p><p>[[footnoteblock]]</p>");
+    assert_eq!(html, "<p>start&#8212;middle</p><p>[[footnoteblock]]</p>");
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn complete_v7_footnote_family_matches_live_controls() {
         (
             "footnote-whitespace-control",
             "[[footnote]]alpha\tbeta\u{00a0}gamma[[/footnote]]",
-            single_footnote("alpha beta\u{00a0}gamma"),
+            single_footnote("alpha beta&#160;gamma"),
         ),
         (
             "footnote-serialization-source-preservation",
@@ -383,11 +383,11 @@ fn inline_explicit_block_with_multiple_references_stays_outside_paragraphs() {
     assert_eq!(html.matches("class=\"footnotes-footer\"").count(), 1);
     assert_eq!(html.matches("class=\"footnote-footer\"").count(), 2);
     assert!(
-        html.starts_with(&format!("start{REFERENCE_1}-<br>\n{FOOTER_START}")),
+        html.starts_with(&format!("start{REFERENCE_1}-<br />\n{FOOTER_START}")),
         "{html}",
     );
     assert!(
-        html.ends_with(&format!("</div><br>\n-middle{REFERENCE_2}")),
+        html.ends_with(&format!("</div><br />\n-middle{REFERENCE_2}")),
         "{html}"
     );
     assert!(

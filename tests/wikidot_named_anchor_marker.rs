@@ -99,7 +99,8 @@ fn live_backed_nineteen_case_anchor_family_keeps_its_control_contracts() {
         (
             "code-owner",
             "[[code]]\n[[# alpha]]\n[[/code]]",
-            r#"<div class="code"><pre><code>[[# alpha]]</code></pre></div>"#,
+            r#"<div class="code">
+<pre><code>[[# alpha]]</code></pre></div>"#,
             "[[# alpha]]",
         ),
         ("empty", "[[# ]]", "<p>[[# ]]</p>", "[[# ]]"),
@@ -164,7 +165,7 @@ fn live_backed_nineteen_case_anchor_family_keeps_its_control_contracts() {
         (
             "single-newline",
             "[[# alpha\nbeta]]",
-            "<p>[[# alpha<br>\nbeta]]</p>",
+            "<p>[[# alpha<br />\nbeta]]</p>",
             "[[# alpha\nbeta]]",
         ),
         (

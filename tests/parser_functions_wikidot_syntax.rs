@@ -264,9 +264,7 @@ fn complete_live_matrix_matches_parser_function_owned_acceptance() {
         let case_id = case["case_id"].as_str().expect("case has an ID");
         assert!(ids.insert(case_id), "duplicate case ID {case_id}");
         let source = case["source"].as_str().expect("case has source");
-        let expected = if case_id == "scout-parserfn-top-expr-docs" {
-            "BEGIN|-3.333333333333|END"
-        } else if matches!(
+        let expected = if matches!(
             case_id,
             "scout-parserfn-top-context-time-html"
                 | "scout-parserfn-top-context-time-span-attr"

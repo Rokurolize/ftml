@@ -792,30 +792,30 @@ fn format_number(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
-    if value.abs() < 1e-11 || value.abs() >= 1e12 {
-        let scientific = format!("{value:.11E}");
-        let Some((raw_mantissa, raw_exponent)) = scientific.split_once('E') else {
-            return scientific;
-        };
-        let mut mantissa = raw_mantissa.trim_end_matches('0').to_owned();
+    let scientific = format!("{value:.11E}");
+    let Some((mantissa, raw_exponent)) = scientific.split_once('E') else {
+        return scientific;
+    };
+    let Ok(exponent) = raw_exponent.parse::<i32>() else {
+        return scientific;
+    };
+    if !(-4..12).contains(&exponent) {
+        let mut mantissa = mantissa.trim_end_matches('0').to_owned();
         if mantissa.ends_with('.') {
             mantissa.push('0');
         }
-        let (sign, digits) = if let Some(rest) = raw_exponent.strip_prefix('-') {
-            ("-", rest)
-        } else {
-            ("+", raw_exponent.strip_prefix('+').unwrap_or(raw_exponent))
-        };
-        let digits = digits.trim_start_matches('0');
-        let digits = if digits.is_empty() { "0" } else { digits };
-        return format!("{mantissa}E{sign}{digits}");
+        let sign = if exponent < 0 { '-' } else { '+' };
+        return format!("{mantissa}E{sign}{}", exponent.abs());
     }
-    let mut output = format!("{value:.12}");
-    while output.ends_with('0') {
-        output.pop();
-    }
-    if output.ends_with('.') {
-        output.pop();
+    let decimals = (11 - exponent) as usize;
+    let mut output = format!("{value:.decimals$}");
+    if output.contains('.') {
+        while output.ends_with('0') {
+            output.pop();
+        }
+        if output.ends_with('.') {
+            output.pop();
+        }
     }
     output
 }
@@ -889,6 +889,18 @@ mod tests {
         assert_eq!(format_value(Value::Number(1.25e20)), "1.25E+20");
         assert_eq!(format_value(Value::Number(1e-12)), "1.0E-12");
         assert_eq!(format_value(Value::Number(1.5e-12)), "1.5E-12");
+        assert_eq!(format_value(Value::Number(2f64.sqrt())), "1.41421356237");
+        assert_eq!(format_value(Value::Number(100.0 / 7.0)), "14.2857142857");
+        assert_eq!(format_value(Value::Number(1e-5)), "1.0E-5");
+        assert_eq!(
+            format_value(Value::Number(0.000123456789012345)),
+            "0.000123456789012"
+        );
+        assert_eq!(format_value(Value::Number(999.999999999999)), "1000");
+        assert_eq!(
+            format_value(Value::Number(1234567890123.45)),
+            "1.23456789012E+12"
+        );
     }
 
     #[test]

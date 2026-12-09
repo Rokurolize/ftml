@@ -86,7 +86,8 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             }
         }
         Element::Module(Module::Runtime { name, .. })
-            if ctx.settings().layout.legacy() =>
+            if ctx.settings().layout.legacy()
+                && !Module::is_wikidot_standard_runtime_name(name) =>
         {
             ctx.add_newline();
             ctx.push_str("[[module ");

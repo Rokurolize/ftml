@@ -106,6 +106,9 @@ fn try_consume_fn<'r, 't>(
                 {
                     continue;
                 }
+                if opener_at_line_start && parser.settings().layout.legacy() {
+                    swallow_comment_followed_block_head(parser, close_end);
+                }
                 if opener_at_line_start
                     && matches!(
                         parser.current().token,
@@ -148,6 +151,40 @@ fn try_consume_fn<'r, 't>(
             }
         }
     }
+}
+
+/// Live Wikidot swallows an alignment or tabview head that directly abuts
+/// a line-start comment: the head yields no output and no block forms, so
+/// the following lines parse as ordinary paragraph text and any closer
+/// stays literal. Saved live pin:
+/// ftml-batch-verify-20261208-145131-34b23a92 (revision 1548882406).
+fn swallow_comment_followed_block_head(parser: &mut Parser<'_, '_>, close_end: usize) {
+    if parser.current().token != Token::LeftBlock
+        || parser.current().span.start != close_end
+    {
+        return;
+    }
+    let source = parser.full_text().inner();
+    let Some(head_relative_end) = source[close_end..].find("]]") else {
+        return;
+    };
+    let head_end = close_end + head_relative_end + "]]".len();
+    let head = &source[close_end..head_end];
+    if !matches!(head, "[[=]]" | "[[<]]" | "[[>]]")
+        && !head.eq_ignore_ascii_case("[[tabview]]")
+    {
+        return;
+    }
+    if !matches!(
+        source.as_bytes().get(head_end).copied(),
+        Some(b'\n' | b'\r')
+    ) {
+        return;
+    }
+    while parser.current().span.start < head_end
+        && parser.current().token != Token::InputEnd
+        && parser.step().is_ok()
+    {}
 }
 
 pub(crate) fn comment_closer_token_count(parser: &Parser<'_, '_>) -> Option<usize> {
@@ -443,6 +480,52 @@ mod tests {
                 .contains("<h1 id=\"toc0\"><strong>bold</strong> <span>s</span></h1>")
                 && inline_tags.ends_with("<p>z</p>"),
             "{inline_tags}",
+        );
+    }
+
+    #[test]
+    fn line_start_comment_swallows_alignment_and_tabview_heads() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // Saved live pin: sandbox-for-codex page ftml-batch-verify-20261208-145131-34b23a92, revision 1548882406. Live swallows the head directly abutting a line-start comment; the body is plain paragraph text and the closer stays literal.
+        assert_eq!(
+            render("[!-- c --][[=]]\nhi\n[[/=]]"),
+            "<p>hi<br />\n[[/=]]</p>"
+        );
+        assert_eq!(
+            render("[!-- c --][[<]]\nhi\n[[/<]]"),
+            "<p>hi<br />\n[[/&lt;]]</p>"
+        );
+        assert_eq!(
+            render("[!-- c --][[>]]\nhi\n[[/>]]"),
+            "<p>hi<br />\n[[/&gt;]]</p>"
+        );
+        assert_eq!(
+            render("[!-- c --][[tabview]]\n[[tab T1]]\nhi\n[[/tab]]\n[[/tabview]]"),
+            "<p>[[tab T1]]<br />\nhi<br />\n[[/tab]]<br />\n[[/tabview]]</p>",
+        );
+
+        // The swallow is narrow: other blocks after a line-start comment still form, and a bare alignment head still forms.
+        assert_eq!(
+            render("[!-- c --][[div]]\nhi\n[[/div]]"),
+            "<div><p>hi</p></div>"
+        );
+        assert_eq!(
+            render("[!-- c --][[note]]\nhi\n[[/note]]"),
+            "<div class=\"wiki-note\"><p>hi</p></div>",
+        );
+        assert_eq!(
+            render("[[=]]\nhi\n[[/=]]"),
+            "<div style=\"text-align: center;\"><p>hi</p></div>",
         );
     }
 }

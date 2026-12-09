@@ -257,3 +257,48 @@ fn continuation_before_crossline_close_preserves_raw_span() {
     );
     assert_eq!(text, "x\\");
 }
+
+#[test]
+fn raw_escapes_preserve_literal_replacement_character_in_wikidot() {
+    for (source, expected_html, expected_text) in [
+        (
+            "@@raw \u{fffd} text@@",
+            "<p><span style=\"white-space: pre-wrap;\">raw&#32;\u{fffd}&#32;text</span></p>",
+            "raw \u{fffd} text",
+        ),
+        (
+            "@@a\u{fffd}\u{fffd}b@@",
+            "<p><span style=\"white-space: pre-wrap;\">a\u{fffd}\u{fffd}b</span></p>",
+            "a\u{fffd}\u{fffd}b",
+        ),
+        (
+            "@@\u{fffd}@@",
+            "<p><span style=\"white-space: pre-wrap;\">\u{fffd}</span></p>",
+            "\u{fffd}",
+        ),
+        (
+            "@@raw @\u{fffd}@ text@@",
+            "<p><span style=\"white-space: pre-wrap;\">raw&#32;@\u{fffd}@&#32;text</span></p>",
+            "raw @\u{fffd}@ text",
+        ),
+        (
+            "@<raw \u{fffd} text>@",
+            "<p><span style=\"white-space: pre-wrap;\">raw&#32;\u{fffd}&#32;text</span></p>",
+            "raw \u{fffd} text",
+        ),
+        (
+            "``raw \u{fffd} text``",
+            "<p>raw \u{fffd} text</p>",
+            "raw \u{fffd} text",
+        ),
+        (
+            "before \u{fffd} after",
+            "<p>before after</p>",
+            "before after",
+        ),
+    ] {
+        let (html, text) = render_clean(source);
+        assert_eq!(html, expected_html, "{source:?}");
+        assert_eq!(text, expected_text, "{source:?}");
+    }
+}

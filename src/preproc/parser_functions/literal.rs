@@ -67,6 +67,10 @@ impl LiteralRegionIndex {
         if has_at_lt {
             collect_same_line_paired_ranges(source, "@<", ">@", &mut ranges);
         }
+        if source.contains("[[#") && source.contains("[[footnote]]") {
+            let merged = crate::preproc::merge_sorted_ranges(ranges.clone());
+            collect_parser_function_footnote_ranges(source, &merged, &mut ranges);
+        }
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
         }
@@ -175,6 +179,10 @@ impl LiteralRegionIndex {
         }
     }
 
+    pub(crate) fn range_end_containing(&self, offset: usize) -> Option<usize> {
+        self.range_containing(offset).map(|range| range.end)
+    }
+
     pub(crate) fn ranges(&self) -> &[Range<usize>] {
         &self.ranges
     }
@@ -259,6 +267,49 @@ fn collect_module_body_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
 fn ranges_contain(ranges: &[Range<usize>], offset: usize) -> bool {
     let insertion = ranges.partition_point(|range| range.start <= offset);
     insertion > 0 && offset < ranges[insertion - 1].end
+}
+
+fn collect_parser_function_footnote_ranges(
+    source: &str,
+    existing: &[Range<usize>],
+    ranges: &mut Vec<Range<usize>>,
+) {
+    let mut cursor = 0usize;
+    while let Some(rel) = source[cursor..].find("[[#") {
+        let open = cursor + rel;
+        cursor = open + "[[#".len();
+        if ranges_contain(existing, open) {
+            continue;
+        }
+        let rest = &source[cursor..];
+        let body_start = if let Some(after) = rest.strip_prefix("ifexpr") {
+            if after.starts_with([' ', '\t']) {
+                cursor + "ifexpr".len() + 1
+            } else {
+                continue;
+            }
+        } else if let Some(after) = rest.strip_prefix("if") {
+            if after.starts_with([' ', '\t']) {
+                cursor + "if".len() + 1
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+        let mut scan = body_start;
+        while let Some(rel_close) = source[scan..].find("]]") {
+            let close = scan + rel_close;
+            if !ranges_contain(existing, close) {
+                let close_end = close + 2;
+                if source[body_start..close_end].ends_with("[[footnote]]") {
+                    ranges.push(open..close_end);
+                }
+                break;
+            }
+            scan = close + 2;
+        }
+    }
 }
 
 fn collect_parser_function_literal_blocks(

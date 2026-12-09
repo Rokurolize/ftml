@@ -1,0 +1,100 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "span",
+                            "attributes": {
+                                "class": "a"
+                            },
+                            "elements": [
+                                {
+                                    "element": "footnote",
+                                    "data": 1
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "footnote-block",
+            "data": {
+                "title": null,
+                "hide": false
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "[[/"
+                    },
+                    {
+                        "element": "text",
+                        "data": "span"
+                    },
+                    {
+                        "element": "text",
+                        "data": "]]"
+                    }
+                ]
+            }
+        }
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "text",
+                "data": "[["
+            },
+            {
+                "element": "text",
+                "data": "span"
+            },
+            {
+                "element": "text",
+                "data": " "
+            },
+            {
+                "element": "text",
+                "data": "class"
+            },
+            {
+                "element": "text",
+                "data": "="
+            },
+            {
+                "element": "text",
+                "data": "\""
+            },
+            {
+                "element": "text",
+                "data": "b"
+            },
+            {
+                "element": "text",
+                "data": "\""
+            },
+            {
+                "element": "text",
+                "data": "]]"
+            },
+            {
+                "element": "text",
+                "data": "note"
+            }
+        ]
+    ]
+}

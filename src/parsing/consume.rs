@@ -345,6 +345,16 @@ where
         label_start += 1;
     }
     let target = &source[target_start..target_end];
+    if parser.in_wikidot_span_body()
+        && (target
+            .get(..7)
+            .is_some_and(|head| head.eq_ignore_ascii_case("/span]]"))
+            || target
+                .get(..8)
+                .is_some_and(|head| head.eq_ignore_ascii_case("/span_]]")))
+    {
+        return Ok(None);
+    }
     let malformed_spaced_close = target == "/" && {
         let mut cursor = target_start + 1;
         while bytes

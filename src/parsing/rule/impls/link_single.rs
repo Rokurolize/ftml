@@ -1588,9 +1588,23 @@ where
                         }
                         if actionable {
                             span_open |= name.eq_ignore_ascii_case("span");
-                            footnote_open |= footnote_may_own
+                            if footnote_may_own
                                 && name.eq_ignore_ascii_case("footnote")
-                                && !head_has_content;
+                                && !head_has_content
+                            {
+                                if opener.has_body_end_block(
+                                    &super::block::blocks::BLOCK_FOOTNOTE,
+                                ) {
+                                    if !in_span && !in_size && !in_anchor {
+                                        parser
+                                            .cache_single_link_label_owner_scan_outcomes(
+                                                &traversed, true,
+                                            );
+                                    }
+                                    return true;
+                                }
+                                footnote_open = true;
+                            }
                             size_open |= name.eq_ignore_ascii_case("size");
                             a_open |= name.eq_ignore_ascii_case("a");
                         }

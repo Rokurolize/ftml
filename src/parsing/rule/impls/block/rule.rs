@@ -118,6 +118,48 @@ fn wikidot_label_opens_attributed_block(
     })
 }
 
+fn wikidot_label_has_complete_footnote<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    if parser.in_footnote() {
+        return false;
+    }
+    let mut scan = parser.clone();
+    loop {
+        match scan.current().token {
+            Token::LeftBlock => {
+                let mut opener = scan.clone();
+                if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                    name,
+                    in_head: false,
+                    had_segment: segment,
+                }) = opener.get_block_name(false)
+                    && name.eq_ignore_ascii_case("footnote")
+                    && opener.head_word_is_actionable(
+                        &name,
+                        matches!(name, Cow::Borrowed(_)),
+                        segment,
+                    )
+                    && opener.has_body_end_block(&super::blocks::BLOCK_FOOTNOTE)
+                {
+                    return true;
+                }
+            }
+            Token::RightBracket
+            | Token::RightBlock
+            | Token::RightLink
+            | Token::LineBreak
+            | Token::ParagraphBreak
+            | Token::InputEnd => return false,
+            _ => {}
+        }
+        if scan.step().is_err() {
+            return false;
+        }
+    }
+}
+
 pub(crate) fn wikidot_extra_bracket_block_opener(parser: &Parser<'_, '_>) -> bool {
     if parser.current().token != Token::Identifier {
         return false;
@@ -174,6 +216,17 @@ where
     let separator_len = index - whitespace_start;
     let label_start = index;
     if wikidot_label_opens_attributed_block(parser, inner, label_start) {
+        return None;
+    }
+    let label_abs_start = start + 1 + label_start;
+    let mut label_probe = parser.clone();
+    while label_probe.current().span.start < label_abs_start {
+        if label_probe.current().token == Token::InputEnd {
+            break;
+        }
+        label_probe.step().ok()?;
+    }
+    if wikidot_label_has_complete_footnote(&label_probe) {
         return None;
     }
     while index < bytes.len() && !matches!(bytes[index], b']' | b'\n') {

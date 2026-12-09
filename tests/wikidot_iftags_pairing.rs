@@ -1,6 +1,6 @@
 use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
-use ftml::render::{Render, text::TextRender};
+use ftml::render::{Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
 
@@ -29,6 +29,20 @@ fn render_layout(source: &str, layout: Layout, tags: Vec<Cow<'static, str>>) -> 
     let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     TextRender
         .render(&tree, &page_info, &settings)
+        .trim()
+        .to_owned()
+}
+
+fn render_html(source: &str, layout: Layout, tags: Vec<Cow<'static, str>>) -> String {
+    let page_info = page_info(tags);
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+    let mut source = source.to_owned();
+    ftml::preprocess_for_layout(&mut source, layout);
+    let tokenization = ftml::tokenize(&source);
+    let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+    HtmlRender
+        .render(&tree, &page_info, &settings)
+        .body
         .trim()
         .to_owned()
 }
@@ -302,32 +316,50 @@ fn native_layout_pairs_the_same_way() {
 #[test]
 fn refcorr113_iftags_resolves_before_block_and_inline_owners() {
     assert_eq!(
-        render_layout("[[iftags +missing]][[$[[/iftags]]a+b$]]", &[]),
+        render_html(
+            "[[iftags +missing]][[$[[/iftags]]a+b$]]",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
         "<p>a+b$]]</p>"
     );
     assert_eq!(
-        render_layout(
+        render_html(
             "[[iftags -missing]][[div class=\"d\"]][[/iftags]]\ndivtext\n[[/div]]",
-            &[]
+            Layout::Wikidot,
+            Vec::new(),
         ),
         "<div class=\"d\"><p>divtext</p></div>"
     );
     assert_eq!(
-        render_layout("[[iftags -missing]]+ [[/iftags]]Title", &[]),
+        render_html(
+            "[[iftags -missing]]+ [[/iftags]]Title",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
         "<h1 id=\"toc0\"><span>Title</span></h1>"
     );
     assert_eq!(
-        render_layout("[[iftags -missing]]> [[/iftags]]Quoted", &[]),
+        render_html(
+            "[[iftags -missing]]> [[/iftags]]Quoted",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
         "<blockquote><p>Quoted</p></blockquote>"
     );
     assert_eq!(
-        render_layout("[[iftags -missing]]* [[/iftags]]Item", &[]),
+        render_html(
+            "[[iftags -missing]]* [[/iftags]]Item",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
         "<ul>\n<li>Item</li>\n</ul>"
     );
     assert_eq!(
-        render_layout(
+        render_html(
             "[[iftags -missing]]* [[/iftags]]One\n[[iftags -missing]]* [[/iftags]]Two",
-            &[]
+            Layout::Wikidot,
+            Vec::new(),
         ),
         "<ul>\n<li>One</li>\n<li>Two</li>\n</ul>"
     );
@@ -336,11 +368,19 @@ fn refcorr113_iftags_resolves_before_block_and_inline_owners() {
 #[test]
 fn refcorr113_iftags_post_expansion_comments_and_unmatched_spec_comments() {
     assert_eq!(
-        render_layout("[!-- [[iftags +missing]] --]after", &[]),
+        render_html(
+            "[!-- [[iftags +missing]] --]after",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
         "<p>after</p>"
     );
     assert_eq!(
-        render_layout("[[iftags +fruit [!--x--] -component]]KEPT[[/iftags]]", &[]),
+        render_html(
+            "[[iftags +fruit [!--x--] -component]]KEPT[[/iftags]]",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
         "<p>[[iftags +fruit -component]]KEPT[[/iftags]]</p>"
     );
 }
@@ -348,16 +388,31 @@ fn refcorr113_iftags_post_expansion_comments_and_unmatched_spec_comments() {
 #[test]
 fn refcorr115_comment_slicing_and_opaque_shielding() {
     assert_eq!(
-        render_layout("[[ma[!-- c --]th]]\nx+1\n[[/math]]", &[]),
-        "<p>[[math]]<br />\nx+1<br />\n[[/math]]</p>"
+        render_html(
+            "[[ma[!-- c --]th]]\nx+1\n[[/math]]",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
+        "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x+1 \\end{equation}</div>"
     );
     assert_eq!(
-        render_layout("[[em[!-- c --]bed]]\n<p>x</p>\n[[/embed]]", &[]),
-        "<p>[[embed]]<br />\n&lt;p&gt;x&lt;/p&gt;<br />\n[[/embed]]</p>"
+        render_html(
+            "[[em[!-- c --]bed]]\n<p>x</p>\n[[/embed]]",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
+        "<div class=\"error-block\">Sorry, no match for the embedded content.</div>"
     );
     assert_eq!(
-        render_layout("> line1\n  [!-- c --]\n> line2", &[]),
+        render_html(
+            "> line1\n  [!-- c --]\n> line2",
+            Layout::Wikidot,
+            Vec::new(),
+        ),
         "<blockquote><p>line1</p></blockquote><blockquote><p>line2</p></blockquote>"
     );
-    assert_eq!(render_layout("----\n  [!-- c --]\n----", &[]), "<hr>\n<hr>");
+    assert_eq!(
+        render_html("----\n  [!-- c --]\n----", Layout::Wikidot, Vec::new()),
+        "<hr>\n<hr>"
+    );
 }

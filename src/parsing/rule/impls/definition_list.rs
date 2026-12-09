@@ -1392,9 +1392,14 @@ fn trim_trailing_list_line_breaks(elements: &mut Vec<Element<'_>>) {
     if trailing_breaks == 0 {
         return;
     }
-    let head = &elements[..elements.len() - trailing_breaks];
-    if matches!(head.last(), Some(Element::List { .. })) {
-        elements.truncate(head.len());
+    let Some(head_len) = elements.len().checked_sub(trailing_breaks) else {
+        return;
+    };
+    if matches!(
+        elements.get(..head_len).and_then(<[_]>::last),
+        Some(Element::List { .. })
+    ) {
+        elements.truncate(head_len);
     }
 }
 

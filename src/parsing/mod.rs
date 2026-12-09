@@ -1786,11 +1786,14 @@ fn wikidot_center_owned_div_close(element: &Element<'_>) -> bool {
         return false;
     }
     let children = container.elements();
-    if !matches!(children.last(), Some(Element::Text(text)) if text.is_empty()) {
+    let Some((Element::Text(text), head)) = children.split_last() else {
+        return false;
+    };
+    if !text.is_empty() {
         return false;
     }
     matches!(
-        children[..children.len() - 1]
+        head
             .iter()
             .rev()
             .find(|element| !matches!(element, Element::Text(text) if text.chars().all(|ch| ch.is_ascii_whitespace()))),

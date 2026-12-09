@@ -161,9 +161,9 @@ where
         let span = start..current.span.start;
         let source = parser.full_text().inner();
         let value = CommentElidedText::new(source, span, elisions.clone()).into_cow();
-        if value.ends_with('|')
+        if let Some(before_pipe) = value.strip_suffix('|')
             && !has_wikidot_file_separator(&value)
-            && !is_blank_wikidot_file_part(&value[..value.len() - 1])
+            && !is_blank_wikidot_file_part(before_pipe)
         {
             let after_close = current.span.start + 2;
             let line_end = source[after_close..]

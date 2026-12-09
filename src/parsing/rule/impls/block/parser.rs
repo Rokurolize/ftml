@@ -6184,33 +6184,34 @@ where
         block_rule: &BlockRule,
     ) -> Result<bool, ParseError> {
         let mut probe = self.clone();
-        while probe.current().token == Token::Whitespace {
-            probe.step()?;
-        }
-        if probe.current().token != Token::LeftBlockEnd {
-            return Ok(false);
-        }
-        let Ok(close_name) = probe.get_end_block() else {
-            return Ok(false);
-        };
-        let close_name = close_name.strip_suffix('_').unwrap_or(&close_name);
-        if !block_rule_accepts_end_name(block_rule, close_name, true) {
-            return Ok(false);
-        }
-        while probe.current().token == Token::Whitespace {
-            probe.step()?;
-        }
-        if !matches!(
+        while !matches!(
             probe.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
         ) {
-            return Ok(false);
-        }
-        if probe.current().token == Token::LineBreak {
+            if probe.current().token == Token::LeftBlockEnd {
+                let mut close_probe = probe.clone();
+                if let Ok(close_name) = close_probe.get_end_block() {
+                    let close_name = close_name.strip_suffix('_').unwrap_or(&close_name);
+                    if block_rule_accepts_end_name(block_rule, close_name, true) {
+                        while close_probe.current().token == Token::Whitespace {
+                            close_probe.step()?;
+                        }
+                        if matches!(
+                            close_probe.current().token,
+                            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                        ) {
+                            if close_probe.current().token == Token::LineBreak {
+                                close_probe.step()?;
+                            }
+                            self.update(&close_probe);
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
             probe.step()?;
         }
-        self.update(&probe);
-        Ok(true)
+        Ok(false)
     }
 
     /// Extracts a block body that must keep a trailing escaped line break.

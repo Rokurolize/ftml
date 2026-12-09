@@ -1916,6 +1916,14 @@ impl<'t> ParagraphStack<'t> {
                 ..
             }
         ) || matches!(&element, Element::Delayed(delayed) if delayed.image_alignment() == Some(None));
+        let empty_first_image = matches!(
+            element,
+            Element::Image {
+                source: crate::tree::ImageSource::FirstAttachment,
+                alignment: None,
+                ..
+            }
+        );
         if self.pending_aligned_image_separator.is_some()
             && (aligned_image || !paragraph_safe)
         {
@@ -2081,6 +2089,7 @@ impl<'t> ParagraphStack<'t> {
             self.finished.push(element);
         } else if unaligned_image {
             if self.wikidot
+                && !empty_first_image
                 && self.finished.is_empty()
                 && !self.current.is_empty()
                 && !matches!(self.current.first(), Some(Element::Text(text)) if text.starts_with("\n\n"))
@@ -2133,12 +2142,14 @@ impl<'t> ParagraphStack<'t> {
                         matches!(
                             element,
                             Element::Delayed(delayed) if delayed.is_suppression_seam()
+                        ) || matches!(
+                            element,
+                            Element::Image {
+                                source: crate::tree::ImageSource::FirstAttachment,
+                                ..
+                            }
                         )
                     })
-                    || matches!(
-                        self.current.last(),
-                        Some(Element::Text(text)) if text == " "
-                    )
                     || self
                         .current
                         .iter()
@@ -2148,9 +2159,18 @@ impl<'t> ParagraphStack<'t> {
                                 element,
                                 Element::Delayed(delayed)
                                     if delayed.is_discarded_control_boundary()
+                            ) && !matches!(
+                                element,
+                                Element::Image {
+                                    source: crate::tree::ImageSource::FirstAttachment,
+                                    ..
+                                }
                             )
                         })
-                        .is_some_and(|element| matches!(element, Element::LineBreak))
+                        .is_some_and(|element| {
+                            matches!(element, Element::LineBreak)
+                                || matches!(element, Element::Text(text) if text == " ")
+                        })
                     || (self.current_run.embed_error_residual && self.current.len() == 1))
             {
                 return;

@@ -24,6 +24,7 @@ use crate::tree::{Element, Elements, Module};
 pub enum ModuleParseOutput<'t> {
     Module(Module<'t>),
     Element(Element<'t>),
+    Elements(Vec<Element<'t>>),
     None,
 }
 
@@ -55,6 +56,7 @@ impl<'t> From<ModuleParseOutput<'t>> for Elements<'t> {
                 Elements::Single(Element::Module(module))
             }
             ModuleParseOutput::Element(element) => Elements::Single(element),
+            ModuleParseOutput::Elements(elements) => Elements::Multiple(elements),
             ModuleParseOutput::None => Elements::None,
         }
     }

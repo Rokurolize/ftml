@@ -202,7 +202,7 @@ fn parse_fn<'r, 't>(
                     body,
                 }));
             }
-            let body = if has_body_end {
+            let body = if !same_line_close_consumed && has_body_end {
                 match wikidot_boundary.as_ref().and_then(|scan| scan.closer) {
                     Some(closer) => consume_wikidot_module_body_at(parser, closer)?,
                     None => parser.get_body_text(&BLOCK_MODULE)?,
@@ -1200,6 +1200,45 @@ mod tests {
                 HtmlRender.render(&tree, &page_info, &settings).body,
                 expected,
                 "{input:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn wikidot_single_line_module_with_args_and_closer_invokes_module() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let input =
+            "[[module ListPages category=\"_none_r5\" limit=\"1\"]]%%title%%[[/module]]";
+        let tokenization = crate::tokenize(input);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(html, "<p>TODO: module ListPages</p>");
+        assert!(matches!(
+            tree.elements.as_slice(),
+            [Element::Module(Module::ListPages { body, .. })] if body.is_empty(),
+        ));
+
+        for literal_input in [
+            "[[module ListPages]]%%title%%[[/module]]",
+            "[[module ListPages category=\"_none_r5\"]]%%title%%",
+        ] {
+            let tok = crate::tokenize(literal_input);
+            let (lit_tree, lit_errors) = crate::parse(&tok, &page_info, &settings).into();
+            assert!(
+                lit_errors
+                    .iter()
+                    .any(|error| error.kind() == ParseErrorKind::RuleFailed),
+                "{literal_input:?}: {lit_errors:#?}",
+            );
+            assert!(
+                !HtmlRender
+                    .render(&lit_tree, &page_info, &settings)
+                    .body
+                    .contains("TODO: module"),
+                "{literal_input:?}",
             );
         }
     }

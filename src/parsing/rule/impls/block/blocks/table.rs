@@ -26,8 +26,8 @@ use crate::parsing::parser::{WikidotTableRegionScanKey, WikidotTableScanIndex};
 use crate::parsing::rule::impls::block::RULE_BLOCK;
 use crate::settings::WikitextMode;
 use crate::tree::{
-    AcceptsPartial, AttributeMap, ContainerType, PartialElement, Table, TableCell,
-    TableRow, TableType, WikidotBlockShell,
+    AcceptsPartial, AttributeMap, Container, ContainerType, PartialElement, Table,
+    TableCell, TableRow, TableType, WikidotBlockShell,
 };
 use std::borrow::Cow;
 use std::num::NonZeroU32;
@@ -1545,6 +1545,9 @@ fn parse_table<'r, 't>(
     let legacy = parser.settings().layout.legacy();
     let probe = (**parser).clone();
     if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE) {
+        if let Some(result) = try_parse_quoted_table_unprefixed_close(parser, in_head) {
+            return result;
+        }
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -1559,12 +1562,30 @@ fn parse_table<'r, 't>(
     ) {
         Ok(parsed) => parsed,
         Err(error) => {
+            if legacy && parser.native_blockquote_depth().is_some() {
+                let mut fallback = probe.clone();
+                if let Some(result) =
+                    try_parse_quoted_table_unprefixed_close(&mut fallback, in_head)
+                {
+                    parser.update(&fallback);
+                    return result;
+                }
+            }
             cache_table_end_of_input_error(parser, BLOCK_TABLE.name, owner_start, &error);
             return Err(error);
         }
     };
     let source_end = parser.current().span.start;
     if legacy && !has_explicit_closer(&probe, source_end, &["table"]) {
+        if parser.native_blockquote_depth().is_some() {
+            let mut fallback = probe.clone();
+            if let Some(result) =
+                try_parse_quoted_table_unprefixed_close(&mut fallback, in_head)
+            {
+                parser.update(&fallback);
+                return result;
+            }
+        }
         if let Some(owner_start) = owner_start {
             parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
         }
@@ -1584,6 +1605,15 @@ fn parse_table<'r, 't>(
     {
         Ok(value) => value,
         Err(error) => {
+            if legacy && parser.native_blockquote_depth().is_some() {
+                let mut fallback = probe.clone();
+                if let Some(result) =
+                    try_parse_quoted_table_unprefixed_close(&mut fallback, in_head)
+                {
+                    parser.update(&fallback);
+                    return result;
+                }
+            }
             if let Some(owner_start) = owner_start {
                 parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
             }
@@ -1609,6 +1639,14 @@ fn parse_table<'r, 't>(
     if legacy {
         clip_wikidot_table_anchor_scopes(&mut rows);
     }
+    let mut post_table_ejected = Vec::new();
+    if legacy {
+        flatten_quoted_nested_tables(
+            &parser.full_text().inner()[opener_start..source_end],
+            &mut rows,
+            &mut post_table_ejected,
+        );
+    }
     let attributes = parsed.attributes;
 
     let table_type = TableType::Advanced;
@@ -1619,14 +1657,16 @@ fn parse_table<'r, 't>(
     };
     let element = Element::Table(table);
     let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_TABLE);
-    if residuals.is_empty() && foster.is_empty() {
+    if residuals.is_empty() && foster.is_empty() && post_table_ejected.is_empty() {
         if fused_close {
             ok!(false; vec![element, text!("]")], errors)
         } else {
             ok!(false; element, errors)
         }
     } else {
-        let mut elements = Vec::with_capacity(foster.len() + residuals.len() * 2 + 2);
+        let mut elements = Vec::with_capacity(
+            foster.len() + residuals.len() * 2 + post_table_ejected.len() + 2,
+        );
         elements.extend(foster);
         if !residuals.is_empty() {
             let count = residuals.len();
@@ -1650,6 +1690,7 @@ fn parse_table<'r, 't>(
         if fused_close {
             elements.push(text!("]"));
         }
+        elements.extend(post_table_ejected);
         ok!(false; Elements::Multiple(elements), errors)
     }
 }
@@ -1664,6 +1705,306 @@ fn table_body_opens_with_footnote(elements: &[Element<'_>]) -> bool {
         }
     }
     false
+}
+
+fn consume_exact_quote_prefix<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    required_depth: usize,
+) -> bool {
+    let mut scan = parser.clone();
+    let mut depth = 0usize;
+    while scan.current().token == Token::Quote {
+        depth += scan.current().slice.len();
+        if scan.step().is_err() || scan.get_optional_space().is_err() {
+            return false;
+        }
+    }
+    if depth == required_depth {
+        parser.update(&scan);
+        true
+    } else {
+        false
+    }
+}
+
+fn try_parse_quoted_table_unprefixed_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    in_head: bool,
+) -> Option<ParseResult<'r, 't, Elements<'t>>>
+where
+    'r: 't,
+{
+    let required_depth = parser.native_blockquote_depth()?;
+    let mut scan = parser.clone();
+    let (table_args, _) = scan
+        .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let table_attrs = table_args
+        .to_attribute_map_without_bare_where(scan.settings(), |key, value| {
+            AdvancedTableElement::Table.accepts_attribute(key, value)
+        });
+
+    let mut rows: Vec<TableRow<'t>> = Vec::new();
+    let mut open_row: Option<(AttributeMap<'t>, Vec<TableCell<'t>>)> = None;
+    let mut errors: Vec<ParseError> = Vec::new();
+
+    loop {
+        let _ = scan.get_optional_space();
+        match scan.current().token {
+            Token::LineBreak => {
+                scan.step().ok()?;
+                if !consume_exact_quote_prefix(&mut scan, required_depth) {
+                    break;
+                }
+            }
+            Token::Quote => {
+                if !consume_exact_quote_prefix(&mut scan, required_depth) {
+                    break;
+                }
+            }
+            Token::InputEnd => return None,
+            Token::LeftBlock if open_row.is_none() => {
+                let mut full_row_probe = scan.clone();
+                if let Ok(success) = RULE_BLOCK.try_consume(&mut full_row_probe)
+                    && let Elements::Single(Element::Partial(PartialElement::TableRow(
+                        row,
+                    ))) = success.item
+                {
+                    rows.push(row);
+                    errors.extend(success.errors);
+                    scan.update(&full_row_probe);
+                    continue;
+                }
+                let mut head = scan.clone();
+                let row_head = head.get_block_name(false).ok()?;
+                if !row_head.name.eq_ignore_ascii_case("row")
+                    || !head.head_word_is_actionable(
+                        &row_head.name,
+                        matches!(row_head.name, Cow::Borrowed(_)),
+                        row_head.had_segment,
+                    )
+                {
+                    return None;
+                }
+                let (row_args, _) = head
+                    .get_head_map_with_body_start_wikidot(
+                        &BLOCK_TABLE_ROW,
+                        row_head.in_head,
+                    )
+                    .ok()?;
+                let row_attrs = row_args.to_attribute_map_without_bare_where(
+                    head.settings(),
+                    |key, value| AdvancedTableElement::Row.accepts_attribute(key, value),
+                );
+                open_row = Some((row_attrs, Vec::new()));
+                scan.update(&head);
+            }
+            Token::LeftBlock if open_row.is_some() => {
+                let mut cell_probe = scan.clone();
+                let cell_result = {
+                    let mut wrapped =
+                        ParserWrap::new(&mut cell_probe, AcceptsPartial::TableCell);
+                    RULE_BLOCK.try_consume(&mut wrapped)
+                };
+                let Ok(success) = cell_result else {
+                    return None;
+                };
+                match success.item {
+                    Elements::Single(Element::Partial(PartialElement::TableCell(
+                        cell,
+                    ))) => {
+                        if let Some((_, ref mut cells)) = open_row {
+                            cells.push(cell);
+                        }
+                        errors.extend(success.errors);
+                        scan.update(&cell_probe);
+                    }
+                    _ => return None,
+                }
+            }
+            Token::LeftBlockEnd if open_row.is_some() => {
+                let mut close = scan.clone();
+                let end_name = close.get_end_block().ok()?;
+                if !end_name.eq_ignore_ascii_case("row") {
+                    return None;
+                }
+                let (row_attrs, cells) = open_row.take()?;
+                if cells.is_empty() {
+                    return None;
+                }
+                rows.push(TableRow {
+                    cells,
+                    attributes: row_attrs,
+                });
+                scan.update(&close);
+            }
+            _ => return None,
+        }
+    }
+
+    if rows.is_empty() && open_row.as_ref().is_none_or(|(_, cells)| cells.is_empty()) {
+        return None;
+    }
+
+    let mut need_row_close = open_row.is_some();
+    let mut saw_table_close = false;
+    let mut literal_closers: Vec<Element<'t>> = Vec::new();
+
+    loop {
+        let _ = scan.get_optional_space();
+        if scan.current().token != Token::LeftBlockEnd {
+            break;
+        }
+        let start_byte = scan.current().span.start;
+        let mut close = scan.clone();
+        let Ok(end_name) = close.get_end_block() else {
+            break;
+        };
+        let end_byte = close.current().span.start;
+        let raw_closer = &scan.full_text().inner()[start_byte..end_byte];
+        if need_row_close && end_name.eq_ignore_ascii_case("row") {
+            need_row_close = false;
+            if !literal_closers.is_empty() {
+                literal_closers.push(Element::LineBreak);
+            }
+            literal_closers.push(Element::Text(Cow::Borrowed(raw_closer)));
+            scan.update(&close);
+            if scan.current().token == Token::LineBreak {
+                let _ = scan.step();
+            }
+            continue;
+        }
+        if !need_row_close && end_name.eq_ignore_ascii_case("table") {
+            saw_table_close = true;
+            if !literal_closers.is_empty() {
+                literal_closers.push(Element::LineBreak);
+            }
+            literal_closers.push(Element::Text(Cow::Borrowed(raw_closer)));
+            scan.update(&close);
+            break;
+        }
+        break;
+    }
+
+    if need_row_close || !saw_table_close {
+        return None;
+    }
+
+    if let Some((row_attrs, cells)) = open_row {
+        if cells.is_empty() {
+            return None;
+        }
+        rows.push(TableRow {
+            cells,
+            attributes: row_attrs,
+        });
+    }
+    clip_wikidot_table_anchor_scopes(&mut rows);
+
+    let table = Element::Table(Table {
+        rows,
+        attributes: table_attrs,
+        table_type: TableType::Advanced,
+    });
+    let closer_para = Element::Container(Container::new(
+        ContainerType::Paragraph,
+        literal_closers,
+        AttributeMap::new(),
+    ));
+    parser.update(&scan);
+    Some(ok!(
+        false;
+        Elements::Multiple(vec![Element::LineBreak, closer_para, table]),
+        errors
+    ))
+}
+
+fn quote_line_immediately_before_nested_table(source: &str) -> Option<(String, String)> {
+    let lines: Vec<&str> = source.lines().collect();
+    for window in lines.windows(3) {
+        let prev = window[0].trim_start_matches([' ', '\t']);
+        let table_line = window[1].trim();
+        let row_line = window[2].trim();
+        if prev.starts_with('>')
+            && table_line
+                .get(..7)
+                .is_some_and(|head| head.eq_ignore_ascii_case("[[table"))
+            && table_line.ends_with("]]")
+            && row_line
+                .get(..5)
+                .is_some_and(|head| head.eq_ignore_ascii_case("[[row"))
+            && row_line.ends_with("]]")
+        {
+            return Some((table_line.to_owned(), row_line.to_owned()));
+        }
+    }
+    None
+}
+
+fn wrap_promoted_cell_paragraph<'t>(cell: &mut TableCell<'t>) {
+    if !cell.elements.is_empty() && cell.elements.iter().all(Element::paragraph_safe) {
+        let inner = std::mem::take(&mut cell.elements);
+        cell.elements.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            inner,
+            AttributeMap::new(),
+        )));
+    }
+}
+
+fn flatten_quoted_nested_tables<'t>(
+    table_source: &str,
+    rows: &mut [TableRow<'t>],
+    ejected: &mut Vec<Element<'t>>,
+) {
+    let Some((literal_table, literal_row)) =
+        quote_line_immediately_before_nested_table(table_source)
+    else {
+        return;
+    };
+    for row in rows.iter_mut() {
+        let mut cell_index = 0usize;
+        while cell_index < row.cells.len() {
+            let split_at = row.cells[cell_index].elements.windows(2).position(|pair| {
+                matches!(
+                    &pair[0],
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Blockquote
+                ) && matches!(
+                    &pair[1],
+                    Element::Table(table) if table.table_type == TableType::Advanced
+                )
+            });
+            let Some(bq_index) = split_at else {
+                cell_index += 1;
+                continue;
+            };
+            let mut tail = row.cells[cell_index].elements.split_off(bq_index + 1);
+            let Element::Table(mut inner_table) = tail.remove(0) else {
+                unreachable!();
+            };
+            row.cells[cell_index]
+                .elements
+                .push(Element::Text(Cow::Owned(literal_table.clone())));
+            row.cells[cell_index].elements.push(Element::LineBreak);
+            row.cells[cell_index]
+                .elements
+                .push(Element::Text(Cow::Owned(literal_row.clone())));
+            ejected.extend(tail);
+            if let Some(first_inner_row) = inner_table.rows.drain(..1).next() {
+                let mut promoted = first_inner_row.cells;
+                for cell in &mut promoted {
+                    wrap_promoted_cell_paragraph(cell);
+                }
+                let insert_at = cell_index + 1;
+                let count = promoted.len();
+                row.cells.splice(insert_at..insert_at, promoted);
+                cell_index += count + 1;
+            } else {
+                cell_index += 1;
+            }
+        }
+    }
 }
 
 fn parse_row<'r, 't>(
@@ -2743,5 +3084,70 @@ mod tests {
             assert!(errors.is_empty(), "{source:?}: {errors:#?}");
             assert!(html.contains("<table>"), "{source:?}: {html}");
         }
+    }
+
+    // Live-pinned against P2:
+    // https://sandbox-for-codex.wikidot.com/p-wave-p2-crossnest-20261208-135222-0c0b95ab
+    // rev 0 (revision_id=1548881466), case p10_tadv_in_blockquote_unprefixed_close (#2493)
+    #[test]
+    fn wikidot_quoted_explicit_table_with_unprefixed_close_parses_table_and_fosters_closers()
+     {
+        let source = "> [[table]]\n> [[row]]\n> [[cell]]A[[/cell]]\n[[/row]]\n[[/table]]";
+        assert_eq!(
+            render(source),
+            concat!(
+                "<blockquote><br />\n",
+                "<p>[[/row]]<br />\n[[/table]]</p>",
+                "<table>\n<tr>\n<td>A</td>\n</tr>\n</table>",
+                "</blockquote>",
+            ),
+        );
+
+        // Prefixed closer control (P2 case p09_tadv_in_blockquote_prefixed) stays clean.
+        let prefixed = concat!(
+            "> [[table]]\n",
+            "> [[row]]\n",
+            "> [[cell]]A[[/cell]]\n",
+            "> [[cell]]B[[/cell]]\n",
+            "> [[/row]]\n",
+            "> [[/table]]",
+        );
+        assert_eq!(
+            render(prefixed),
+            "<blockquote><table>\n<tr>\n<td>A</td>\n<td>B</td>\n</tr>\n</table></blockquote>",
+        );
+    }
+
+    // Live-pinned against P2:
+    // https://sandbox-for-codex.wikidot.com/p-wave-p2-crossnest-20261208-135222-0c0b95ab
+    // rev 0 (revision_id=1548881466), case p30_nested_tadv_with_bq_and_list_in_cell (#2498)
+    #[test]
+    fn wikidot_nested_explicit_table_after_blockquote_in_cell_promotes_cell_and_ejects_list()
+     {
+        let source = concat!(
+            "[[table]]\n",
+            "[[row]]\n",
+            "[[cell]]\n",
+            "> q\n",
+            "[[table]]\n",
+            "[[row]]\n",
+            "[[cell]]inner[[/cell]]\n",
+            "[[/row]]\n",
+            "[[/table]]\n",
+            "* li1\n",
+            "[[/cell]]\n",
+            "[[/row]]\n",
+            "[[/table]]",
+        );
+        assert_eq!(
+            render(source),
+            concat!(
+                "<table>\n<tr>\n",
+                "<td><blockquote><p>q</p></blockquote>\n[[table]]<br />\n[[row]]</td>\n",
+                "<td>\n<p>inner</p>\n</td>\n",
+                "</tr>\n</table>",
+                "<ul>\n<li>li1</li>\n</ul>",
+            ),
+        );
     }
 }

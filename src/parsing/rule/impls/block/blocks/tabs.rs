@@ -657,6 +657,16 @@ fn parse_tabview<'r, 't>(
 
     let records_at_entry = parser.degraded_title_record_count();
 
+    let native = !parser.settings().layout.legacy();
+    let scan_paired = !native
+        && !quote_ejection
+        && parser
+            .wikidot_block_pair_at_head_byte(opener_start)
+            .is_some_and(|pair| pair.kind == WikidotBlockKind::TabView);
+    if !native && !quote_ejection && !scan_paired {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     // Live starts a tabview body with a tab head: prose or a stray closer
     // first fails the whole view even when an attached closer follows later.
     let body_starts_with_tab = quote_ejection
@@ -767,26 +777,11 @@ fn parse_tabview<'r, 't>(
     }
 
     let records_added = parser.degraded_title_record_count() - records_at_entry;
-    let native = !parser.settings().layout.legacy();
     parser.truncate_degraded_title_records(records_at_entry);
 
     if runs > 0 && native && runs != records_added {
         restore_wikidot_tabview_split_state(parser, previous_split);
         return Err(parser.make_err(ParseErrorKind::TabViewContainsNonTab));
-    }
-
-    // The block-pair scan applies live's first-construct and attached-closer
-    // rules; a view it paired keeps its stray runs as recovered content
-    // (tabview/tab-stray-fails).
-    let scan_paired = !native
-        && !quote_ejection
-        && parser
-            .wikidot_block_pair_at_head_byte(opener_start)
-            .is_some_and(|pair| pair.kind == WikidotBlockKind::TabView);
-
-    if !native && !quote_ejection && !scan_paired {
-        restore_wikidot_tabview_split_state(parser, previous_split.clone());
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     // Leftmost Text_Wiki precedence: a nested view only forms when the

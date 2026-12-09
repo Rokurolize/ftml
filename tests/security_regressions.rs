@@ -1471,3 +1471,55 @@ fn unicode_trimmed_block_names_keep_valid_rendering() {
     );
     assert_eq!(spaced_errors.len(), plain_errors.len());
 }
+
+#[test]
+fn wikijump_inline_style_strips_unsafe_urls_and_expressions() {
+    let unsafe_cases = [
+        r#"[[span style="background:url(javascript:alert(1))"]]x[[/span]]"#,
+        r#"[[div style="background:url(javascript:alert(1))"]]x[[/div]]"#,
+        r#"[[span style="background: URL( 'JavaScript:alert(1)' )"]]x[[/span]]"#,
+        r#"[[span style="background:url(java/**/script:alert(1))"]]x[[/span]]"#,
+        r#"[[span style="background:url(\6a avascript:alert(1))"]]x[[/span]]"#,
+        r#"[[span style="background:url(vbscript:msgbox(1))"]]x[[/span]]"#,
+        r#"[[span style="background:url(data:text/html,<script>alert(1)</script>)"]]x[[/span]]"#,
+        r#"[[div style="width:expression(alert(1))"]]x[[/div]]"#,
+        r#"[[image https://example.com/a.png style="background:url(javascript:alert(1))"]]"#,
+    ];
+    for source in unsafe_cases {
+        let (tree, _errors) = parse_with_errors(source, Layout::Wikijump);
+        let html = render_html(&tree, Layout::Wikijump);
+        assert!(
+            !html.contains("style="),
+            "{source:?} leaked inline style in Wikijump: {html:?}",
+        );
+    }
+
+    let safe_span = r#"[[span style="color: red; background: url(https://example.com/a.png)"]]x[[/span]]"#;
+    let (tree, _errors) = parse_with_errors(safe_span, Layout::Wikijump);
+    let html = render_html(&tree, Layout::Wikijump);
+    assert!(
+        html.contains(
+            r#"style="color: red; background: url(https://example.com/a.png)""#
+        ),
+        "safe style was unexpectedly stripped: {html:?}",
+    );
+
+    let safe_div = r#"[[div style="color: blue;"]]x[[/div]]"#;
+    let (tree, _errors) = parse_with_errors(safe_div, Layout::Wikijump);
+    let html = render_html(&tree, Layout::Wikijump);
+    assert!(
+        html.contains(r#"style="color: blue;""#),
+        "safe div style was unexpectedly stripped: {html:?}",
+    );
+}
+
+#[test]
+fn wikidot_inline_style_keeps_live_parity() {
+    let source = r#"[[span style="background:url(javascript:alert(1))"]]x[[/span]]"#;
+    let (tree, _errors) = parse_with_errors(source, Layout::Wikidot);
+    let html = render_html(&tree, Layout::Wikidot);
+    assert_eq!(
+        html,
+        r#"<p><span style="background:url(javascript:alert(1))">x</span></p>"#,
+    );
+}

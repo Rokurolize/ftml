@@ -909,3 +909,54 @@ fn unclosed_anchor_head_walls_keep_the_head_scan_linear() {
         );
     }
 }
+
+fn render_for_layout(input: &str, layout: Layout) -> String {
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+    let mut text = input.to_owned();
+    ftml::preprocess_for_layout(&mut text, layout);
+    let tokens = ftml::tokenize(&text);
+    let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    HtmlRender.render(&tree, &page_info, &settings).body
+}
+
+#[test]
+fn redteam_interleaved_unclosed_inline_markers_stay_bounded() {
+    let input = "**a//b__c--d^^e,,f{{g".repeat(2000);
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let start = std::time::Instant::now();
+        let html = render_for_layout(&input, layout);
+        let elapsed = start.elapsed();
+        assert!(
+            !html.is_empty(),
+            "{layout:?} produced empty html for interleaved markers",
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(3),
+            "{layout:?} interleaved unclosed markers took {elapsed:?}",
+        );
+    }
+}
+
+#[test]
+fn redteam_deep_nested_tabviews_stay_bounded() {
+    let depth = 500usize;
+    let input = format!(
+        "{}x\n{}",
+        "[[tabview]]\n[[tab a]]\n".repeat(depth),
+        "[[/tab]]\n[[/tabview]]\n".repeat(depth),
+    );
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let start = std::time::Instant::now();
+        let html = render_for_layout(&input, layout);
+        let elapsed = start.elapsed();
+        assert!(
+            !html.is_empty(),
+            "{layout:?} produced empty html for nested tabviews",
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "{layout:?} nested tabview depth {depth} took {elapsed:?}",
+        );
+    }
+}

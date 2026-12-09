@@ -100,8 +100,9 @@ impl Rule {
         let result = (self.try_consume_fn)(&mut sub_parser);
         let height = parser.finish_rule_attempt(enclosing_peak);
         if let Err(error) = &result
-            && parser.remaining().len() - sub_parser.remaining().len()
-                >= FAILED_ATTEMPT_MEMO_MIN_TOKENS
+            && (error.kind() == ParseErrorKind::RecursionDepthExceeded
+                || parser.remaining().len() - sub_parser.remaining().len()
+                    >= FAILED_ATTEMPT_MEMO_MIN_TOKENS)
         {
             parser.cache_rule_attempt_failure(self.name, error, height);
         }

@@ -2778,6 +2778,52 @@ fn demote_indented_list_row(row: &mut NativeQuoteRow<'_>) {
     let Some(source_line) = row.source_line else {
         return;
     };
+    let trimmed = source_line.trim_start_matches([' ', '\t']);
+    let marker = trimmed.find([' ', '\t']).map(|start| {
+        let rest = &trimmed[start..];
+        let end = rest
+            .find(|c: char| !matches!(c, ' ' | '\t'))
+            .map_or(rest.len(), |offset| start + offset);
+        &trimmed[..end]
+    });
+    let mut taken = std::mem::take(&mut row.elements);
+    let item_elements = match taken.as_slice() {
+        [Element::List { .. }] | [Element::List { .. }, Element::LineBreak] => {
+            let Element::List { mut items, .. } = taken.remove(0) else {
+                unreachable!()
+            };
+            if items.len() == 1 {
+                match items.remove(0) {
+                    ListItem::Elements { elements, .. } => Some(elements),
+                    ListItem::SubList { .. } => None,
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    if let (Some(marker), Some(mut item_elements)) = (marker, item_elements) {
+        while matches!(
+            item_elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            item_elements.pop();
+        }
+        if !item_elements.is_empty()
+            && !item_elements
+                .iter()
+                .any(|element| matches!(element, Element::List { .. }))
+        {
+            let paragraph_safe = item_elements.iter().all(Element::paragraph_safe);
+            let mut demoted = vec![Element::Text(std::borrow::Cow::Borrowed(marker))];
+            demoted.append(&mut item_elements);
+            demoted.push(Element::LineBreak);
+            row.elements = demoted;
+            row.paragraph_safe = paragraph_safe;
+            return;
+        }
+    }
     row.elements.clear();
     row.elements
         .push(Element::Text(std::borrow::Cow::Borrowed(source_line)));

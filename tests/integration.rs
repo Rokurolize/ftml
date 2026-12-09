@@ -199,6 +199,9 @@ mod wikidot_deflist_footnote_parity;
 #[path = "wikidot_blockquote_boundaries.rs"]
 mod wikidot_blockquote_boundaries;
 
+#[path = "wikidot_blockquote_indented_inline.rs"]
+mod wikidot_blockquote_indented_inline;
+
 #[path = "wikidot_alignment_ownership.rs"]
 mod wikidot_alignment_ownership;
 

@@ -1372,7 +1372,30 @@ where
     } else {
         strip_whitespace(&mut value_elements);
     }
+    if parser.settings().layout.legacy() && escape.is_none() {
+        trim_trailing_list_line_breaks(&mut value_elements);
+    }
     Ok((value_elements, last, escape))
+}
+
+// Live Wikidot keeps the line break that follows a block in ordinary
+// paragraph flow, but a definition value that ends with an explicit
+// list block carries no trailing break inside the `<dd>`.
+fn trim_trailing_list_line_breaks(elements: &mut Vec<Element<'_>>) {
+    let trailing_breaks = elements
+        .iter()
+        .rev()
+        .take_while(|element| {
+            matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        })
+        .count();
+    if trailing_breaks == 0 {
+        return;
+    }
+    let head = &elements[..elements.len() - trailing_breaks];
+    if matches!(head.last(), Some(Element::List { .. })) {
+        elements.truncate(head.len());
+    }
 }
 
 fn strip_wikidot_ascii_padding(elements: &mut Vec<Element<'_>>) {

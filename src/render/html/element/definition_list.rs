@@ -175,3 +175,24 @@ fn wikidot_definition_lists_keep_tag_separating_newlines() {
         "<dl>\n<dt>Alpha</dt>\n<dd>One</dd>\n<dt>Beta</dt>\n<dd>Two</dd>\n</dl>\n",
     );
 }
+
+#[test]
+fn wikidot_definition_list_value_ending_in_list_has_no_trailing_break() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokenization = crate::tokenize(": term : [[ul]]a[[/ul]]");
+    let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    assert!(errors.is_empty());
+
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert_eq!(
+        html,
+        "<dl>\n<dt>term</dt>\n<dd><ul>\n<li style=\"list-style: none\">a</li>\n</ul></dd>\n</dl>\n",
+    );
+}

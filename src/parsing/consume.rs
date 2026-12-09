@@ -486,15 +486,19 @@ where
     ) {
         return Ok(None);
     }
+    let mut after_marker = marker_end;
+    while source.as_bytes().get(after_marker) == Some(&b'\x01') {
+        after_marker += 1;
+    }
     if !source
         .as_bytes()
-        .get(marker_end)
+        .get(after_marker)
         .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
     {
         return Ok(None);
     }
 
-    let mut label_start = marker_end;
+    let mut label_start = after_marker;
     while source
         .as_bytes()
         .get(label_start)
@@ -613,7 +617,7 @@ fn wikidot_label_region_has_owner_opener(region: &str) -> bool {
     let mut offset = 0;
     while let Some(found) = region[offset..].find("[[") {
         let mut name_start = offset + found + 2;
-        if matches!(bytes.get(name_start), Some(b'$' | b'#')) {
+        if matches!(bytes.get(name_start), Some(b'$' | b'#' | b'[')) {
             return true;
         }
         if bytes.get(name_start) == Some(&b'*') {
@@ -4139,5 +4143,42 @@ mod tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let _ = crate::parse(&tokens, &page_info, &settings);
+    }
+
+    #[test]
+    fn wikidot_unmatched_span_close_skips_preproc_sentinel_in_same_line_div() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expected) in [
+            (
+                "[[div]] literal [[/span]] [[/div]]",
+                "<p>[[div]] literal [<a href=\"/span]]\">[[/div</a>]</p>",
+            ),
+            (
+                "[[div]]\nliteral [[/span]] [[/div]]",
+                "<div><p>literal [[/span]]</p></div>",
+            ),
+        ] {
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{source:?}");
+        }
+
+        let mut collapsible = String::from(
+            "[[collapsible]]\n[[div]] literal [[/span]] [[/div]]\n[[/collapsible]]",
+        );
+        crate::preprocess_for_layout(&mut collapsible, settings.layout);
+        let tokens = crate::tokenize(&collapsible);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            html.contains("[[div]] literal [<a href=\"/span]]\">[[/div</a>]"),
+            "{html}",
+        );
     }
 }

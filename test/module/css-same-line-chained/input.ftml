@@ -1,0 +1,5 @@
+[[module CSS]]
+.n10-a { color: red; }
+[[/module]][[module CSS]]
+.n10-b { color: blue; }
+[[/module]]

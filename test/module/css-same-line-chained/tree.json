@@ -1,0 +1,12 @@
+{
+    "elements": [
+        {
+            "element": "style",
+            "data": ".n10-a { color: red; }"
+        },
+        {
+            "element": "style",
+            "data": ".n10-b { color: blue; }"
+        }
+    ]
+}

@@ -1282,6 +1282,11 @@ fn wikidot_block_has_physical_line_ownership(
         return true;
     }
 
+    if block.kind == BlockKind::Module && parser.wikidot_module_end_matches(opener_start)
+    {
+        return true;
+    }
+
     if block.kind == BlockKind::TabView
         && (parser.in_wikidot_collapsible()
             || parser.body_end_boundary_accepts("tab")

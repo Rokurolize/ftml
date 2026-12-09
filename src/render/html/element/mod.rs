@@ -112,6 +112,7 @@ fn legacy_bare_text_block(element: &Element) -> bool {
         Element::Table(_)
         | Element::List { .. }
         | Element::TabView(_)
+        | Element::Collapsible { .. }
         | Element::Code(_) => true,
         Element::Container(container) => matches!(
             container.ctype(),
@@ -282,6 +283,105 @@ fn wikidot_separates_adjacent_horizontal_rules_with_a_text_newline() {
     assert_eq!(
         HtmlRender.render(&tree, &page_info, &settings).body,
         "<hr>\n<hr>",
+    );
+}
+
+#[test]
+fn wikidot_inline_collapsible_separates_adjacent_bare_text() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let render_wikidot = |input: &str| {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = input.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    let standalone = render_wikidot(
+        "[[collapsible show=\"Empty\"]][[/collapsible]]\n\nBefore [[collapsible show=\"Inline\"]]mid[[/collapsible]] after",
+    );
+    assert!(
+        standalone
+            .contains("</div></div></div>\nBefore <div class=\"collapsible-block\">"),
+        "{standalone}",
+    );
+    assert!(
+        standalone.ends_with("</div></div></div>\nafter"),
+        "{standalone}",
+    );
+
+    let in_div = render_wikidot(
+        "[[div]]\n[[collapsible show=\"Empty\"]][[/collapsible]]\n\nBefore [[collapsible show=\"Inline\"]]mid[[/collapsible]] after\n[[/div]]",
+    );
+    assert!(
+        in_div.contains("</div></div></div>\nBefore <div class=\"collapsible-block\">"),
+        "{in_div}",
+    );
+    assert!(
+        in_div.ends_with("</div></div></div>\nafter</div>"),
+        "{in_div}",
+    );
+
+    let no_space =
+        render_wikidot("Before[[collapsible show=\"Inline\"]]mid[[/collapsible]]after");
+    assert!(
+        no_space.starts_with("Before<div class=\"collapsible-block\">"),
+        "{no_space}",
+    );
+    assert!(
+        no_space.ends_with("</div></div></div>\nafter"),
+        "{no_space}",
+    );
+
+    let formatted = render_wikidot(
+        "**Before** [[collapsible show=\"Inline\"]]mid[[/collapsible]] //after//",
+    );
+    assert!(
+        formatted
+            .starts_with("<strong>Before</strong> <div class=\"collapsible-block\">"),
+        "{formatted}",
+    );
+    assert!(
+        formatted.ends_with("</div></div></div><em>after</em>"),
+        "{formatted}",
+    );
+}
+
+#[test]
+fn wikidot_tabview_separates_trailing_unparsed_tab_with_newline() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut source = concat!(
+        "[[tabview]]\n",
+        "[[tab A & B <C> \"D\"]]\nBody 1\n[[/tab]]\n",
+        "[[tab **Bold** //Italic//]]\nBody 2\n[[/tab]]\n",
+        "[[tab ]]\nBody 3\n[[/tab]]\n",
+        "[[/tabview]]",
+    )
+    .to_owned();
+    crate::preprocess_for_layout(&mut source, settings.layout);
+    let tokenization = crate::tokenize(&source);
+    let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert!(
+        html.contains(
+            "<div id=\"wiki-tab-0-1\" style=\"display:none\"><p>Body 2</p></div>\n[[tab ]]<br />\nBody 3<br />\n[[/tab]]</div>"
+        ),
+        "{html}",
     );
 }
 

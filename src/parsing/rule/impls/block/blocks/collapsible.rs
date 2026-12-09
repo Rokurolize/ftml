@@ -1713,4 +1713,41 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn wikidot_collapsible_head_consumes_valid_size_in_quoted_attributes() {
+        let (html, _, errors) = render(
+            "[[collapsible show=\"+ open\" hide=\"- [[size 150%]]close[[/size]]\"]]\nbody\n[[/collapsible]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;open</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\"></a></div><div class=\"collapsible-block-content\"><p>body</p></div></div></div>",
+        );
+
+        let (html_show, _, errors) = render(
+            "[[collapsible show=\"+ [[size 150%]]open[[/size]]\" folded=\"no\"]]\nbody\n[[/collapsible]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html_show,
+            "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\" style=\"display:none\"><a class=\"collapsible-block-link\" href=\"javascript:;\"></a></div><div class=\"collapsible-block-unfolded\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\"><p>body</p></div></div></div>",
+        );
+
+        let (html_invalid, _, _) = render(
+            "[[collapsible show=\"+ [[size bogus]]open[[/size]]\" hide=\"- close\"]]\nbody\n[[/collapsible]]",
+        );
+        assert!(
+            html_invalid.contains("<div class=\"collapsible-block-content\"><p>open[[/size]]&quot; hide=&quot;- close&quot;]]<br />\nbody</p></div>"),
+            "{html_invalid}",
+        );
+
+        let (html_unclosed, _, _) = render(
+            "[[collapsible show=\"+ [[size 150%]]open\" hide=\"- close\"]]\nbody\n[[/collapsible]]",
+        );
+        assert!(
+            html_unclosed.contains("<div class=\"collapsible-block-content\"><p>open&quot; hide=&quot;- close&quot;]]<br />\nbody</p></div>"),
+            "{html_unclosed}",
+        );
+    }
 }

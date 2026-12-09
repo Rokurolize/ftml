@@ -1075,30 +1075,45 @@ fn render_wikidot_tabview_content<'a, 't>(
             let mut position = 0usize;
             while position < content_end {
                 let item = &items[position];
+                let mut emitted_lift_break = false;
                 if render_ctx.depth == 0 {
                     if spill.deferred_lift_break {
                         ctx.push_raw_str("<br>");
                         spill.deferred_lift_break = false;
+                        emitted_lift_break = true;
                     }
                     ctx.arm_wikidot_tabview_lift();
                 }
+                let prev_is_tab = !emitted_lift_break
+                    && position > 0
+                    && matches!(items[position - 1], TabViewItem::Tab(_));
                 if let Some(ytail) = &tails.yui_tail
                     && !ytail.wrapper
                     && position == ytail.index
                     && let TabViewItem::Content(_) = item
                 {
-                    render_ctx.render_item(
-                        ctx,
-                        item,
-                        Some(wikidot_tabview_row_tail_run(ytail.elements)),
-                    );
+                    let run = wikidot_tabview_row_tail_run(ytail.elements);
+                    if prev_is_tab && wikidot_tabview_content_starts_with_bare_text(run) {
+                        ctx.push_raw('\n');
+                    }
+                    render_ctx.render_item(ctx, item, Some(run));
                 } else if let Some(point) = break_point
                     && position == point.item_index
                     && let Some((pre_end, _)) = point.run_split
                     && let TabViewItem::Content(elements) = item
                 {
-                    render_ctx.render_item(ctx, item, Some(&elements[..pre_end]));
+                    let run = &elements[..pre_end];
+                    if prev_is_tab && wikidot_tabview_content_starts_with_bare_text(run) {
+                        ctx.push_raw('\n');
+                    }
+                    render_ctx.render_item(ctx, item, Some(run));
                 } else {
+                    if prev_is_tab
+                        && let TabViewItem::Content(elements) = item
+                        && wikidot_tabview_content_starts_with_bare_text(elements)
+                    {
+                        ctx.push_raw('\n');
+                    }
                     render_ctx.render_item(ctx, item, None);
                 }
                 if let Some(Some(lift)) = item_lifts.get(position) {
@@ -1537,6 +1552,13 @@ fn elements_contain_stray_tab_close(elements: &[Element]) -> bool {
         },
         _ => false,
     })
+}
+
+fn wikidot_tabview_content_starts_with_bare_text(elements: &[Element]) -> bool {
+    matches!(
+        elements.first(),
+        Some(Element::Text(text)) if !text.is_empty() && !text.starts_with('\n')
+    )
 }
 
 fn render_wikidot_tabview_yui_item(

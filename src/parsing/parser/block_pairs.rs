@@ -4599,6 +4599,9 @@ impl<'a, 't> Scanner<'a, 't> {
             else {
                 break;
             };
+            if !self.head_is_plain_table_opener(scan, &next_head) {
+                break;
+            }
             if !self.table_opener_run_gap(previous_end, self.tokens[scan].span.start) {
                 break;
             }
@@ -6105,6 +6108,51 @@ mod tests {
             violations.is_empty(),
             "{} differential violations (see output above)",
             violations.len()
+        );
+    }
+
+    #[test]
+    fn table_opener_run_stops_at_non_plain_inner_opener() {
+        let info = PageInfo::dummy();
+        let table_pairs = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let tokens = tokenization.tokens();
+            let pairs = compute_wikidot_block_pairs(
+                tokens,
+                tokenization.full_text().inner(),
+                &info,
+            );
+            pairs
+                .pairs()
+                .iter()
+                .filter(|pair| pair.kind == WikidotBlockKind::Table)
+                .map(|pair| {
+                    (
+                        tokens[pair.head].span.start,
+                        tokens[pair.closer_end - 1].span.end,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert!(
+            table_pairs(
+                "[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
+            )
+            .is_empty()
+        );
+        assert!(
+            table_pairs(
+                "[[table]][[table ]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
+            )
+            .is_empty()
+        );
+
+        let plain =
+            "[[table]] [[table]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]";
+        assert_eq!(
+            table_pairs(plain),
+            vec![("[[table]] ".len(), plain.len() - "[[/table]]".len(),)]
         );
     }
 }

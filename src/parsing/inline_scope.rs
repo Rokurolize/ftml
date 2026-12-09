@@ -12,9 +12,9 @@ use crate::tree::{
     WIKIDOT_HTML_CROSSED_INLINE_MARKER, WIKIDOT_HTML_LINE_BOUNDARY_MARKER,
     WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, WIKIDOT_LIST_POST_BLANK_GAP_MARKER,
     WIKIDOT_POST_LIST_BLANK_GAP_MARKER, WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
+    WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
@@ -7442,6 +7442,13 @@ fn lower_sequence<'t>(
                     | Element::Module(_)
                     | Element::TableOfContents { .. }
             )
+            || matches!(
+                &element,
+                Element::List { attributes, .. }
+                    if attributes
+                        .get()
+                        .contains_key(WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER)
+            )
         {
             if matches!(element, Element::Table(_)) {
                 saw_table_block = true;
@@ -7453,10 +7460,14 @@ fn lower_sequence<'t>(
             // rewrite strips leftovers, so none reaches the tree). Stopped
             // lists are cleaned here with the stops marker.
             let mut blank_anchor_reopen = false;
+            let mut vanished_empty_explicit_list = false;
             let stopped_pair_ends_at_list = if list_legacy {
                 if let Element::List { attributes, .. } = &mut element {
                     blank_anchor_reopen = attributes
                         .remove(WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER)
+                        .is_some();
+                    vanished_empty_explicit_list = attributes
+                        .remove(WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER)
                         .is_some();
                     let stopped = attributes
                         .remove(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
@@ -7800,7 +7811,10 @@ fn lower_sequence<'t>(
                 }
             }
             let is_tabview = matches!(element, Element::TabView(_));
-            if !is_empty_paragraph(&element) && !is_vanished_empty_div(&element) {
+            if !vanished_empty_explicit_list
+                && !is_empty_paragraph(&element)
+                && !is_vanished_empty_div(&element)
+            {
                 output.push(element);
                 last_run_outer_scope.reset();
                 if child_hoisted_trailing_space {
@@ -7813,7 +7827,7 @@ fn lower_sequence<'t>(
                         active.hoisted_trailing_space_out = true;
                     }
                 }
-            } else if is_vanished_empty_div(&element) {
+            } else if vanished_empty_explicit_list || is_vanished_empty_div(&element) {
                 // A dropped empty div still segments the enclosing span:
                 // live splits the span at the vanished div (spannext b).
                 // The segment=true path gets the same effect by promoting

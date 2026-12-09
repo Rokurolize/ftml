@@ -2465,6 +2465,22 @@ fn build_blockquote_element(
     let mut open_quote_anchor = false;
     let mut blank_after_open_anchor = false;
     let mut has_retained_empty_quote = false;
+    let mut remaining_anchor_closes: usize = list
+        .iter()
+        .map(|item| match item {
+            DepthItem::Item(row) => row
+                .elements
+                .iter()
+                .filter(|element| {
+                    matches!(
+                        element,
+                        Element::Partial(PartialElement::InlineAnchorClose(_))
+                    )
+                })
+                .count(),
+            DepthItem::List(_, _) => 0,
+        })
+        .sum();
     for item in list {
         match item {
             DepthItem::Item(mut row) => {
@@ -2482,6 +2498,8 @@ fn build_blockquote_element(
                         Element::Partial(PartialElement::InlineAnchorClose(_)) => {
                             open_quote_anchor = false;
                             blank_after_open_anchor = false;
+                            remaining_anchor_closes =
+                                remaining_anchor_closes.saturating_sub(1);
                         }
                         _ => {}
                     }
@@ -2490,12 +2508,40 @@ fn build_blockquote_element(
                     if open_quote_anchor {
                         blank_after_open_anchor = true;
                     }
-                } else if blank_after_open_anchor {
-                    blank_after_open_anchor = false;
-                    // A blank quoted line reopens the anchor it closed: live
-                    // renders an extra empty anchor paragraph before the
-                    // explicit list that follows the blank line.
-                    if wikidot && open_quote_anchor {
+                } else {
+                    let had_blank_after_open_anchor =
+                        std::mem::take(&mut blank_after_open_anchor);
+                    if wikidot
+                        && open_quote_anchor
+                        && remaining_anchor_closes > 0
+                        && !row.paragraph_safe
+                        && matches!(row.elements.as_slice(), [Element::LineBreak])
+                    {
+                        let mut attributes = AttributeMap::new();
+                        attributes.insert(
+                            crate::tree::WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER,
+                            std::borrow::Cow::Borrowed(""),
+                        );
+                        if had_blank_after_open_anchor {
+                            attributes.insert(
+                                crate::tree::WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER,
+                                std::borrow::Cow::Borrowed(""),
+                            );
+                        }
+                        row.elements = vec![
+                            Element::List {
+                                ltype: crate::tree::ListType::Bullet,
+                                items: Vec::new(),
+                                attributes,
+                                wikidot_explicit_block: true,
+                                wikidot_marker_head_spawn: false,
+                                wikidot_unclosed: false,
+                            },
+                            Element::LineBreak,
+                        ];
+                        open_quote_anchor = false;
+                    } else if had_blank_after_open_anchor && wikidot && open_quote_anchor
+                    {
                         for element in &mut row.elements {
                             if let Element::List {
                                 wikidot_explicit_block: true,
@@ -4156,5 +4202,52 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert_eq!(html.matches("<dl>").count(), 2, "{html}");
+    }
+
+    #[test]
+    fn wikidot_quote_anchor_ends_at_empty_explicit_list() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render = |src: &str, expect_clean: bool| {
+            let mut input = String::from(src);
+            crate::preprocess(&mut input);
+            let tokenization = crate::tokenize(&input);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            if expect_clean {
+                assert!(errors.is_empty(), "{src:?}: {errors:#?}");
+            }
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("> [[a]]\n> [[ul]]\n> [[/ul]]\n> [[/a]]", true),
+            "<blockquote><p><a href=\"\"><br /></a></p></blockquote>",
+        );
+        assert_eq!(
+            render("> [[a href=\"#x\"]]\n> [[ul]]\n> [[/ul]]\n> [[/a]]", true),
+            "<blockquote><p><a href=\"#x\"><br /></a></p></blockquote>",
+        );
+        assert_eq!(
+            render("> [[a]]\n> [[ol]]\n> [[/ol]]\n> [[/a]]", true),
+            "<blockquote><p><a href=\"\"><br /></a></p></blockquote>",
+        );
+        assert_eq!(
+            render("> [[a]]\n> [[ul]]\n> [[/ul]]\n> after\n> [[/a]]", true),
+            "<blockquote><p><a href=\"\"><br /></a></p>\nafter<br /></blockquote>",
+        );
+        assert_eq!(
+            render("> [[a]]\n> \n> [[ul]]\n> [[/ul]]\n> [[/a]]", true),
+            "<blockquote><p><a href=\"\"></a></p><p><a href=\"\"></a></p></blockquote>",
+        );
+        assert_eq!(
+            render("> [[a]]\n> [[ul]]\n> [[/ul]]", false),
+            "<blockquote>[[a]]<br />\n<br /></blockquote>",
+        );
+        assert_eq!(
+            render("> [[ul]]\n> [[/ul]]", true),
+            "<blockquote><br /></blockquote>",
+        );
     }
 }

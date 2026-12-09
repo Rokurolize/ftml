@@ -110,6 +110,8 @@ pub(crate) const WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_SENTINEL: &str =
 /// quote. On the last body element only; stripped when rendered.
 pub(crate) const WIKIDOT_QUOTE_LIST_REPAIR_MARKER: &str = "data-ftml-quote-list-repair";
 pub(crate) const WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER: &str = "data-ftml-quote-blank-anchor";
+pub(crate) const WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER: &str =
+    "data-ftml-quote-empty-explicit-list";
 /// Lists the attributes whose Wikidot head value evaluated to empty, so the
 /// renderer emits `key=""` for them the way live does; stripped when rendered.
 pub(crate) const WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER: &str = "data-ftml-empty-value";

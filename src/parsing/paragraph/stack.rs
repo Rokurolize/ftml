@@ -1976,8 +1976,12 @@ impl<'t> ParagraphStack<'t> {
             self.current_run.unwrapped = true;
         }
 
+        let current_has_visible_content = self.current.iter().any(|element| {
+            !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+        });
+
         if self.wikidot && matches!(element, Element::DefinitionList(_)) {
-            if !self.current.is_empty() {
+            if current_has_visible_content {
                 self.trim_trailing_ascii_space();
                 self.current.push(Element::LineBreak);
                 self.current_run.unwrapped = true;
@@ -1990,7 +1994,7 @@ impl<'t> ParagraphStack<'t> {
         }
 
         if wikidot_simple_table {
-            if !self.current.is_empty() {
+            if current_has_visible_content {
                 self.trim_trailing_ascii_space();
                 if !matches!(
                     self.current.last(),
@@ -2012,7 +2016,7 @@ impl<'t> ParagraphStack<'t> {
         }
 
         if wikidot_alignment
-            && !self.current.is_empty()
+            && current_has_visible_content
             && !matches!(self.current.last(), Some(Element::LineBreak))
         {
             self.trim_trailing_ascii_space();

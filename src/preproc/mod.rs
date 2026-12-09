@@ -229,7 +229,7 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
         whitespace::preserve_wikidot_document_indentation_barrier(text);
         whitespace::expose_wikidot_replacement_markers(text);
         whitespace::preserve_wikidot_terminal_backslash_run(text);
-        parser_functions::substitute(text);
+        parser_functions::substitute_wikidot(text);
         comments::substitute_wikidot(text);
         whitespace::substitute_wikidot(text);
     } else {

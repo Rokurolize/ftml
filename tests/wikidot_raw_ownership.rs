@@ -218,6 +218,12 @@ fn incomplete_raw_marker_inside_math_does_not_gain_owner_authority() {
 }
 
 #[test]
+fn rawold_wrapped_code_block_renders_empty_like_wikidot() {
+    let (html, _text, _errors) = render("``\n[[code]]\n**x**\n[[/code]]\n``");
+    assert_eq!(html, "");
+}
+
+#[test]
 fn long_closed_runs_and_unclosed_candidates_remain_bounded() {
     let closed_run = "@".repeat(65_536);
     let unclosed = format!("@@{}", "A@".repeat(32_768));

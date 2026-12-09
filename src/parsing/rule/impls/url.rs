@@ -290,8 +290,14 @@ where
         let mut literal = String::with_capacity(end - start);
         literal.push_str(&source[start..url_start + code_start]);
         literal.push_str(&slice[code_start + 2..body_end]);
+        let tail = &slice[body_end + 2..];
         parser.step()?;
-        return Ok(Elements::Single(Element::Text(Cow::Owned(literal))));
+        if tail.is_empty() {
+            return Ok(Elements::Single(Element::Text(Cow::Owned(literal))));
+        }
+        let mut elements = vec![Element::Text(Cow::Owned(literal))];
+        elements.extend(super::rawold::wikidot_rawold_tail_elements(parser, tail));
+        return Ok(Elements::Multiple(elements));
     }
     let literal_star =
         starred && start > 0 && source.as_bytes()[start - 1].is_ascii_alphabetic();

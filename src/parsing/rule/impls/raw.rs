@@ -348,6 +348,38 @@ fn try_consume_fn<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
 
+        if ending_token == Token::Raw
+            && matches!(token, Token::Url | Token::UrlStar)
+            && generated.is_empty()
+            && !saw_nested_raw_pair
+            && !crossed_break
+            && parser.current_generated().is_none()
+            && let Some(relative_close) = parser.current().slice.find("@@")
+        {
+            let url_slice = parser.current().slice;
+            let prefix = parser.full_text().slice_partial(start, parser.current());
+            let mut body = String::with_capacity(prefix.len() + relative_close);
+            body.push_str(prefix);
+            body.push_str(&url_slice[..relative_close]);
+            let mut tail = &url_slice[relative_close + 2..];
+            while let Some(stripped) = tail.strip_prefix("@@") {
+                tail = stripped;
+            }
+            parser.step()?;
+            if parser.settings().layout.legacy()
+                && wikidot_double_at_body_contains_angle_raw(&body)
+            {
+                return ok!(Elements::None);
+            }
+            let element = Element::Raw(Cow::Owned(body));
+            if tail.is_empty() {
+                return finish_double_at_raw(parser, element);
+            }
+            let mut elements = vec![element];
+            elements.extend(super::rawold::wikidot_rawold_tail_elements(parser, tail));
+            return ok!(Elements::Multiple(elements));
+        }
+
         // Live Wikidot closes an angle-raw at the final `>@` even when that
         // `>` is glued to a preceding `>` run. The tokenizer emits the run
         // as a single Quote token, so no RightRaw token follows; the `@`

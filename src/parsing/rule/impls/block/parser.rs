@@ -8504,6 +8504,35 @@ where
         }
     }
 
+    pub(crate) fn skip_line_raw_segment(&mut self) -> bool {
+        if self.current().token != Token::Raw {
+            return false;
+        }
+        let mut probe = self.clone();
+        if probe.step().is_err() {
+            return false;
+        }
+        loop {
+            match probe.current().token {
+                Token::Raw => {
+                    if probe.step().is_err() {
+                        return false;
+                    }
+                    self.update(&probe);
+                    return true;
+                }
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
+                    return false;
+                }
+                _ => {
+                    if probe.step().is_err() {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
     fn skip_wikidot_bibliography_opaque_segment(&mut self) -> bool {
         let start = self.current().span.start;
         let end = match self.current().token {
@@ -8683,7 +8712,11 @@ where
         let mut owners = vec![(owner_start, true)];
 
         loop {
-            if scan.skip_raw_segment() {
+            if block_rule.kind == BlockKind::Div {
+                if scan.skip_line_raw_segment() {
+                    continue;
+                }
+            } else if scan.skip_raw_segment() {
                 continue;
             }
 

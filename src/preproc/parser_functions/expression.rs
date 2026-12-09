@@ -632,6 +632,10 @@ impl ExpressionParser<'_> {
     }
 
     fn parse_function_arg(&mut self) -> Result<Value, ExpressionError> {
+        self.skip_space();
+        if matches!(self.input.get(self.offset), Some(b')' | b',')) {
+            return Ok(Value::Null);
+        }
         match self.parse_or() {
             Ok(value) => Ok(value),
             Err(ExpressionError::MissingOperand) if self.at_eof() => {
@@ -760,17 +764,23 @@ fn format_number(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
-    if value.abs() < 1e-11 {
-        let scientific = format!("{value:.1E}");
-        let Some((mantissa, exponent)) = scientific.split_once('E') else {
+    if value.abs() < 1e-11 || value.abs() >= 1e12 {
+        let scientific = format!("{value:.11E}");
+        let Some((raw_mantissa, raw_exponent)) = scientific.split_once('E') else {
             return scientific;
         };
-        let exponent = exponent
-            .strip_prefix('+')
-            .unwrap_or(exponent)
-            .trim_start_matches('0');
-        let exponent = if exponent.is_empty() { "0" } else { exponent };
-        return format!("{mantissa}E{exponent}");
+        let mut mantissa = raw_mantissa.trim_end_matches('0').to_owned();
+        if mantissa.ends_with('.') {
+            mantissa.push('0');
+        }
+        let (sign, digits) = if let Some(rest) = raw_exponent.strip_prefix('-') {
+            ("-", rest)
+        } else {
+            ("+", raw_exponent.strip_prefix('+').unwrap_or(raw_exponent))
+        };
+        let digits = digits.trim_start_matches('0');
+        let digits = if digits.is_empty() { "0" } else { digits };
+        return format!("{mantissa}E{sign}{digits}");
     }
     let mut output = format!("{value:.12}");
     while output.ends_with('0') {
@@ -796,6 +806,9 @@ mod tests {
         assert_eq!(evaluate("2*(2-1)", options), number(2.0));
         assert_eq!(evaluate("abs(-100)", options), number(100.0));
         assert_eq!(evaluate("min(4,1,-4,6,-10)", options), number(-10.0));
+        assert_eq!(evaluate("min(1,)", options), number(0.0));
+        assert_eq!(evaluate("min(1, )", options), number(0.0));
+        assert_eq!(evaluate("max(-5,)", options), number(0.0));
         assert_eq!(evaluate("max(4,1,-4,6,-10)", options), number(6.0));
         assert_eq!(
             evaluate("0 || (1 && !0)", options),
@@ -820,6 +833,11 @@ mod tests {
             assert_eq!(evaluate(expression, options), Ok(expected), "{expression}");
         }
         assert_eq!(format_value(Value::Number(0.0)), "0");
+        assert_eq!(format_value(Value::Number(1e20)), "1.0E+20");
+        assert_eq!(format_value(Value::Number(-1e20)), "-1.0E+20");
+        assert_eq!(format_value(Value::Number(1.25e20)), "1.25E+20");
+        assert_eq!(format_value(Value::Number(1e-12)), "1.0E-12");
+        assert_eq!(format_value(Value::Number(1.5e-12)), "1.5E-12");
     }
 
     #[test]

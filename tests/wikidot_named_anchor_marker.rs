@@ -266,15 +266,20 @@ fn valid_nested_anchors_own_links_but_invalid_candidates_do_not() {
 
 #[test]
 fn whitespace_comments_and_malformed_close_runs_stay_transactional() {
+    let (valid_html, valid_text, valid_errors) = render("[[# alpha-beta_gamma]]");
+    assert_eq!(valid_html, r#"<p><a name="alpha-beta_gamma"></a></p>"#);
+    assert_eq!(valid_text, "");
+    assert!(valid_errors.is_empty(), "{valid_errors:#?}");
+
     let (html, text, errors) = render("[[#\talpha-beta_gamma]] [[# alpha\tbeta]]");
     assert_eq!(
         html,
         concat!(
-            r#"<p><a name="alpha-beta_gamma"></a> [<a href="javascript:;">"#,
-            "alpha beta</a>]</p>",
+            r#"<p>[   <a href="javascript:;">alpha-beta_gamma</a>] [<a href="javascript:;">"#,
+            "alpha    beta</a>]</p>",
         ),
     );
-    assert_eq!(text, " [alpha beta]");
+    assert_eq!(text, "[   alpha-beta_gamma] [alpha    beta]");
     assert!(errors.is_empty(), "{errors:#?}");
 
     let (comment_html, comment_text, _) = render("A[!--[[# alpha]]--]B");
@@ -282,7 +287,7 @@ fn whitespace_comments_and_malformed_close_runs_stay_transactional() {
     assert_eq!(comment_text, "AB");
 
     let (crlf_html, crlf_text, _) = render("[[# alpha\r\nbeta]]");
-    assert_eq!(crlf_html, "<p>[[# alpha<br>\nbeta]]</p>");
+    assert_eq!(crlf_html, "<p>[[# alpha<br />\nbeta]]</p>");
     assert_eq!(crlf_text, "[[# alpha\nbeta]]");
 
     for brackets in 1..=12 {

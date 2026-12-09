@@ -65,15 +65,15 @@ fn entry_argument<'a>(entry: &'a GalleryEntry<'_>, name: &str) -> Option<&'a str
 }
 
 fn unquoted_gallery_source(source: &str) -> &str {
-    let bytes = source.as_bytes();
-    if bytes.len() >= 2
-        && matches!(bytes[0], b'\'' | b'"')
-        && bytes[bytes.len() - 1] == bytes[0]
-    {
-        &source[1..source.len() - 1]
-    } else {
-        source
-    }
+    source
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+        .or_else(|| {
+            source
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+        })
+        .unwrap_or(source)
 }
 
 fn is_http_source(source: &str) -> bool {

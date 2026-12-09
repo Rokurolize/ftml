@@ -619,8 +619,11 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 fn ends_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     let haystack = haystack.as_bytes();
     let needle = needle.as_bytes();
-    haystack.len() >= needle.len()
-        && haystack[haystack.len() - needle.len()..].eq_ignore_ascii_case(needle)
+    haystack
+        .len()
+        .checked_sub(needle.len())
+        .and_then(|start| haystack.get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(needle))
 }
 
 pub(crate) fn wikidot_marked_backslash_head(line: &str) -> bool {
@@ -754,11 +757,13 @@ fn wikidot_line_end_required_module_opener(text: &str) -> bool {
     };
     if !line.as_bytes()[.."[[module".len()].eq_ignore_ascii_case(b"[[module")
         || !after_open.starts_with([' ', '\t'])
-        || !after_open.ends_with("]]")
     {
         return false;
     }
-    let name = after_open[..after_open.len() - 2]
+    let Some(inner) = after_open.strip_suffix("]]") else {
+        return false;
+    };
+    let name = inner
         .trim_start_matches([' ', '\t'])
         .split([' ', '\t'])
         .next()
@@ -2180,9 +2185,7 @@ fn comment_opener_split_across_join(buffer: &str, rest: &str) -> Option<usize> {
     let before = buffer.as_bytes();
     let after = rest.as_bytes();
     (1..OPENER.len()).find(|&split| {
-        before.len() >= split
-            && before[before.len() - split..] == OPENER[..split]
-            && after.starts_with(&OPENER[split..])
+        before.ends_with(&OPENER[..split]) && after.starts_with(&OPENER[split..])
     })
 }
 

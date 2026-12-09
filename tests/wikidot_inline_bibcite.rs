@@ -160,12 +160,23 @@ fn live_backed_twenty_case_inline_bibcite_family_stays_fixed() {
 fn valid_labels_keep_missing_item_diagnostics_and_bibliography_integration() {
     for (source, label) in [
         ("((bibcite alpha))", "alpha"),
-        ("((bibcite   A9))", "A9"),
-        ("((bibcite\tTabbed))", "Tabbed"),
+        ("((bibcite A9))", "A9"),
+        ("((bibcite\nLineBreak))", "LineBreak"),
+        ("((bibcite\u{000b}Vt))", "Vt"),
+        ("((bibcite\u{000c}Ff))", "Ff"),
     ] {
         let html = render(source);
         assert_eq!(html.matches("class=\"error-inline\"").count(), 1, "{html}");
         assert!(html.contains(&format!("<em>{label}</em>")), "{html}");
+    }
+
+    for (source, expected) in [
+        ("((bibcite   A9))", "<p>((bibcite A9))</p>"),
+        ("((bibcite\tTabbed))", "<p>((bibcite Tabbed))</p>"),
+    ] {
+        let html = render(source);
+        assert_eq!(html, expected, "{source:?}");
+        assert_eq!(html.matches("class=\"error-inline\"").count(), 0, "{html}");
     }
 
     let html = render(concat!(

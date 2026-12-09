@@ -226,8 +226,7 @@ impl Handle {
                 if settings.layout.legacy() && file.starts_with('/') =>
             {
                 return Some(Cow::Owned(format!(
-                    "https://{}.wjfiles.com/local--files/{}",
-                    info.site,
+                    "/local--files/{}",
                     file.trim_start_matches('/'),
                 )));
             }
@@ -238,10 +237,13 @@ impl Handle {
                     }
                     _ => info.page.to_string(),
                 };
-                return Some(Cow::Owned(format!(
-                    "https://{}.wjfiles.com/local--files/{page}/{file}",
-                    info.site,
-                )));
+                return Some(Cow::Owned(format!("/local--files/{page}/{file}")));
+            }
+            FileSource::File2 { page, file } if settings.layout.legacy() => {
+                return Some(Cow::Owned(format!("/local--files/{page}/{file}")));
+            }
+            FileSource::File3 { site, page, file } if settings.layout.legacy() => {
+                return Some(Cow::Owned(format!("/local--files/{site}/{page}/{file}")));
             }
             FileSource::File1 { file } => (&info.site, &info.page, file),
             FileSource::File2 { page, file } => (&info.site, page, file),
@@ -262,6 +264,10 @@ impl Handle {
         if !settings.allow_local_paths {
             warn!("Specified path file source when local paths are disabled");
             return None;
+        }
+
+        if settings.layout.legacy() {
+            return Some(Cow::Owned(format!("/local--files/{path}")));
         }
 
         Some(Cow::Owned(format!(
@@ -306,25 +312,14 @@ impl Handle {
                 || matches!(file.as_bytes().first(), Some(b'\'' | b'"'))
                     && file.contains('/'));
         let original = if source_owns_path {
-            format!("https://{}.wjfiles.com/local--files/{file}", info.site)
+            format!("/local--files/{file}")
         } else {
-            format!(
-                "https://{}.wjfiles.com/local--files/{page}/{file}",
-                info.site
-            )
+            format!("/local--files/{page}/{file}")
         };
         let display = if source_owns_path {
-            format!(
-                "https://{}.wjfiles.com/local--resized-images/{file}/{}",
-                info.site,
-                size.file_name(),
-            )
+            format!("/local--resized-images/{file}/{}", size.file_name())
         } else {
-            format!(
-                "https://{}.wjfiles.com/local--resized-images/{page}/{file}/{}",
-                info.site,
-                size.file_name(),
-            )
+            format!("/local--resized-images/{page}/{file}/{}", size.file_name())
         };
         Some((display, original))
     }
@@ -587,7 +582,44 @@ fn handle_fallbacks_cover_rendering_helpers() {
                 &legacy_settings,
             )
             .as_deref(),
-        Some("https://sandbox.wjfiles.com/local--files/run-owned:some-page/local.png"),
+        Some("/local--files/run-owned:some-page/local.png"),
+    );
+    assert_eq!(
+        handle
+            .get_file_link(
+                &FileSource::File2 {
+                    page: cow!("other-page"),
+                    file: cow!("other.png"),
+                },
+                &legacy_info,
+                &legacy_settings,
+            )
+            .as_deref(),
+        Some("/local--files/other-page/other.png"),
+    );
+    assert_eq!(
+        handle
+            .get_file_link(
+                &FileSource::File3 {
+                    site: cow!("other-site"),
+                    page: cow!("third-page"),
+                    file: cow!("third.png"),
+                },
+                &legacy_info,
+                &legacy_settings,
+            )
+            .as_deref(),
+        Some("/local--files/other-site/third-page/third.png"),
+    );
+    assert_eq!(
+        handle
+            .get_local_file_path_link(
+                "some-page/elements.tsv",
+                &legacy_info,
+                &legacy_settings,
+            )
+            .as_deref(),
+        Some("/local--files/some-page/elements.tsv"),
     );
     assert_eq!(
         handle.get_implicit_attachment_image_links(
@@ -598,8 +630,9 @@ fn handle_fallbacks_cover_rendering_helpers() {
             &legacy_settings,
         ),
         Some((
-            "https://sandbox.wjfiles.com/local--resized-images/run-owned:some-page/folder/image.png/medium.jpg".to_owned(),
-            "https://sandbox.wjfiles.com/local--files/run-owned:some-page/folder/image.png".to_owned(),
+            "/local--resized-images/run-owned:some-page/folder/image.png/medium.jpg"
+                .to_owned(),
+            "/local--files/run-owned:some-page/folder/image.png".to_owned(),
         )),
     );
     assert_eq!(
@@ -611,8 +644,8 @@ fn handle_fallbacks_cover_rendering_helpers() {
             &legacy_settings,
         ),
         Some((
-            "https://sandbox.wjfiles.com/local--resized-images/other-page/photo.jpeg/medium.jpg".to_owned(),
-            "https://sandbox.wjfiles.com/local--files/other-page/photo.jpeg".to_owned(),
+            "/local--resized-images/other-page/photo.jpeg/medium.jpg".to_owned(),
+            "/local--files/other-page/photo.jpeg".to_owned(),
         )),
     );
 

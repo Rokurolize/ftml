@@ -472,19 +472,19 @@ mod tests {
         for (source, expected) in [
             (
                 "[[file elements.tsv]]",
-                r#"<p><a href="https://sandbox.wjfiles.com/local--files/some-page/elements.tsv">elements.tsv</a></p>"#,
+                r#"<p><a href="/local--files/some-page/elements.tsv">elements.tsv</a></p>"#,
             ),
             (
                 "[[file other-page/elements.tsv | Download Catalog]]",
-                r#"<p><a href="https://sandbox.wjfiles.com/local--files/other-page/elements.tsv">Download Catalog</a></p>"#,
+                r#"<p><a href="/local--files/other-page/elements.tsv">Download Catalog</a></p>"#,
             ),
             (
                 "[[file elements.tsv|Download Catalog]]",
-                r#"<p><a href="https://sandbox.wjfiles.com/local--files/some-page/elements.tsv">Download Catalog</a></p>"#,
+                r#"<p><a href="/local--files/some-page/elements.tsv">Download Catalog</a></p>"#,
             ),
             (
                 "[[file elements.tsv | ]]",
-                r#"<p><a href="https://sandbox.wjfiles.com/local--files/some-page/elements.tsv">elements.tsv</a></p>"#,
+                r#"<p><a href="/local--files/some-page/elements.tsv">elements.tsv</a></p>"#,
             ),
         ] {
             let tokenization = crate::tokenize(source);

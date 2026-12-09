@@ -341,3 +341,35 @@ fn comment_heavy_fields_have_bounded_work_and_output() {
     assert_eq!(large_html, r#"<p><span class="AB">X</span></p>"#);
     assert!(dense_html.len() + large_html.len() < input_bytes);
 }
+
+#[test]
+fn complete_raw_escapes_inside_own_line_comments_keep_placeholder_numbering() {
+    for (source, expected) in [
+        (
+            "[!-- @@q@@ --]\n[[a href=\"@@x@@\"]]y[[/a]]",
+            r#"<p><a href="2">y</a></p>"#,
+        ),
+        (
+            "[!-- @<q>@ --]\n[[a href=\"@@x@@\"]]y[[/a]]",
+            r#"<p><a href="2">y</a></p>"#,
+        ),
+        (
+            "[!-- ``q`` --]\n[[a href=\"``x``\"]]z[[/a]]",
+            r#"<p><a href="2">z</a></p>"#,
+        ),
+        (
+            "[!-- @<q --]\n[[a href=\"@@x@@\"]]y[[/a]]",
+            r#"<p><a href="1">y</a></p>"#,
+        ),
+        (
+            "[!-- @<q\nq>@ --]\n[[a href=\"@@x@@\"]]y[[/a]]",
+            r#"<p><a href="1">y</a></p>"#,
+        ),
+        (
+            "[!-- @@@@ --]\n[[a href=\"@@x@@\"]]y[[/a]]",
+            r#"<p><a href="1">y</a></p>"#,
+        ),
+    ] {
+        assert_eq!(render_wikidot(source), expected, "{source:?}");
+    }
+}

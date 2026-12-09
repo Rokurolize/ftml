@@ -1,0 +1,83 @@
+[
+  {
+    "token": "line-break",
+    "rule": "block-user",
+    "span": [
+      16,
+      17
+    ],
+    "kind": "block-malformed-arguments"
+  },
+  {
+    "token": "left-block-star",
+    "rule": "fallback",
+    "span": [
+      0,
+      3
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-link",
+    "rule": "fallback",
+    "span": [
+      13,
+      16
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "line-break",
+    "rule": "block-user",
+    "span": [
+      32,
+      33
+    ],
+    "kind": "block-malformed-arguments"
+  },
+  {
+    "token": "left-block",
+    "rule": "fallback",
+    "span": [
+      17,
+      19
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-link",
+    "rule": "fallback",
+    "span": [
+      29,
+      32
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-bracket",
+    "rule": "block-user",
+    "span": [
+      49,
+      50
+    ],
+    "kind": "block-malformed-arguments"
+  },
+  {
+    "token": "left-block-star",
+    "rule": "fallback",
+    "span": [
+      33,
+      36
+    ],
+    "kind": "no-rules-match"
+  },
+  {
+    "token": "right-link",
+    "rule": "fallback",
+    "span": [
+      46,
+      49
+    ],
+    "kind": "no-rules-match"
+  }
+]

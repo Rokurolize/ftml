@@ -105,4 +105,36 @@ mod tests {
             assert!(html.contains("class=\"printuser\""), "{source:?}: {html}");
         }
     }
+
+    #[test]
+    fn wikidot_user_triple_close_bracket_emits_trailing_bracket() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, suffix) in [
+            ("[[*user Alice]]]", "</span>]</p>"),
+            ("[[user Alice]]]", "</span>]</p>"),
+            ("[[*user Alice]]]]", "</span>]]</p>"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(html.contains("class=\"printuser"), "{source:?}: {html}");
+            assert!(html.ends_with(suffix), "{source:?}: {html}");
+        }
+    }
+
+    #[test]
+    fn wikidot_multiline_user_normalizes_fallback_display_name_to_slug() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[div]]\n[[*user Lt Flops\n[[/div]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(html.contains(r#"alt="lt-flops-div""#), "{html}");
+        assert!(html.contains(">lt-flops-div</a>"), "{html}");
+        assert!(!html.contains("[[/div"), "{html}");
+    }
 }

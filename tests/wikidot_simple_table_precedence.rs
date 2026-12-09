@@ -75,6 +75,7 @@ fn live_html_as_ftml_body(raw_html: &str) -> String {
         .replace("&#171;", "«")
         .replace("&#187;", "»")
         .replace("&nbsp;", "\u{a0}")
+        .replace("&#160;", "\u{a0}")
         .replace("</table>\r\n", "</table>")
         .replace("</table>\n", "</table>");
     INTERTAG_WHITESPACE.replace_all(&body, "><").into_owned()
@@ -239,7 +240,11 @@ fn explicit_links_parser_functions_and_right_marker_runs_keep_exact_ownership() 
             table(&["", "C"]),
             "C".to_owned(),
         ),
-        ("||>>>>> A ||", table(&["»»&gt; A"]), "»»> A".to_owned()),
+        (
+            "||>>>>> A ||",
+            table(&["&#187;&#187;&gt; A"]),
+            "»»> A".to_owned(),
+        ),
     ] {
         let (html, text, errors) = render(source);
         assert!(errors.is_empty(), "{source:?}: {errors:#?}");

@@ -130,7 +130,7 @@ fn raw_precedence_controls_keep_their_existing_owners() {
         ),
         (
             "[[code]]\n@@A@@\n[[/code]]",
-            "<div class=\"code\"><pre><code>@@A@@</code></pre></div>",
+            "<div class=\"code\">\n<pre><code>@@A@@</code></pre></div>",
         ),
     ] {
         assert_eq!(render_clean(source).0, expected_html, "{source:?}");
@@ -141,7 +141,7 @@ fn raw_precedence_controls_keep_their_existing_owners() {
 fn malformed_and_angle_boundary_controls_preserve_exact_residual_text() {
     for (source, expected_html, expected_text) in [
         ("@@A", "<p>@@A</p>", "@@A"),
-        ("@@A\nB@@", "<p>@@A<br>\nB@@</p>", "@@A\nB@@"),
+        ("@@A\nB@@", "<p>@@A<br />\nB@@</p>", "@@A\nB@@"),
         (
             "@<&amp;>@",
             r#"<p><span style="white-space: pre-wrap;">&amp;</span></p>"#,

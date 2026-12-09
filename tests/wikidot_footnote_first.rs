@@ -61,208 +61,208 @@ fn wikidot_footnote_first_matrix_matches_live_dom() {
         (
             r#"scout-line-owner-footnote-quote-direct"#,
             r#"> [[footnote]]N[[/footnote]]"#,
-            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-comment"#,
             r#"> [!--x--][[footnote]]N[[/footnote]]"#,
-            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-raw-empty"#,
             r#"> @@@@[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-bold-empty"#,
             r#"> ****[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-span-empty"#,
             r#"> [[span]][[/span]][[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-space"#,
             r#">  [[footnote]]N[[/footnote]]"#,
-            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-text"#,
             r#"> A[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-raw-text"#,
             r#"> @@A@@[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p><span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p><span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-bold-text"#,
             r#"> **A**[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p><strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p><strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-span-text"#,
             r#"> [[span]]A[[/span]][[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p><span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p><span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-nextline-empty"#,
             r#"> 
 [[footnote]]N[[/footnote]]"#,
-            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-nextline-marked"#,
             r#"> A
 > [[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p>A</p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p>A</p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote-nextline-unmarked"#,
             r#"> A
 [[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><p>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><p>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-direct"#,
             r#">> [[footnote]]N[[/footnote]]"#,
-            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-comment"#,
             r#">> [!--x--][[footnote]]N[[/footnote]]"#,
-            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-raw-empty"#,
             r#">> @@@@[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-bold-empty"#,
             r#">> ****[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-span-empty"#,
             r#">> [[span]][[/span]][[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-space"#,
             r#">>  [[footnote]]N[[/footnote]]"#,
-            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-text"#,
             r#">> A[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-raw-text"#,
             r#">> @@A@@[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p><span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p><span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-bold-text"#,
             r#">> **A**[[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p><strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p><strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-span-text"#,
             r#">> [[span]]A[[/span]][[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p><span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p><span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-nextline-empty"#,
             r#">> 
 [[footnote]]N[[/footnote]]"#,
-            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-nextline-marked"#,
             r#">> A
 >> [[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p>A</p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p>A</p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-quote2-nextline-unmarked"#,
             r#">> A
 [[footnote]]N[[/footnote]]"#,
-            r#"<blockquote><blockquote><p>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<blockquote><blockquote><p>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p></blockquote></blockquote><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-direct"#,
             r#"* [[footnote]]N[[/footnote]]"#,
-            r#"<p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-comment"#,
             r#"* [!--x--][[footnote]]N[[/footnote]]"#,
-            r#"<p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-raw-empty"#,
             r#"* @@@@[[footnote]]N[[/footnote]]"#,
             r#"<ul>
-<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-bold-empty"#,
             r#"* ****[[footnote]]N[[/footnote]]"#,
             r#"<ul>
-<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-span-empty"#,
             r#"* [[span]][[/span]][[footnote]]N[[/footnote]]"#,
             r#"<ul>
-<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-space"#,
             r#"*  [[footnote]]N[[/footnote]]"#,
-            r#"<p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-text"#,
             r#"* A[[footnote]]N[[/footnote]]"#,
             r#"<ul>
-<li>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-raw-text"#,
             r#"* @@A@@[[footnote]]N[[/footnote]]"#,
             r#"<ul>
-<li><span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-bold-text"#,
             r#"* **A**[[footnote]]N[[/footnote]]"#,
             r#"<ul>
-<li><strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-span-text"#,
             r#"* [[span]]A[[/span]][[footnote]]N[[/footnote]]"#,
             r#"<ul>
-<li><span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-nextline-empty"#,
             r#"* 
 [[footnote]]N[[/footnote]]"#,
-            r#"<p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-nextline-marked"#,
@@ -270,154 +270,154 @@ fn wikidot_footnote_first_matrix_matches_live_dom() {
 * [[footnote]]N[[/footnote]]"#,
             r#"<ul>
 <li>A</li>
-</ul><p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+</ul><p>*<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul-nextline-unmarked"#,
             r#"* A
 [[footnote]]N[[/footnote]]"#,
             r#"<ul>
-<li>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ul><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-direct"#,
             r#"** [[footnote]]N[[/footnote]]"#,
-            r#"<p>**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-comment"#,
             r#"** [!--x--][[footnote]]N[[/footnote]]"#,
-            r#"<p>**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-raw-empty"#,
             r#"** @@@@[[footnote]]N[[/footnote]]"#,
-            r#"<p>** <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-bold-empty"#,
             r#"** ****[[footnote]]N[[/footnote]]"#,
-            r#"<p>** <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-span-empty"#,
             r#"** [[span]][[/span]][[footnote]]N[[/footnote]]"#,
-            r#"<p>** <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-space"#,
             r#"**  [[footnote]]N[[/footnote]]"#,
-            r#"<p>**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-text"#,
             r#"** A[[footnote]]N[[/footnote]]"#,
-            r#"<p>** A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-raw-text"#,
             r#"** @@A@@[[footnote]]N[[/footnote]]"#,
-            r#"<p>** <span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** <span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-bold-text"#,
             r#"** **A**[[footnote]]N[[/footnote]]"#,
-            r#"<p>** <strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** <strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-span-text"#,
             r#"** [[span]]A[[/span]][[footnote]]N[[/footnote]]"#,
-            r#"<p>** <span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** <span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-nextline-empty"#,
             r#"** 
 [[footnote]]N[[/footnote]]"#,
-            r#"<p>**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-nextline-marked"#,
             r#"** A
 ** [[footnote]]N[[/footnote]]"#,
-            r#"<p>** A<br>
-**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** A<br />
+**<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ul2-nextline-unmarked"#,
             r#"** A
 [[footnote]]N[[/footnote]]"#,
-            r#"<p>** A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>** A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-direct"#,
             r#"# [[footnote]]N[[/footnote]]"#,
-            r#"<p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-comment"#,
             r#"# [!--x--][[footnote]]N[[/footnote]]"#,
-            r#"<p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-raw-empty"#,
             r#"# @@@@[[footnote]]N[[/footnote]]"#,
             r#"<ol>
-<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-bold-empty"#,
             r#"# ****[[footnote]]N[[/footnote]]"#,
             r#"<ol>
-<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-span-empty"#,
             r#"# [[span]][[/span]][[footnote]]N[[/footnote]]"#,
             r#"<ol>
-<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-space"#,
             r#"#  [[footnote]]N[[/footnote]]"#,
-            r#"<p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-text"#,
             r#"# A[[footnote]]N[[/footnote]]"#,
             r#"<ol>
-<li>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-raw-text"#,
             r#"# @@A@@[[footnote]]N[[/footnote]]"#,
             r#"<ol>
-<li><span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-bold-text"#,
             r#"# **A**[[footnote]]N[[/footnote]]"#,
             r#"<ol>
-<li><strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-span-text"#,
             r#"# [[span]]A[[/span]][[footnote]]N[[/footnote]]"#,
             r#"<ol>
-<li><span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li><span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-nextline-empty"#,
             r#"# 
 [[footnote]]N[[/footnote]]"#,
-            r#"<p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-nextline-marked"#,
@@ -425,84 +425,84 @@ fn wikidot_footnote_first_matrix_matches_live_dom() {
 # [[footnote]]N[[/footnote]]"#,
             r#"<ol>
 <li>A</li>
-</ol><p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+</ol><p>#<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol-nextline-unmarked"#,
             r#"# A
 [[footnote]]N[[/footnote]]"#,
             r#"<ol>
-<li>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></li>
-</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+<li>A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></li>
+</ol><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-direct"#,
             r#"## [[footnote]]N[[/footnote]]"#,
-            r#"<p>##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-comment"#,
             r#"## [!--x--][[footnote]]N[[/footnote]]"#,
-            r#"<p>##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-raw-empty"#,
             r#"## @@@@[[footnote]]N[[/footnote]]"#,
-            r#"<p>## <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-bold-empty"#,
             r#"## ****[[footnote]]N[[/footnote]]"#,
-            r#"<p>## <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-span-empty"#,
             r#"## [[span]][[/span]][[footnote]]N[[/footnote]]"#,
-            r#"<p>## <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## <sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-space"#,
             r#"##  [[footnote]]N[[/footnote]]"#,
-            r#"<p>##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-text"#,
             r#"## A[[footnote]]N[[/footnote]]"#,
-            r#"<p>## A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-raw-text"#,
             r#"## @@A@@[[footnote]]N[[/footnote]]"#,
-            r#"<p>## <span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## <span style="white-space: pre-wrap;">A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-bold-text"#,
             r#"## **A**[[footnote]]N[[/footnote]]"#,
-            r#"<p>## <strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## <strong>A</strong><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-span-text"#,
             r#"## [[span]]A[[/span]][[footnote]]N[[/footnote]]"#,
-            r#"<p>## <span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## <span>A</span><sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-nextline-empty"#,
             r#"## 
 [[footnote]]N[[/footnote]]"#,
-            r#"<p>##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-nextline-marked"#,
             r#"## A
 ## [[footnote]]N[[/footnote]]"#,
-            r#"<p>## A<br>
-##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## A<br />
+##<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
         (
             r#"scout-line-owner-footnote-ol2-nextline-unmarked"#,
             r#"## A
 [[footnote]]N[[/footnote]]"#,
-            r#"<p>## A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnote-1&#39;)">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference(&#39;footnoteref-1&#39;)">1</a>. N</div></div>"#,
+            r#"<p>## A<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-1')">1</a></sup></p><div class="footnotes-footer"><div class="title">Footnotes</div><div class="footnote-footer" id="footnote-1"><a href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. N</div></div>"#,
         ),
     ] {
         assert_eq!(render(source), expected, "{case_id}: {source:?}");
@@ -529,7 +529,7 @@ fn fallback_references_keep_global_numbering_and_backlinks() {
     for index in 1..=3 {
         assert!(html.contains(&format!("id=\"footnote-{index}\"")), "{html}");
         assert!(
-            html.contains(&format!("scrollToReference(&#39;footnoteref-{index}&#39;)")),
+            html.contains(&format!("scrollToReference('footnoteref-{index}')")),
             "{html}"
         );
     }

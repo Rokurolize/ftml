@@ -103,8 +103,8 @@ fn automatic_url_and_image_source_use_the_joined_authored_value() {
     assert_eq!(
         render_wikidot("[[image http://example.com/A[!--x--]B.png]]"),
         concat!(
-            r#"<img src="http://example.com/AB.png" class="image" "#,
-            r#"alt="AB.png">"#,
+            r#"<img src="http://example.com/AB.png" alt="AB.png" "#,
+            r#"class="image">"#,
         ),
     );
 }
@@ -241,7 +241,7 @@ fn elision_preserves_regular_block_names_but_can_create_parser_function_fallback
     );
     assert_eq!(
         html,
-        r#"<p><span class="joined" data-owned="yes" style="color:red">X</span></p>"#,
+        r#"<p><span class="joined" style="color:red" data-owned="yes">X</span></p>"#,
     );
     let hidden_delimiter =
         render_wikidot("[[span class=\"A[!--\" data-owned=\"yes--]B\"]]X[[/span]]");

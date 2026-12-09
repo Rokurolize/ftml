@@ -54,7 +54,7 @@ fn malformed_comment_candidate_rolls_back_to_strikethrough() {
 
 #[test]
 fn non_adjacent_closer_matrix_matches_live_dom_and_residual_text() {
-    let residuals = ["", "-", "—", "—-", "——"];
+    let residuals = ["", "-", "&#8212;", "&#8212;-", "&#8212;&#8212;"];
 
     for (hyphens, residual) in (2..=6).zip(residuals) {
         let closing_run = "-".repeat(hyphens);
@@ -69,7 +69,7 @@ fn non_adjacent_closer_matrix_matches_live_dom_and_residual_text() {
         let newline = format!("A[!--hidden{closing_run}\n]B");
         assert_eq!(
             render_html(&newline),
-            format!("<p>A[!{strike}{residual}<br>\n]B</p>"),
+            format!("<p>A[!{strike}{residual}<br />\n]B</p>"),
             "newline before right bracket with {hyphens} hyphens",
         );
     }
@@ -93,7 +93,7 @@ fn exact_and_extended_comment_closers_remain_contextual() {
     }
 
     assert_eq!(render_html("[!----]"), "");
-    assert_eq!(render_html("A\n[!--hidden--]\nB"), "<p>A<br>\nB</p>",);
+    assert_eq!(render_html("A\n[!--hidden--]\nB"), "<p>A<br />\nB</p>",);
     assert_eq!(render_html("A[!--x--][!--y--]B"), "<p>AB</p>",);
 }
 
@@ -117,11 +117,14 @@ fn invalid_opener_lookalikes_use_ordinary_strikethrough_and_punctuation() {
 #[test]
 fn malformed_and_unicode_controls_remain_ordinary_text() {
     for (source, expected) in [
-        ("A[!--hiddenB", "<p>A[!—hiddenB</p>"),
-        ("A\n[!--hidden\nB", "<p>A<br>\n[!—hidden<br>\nB</p>"),
-        ("A[!-hidden--]B", "<p>A[!-hidden—]B</p>"),
-        ("A[!—hidden--]B", "<p>A[!—hidden—]B</p>"),
-        ("A[!–-hidden--]B", "<p>A[!–-hidden—]B</p>"),
+        ("A[!--hiddenB", "<p>A[!&#8212;hiddenB</p>"),
+        (
+            "A\n[!--hidden\nB",
+            "<p>A<br />\n[!&#8212;hidden<br />\nB</p>",
+        ),
+        ("A[!-hidden--]B", "<p>A[!-hidden&#8212;]B</p>"),
+        ("A[!—hidden--]B", "<p>A[!&#8212;hidden&#8212;]B</p>"),
+        ("A[!–-hidden--]B", "<p>A[!–-hidden&#8212;]B</p>"),
         ("A［！－－x－－］B", "<p>A［！－－x－－］B</p>"),
     ] {
         assert_eq!(render_html(source), expected, "{source:?}");
@@ -131,9 +134,9 @@ fn malformed_and_unicode_controls_remain_ordinary_text() {
 #[test]
 fn unmatched_closers_keep_existing_typography() {
     for (source, expected) in [
-        ("A--]B", "<p>A—]B</p>"),
-        ("A---]B", "<p>A—-]B</p>"),
-        ("A----]B", "<p>A——]B</p>"),
+        ("A--]B", "<p>A&#8212;]B</p>"),
+        ("A---]B", "<p>A&#8212;-]B</p>"),
+        ("A----]B", "<p>A&#8212;&#8212;]B</p>"),
     ] {
         assert_eq!(render_html(source), expected, "{source:?}");
     }
@@ -144,7 +147,7 @@ fn nested_comments_close_once_and_residual_closers_reenter_ordinary_grammar() {
     for (source, expected) in [
         (
             "A[!--one [!--two--] three--]B",
-            "<p>A three—]B</p>".to_owned(),
+            "<p>A three&#8212;]B</p>".to_owned(),
         ),
         (
             "A[!--1 [!--2 [!--3--] 2--] 1--]B",

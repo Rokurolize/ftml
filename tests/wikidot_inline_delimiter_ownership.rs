@@ -285,7 +285,7 @@ fn same_family_delimiters_commit_left_to_right() {
         ("^^A ^^B^^ C^^", "<p><sup>A ^^B</sup> C^^</p>"),
         (
             "--A --B-- C--",
-            r#"<p><span style="text-decoration: line-through;">A —B</span> C—</p>"#,
+            r#"<p><span style="text-decoration: line-through;">A &#8212;B</span> C&#8212;</p>"#,
         ),
         ("////", ""),
     ] {
@@ -305,9 +305,9 @@ fn dash_owner_precedes_typography_and_link_recovery() {
         ),
         (
             "--A----",
-            r#"<p><span style="text-decoration: line-through;">A</span>—</p>"#,
+            r#"<p><span style="text-decoration: line-through;">A</span>&#8212;</p>"#,
         ),
-        ("-- A--", "<p>— A—</p>"),
+        ("-- A--", "<p>&#8212; A&#8212;</p>"),
         (
             "[https://example.com --A--]",
             r#"<p><a href="https://example.com">--A--</a></p>"#,

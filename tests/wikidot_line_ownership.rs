@@ -66,7 +66,7 @@ fn wikidot_literal_gallery_close_preserves_the_next_physical_line() {
         assert_eq!(
             html,
             format!(
-                "<p>{rendered_prefix}[[gallery]]<br>\n{label}_BODY<br>\n</p>\
+                "<p>{rendered_prefix}[[gallery]]<br />\n{label}_BODY<br /></p>\
                  <p>[[/gallery]]</p><p>{label}_NEXT</p>"
             ),
             "{label}",
@@ -174,7 +174,7 @@ fn same_line_div_literal_controls_follow_physical_line_ownership() {
         ),
     ] {
         let (html, text) = render(&format!("BEFORE\n{source_literal}"));
-        assert_eq!(html, format!("<p>BEFORE<br>\n{html_literal}</p>"));
+        assert_eq!(html, format!("<p>BEFORE<br />\n{html_literal}</p>"));
         assert_eq!(text, format!("BEFORE\n{source_literal}"));
 
         let (html, text) = render(source_literal);
@@ -200,7 +200,7 @@ fn same_line_div_nested_span_falls_back_to_inline_parsing() {
         (DIV.to_owned(), format!("<p>{SPAN}</p>"), TEXT.to_owned()),
         (
             format!("NESTED\n{DIV}"),
-            format!("<p>NESTED<br>\n{SPAN}</p>"),
+            format!("<p>NESTED<br />\n{SPAN}</p>"),
             format!("NESTED\n{TEXT}"),
         ),
     ] {
@@ -264,7 +264,7 @@ fn same_line_div_span_marker_controls_stay_clean() {
         (
             "multiline",
             "[[div]]\n[[span]]x\n[[/span]]\n[[/div]]",
-            "<div><p><span>x<br></span></p></div>",
+            "<div><p><span>x<br /></span></p></div>",
             "x",
         ),
     ] {

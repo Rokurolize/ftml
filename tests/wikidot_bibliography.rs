@@ -57,13 +57,13 @@ fn complete_v7_bibliography_family_matches_live_page_preview() {
         (
             "bibliography-case-variation-name",
             "[[BIBLIOGRAPHY]]\nv7 body\n[[/BIBLIOGRAPHY]]",
-            "<p>[[BIBLIOGRAPHY]]<br>\nv7 body<br>\n[[/BIBLIOGRAPHY]]</p>",
+            "<p>[[BIBLIOGRAPHY]]<br />\nv7 body<br />\n[[/BIBLIOGRAPHY]]</p>",
             0,
         ),
         (
             "bibliography-whitespace-control",
             "[[bibliography]]\nalpha\tbeta\u{00a0}gamma\n[[/bibliography]]",
-            "<div class=\"bibitems\"><div class=\"title\">Bibliography</div>\nalpha beta\u{00a0}gamma</div>",
+            "<div class=\"bibitems\"><div class=\"title\">Bibliography</div>\nalpha beta&#160;gamma</div>",
             1,
         ),
         (
@@ -73,7 +73,7 @@ fn complete_v7_bibliography_family_matches_live_page_preview() {
                 "[[bibliography]]\nend\n[[/bibliography]]",
             ),
             concat!(
-                "<p>start-[[bibliography]]<br>\nv7 body<br>\n",
+                "<p>start-[[bibliography]]<br />\nv7 body<br />\n",
                 "[[/bibliography]]-middle</p>",
                 "<div class=\"bibitems\"><div class=\"title\">",
                 "Bibliography</div>\nend</div>",
@@ -95,7 +95,7 @@ fn complete_v7_bibliography_family_matches_live_page_preview() {
         (
             "bibliography-missing-close",
             "[[bibliography]]\nunterminated body",
-            "<p>[[bibliography]]<br>\nunterminated body</p>",
+            "<p>[[bibliography]]<br />\nunterminated body</p>",
             0,
         ),
         (
@@ -124,7 +124,7 @@ fn complete_v7_bibliography_family_matches_live_page_preview() {
             "bibliography-invalid-overlap",
             "[[bibliography]]\nouter [[bold]]inner\n[[/bibliography]][[/bold]]",
             concat!(
-                "<p>[[bibliography]]<br>\nouter [[bold]]inner<br>\n",
+                "<p>[[bibliography]]<br />\nouter [[bold]]inner<br />\n",
                 "[[/bibliography]][[/bold]]</p>",
             ),
             0,
@@ -197,10 +197,7 @@ fn crossed_definition_bibliography_commits_metadata_and_numbering() {
     assert!(html.contains("<div class=\"bibitem\" id=\"bibitem-2\">2. A &amp; B</div>"));
     assert!(html.contains("<div class=\"bibitem\" id=\"bibitem-3\">3. B &amp; C</div>"));
     assert!(html.contains("class=\"bibcite\""), "{html}");
-    assert!(
-        html.contains("scrollToReference(&#39;bibitem-2&#39;)"),
-        "{html}"
-    );
+    assert!(html.contains("scrollToReference('bibitem-2')"), "{html}");
 }
 
 #[test]

@@ -144,7 +144,7 @@ fn empty_body_closed_on_the_next_line_keeps_the_closer_literal() {
     );
     assert_eq!(
         html(&tree),
-        "<p>TODO: module ListPages</p><p>[[/module]]<br>\nAFTER</p>",
+        "<p>TODO: module ListPages</p><p>[[/module]]<br />\nAFTER</p>",
     );
 
     let tree = parse_wikidot("[[module Backlinks]]\n\n[[/module]]");

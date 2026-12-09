@@ -55,7 +55,7 @@ fn live_backed_anchor_link_matrix_matches_exact_html_and_source_recovery() {
         ),
         ("unicode", "[#日本語 Label]", "<p>[#日本語 Label]</p>"),
         ("punctuation", "[#a-b_c.1 Label]", "<p>[#a-b_c.1 Label]</p>"),
-        ("newline", "[#toc1\nLabel]", "<p>[#toc1<br>\nLabel]</p>"),
+        ("newline", "[#toc1\nLabel]", "<p>[#toc1<br />\nLabel]</p>"),
         (
             "nested-label-delimiter",
             "[#toc1 **A**]",
@@ -85,7 +85,7 @@ fn anchor_identity_and_escaping_remain_fragment_safe() {
     );
     assert_eq!(
         render_wikidot("[#toc1 <tag>&\"']"),
-        r##"<p><a href="#toc1">&lt;tag&gt;&amp;&quot;&#39;</a></p>"##,
+        r##"<p><a href="#toc1">&lt;tag&gt;&amp;&quot;'</a></p>"##,
     );
 
     for source in [

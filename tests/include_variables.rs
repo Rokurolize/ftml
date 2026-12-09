@@ -236,7 +236,7 @@ fn include_expansion_separates_caller_and_target_paragraphs_like_wikidot() {
     let html = render_html(&expanded);
     assert!(html.contains("<p>CALLER_BEFORE</p>"), "{html}");
     assert!(
-        html.contains("<p>TARGET_FIRST<br>\nTARGET_SECOND</p>"),
+        html.contains("<p>TARGET_FIRST<br />\nTARGET_SECOND</p>"),
         "{html}",
     );
     assert!(html.contains("<p>CALLER_AFTER</p>"), "{html}");
@@ -299,7 +299,7 @@ fn adjacent_include_expansions_remain_separate_blocks() {
     for paragraph in [
         "<p>CALLER_BEFORE</p>",
         "<p>TARGET_ONE</p>",
-        "<p>TARGET_TWO_FIRST<br>\nTARGET_TWO_SECOND</p>",
+        "<p>TARGET_TWO_FIRST<br />\nTARGET_TWO_SECOND</p>",
         "<p>CALLER_AFTER</p>",
     ] {
         assert!(html.contains(paragraph), "missing {paragraph}: {html}");

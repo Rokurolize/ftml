@@ -58,14 +58,14 @@ fn complete_v7_math_family_matches_live_dom_and_recovery() {
             concat!(
                 "<span class=\"equation-number\">(1)</span>\n",
                 "<div class=\"math-equation\" id=\"equation-1\">",
-                "\\begin{equation} alpha beta\u{00A0}gamma \\end{equation}</div>",
+                "\\begin{equation} alpha beta&#160;gamma \\end{equation}</div>",
             ),
         ),
         (
             "math-boundary",
             "start-[[math]]\nv7 body\n[[/math]]-middle\n\n[[math]]\nend\n[[/math]]",
             concat!(
-                "<p>start-[[math]]<br>\nv7 body<br>\n[[/math]]-middle</p>",
+                "<p>start-[[math]]<br />\nv7 body<br />\n[[/math]]-middle</p>",
                 "<span class=\"equation-number\">(1)</span>\n",
                 "<div class=\"math-equation\" id=\"equation-1\">",
                 "\\begin{equation} end \\end{equation}</div>",
@@ -92,7 +92,7 @@ fn complete_v7_math_family_matches_live_dom_and_recovery() {
         (
             "math-missing-close",
             "[[math]]\nunterminated body",
-            "<p>[[math]]<br>\nunterminated body</p>",
+            "<p>[[math]]<br />\nunterminated body</p>",
         ),
         (
             "math-nesting-same-feature",
@@ -116,7 +116,7 @@ fn complete_v7_math_family_matches_live_dom_and_recovery() {
         (
             "math-invalid-overlap",
             "[[math]]\nouter [[bold]]inner\n[[/math]][[/bold]]",
-            "<p>[[math]]<br>\nouter [[bold]]inner<br>\n[[/math]][[/bold]]</p>",
+            "<p>[[math]]<br />\nouter [[bold]]inner<br />\n[[/math]][[/bold]]</p>",
         ),
         (
             "math-duplicate-arguments",
@@ -149,8 +149,8 @@ fn complete_v7_math_family_matches_live_dom_and_recovery() {
             "math-quote-variation",
             "[[math v7arg='single quoted' data-v7=unquoted]]\nv7 body\n[[/math]]",
             concat!(
-                "<p>[[math v7arg=&#39;single quoted&#39; data-v7=unquoted]]<br>\n",
-                "v7 body<br>\n[[/math]]</p>",
+                "<p>[[math v7arg='single quoted' data-v7=unquoted]]<br />\n",
+                "v7 body<br />\n[[/math]]</p>",
             ),
         ),
     ];

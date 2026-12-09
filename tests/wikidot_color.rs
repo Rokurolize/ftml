@@ -129,7 +129,7 @@ fn css_var_color_values_render_as_spans() {
         ),
         (
             "##|var(--c-accent)|A##",
-            "<p>##|var(\u{2014}c-accent)|A##</p>",
+            "<p>##|var(&#8212;c-accent)|A##</p>",
         ),
         (
             "##rgb(var(--x))|A##",

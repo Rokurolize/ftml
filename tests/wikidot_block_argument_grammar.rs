@@ -104,7 +104,7 @@ fn wikidot_missing_user_suffix_remains_inside_the_error_span() {
         render_wikidot_with_missing_user("[[user v7ws=\"alpha\tbeta\u{00a0}gamma\"]]",),
         concat!(
             r#"<p><span class="error-inline"><em>v7ws=&quot;alpha beta"#,
-            "\u{00a0}",
+            "&#160;",
             r#"gamma&quot;</em>"#,
             " does not match any existing user name</span></p>",
         ),
@@ -142,7 +142,7 @@ fn wikidot_malformed_attribute_fragments_keep_blocks_and_resynchronize() {
         ),
         concat!(
             "<img src=\"https://example.com/omega.png\" width=\"41px\" ",
-            "class=\"image\" alt=\"omega.png\">",
+            "alt=\"omega.png\" class=\"image\">",
         ),
     );
 
@@ -181,7 +181,7 @@ fn wikidot_attribute_names_are_case_sensitive() {
 fn wikidot_equals_spacing_and_multiline_values_follow_getattrs() {
     assert_eq!(
         render_wikidot("[[div class =\"before\" id=\"kept\"]]\nBODY\n[[/div]]",),
-        "<div class=\"before\" id=\"u-kept\"><p>BODY</p></div>",
+        "<div id=\"u-kept\" class=\"before\"><p>BODY</p></div>",
     );
     assert_eq!(
         render_wikidot("[[div class= \"ignored\" id=\"also-absorbed\"]]\nBODY\n[[/div]]",),
@@ -215,8 +215,8 @@ fn wikidot_attribute_values_apply_php_stripslashes_semantics() {
              data-zero=\"a\\0b\" data-unicode=\"雪ω🙂\"]]\nBODY\n[[/div]]",
         ),
         concat!(
-            "<div data-backslash=\"a\\b\" data-probe=\"aqb\" ",
-            "data-unicode=\"雪ω🙂\" data-zero=\"ab\"><p>BODY</p></div>",
+            "<div data-probe=\"aqb\" data-backslash=\"a\\b\" ",
+            "data-zero=\"ab\" data-unicode=\"雪ω🙂\"><p>BODY</p></div>",
         ),
     );
 }
@@ -229,7 +229,7 @@ fn wikidot_attribute_values_normalize_ascii_whitespace_and_controls() {
              data-controls=\"a\u{000B}\u{000C}b\"]]\nBODY\n[[/div]]",
         ),
         concat!(
-            "<div data-controls=\"ab\" data-probe=\"alpha beta gamma\">",
+            "<div data-probe=\"alpha beta gamma\" data-controls=\"ab\">",
             "<p>BODY</p></div>",
         ),
     );

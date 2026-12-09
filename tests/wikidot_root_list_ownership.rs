@@ -62,7 +62,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ul-root-then-space2",
             "* A\n  * B",
-            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li>B</li>\n</ul></li></ul>\n</li>\n</ul>",
+            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>B</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
         ),
         ("scout-line-owner-root-ul-space3", "   * A", "<p>* A</p>"),
         (
@@ -73,7 +73,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ul-root-then-space3",
             "* A\n   * B",
-            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li>B</li>\n</ul></li></ul></li></ul>\n</li>\n</ul>",
+            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>B</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
         ),
         ("scout-line-owner-root-ul-tab1", "\t* A", "<p>* A</p>"),
         (
@@ -84,7 +84,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ul-root-then-tab1",
             "* A\n\t* B",
-            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li>B</li>\n</ul></li></ul></li></ul></li></ul>\n</li>\n</ul>",
+            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>B</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
         ),
         ("scout-line-owner-root-ul-tab2", "\t\t* A", "<p>* A</p>"),
         (
@@ -95,7 +95,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ul-root-then-tab2",
             "* A\n\t\t* B",
-            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li>B</li>\n</ul></li></ul></li></ul></li></ul></li></ul></li></ul></li></ul></li></ul>\n</li>\n</ul>",
+            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>B</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
         ),
         ("scout-line-owner-root-ul-space-tab", " \t* A", "<p>* A</p>"),
         (
@@ -106,7 +106,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ul-root-then-space-tab",
             "* A\n \t* B",
-            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li>B</li>\n</ul></li></ul></li></ul></li></ul></li></ul>\n</li>\n</ul>",
+            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>B</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
         ),
         ("scout-line-owner-root-ul-tab-space", "\t * A", "<p>* A</p>"),
         (
@@ -117,7 +117,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ul-root-then-tab-space",
             "* A\n\t * B",
-            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li style=\"list-style: none; display: inline\"><ul>\n<li>B</li>\n</ul></li></ul></li></ul></li></ul></li></ul>\n</li>\n</ul>",
+            "<ul>\n<li>A\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>B</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
         ),
         (
             "scout-line-owner-root-ol-none",
@@ -154,7 +154,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ol-root-then-space2",
             "# A\n  # B",
-            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li>B</li>\n</ol></li></ol>\n</li>\n</ol>",
+            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li>B</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>",
         ),
         ("scout-line-owner-root-ol-space3", "   # A", "<p># A</p>"),
         (
@@ -165,7 +165,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ol-root-then-space3",
             "# A\n   # B",
-            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li>B</li>\n</ol></li></ol></li></ol>\n</li>\n</ol>",
+            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li>B</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>",
         ),
         ("scout-line-owner-root-ol-tab1", "\t# A", "<p># A</p>"),
         (
@@ -176,7 +176,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ol-root-then-tab1",
             "# A\n\t# B",
-            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li>B</li>\n</ol></li></ol></li></ol></li></ol>\n</li>\n</ol>",
+            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li>B</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>",
         ),
         ("scout-line-owner-root-ol-tab2", "\t\t# A", "<p># A</p>"),
         (
@@ -187,7 +187,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ol-root-then-tab2",
             "# A\n\t\t# B",
-            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li>B</li>\n</ol></li></ol></li></ol></li></ol></li></ol></li></ol></li></ol></li></ol>\n</li>\n</ol>",
+            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li>B</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>",
         ),
         ("scout-line-owner-root-ol-space-tab", " \t# A", "<p># A</p>"),
         (
@@ -198,7 +198,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ol-root-then-space-tab",
             "# A\n \t# B",
-            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li>B</li>\n</ol></li></ol></li></ol></li></ol></li></ol>\n</li>\n</ol>",
+            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li>B</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>",
         ),
         ("scout-line-owner-root-ol-tab-space", "\t # A", "<p># A</p>"),
         (
@@ -209,7 +209,7 @@ fn wikidot_root_list_ownership_matrix_stays_fixed() {
         (
             "scout-line-owner-root-ol-root-then-tab-space",
             "# A\n\t # B",
-            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li style=\"list-style: none; display: inline\"><ol>\n<li>B</li>\n</ol></li></ol></li></ol></li></ol></li></ol>\n</li>\n</ol>",
+            "<ol>\n<li>A\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li style=\"list-style: none; display: inline\">\n<ol>\n<li>B</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>",
         ),
     ] {
         assert_eq!(render(source), expected, "{case_id}: {source:?}");
@@ -249,7 +249,7 @@ fn tabs_count_as_four_columns_only_for_native_list_indentation() {
     let code = render("[[code]]\n\t* literal\n[[/code]]");
     assert_eq!(
         code,
-        "<div class=\"code\"><pre><code>    * literal</code></pre></div>",
+        "<div class=\"code\">\n<pre><code>    * literal</code></pre></div>",
     );
 }
 

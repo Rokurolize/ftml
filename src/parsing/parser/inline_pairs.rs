@@ -176,7 +176,9 @@ fn classify_block(
     };
     if unpaired
         && (name.eq_ignore_ascii_case("code")
+            || name.eq_ignore_ascii_case("cell")
             || name.eq_ignore_ascii_case("footnote")
+            || name.eq_ignore_ascii_case("hcell")
             || name.eq_ignore_ascii_case("note")
             || name.eq_ignore_ascii_case("tab"))
     {

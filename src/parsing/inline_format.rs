@@ -445,6 +445,338 @@ fn join_explicit_list_with_following_run<'t>(elements: &mut Vec<Element<'t>>) {
     }
 }
 
+const RESUMED_MARKER_TEXTS: [&str; 9] =
+    ["**", "//", "__", "--", ",,", "^^", "{{", "}}", "##"];
+
+fn split_blockquote_crossed_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut rebuilt = Vec::with_capacity(elements.len());
+    for element in mem::take(elements) {
+        let is_paragraph = matches!(
+            &element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && container.attributes().get().is_empty()
+        );
+        if is_paragraph {
+            match split_crossed_paragraph(&element) {
+                Some(paragraphs) => rebuilt.extend(paragraphs),
+                None => rebuilt.push(element),
+            }
+        } else {
+            rebuilt.push(element);
+        }
+    }
+    *elements = rebuilt;
+}
+
+fn split_crossed_paragraph<'t>(element: &Element<'t>) -> Option<Vec<Element<'t>>> {
+    let Element::Container(paragraph) = element else {
+        return None;
+    };
+    let children: Vec<Element<'t>> = paragraph.elements().to_vec();
+    let mut segments: Vec<Vec<Element<'t>>> = vec![Vec::new()];
+    let mut index = 0;
+    let mut saw_boundary = false;
+    while index < children.len() {
+        match &children[index] {
+            Element::LineBreak
+                if matches!(children.get(index + 1), Some(Element::LineBreak)) =>
+            {
+                saw_boundary = true;
+                segments.push(Vec::new());
+                index += 2;
+            }
+            Element::LineBreaks(count) if count.get() >= 2 => {
+                saw_boundary = true;
+                segments.push(Vec::new());
+                index += 1;
+            }
+            _ => {
+                segments
+                    .last_mut()
+                    .expect("segment exists")
+                    .push(children[index].clone());
+                index += 1;
+            }
+        }
+    }
+    if !saw_boundary
+        || segments.len() < 2
+        || segments.iter().any(|segment| segment.is_empty())
+    {
+        return None;
+    }
+    if !segment_has_format_partial(&segments[0]) {
+        return None;
+    }
+    if !segments[1..]
+        .iter()
+        .any(|segment| segment_has_literal_marker(segment))
+    {
+        return None;
+    }
+    if !segments
+        .iter()
+        .all(|segment| segment_partials_balanced(segment))
+    {
+        return None;
+    }
+    let mut paragraphs = Vec::with_capacity(segments.len());
+    for (position, mut segment) in segments.into_iter().enumerate() {
+        if position > 0 {
+            deinject_resumed_segment_spaces(&mut segment);
+            normalize_sequence_passes(&mut segment, false);
+            normalize_sequence(&mut segment);
+        }
+        paragraphs.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            segment,
+            AttributeMap::new(),
+        )));
+    }
+    Some(paragraphs)
+}
+
+fn format_kind_slot(kind: InlineFormatKind) -> usize {
+    match kind {
+        InlineFormatKind::Bold => 0,
+        InlineFormatKind::Italics => 1,
+        InlineFormatKind::Underline => 2,
+        InlineFormatKind::Strikethrough => 3,
+        InlineFormatKind::Subscript => 4,
+        InlineFormatKind::Superscript => 5,
+        InlineFormatKind::Monospace => 6,
+    }
+}
+
+fn walk_inline_children<'a>(
+    element: &'a Element<'a>,
+    visit: &mut impl FnMut(&'a Element<'a>),
+) {
+    visit(element);
+    match element {
+        Element::Container(container) => {
+            for child in container.elements() {
+                walk_inline_children(child, visit);
+            }
+        }
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            for child in elements {
+                walk_inline_children(child, visit);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn segment_has_format_partial(elements: &[Element<'_>]) -> bool {
+    let mut found = false;
+    for element in elements {
+        walk_inline_children(element, &mut |current| {
+            if matches!(
+                current,
+                Element::Partial(
+                    PartialElement::InlineFormatOpen(_)
+                        | PartialElement::InlineFormatClose(_)
+                        | PartialElement::InlineColorOpen(..)
+                        | PartialElement::InlineColorClose
+                )
+            ) {
+                found = true;
+            }
+        });
+    }
+    found
+}
+
+fn segment_has_literal_marker(elements: &[Element<'_>]) -> bool {
+    let mut found = false;
+    for element in elements {
+        walk_inline_children(element, &mut |current| {
+            if marker_text_of(current).is_some() {
+                found = true;
+            }
+        });
+    }
+    found
+}
+
+fn segment_partials_balanced(elements: &[Element<'_>]) -> bool {
+    let mut format_open = [0usize; 7];
+    let mut format_close = [0usize; 7];
+    let (mut color_open, mut color_close) = (0usize, 0usize);
+    let (mut span_open, mut span_close) = (0usize, 0usize);
+    let (mut size_open, mut size_close) = (0usize, 0usize);
+    let (mut anchor_open, mut anchor_close) = (0usize, 0usize);
+    let mut bail = false;
+    for element in elements {
+        walk_inline_children(element, &mut |current| match current {
+            Element::Partial(PartialElement::InlineFormatOpen(kind)) => {
+                format_open[format_kind_slot(*kind)] += 1;
+            }
+            Element::Partial(PartialElement::InlineFormatClose(kind)) => {
+                format_close[format_kind_slot(*kind)] += 1;
+            }
+            Element::Partial(PartialElement::InlineColorOpen(..)) => color_open += 1,
+            Element::Partial(PartialElement::InlineColorClose) => color_close += 1,
+            Element::Partial(PartialElement::InlineSpanOpen(..)) => span_open += 1,
+            Element::Partial(PartialElement::InlineSpanClose(_)) => span_close += 1,
+            Element::Partial(PartialElement::InlineSizeOpen(..)) => size_open += 1,
+            Element::Partial(PartialElement::InlineSizeClose(_)) => size_close += 1,
+            Element::Partial(PartialElement::InlineAnchorOpen(..)) => anchor_open += 1,
+            Element::Partial(PartialElement::InlineAnchorClose(_)) => anchor_close += 1,
+            Element::Partial(PartialElement::WikidotEmptyInlineOwner) => {}
+            Element::Partial(_) => bail = true,
+            Element::List { .. } | Element::Table(_) | Element::DefinitionList(_) => {
+                bail = true;
+            }
+            _ => {}
+        });
+        if bail {
+            return false;
+        }
+    }
+    !bail
+        && format_open == format_close
+        && color_open == color_close
+        && span_open == span_close
+        && size_open == size_close
+        && anchor_open == anchor_close
+}
+
+fn is_lone_space(element: &Element<'_>) -> bool {
+    matches!(element, Element::Text(text) if text.as_ref() == " ")
+}
+
+fn marker_text_of(element: &Element<'_>) -> Option<&'static str> {
+    let Element::Text(text) = element else {
+        return None;
+    };
+    RESUMED_MARKER_TEXTS
+        .iter()
+        .find(|marker| text.as_ref() == **marker)
+        .copied()
+}
+
+fn deinject_resumed_segment_spaces(elements: &mut Vec<Element<'_>>) {
+    let mut markers: Vec<(Vec<usize>, &'static str)> = Vec::new();
+    let mut punct_paths: Vec<Vec<usize>> = Vec::new();
+    collect_resumed_paths(elements, &[], &mut markers, &mut punct_paths);
+    let mut remove_paths: Vec<Vec<usize>> = punct_paths;
+    for marker in RESUMED_MARKER_TEXTS {
+        let positions: Vec<&Vec<usize>> = markers
+            .iter()
+            .filter(|(_, text)| *text == marker)
+            .map(|(path, _)| path)
+            .collect();
+        for pair in positions.chunks(2) {
+            let opener: &Vec<usize> = pair[0];
+            if let Some(next) = opener.last().map(|last| last + 1) {
+                let mut path = opener.clone();
+                *path.last_mut().expect("marker path is non-empty") = next;
+                if is_lone_space_at(elements, &path) {
+                    remove_paths.push(path);
+                }
+            }
+            if let Some(closer) = pair.get(1)
+                && let Some(prev_index) =
+                    closer.last().copied().and_then(|last| last.checked_sub(1))
+            {
+                let mut path = (*closer).clone();
+                *path.last_mut().expect("marker path is non-empty") = prev_index;
+                if is_lone_space_at(elements, &path) {
+                    remove_paths.push(path);
+                }
+            }
+        }
+    }
+    remove_paths.sort();
+    remove_paths.dedup();
+    for path in remove_paths.iter().rev() {
+        remove_at_path(elements, path);
+    }
+}
+
+fn collect_resumed_paths(
+    children: &[Element<'_>],
+    prefix: &[usize],
+    markers: &mut Vec<(Vec<usize>, &'static str)>,
+    punct_paths: &mut Vec<Vec<usize>>,
+) {
+    for (index, element) in children.iter().enumerate() {
+        let mut path = prefix.to_vec();
+        path.push(index);
+        if let Some(marker) = marker_text_of(element) {
+            markers.push((path.clone(), marker));
+        }
+        if is_lone_space(element)
+            && matches!(children.get(index + 1), Some(next) if is_punct_only_text(next))
+        {
+            punct_paths.push(path.clone());
+        }
+        match element {
+            Element::Container(container) => {
+                collect_resumed_paths(container.elements(), &path, markers, punct_paths);
+            }
+            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+                collect_resumed_paths(elements, &path, markers, punct_paths);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_punct_only_text(element: &Element<'_>) -> bool {
+    matches!(element, Element::Text(text)
+        if !text.is_empty()
+            && text.chars().all(|character| character.is_ascii_punctuation()))
+}
+
+fn element_at_path<'a>(
+    elements: &'a [Element<'a>],
+    path: &[usize],
+) -> Option<&'a Element<'a>> {
+    let (head, rest) = path.split_first()?;
+    let element = elements.get(*head)?;
+    if rest.is_empty() {
+        return Some(element);
+    }
+    match element {
+        Element::Container(container) => element_at_path(container.elements(), rest),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            element_at_path(elements, rest)
+        }
+        _ => None,
+    }
+}
+
+fn is_lone_space_at(elements: &[Element<'_>], path: &[usize]) -> bool {
+    element_at_path(elements, path).is_some_and(is_lone_space)
+}
+
+fn remove_at_path(elements: &mut Vec<Element<'_>>, path: &[usize]) {
+    let Some((head, rest)) = path.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        if *head < elements.len() {
+            elements.remove(*head);
+        }
+        return;
+    }
+    if let Some(element) = elements.get_mut(*head) {
+        match element {
+            Element::Container(container) => {
+                remove_at_path(container.elements_mut(), rest)
+            }
+            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+                remove_at_path(elements, rest);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn repair_quote_span_boundary_spaces(elements: &mut Vec<Element<'_>>) {
     for element in elements.iter_mut() {
         if let Element::Container(container) = element {
@@ -522,6 +854,7 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
                 && container.ctype() == ContainerType::Blockquote
             {
                 repair_quote_span_boundary_spaces(container.elements_mut());
+                split_blockquote_crossed_paragraphs(container.elements_mut());
             }
         }
         return;
@@ -554,6 +887,7 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
             && container.ctype() == ContainerType::Blockquote
         {
             repair_quote_span_boundary_spaces(container.elements_mut());
+            split_blockquote_crossed_paragraphs(container.elements_mut());
         }
         normalized.push(element);
         index += 1;

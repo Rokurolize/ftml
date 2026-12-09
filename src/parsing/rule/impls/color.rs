@@ -196,7 +196,10 @@ fn try_consume_after_open<'r, 't>(
             return ok!(paragraph_safe; elements, errors);
         }
     }
-    if !table_owned {
+    let swallowed_url_close = (legacy && !table_owned && body_pipe_prefix.is_none())
+        .then(|| swallowed_color_close_url_start(parser))
+        .flatten();
+    if !table_owned && swallowed_url_close.is_none() {
         validate_reachable_close(
             parser,
             Token::Color,
@@ -204,9 +207,9 @@ fn try_consume_after_open<'r, 't>(
             ReachableCloseMode::BlockBarrier,
             None,
         )?;
-        if legacy && body_crosses_item_boundary(parser, Token::Color) {
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
-        }
+    }
+    if legacy && !table_owned && body_crosses_item_boundary(parser, Token::Color) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let close = &[ParseCondition::current(Token::Color)][..];
     let invalid = [ParseCondition::current(Token::ParagraphBreak)];
@@ -217,7 +220,14 @@ fn try_consume_after_open<'r, 't>(
     let body_result = if table_owned {
         collect_consume_before(parser, RULE_COLOR, close, &invalid, None)
     } else if legacy {
-        collect_color_body_skipping_empty_close(parser, RULE_COLOR, close, &invalid)
+        match swallowed_url_close {
+            Some(url_start) => {
+                collect_color_body_swallowed_url_close(parser, RULE_COLOR, url_start)
+            }
+            None => collect_color_body_skipping_empty_close(
+                parser, RULE_COLOR, close, &invalid,
+            ),
+        }
     } else {
         collect_consume_keep(parser, RULE_COLOR, close, &invalid, None)
     };
@@ -227,6 +237,8 @@ fn try_consume_after_open<'r, 't>(
     parser.set_color_flag(false);
     let body = body_result?;
     let ((mut elements, terminator), errors, paragraph_safe) = body.into();
+    let closed_by_color =
+        terminator.token == Token::Color || swallowed_url_close.is_some();
     if legacy && !table_owned && elements.iter().any(wikidot_flow_block_element) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -243,7 +255,7 @@ fn try_consume_after_open<'r, 't>(
     }
     let unformed_dash = legacy
         && !table_owned
-        && terminator.token == Token::Color
+        && closed_by_color
         && unform_strike_ate_close(&mut elements);
     if let Some(prefix) = body_pipe_prefix {
         elements.insert(0, prefix);
@@ -254,7 +266,7 @@ fn try_consume_after_open<'r, 't>(
         parser.mark_wikidot_simple_table_crossed_closer(Token::Color);
     }
 
-    let split_tail = if legacy && !table_owned && terminator.token == Token::Color {
+    let split_tail = if legacy && !table_owned && closed_by_color {
         split_swallowed_mono_close(&mut elements)
     } else {
         None
@@ -276,7 +288,7 @@ fn try_consume_after_open<'r, 't>(
     }
     if legacy && body_was_empty {
         let body_had_tokens = terminator.span.start != body_start;
-        if body_had_tokens && !table_owned && terminator.token == Token::Color {
+        if body_had_tokens && !table_owned && closed_by_color {
             return ok!(paragraph_safe; Elements::None, errors);
         }
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -285,7 +297,7 @@ fn try_consume_after_open<'r, 't>(
     let spaces_vanish = legacy && !body_was_empty && elements.is_empty();
     let space_survives = spaces_vanish
         && !starts_line
-        && terminator.token == Token::Color
+        && closed_by_color
         && ws_color_space_survives(
             parser.full_text().inner(),
             head_start,
@@ -294,7 +306,7 @@ fn try_consume_after_open<'r, 't>(
         );
     let trailing_break_space = legacy
         && !spaces_vanish
-        && terminator.token == Token::Color
+        && closed_by_color
         && split_tail.is_none()
         && matches!(elements.last(), Some(Element::LineBreak))
         && trailing_break_space_survives(
@@ -418,6 +430,137 @@ fn collect_color_body_skipping_empty_close<'r, 't>(
         errors,
         paragraph_safe,
     ))
+}
+
+/// Byte start of a URL token whose trailing punctuation run ends with the
+/// color closer `##`, when that token comes before any color token or
+/// paragraph break. The tokenizer glues a trailing marker run to a bare URL
+/// (`http://x.com**##` is one Url token), so no Color token exists for the
+/// closer; live still closes the color pair there, the URL rendering leaving
+/// the marker run as body text.
+///
+/// The scan is bounded like the reachable-close validation it replaces: a
+/// block head other than the inline scopes (`span`/`size`/`a`) ends the
+/// search, and a closer for an enclosing barrier body (one the parser's
+/// body-end boundaries accept) ends it too, so a pair never forms across a
+/// real enclosing block. Stray closers the parser does not accept (a literal
+/// `[[/div]]` mid-line) do not bound the search, matching live.
+fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
+    let remaining = parser.remaining();
+    let total = remaining.len() + 1;
+    let token_at = |index: usize| -> &ExtractedToken<'_> {
+        if index == 0 {
+            parser.current()
+        } else {
+            &remaining[index - 1]
+        }
+    };
+    let name_at = |index: usize| -> String {
+        let mut cursor = index + 1;
+        while cursor < total && token_at(cursor).token == Token::Whitespace {
+            cursor += 1;
+        }
+        if cursor >= total {
+            return String::new();
+        }
+        token_at(cursor)
+            .slice
+            .trim_end_matches('_')
+            .to_ascii_lowercase()
+    };
+    let mut open_scopes: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < total {
+        let token = token_at(index);
+        match token.token {
+            Token::ParagraphBreak | Token::InputEnd | Token::Color => return None,
+            Token::Url | Token::UrlStar => {
+                if token.slice.ends_with("##") {
+                    return Some(token.span.start);
+                }
+            }
+            Token::LeftBlock | Token::LeftBlockStar => {
+                let name = name_at(index);
+                if matches!(name.as_str(), "span" | "size" | "a") {
+                    open_scopes.push(name);
+                } else {
+                    return None;
+                }
+            }
+            Token::LeftBlockEnd => {
+                let name = name_at(index);
+                if let Some(position) = open_scopes.iter().rposition(|open| *open == name)
+                {
+                    open_scopes.truncate(position);
+                } else if parser.body_end_boundary_accepts(&name) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Collect a color body whose closer was swallowed into a bare URL token:
+/// dispatch tokens normally until that URL token, consume it (its trailing
+/// marker run renders as body text), drop the closing `##` from the trailing
+/// text, and stop. A `##` at the very start of the body stays literal text,
+/// matching `collect_color_body_skipping_empty_close`.
+fn collect_color_body_swallowed_url_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    _rule: Rule,
+    url_start: usize,
+) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken<'t>)> {
+    let mut elements = Vec::new();
+    let mut errors = Vec::new();
+    let mut paragraph_safe = true;
+    let body_start = parser.current().span.start;
+    let terminator = loop {
+        let current = parser.current();
+        match current.token {
+            Token::ParagraphBreak | Token::InputEnd => {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            Token::Color if current.span.start != body_start || !elements.is_empty() => {
+                break current;
+            }
+            _ => {}
+        }
+        let at_url = current.span.start == url_start;
+        let success = consume(parser)?;
+        let (step_elements, step_errors, step_safe) = success.into();
+        errors.extend(step_errors);
+        paragraph_safe &= step_safe;
+        match step_elements {
+            Elements::None => {}
+            Elements::Single(element) => elements.push(element),
+            Elements::Multiple(step) => elements.extend(step),
+        }
+        if at_url {
+            strip_swallowed_color_close(&mut elements);
+            break current;
+        }
+    };
+    Ok(ParseSuccess::new(
+        (elements, terminator),
+        errors,
+        paragraph_safe,
+    ))
+}
+
+fn strip_swallowed_color_close(elements: &mut Vec<Element<'_>>) {
+    if let Some(Element::Text(text)) = elements.last_mut()
+        && let Some(stripped) = text.strip_suffix("##")
+    {
+        let stripped = stripped.to_owned();
+        if stripped.is_empty() {
+            elements.pop();
+        } else {
+            *text = Cow::Owned(stripped);
+        }
+    }
 }
 
 fn ws_color_space_survives(

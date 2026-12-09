@@ -61,6 +61,9 @@ mod wikidot_inline_delimiter_ownership;
 #[path = "wikidot_color.rs"]
 mod wikidot_color;
 
+#[path = "wikidot_c04_inline_scope.rs"]
+mod wikidot_c04_inline_scope;
+
 #[path = "wikidot_simple_table_precedence.rs"]
 mod wikidot_simple_table_precedence;
 

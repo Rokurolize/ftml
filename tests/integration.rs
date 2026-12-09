@@ -214,6 +214,9 @@ mod wikidot_iftags_pairing;
 #[path = "iftags_trailing_space_closer.rs"]
 mod iftags_trailing_space_closer;
 
+#[path = "collapsible_swapped_align_close.rs"]
+mod collapsible_swapped_align_close;
+
 #[path = "wikidot_comment_rollback.rs"]
 mod wikidot_comment_rollback;
 

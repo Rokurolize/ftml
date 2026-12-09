@@ -25,6 +25,12 @@ pub(crate) fn repair_wikidot_collapsible_placement<'t>(
     if has_collapsible {
         visit_elements_mut(elements, unwrap_literal_div_tail_after_collapsible);
     }
+    if has_collapsible {
+        let flags = swapped_collapsible_region_flags(source);
+        if flags.iter().any(|flag| *flag) {
+            repair_swapped_align_collapsible_breaks(elements, &flags);
+        }
+    }
     if source.contains('>') {
         repair_quote_elements(elements, source, false);
     }
@@ -85,6 +91,178 @@ fn visit_elements_mut<'t>(
             }
             _ => {}
         }
+    }
+}
+
+fn find_source_token(
+    source: &str,
+    tokens: &[&str],
+    from: usize,
+) -> Option<(usize, usize)> {
+    tokens
+        .iter()
+        .filter_map(|token| {
+            source[from..]
+                .find(token)
+                .map(|at| (from + at, token.len()))
+        })
+        .min_by_key(|(at, _)| *at)
+}
+
+fn swapped_collapsible_region_flags(source: &str) -> Vec<bool> {
+    let lower = source.to_ascii_lowercase();
+    let mut flags = Vec::new();
+    let mut from = 0;
+    while let Some((open_at, open_len)) =
+        find_source_token(&lower, &["[[collapsible"], from)
+    {
+        flags.push(swapped_region_after_collapsible_open(
+            &lower,
+            open_at + open_len,
+        ));
+        from = open_at + open_len;
+    }
+    flags
+}
+
+fn swapped_region_after_collapsible_open(lower: &str, from: usize) -> bool {
+    let Some((close1_at, close1_len)) =
+        find_source_token(lower, &["[[/=]]", "[[/==]]", "[[/>]]", "[[/<]]"], from)
+    else {
+        return false;
+    };
+    let open2_from = close1_at + close1_len;
+    let Some((open2_at, open2_len)) =
+        find_source_token(lower, &["[[=]]", "[[==]]", "[[>]]", "[[<]]"], open2_from)
+    else {
+        return false;
+    };
+    let between = &lower[open2_from..open2_at];
+    if between
+        .split('\n')
+        .skip(1)
+        .take(between.matches('\n').count().saturating_sub(1))
+        .any(|line| line.trim().is_empty())
+    {
+        return false;
+    }
+    let Some((close2_at, _)) = find_source_token(
+        lower,
+        &["[[/=]]", "[[/==]]", "[[/>]]", "[[/<]]"],
+        open2_at + open2_len,
+    ) else {
+        return false;
+    };
+    let Some((collapsible_close_at, _)) =
+        find_source_token(lower, &["[[/collapsible]]"], open2_at + open2_len)
+    else {
+        return false;
+    };
+    close2_at < collapsible_close_at
+}
+
+fn repair_swapped_align_collapsible_breaks<'t>(
+    elements: &mut Vec<Element<'t>>,
+    flags: &[bool],
+) {
+    let mut region = 0usize;
+    repair_swapped_walk(elements, flags, &mut region);
+}
+
+fn repair_swapped_walk<'t>(
+    elements: &mut Vec<Element<'t>>,
+    flags: &[bool],
+    region: &mut usize,
+) {
+    let mut index = 0;
+    while index < elements.len() {
+        let (is_region, empty_content) = match &elements[index] {
+            Element::WikidotBlockFrame {
+                attributes,
+                children,
+                collapsible_link,
+                ..
+            } => {
+                let is_content = attributes
+                    .get()
+                    .get("class")
+                    .is_some_and(|class| class.as_ref() == "collapsible-block-content");
+                (
+                    is_content,
+                    is_content && children.is_empty() && collapsible_link.is_none(),
+                )
+            }
+            Element::Collapsible {
+                elements: inner, ..
+            } => (true, inner.is_empty()),
+            _ => (false, false),
+        };
+        let swapped = if is_region {
+            let flag = flags.get(*region).copied().unwrap_or(false);
+            *region += 1;
+            flag
+        } else {
+            false
+        };
+        if swapped
+            && empty_content
+            && matches!(
+                elements.get(index + 1),
+                Some(Element::Container(container))
+                    if matches!(container.ctype(), ContainerType::Align(_))
+            )
+        {
+            elements.insert(index + 1, Element::LineBreak);
+        }
+        repair_swapped_walk_into(&mut elements[index], flags, region);
+        index += 1;
+    }
+}
+
+fn repair_swapped_walk_into<'t>(
+    element: &mut Element<'t>,
+    flags: &[bool],
+    region: &mut usize,
+) {
+    match element {
+        Element::Container(container) => {
+            repair_swapped_walk(container.elements_mut(), flags, region)
+        }
+        Element::Anchor { elements, .. }
+        | Element::Collapsible { elements, .. }
+        | Element::Color { elements, .. }
+        | Element::Include { elements, .. } => {
+            repair_swapped_walk(elements, flags, region)
+        }
+        Element::WikidotBlockFrame { children, .. } => {
+            repair_swapped_walk(children, flags, region)
+        }
+        Element::List { items, .. } => {
+            for item in items {
+                if let ListItem::Elements { elements, .. } = item {
+                    repair_swapped_walk(elements, flags, region);
+                }
+            }
+        }
+        Element::DefinitionList(items) => {
+            for item in items {
+                repair_swapped_walk(&mut item.key_elements, flags, region);
+                repair_swapped_walk(&mut item.value_elements, flags, region);
+            }
+        }
+        Element::Table(table) => {
+            for row in &mut table.rows {
+                for cell in &mut row.cells {
+                    repair_swapped_walk(&mut cell.elements, flags, region);
+                }
+            }
+        }
+        Element::TabView(items) => {
+            for item in items {
+                repair_swapped_walk(item.elements_mut(), flags, region);
+            }
+        }
+        _ => {}
     }
 }
 

@@ -2470,7 +2470,7 @@ mod tests {
             render_wikidot(
                 "> [[div]]\n> [[image a.png link=\"x\"]]\n> [[div]]\n> c\n> [[/div]]\n> [[/div]]"
             ),
-            "<blockquote><div><a href=\"/x\"><img src=\"https://sandbox.wjfiles.com/local--files/some-page/a.png\" alt=\"a.png\" class=\"image\"></a><div><p>c</p></div></div></blockquote>",
+            "<blockquote><div><a href=\"/x\"><img src=\"/local--files/some-page/a.png\" alt=\"a.png\" class=\"image\"></a><div><p>c</p></div></div></blockquote>",
         );
         assert_eq!(
             render_wikidot("> [[div]]\n> x\n> [[div]]\n> c\n> [[/div]]\n> [[/div]]"),

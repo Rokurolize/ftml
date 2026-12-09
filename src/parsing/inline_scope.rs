@@ -607,7 +607,11 @@ impl<'t> ActiveScopes<'t> {
                         ),
                     })
                     .collect();
-            for (kind, wrapper, scored, origin, source) in entries {
+            let remaining =
+                MAX_ACTIVE_INLINE_SCOPES.saturating_sub(self.iter_active_rev().count());
+            for (kind, wrapper, scored, origin, source) in
+                entries.into_iter().take(remaining)
+            {
                 self.push_with_origin(kind, wrapper, scored, origin);
                 if let Some(source) = source {
                     reopened.push(source);
@@ -4875,6 +4879,10 @@ fn lower_root_sequence<'t>(
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph
         );
+        if !is_paragraph && element.paragraph_safe() {
+            pending.push(element);
+            continue;
+        }
         // Sptail post-list tail evidence, captured before the pending flush
         // below takes `pending` and appends to `output`.
         let pending_had_content = pending_tail_has_content(pending.as_slice());
@@ -4884,14 +4892,6 @@ fn lower_root_sequence<'t>(
         });
         let post_list_position = output_ends_with_explicit_list(&output);
         let tail_scope_open = active.has_span_or_size_scope();
-        if !is_paragraph && element.paragraph_safe() {
-            pending.push(element);
-            continue;
-        }
-        if !is_paragraph && element.paragraph_safe() {
-            pending.push(element);
-            continue;
-        }
         if flush_root_pending(
             &mut output,
             &mut paragraph_group,

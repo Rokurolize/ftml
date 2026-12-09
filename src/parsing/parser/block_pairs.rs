@@ -4916,17 +4916,14 @@ impl<'a, 't> Scanner<'a, 't> {
         self.memos
             .measure_guard
             .set(self.memos.measure_guard.get() + 1);
-        let trips_before = self.memos.measure_guard_trips.get();
         let result = self.measure_tabview_inner(head_index, head, limit, 0);
         self.memos
             .measure_guard
             .set(self.memos.measure_guard.get() - 1);
-        if self.memos.measure_guard_trips.get() == trips_before {
-            self.memos
-                .tabview_measure_memo
-                .borrow_mut()
-                .insert((head_index, limit, nested_in_tab), result.clone());
-        }
+        self.memos
+            .tabview_measure_memo
+            .borrow_mut()
+            .insert((head_index, limit, nested_in_tab), result.clone());
         result
     }
 

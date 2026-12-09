@@ -3670,6 +3670,11 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
                     continue;
                 }
 
+                if error.kind() == ParseErrorKind::RecursionDepthExceeded {
+                    parser.depth_decrement();
+                    return Err(error);
+                }
+
                 if parser.discarding_hidden_body() {
                     if parser.at_hidden_body_boundary() {
                         parser.depth_decrement();

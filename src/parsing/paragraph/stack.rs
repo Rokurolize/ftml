@@ -427,6 +427,28 @@ impl<'t> ParagraphStack<'t> {
         self.paragraph_break_since_element
     }
 
+    fn wikidot_unmatched_flat_div_close(&self) -> bool {
+        let mut balance: i32 = 0;
+        let mut unmatched = false;
+        for element in &self.finished {
+            match element {
+                Element::Partial(PartialElement::WikidotBlockOpen(
+                    WikidotBlockShell::Div { .. },
+                )) => {
+                    balance += 1;
+                }
+                Element::Partial(PartialElement::WikidotBlockClose(
+                    WikidotBlockCloseKind::Div { scored: false, .. },
+                )) => {
+                    balance -= 1;
+                    unmatched |= balance < 0;
+                }
+                _ => {}
+            }
+        }
+        unmatched
+    }
+
     pub(crate) fn wikidot_line_break_follows_block(&self) -> bool {
         if self.wikidot_row_suffix_break
             && self.wikidot
@@ -2072,7 +2094,18 @@ impl<'t> ParagraphStack<'t> {
         } else if paragraph_safe {
             if self.wikidot
                 && self.current.is_empty()
+                && self.next_element_started_line
+                && !paragraph_break_separated
+                && Self::wikidot_element_has_run_content(&element)
+                && self.wikidot_unmatched_flat_div_close()
+            {
+                self.current.push(Element::LineBreak);
+                self.current_run.unwrapped = true;
+            }
+            if self.wikidot
+                && self.current.is_empty()
                 && !self.next_element_started_line
+                && !paragraph_break_separated
                 && matches!(
                     self.finished.last(),
                     Some(Element::Partial(PartialElement::WikidotBlockClose(kind)))

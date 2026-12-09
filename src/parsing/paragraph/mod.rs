@@ -2446,6 +2446,54 @@ mod tests {
         HtmlRender.render(&tree, &page_info, &settings).body
     }
 
+    fn render_wikidot_allowing_errors(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn wikidot_block_boundary_breaks() {
+        assert_eq!(
+            render_wikidot("[[=]]\n+ h\n[[/=]]\n\n a"),
+            "<div style=\"text-align: center;\"><h1 id=\"toc0\"><span>h</span></h1></div><p>a</p>",
+        );
+        assert_eq!(
+            render_wikidot("[[=]]\n+ h\n[[/=]]\n\na"),
+            "<div style=\"text-align: center;\"><h1 id=\"toc0\"><span>h</span></h1></div><p>a</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "> [[div]]\n> [[image a.png link=\"x\"]]\n> [[div]]\n> c\n> [[/div]]\n> [[/div]]"
+            ),
+            "<blockquote><div><a href=\"/x\"><img src=\"https://sandbox.wjfiles.com/local--files/some-page/a.png\" alt=\"a.png\" class=\"image\"></a><div><p>c</p></div></div></blockquote>",
+        );
+        assert_eq!(
+            render_wikidot("> [[div]]\n> x\n> [[div]]\n> c\n> [[/div]]\n> [[/div]]"),
+            "<blockquote><div><p>x</p><div><p>c</p></div></div></blockquote>",
+        );
+        assert_eq!(
+            render_wikidot("> a\n> [[div]]\n> c\n> [[/div]]"),
+            "<blockquote><p>a</p><div><p>c</p></div></blockquote>",
+        );
+        assert_eq!(
+            render_wikidot_allowing_errors("||[[div]]\n[[/div]]\n[[/div]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><br />\n[[/div]]",
+        );
+        assert_eq!(
+            render_wikidot_allowing_errors("||a||\n[[/div]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[/div]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allowing_errors("||[[div]]\n[[/div]]\n\n[[/div]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><p>[[/div]]</p>",
+        );
+    }
+
     #[test]
     fn wikijump_inline_containers_split_at_paragraph_breaks() {
         for (source, expected) in [

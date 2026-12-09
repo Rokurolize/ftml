@@ -137,7 +137,9 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
     let code_ranges = crate::wikidot_code::active_body_ranges(text);
     let mut raw_escapes = crate::wikidot_raw_escape::numbered_escapes(text);
     raw_escapes.sort_by_key(|escape| escape.start);
+    let shielded_ranges = wikidot_replacement_shielded_ranges(&code_ranges, &raw_escapes);
     let mut code_index = 0usize;
+    let mut shielded_index = 0usize;
     let mut swallowed_raw_end = None;
     let mut output = String::with_capacity(text.len());
     let mut index = 0;
@@ -217,8 +219,8 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
             index += 1;
         }
         if replacement_marker_in_ranges(
-            &code_ranges,
-            &mut code_index,
+            &shielded_ranges,
+            &mut shielded_index,
             byte_offsets[run_start],
         ) {
             output.extend(characters[run_start..index].iter().copied());
@@ -359,6 +361,16 @@ fn wikidot_heading_line_before(characters: &[char], end: usize) -> bool {
         index += 1;
     }
     (1..=6).contains(&plus_count) && matches!(characters.get(index), Some(' ' | '\t'))
+}
+
+fn wikidot_replacement_shielded_ranges(
+    code_ranges: &[Range<usize>],
+    raw_escapes: &[crate::wikidot_raw_escape::NumberedEscape],
+) -> Vec<Range<usize>> {
+    let mut ranges = Vec::with_capacity(code_ranges.len() + raw_escapes.len());
+    ranges.extend(code_ranges.iter().cloned());
+    ranges.extend(raw_escapes.iter().map(|escape| escape.start..escape.end));
+    super::merge_sorted_ranges(ranges)
 }
 
 fn replacement_marker_in_ranges(
@@ -2091,17 +2103,20 @@ pub(super) fn filter_characters(text: &mut String, preserve_terminal_marker: boo
     }
     if text.contains('\u{fffd}') {
         let code_ranges = crate::wikidot_code::active_body_ranges(text);
-        if code_ranges.is_empty() {
+        let raw_escapes = crate::wikidot_raw_escape::numbered_escapes(text);
+        let shielded_ranges =
+            wikidot_replacement_shielded_ranges(&code_ranges, &raw_escapes);
+        if shielded_ranges.is_empty() {
             text.retain(|character| character != '\u{fffd}');
         } else {
             let mut filtered = String::with_capacity(text.len());
-            let mut code_index = 0usize;
+            let mut shielded_index = 0usize;
             for (offset, character) in text.char_indices() {
                 crate::work::record_work(1);
                 if character == '\u{fffd}'
                     && !replacement_marker_in_ranges(
-                        &code_ranges,
-                        &mut code_index,
+                        &shielded_ranges,
+                        &mut shielded_index,
                         offset,
                     )
                 {
@@ -3084,9 +3099,34 @@ fn exposes_wikidot_replacement_markers_at_input_boundaries() {
             "[[code]]\nx \u{fffd} y\n[[/code]]",
             "[[code]]\nx \u{fffd} y\n[[/code]]",
         ),
+        ("@@raw \u{fffd} text@@", "@@raw \u{fffd} text@@"),
+        ("@@a\u{fffd}\u{fffd}b@@", "@@a\u{fffd}\u{fffd}b@@"),
+        ("@@\u{fffd}@@", "@@\u{fffd}@@"),
+        ("@@raw @\u{fffd}@ text@@", "@@raw @\u{fffd}@ text@@"),
+        ("@<raw \u{fffd} text>@", "@<raw \u{fffd} text>@"),
+        ("``raw \u{fffd} text``", "``raw \u{fffd} text``"),
+        ("@@raw \u{fffd} text", "@@raw  text"),
     ] {
         let mut text = input.to_owned();
         expose_wikidot_replacement_markers(&mut text);
+        assert_eq!(text, expected, "{input:?}");
+    }
+}
+
+#[test]
+fn character_filter_preserves_replacement_marker_inside_raw_escapes() {
+    for (input, expected) in [
+        ("@@raw \u{fffd} text@@", "@@raw \u{fffd} text@@"),
+        ("@<raw \u{fffd} text>@", "@<raw \u{fffd} text>@"),
+        ("``raw \u{fffd} text``", "``raw \u{fffd} text``"),
+        (
+            "before \u{fffd} @@raw \u{fffd} text@@",
+            "before  @@raw \u{fffd} text@@",
+        ),
+        ("@@raw \u{fffd} text", "@@raw  text"),
+    ] {
+        let mut text = input.to_owned();
+        filter_characters(&mut text, false);
         assert_eq!(text, expected, "{input:?}");
     }
 }

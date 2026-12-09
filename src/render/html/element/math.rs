@@ -174,9 +174,6 @@ pub(crate) fn wikidot_math_number_will_render(
     environment: Option<&str>,
     latex_source: &str,
 ) -> bool {
-    if wikidot_math_body_suppressed_by_raw(latex_source) {
-        return true;
-    }
     let source = join_wikidot_math_source(latex_source);
     resolve_wikidot_math_environment(environment, &source).is_ok()
 }
@@ -207,32 +204,6 @@ fn render_wikidot_math_block(ctx: &mut HtmlContext, block: WikidotMathBlock<'_, 
         suppress_number,
         capture_eq,
     } = block;
-    if wikidot_math_body_suppressed_by_raw(latex_source) {
-        let id = format!("equation-{index}");
-        if capture_eq {
-            ctx.push_raw_str("<ul>\n<li style=\"list-style: none\">");
-            render_wikidot_equation_number_with_spans(
-                ctx,
-                index,
-                open_elements,
-                label_spans,
-            );
-            ctx.push_raw_str("</li>\n</ul>");
-        } else if !suppress_number {
-            render_wikidot_equation_number_with_spans(
-                ctx,
-                index,
-                open_elements,
-                label_spans,
-            );
-        }
-        ctx.push_raw('\n');
-        ctx.html()
-            .div()
-            .attr(attr!("class" => "math-equation", "id" => &id))
-            .contents("");
-        return;
-    }
     let source = join_wikidot_math_source(latex_source);
     match resolve_wikidot_math_environment(environment, &source) {
         Err(bad) => {
@@ -244,7 +215,9 @@ fn render_wikidot_math_block(ctx: &mut HtmlContext, block: WikidotMathBlock<'_, 
                 });
         }
         Ok((environment, source)) => {
-            let wrapped = if source.is_empty() {
+            let wrapped = if wikidot_math_body_suppressed_by_raw(latex_source) {
+                String::new()
+            } else if source.is_empty() {
                 format!("\\begin{{{environment}}} \\end{{{environment}}}")
             } else {
                 format!("\\begin{{{environment}}} {source} \\end{{{environment}}}")

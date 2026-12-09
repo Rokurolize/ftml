@@ -34,7 +34,8 @@ use crate::parsing::{
     DepthItem, DepthList, ParagraphSplitEntry, ParagraphSplitKind, process_depths,
 };
 use crate::tree::{
-    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
+    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement, Tab,
+    TabViewItem,
 };
 
 const MAX_BLOCKQUOTE_DEPTH: usize = 128;
@@ -2929,13 +2930,17 @@ fn scan_quoted_tabview_list_lines(
     for line in source.lines().skip(1) {
         let (indent, rest) = strip_quote_prefix_with_indent(line, physical_depth)?;
         let trimmed = rest.trim_end_matches([' ', '\t', '\r']);
-        if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("[[tabview") {
+        let trimmed_bytes = trimmed.as_bytes();
+        if trimmed_bytes
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[tabview"))
+        {
             return None;
         }
-        if trimmed.len() >= 5
-            && trimmed[..5].eq_ignore_ascii_case("[[tab")
-            && trimmed
-                .as_bytes()
+        if trimmed_bytes
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[tab"))
+            && trimmed_bytes
                 .get(5)
                 .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b']'))
             && !in_tab
@@ -2992,16 +2997,16 @@ fn is_single_item_native_list(element: &Element<'_>) -> bool {
 }
 
 fn repair_quoted_tabview_native_lists<'t>(
-    items: &mut [crate::tree::TabViewItem<'t>],
+    items: &mut [TabViewItem<'t>],
     source: &str,
     physical_depth: usize,
 ) {
     let Some(tabs_meta) = scan_quoted_tabview_list_lines(source, physical_depth) else {
         return;
     };
-    let mut tabs: Vec<&mut crate::tree::Tab<'t>> = Vec::with_capacity(items.len());
+    let mut tabs: Vec<&mut Tab<'t>> = Vec::with_capacity(items.len());
     for item in items {
-        if let crate::tree::TabViewItem::Tab(tab) = item {
+        if let TabViewItem::Tab(tab) = item {
             tabs.push(tab);
         } else {
             return;
@@ -3063,10 +3068,12 @@ fn repair_quoted_tabview_native_lists<'t>(
                 {
                     let depth = info.indent.saturating_sub(base_indent);
                     if (depth > 0 || active_root_type == Some(ltype))
+                        && let Some(prev_list @ Element::List { .. }) = merged.last_mut()
                         && let Some(ListItem::Elements { elements, .. }) = items.pop()
-                        && let Some(prev_list) = merged.last_mut()
-                        && insert_native_list_item(prev_list, depth, ltype, elements)
                     {
+                        let inserted =
+                            insert_native_list_item(prev_list, depth, ltype, elements);
+                        debug_assert!(inserted);
                         continue;
                     }
                 }

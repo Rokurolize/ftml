@@ -57,31 +57,54 @@ fn math_block_without_raw_escapes_keeps_latex_envelope() {
         render("[[math]]\na @ b\n[[/math]]"),
         "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} a @ b \\end{equation}</div>",
     );
+    assert_eq!(
+        render("[[math type=\"foo\"]]\n@@x@@\n[[/math]]"),
+        "<div class=\"error-block\">Unsupported math environment \"foo\"</div>",
+    );
 }
 
 #[test]
 fn quoted_tabview_merges_nested_and_adjacent_native_lists() {
-    let html =
+    fn tab_panel_inner(html: &str) -> &str {
+        let start = html
+            .find("<div id=\"wiki-tab-0-0\">")
+            .expect("missing tab panel")
+            + "<div id=\"wiki-tab-0-0\">".len();
+        let end = html[start..]
+            .find("</div></div></div></blockquote>")
+            .expect("missing tab panel close");
+        &html[start..start + end]
+    }
+
+    let ak033 =
         render("> [[tabview]]\n> [[tab t]]\n> * a\n>  * b\n> [[/tab]]\n> [[/tabview]]");
-    assert!(
-        html.contains("<ul>\n<li>a<ul>\n<li>b</li>\n</ul></li>\n</ul>")
-            || html.contains("<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>"),
-        "{html}"
+    assert_eq!(
+        tab_panel_inner(&ak033),
+        "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>",
     );
-    assert!(!html.contains("</ul><ul>"), "{html}");
 
     let deep = render(
         "> [[tabview]]\n> [[tab t]]\n> * a\n>  * b\n>   * c\n>  * d\n> * e\n> [[/tab]]\n> [[/tabview]]",
     );
-    assert!(!deep.contains("</ul><ul>"), "{deep}");
-    assert!(deep.contains("<li>c</li>"), "{deep}");
-    assert!(deep.contains("<li>d</li>"), "{deep}");
-    assert!(deep.contains("<li>e</li>"), "{deep}");
+    assert_eq!(
+        tab_panel_inner(&deep),
+        "<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n<li>d</li>\n</ul>\n</li>\n<li>e</li>\n</ul>",
+    );
 
     let mixed =
         render("> [[tabview]]\n> [[tab t]]\n> * a\n>  # b\n> [[/tab]]\n> [[/tabview]]");
-    assert!(mixed.contains("<ol>\n<li>b</li>\n</ol>"), "{mixed}");
-    assert!(!mixed.contains("</ul><ol>"), "{mixed}");
+    assert_eq!(
+        tab_panel_inner(&mixed),
+        "<ul>\n<li>a\n<ol>\n<li>b</li>\n</ol>\n</li>\n</ul>",
+    );
+
+    let non_ascii = render(
+        "> [[tabview]]\n> [[tab タブ]]\n> * 日本語a\n>  * 日本語b\n> [[/tab]]\n> [[/tabview]]",
+    );
+    assert_eq!(
+        tab_panel_inner(&non_ascii),
+        "<ul>\n<li>日本語a\n<ul>\n<li>日本語b</li>\n</ul>\n</li>\n</ul>",
+    );
 }
 
 #[test]

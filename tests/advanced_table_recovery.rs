@@ -367,6 +367,56 @@ fn advanced_table_duplicate_plain_openers_leave_every_leading_opener_literal() {
 }
 
 #[test]
+fn advanced_table_non_plain_inner_opener_in_duplicate_run_stays_literal() {
+    assert_eq!(
+        render(
+            "[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
+        ),
+        "<p>[[table]] [[table class=&quot;i&quot;]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]</p>",
+    );
+
+    assert_eq!(
+        render(
+            "[[table]][[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
+        ),
+        "<p>[[table]][[table class=&quot;i&quot;]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]</p>",
+    );
+
+    assert_eq!(
+        render(concat!(
+            "[[table]]\n",
+            "[[table class=\"i\"]]\n",
+            "[[row]][[cell]]A[[/cell]][[/row]]\n",
+            "[[/table]][[/table]]",
+        )),
+        concat!(
+            "<p>[[table]]<br />\n",
+            "[[table class=&quot;i&quot;]]<br />\n",
+            "[[row]][[cell]]A[[/cell]][[/row]]<br />\n",
+            "[[/table]][[/table]]</p>",
+        ),
+    );
+
+    assert_eq!(
+        render(
+            "[[table]][[table ]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
+        ),
+        "<p>[[table]][[table ]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]</p>",
+    );
+
+    assert_eq!(
+        render(
+            "[[table]] [[table]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
+        ),
+        concat!(
+            "<p>[[table]]</p>",
+            "<table>\n<tr>\n<td>A</td>\n</tr>\n</table>",
+            "<p>[[/table]]</p>",
+        ),
+    );
+}
+
+#[test]
 fn advanced_table_rejects_a_list_line_cell_closer_before_another_cell() {
     let source = concat!(
         "[[table]]\n",

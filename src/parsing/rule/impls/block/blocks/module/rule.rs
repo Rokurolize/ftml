@@ -803,9 +803,10 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(
-            errors
-                .iter()
-                .any(|error| error.kind() == ParseErrorKind::RuleFailed),
+            errors.iter().any(|error| matches!(
+                error.kind(),
+                ParseErrorKind::RuleFailed | ParseErrorKind::BlockMissingCloseBrackets
+            )),
             "{errors:#?}",
         );
         assert_eq!(
@@ -1228,9 +1229,11 @@ mod tests {
             let tok = crate::tokenize(literal_input);
             let (lit_tree, lit_errors) = crate::parse(&tok, &page_info, &settings).into();
             assert!(
-                lit_errors
-                    .iter()
-                    .any(|error| error.kind() == ParseErrorKind::RuleFailed),
+                lit_errors.iter().any(|error| matches!(
+                    error.kind(),
+                    ParseErrorKind::RuleFailed
+                        | ParseErrorKind::BlockMissingCloseBrackets
+                )),
                 "{literal_input:?}: {lit_errors:#?}",
             );
             assert!(
@@ -1241,5 +1244,103 @@ mod tests {
                 "{literal_input:?}",
             );
         }
+    }
+
+    #[test]
+    fn wikidot_module_opener_ignores_inner_closing_brackets_before_line_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for input in [
+            "[[module ListPages prependLine=\"|| a ||\"]]\"]]\n|| b ||\n[[/module]]",
+            "[[module ListPages prependLine=\"[[[a]]]\"]]\n|| b ||\n[[/module]]",
+        ] {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+            assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+            assert_eq!(html, "<p>TODO: module ListPages</p>", "{input:?}");
+            assert!(
+                matches!(
+                    tree.elements.as_slice(),
+                    [Element::Module(Module::ListPages { body, .. })] if body == "|| b ||"
+                ),
+                "{input:?}: {tree:#?}",
+            );
+        }
+
+        let mut trailing = "[[module ListPages a=\"1\"]] trailing\nhello".to_owned();
+        crate::preprocess_for_layout(&mut trailing, Layout::Wikidot);
+        let tokenization = crate::tokenize(&trailing);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(!html.contains("TODO: module ListPages"), "{html}");
+        assert!(html.contains("trailing"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_module_body_preserves_trailing_backslash_continuations() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let mut list_pages = concat!(
+            "[[module ListPages]]\n",
+            "[[ul]][[li]]\\\n",
+            "hello\\\n",
+            "[[/li]][[/ul]]\\\n",
+            "[[/module]]",
+        )
+        .to_owned();
+        crate::preprocess_for_layout(&mut list_pages, Layout::Wikidot);
+        let tokenization = crate::tokenize(&list_pages);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(html, "<p>TODO: module ListPages</p>");
+        assert!(
+            matches!(
+                tree.elements.as_slice(),
+                [Element::Module(Module::ListPages { body, .. })]
+                    if body == "[[ul]][[li]]\\\nhello\\\n[[/li]][[/ul]]\\"
+            ),
+            "{tree:#?}",
+        );
+
+        let mut css = "[[module CSS]]\nbody { color: red; }\\\n[[/module]]".to_owned();
+        crate::preprocess_for_layout(&mut css, Layout::Wikidot);
+        let tokenization = crate::tokenize(&css);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            matches!(
+                tree.elements.as_slice(),
+                [Element::Style(style)] if style == "body { color: red; }\\"
+            ),
+            "{tree:#?}",
+        );
+
+        let mut combined =
+            "[[module ListPages prependLine=\"|| a ||\"]]\"]]\n|| b ||\\\n[[/module]]"
+                .to_owned();
+        crate::preprocess_for_layout(&mut combined, Layout::Wikidot);
+        let tokenization = crate::tokenize(&combined);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            matches!(
+                tree.elements.as_slice(),
+                [Element::Module(Module::ListPages { body, .. })] if body == "|| b ||\\"
+            ),
+            "{tree:#?}",
+        );
+
+        let mut unclosed = "[[module ListPages]]\nfoo\\\nbar".to_owned();
+        crate::preprocess_for_layout(&mut unclosed, Layout::Wikidot);
+        assert!(unclosed.contains("foobar"), "{unclosed:?}");
     }
 }

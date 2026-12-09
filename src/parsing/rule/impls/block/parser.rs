@@ -1019,6 +1019,22 @@ fn wikidot_head_terminator_ends_line(parser: &Parser<'_, '_>) -> bool {
     }
 }
 
+fn wikidot_module_head_terminator_ends_line(parser: &Parser<'_, '_>) -> bool {
+    let mut offset = 0;
+    loop {
+        match parser.look_ahead(offset) {
+            None => return true,
+            Some(token) => match token.token {
+                Token::Whitespace => offset += 1,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
+                    return true;
+                }
+                _ => return false,
+            },
+        }
+    }
+}
+
 fn wikidot_head_rejects_triple_close(parser: &Parser<'_, '_>, head_start: usize) -> bool {
     if parser.current().slice != "]]]" {
         return false;
@@ -6089,7 +6105,16 @@ where
         }
 
         let (start, end) = self.get_body_generic(block_rule, |_| Ok(()))?;
-        let slice = self.full_text().slice_partial(start, end);
+        let slice = if self.settings().layout.legacy()
+            && block_rule.kind == BlockKind::Module
+            && end.slice.starts_with('\\')
+        {
+            let slice = self.full_text().slice_range(start.span.start, end.span.end);
+            let slice = slice.strip_suffix('\n').unwrap_or(slice);
+            slice.strip_suffix('\r').unwrap_or(slice)
+        } else {
+            self.full_text().slice_partial(start, end)
+        };
         Ok(Cow::Borrowed(slice))
     }
 
@@ -11534,11 +11559,12 @@ where
                                         continue;
                                     }
                                     Token::RightBlock | Token::RightLink
-                                        if in_quote
-                                            && (block_rule.kind != BlockKind::Module
-                                                || !wikidot_head_terminator_ends_line(
-                                                    self,
-                                                )) =>
+                                        if (block_rule.kind == BlockKind::Module
+                                            && !wikidot_module_head_terminator_ends_line(
+                                                self,
+                                            ))
+                                            || (block_rule.kind != BlockKind::Module
+                                                && in_quote) =>
                                     {
                                         self.step()?;
                                         continue;

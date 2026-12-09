@@ -22,7 +22,9 @@ mod expression;
 mod literal;
 
 use self::expression::{ExpressionError, evaluate, format_value, truthy};
-pub(crate) use self::literal::{LiteralRegionIndex, wikidot_form_block_end};
+pub(crate) use self::literal::{
+    LiteralRegionIndex, collect_wikidot_module_body_ranges, wikidot_form_block_end,
+};
 use std::borrow::Cow;
 use std::ops::Range;
 

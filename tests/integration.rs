@@ -261,6 +261,7 @@ mod wikidot_inline_raw_math_regression;
 
 #[path = "wikidot_c05_c06_tier1.rs"]
 mod wikidot_c05_c06_tier1;
+mod wikidot_residuals_div_c05;
 #[path = "wikidot_tier1_toc_math_c07.rs"]
 mod wikidot_tier1_toc_math_c07;
 

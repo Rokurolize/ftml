@@ -131,6 +131,11 @@ fn c06_size_raw_escapes_do_not_poison_or_flatten_shadow_heads() {
             "[[size @<120%>@]]hi[[/size]]",
             "<p>[[size <span style=\"white-space: pre-wrap;\">120%</span>]]hi[[/size]]</p>",
         ),
+        (
+            "rawold-in-size-head",
+            "[[size ``120%``]]x[[/size]]",
+            "<p>[[size 120%]]x[[/size]]</p>",
+        ),
     ] {
         assert_eq!(render_wikidot(source), expected, "{case_id}: {source:?}");
     }
@@ -192,9 +197,28 @@ fn c06_url_rawold_boundary_applies_across_all_autolink_entry_points() {
             "ssh://a``x",
             "<p><a href=\"ssh://a``x\">ssh://a``x</a></p>",
         ),
+        (
+            "ssh-comment-nohost",
+            "ssh://[!--c--]``x``y",
+            "<p>ssh://xy</p>",
+        ),
     ] {
         assert_eq!(render_wikidot(source), expected, "{case_id}: {source:?}");
     }
+}
+
+#[test]
+fn c05_repeated_unmatched_scored_spans_stay_within_linear_work() {
+    let source = "[[span_]] ".repeat(1_024);
+    ftml::reset_work();
+    let html = render_wikidot(&source);
+    assert!(html.contains("[[span_]]"));
+    assert!(
+        ftml::work_within_linear_bound(256, 4_096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
 }
 
 #[test]

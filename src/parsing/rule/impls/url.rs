@@ -777,8 +777,12 @@ where
         strip_wikidot_url_punctuation(&mut url, &mut trailing);
     }
     if stopped_before_rawold && !wikidot_url_has_host(&url) {
-        let literal_start = if starred { start } else { url_start };
-        return Ok(Elements::Single(text!(&source[literal_start..end])));
+        let literal = if starred {
+            Cow::Owned(format!("*{url}"))
+        } else {
+            url
+        };
+        return Ok(Elements::Single(Element::Text(literal)));
     }
     let mut pipe_backslash_cut = None;
     let mut position = url.len();

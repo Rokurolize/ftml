@@ -74,7 +74,7 @@ fn wikidot_literal_gallery_close_preserves_the_next_physical_line() {
     }
 
     let (html, _) = render("[[gallery]]\n: https://example.com/image.png\n[[/gallery]]");
-    assert!(html.contains("class=\"wj-gallery\""), "{html}");
+    assert!(html.contains("class=\"gallery-box\""), "{html}");
 
     let (html, _) = render_for_layout(
         " [[gallery]]\n: https://example.com/image.png\n[[/gallery]]",

@@ -675,6 +675,10 @@ pub(crate) fn compute_wikidot_inline_markers(
             }
             TokenClass::InlineScope(end) => index = end,
             TokenClass::Barrier(end) | TokenClass::ImageBarrier(end) => {
+                if opaque_tokens[index] {
+                    index += 1;
+                    continue;
+                }
                 let image = matches!(
                     classify(tokens, index, line_start, pairs),
                     TokenClass::ImageBarrier(_)

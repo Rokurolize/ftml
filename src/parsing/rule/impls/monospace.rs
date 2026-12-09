@@ -584,6 +584,43 @@ mod tests {
     }
 
     #[test]
+    fn monospace_escaped_block_after_inline_format_keeps_closing_braces() {
+        for (input, expected) in [
+            (
+                "**a** {{@@[[footnoteblock]]@@}}",
+                "<p><strong>a</strong> <tt><span style=\"white-space: pre-wrap;\">[[footnoteblock]]</span></tt></p>",
+            ),
+            (
+                "//a// {{@@[[table]]@@}}",
+                "<p><em>a</em> <tt><span style=\"white-space: pre-wrap;\">[[table]]</span></tt></p>",
+            ),
+            (
+                "**a** {{@@[[x]]@@}}",
+                "<p><strong>a</strong> <tt><span style=\"white-space: pre-wrap;\">[[x]]</span></tt></p>",
+            ),
+        ] {
+            let (html, errors) = render(input);
+            assert!(errors.is_empty(), "{input:?}: {errors:?}");
+            assert_eq!(html, expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn monospace_escaped_block_and_unmatched_right_block_around_italics() {
+        let (html, _errors) = render("{{@@[[math@@ //label//]] ... @@[[/math]]@@}}");
+        assert_eq!(
+            html,
+            "<p><tt><span style=\"white-space: pre-wrap;\">[[math</span> <em>label</em>]] &#8230; <span style=\"white-space: pre-wrap;\">[[/math]]</span></tt></p>",
+        );
+    }
+
+    #[test]
+    fn monospace_unmatched_right_block_after_inline_format_keeps_closing_braces() {
+        let (html, _errors) = render("**a** {{x]]y}}");
+        assert_eq!(html, "<p><strong>a</strong> <tt>x]]y</tt></p>");
+    }
+
+    #[test]
     fn edge_padding_accepts_spaces_and_tabs_only() {
         let spaces = ExtractedToken {
             token: Token::Whitespace,

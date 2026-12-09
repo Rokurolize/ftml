@@ -730,6 +730,22 @@ pub(super) fn validate_reachable_close(
             }
             continue;
         }
+        if tokens[index].token == Token::Raw
+            && let Some(close) = (index + 1..tokens.len())
+                .find(|&candidate| {
+                    matches!(
+                        tokens[candidate].token,
+                        Token::Raw
+                            | Token::LineBreak
+                            | Token::ParagraphBreak
+                            | Token::InputEnd
+                    )
+                })
+                .filter(|&candidate| tokens[candidate].token == Token::Raw)
+        {
+            index = close + 1;
+            continue;
+        }
         count_scan_token_visit();
         if let Some(delimiter) = split
             && delimiter.is_half(&tokens[index])

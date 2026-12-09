@@ -330,6 +330,283 @@ where
     None
 }
 
+fn find_ascii_case_insensitive(source: &str, needle: &str, from: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() || from > bytes.len() || bytes.len() - from < needle.len() {
+        return None;
+    }
+    (from..=bytes.len() - needle.len())
+        .find(|&index| bytes[index..index + needle.len()].eq_ignore_ascii_case(needle))
+}
+
+fn wikidot_div_opener_event_end(source: &str, start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut index = start + 5;
+    if bytes.get(index) == Some(&b'_') {
+        index += 1;
+    }
+    if !source
+        .get(index..)
+        .is_some_and(|tail| tail.starts_with("]]"))
+        && !matches!(bytes.get(index), Some(b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        return None;
+    }
+    let mut search = index;
+    while let Some(offset) = source.get(search..)?.find("]]") {
+        let candidate = search + offset;
+        let mut after = candidate + 2;
+        while bytes.get(after) == Some(&b' ') {
+            after += 1;
+        }
+        if bytes.get(after) == Some(&b'\n') {
+            return Some(after + 1);
+        }
+        if bytes.get(after) == Some(&b'\r') && bytes.get(after + 1) == Some(&b'\n') {
+            return Some(after + 2);
+        }
+        search = candidate + 2;
+    }
+    None
+}
+
+fn find_matching_wikidot_div_closer(source: &str, from: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut position = from;
+    while position < source.len() {
+        let opener = find_ascii_case_insensitive(source, "[[div", position);
+        let closer = find_ascii_case_insensitive(source, "[[/div]]", position);
+        match (opener, closer) {
+            (Some(open), Some(close)) if open < close => {
+                match wikidot_div_opener_event_end(source, open) {
+                    Some(end) => {
+                        depth += 1;
+                        position = end;
+                    }
+                    None => position = open + 5,
+                }
+            }
+            (_, Some(close)) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(close);
+                }
+                position = close + "[[/div]]".len();
+            }
+            (Some(open), None) => match wikidot_div_opener_event_end(source, open) {
+                Some(end) => {
+                    depth += 1;
+                    position = end;
+                }
+                None => position = open + 5,
+            },
+            (None, None) => return None,
+        }
+    }
+    None
+}
+
+fn php_stripslashes(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some(escaped) => result.push(escaped),
+                None => result.push('\\'),
+            }
+        } else {
+            result.push(ch);
+        }
+    }
+    result
+}
+
+fn php_div_get_attrs(text: &str) -> Vec<(String, String)> {
+    fn trim_mask(ch: char) -> bool {
+        matches!(ch, ' ' | '\t' | '\n' | '\r' | '\0' | '\u{b}')
+    }
+    let mut attrs: Vec<(String, String)> = Vec::new();
+    let mut key = String::new();
+    for (index, segment) in text.trim_matches(trim_mask).split("=\"").enumerate() {
+        if index == 0 {
+            key = segment.trim_matches(trim_mask).to_string();
+            continue;
+        }
+        let (value, next_key) = match segment.rfind('"') {
+            Some(position) => (
+                segment[..position].to_string(),
+                segment[position + 1..].trim_matches(trim_mask).to_string(),
+            ),
+            None => (
+                String::new(),
+                segment
+                    .get(1..)
+                    .unwrap_or_default()
+                    .trim_matches(trim_mask)
+                    .to_string(),
+            ),
+        };
+        let value = php_stripslashes(&value);
+        if let Some(existing) = attrs.iter_mut().find(|(name, _)| *name == key) {
+            existing.1 = value;
+        } else {
+            attrs.push((key.clone(), value));
+        }
+        key = next_key;
+    }
+    attrs
+}
+
+fn wikidot_center_backtracked_div_head<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<(usize, AttributeMap<'t>)> {
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start;
+    if !source
+        .get(start..start + 5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[div"))
+    {
+        return None;
+    }
+    let after_name = start + 5;
+    if source.as_bytes().get(after_name) == Some(&b'_') {
+        return None;
+    }
+    let first_newline = start + source[start..].find('\n')?;
+    let first_close = source.get(after_name..)?.find("]]")? + after_name;
+    let mut search = after_name;
+    let (effective_close, body_byte) = loop {
+        let offset = source.get(search..)?.find("]]")?;
+        let candidate = search + offset;
+        if candidate > first_newline {
+            return None;
+        }
+        let mut after = candidate + 2;
+        while source.as_bytes().get(after) == Some(&b' ') {
+            after += 1;
+        }
+        if source.as_bytes().get(after) == Some(&b'\n') {
+            break (candidate, after + 1);
+        }
+        if source.as_bytes().get(after) == Some(&b'\r')
+            && source.as_bytes().get(after + 1) == Some(&b'\n')
+        {
+            break (candidate, after + 2);
+        }
+        search = candidate + 2;
+    };
+    if effective_close == first_close {
+        return None;
+    }
+    let attrs = php_div_get_attrs(&source[after_name..effective_close]);
+    if attrs.is_empty() {
+        return None;
+    }
+    let mut attributes = AttributeMap::new();
+    for (key, value) in &attrs {
+        if key.is_empty() {
+            continue;
+        }
+        let valid = match (key.as_str(), value.as_str()) {
+            ("class", value) => {
+                !value.trim_matches([' ', '\t']).is_empty()
+                    && value.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'-' | b'_')
+                    })
+            }
+            ("id", value) => {
+                !value.is_empty()
+                    && value.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+                    })
+            }
+            _ => false,
+        };
+        if !valid {
+            return None;
+        }
+        let normalized = if key == "class" {
+            value.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            value.clone()
+        };
+        if !attributes.insert(key, std::borrow::Cow::Owned(normalized)) {
+            return None;
+        }
+    }
+    if attributes.get().is_empty() {
+        return None;
+    }
+    attributes.isolate_id(parser.settings());
+    Some((body_byte, attributes))
+}
+
+fn try_consume_center_backtracked_div<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<(Element<'t>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let (body_byte, attributes, closer_start) = {
+        let (body_byte, attributes) = wikidot_center_backtracked_div_head(parser)?;
+        let closer_start =
+            find_matching_wikidot_div_closer(parser.full_text().inner(), body_byte)?;
+        (body_byte, attributes, closer_start)
+    };
+    let mut probe = parser.clone();
+    while probe.current().token != Token::InputEnd
+        && probe.current().span.start < body_byte
+    {
+        if probe.step().is_err() {
+            return None;
+        }
+    }
+    if probe.current().span.start < body_byte {
+        return None;
+    }
+    probe.enter_wikidot_div_body();
+    let body = probe.get_body_elements_with_context(
+        &super::block::blocks::BLOCK_DIV,
+        true,
+        super::block::BlockBodyStart::NextPhysicalLine,
+        None,
+    );
+    probe.leave_wikidot_div_body();
+    let collected = body.ok()?;
+    let (mut elements, errors, _) = collected.into();
+    let closer_end = closer_start + "[[/div]]".len();
+    if probe.current().span.start < closer_start
+        || probe.current().span.start > closer_end
+    {
+        return None;
+    }
+    if matches!(elements.last(), Some(Element::LineBreak)) {
+        elements.pop();
+    }
+    parser.update(&probe);
+    Some((
+        Element::Container(Container::new(ContainerType::Div, elements, attributes)),
+        errors,
+    ))
+}
+
+fn trim_trailing_ascii_space_elements(elements: &mut Vec<Element<'_>>) {
+    while let Some(Element::Text(text)) = elements.last_mut() {
+        let trimmed_len = text.trim_end_matches([' ', '\t']).len();
+        if trimmed_len == text.len() {
+            break;
+        }
+        if trimmed_len == 0 {
+            elements.pop();
+        } else {
+            *text = std::borrow::Cow::Owned(text[..trimmed_len].to_string());
+            break;
+        }
+    }
+}
+
 fn collect_legacy_center_paragraph_before<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close_byte: usize,
@@ -412,6 +689,23 @@ fn try_consume_fn<'r, 't>(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak
         );
+        if legacy_inline_div_close.is_none()
+            && let Some((div_element, div_errors)) =
+                try_consume_center_backtracked_div(parser)
+        {
+            let mut shell_attributes = AttributeMap::new();
+            assert!(
+                shell_attributes.insert("style", cow!(Alignment::Center.wd_html_style()))
+            );
+            shell_attributes
+                .insert(crate::tree::WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER, cow!(""));
+            let shell = Element::Container(Container::new(
+                ContainerType::Paragraph,
+                Vec::new(),
+                shell_attributes,
+            ));
+            return ok!(false; Elements::Multiple(vec![shell, div_element]), div_errors);
+        }
         let collected = match legacy_inline_div_close {
             Some(close_byte) => {
                 collect_legacy_center_paragraph_before(parser, close_byte)?
@@ -429,34 +723,30 @@ fn try_consume_fn<'r, 't>(
         let Elements::Single(Element::Container(paragraph)) = &mut elements else {
             unreachable!("center rule always creates one container");
         };
-        if paragraph.elements().len() == 1
-            && matches!(
-                paragraph.elements().first(),
-                Some(Element::Collapsible { elements, .. }) if elements.is_empty()
-            )
-        {
-            let body = paragraph.elements().to_vec();
-            let mut shell_attributes = AttributeMap::new();
+        if let Some(div_index) = paragraph.elements().iter().position(|element| {
+            matches!(element, Element::Container(container) if container.ctype() == ContainerType::Div)
+                || matches!(element, Element::Collapsible { .. })
+        }) {
+            let mut prefix = paragraph.elements()[..div_index].to_vec();
+            let mut rest = paragraph.elements()[div_index..].to_vec();
+            trim_trailing_ascii_space_elements(&mut prefix);
+            let mut centered_attributes = AttributeMap::new();
             assert!(
-                shell_attributes.insert("style", cow!(Alignment::Center.wd_html_style()))
+                centered_attributes
+                    .insert("style", cow!(Alignment::Center.wd_html_style()))
             );
-            shell_attributes
-                .insert(crate::tree::WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER, cow!(""));
-            let shell = Element::Container(Container::new(
+            if prefix.is_empty() {
+                centered_attributes
+                    .insert(crate::tree::WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER, cow!(""));
+            }
+            let centered = Element::Container(Container::new(
                 ContainerType::Paragraph,
-                Vec::new(),
-                shell_attributes,
+                prefix,
+                centered_attributes,
             ));
-            return ok!(false; Elements::Multiple(vec![shell].into_iter().chain(body).collect()), errors);
-        }
-        if !paragraph.elements().is_empty()
-            && paragraph
-                .elements()
-                .iter()
-                .all(|element| matches!(element, Element::Collapsible { .. }))
-        {
-            let body = paragraph.elements().to_vec();
-            return ok!(false; Elements::Multiple(body), errors);
+            let mut output = vec![centered];
+            output.append(&mut rest);
+            return ok!(false; Elements::Multiple(output), errors);
         }
         if parser.wikidot_li_inside_item_body()
             && wikidot_center_line_followed_by_list_item_close(

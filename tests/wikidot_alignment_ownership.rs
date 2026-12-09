@@ -279,6 +279,91 @@ fn dense_wrong_alignment_closers_fail_closed_in_bounded_time() {
 }
 
 #[test]
+fn alignment_heading_line_closer_stays_literal() {
+    let cases = [
+        (
+            "ak-014-heading-tail-image",
+            "[[=]]\n[[image https://example.com/a.png]]\n+ H[[/=]]",
+            concat!(
+                "[[=]]<br />\n",
+                "<img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\">",
+                "<h1 id=\"toc0\"><span>H[[/=]]</span></h1>",
+            ),
+        ),
+        (
+            "heading-tail-only",
+            "[[=]]\n+ H[[/=]]",
+            "[[=]]<br />\n<h1 id=\"toc0\"><span>H[[/=]]</span></h1>",
+        ),
+        (
+            "heading-tail-left",
+            "[[<]]\n+ H[[/<]]",
+            "[[&lt;]]<br />\n<h1 id=\"toc0\"><span>H[[/&lt;]]</span></h1>",
+        ),
+        (
+            "heading-inside-own-line-close",
+            "[[=]]\n+ H\n[[/=]]",
+            r#"<div style="text-align: center;"><h1 id="toc0"><span>H</span></h1></div>"#,
+        ),
+    ];
+
+    for (case_id, source, expected) in cases {
+        assert_eq!(render_wikidot(source), expected, "{case_id}");
+    }
+}
+
+#[test]
+fn center_line_div_split_matches_live_wikidot() {
+    let cases = [
+        (
+            "ak-102-backtracked-head",
+            "= [[div class=\"c\"]]x[[/div]]\n@@@@\n@@@@\n[[/div]]",
+            r#"<p style="text-align: center;"></p><div class="c"><p><br /></p></div>"#,
+        ),
+        (
+            "ak-102-backtracked-head-empty",
+            "= [[div class=\"c\"]]x[[/div]]\n[[/div]]",
+            r#"<p style="text-align: center;"></p><div class="c"></div>"#,
+        ),
+        (
+            "center-div-open-alone",
+            "= [[div]]\nx\n[[/div]]",
+            r#"<p style="text-align: center;"></p><div><p>x</p></div>"#,
+        ),
+        (
+            "center-text-then-div",
+            "= text [[div]]\nx\n[[/div]]",
+            r#"<p style="text-align: center;">text</p><div><p>x</p></div>"#,
+        ),
+        (
+            "center-div-same-line-no-second-close",
+            "= [[div]]x\n[[/div]]",
+            r#"<p style="text-align: center;">[[div]]x</p><p>[[/div]]</p>"#,
+        ),
+        (
+            "center-div-same-line-complete",
+            "= [[div class=\"c\"]]x[[/div]]",
+            r#"<p style="text-align: center;">[[div class=&quot;c&quot;]]x[[/div]]</p>"#,
+        ),
+        (
+            "center-consecutive-lines-into-div",
+            "= [[div class=\"blockquote\"]]\n= //Map//\n= **Key**\n[[/div]]",
+            concat!(
+                r#"<p style="text-align: center;"></p>"#,
+                r#"<div class="blockquote">"#,
+                r#"<p style="text-align: center;"><em>Map</em></p>"#,
+                r#"<p style="text-align: center;"><strong>Key</strong></p>"#,
+                "</div>",
+            ),
+        ),
+    ];
+
+    for (case_id, source, expected) in cases {
+        assert_eq!(render_wikidot(source), expected, "{case_id}");
+    }
+}
+
+#[test]
 fn wikijump_center_line_behavior_is_unchanged() {
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);

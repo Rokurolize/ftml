@@ -37,8 +37,30 @@ pub const RULE_STRIKETHROUGH_TILDE: Rule = Rule {
     try_consume_fn: tilde,
 };
 
+fn double_dash_crosses_paragraph_break(parser: &Parser<'_, '_>) -> bool {
+    let mut pending_break = false;
+    for token in parser.remaining().iter() {
+        match token.token {
+            Token::DoubleDash | Token::InputEnd => return false,
+            Token::ParagraphBreak if parser.in_native_blockquote_line() => return true,
+            Token::LineBreak => {
+                if pending_break {
+                    return true;
+                }
+                pending_break = true;
+            }
+            Token::Quote | Token::Whitespace => {}
+            _ => pending_break = false,
+        }
+    }
+    false
+}
+
 fn dash<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
     trace!("Trying to create a double dash strikethrough");
+    if double_dash_crosses_paragraph_break(parser) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     if parser.settings().layout.legacy()
         && super::dash::double_dash_occupies_its_line(parser)
         && parser
@@ -383,6 +405,18 @@ mod tests {
             "{html}"
         );
         assert_eq!(html.matches("line-through").count(), 1, "{html}");
+    }
+
+    #[test]
+    fn trailing_double_dashes_do_not_pair_across_quote_blank_lines() {
+        assert_eq!(
+            render_html("> a--\n> \n> b--"),
+            "<blockquote><p>a&#8212;</p><p>b&#8212;</p></blockquote>"
+        );
+        assert_eq!(
+            render_html("> a--\n> b--"),
+            "<blockquote><p>a<span style=\"text-decoration: line-through;\"><br />\nb</span></p></blockquote>"
+        );
     }
 
     #[test]

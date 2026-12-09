@@ -147,6 +147,31 @@ fn multiple_dash_strikethroughs_in_one_paragraph_still_parse() {
     assert_eq!(render_text("--one-- and --two--"), "one and two");
 }
 
+fn render_wikidot(input: &str) -> String {
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut text = input.to_owned();
+    ftml::preprocess_for_layout(&mut text, Layout::Wikidot);
+    let tokens = ftml::tokenize(&text);
+    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    assert!(errors.is_empty(), "{errors:?}");
+    ftml::render::html::HtmlRender
+        .render(&tree, &page_info, &settings)
+        .body
+}
+
+#[test]
+fn wikidot_trailing_dashes_do_not_pair_across_quote_blank_line() {
+    assert_eq!(
+        render_wikidot("> a--\n> \n> b--"),
+        "<blockquote><p>a&#8212;</p><p>b&#8212;</p></blockquote>"
+    );
+    assert_eq!(
+        render_wikidot("> a--\n> b--"),
+        "<blockquote><p>a<span style=\"text-decoration: line-through;\"><br />\nb</span></p></blockquote>"
+    );
+}
+
 #[test]
 fn prose_with_two_dash_pairs_still_uses_em_dashes() {
     let tree = parse("a -- b -- c");

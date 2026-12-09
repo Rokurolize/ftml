@@ -26,6 +26,8 @@ use super::{
 };
 use crate::delayed::DelayedElement;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
+use crate::parsing::rule::impls::block::BlockBodyStart;
+use crate::parsing::rule::impls::prelude::{ParseCondition, collect_container};
 use crate::tree::{Alignment, AttributeMap, PartialElement, WikidotBlockShell};
 use std::num::NonZeroU32;
 
@@ -157,7 +159,27 @@ pub fn parse_alignment_block<'r, 't>(
     let span_keeps_head_breaks = align_span_keeps_head_breaks(parser, opener_start);
     let body_start = parser.get_head_none_with_body_start(block_rule, in_head)?;
 
-    if let Some(pair) = wikidot_flat_pair_for_head(parser, opener_start)
+    let heading_line_closer_byte = if parser.settings().layout.legacy() {
+        parser
+            .wikidot_block_pair_at_head_byte(opener_start)
+            .and_then(|pair| {
+                matches!(
+                    pair.kind,
+                    WikidotBlockKind::AlignCenter
+                        | WikidotBlockKind::AlignRight
+                        | WikidotBlockKind::AlignLeft
+                        | WikidotBlockKind::AlignJustify
+                )
+                .then(|| pair.closer_byte)
+                .filter(|_| parser.wikidot_pair_closer_on_heading_line(&pair))
+            })
+    } else {
+        None
+    };
+    let skip_heading_flat_pair = heading_line_closer_byte.is_some();
+
+    if !skip_heading_flat_pair
+        && let Some(pair) = wikidot_flat_pair_for_head(parser, opener_start)
         && matches!(
             pair.kind,
             WikidotBlockKind::AlignCenter
@@ -211,7 +233,7 @@ pub fn parse_alignment_block<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    if !parser.has_body_end_block(block_rule) {
+    if !parser.has_body_end_block(block_rule) && heading_line_closer_byte.is_none() {
         return Err(parser.make_end_of_input_err());
     }
 
@@ -232,6 +254,7 @@ pub fn parse_alignment_block<'r, 't>(
 
     let wikidot_center =
         parser.settings().layout.legacy() && alignment == Alignment::Center;
+    let mut pre_body_probe = heading_line_closer_byte.map(|_| parser.clone());
     if wikidot_center {
         parser.enter_wikidot_center_body();
     }
@@ -239,7 +262,147 @@ pub fn parse_alignment_block<'r, 't>(
     if wikidot_center {
         parser.leave_wikidot_center_body();
     }
-    let (mut elements, errors, _) = body?.into();
+    let (mut elements, mut errors, mut heading_unwrap) = match body {
+        Ok(collected) => {
+            let (elements, errors, _) = collected.into();
+            (elements, errors, false)
+        }
+        Err(err) => {
+            let Some(first_closer_byte) = heading_line_closer_byte else {
+                return Err(err);
+            };
+            let Some(mut probe) = pre_body_probe.take() else {
+                return Err(err);
+            };
+            let Some((mut salvaged, salvage_errors)) = align_salvage_segment(
+                &mut probe,
+                block_rule,
+                first_closer_byte,
+                wikidot_center,
+            ) else {
+                return Err(err);
+            };
+            let closer_text = align_closer_text(alignment);
+            {
+                let source_inner = parser.full_text().inner();
+                let first_end = first_closer_byte + closer_text.len();
+                if let Some(literal) = source_inner.get(first_closer_byte..first_end) {
+                    append_align_closer_to_last_heading(&mut salvaged, literal);
+                }
+            }
+            parser.update(&probe);
+            (salvaged, salvage_errors, true)
+        }
+    };
+    if let Some(first_closer_byte) = heading_line_closer_byte
+        && !heading_unwrap
+    {
+        let closer_text = align_closer_text(alignment);
+        {
+            let source_inner = parser.full_text().inner();
+            let first_end = first_closer_byte + closer_text.len();
+            if let Some(literal) = source_inner.get(first_closer_byte..first_end) {
+                append_align_closer_to_last_heading(&mut elements, literal);
+            }
+        }
+        let mut formed = false;
+        let first_ended_on_heading = align_last_consumed_closer(
+            parser,
+            alignment,
+            first_closer_byte,
+            parser.current().span.start,
+        )
+        .is_none_or(|(_, on_heading)| on_heading);
+        if first_ended_on_heading {
+            loop {
+                let segment_start = parser.current().span.start;
+                let mut probe = parser.clone();
+                if probe.current().token == Token::LineBreak && probe.step().is_err() {
+                    break;
+                }
+                if probe.current().token == Token::InputEnd {
+                    break;
+                }
+                let mut segment_probe_start = probe.clone();
+                if wikidot_center {
+                    probe.enter_wikidot_center_body();
+                }
+                let segment = probe.get_body_elements_with_context(
+                    block_rule,
+                    true,
+                    BlockBodyStart::NextPhysicalLine,
+                    None,
+                );
+                if wikidot_center {
+                    probe.leave_wikidot_center_body();
+                }
+                let Ok(segment) = segment else {
+                    let Some(segment_closer) =
+                        align_next_line_end_closer(parser, alignment, segment_start)
+                    else {
+                        break;
+                    };
+                    let Some((mut salvaged, salvage_errors)) = align_salvage_segment(
+                        &mut segment_probe_start,
+                        block_rule,
+                        segment_closer,
+                        wikidot_center,
+                    ) else {
+                        break;
+                    };
+                    errors.extend(salvage_errors);
+                    let segment_closer_on_heading =
+                        parser.wikidot_byte_on_heading_line(segment_closer);
+                    if segment_closer_on_heading {
+                        let source_inner = parser.full_text().inner();
+                        let segment_end = segment_closer + closer_text.len();
+                        if let Some(literal) =
+                            source_inner.get(segment_closer..segment_end)
+                        {
+                            append_align_closer_to_last_heading(&mut salvaged, literal);
+                        }
+                    }
+                    elements.append(&mut salvaged);
+                    parser.update(&segment_probe_start);
+                    if !segment_closer_on_heading {
+                        formed = true;
+                        break;
+                    }
+                    continue;
+                };
+                let (mut segment_elements, segment_errors, _) = segment.into();
+                errors.extend(segment_errors);
+                let seg_from = segment_probe_start.current().span.start;
+                let Some((segment_closer, segment_closer_on_heading)) =
+                    align_last_consumed_closer(
+                        parser,
+                        alignment,
+                        seg_from,
+                        probe.current().span.start,
+                    )
+                else {
+                    break;
+                };
+                if segment_closer_on_heading {
+                    let source_inner = parser.full_text().inner();
+                    let segment_end = segment_closer + closer_text.len();
+                    if let Some(literal) = source_inner.get(segment_closer..segment_end) {
+                        append_align_closer_to_last_heading(
+                            &mut segment_elements,
+                            literal,
+                        );
+                    }
+                }
+                elements.append(&mut segment_elements);
+                parser.update(&probe);
+                if !segment_closer_on_heading {
+                    formed = true;
+                    break;
+                }
+            }
+        }
+        heading_unwrap = !formed && first_ended_on_heading;
+    }
     if parser.settings().layout.legacy() {
         if in_quote_rows {
             merge_adjacent_native_lists(&mut elements);
@@ -247,6 +410,14 @@ pub fn parse_alignment_block<'r, 't>(
         trim_wikidot_trailing_explicit_list_break(&mut elements);
         drop_wikidot_trailing_vanish_breaks(&mut elements);
         unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
+    }
+    if heading_unwrap {
+        let head_end = source[opener_start..]
+            .find("]]")
+            .map_or(source.len(), |offset| opener_start + offset + 2);
+        let mut output = vec![text!(&source[opener_start..head_end]), Element::LineBreak];
+        output.extend(elements);
+        return ok!(false; Elements::Multiple(output), errors);
     }
     if span_keeps_head_breaks {
         elements.insert(0, Element::LineBreaks(NonZeroU32::new(2).unwrap()));
@@ -270,6 +441,153 @@ pub fn parse_alignment_block<'r, 't>(
         output.extend(row_suffix);
         ok!(false; output, errors)
     }
+}
+
+fn align_salvage_segment<'r, 't>(
+    probe: &mut Parser<'r, 't>,
+    block_rule: &BlockRule,
+    closer_byte: usize,
+    wikidot_center: bool,
+) -> Option<(Vec<Element<'t>>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    if wikidot_center {
+        probe.enter_wikidot_center_body();
+    }
+    let collected = collect_container(
+        probe,
+        block_rule.rule(),
+        ContainerType::Paragraph,
+        &[
+            ParseCondition::AtSourceByte(closer_byte),
+            ParseCondition::current(Token::InputEnd),
+        ],
+        &[],
+        None,
+    );
+    if wikidot_center {
+        probe.leave_wikidot_center_body();
+    }
+    let collected = collected.ok()?;
+    let (elements, errors, _) = collected.into();
+    if probe.current().span.start == closer_byte {
+        let _ = probe.get_end_block();
+    }
+    let children = match elements {
+        Elements::Single(Element::Container(container)) => {
+            Vec::<Element>::from(container)
+        }
+        Elements::Single(element) => vec![element],
+        Elements::Multiple(elements) => elements,
+        Elements::None => Vec::new(),
+    };
+    Some((children, errors))
+}
+
+fn align_closer_text(alignment: Alignment) -> String {
+    let marker = match alignment {
+        Alignment::Center => "=",
+        Alignment::Right => ">",
+        Alignment::Left => "<",
+        Alignment::Justify => "==",
+    };
+    format!("[[/{marker}]]")
+}
+
+fn align_next_line_end_closer(
+    parser: &Parser<'_, '_>,
+    alignment: Alignment,
+    from_byte: usize,
+) -> Option<usize> {
+    let closer = align_closer_text(alignment);
+    let source = parser.full_text().inner();
+    let mut search_from = from_byte;
+    while let Some(offset) = source
+        .get(search_from..)
+        .and_then(|tail| tail.find(&closer))
+    {
+        let candidate = search_from + offset;
+        let after = candidate + closer.len();
+        if matches!(source.as_bytes().get(after), None | Some(b'\n' | b'\r')) {
+            return Some(candidate);
+        }
+        search_from = candidate + closer.len();
+    }
+    None
+}
+
+fn align_last_consumed_closer(
+    parser: &Parser<'_, '_>,
+    alignment: Alignment,
+    from_byte: usize,
+    upto_byte: usize,
+) -> Option<(usize, bool)> {
+    let closer = align_closer_text(alignment);
+    let mut search_from = from_byte;
+    let mut last = None;
+    while let Some(candidate) = align_next_line_end_closer(parser, alignment, search_from)
+    {
+        if candidate + closer.len() > upto_byte {
+            break;
+        }
+        last = Some((candidate, parser.wikidot_byte_on_heading_line(candidate)));
+        search_from = candidate + closer.len();
+    }
+    last
+}
+
+fn append_align_closer_to_heading_label<'t>(
+    elements: &mut Vec<Element<'t>>,
+    literal: &'t str,
+) -> bool {
+    for element in elements.iter_mut().rev() {
+        if let Element::Container(container) = element {
+            if container.ctype() == ContainerType::HeadingLabel {
+                container.elements_mut().push(text!(literal));
+                return true;
+            }
+            if append_align_closer_to_heading_label(container.elements_mut(), literal) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn append_align_closer_to_last_heading<'t>(
+    elements: &mut Vec<Element<'t>>,
+    literal: &'t str,
+) -> bool {
+    for element in elements.iter_mut().rev() {
+        match element {
+            Element::Container(container)
+                if matches!(container.ctype(), ContainerType::Header(_)) =>
+            {
+                if append_align_closer_to_heading_label(container.elements_mut(), literal)
+                {
+                    return true;
+                }
+            }
+            Element::Container(container) => {
+                let mut nested = std::mem::take(container.elements_mut());
+                let found = append_align_closer_to_last_heading(&mut nested, literal);
+                *container.elements_mut() = nested;
+                if found {
+                    return true;
+                }
+            }
+            Element::Anchor { elements, .. }
+            | Element::Collapsible { elements, .. }
+            | Element::Color { elements, .. } => {
+                if append_align_closer_to_last_heading(elements, literal) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn align_span_keeps_head_breaks(parser: &Parser<'_, '_>, _opener_start: usize) -> bool {

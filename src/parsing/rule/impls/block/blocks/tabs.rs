@@ -856,19 +856,23 @@ fn parse_tabview<'r, 't>(
         }
     }
 
+    let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_TABVIEW);
     let tabview = Element::TabView(items);
     restore_wikidot_tabview_split_state(parser, previous_split);
     if parser.settings().layout.legacy()
         && let Some(name) = tabview_name
     {
-        return ok!(
-            false;
-            vec![
-                Element::Text(std::borrow::Cow::Owned(format!("{name} {name}\n"))),
-                tabview,
-            ],
-            errors
-        );
+        let mut elements = vec![
+            Element::Text(std::borrow::Cow::Owned(format!("{name} {name}\n"))),
+            tabview,
+        ];
+        if fused_close {
+            elements.push(text!("]"));
+        }
+        return ok!(false; elements, errors);
+    }
+    if fused_close {
+        return ok!(false; vec![tabview, text!("]")], errors);
     }
     success_elements_with_paragraph_safety(false, tabview, errors)
 }

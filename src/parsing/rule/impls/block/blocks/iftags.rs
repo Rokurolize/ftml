@@ -291,7 +291,10 @@ pub(crate) fn iftags_head_keeps_inline_body<'r, 't>(parser: &Parser<'r, 't>) -> 
 where
     'r: 't,
 {
-    if !parser.settings().layout.legacy() || parser.in_wikidot_iftags_span() {
+    if !parser.settings().layout.legacy()
+        || parser.wikidot_iftags_resolved()
+        || parser.in_wikidot_iftags_span()
+    {
         return false;
     }
 
@@ -379,7 +382,9 @@ where
     'r: 't,
 {
     pub(crate) fn skip_discarded_iftags_segment(&mut self, same_line: bool) -> bool {
-        if self.settings().layout.legacy() && self.in_wikidot_iftags_span() {
+        if self.settings().layout.legacy()
+            && (self.wikidot_iftags_resolved() || self.in_wikidot_iftags_span())
+        {
             return false;
         }
         if self.current().token != Token::LeftBlock {
@@ -516,6 +521,10 @@ fn parse_fn<'r, 't>(
     assert!(!flag_star, "IfTags doesn't allow star flag");
     assert!(!flag_score, "IfTags doesn't allow score flag");
     assert_block_name(&BLOCK_IFTAGS, name);
+
+    if parser.wikidot_iftags_resolved() {
+        return literal_span_gate(parser, name, opener_start);
+    }
 
     let opener_at_line_start = opener_starts_line(parser, name, opener_start)
         || (parser.settings().layout.legacy()

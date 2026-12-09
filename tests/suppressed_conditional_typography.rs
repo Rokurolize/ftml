@@ -97,7 +97,7 @@ fn true_and_false_iftags_apply_only_post_resolution_lexical_edits() {
         (
             "true-empty-double-quotes",
             "`[[iftags -missing]]\n[[/iftags]]`quoted'[[iftags -missing]]\n[[/iftags]]'",
-            "`\n`quoted'\n'",
+            "‘\n`quoted’\n'",
         ),
         (
             "false-angle-quotes",
@@ -131,8 +131,8 @@ fn url_and_escape_owners_are_hard_typography_boundaries_on_both_sides() {
     assert_eq!(
         html,
         concat!(
-            "<p><a href=\"https://example.com/a-\">",
-            "https://example.com/a-</a>-tail</p>",
+            "<p><a href=\"https://example.com/a--tail\">",
+            "https://example.com/a--tail</a></p>",
         ),
     );
 

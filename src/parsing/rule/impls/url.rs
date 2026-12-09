@@ -1704,7 +1704,7 @@ mod tests {
             render_case(
                 "https://example.com/a-[[iftags +missing]]\nhidden\n[[/iftags]]-tail"
             ),
-            "<p><a href=\"https://example.com/a-\">https://example.com/a-</a>-tail</p>",
+            "<p><a href=\"https://example.com/a--tail\">https://example.com/a--tail</a></p>",
         );
         assert_eq!(
             render_case("https://example.com/a-[[iftags +missing]]\nhidden\n[[/iftags]]"),

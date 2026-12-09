@@ -767,6 +767,7 @@ pub struct Parser<'r, 't> {
 
     pub(super) discarding_hidden_body: bool,
     pub(super) module_line_start_closer: bool,
+    wikidot_iftags_resolved: bool,
     pub(super) hidden_body_boundaries: Vec<HiddenBodyBoundary>,
 
     table_of_contents: Rc<RefCell<crate::parsing::toc_labels::TocRegistry<'t>>>,
@@ -1065,6 +1066,7 @@ impl<'r, 't> Parser<'r, 't> {
             depth: 0,
             max_recursion_depth,
             discarding_hidden_body: false,
+            wikidot_iftags_resolved: false,
             hidden_body_boundaries: Vec::new(),
             table_of_contents: Rc::new(RefCell::new(Default::default())),
             html_blocks: make_shared_vec(),
@@ -1250,10 +1252,21 @@ impl<'r, 't> Parser<'r, 't> {
             .copied()
     }
 
+    pub(crate) fn wikidot_iftags_resolved(&self) -> bool {
+        self.wikidot_iftags_resolved
+    }
+
+    pub(crate) fn set_wikidot_iftags_resolved(&mut self, value: bool) {
+        self.wikidot_iftags_resolved = value;
+    }
+
     pub(crate) fn wikidot_iftags_elision_at(
         &self,
         byte: usize,
     ) -> Option<std::ops::Range<usize>> {
+        if self.wikidot_iftags_resolved {
+            return None;
+        }
         self.shared_parse_store
             .memos
             .borrow()
@@ -1306,6 +1319,9 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_iftags_elisions(&self) -> Vec<Range<usize>> {
+        if self.wikidot_iftags_resolved {
+            return Vec::new();
+        }
         self.shared_parse_store
             .memos
             .borrow()

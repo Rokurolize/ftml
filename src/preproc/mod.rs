@@ -26,6 +26,7 @@ mod compatibility;
 mod modulepre;
 mod parser_functions;
 
+pub(crate) use self::comments::substitute_wikidot_after_iftags as substitute_wikidot_comments_after_iftags;
 pub(crate) use self::compatibility::{
     WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL, WIKIDOT_CROSSED_LIST_BREAK_SENTINEL,
     WIKIDOT_CROSSED_OL_OPEN_SENTINEL, WIKIDOT_CROSSED_OL_TAIL_SENTINEL,
@@ -33,6 +34,20 @@ pub(crate) use self::compatibility::{
     wikidot_outer_div_still_open_at_collapsible_close,
 };
 pub(crate) use self::parser_functions::{LiteralRegionIndex, wikidot_form_block_end};
+
+pub(crate) fn substitute_wikidot_post_iftags(text: &mut String) {
+    if text.contains("[!--") {
+        comments::substitute_wikidot_after_iftags(text);
+    }
+    if text.contains("\\\n") {
+        whitespace::join_continued_lines_wikidot(text);
+    }
+    compatibility::substitute_for_layout(text, true);
+    compatibility::substitute_wikidot(text);
+    compatibility::inject_wikidot_footnote_block_lines(text);
+    compatibility::split_wikidot_bibliography_footnoteblock(text);
+    typography::substitute_wikidot_after_iftags(text);
+}
 pub use self::parser_functions::{
     WikidotParserFunctionOptions, WikidotZeroOperatorPolicy,
     resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,

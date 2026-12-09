@@ -204,6 +204,9 @@ fn match_wikidot_iftags_in_comment<'r, 't>(
 where
     'r: 't,
 {
+    if parser.wikidot_iftags_resolved() {
+        return None;
+    }
     let mut probe = parser.clone();
     if probe.current().token != Token::LeftBlock {
         return None;

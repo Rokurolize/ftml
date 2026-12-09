@@ -939,6 +939,15 @@ pub(super) fn substitute_wikidot(text: &mut String) {
     substitute_for_layout(text, true);
 }
 
+pub(crate) fn join_continued_lines_wikidot(text: &mut String) {
+    if !text.contains("\\\n") {
+        return;
+    }
+    let mut buffer = String::new();
+    let date_head_continuations = join_continued_lines(text, &mut buffer, true);
+    invalidate_wikidot_continued_date_heads(text, &date_head_continuations);
+}
+
 /// Collapse physical lines containing only whitespace without applying the
 /// rest of the document-level whitespace preprocessor.
 ///

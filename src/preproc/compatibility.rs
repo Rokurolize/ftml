@@ -1137,8 +1137,7 @@ fn canonicalize_quote_prefixed_iftags(lines: &mut [String], literal_lines: &[boo
             hoist_tight_iftags_marker(&mut lines[open_index]);
             hoist_tight_iftags_marker(&mut lines[close_index]);
         } else if shape.spaced_inner {
-            preserve_spaced_inner_marker(&mut lines[open_index], &shape.native_prefix);
-            preserve_spaced_inner_marker(&mut lines[close_index], &shape.native_prefix);
+            continue;
         } else {
             let close_prefix = iftags_marker_line(&lines[close_index])
                 .expect("paired iftags closer remains a marker line")
@@ -1236,16 +1235,6 @@ fn hoist_tight_iftags_marker(line: &mut String) {
     let indentation = body[..indentation_len].to_owned();
     let (marker, ending) = marker_and_ending(line);
     *line = format!("{indentation}{marker}{ending}");
-}
-
-fn preserve_spaced_inner_marker(line: &mut String, native_prefix: &str) {
-    let (body, _) = split_line(line);
-    let marker_start = find_byte_pair(body.as_bytes(), b'[', b'[')
-        .expect("matched iftags line contains a block marker");
-    let residual = body[..marker_start].trim_end().to_owned();
-    let native_prefix = native_prefix.to_owned();
-    let (marker, ending) = marker_and_ending(line);
-    *line = format!("{residual}\n{native_prefix}{marker}{ending}");
 }
 
 fn normalize_iftags_marker_prefix(line: &mut String, native_prefix: &str) {
@@ -3806,7 +3795,7 @@ mod tests {
             ),
             (
                 "> > [[iftags +missing]]\n> > HIDDEN\n> > [[/iftags]]\nAFTER".to_owned(),
-                "> >\n> [[iftags +missing]]\n> > HIDDEN\n> >\n> [[/iftags]]\nAFTER",
+                "> > [[iftags +missing]]\n> > HIDDEN\n> > [[/iftags]]\nAFTER",
             ),
         ] {
             substitute(&mut source);

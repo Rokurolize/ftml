@@ -1746,7 +1746,7 @@ impl<'a, 't> Scanner<'a, 't> {
         } else if head.segment {
             head_seam_forms_block(block, Layout::Wikidot)
         } else {
-            !head_word_never_resolves(block)
+            !head_word_never_resolves(block, Layout::Wikidot)
         };
         if !actionable {
             return None;
@@ -5847,7 +5847,18 @@ mod tests {
         let mut inexact: Vec<String> = Vec::new();
         let mut total_pairs = 0_usize;
         for case in cases {
-            let tokenization = crate::tokenize(&case.source);
+            let resolved_source =
+                match crate::parsing::wikidot_iftags::resolve_wikidot_iftags(
+                    &case.source,
+                    info,
+                ) {
+                    crate::parsing::wikidot_iftags::WikidotIftagsResolution::Rewritten(
+                        rewritten,
+                    ) => Some(rewritten),
+                    _ => None,
+                };
+            let active_source = resolved_source.as_deref().unwrap_or(&case.source);
+            let tokenization = crate::tokenize(active_source);
             let repaired = crate::parsing::repaired_tokenization_for_test(
                 &tokenization,
                 info,

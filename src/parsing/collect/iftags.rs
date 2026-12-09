@@ -199,6 +199,9 @@ fn scan_segment<'r, 't>(
 where
     'r: 't,
 {
+    if parser.wikidot_iftags_resolved() {
+        return None;
+    }
     scan_segment_ctx(
         TokenWindow::at(parser),
         SegmentCtx::from_parser(parser),

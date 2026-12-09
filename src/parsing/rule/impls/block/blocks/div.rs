@@ -1976,6 +1976,7 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && flag_score
         && !parser.wikidot_alias_has_compatible_close(&BLOCK_DIV, opener_start)
+        && !wikidot_scored_div_has_close(parser, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -2102,6 +2103,17 @@ fn parse_fn<'r, 't>(
     if let Some(pair) = wikidot_flat_pair_for_head(parser, opener_start)
         && pair.kind == WikidotBlockKind::Div
     {
+        if flag_score
+            && let Some(parsed) = try_parse_self_contained_wikidot_scored_flat_div(
+                parser,
+                opener_start,
+                body_start,
+                pair,
+                &mut arguments,
+            )?
+        {
+            return Ok(parsed);
+        }
         if parser.wikidot_byte_on_list_item_line(opener_start) {
             if parser.current().token == Token::Whitespace {
                 let mut lookahead = parser.clone();
@@ -2603,6 +2615,214 @@ fn parse_fn<'r, 't>(
     } else {
         ok!(element, errors)
     }
+}
+
+fn wikidot_scored_div_has_close<'r, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool
+where
+    'r: 't,
+{
+    const CACHE_NAME: &str = "wikidot-scored-div-close";
+    if let Some(outcome) =
+        parser.block_end_scan_outcome((CACHE_NAME, opener_start, false))
+    {
+        return outcome;
+    }
+    let mut scan = parser.clone();
+    let mut seen_openers = vec![(opener_start, false)];
+    loop {
+        crate::work::record_work(1);
+        if scan.skip_line_raw_segment() {
+            continue;
+        }
+        if scan.current().token == Token::LeftComment {
+            let mut comment = scan.clone();
+            if crate::parsing::collect::consume_valid_comment(&mut comment).is_ok() {
+                scan.update(&comment);
+                continue;
+            }
+        }
+        match scan.current().token {
+            Token::InputEnd => {
+                parser.cache_block_end_scan_outcomes(CACHE_NAME, &seen_openers, false);
+                return false;
+            }
+            Token::LeftBlock => {
+                let start = scan.current().span.start;
+                let tail = &scan.full_text().inner()[start..];
+                if tail.len() >= 6
+                    && tail[..6].eq_ignore_ascii_case("[[div_")
+                    && tail.as_bytes().get(6).is_some_and(|byte| {
+                        matches!(byte, b']' | b' ' | b'\t' | b'\r' | b'\n')
+                    })
+                {
+                    if let Some(cached) =
+                        parser.block_end_scan_outcome((CACHE_NAME, start, false))
+                    {
+                        parser.cache_block_end_scan_outcomes(
+                            CACHE_NAME,
+                            &seen_openers,
+                            cached,
+                        );
+                        return cached;
+                    }
+                    seen_openers.push((start, false));
+                }
+            }
+            Token::LeftBlockEnd => {
+                let close_start = scan.current().span.start;
+                let mut close = scan.clone();
+                if let Ok(name) = close.get_end_block() {
+                    let close_end = close.current().span.start;
+                    let raw_close = &scan.full_text().inner()[close_start..close_end];
+                    if name.eq_ignore_ascii_case("div")
+                        && (matches!(name, Cow::Owned(_))
+                            || raw_close.eq_ignore_ascii_case("[[/div]]"))
+                    {
+                        parser.cache_block_end_scan_outcomes(
+                            CACHE_NAME,
+                            &seen_openers,
+                            true,
+                        );
+                        return true;
+                    }
+                    scan.update(&close);
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        if scan.step().is_err() {
+            parser.cache_block_end_scan_outcomes(CACHE_NAME, &seen_openers, false);
+            return false;
+        }
+    }
+}
+
+fn try_parse_self_contained_wikidot_scored_flat_div<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    opener_start: usize,
+    body_start: BlockBodyStart,
+    pair: crate::parsing::parser::block_pairs::WikidotBlockPair,
+    arguments: &mut Arguments<'t>,
+) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    if body_start != BlockBodyStart::NextPhysicalLine
+        || parser.discarding_hidden_body()
+        || parser.wikidot_byte_on_list_item_line(opener_start)
+        || parser.wikidot_pair_closer_on_heading_line(&pair)
+        || parser.native_blockquote_depth().is_some()
+        || parser.in_native_blockquote_line()
+        || parser.in_note()
+        || parser.wikidot_note_pair_encloses(opener_start)
+        || parser.wikidot_flat_pair_open_at(opener_start)
+    {
+        return Ok(None);
+    }
+    let closer_line_start = source[..pair.closer_byte]
+        .rfind('\n')
+        .map_or(0, |offset| offset + 1);
+    if !source[closer_line_start..pair.closer_byte]
+        .chars()
+        .all(|ch| matches!(ch, ' ' | '\t'))
+        || !source[pair.closer_byte..]
+            .get(..8)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+    {
+        return Ok(None);
+    }
+    if parser
+        .wikidot_block_pairs_closed_between(opener_start + 1, pair.closer_byte)
+        .iter()
+        .any(|(_, inner)| inner.head_byte <= opener_start)
+        || parser
+            .wikidot_block_pairs_closed_between(pair.closer_byte + 1, source.len())
+            .iter()
+            .any(|(_, outer)| {
+                outer.head_byte > opener_start && outer.head_byte < pair.closer_byte
+            })
+    {
+        return Ok(None);
+    }
+    let mut sub = parser.clone();
+    sub.enter_wikidot_div_body();
+    sub.enter_wikidot_scored_div_body();
+    let saved_direct = sub.enter_wikidot_scored_div_direct_body(
+        sub.current().span.start,
+        sub.body_end_boundary_depth(),
+    );
+    let rule = sub.rule();
+    let closer_byte = pair.closer_byte;
+    let collected = crate::parsing::paragraph::gather_paragraphs(
+        &mut sub,
+        rule,
+        Some(move |p: &mut Parser<'r, 't>| {
+            Ok(p.current().span.start >= closer_byte
+                || p.current().token == Token::InputEnd)
+        }),
+    );
+    sub.leave_wikidot_scored_div_direct_body(saved_direct);
+    sub.leave_wikidot_scored_div_body();
+    sub.leave_wikidot_div_body();
+    let Ok(body) = collected else {
+        return Ok(None);
+    };
+    while sub.current().span.start < closer_byte
+        && matches!(
+            sub.current().token,
+            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+        )
+    {
+        if sub.step().is_err() {
+            return Ok(None);
+        }
+    }
+    if sub.current().span.start != closer_byte {
+        return Ok(None);
+    }
+    let Ok(name) = sub.get_end_block() else {
+        return Ok(None);
+    };
+    if !name.eq_ignore_ascii_case("div") {
+        return Ok(None);
+    }
+    if sub.current().token == Token::LineBreak {
+        sub.step()?;
+    }
+    let (mut elements, errors, _) = body.into();
+    let starts_with_paragraph_before_heading =
+        matches!(
+            elements.first(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Paragraph
+        ) && elements.iter().skip(1).any(|element| {
+            matches!(
+                element,
+                Element::Container(container)
+                    if matches!(container.ctype(), ContainerType::Header(_))
+            )
+        });
+    if !starts_with_paragraph_before_heading {
+        return Ok(None);
+    }
+    let trailing_raw =
+        crate::parsing::consume::wikidot_trailing_raw_shape(source, closer_byte);
+    normalize_wikidot_div_elements(&mut elements, true, trailing_raw);
+    if let Some(block) = only_footnote_block(&elements) {
+        parser.update(&sub);
+        return Ok(Some(ParseSuccess::new(block.into(), errors, false)));
+    }
+    let mut attributes = wikidot_div_head_attributes(&sub, arguments);
+    arguments.insert_explicit_empty_marker(&mut attributes);
+    let element =
+        Element::Container(Container::new(ContainerType::Div, elements, attributes));
+    parser.update(&sub);
+    Ok(Some(ParseSuccess::new(element.into(), errors, false)))
 }
 
 pub(crate) fn wikidot_div_head_attributes<'r, 't>(

@@ -293,7 +293,7 @@ fn consume_header_once<'r, 't>(
     {
         container
             .attributes_mut()
-            .insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
+            .insert(WIKIDOT_HEADING_EMPTIED_MARKER, cow!(""));
     }
 
     ok!(false; elements, all_errors)
@@ -613,9 +613,14 @@ fn collect_split_wikidot_heading<'r, 't>(
         && label.is_empty()
         && tail.is_empty()
         && !closers.is_empty()
-        && closers
-            .iter()
-            .all(|(_, _, kind)| *kind == WikidotBlockKind::Collapsible)
+        && closers.iter().all(|(closer_byte, _, kind)| {
+            *kind == WikidotBlockKind::Collapsible
+                || parser
+                    .wikidot_block_pair_at_closer_byte(*closer_byte)
+                    .is_some_and(|pair| {
+                        parser.wikidot_byte_on_list_item_line(pair.head_byte)
+                    })
+        })
     {
         let mut attributes = AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_HEADING_EMPTIED_MARKER, cow!(""));

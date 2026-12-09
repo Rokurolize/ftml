@@ -1825,9 +1825,7 @@ fn try_consume_inner<'r, 't>(
                         if !elements.is_empty()
                             && parser.settings().layout.legacy()
                             && wikidot_underscore_break_follows(parser)
-                            && parser.look_ahead(2).is_some_and(|token| {
-                                matches!(token.token, Token::Quote | Token::Heading)
-                            }) =>
+                            && wikidot_underscore_break_releases_row(parser) =>
                     {
                         rollback_discarded_cell_scopes(
                             parser,
@@ -2578,6 +2576,31 @@ fn wikidot_underscore_break_follows(parser: &Parser<'_, '_>) -> bool {
             .is_some_and(|token| token.token == Token::LineBreak)
 }
 
+fn wikidot_underscore_break_releases_row(parser: &Parser<'_, '_>) -> bool {
+    let Some(next_line) = parser.look_ahead(2) else {
+        return false;
+    };
+    match next_line.token {
+        Token::Heading => true,
+        Token::Quote => match parser.native_blockquote_depth() {
+            Some(active_depth) if next_line.slice.len() == active_depth => {
+                let mut offset = 3;
+                if parser
+                    .look_ahead(offset)
+                    .is_some_and(|token| token.token == Token::Whitespace)
+                {
+                    offset += 1;
+                }
+                parser
+                    .look_ahead(offset)
+                    .is_some_and(|token| token.token == Token::Heading)
+            }
+            _ => true,
+        },
+        _ => false,
+    }
+}
+
 fn parse_cell_start<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<TableCellStart<'t>>, ParseError> {
@@ -3137,6 +3160,42 @@ mod tests {
                 "{source:?}: {html}",
             );
             assert_eq!(html.matches("<tr>").count(), 2, "{source:?}: {html}");
+        }
+    }
+
+    #[test]
+    fn wikidot_quoted_simple_table_underscore_continuation_respects_quote_depth() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expected) in [
+            (
+                "> || a _\n> b || c ||",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a<br />\nb</td>\n<td>c</td>\n</tr>\n</table></blockquote>",
+            ),
+            (
+                "> || a _\n> + Heading",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><h1 id=\"toc0\"><span>Heading</span></h1></blockquote>",
+            ),
+            (
+                "> || a _\n>> b || c ||",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><blockquote><p>b || c ||</p></blockquote></blockquote>",
+            ),
+            (
+                ">> || a _\n> b || c ||",
+                "<blockquote><blockquote><table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table></blockquote><p>b || c ||</p></blockquote>",
+            ),
+            (
+                "|| a _\n> b",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><blockquote><p>b</p></blockquote>",
+            ),
+        ] {
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{source:?}");
         }
     }
 }

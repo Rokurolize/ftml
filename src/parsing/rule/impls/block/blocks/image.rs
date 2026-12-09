@@ -746,14 +746,14 @@ mod tests {
         let alt = escape_html_attribute(alt);
         let image = if class == "image" {
             format!(
-                r#"<img src="https://scp-wiki.wjfiles.com/local--resized-images//{file}/medium.jpg" alt="{alt}" class="{class}">"#,
+                r#"<img src="/local--resized-images//{file}/medium.jpg" alt="{alt}" class="{class}">"#,
                 file = file,
                 class = class,
                 alt = alt,
             )
         } else {
             format!(
-                r#"<img src="https://scp-wiki.wjfiles.com/local--resized-images//{file}/medium.jpg" class="{class}" alt="{alt}">"#,
+                r#"<img src="/local--resized-images//{file}/medium.jpg" class="{class}" alt="{alt}">"#,
                 file = file,
                 class = class,
                 alt = alt,
@@ -762,7 +762,7 @@ mod tests {
         wrap_v7_image(
             name,
             format!(
-                r#"<a href="https://scp-wiki.wjfiles.com/local--files//{file}">{image}</a>"#,
+                r#"<a href="/local--files//{file}">{image}</a>"#,
                 file = file,
                 image = image,
             ),
@@ -1142,7 +1142,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(
             html,
-            "<img src=\"https://sandbox.wjfiles.com/local--files/my-picture.png\" alt=\"my-picture.png\" class=\"image\">",
+            "<img src=\"/local--files/my-picture.png\" alt=\"my-picture.png\" class=\"image\">",
         );
     }
 
@@ -1163,8 +1163,8 @@ mod tests {
         assert_eq!(
             html,
             concat!(
-                "<a href=\"https://sandbox-for-codex.wjfiles.com/local--files//fog-green.svg\">",
-                "<img src=\"https://sandbox-for-codex.wjfiles.com/local--resized-images//fog-green.svg/medium.jpg\" alt=\"fog-green.svg\" class=\"image\">",
+                "<a href=\"/local--files//fog-green.svg\">",
+                "<img src=\"/local--resized-images//fog-green.svg/medium.jpg\" alt=\"fog-green.svg\" class=\"image\">",
                 "</a>",
             ),
         );
@@ -1199,7 +1199,7 @@ mod tests {
                     "{source}: {html}",
                 );
                 assert!(
-                    html.contains("href=\"https://sandbox-for-codex.wjfiles.com/local--files//photo.png\""),
+                    html.contains("href=\"/local--files//photo.png\""),
                     "{source}: {html}",
                 );
             }
@@ -1228,7 +1228,7 @@ mod tests {
                 assert!(!html.contains("local--resized-images"), "{source}: {html}");
                 assert!(!html.contains("<a "), "{source}: {html}");
                 assert!(
-                    html.contains("src=\"https://sandbox-for-codex.wjfiles.com/local--files//photo.png\""),
+                    html.contains("src=\"/local--files//photo.png\""),
                     "{source}: {html}",
                 );
             }
@@ -1257,9 +1257,7 @@ mod tests {
             assert!(errors.is_empty(), "{source}: {errors:#?}");
             assert!(!html.contains("local--resized-images"), "{source}: {html}");
             assert!(
-                html.contains(
-                    "src=\"https://sandbox-for-codex.wjfiles.com/local--files//photo.png\""
-                ),
+                html.contains("src=\"/local--files//photo.png\""),
                 "{source}: {html}",
             );
         }
@@ -1376,8 +1374,8 @@ mod tests {
             html,
             concat!(
                 "<div class=\"image-container aligncenter\">",
-                "<a href=\"https://sandbox.wjfiles.com/local--files/some-page/fog-green.svg\">",
-                "<img src=\"https://sandbox.wjfiles.com/local--resized-images/some-page/fog-green.svg/medium.jpg\" class=\"hero\" alt=\"fog-green.svg\">",
+                "<a href=\"/local--files/some-page/fog-green.svg\">",
+                "<img src=\"/local--resized-images/some-page/fog-green.svg/medium.jpg\" class=\"hero\" alt=\"fog-green.svg\">",
                 "</a></div>",
             ),
         );
@@ -1410,8 +1408,8 @@ mod tests {
         assert_eq!(
             html,
             concat!(
-                "<a href=\"https://sandbox.wjfiles.com/local--files/other-page/photo.jpeg\">",
-                "<img src=\"https://sandbox.wjfiles.com/local--resized-images/other-page/photo.jpeg/medium.jpg\" alt=\"photo.jpeg\" class=\"image\">",
+                "<a href=\"/local--files/other-page/photo.jpeg\">",
+                "<img src=\"/local--resized-images/other-page/photo.jpeg/medium.jpg\" alt=\"photo.jpeg\" class=\"image\">",
                 "</a>",
             ),
         );
@@ -1421,7 +1419,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(
             html,
-            r#"<img src="https://sandbox.wjfiles.com/local--files/other-page/photo.png" alt="photo.png" class="image">"#,
+            r#"<img src="/local--files/other-page/photo.png" alt="photo.png" class="image">"#,
         );
     }
 
@@ -1430,15 +1428,15 @@ mod tests {
         for (source, expected) in [
             (
                 "[[image other-page/photo.png]]",
-                r#"<img src="https://sandbox.wjfiles.com/local--files/other-page/photo.png" alt="photo.png" class="image">"#,
+                r#"<img src="/local--files/other-page/photo.png" alt="photo.png" class="image">"#,
             ),
             (
                 "[[image /photo.png]]",
-                r#"<img src="https://sandbox.wjfiles.com/local--files/photo.png" alt="photo.png" class="image">"#,
+                r#"<img src="/local--files/photo.png" alt="photo.png" class="image">"#,
             ),
             (
                 "[[image /local--files/source-page/photo.png]]",
-                r#"<img src="https://sandbox.wjfiles.com/local--files/local--files/source-page/photo.png" alt="photo.png" class="image">"#,
+                r#"<img src="/local--files/local--files/source-page/photo.png" alt="photo.png" class="image">"#,
             ),
             (
                 "[[image https://example.com/photo.png]]",
@@ -1468,7 +1466,7 @@ mod tests {
             html,
             concat!(
                 r#"<a href="/Target%20Page">"#,
-                r#"<img src="https://sandbox.wjfiles.com/local--resized-images/some-page/photo.jpeg/medium.jpg" alt="photo.jpeg" class="image">"#,
+                r#"<img src="/local--resized-images/some-page/photo.jpeg/medium.jpg" alt="photo.jpeg" class="image">"#,
                 "</a>",
             ),
         );
@@ -1483,7 +1481,7 @@ mod tests {
             html,
             concat!(
                 r#"<a href="/Target%20Page">"#,
-                r#"<img src="https://sandbox.wjfiles.com/local--files/some-page/photo.png" alt="photo.png" class="image">"#,
+                r#"<img src="/local--files/some-page/photo.png" alt="photo.png" class="image">"#,
                 "</a>",
             ),
         );
@@ -1638,7 +1636,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(
             html,
-            "\n\nBASIC <img src=\"https://sandbox.wjfiles.com/local--files/local--files/source-page/filename.png\" alt=\"filename.png\" class=\"image\">",
+            "\n\nBASIC <img src=\"/local--files/local--files/source-page/filename.png\" alt=\"filename.png\" class=\"image\">",
         );
     }
 
@@ -1657,7 +1655,7 @@ mod tests {
         assert_eq!(
             html,
             concat!(
-                "\n\nBASIC <img src=\"https://sandbox.wjfiles.com/local--files/some-page/filename.png\" alt=\"filename.png\" class=\"image\">",
+                "\n\nBASIC <img src=\"/local--files/some-page/filename.png\" alt=\"filename.png\" class=\"image\">",
                 "<p>LEFT</p>",
             ),
         );
@@ -1712,7 +1710,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(
             html,
-            "<div class=\"picture\"><p><span class=\"heading2\">BREAKING</span></p><img src=\"https://sandbox.wjfiles.com/local--files/local--files/scp-9506/fog.jpg\" alt=\"fog.jpg\" class=\"image\"></div>",
+            "<div class=\"picture\"><p><span class=\"heading2\">BREAKING</span></p><img src=\"/local--files/local--files/scp-9506/fog.jpg\" alt=\"fog.jpg\" class=\"image\"></div>",
         );
     }
 
@@ -1733,7 +1731,7 @@ mod tests {
             concat!(
                 "<p>FLOAT CENTER</p>",
                 "<div class=\"image-container\">",
-                "<img src=\"https://sandbox-for-codex.wjfiles.com/local--files/some-page/landscape.jpg\" alt=\"landscape.jpg\" class=\"image\">",
+                "<img src=\"/local--files/some-page/landscape.jpg\" alt=\"landscape.jpg\" class=\"image\">",
                 "</div>",
             ),
         );

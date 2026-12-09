@@ -35,11 +35,9 @@ fn image_shape(html: &str) -> (Option<String>, String, String) {
     let captures = image
         .captures(html)
         .unwrap_or_else(|| panic!("rendered HTML has no image: {html}"));
-    let host =
-        |value: &str| value.replace("scp-wiki.wjfiles.com", "scp-wiki.wdfiles.com");
     (
-        captures.get(1).map(|value| host(value.as_str())),
-        host(&captures[2]),
+        captures.get(1).map(|value| value.as_str().to_owned()),
+        captures[2].to_owned(),
         captures[3].to_owned(),
     )
 }
@@ -55,9 +53,14 @@ fn implicit_attachment_display_matches_live_file_type_default() {
     let mut compared = 0;
     for observation in observations {
         let source = observation["source"].as_str().expect("source");
+        fn saved_form(url: &str) -> String {
+            url.strip_prefix("https://scp-wiki.wdfiles.com")
+                .map(str::to_owned)
+                .unwrap_or_else(|| url.to_owned())
+        }
         let expected = (
-            observation["anchor_href"].as_str().map(str::to_owned),
-            observation["img_src"].as_str().expect("img_src").to_owned(),
+            observation["anchor_href"].as_str().map(saved_form),
+            saved_form(observation["img_src"].as_str().expect("img_src")),
             observation["alt"].as_str().expect("alt").to_owned(),
         );
         let html = render(source);

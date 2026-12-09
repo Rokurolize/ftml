@@ -874,8 +874,8 @@ fn generated_image_attributes_preserve_implicit_attachment_disposition() {
         render_tag(r#"[[=image photo.jpeg alt="%%tags_linked%%"]]"#),
         concat!(
             "<div class=\"image-container aligncenter\">",
-            "<a href=\"https://sandbox.wjfiles.com/local--files/some-page/photo.jpeg\">",
-            "<img src=\"https://sandbox.wjfiles.com/local--resized-images/some-page/photo.jpeg/medium.jpg\" ",
+            "<a href=\"/local--files/some-page/photo.jpeg\">",
+            "<img src=\"/local--resized-images/some-page/photo.jpeg/medium.jpg\" ",
             "alt=\"[/system:page-tags/tag/component component]\" class=\"image\">",
             "</a></div>",
         ),
@@ -884,7 +884,7 @@ fn generated_image_attributes_preserve_implicit_attachment_disposition() {
         render_tag(r#"[[image photo.jpeg link="%%tags_linked%%"]]"#),
         concat!(
             "<a href=\"/[/system:page-tags/tag/component%20component]\">",
-            "<img src=\"https://sandbox.wjfiles.com/local--resized-images/some-page/photo.jpeg/medium.jpg\" ",
+            "<img src=\"/local--resized-images/some-page/photo.jpeg/medium.jpg\" ",
             "alt=\"photo.jpeg\" class=\"image\">",
             "</a>",
         ),
@@ -893,7 +893,7 @@ fn generated_image_attributes_preserve_implicit_attachment_disposition() {
         render_tag(r#"[[=image photo.png alt="%%tags_linked%%"]]"#),
         concat!(
             "<div class=\"image-container aligncenter\">",
-            "<img src=\"https://sandbox.wjfiles.com/local--files/some-page/photo.png\" ",
+            "<img src=\"/local--files/some-page/photo.png\" ",
             "alt=\"[/system:page-tags/tag/component component]\" class=\"image\">",
             "</div>",
         ),
@@ -902,7 +902,7 @@ fn generated_image_attributes_preserve_implicit_attachment_disposition() {
         render_tag(r#"[[image photo.png link="%%tags_linked%%"]]"#),
         concat!(
             "<a href=\"/[/system:page-tags/tag/component%20component]\">",
-            "<img src=\"https://sandbox.wjfiles.com/local--files/some-page/photo.png\" ",
+            "<img src=\"/local--files/some-page/photo.png\" ",
             "alt=\"photo.png\" class=\"image\">",
             "</a>",
         ),

@@ -232,6 +232,9 @@ mod wikidot_comment_consumers;
 #[path = "wikidot_image_attachment_default.rs"]
 mod wikidot_image_attachment_default;
 
+#[path = "wikidot_image_src_url_form.rs"]
+mod wikidot_image_src_url_form;
+
 #[path = "wikidot_empty_link_label_title.rs"]
 mod wikidot_empty_link_label_title;
 

@@ -631,7 +631,54 @@ fn parse_fn<'r, 't>(
                     );
                 let plain_break = parser.current().token == Token::LineBreak
                     && !parser.current().slice.starts_with('\\');
-                if pre_break && (plain_break || parser.current().token == Token::Quote) {
+                let spaced_next = (parser.current().token == Token::Whitespace)
+                    .then(|| parser.look_ahead(0))
+                    .flatten()
+                    .map(|next| (next.token, next.slice.starts_with('\\')));
+                let spaced_line_break =
+                    matches!(spaced_next, Some((Token::LineBreak, false)));
+                let spaced_para_end = matches!(
+                    spaced_next,
+                    Some((Token::ParagraphBreak | Token::InputEnd, _))
+                ) || (spaced_line_break
+                    && matches!(
+                        parser.look_ahead(1).map(|next| next.token),
+                        Some(Token::ParagraphBreak | Token::InputEnd)
+                    ));
+                if pre_break && spaced_para_end && parser.settings().layout.legacy() {
+                    parser.mark_virtual_start_of_line();
+                    parser.record_virtual_gate_end(parser.current().span.start);
+                    let mut success = crate::parsing::ParseSuccess::new(
+                        Elements::Multiple(vec![
+                            Element::LineBreak,
+                            Element::LineBreak,
+                            suppressed,
+                        ]),
+                        Vec::new(),
+                        true,
+                    );
+                    success.paragraph_split = Some(vec![
+                        (3, true, ParagraphSplitKind::Paragraph),
+                        (0, true, ParagraphSplitKind::Paragraph),
+                    ]);
+                    Ok(success)
+                } else if (spaced_line_break || spaced_para_end)
+                    && parser.settings().layout.legacy()
+                {
+                    parser.mark_virtual_start_of_line();
+                    if parser.settings().layout.legacy() {
+                        parser.record_virtual_gate_end(parser.current().span.start);
+                    }
+                    let mut elements = Vec::new();
+                    if pre_break && spaced_line_break {
+                        elements.push(Element::LineBreak);
+                    }
+                    elements.push(Element::LineBreak);
+                    elements.push(suppressed);
+                    ok!(true; Elements::Multiple(elements), Vec::new())
+                } else if pre_break
+                    && (plain_break || parser.current().token == Token::Quote)
+                {
                     let mut success = crate::parsing::ParseSuccess::new(
                         Elements::Single(suppressed),
                         Vec::new(),

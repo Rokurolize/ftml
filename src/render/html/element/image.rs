@@ -23,6 +23,7 @@ use crate::tree::{
     AnchorTarget, AttributeMap, FloatAlignment, ImageSource, LinkLocation,
 };
 use crate::url::{dangerous_scheme, normalize_link};
+use std::borrow::Cow;
 
 pub fn render_image(
     ctx: &mut HtmlContext,
@@ -198,14 +199,20 @@ fn render_image_element_wikidot(ctx: &mut HtmlContext, args: ImageRenderArgs<'_,
             .next()
             .unwrap_or("")
     };
-    let alt = get("alt").or(attachment_alt).unwrap_or(default_alt);
+    let alt: Cow<'_, str> = match get("alt") {
+        Some(authored) => Cow::Borrowed(authored),
+        None => {
+            normalize_wikidot_image_default_alt(attachment_alt.unwrap_or(default_alt))
+        }
+    };
     let class = get("class").unwrap_or("image");
     let width = get("width");
     let height = get("height");
     let title = get("title");
     let style = get("style");
-    let image_src = crate::url::percent_encode_non_ascii(image_url);
-    let attachment_href = attachment_link.map(crate::url::percent_encode_non_ascii);
+    let image_src = normalize_wikidot_image_uri(image_url, true);
+    let attachment_href =
+        attachment_link.map(|url| normalize_wikidot_image_uri(url, false));
 
     let build_image = |ctx: &mut HtmlContext| {
         let mut image = ctx.html().img();
@@ -229,7 +236,7 @@ fn render_image_element_wikidot(ctx: &mut HtmlContext, args: ImageRenderArgs<'_,
             image.attr_quoted("width", width);
         }
         if get("alt").is_none() {
-            image.attr_quoted("alt", alt);
+            image.attr_quoted("alt", alt.as_ref());
         }
         if get("class").is_none() {
             image.attr_quoted("class", class);
@@ -239,10 +246,11 @@ fn render_image_element_wikidot(ctx: &mut HtmlContext, args: ImageRenderArgs<'_,
     let build_link = |ctx: &mut HtmlContext| match link {
         Some(link) => {
             let url = normalize_link(link, ctx.handle());
+            let url = normalize_wikidot_image_uri(&url, false);
             ctx.html()
                 .a()
                 .attr(
-                    attr!("href" => &url, "target" => target_value; if target.is_some()),
+                    attr!("href" => url.as_ref(), "target" => target_value; if target.is_some()),
                 )
                 .inner(build_image);
         }
@@ -341,6 +349,43 @@ fn wikidot_quoted_attribute_source(source: &str) -> bool {
     value.len() >= 2
         && ((value.starts_with('"') && value.ends_with('"'))
             || (value.starts_with('\'') && value.ends_with('\'')))
+}
+
+fn normalize_wikidot_image_default_alt(value: &str) -> Cow<'_, str> {
+    if !value.contains(' ') || !value.contains(['\r', '\n']) {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut prev_space = false;
+    for ch in value.chars() {
+        if matches!(ch, '\r' | '\n' | ' ') {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn normalize_wikidot_image_uri(value: &str, trim_outer_spaces: bool) -> Cow<'_, str> {
+    if !value.contains(' ') {
+        return crate::url::percent_encode_non_ascii(value);
+    }
+    let stripped: String = value
+        .chars()
+        .filter(|ch| !matches!(ch, '\r' | '\n'))
+        .collect();
+    let trimmed = if trim_outer_spaces {
+        stripped.trim_matches(' ')
+    } else {
+        stripped.as_str()
+    };
+    let encoded_spaces = trimmed.replace(' ', "%20");
+    Cow::Owned(crate::url::percent_encode_non_ascii(&encoded_spaces).into_owned())
 }
 
 fn render_image_missing(ctx: &mut HtmlContext) {

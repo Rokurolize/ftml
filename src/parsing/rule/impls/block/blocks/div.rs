@@ -1976,7 +1976,8 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && flag_score
         && !parser.wikidot_alias_has_compatible_close(&BLOCK_DIV, opener_start)
-        && !wikidot_scored_div_has_close(parser, opener_start)
+        && (parser.in_wikidot_div_body()
+            || !wikidot_scored_div_has_close(parser, opener_start))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

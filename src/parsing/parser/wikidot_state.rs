@@ -66,6 +66,7 @@ const QUOTE_BOUNDARY_BREAK_LEADS_PARAGRAPH: u16 = 1 << 12;
 const EVAPORATED_LIST: u16 = 1 << 14;
 
 const SIMPLE_TABLE_CROSS_CLOSERS_MASK: u16 = (1 << 10) - 1;
+const UNDERSCORE_BREAK_BEFORE_PRE_BREAK_LINE: u16 = 1 << 13;
 const WIKIDOT_MATH_IMAGE_OCCUPIED: u16 = 1 << 14;
 const WIKIDOT_EMPTY_LIST_MARKER_BOUNDARY: u16 = 1 << 15;
 
@@ -823,6 +824,20 @@ impl Parser<'_, '_> {
     pub(crate) fn take_wikidot_evaporated_list(&mut self) -> bool {
         let marked = self.wikidot.crossed_closes & EVAPORATED_LIST != 0;
         set_flag(&mut self.wikidot.crossed_closes, EVAPORATED_LIST, false);
+        marked
+    }
+
+    pub(crate) fn mark_wikidot_underscore_break_before_pre_break_line(&mut self) {
+        self.wikidot.simple_table_crossed_closers |=
+            UNDERSCORE_BREAK_BEFORE_PRE_BREAK_LINE;
+    }
+
+    pub(crate) fn take_wikidot_underscore_break_before_pre_break_line(&mut self) -> bool {
+        let marked = self.wikidot.simple_table_crossed_closers
+            & UNDERSCORE_BREAK_BEFORE_PRE_BREAK_LINE
+            != 0;
+        self.wikidot.simple_table_crossed_closers &=
+            !UNDERSCORE_BREAK_BEFORE_PRE_BREAK_LINE;
         marked
     }
 

@@ -1,0 +1,8 @@
+[[div class="case-r5-06-comment-nested-delims"]]
+[!-- outer [!-- inner --] tail --]after
+[[/div]]
+
+[[div class="case-r5-07-break-in-heading"]]
++ Head _
+next line
+[[/div]]

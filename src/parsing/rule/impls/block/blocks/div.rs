@@ -1639,6 +1639,123 @@ where
     }
 }
 
+fn wikidot_div_head_follows_joined_div_close<'r, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let (line_start, _) = parser.wikidot_lf_line_bounds(opener_start);
+    let mut prefix = source[line_start..opener_start].trim_start_matches([' ', '\t']);
+    let mut stripped = false;
+    while prefix
+        .get(..8)
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+    {
+        prefix = &prefix[8..];
+        stripped = true;
+    }
+    stripped && prefix.is_empty()
+}
+
+enum AbsorbedSiblingDiv {
+    Nested,
+    Flat(usize, crate::parsing::parser::block_pairs::WikidotBlockPair),
+}
+
+fn try_absorb_wikidot_inline_tail_sibling_div<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<AbsorbedSiblingDiv>
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    while scan.current().token != Token::InputEnd {
+        match scan.current().token {
+            Token::LeftBlockEnd => {
+                let mut after_close = scan.clone();
+                if after_close
+                    .get_end_block()
+                    .is_ok_and(|end_name| end_name.eq_ignore_ascii_case("div"))
+                {
+                    while matches!(
+                        after_close.current().token,
+                        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+                    ) {
+                        if after_close.step().is_err() {
+                            return None;
+                        }
+                    }
+                    if let Some(absorbed) =
+                        try_step_over_wikidot_sibling_div_head(&mut after_close)
+                    {
+                        parser.update(&after_close);
+                        return Some(absorbed);
+                    }
+                    return None;
+                }
+                if scan.step().is_err() {
+                    return None;
+                }
+            }
+            _ => {
+                if scan.step().is_err() {
+                    return None;
+                }
+            }
+        }
+    }
+    None
+}
+
+fn try_step_over_wikidot_sibling_div_head<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<AbsorbedSiblingDiv>
+where
+    'r: 't,
+{
+    if parser.current().token != Token::LeftBlock {
+        return None;
+    }
+    let sibling_opener_start = parser.current().span.start;
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+        name: sibling_name,
+        in_head: sibling_in_head,
+        ..
+    }) = parser.get_block_name(false)
+    else {
+        return None;
+    };
+    if !(sibling_name.eq_ignore_ascii_case("div")
+        || sibling_name.eq_ignore_ascii_case("div_"))
+    {
+        return None;
+    }
+    let Ok((_, mut sibling_body_start)) =
+        parser.get_head_map_with_body_start_wikidot(&BLOCK_DIV, sibling_in_head)
+    else {
+        return None;
+    };
+    if sibling_body_start == BlockBodyStart::Inline
+        && let Ok(next_start) = skip_trailing_head_space(parser, sibling_body_start)
+    {
+        sibling_body_start = next_start;
+    }
+    if sibling_body_start != BlockBodyStart::NextPhysicalLine {
+        return None;
+    }
+    if let Some(pair) = wikidot_flat_pair_for_head(parser, sibling_opener_start)
+        && pair.kind == WikidotBlockKind::Div
+    {
+        return Some(AbsorbedSiblingDiv::Flat(sibling_opener_start, pair));
+    }
+    parser
+        .has_body_end_block(&BLOCK_DIV)
+        .then_some(AbsorbedSiblingDiv::Nested)
+}
+
 fn same_line_div_drops_tail_after_wrapped_center(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -2088,6 +2205,51 @@ fn parse_fn<'r, 't>(
         && parser.accepts_partial() == AcceptsPartial::Tab
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if parser.settings().layout.legacy()
+        && parser.settings().mode != WikitextMode::List
+        && body_start == BlockBodyStart::Inline
+        && in_head
+        && (head_started_physical_line
+            || wikidot_div_head_follows_joined_div_close(parser, opener_start))
+        && !parser.in_native_blockquote_line()
+        && !parser.has_body_end_block_on_line(&BLOCK_DIV)
+        && !attributed_inline_surplus
+        && (flag_score
+            || wikidot_div_same_line_swallow_end(parser, opener_start).is_none())
+        && let Some(absorbed) = try_absorb_wikidot_inline_tail_sibling_div(parser)
+    {
+        if let AbsorbedSiblingDiv::Flat(sibling_opener_start, pair) = absorbed {
+            let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
+            arguments.insert_explicit_empty_marker(&mut attributes);
+            let shell = WikidotBlockShell::Div {
+                head: sibling_opener_start,
+                attributes,
+                scored: flag_score,
+                outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
+            };
+            return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
+        }
+        parser.enter_wikidot_div_body();
+        let body = parser.get_body_elements_with_context(
+            &BLOCK_DIV,
+            true,
+            BlockBodyStart::NextPhysicalLine,
+            None,
+        );
+        parser.leave_wikidot_div_body();
+        let (mut elements, errors, _) = body?.into();
+        let closer_byte = parser.current().span.start;
+        let trailing_raw = crate::parsing::consume::wikidot_trailing_raw_shape(
+            parser.full_text().inner(),
+            closer_byte,
+        );
+        normalize_wikidot_div_elements(&mut elements, flag_score, trailing_raw);
+        let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
+        arguments.insert_explicit_empty_marker(&mut attributes);
+        let element =
+            Element::Container(Container::new(ContainerType::Div, elements, attributes));
+        return ok!(element, errors);
     }
     if let Some(recovered) = try_recover_wikidot_div_literal(
         parser,

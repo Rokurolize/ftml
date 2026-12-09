@@ -1,0 +1,11 @@
+[[iftags -foo]][[div]]
+in1
+[[/iftags]]
+out1
+[[/div]]
+
+[[iftags -foo]][[div]]
+in2
+[[/iftags]]
+out2
+[[/div]]

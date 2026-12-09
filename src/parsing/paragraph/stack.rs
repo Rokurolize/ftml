@@ -322,6 +322,7 @@ struct CurrentRunLifecycle {
     embed_error_residual: bool,
     trim_unwrapped_trailing_line_break: bool,
     suppress_next_line_break: bool,
+    underscore_break_before_pre_break_line: bool,
 }
 
 impl CurrentRunLifecycle {
@@ -1618,8 +1619,14 @@ impl<'t> ParagraphStack<'t> {
         mem::take(&mut self.current_run.demoted_comment_break)
     }
 
+    pub(crate) fn mark_wikidot_underscore_break_before_pre_break_line(&mut self) {
+        self.current_run.underscore_break_before_pre_break_line = true;
+    }
+
     #[inline]
     pub fn push_element(&mut self, mut element: Element<'t>, paragraph_safe: bool) {
+        let underscore_break_before_pre_break_line =
+            mem::take(&mut self.current_run.underscore_break_before_pre_break_line);
         if paragraph_safe
             && matches!(&element, Element::Text(text) if text != " ")
             && !self.suppression_seams.keep_pending_unwrap
@@ -2336,6 +2343,25 @@ impl<'t> ParagraphStack<'t> {
                     )
             ) {
                 self.wikidot_keep_chunk_trailing_space = true;
+            }
+            if self.wikidot
+                && underscore_break_before_pre_break_line
+                && !paragraph_break_separated
+                && !self.current.is_empty()
+                && (matches!(
+                    &element,
+                    Element::Container(container)
+                        if matches!(
+                            container.ctype(),
+                            ContainerType::Header(_) | ContainerType::Blockquote
+                        )
+                ) || matches!(&element, Element::HorizontalRule))
+            {
+                if matches!(self.current.last(), Some(Element::LineBreak)) {
+                    self.current.push(Element::LineBreak);
+                }
+                self.current_run.unwrapped = true;
+                self.current_run.trim_unwrapped_trailing_line_break = false;
             }
             if !self.current_run.unwrapped
                 && Self::trailing_break_collapses_before(&element)
@@ -3776,6 +3802,7 @@ mod tests {
             embed_error_residual: true,
             trim_unwrapped_trailing_line_break: true,
             suppress_next_line_break: true,
+            underscore_break_before_pre_break_line: true,
         };
         run.reset();
         assert_eq!(run, CurrentRunLifecycle::default());

@@ -1,0 +1,15 @@
+[[div class="a"]]
+[!-- c1 --]tail1
+[[/div]]
+
+[[div class="b"]]
+body1
+[[/div]]
+
+[[div class="c"]]
+[!-- c2 --]tail2
+[[/div]]
+
+[[div class="d"]]
+body2
+[[/div]]

@@ -249,6 +249,8 @@ struct ActiveScopes<'t> {
     /// take this path.
     frame_entry: Option<Vec<usize>>,
     drop_empty_inline_owner_paragraph: bool,
+    hoist_trailing_space_at_end: bool,
+    hoisted_trailing_space_out: bool,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -6576,6 +6578,7 @@ fn lower_sequence<'t>(
         if let Element::Partial(PartialElement::InlineSizeOpen(style, head_source)) =
             element
         {
+            let at_start = output.is_empty() && run.is_empty();
             flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             let current = *ordinal;
             *ordinal += 1;
@@ -6584,15 +6587,13 @@ fn lower_sequence<'t>(
                     matches!(source.peek(), Some(Element::Text(text)) if text == " ");
                 if leading_space {
                     source.next();
-                    if !elements_end_with_space(&output) {
-                        run.push(text!(" "));
-                        flush_run(
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                    }
+                    hoist_span_leading_space(
+                        at_start,
+                        &mut output,
+                        &mut run,
+                        active,
+                        &mut last_run_outer_scope,
+                    );
                 }
                 let mut attributes = AttributeMap::new();
                 attributes.insert("style", style);
@@ -6646,6 +6647,8 @@ fn lower_sequence<'t>(
                     &mut last_run_outer_scope,
                     &mut run_has_content,
                 );
+                let hoisted_trailing_space =
+                    matches!(output.last(), Some(Element::Text(text)) if text == " ");
                 let (last_is_space, rest_ends_with_space) = match output.split_last() {
                     Some((Element::Text(text), rest)) if text == " " => {
                         (true, elements_end_with_space(rest))
@@ -6666,16 +6669,19 @@ fn lower_sequence<'t>(
                 if resolved.is_some() || active.has_active_scope() {
                     active.tidy_close(InlineTag::Span);
                 }
-                if trailing_space
+                if (trailing_space || hoisted_trailing_space)
                     && !next_starts_with_space
                     && !next_is_break
                     && !empty
-                    && source.peek().is_some()
                 {
-                    run.push(text!(" "));
-                    run_has_content = true;
-                    preserve_space_before_footnote |=
-                        matches!(source.peek(), Some(Element::Footnote(_)));
+                    if source.peek().is_some() {
+                        run.push(text!(" "));
+                        run_has_content = true;
+                        preserve_space_before_footnote |=
+                            matches!(source.peek(), Some(Element::Footnote(_)));
+                    } else if active.hoist_trailing_space_at_end {
+                        active.hoisted_trailing_space_out = true;
+                    }
                 }
             } else {
                 if !close_source.trim().is_empty() {
@@ -6746,15 +6752,13 @@ fn lower_sequence<'t>(
                     matches!(source.peek(), Some(Element::Text(text)) if text == " ");
                 if leading_space {
                     source.next();
-                    if span_leading_space_hoists(at_start, active, &output) {
-                        run.push(text!(" "));
-                        flush_run(
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                    }
+                    hoist_span_leading_space(
+                        at_start,
+                        &mut output,
+                        &mut run,
+                        active,
+                        &mut last_run_outer_scope,
+                    );
                 }
                 active.push(
                     ScopeKind::Span,
@@ -6905,9 +6909,12 @@ fn lower_sequence<'t>(
                 )
                 && !empty
                 && !scored
-                && source.peek().is_some()
             {
-                output.push(text!(" "));
+                if source.peek().is_some() {
+                    output.push(text!(" "));
+                } else if active.hoist_trailing_space_at_end {
+                    active.hoisted_trailing_space_out = true;
+                }
             }
             if trailing_break
                 && !next_starts_with_space
@@ -7284,6 +7291,18 @@ fn lower_sequence<'t>(
             if let Some((tag, wrapper)) = &root_parts {
                 nested_active.istack.clone_from(&active.istack);
                 nested_active.istack_push_inline(*tag, wrapper.clone());
+                let outer_next_is_break = matches!(
+                    source.peek(),
+                    Some(Element::LineBreak | Element::LineBreaks(_))
+                );
+                let outer_next_starts_with_space = matches!(
+                    source.peek(),
+                    Some(Element::Text(text)) if text.starts_with(' ')
+                );
+                nested_active.hoist_trailing_space_at_end = (source.peek().is_some()
+                    && !outer_next_is_break
+                    && !outer_next_starts_with_space)
+                    || (source.peek().is_none() && active.hoist_trailing_space_at_end);
             }
             let lowered = lower_children(
                 &mut element,
@@ -7359,6 +7378,15 @@ fn lower_sequence<'t>(
                 }
                 run.push(element);
                 run_has_content = true;
+                if nested_active.hoisted_trailing_space_out {
+                    if source.peek().is_some() {
+                        run.push(text!(" "));
+                        preserve_space_before_footnote |=
+                            matches!(source.peek(), Some(Element::Footnote(_)));
+                    } else if active.hoist_trailing_space_at_end {
+                        active.hoisted_trailing_space_out = true;
+                    }
+                }
                 stopped_anchor_commit = stopped_carries_anchor_close;
             } else {
                 flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
@@ -7445,6 +7473,7 @@ fn lower_sequence<'t>(
             } else {
                 false
             };
+            let mut child_hoisted_trailing_space = false;
             if list_legacy {
                 let native_list_takes_run_breaks = matches!(
                     element,
@@ -7669,6 +7698,25 @@ fn lower_sequence<'t>(
                         !active.istack.iter().any(|entry| entry.tag() == *tag);
                     active.istack_push_inline(*tag, wrapper.clone());
                 }
+                let prev_hoist_at_end = active.hoist_trailing_space_at_end;
+                let prev_hoisted_out = active.hoisted_trailing_space_out;
+                if root_parts.is_some() {
+                    let outer_next_is_break = matches!(
+                        source.peek(),
+                        Some(Element::LineBreak | Element::LineBreaks(_))
+                    );
+                    let outer_next_starts_with_space = matches!(
+                        source.peek(),
+                        Some(Element::Text(text)) if text.starts_with(' ')
+                    );
+                    active.hoist_trailing_space_at_end = (source.peek().is_some()
+                        && !outer_next_is_break
+                        && !outer_next_starts_with_space)
+                        || (source.peek().is_none() && prev_hoist_at_end);
+                } else {
+                    active.hoist_trailing_space_at_end = false;
+                }
+                active.hoisted_trailing_space_out = false;
                 let previous_next_reopen = active.heading.next_is_reopen_collapsible;
                 active.heading.next_is_reopen_collapsible = previous_next_reopen
                     || (is_wikidot_heading(&element)
@@ -7684,6 +7732,10 @@ fn lower_sequence<'t>(
                     segment,
                     bib,
                 );
+                child_hoisted_trailing_space =
+                    root_parts.is_some() && active.hoisted_trailing_space_out;
+                active.hoist_trailing_space_at_end = prev_hoist_at_end;
+                active.hoisted_trailing_space_out = prev_hoisted_out;
                 if let Element::Collapsible {
                     show_bottom: true,
                     wikidot_label_spans,
@@ -7751,6 +7803,16 @@ fn lower_sequence<'t>(
             if !is_empty_paragraph(&element) && !is_vanished_empty_div(&element) {
                 output.push(element);
                 last_run_outer_scope.reset();
+                if child_hoisted_trailing_space {
+                    if source.peek().is_some() {
+                        run.push(text!(" "));
+                        run_has_content = true;
+                        preserve_space_before_footnote |=
+                            matches!(source.peek(), Some(Element::Footnote(_)));
+                    } else if active.hoist_trailing_space_at_end {
+                        active.hoisted_trailing_space_out = true;
+                    }
+                }
             } else if is_vanished_empty_div(&element) {
                 // A dropped empty div still segments the enclosing span:
                 // live splits the span at the vanished div (spannext b).
@@ -8893,6 +8955,8 @@ fn close_flattened_scope<'t>(
         run.pop();
     }
     flush_close_run(output, run, active, last_run_outer_scope, run_has_content);
+    let hoisted_trailing_space =
+        matches!(output.last(), Some(Element::Text(text)) if text == " ");
     let crossed = resolved.is_some_and(|position| {
         active.active_tail != Some(position) || active.scopes[position].kind != close_kind
     });
@@ -8905,7 +8969,8 @@ fn close_flattened_scope<'t>(
     if resolved.is_some() {
         active.tidy_close(tag);
     }
-    let space_moves_out = trailing_space || trailing_break && !next_is_break;
+    let space_moves_out =
+        trailing_space || hoisted_trailing_space || trailing_break && !next_is_break;
     if space_moves_out && !next_starts_with_space && !empty && has_next {
         run.push(text!(" "));
         *run_has_content = true;
@@ -9599,6 +9664,62 @@ fn sequence_ends_with_space(output: &[Element<'_>], run: &[Element<'_>]) -> bool
     run.last().or_else(|| output.last()).is_some_and(
         |element| matches!(element, Element::Text(text) if text.ends_with(' ')),
     )
+}
+
+fn hoist_span_leading_space<'t>(
+    at_start: bool,
+    output: &mut Vec<Element<'t>>,
+    run: &mut Vec<Element<'t>>,
+    active: &mut ActiveScopes<'t>,
+    last_run_outer_scope: &mut RunMergeState,
+) {
+    if at_start || elements_end_with_space(output) {
+        return;
+    }
+    if !active.has_active_scope()
+        || active
+            .active_tail
+            .is_some_and(|position| active.scope_has_content(position))
+    {
+        run.push(text!(" "));
+        flush_run(output, run, active, last_run_outer_scope);
+        return;
+    }
+    let positions = active.active_positions();
+    let deepest_with_content = positions
+        .iter()
+        .rposition(|&position| active.scope_has_content(position));
+    match deepest_with_content {
+        None => {
+            output.push(text!(" "));
+            last_run_outer_scope.reset();
+        }
+        Some(last_index) => {
+            let prefix = &positions[..=last_index];
+            let mut wrapped = vec![text!(" ")];
+            for &position in prefix.iter().rev() {
+                wrapped = vec![active.scopes[position].wrapper.wrap(wrapped)];
+            }
+            let next = wrapped.pop().expect("wrapped hoisted space");
+            let outer_scope = prefix.first().copied();
+            let can_merge = outer_scope == last_run_outer_scope.outer
+                && matches!(
+                    output.last(),
+                    Some(previous) if same_scope_wrapper(previous, &next)
+                );
+            if can_merge {
+                let previous = output.last_mut().expect("merge checked above");
+                let previous_chain = mem::take(&mut last_run_outer_scope.chain);
+                deep_scope_merge(previous, next, &previous_chain, prefix, 0);
+                last_run_outer_scope.outer = outer_scope;
+                last_run_outer_scope.chain = prefix.to_vec();
+            } else {
+                output.push(next);
+                last_run_outer_scope.outer = outer_scope;
+                last_run_outer_scope.chain = prefix.to_vec();
+            }
+        }
+    }
 }
 
 fn span_leading_space_hoists(
@@ -12884,7 +13005,7 @@ mod tests {
                 "Record:[[span class=\"set category\"]][[span class=\"name\"]] category [[/span]][[span class=\"value\"]] _default [[/span]][[/span]]",
                 concat!(
                     "<p>",
-                    "Record:",
+                    "Record: ",
                     "<span class=\"set category\">",
                     "<span class=\"name\">category</span>",
                     " ",
@@ -12897,7 +13018,7 @@ mod tests {
                 "Record:[[span class=\"set comments\"]][[span class=\"name\"]] comments [[/span]][[span class=\"value\"]] 0 [[/span]][[/span]]",
                 concat!(
                     "<p>",
-                    "Record:",
+                    "Record: ",
                     "<span class=\"set comments\">",
                     "<span class=\"name\">comments</span>",
                     " ",
@@ -12909,6 +13030,68 @@ mod tests {
         ] {
             assert_eq!(render_wikidot(source), expected, "{source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_nested_span_and_size_edge_spaces_hoist_like_live() {
+        for (source, expected) in [
+            (
+                "[[size 150%]]裏海[[span class=\"rt\"]]うらうみ [[/span]][[/size]]志緒",
+                "<p><span style=\"font-size:150%;\">裏海<span class=\"rt\">うらうみ</span></span> 志緒</p>",
+            ),
+            (
+                "[[size 150%]][[size 80%]] B[[/size]][[/size]]C",
+                "<p><span style=\"font-size:150%;\"><span style=\"font-size:80%;\">B</span></span>C</p>",
+            ),
+            (
+                "[[span class=\"ruby\"]][[size 80%]] B[[/size]][[/span]]C",
+                "<p><span class=\"ruby\"><span style=\"font-size:80%;\">B</span></span>C</p>",
+            ),
+            (
+                "X[[span class=\"ruby\"]][[span class=\"rt\"]] B[[/span]][[/span]]C",
+                "<p>X <span class=\"ruby\"><span class=\"rt\">B</span></span>C</p>",
+            ),
+            (
+                "X[[span class=\"ruby\"]][[size 80%]] B[[/size]][[/span]]C",
+                "<p>X <span class=\"ruby\"><span style=\"font-size:80%;\">B</span></span>C</p>",
+            ),
+            (
+                "X[[size 150%]][[size 80%]] B[[/size]][[/size]]C",
+                "<p>X <span style=\"font-size:150%;\"><span style=\"font-size:80%;\">B</span></span>C</p>",
+            ),
+            (
+                "**foo [[span class=\"rt\"]]bar [[/span]]**baz",
+                "<p><strong>foo <span class=\"rt\">bar</span></strong> baz</p>",
+            ),
+            (
+                "**foo [[size 80%]]bar [[/size]]**baz",
+                "<p><strong>foo <span style=\"font-size:80%;\">bar</span></strong> baz</p>",
+            ),
+            (
+                "##red|foo [[span class=\"rt\"]]bar [[/span]]##baz",
+                "<p><span style=\"color: red\">foo <span class=\"rt\">bar</span></span> baz</p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{source:?}");
+        }
+        let size_fn = render_wikidot(
+            "[[size 150%]]裏海[[span class=\"rt\"]]うらうみ [[/span]][[/size]][[footnote]]note[[/footnote]]",
+        );
+        assert!(
+            size_fn.starts_with(
+                "<p><span style=\"font-size:150%;\">裏海<span class=\"rt\">うらうみ</span></span> <sup class=\"footnoteref\">"
+            ),
+            "{size_fn}"
+        );
+        let bold_fn = render_wikidot(
+            "**foo [[span class=\"rt\"]]bar [[/span]]**[[footnote]]note[[/footnote]]",
+        );
+        assert!(
+            bold_fn.starts_with(
+                "<p><strong>foo <span class=\"rt\">bar</span></strong> <sup class=\"footnoteref\">"
+            ),
+            "{bold_fn}"
+        );
     }
 
     #[test]

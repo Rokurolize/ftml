@@ -396,7 +396,9 @@ pub fn render_link(
                 }
             }
             LinkLocation::Page(page) => {
-                if !page.page().is_empty() && ctx.page_exists(page) {
+                if ltype == LinkType::Freelink
+                    || (!page.page().is_empty() && ctx.page_exists(page))
+                {
                     write_a!(attr!(
                         "href" => &url,
                         "target" => target_value; if target.is_some(),

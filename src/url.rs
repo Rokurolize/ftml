@@ -92,6 +92,15 @@ pub(crate) fn is_freelink_url(url: &str) -> bool {
     })
 }
 
+pub(crate) fn is_case_folded_opaque_freelink_scheme(url: &str) -> bool {
+    FREELINK_URL_SCHEMES.iter().any(|scheme| {
+        !scheme.ends_with("://")
+            && url.get(..scheme.len()).is_some_and(|prefix| {
+                prefix.eq_ignore_ascii_case(scheme) && prefix != *scheme
+            })
+    })
+}
+
 pub fn is_url(url: &str) -> bool {
     match url.as_bytes().first().copied() {
         Some(b'b') => url.starts_with("blob:"),
@@ -290,6 +299,37 @@ fn detect_supported_url_schemes() {
 
     for input in ["", "page", "Http://example.com", "javascript:alert(1)"] {
         assert!(!is_url(input), "{input}");
+    }
+}
+
+#[test]
+fn detect_case_folded_opaque_freelink_schemes() {
+    for input in [
+        "BLOB:x",
+        "DNS:example.com",
+        "Feed:example.com",
+        "MAILTO:a@b.com",
+        "MailTo:a@b.com",
+        "MMS:123",
+        "NEWS:comp.lang.rust",
+        "NNTP:comp.lang.rust",
+        "Skype:user",
+        "SMS:+1234567890",
+        "Tel:12345",
+        "XMPP:user@example.com",
+    ] {
+        assert!(is_case_folded_opaque_freelink_scheme(input), "{input}");
+    }
+
+    for input in [
+        "",
+        "mailto:a@b.com",
+        "tel:12345",
+        "HTTP://example.com",
+        "FOO:bar",
+        " MAILTO:a@b.com",
+    ] {
+        assert!(!is_case_folded_opaque_freelink_scheme(input), "{input}");
     }
 }
 

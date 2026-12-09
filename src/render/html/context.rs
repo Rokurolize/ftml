@@ -573,10 +573,15 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     }
 
     pub fn add_freelink(&mut self, link: &LinkLocation) {
-        if let LinkLocation::Url(url) = link {
-            self.backlinks
-                .external_links
-                .push(Cow::Owned(url.as_ref().to_owned()));
+        match link {
+            LinkLocation::Url(url) => {
+                self.backlinks
+                    .external_links
+                    .push(Cow::Owned(url.as_ref().to_owned()));
+            }
+            LinkLocation::Page(page) => {
+                self.backlinks.internal_links.push(page.to_owned());
+            }
         }
     }
 

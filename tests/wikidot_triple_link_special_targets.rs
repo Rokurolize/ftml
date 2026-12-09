@@ -1,7 +1,7 @@
 use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
 use ftml::parsing::{ParseError, ParseErrorKind};
-use ftml::render::{Render, html::HtmlRender, text::TextRender};
+use ftml::render::{PageExistenceResolver, Render, html::HtmlRender, text::TextRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use regex::Regex;
 use std::borrow::Cow;
@@ -49,6 +49,26 @@ fn render(source: &str, layout: Layout) -> (String, String, Vec<ParseError>) {
 
 fn render_wikidot(source: &str) -> (String, String, Vec<ParseError>) {
     render(source, Layout::Wikidot)
+}
+
+struct NoPagesExist;
+
+impl PageExistenceResolver for NoPagesExist {
+    fn page_exists(&self, _site: &str, _page: &str) -> bool {
+        false
+    }
+}
+
+fn render_wikidot_missing_pages(source: &str) -> String {
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut source = source.to_owned();
+    ftml::preprocess_for_layout(&mut source, settings.layout);
+    let tokenization = ftml::tokenize(&source);
+    let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+    HtmlRender
+        .render_with_page_existence(&tree, &page_info, &settings, &NoPagesExist)
+        .body
 }
 
 fn decode_html(value: &str) -> String {
@@ -484,6 +504,68 @@ fn live_backed_mailto_variants_split_the_label_at_the_pipe() {
         );
         assert_eq!(text, label, "{case_id}: {html}");
         assert!(!html.contains(" rel="), "{case_id}: {html}");
+    }
+}
+
+#[test]
+fn uppercase_opaque_scheme_triple_links_omit_newpage_unless_starred_or_spaced() {
+    for (case_id, source, expected) in [
+        (
+            "mailto-upper",
+            "[[[MAILTO:a@b.com]]]",
+            r#"<p><a href="/mailto:a-b-com">a@b.com</a></p>"#,
+        ),
+        (
+            "mailto-upper-boss",
+            "[[[MAILTO:Boss@Example.com]]]",
+            r#"<p><a href="/mailto:boss-example-com">Boss@Example.com</a></p>"#,
+        ),
+        (
+            "mailto-label",
+            "[[[MAILTO:a@b.com|Email Us]]]",
+            r#"<p><a href="/mailto:a-b-com">Email Us</a></p>"#,
+        ),
+        (
+            "tel-mixed",
+            "[[[Tel:12345]]]",
+            r#"<p><a href="/tel:12345">12345</a></p>"#,
+        ),
+        (
+            "news-upper",
+            "[[[NEWS:comp.lang.rust]]]",
+            r#"<p><a href="/news:comp-lang-rust">comp.lang.rust</a></p>"#,
+        ),
+        (
+            "sms-upper",
+            "[[[SMS:+1234567890]]]",
+            r#"<p><a href="/sms:1234567890">+1234567890</a></p>"#,
+        ),
+        (
+            "mailto-lower-ctrl",
+            "[[[mailto:a@b.com]]]",
+            r#"<p><a href="mailto:a@b.com">mailto:a@b.com</a></p>"#,
+        ),
+        (
+            "normal-category-ctrl",
+            "[[[foo:bar]]]",
+            r#"<p><a class="newpage" href="/foo:bar">bar</a></p>"#,
+        ),
+        (
+            "leading-space-ctrl",
+            "[[[ MAILTO:a@b.com]]]",
+            r#"<p><a class="newpage" href="/mailto:a-b-com">a@b.com</a></p>"#,
+        ),
+        (
+            "star-ctrl",
+            "[[[*MAILTO:a@b.com]]]",
+            r#"<p><a class="newpage" href="/mailto:a-b-com">a@b.com</a></p>"#,
+        ),
+    ] {
+        assert_eq!(
+            render_wikidot_missing_pages(source),
+            expected,
+            "{case_id}: {source}"
+        );
     }
 }
 

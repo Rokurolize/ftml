@@ -6,7 +6,8 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 
 ## Product and documentation
 
-- `README.md`, the workspace manifests, and nearby parser/render fixtures.
+- `README.md`, `Cargo.toml`, `rust-toolchain.toml`, and nearby parser/render fixtures.
+- FTML is a single Cargo package (`edition = "2024"`, `rust-version = "1.95.0"`, `rust-toolchain.toml` pinned to `nightly` with `clippy`, `rustfmt`, and `rust-src`). Features are `default = ["html", "mathml"]`, `html`, `mathml`, and `test-support`; targets include host (`x86_64-unknown-linux-gnu` uses `clang` + `mold` in `.cargo/config.toml`) and `wasm32-unknown-unknown`.
 - FTML provides deterministic parsing and rendering primitives. Behavior requiring a site, page database, actor, URL arguments, query, import state, file service, permissions, or browser runtime belongs in Wikijump or another caller.
 - For Wikidot compatibility, live Wikidot evidence and provenance-backed corpus examples outrank assumptions and local Wikijump output.
 - Wikidot's inline nesting is Text_Wiki pairing followed by libtidy's inline stack. Reason from those rules before inferring a quirk from captures, and pin only live bytes.
@@ -15,7 +16,7 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 
 ## Content licensing
 
-- The fixture corpus in `test/`, page-derived data in `tests/`, and live-measured evidence in `verification/` are derived from SCP Foundation wiki and SCP-JP wiki pages and are licensed CC BY-SA 3.0, not under the project AGPL. Attribution lives in [`LICENSES/ATTRIBUTION-test-corpus.md`](LICENSES/ATTRIBUTION-test-corpus.md), [`tests/ATTRIBUTION.md`](tests/ATTRIBUTION.md), and [`verification/ATTRIBUTION.md`](verification/ATTRIBUTION.md); keep it intact when editing those areas, and share-alike applies to the material.
+- The fixture corpus in `test/`, page-derived data in `tests/`, and live-measured evidence in `verification/` are derived from SCP Foundation wiki and SCP-JP wiki pages and are licensed CC BY-SA 3.0, not under the project AGPL. Attribution lives in [`LICENSES/ATTRIBUTION-test-corpus.md`](LICENSES/ATTRIBUTION-test-corpus.md), [`LICENSES/ATTRIBUTION-test-corpus.json`](LICENSES/ATTRIBUTION-test-corpus.json) (enforced by `scripts/check_agent_text.py` for `test/harvest-*`), [`tests/ATTRIBUTION.md`](tests/ATTRIBUTION.md), and [`verification/ATTRIBUTION.md`](verification/ATTRIBUTION.md); keep it intact when editing those areas, and share-alike applies to the material.
 - Do not commit bulk verbatim wiki content (such as full page sources) to this repository; it is managed outside version control.
 - New wiki-derived material is added only together with the attribution update that covers it.
 
@@ -27,7 +28,7 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 - `FTML_UPDATE_TESTS=1` rewrites unrelated fixtures (a known `rel="noopener"` drift); revert every rewrite outside the fixtures the change owns before committing.
 - Prefer simple local invariants over one-off abstraction. Split large modules when their responsibilities no longer fit clearly in one place.
 - Remove task-owned branches, worktrees, target directories, and build artifacts when they are no longer useful.
-- Cargo targets: use the canonical `target/` for normal development and `CARGO_INCREMENTAL=0` for one-shot CI; `scripts/check_cargo_target_policy.py` enforces the mechanical invariants. Read `docs/development/cargo-target-policy.md` before changing candidate identity or cleanup behavior.
+- Cargo targets: use the canonical `target/` for normal development (`[profile.dev]` sets `debug = false`; use `--profile debugging` for full debug symbols) and `CARGO_INCREMENTAL=0` for one-shot CI; `scripts/check_cargo_target_policy.py` enforces the mechanical invariants. Read `docs/development/cargo-target-policy.md` before changing candidate identity or cleanup behavior.
 - Use an RAII scope guard (or guaranteed exit restoration) whenever a parser rule mutates parser state so early `?` or `Err` returns never leak state.
 
 ## Comments in code
@@ -56,14 +57,15 @@ Development happens on this fork, `Rokurolize/ftml`. Open pull requests against 
 
 ## Validation and delivery
 
-- Choose validation in proportion to the changed surface. Typical commands are `cargo fmt --check`, focused `cargo test`, the full suite for general parser or renderer changes, and `RUSTFLAGS='-D warnings' cargo clippy --tests --no-deps`.
+- Choose validation in proportion to the changed surface. Typical commands are `cargo fmt --check`, focused `cargo test --lib` or `cargo test --test integration` (`autotests = false` wires integration tests through `tests/integration.rs`), `cargo nextest run --tests` (configured in `.config/nextest.toml` with a 15s per-test timeout and 90s overrides for corpus-scale tests) plus `cargo test --doc` for full-suite runs, and `cargo clippy --all-targets -- -D warnings` (avoid overriding `RUSTFLAGS`, which clobbers the `mold` linker flag in `.cargo/config.toml`).
+- Per-PR CI (`.github/workflows/fmt.yml`) enforces `cargo fmt --check`, `scripts/check_agent_text.py`, `scripts/check_pr_evidence.py`, `scripts/check_cargo_target_policy.py`, `scripts/check_parity_metadata.py`, `scripts/check_workflow_concurrency_test.py`, and path-selected formal checks (`scripts/select_verification_checks.py` and `scripts/run_selected_verification.py`). Nightly/manual workflows run the informational full test suite, `cargo doc --no-deps`, and release-tier Clippy (`.github/workflows/test.yml`), plus robustness/fuzzing (`.github/workflows/wikidot-robustness.yml`), live parity rotation (`.github/workflows/wikidot-live-rotation.yml`), and targeted mutation testing (`.github/workflows/wikidot-mutation.yml`).
 - For PRs touching `src/preproc/` or `src/parsing/`, run the offline snapshot-107+ PHP-reference differential check as a discovery signal when the needed local tooling/corpus is available.
 - Never commit PHP output as a test expectation without a live or corpus-backed Wikidot pin.
 - Comment/include/iftags fixes require repeated-construct and post-expansion regression cases.
 - The PR note must record the FTML commit and PHP-reference snapshot tag used for the differential check.
-- Always wrap `render_html_jsonl` and differential scripts in a hard per-invocation timeout (e.g., `timeout 5` / `timeout=5`) so a parser loop cannot wedge an agent.
+- Always wrap `examples/render_html_jsonl.rs` (`cargo build --example render_html_jsonl`, binary at `target/debug/examples/render_html_jsonl`) and parity/differential scripts (`scripts/wikidot_parity.py`, `scripts/audit_corpus_live.py`) in a hard per-invocation timeout (e.g., `timeout 5` / `timeout=5`) so a parser loop cannot wedge an agent.
 - Check post-Tidy (`libtidy_wikidot.so`) output alongside raw `php_post_expand.php` before deleting empty-element normalizers or trusting PHP-only diffs.
-- Include `## Validation` and `## Behavior Impact` sections in every PR body to satisfy the `pr-evidence` gate.
+- Include `## Validation` (with at least one `- ` bullet) in every PR body, and `## Behavior Impact` (citing `` `fixture-regression` ``, `` `non-impact` ``, or `` `parity-evidence` `` when no files under `test/`, `tests/`, or `verification/` change) for PRs touching `src/parsing/`, `src/render/`, `src/tree/`, `src/includes/`, or `src/preproc/`, to satisfy `scripts/check_pr_evidence.py`.
 
 ## Agent skills
 

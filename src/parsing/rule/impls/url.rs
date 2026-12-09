@@ -269,6 +269,14 @@ fn strict_url_token_continues(
     true
 }
 
+fn wikidot_url_has_host(url: &str) -> bool {
+    if let Some(rest) = url.strip_prefix("mailto:") {
+        return !rest.is_empty();
+    }
+    url.split_once("://")
+        .is_some_and(|(_, rest)| !rest.is_empty())
+}
+
 fn wikidot_url_elements<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Elements<'t>, ParseError>
@@ -287,16 +295,45 @@ where
     }) {
         let body_end = super::rawold::wikidot_code_token_body_end(slice, code_start)
             .expect("code token gate found a closing pair");
-        let mut literal = String::with_capacity(end - start);
-        literal.push_str(&source[start..url_start + code_start]);
-        literal.push_str(&slice[code_start + 2..body_end]);
+        let body = &slice[code_start + 2..body_end];
         let tail = &slice[body_end + 2..];
+        let mut url = Cow::Borrowed(&slice[..code_start]);
+        let mut trailing = Vec::new();
+        strip_wikidot_url_punctuation(&mut url, &mut trailing);
+        let literal_star =
+            starred && start > 0 && source.as_bytes()[start - 1].is_ascii_alphabetic();
         parser.step()?;
-        if tail.is_empty() {
-            return Ok(Elements::Single(Element::Text(Cow::Owned(literal))));
+        let mut elements = Vec::new();
+        if wikidot_url_has_host(&url) {
+            if literal_star {
+                elements.push(text!("*"));
+            }
+            elements.push(Element::Link {
+                ltype: LinkType::Direct,
+                link: LinkLocation::Url(url),
+                label: LinkLabel::Url,
+                target: (starred && !literal_star).then_some(AnchorTarget::NewTab),
+            });
+            let mut after = String::with_capacity(trailing.len() + body.len());
+            for character in trailing.into_iter().rev() {
+                after.push(character);
+            }
+            after.push_str(body);
+            if !after.is_empty() {
+                elements.push(Element::Text(Cow::Owned(after)));
+            }
+        } else {
+            let mut literal = String::with_capacity(end - start);
+            literal.push_str(&source[start..url_start + code_start]);
+            literal.push_str(body);
+            elements.push(Element::Text(Cow::Owned(literal)));
         }
-        let mut elements = vec![Element::Text(Cow::Owned(literal))];
-        elements.extend(super::rawold::wikidot_rawold_tail_elements(parser, tail));
+        if !tail.is_empty() {
+            elements.extend(super::rawold::wikidot_rawold_tail_elements(parser, tail));
+        }
+        if elements.len() == 1 {
+            return Ok(Elements::Single(elements.pop().expect("len checked")));
+        }
         return Ok(Elements::Multiple(elements));
     }
     let literal_star =
@@ -463,6 +500,7 @@ where
     let mut bracket_fallback = false;
     let mut non_ascii_space_boundary = false;
     let mut stopped_before_inline_link = false;
+    let mut stopped_before_rawold = false;
     loop {
         if parser.at_body_end_boundary() {
             break;
@@ -575,6 +613,12 @@ where
             if super::raw::RULE_RAW.try_consume(&mut raw_probe).is_ok() {
                 break;
             }
+        }
+        if source[parser.current().span.start..].starts_with("``")
+            && super::rawold::wikidot_code_token_at(source, parser.current().span.start)
+        {
+            stopped_before_rawold = true;
+            break;
         }
         if parser.current().token == Token::Bold
             && !source[url_start..end].contains('|')
@@ -707,6 +751,7 @@ where
         || declined_triple_link
         || following_block_opens
         || stopped_before_inline_link
+        || stopped_before_rawold
         || wikidot_wrapper_final_body_close(parser, source, end)
         || parser.at_body_end_boundary()
         || non_ascii_space_boundary
@@ -730,6 +775,10 @@ where
     }
     if at_sentence_boundary {
         strip_wikidot_url_punctuation(&mut url, &mut trailing);
+    }
+    if stopped_before_rawold && !wikidot_url_has_host(&url) {
+        let literal_start = if starred { start } else { url_start };
+        return Ok(Elements::Single(text!(&source[literal_start..end])));
     }
     let mut pipe_backslash_cut = None;
     let mut position = url.len();

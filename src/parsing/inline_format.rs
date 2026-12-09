@@ -180,6 +180,21 @@ struct OuterCandidate<'t> {
 
 pub(crate) fn normalize_wikidot_inline_formats(elements: &mut Vec<Element<'_>>) {
     normalize_sequence(elements);
+    strip_wikidot_internal_sentinel(elements);
+}
+
+fn strip_wikidot_internal_sentinel(elements: &mut [Element<'_>]) {
+    for element in elements.iter_mut() {
+        match element {
+            Element::Text(text) | Element::Raw(text) if text.contains('\u{1}') => {
+                *text = Cow::Owned(text.replace('\u{1}', ""));
+            }
+            _ => {}
+        }
+        visit_children_mut(element, &mut |children| {
+            strip_wikidot_internal_sentinel(children);
+        });
+    }
 }
 
 pub(crate) fn lower_wikidot_code_span_text(elements: &mut Vec<Element<'_>>) {
@@ -2860,6 +2875,9 @@ pub(crate) fn normalize_wikidot_bibliography<'t>(bibliography: &mut Bibliography
         .map(|(_, elements)| elements)
         .collect();
     normalize_segments(&mut segments, 0);
+    for (_, elements) in bibliography.slice_mut() {
+        strip_wikidot_internal_sentinel(elements);
+    }
 }
 
 fn normalize_segment_container<'t>(element: &mut Element<'t>) {

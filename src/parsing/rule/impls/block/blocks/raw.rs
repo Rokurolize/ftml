@@ -71,10 +71,11 @@ fn parse_fn<'r, 't>(
                 .take_while(|token| token.span.start < owner_end)
                 .any(|token| token.token == Token::RuntimeText);
             if !has_runtime
-                && let Some(elements) = wikidot_literal_with_empty_scored_spans_elided(
+                && let Some(mut elements) = wikidot_literal_with_empty_scored_spans_elided(
                     &source[opener_start..owner_end],
                 )
             {
+                strip_internal_sentinel(&mut elements);
                 parser.update(&owner);
                 return success_elements(elements);
             }
@@ -108,6 +109,25 @@ fn parse_fn<'r, 't>(
 
     let element = Element::Raw(content);
     success_elements(element)
+}
+
+fn strip_internal_sentinel(elements: &mut Elements<'_>) {
+    match elements {
+        Elements::None => {}
+        Elements::Single(Element::Text(text)) if text.contains('\u{1}') => {
+            *text = Cow::Owned(text.replace('\u{1}', ""));
+        }
+        Elements::Single(_) => {}
+        Elements::Multiple(items) => {
+            for item in items {
+                if let Element::Text(text) = item
+                    && text.contains('\u{1}')
+                {
+                    *text = Cow::Owned(text.replace('\u{1}', ""));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

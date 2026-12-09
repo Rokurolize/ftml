@@ -1078,6 +1078,14 @@ fn wikidot_token_space_precedes_footnote(source: &str, opener_start: usize) -> b
     let Some(before) = source.get(..opener_start) else {
         return false;
     };
+    let line = before.rsplit('\n').next().unwrap_or(before);
+    if let Some(rest) = line
+        .strip_prefix("## ")
+        .or_else(|| line.strip_prefix("** "))
+        && rest.trim_start_matches([' ', '\t']) == "****"
+    {
+        return true;
+    }
     let token = before.trim_end_matches([' ', '\t']);
     for (opener, closer) in [("{{", "}}"), ("``", "``")] {
         let Some(rest) = token.strip_suffix(closer) else {

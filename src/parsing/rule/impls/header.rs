@@ -101,6 +101,16 @@ fn wikidot_crossed_heading_close_on_line(parser: &Parser<'_, '_>) -> bool {
     source[start..end].contains(crate::preproc::WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL)
 }
 
+fn wikidot_heading_line_is_whitespace_only(source: &str, start: usize) -> bool {
+    let start = start.min(source.len());
+    let end = source[start..]
+        .find('\n')
+        .map_or(source.len(), |offset| start + offset);
+    source[start..end]
+        .bytes()
+        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
+}
+
 fn consume_header_once<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -227,6 +237,18 @@ fn consume_header_once<'r, 't>(
                 return ok!(literal, all_errors);
             }
         }
+    }
+
+    if parser.settings().layout.legacy()
+        && content == WikidotHeadingContent::Empty
+        && toc_elements.is_none()
+        && !crossed_close_on_line
+        && wikidot_heading_line_is_whitespace_only(
+            parser.full_text().inner(),
+            content_start,
+        )
+    {
+        return ok!(false; Elements::None, all_errors);
     }
 
     if heading.has_toc {

@@ -283,7 +283,6 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let entry_parser = parser.clone();
-    let entry_state = parser.get_mutable_state();
     let empty_marker_line = parser.settings().layout.legacy()
         && wikidot_empty_marker_line(
             parser.full_text().inner(),
@@ -378,19 +377,6 @@ fn try_consume_fn<'r, 't>(
                 }
             }
         }
-    }
-
-    if escaped_elements.is_empty()
-        && run_leaf_body.is_none()
-        && wikidot_list_ends_with_scored_alias(
-            parser,
-            entry_parser.current().span.start,
-            &depths,
-        )
-    {
-        parser.update(&entry_parser);
-        parser.reset_mutable_state(entry_state);
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     if escaped_elements.is_empty()
@@ -560,40 +546,6 @@ fn try_consume_fn<'r, 't>(
         }
     }
     Ok(result)
-}
-
-fn wikidot_list_ends_with_scored_alias(
-    parser: &Parser<'_, '_>,
-    entry_start: usize,
-    depths: &[(usize, ListType, Vec<Element<'_>>)],
-) -> bool {
-    if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
-        return false;
-    }
-    let Some((_, _, elements)) = depths.last() else {
-        return false;
-    };
-    if !ParagraphStack::wikidot_run_ends_with_scored_alias(elements) {
-        return false;
-    }
-    // A trailing space after the close re-enables the list; live only
-    // rejects when the close is followed by a bare line end.
-    let source = parser.full_text().inner();
-    let after = parser.current().span.start.min(source.len());
-    let entry_start = entry_start.min(after);
-    let tail = source[entry_start..after].trim_end_matches(['\r', '\n']);
-    if tail.ends_with(' ') || tail.ends_with('\t') {
-        return false;
-    }
-    // Live rejects only at end of input; a following block (such as a
-    // div closer or the end of an enclosing quote) or line lets the list
-    // form.
-    if parser.wikidot_byte_in_quote_run(entry_start) {
-        return false;
-    }
-    source[after..]
-        .bytes()
-        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 fn retain_active_nested_list_types<T>(
@@ -1170,9 +1122,19 @@ where
         // scored `[[span_]]`/`[[a_]]` opener joins the item the same way: the
         // opener eats the whitespace run in front of it from its first
         // newline on.
-        let absorb_lead = !ParagraphStack::wikidot_run_ends_with_scored_alias(&elements)
+        let trailing_space_before_break = sub_parser
+            .full_text()
+            .inner()
+            .get(content_start..content_end)
+            .is_some_and(|line| {
+                let line = line.trim_end_matches(['\r', '\n']);
+                line.ends_with(' ') || line.ends_with('\t')
+            });
+        let absorb_close = !trailing_space_before_break
+            && ParagraphStack::wikidot_run_ends_with_scored_alias(&elements);
+        let absorb_lead = !absorb_close
             && crate::parsing::paragraph::wikidot_scored_alias_open_here(&sub_parser);
-        if absorb_lead || ParagraphStack::wikidot_run_ends_with_scored_alias(&elements) {
+        if absorb_lead || absorb_close {
             ends_run |= absorb_wikidot_scored_alias_line(
                 &mut sub_parser,
                 &mut elements,

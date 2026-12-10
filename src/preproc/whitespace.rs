@@ -2143,37 +2143,173 @@ pub(super) fn filter_characters(text: &mut String, preserve_terminal_marker: boo
     strip_document_leading_whitespace(text, &mut buffer, true);
 }
 
-fn wikidot_continuation_inside_code_block_name(source: &str, newline: usize) -> bool {
-    let Some(prefix) = source[..newline].strip_suffix('\\') else {
-        return false;
-    };
-    let Some(open) = prefix.rfind("[[") else {
-        return false;
-    };
-    let partial = &prefix[open + 2..];
-    if partial.contains(']') || partial.contains(char::is_whitespace) {
-        return false;
+fn is_wikidot_pre_concatlines_block(name: &str, is_closer: bool) -> bool {
+    if is_closer {
+        name.eq_ignore_ascii_case("code")
+            || name.eq_ignore_ascii_case("html")
+            || name.eq_ignore_ascii_case("math")
+            || name.eq_ignore_ascii_case("form")
+            || name.eq_ignore_ascii_case("iftags")
+    } else {
+        name.eq_ignore_ascii_case("code")
+            || name.eq_ignore_ascii_case("html")
+            || name.eq_ignore_ascii_case("math")
+            || name.eq_ignore_ascii_case("form")
+            || name.eq_ignore_ascii_case("iftags")
+            || name.eq_ignore_ascii_case("iframe")
+            || name.eq_ignore_ascii_case("date")
     }
-    let partial = partial.strip_prefix('/').unwrap_or(partial);
-    if partial.is_empty() || !partial.bytes().all(|byte| byte.is_ascii_alphabetic()) {
-        return false;
+}
+
+/// Find `\\\n` continuation newlines that would stitch together a Wikidot
+/// pre-`Concatlines` block opener or closer (`code`, `form`, `html`, `iftags`,
+/// `iframe`, `date`, `math`). In PHP `Text/Wiki.php`, those rules run before
+/// `Concatlines`, so a backslash-split tag never activates and renders as
+/// literal text after `Concatlines` joins the lines.
+fn wikidot_pre_concatlines_block_continuation_barriers(source: &str) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    let mut barriers = Vec::new();
+    let mut group_start = 0usize;
+    let mut line_start = 0usize;
+
+    while line_start < bytes.len() {
+        let line_end = source[line_start..]
+            .find('\n')
+            .map_or(bytes.len(), |offset| line_start + offset);
+        if line_end < bytes.len() && line_end > line_start && bytes[line_end - 1] == b'\\'
+        {
+            line_start = line_end + 1;
+            continue;
+        }
+
+        let group_end = line_end;
+        let mut normalized = String::with_capacity(group_end - group_start);
+        let mut joins = Vec::new();
+        let mut cursor = group_start;
+        while cursor < group_end {
+            crate::work::record_work(1);
+            let Some(relative_newline) = source[cursor..group_end].find('\n') else {
+                break;
+            };
+            let newline = cursor + relative_newline;
+            normalized.push_str(&source[cursor..newline - 1]);
+            joins.push((normalized.len(), newline));
+            cursor = newline + 1;
+        }
+        normalized.push_str(&source[cursor..group_end]);
+
+        if !joins.is_empty() {
+            let mut scan = 0usize;
+            while let Some(relative_open) = normalized[scan..].find("[[") {
+                crate::work::record_work(1);
+                let open = scan + relative_open;
+                scan = open + 2;
+                let is_closer = normalized.as_bytes().get(open + 2) == Some(&b'/');
+                let name_start = open + 2 + usize::from(is_closer);
+                let name_len = normalized[name_start..]
+                    .bytes()
+                    .take_while(u8::is_ascii_alphabetic)
+                    .count();
+                if name_len == 0 {
+                    continue;
+                }
+                let name_end = name_start + name_len;
+                let name = &normalized[name_start..name_end];
+                if !is_wikidot_pre_concatlines_block(name, is_closer) {
+                    continue;
+                }
+                let rest = &normalized[name_end..];
+                let line_followed_by_newline = group_end < bytes.len();
+                let closed_immediately = rest.starts_with("]]");
+                let spaced_head = rest.starts_with([' ', '\t'])
+                    || (rest.is_empty() && line_followed_by_newline);
+
+                if is_closer || name.eq_ignore_ascii_case("form") {
+                    if !closed_immediately {
+                        continue;
+                    }
+                    let end = name_end + 2;
+                    let first_join =
+                        joins.partition_point(|(boundary, _)| *boundary <= open);
+                    for (boundary, newline) in &joins[first_join..] {
+                        crate::work::record_work(1);
+                        if *boundary >= end {
+                            break;
+                        }
+                        barriers.push(*newline);
+                    }
+                } else if name.eq_ignore_ascii_case("iframe")
+                    || name.eq_ignore_ascii_case("date")
+                {
+                    if !spaced_head {
+                        continue;
+                    }
+                    let first_join =
+                        joins.partition_point(|(boundary, _)| *boundary <= open);
+                    for (boundary, newline) in &joins[first_join..] {
+                        crate::work::record_work(1);
+                        if *boundary > name_end {
+                            break;
+                        }
+                        barriers.push(*newline);
+                    }
+                    if let Some(rel_close) = rest.find("]]") {
+                        let split_close = name_end + rel_close + 1;
+                        let idx = joins
+                            .partition_point(|(boundary, _)| *boundary < split_close);
+                        for (boundary, newline) in &joins[idx..] {
+                            if *boundary > split_close {
+                                break;
+                            }
+                            barriers.push(*newline);
+                        }
+                    }
+                } else if closed_immediately {
+                    let end = name_end + 2;
+                    let first_join =
+                        joins.partition_point(|(boundary, _)| *boundary <= open);
+                    for (boundary, newline) in &joins[first_join..] {
+                        crate::work::record_work(1);
+                        if *boundary >= end {
+                            break;
+                        }
+                        barriers.push(*newline);
+                    }
+                } else if spaced_head {
+                    let first_join =
+                        joins.partition_point(|(boundary, _)| *boundary <= open);
+                    for (boundary, newline) in &joins[first_join..] {
+                        crate::work::record_work(1);
+                        if *boundary > name_end {
+                            break;
+                        }
+                        barriers.push(*newline);
+                    }
+                    if let Some(rel_close) = rest.find("]]") {
+                        let split_close = name_end + rel_close + 1;
+                        let idx = joins
+                            .partition_point(|(boundary, _)| *boundary < split_close);
+                        for (boundary, newline) in &joins[idx..] {
+                            if *boundary > split_close {
+                                break;
+                            }
+                            barriers.push(*newline);
+                        }
+                    }
+                }
+            }
+        }
+
+        if line_end == bytes.len() {
+            break;
+        }
+        line_start = line_end + 1;
+        group_start = line_start;
     }
-    let after = &source[newline + 1..];
-    let suffix_len = after
-        .bytes()
-        .take_while(|byte| byte.is_ascii_alphabetic())
-        .count();
-    if suffix_len == 0 {
-        return false;
-    }
-    let rest = &after[suffix_len..];
-    if !rest.starts_with("]]") && !rest.starts_with([' ', '\t']) {
-        return false;
-    }
-    let mut name = String::with_capacity(partial.len() + suffix_len);
-    name.push_str(partial);
-    name.push_str(&after[..suffix_len]);
-    name.eq_ignore_ascii_case("code")
+
+    barriers.sort_unstable();
+    barriers.dedup();
+    barriers
 }
 
 fn wikidot_continuation_before_double_at_close(source: &str, newline: usize) -> bool {
@@ -2332,6 +2468,13 @@ fn join_continued_lines(
     };
     let mut angle_raw_continuation_barrier_index = 0usize;
 
+    let pre_concatlines_block_barriers = if wikidot_compatibility {
+        wikidot_pre_concatlines_block_continuation_barriers(text)
+    } else {
+        Vec::new()
+    };
+    let mut pre_concatlines_block_barrier_index = 0usize;
+
     let raw_body_ranges = if wikidot_compatibility {
         let mut ranges = wikidot_math_body_ranges(text);
         ranges.extend(crate::wikidot_code::active_body_ranges(text));
@@ -2388,6 +2531,15 @@ fn join_continued_lines(
             let crosses_angle_raw = angle_raw_continuation_barriers
                 .get(angle_raw_continuation_barrier_index)
                 .is_some_and(|newline| *newline == index);
+            while pre_concatlines_block_barriers
+                .get(pre_concatlines_block_barrier_index)
+                .is_some_and(|newline| *newline < index)
+            {
+                pre_concatlines_block_barrier_index += 1;
+            }
+            let crosses_pre_concatlines_block = pre_concatlines_block_barriers
+                .get(pre_concatlines_block_barrier_index)
+                .is_some_and(|newline| *newline == index);
             while raw_body_ranges
                 .get(raw_body_index)
                 .is_some_and(|range| range.end <= index)
@@ -2422,12 +2574,6 @@ fn join_continued_lines(
             {
                 buffer.push('\u{001f}');
                 buffer.push(character);
-            } else if wikidot_compatibility
-                && wikidot_continuation_inside_code_block_name(text, index)
-            {
-                let removed = buffer.pop();
-                debug_assert_eq!(removed, Some('\\'));
-                buffer.push('\u{001f}');
             } else if continued_div_opener
                 && !wikidot_continued_div_has_close(&text[index + 1..])
             {
@@ -2476,7 +2622,11 @@ fn join_continued_lines(
                     && text[index + 1..].starts_with('@');
                 let inside_double_at = wikidot_compatibility
                     && wikidot_continuation_inside_double_at(text, index);
-                if splits_double_at || inside_double_at || crosses_angle_raw {
+                if splits_double_at
+                    || inside_double_at
+                    || crosses_angle_raw
+                    || (crosses_pre_concatlines_block && !in_html_body)
+                {
                     buffer.push('\u{001f}');
                 } else if wikidot_compatibility && text[index + 1..].starts_with("[!--") {
                     buffer.push(character);
@@ -3331,4 +3481,129 @@ fn wikidot_bibcite_tab_scan_tolerates_multibyte_text_after_double_paren() {
     let mut upper = "((BIBCITE\tlabel".to_owned();
     preserve_wikidot_bibcite_tab_separator(&mut upper);
     assert_eq!(upper, "((BIBCITE \tlabel");
+}
+
+#[test]
+fn wikidot_backslash_split_pre_concatlines_blocks_stay_literal() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let info = PageInfo::dummy();
+    let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |source: &str| {
+        let mut text = source.to_owned();
+        super::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
+        Render::render(&HtmlRender, &tree, &info, &legacy).body
+    };
+
+    // 1. [[html]] split by \\\n
+    assert_eq!(
+        render("[[ht\\\nml]]\n<p>hi</p>\n[[/html]]").trim(),
+        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
+    );
+    assert_eq!(
+        render("[[html]]\n<p>hi</p>\n[[/ht\\\nml]]").trim(),
+        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
+    );
+    assert_eq!(
+        render("[[h\\\nt\\\nml]]\n<p>hi</p>\n[[/html]]").trim(),
+        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
+    );
+    assert_eq!(
+        render("[\\\n[html]]\n<p>hi</p>\n[[/html]]").trim(),
+        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
+    );
+    assert_eq!(
+        render("[[\\\nhtml]]\n<p>hi</p>\n[[/html]]").trim(),
+        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
+    );
+    assert_eq!(
+        render("[[html\\\n]]\n<p>hi</p>\n[[/html]]").trim(),
+        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
+    );
+    assert_eq!(
+        render("[[html]\\\n]\n<p>hi</p>\n[[/html]]").trim(),
+        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
+    );
+    assert_eq!(
+        render("[[html]]\n<p>hi</p>\n[[/\\\nhtml]]").trim(),
+        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
+    );
+
+    // 2. [[math]] split by \\\n
+    assert_eq!(
+        render("[[ma\\\nth]]\nx^2\n[[/math]]").trim(),
+        "<p>[[math]]<br />\nx^2<br />\n[[/math]]</p>",
+    );
+    assert_eq!(
+        render("[[math]]\nx^2\n[[/ma\\\nth]]").trim(),
+        "<p>[[math]]<br />\nx^2<br />\n[[/math]]</p>",
+    );
+
+    // 3. [[form]] split by \\\n
+    assert_eq!(
+        render("[[fo\\\nrm]]\nfields:\n[[/form]]").trim(),
+        "<p>[[form]]<br />\nfields:<br />\n[[/form]]</p>",
+    );
+    assert_eq!(
+        render("[[form]]\nfields:\n[[/fo\\\nrm]]").trim(),
+        "<p>[[form]]<br />\nfields:<br />\n[[/form]]</p>",
+    );
+
+    // 4. [[iframe]] split by \\\n
+    let iframe_html = render("[[if\\\nrame https://example.com]]");
+    assert!(
+        !iframe_html.contains("<iframe"),
+        "split iframe must stay literal: {iframe_html}"
+    );
+    assert!(
+        iframe_html.contains("[[iframe ") && iframe_html.contains("https://example.com"),
+        "split iframe should render literal tag and link: {iframe_html}"
+    );
+
+    // 5. [[date]] split by \\\n
+    assert_eq!(
+        render("[[da\\\nte 1700000000]]").trim(),
+        "<p>[[date 1700000000]]</p>",
+    );
+    assert_eq!(
+        render("[[date\\\n 1700000000]]").trim(),
+        "<p>[[date 1700000000]]</p>",
+    );
+
+    // 6. [[iftags]] split by \\\n
+    assert_eq!(
+        render("[[if\\\ntags -nonexistent]]\nVISIBLE\n[[/iftags]]").trim(),
+        "<p>[[iftags -nonexistent]]<br />\nVISIBLE<br />\n[[/iftags]]</p>",
+    );
+    assert_eq!(
+        render("[[iftags -nonexistent]]\nVISIBLE\n[[/if\\\ntags]]").trim(),
+        "<p>[[iftags -nonexistent]]<br />\nVISIBLE<br />\n[[/iftags]]</p>",
+    );
+    assert_eq!(
+        render("[[if\\\ntags\n-nonexistent]]\nVISIBLE\n[[/iftags]]").trim(),
+        "<p>[[iftags<br />\n-nonexistent]]<br />\nVISIBLE<br />\n[[/iftags]]</p>",
+    );
+
+    // 7. Valid post-Concatlines continuations and normal text continuations stay intact
+    assert_eq!(
+        render("[[di\\\nv]]\nhi\n[[/div]]").trim(),
+        "<div><p>hi</p></div>",
+    );
+    assert_eq!(render("hello \\\nworld").trim(), "<p>hello world</p>",);
+    assert!(
+        render("[[math]]\nx^2\n[[/math]]").contains("math-equation"),
+        "unsplit math block must still parse"
+    );
+    assert!(
+        render("[[iftags -nonexistent]]\nVISIBLE\n[[/iftags]]")
+            .trim()
+            .eq("<p>VISIBLE</p>"),
+        "unsplit iftags block must still evaluate"
+    );
 }

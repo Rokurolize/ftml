@@ -124,10 +124,21 @@ fn parse_fn<'r, 't>(
     // slice untouched.
     let code = match wikidot_candidate {
         Some(candidate) => {
-            let eaten = &source[candidate.body.start..body_start];
+            let eaten_start = parser
+                .fused_name_residual()
+                .filter(|&position| {
+                    position >= candidate.body.start && position <= body_start
+                })
+                .unwrap_or(candidate.body.start);
+            let eaten = &source[eaten_start..body_start];
             let eaten = if !eaten.is_empty()
-                && eaten.bytes().all(|byte| byte == b' ' || byte == b'\t')
-            {
+                && (eaten.bytes().all(|byte| byte == b' ' || byte == b'\t')
+                    || eaten
+                        .strip_suffix("\\\n")
+                        .or_else(|| eaten.strip_suffix("\\\r\n"))
+                        .is_some_and(|prefix| {
+                            prefix.bytes().all(|byte| byte == b' ' || byte == b'\t')
+                        })) {
                 eaten
             } else {
                 ""
@@ -517,6 +528,113 @@ mod tests {
             assert!(debug.contains("Text(\"[[\")"), "{input:?}: {debug}");
             assert!(debug.contains("Text(\"code\")"), "{input:?}: {debug}");
             assert!(debug.contains("Text(\"]]\")"), "{input:?}: {debug}");
+        }
+    }
+
+    #[test]
+    fn wikidot_code_preserves_leading_continuation_in_body() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "[[code]]\\\nx[[/code]]",
+                "<div class=\"code\">\n<pre><code>\\\nx</code></pre></div>",
+            ),
+            (
+                "[[code]] \\\nx[[/code]]",
+                "<div class=\"code\">\n<pre><code> \\\nx</code></pre></div>",
+            ),
+            (
+                "[[code]]\t\\\nx[[/code]]",
+                "<div class=\"code\">\n<pre><code>    \\\nx</code></pre></div>",
+            ),
+            (
+                "[[code]]\\\n[[/code]]",
+                "<div class=\"code\">\n<pre><code>\\</code></pre></div>",
+            ),
+            (
+                "[[code]]\\\n\nx[[/code]]",
+                "<div class=\"code\">\n<pre><code>\\\n\nx</code></pre></div>",
+            ),
+            (
+                "[[code]]\\\n\\\n[[/code]]",
+                "<div class=\"code\">\n<pre><code>\\\n\\</code></pre></div>",
+            ),
+            (
+                "[[code type=\"txt\"]]\\\nx[[/code]]",
+                "<div class=\"code\">\n<pre><code>\\\nx</code></pre></div>",
+            ),
+            (
+                "[[code]]]\\\nx[[/code]]",
+                "<div class=\"code\">\n<pre><code>]\\\nx</code></pre></div>",
+            ),
+            (
+                "[[code]]\\\n[[code]]\na\n[[/code]]\n[[/code]]",
+                "<div class=\"code\">\n<pre><code>\\\n[[code]]\na\n[[/code]]</code></pre></div>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_continued_single_line_code_keeps_block_ownership() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "a\\\n[[code]]x[[/code]]",
+                "<p>a</p><div class=\"code\">\n<pre><code>x</code></pre></div>",
+            ),
+            (
+                "a\\\n[[code type=\"txt\"]]x[[/code]]",
+                "<p>a</p><div class=\"code\">\n<pre><code>x</code></pre></div>",
+            ),
+            (
+                "a\\\n[[code]]x\ny[[/code]]",
+                "<p>a</p><div class=\"code\">\n<pre><code>x\ny</code></pre></div>",
+            ),
+            (
+                "a\\\n[[code]][[/code]]",
+                "<p>a</p><div class=\"code\"></div>",
+            ),
+            (
+                "a\\\n[[code]]\\\nx[[/code]]",
+                "<p>a</p><div class=\"code\">\n<pre><code>\\\nx</code></pre></div>",
+            ),
+            (
+                "a\\\n[[CODE]]x[[/CODE]]",
+                "<p>a</p><div class=\"code\">\n<pre><code>x</code></pre></div>",
+            ),
+            (
+                "a\\\n[[code]][[code]]x[[/code]][[/code]]",
+                "<p>a</p><div class=\"code\">\n<pre><code>[[code]]x[[/code]]</code></pre></div>",
+            ),
+            (
+                "a\\\n[[code]]x[[/code]] y",
+                "<p>a</p><div class=\"code\">\n<pre><code>x</code></pre></div>\ny",
+            ),
+            ("a\\\n [[code]]x[[/code]]", "<p>a [[code]]x[[/code]]</p>"),
+            ("a\\\n[[code]]x", "<p>a[[code]]x</p>"),
+            ("a\\\n[[code]]x[[/code]]y", "<p>a[[code]]x[[/code]]y</p>"),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
         }
     }
 }

@@ -68,11 +68,6 @@ fn parse_fn<'r, 't>(
             let candidate = parser
                 .wikidot_code_candidate(opener_start)
                 .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
-            if !source[opener_start..candidate.owner_end].contains(['\r', '\n'])
-                && source[opener_start..candidate.body.start].contains("[!--")
-            {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
             Some(candidate)
         } else {
             None
@@ -138,7 +133,17 @@ fn parse_fn<'r, 't>(
                         .or_else(|| eaten.strip_suffix("\\\r\n"))
                         .is_some_and(|prefix| {
                             prefix.bytes().all(|byte| byte == b' ' || byte == b'\t')
-                        })) {
+                        })
+                    || (eaten.starts_with(']')
+                        && eaten
+                            .trim_start_matches(']')
+                            .strip_suffix('\n')
+                            .or_else(|| {
+                                eaten.trim_start_matches(']').strip_suffix("\r\n")
+                            })
+                            .unwrap_or_else(|| eaten.trim_start_matches(']'))
+                            .is_empty()))
+            {
                 eaten
             } else {
                 ""
@@ -633,6 +638,68 @@ mod tests {
             ("a\\\n [[code]]x[[/code]]", "<p>a [[code]]x[[/code]]</p>"),
             ("a\\\n[[code]]x", "<p>a[[code]]x</p>"),
             ("a\\\n[[code]]x[[/code]]y", "<p>a[[code]]x[[/code]]y</p>"),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_code_head_comment_adjacent_to_close_forms_code_block() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "[[code [!--c--]]]\nx\n[[/code]]",
+                "<div class=\"code\">\n<pre><code>]\nx</code></pre></div>",
+            ),
+            (
+                "[[code type=\"php\"[!--c--]]]\nx\n[[/code]]",
+                "<div class=\"code\">\n<div class=\"hl-main\">\n<pre><span class=\"hl-code\">]\nx</span></pre></div>\n</div>",
+            ),
+            (
+                "[[code type=\"php\" [!--c--]]]\nx\n[[/code]]",
+                "<div class=\"code\">\n<div class=\"hl-main\">\n<pre><span class=\"hl-code\">]\nx</span></pre></div>\n</div>",
+            ),
+            (
+                "[[code [!--c--]]\nx\n[[/code]]",
+                "<div class=\"code\">\n<pre><code>x</code></pre></div>",
+            ),
+            (
+                "[[code [!--c--]]]]\nx\n[[/code]]",
+                "<div class=\"code\">\n<pre><code>]]\nx</code></pre></div>",
+            ),
+            (
+                "[[code [!--c--]]]x[[/code]]",
+                "<div class=\"code\">\n<pre><code>]x</code></pre></div>",
+            ),
+            (
+                "[[code [!--c--]]x[[/code]]",
+                "<div class=\"code\">\n<pre><code>x</code></pre></div>",
+            ),
+            (
+                "[[code type=\"php\"[!--c--]]]x[[/code]]",
+                "<div class=\"code\">\n<div class=\"hl-main\">\n<pre><span class=\"hl-code\">]x</span></pre></div>\n</div>",
+            ),
+            (
+                "[[code [!--\nc--]]]\nx\n[[/code]]",
+                "<div class=\"code\">\n<pre><code>]\nx</code></pre></div>",
+            ),
+            (
+                "[[code type=\"p[!--c--]hp\"]]\nx\n[[/code]]",
+                "<p>[[code type=&quot;php&quot;]]<br />\nx<br />\n[[/code]]</p>",
+            ),
+            (
+                "[[code[!--c--]]]\nx\n[[/code]]",
+                "<p>[[code]]<br />\nx<br />\n[[/code]]</p>",
+            ),
         ] {
             assert_eq!(render(source), expected, "{source:?}");
         }

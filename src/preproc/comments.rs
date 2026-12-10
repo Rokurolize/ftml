@@ -174,7 +174,7 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
         );
         seams.push(output.len());
         if remove_start == span_start
-            && comment_elision_needs_raw_barrier(text, span_start, span_end)
+            && comment_elision_needs_raw_barrier(&output, text, span_start, span_end)
         {
             output.push('\0');
         }
@@ -727,13 +727,94 @@ fn line_start_break_drop(source: &str, open: usize) -> Option<std::ops::Range<us
     }
 }
 
-fn comment_elision_needs_raw_barrier(source: &str, open: usize, close: usize) -> bool {
+fn comment_elision_needs_raw_barrier(
+    output_prefix: &str,
+    source: &str,
+    open: usize,
+    close: usize,
+) -> bool {
     let before = source[..open].chars().next_back();
     let after = source[close..].chars().next();
-    matches!(
+    if matches!(
         (before, after),
         (Some('@'), Some('@' | '<')) | (Some('>'), Some('@'))
-    )
+    ) {
+        return true;
+    }
+    comment_elision_completes_pre_comment_block_closer(output_prefix, source, close)
+}
+
+fn comment_elision_completes_pre_comment_block_closer(
+    output_prefix: &str,
+    source: &str,
+    close: usize,
+) -> bool {
+    const MAX_LEN: usize = "[[/code]]".len();
+    const MAX_COMMENT_SKIPS: usize = 8;
+    const MAX_FORWARD_SCAN: usize = 256;
+    const MARKERS: [&[u8]; 2] = [b"[[/code]]", b"[[/html]]"];
+
+    let mut prefix_rev = Vec::with_capacity(MAX_LEN);
+    for &byte in output_prefix.as_bytes().iter().rev() {
+        if matches!(byte, b'\n' | b'\r') {
+            break;
+        }
+        prefix_rev.push(byte.to_ascii_lowercase());
+        if prefix_rev.len() == MAX_LEN {
+            break;
+        }
+    }
+    if prefix_rev.is_empty() {
+        return false;
+    }
+    prefix_rev.reverse();
+    let seam = prefix_rev.len();
+    let has_matching_prefix = MARKERS.iter().any(|marker| {
+        (1..marker.len())
+            .any(|len| len <= seam && prefix_rev[seam - len..] == marker[..len])
+    });
+    if !has_matching_prefix {
+        return false;
+    }
+
+    let bytes = source.as_bytes();
+    let mut combined = prefix_rev;
+    let mut pos = close;
+    let scan_limit = (close + MAX_FORWARD_SCAN).min(bytes.len());
+    let mut skipped_comments = 0usize;
+    let mut suffix_len = 0usize;
+    while pos < scan_limit && suffix_len < MAX_LEN {
+        let byte = bytes[pos];
+        if matches!(byte, b'\n' | b'\r') {
+            break;
+        }
+        if bytes[pos..].starts_with(b"[!--")
+            && skipped_comments < MAX_COMMENT_SKIPS
+            && let Some(rel_close) = bytes[pos + b"[!--".len()..scan_limit]
+                .windows(b"--]".len())
+                .position(|window| window == b"--]")
+        {
+            pos = pos + b"[!--".len() + rel_close + b"--]".len();
+            skipped_comments += 1;
+            continue;
+        }
+        combined.push(byte.to_ascii_lowercase());
+        suffix_len += 1;
+        pos += 1;
+    }
+    if suffix_len == 0 {
+        return false;
+    }
+
+    for marker in MARKERS {
+        let window_start = seam.saturating_sub(marker.len() - 1);
+        for start in window_start..seam {
+            if combined.get(start..start + marker.len()) == Some(marker) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn leading_comment_remains_an_owner_barrier(
@@ -1381,5 +1462,61 @@ mod tests {
         let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert_eq!(html, "<p>[[code]]r[[/code]] z<br />\nb</p>");
+    }
+
+    #[test]
+    fn unowned_code_and_html_closer_comments_elide_without_pairing() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render_allow_errors = |input: &str| {
+            let mut preprocessed = input.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, Layout::Wikidot);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            (
+                tree.code_blocks.len(),
+                HtmlRender.render(&tree, &page_info, &settings).body,
+            )
+        };
+
+        for (source, expected) in [
+            ("[[code]]x[[/co[!--c--]de]]", "<p>[[code]]x[[/code]]</p>"),
+            (
+                "[[code]]\nx\n[[/co[!--c--]de]]",
+                "<p>[[code]]<br />\nx<br />\n[[/code]]</p>",
+            ),
+            ("[[code]]x[[/code[!--c--]]]", "<p>[[code]]x[[/code]]</p>"),
+            ("[[code]]x[[/[!--c--]code]]", "<p>[[code]]x[[/code]]</p>"),
+            ("[[code]]x[[[!--c--]/code]]", "<p>[[code]]x[[/code]]</p>"),
+            ("[[code]]x[[/code][!--c--]]", "<p>[[code]]x[[/code]]</p>"),
+            ("[[code]]x[[!--c--][/code]]", "<p>[[code]]x[[/code]]</p>"),
+            (
+                "[[code]]x[[/co[!--a--]d[!--b--]e]]",
+                "<p>[[code]]x[[/code]]</p>",
+            ),
+            ("[[code]]x[[/code [!--c--]]]", "<p>[[code]]x[[/code ]]</p>"),
+            ("[[code]]x[!--c--]y", "<p>[[code]]xy</p>"),
+            (
+                "[[code]]日本語[[/co[!--c--]de]]",
+                "<p>[[code]]日本語[[/code]]</p>",
+            ),
+            (
+                "[[html]]\nx\n[[/ht[!--c--]ml]]",
+                "<p>[[html]]<br />\nx<br />\n[[/html]]</p>",
+            ),
+        ] {
+            let (code_count, html) = render_allow_errors(source);
+            assert_eq!(code_count, 0, "{source:?}");
+            assert_eq!(html, expected, "{source:?}");
+        }
+
+        // A genuine closed code block still keeps comments inside its body verbatim.
+        let (code_count, html) =
+            render_allow_errors("[[code]]x[[/co[!--c--]de]]\n[[/code]]");
+        assert_eq!(code_count, 1);
+        assert_eq!(
+            html,
+            "<div class=\"code\">\n<pre><code>x[[/co[!--c--]de]]</code></pre></div>",
+        );
     }
 }

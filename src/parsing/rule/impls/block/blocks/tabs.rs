@@ -2359,6 +2359,7 @@ fn wikidot_tab_head_label(text: &str) -> String {
     let joined = wikidot_tab_head_normalize(&raw_joined);
     let joined = joined.trim_matches(|character| matches!(character, '\0' | '\u{000b}'));
     if joined.is_empty()
+        || joined == "0"
         || joined
             .chars()
             .all(|character| matches!(character, ' ' | '\t' | '\r' | '\n'))
@@ -2415,7 +2416,11 @@ fn wikidot_tab_head_title_value(value: &str) -> String {
     if wikidot_tab_head_has_raw_construct(value) {
         return String::new();
     }
-    wikidot_tab_head_normalize(value)
+    let normalized = wikidot_tab_head_normalize(value);
+    if normalized == "0" {
+        return "untitled".to_owned();
+    }
+    normalized
 }
 
 fn wikidot_tab_head_has_raw_construct(text: &str) -> bool {
@@ -2850,6 +2855,48 @@ mod tests {
         assert!(html.contains("<em>untitled</em>"), "{html}");
         assert!(!html.contains("<p>NAME:"), "{html}");
         assert!(!html.contains("<script"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_tab_zero_title_falls_back_to_untitled() {
+        for source in [
+            "[[tabview]]\n[[tab 0]]\nbody\n[[/tab]]\n[[/tabview]]",
+            "[[tabview]]\n[[tab title=\"0\"]]\nbody\n[[/tab]]\n[[/tabview]]",
+            "[[tabview]]\n[[tab  0 ]]\nbody\n[[/tab]]\n[[/tabview]]",
+            "[[tabview]]\n[[tab title=\" 0 \"]]\nbody\n[[/tab]]\n[[/tabview]]",
+            "[[tabview]]\n[[tab foo title=\"0\"]]\nbody\n[[/tab]]\n[[/tabview]]",
+            "[[tabview]]\n[[tab 0 foo=\"bar\"]]\nbody\n[[/tab]]\n[[/tabview]]",
+            "[[tabview]]\n[[tab [[span]]x[[/span]] title=\"0\"]]\nbody\n[[/tab]]\n[[/tabview]]",
+        ] {
+            let (html, errors) = render_wikidot(source);
+            assert!(errors.is_empty(), "{source}: {errors:#?}");
+            assert!(html.contains("<em>untitled</em>"), "{source}: {html}");
+            assert!(!html.contains("<em>0</em>"), "{source}: {html}");
+        }
+
+        for (source, expected) in [
+            (
+                "[[tabview]]\n[[tab 00]]\nbody\n[[/tab]]\n[[/tabview]]",
+                "<em>00</em>",
+            ),
+            (
+                "[[tabview]]\n[[tab \"0\"]]\nbody\n[[/tab]]\n[[/tabview]]",
+                "<em>&quot;0&quot;</em>",
+            ),
+            (
+                "[[tabview]]\n[[tab 0 0]]\nbody\n[[/tab]]\n[[/tabview]]",
+                "<em>0 0</em>",
+            ),
+            (
+                "[[tabview]]\n[[tab @@0@@]]\nbody\n[[/tab]]\n[[/tabview]]",
+                "<a href=\"javascript:;\"></a>",
+            ),
+        ] {
+            let (html, errors) = render_wikidot(source);
+            assert!(errors.is_empty(), "{source}: {errors:#?}");
+            assert!(html.contains(expected), "{source}: {html}");
+            assert!(!html.contains("<em>untitled</em>"), "{source}: {html}");
+        }
     }
 
     #[test]

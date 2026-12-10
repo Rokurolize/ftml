@@ -1079,34 +1079,23 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut zones = Vec::new();
         let mut index = 0usize;
         while index < self.tokens.len() {
-            if matches!(
-                self.tokens[index].token,
-                Token::LeftBlock | Token::LeftBlockStar
-            ) && let Some((name, name_end)) =
-                segment_head_name(self.tokens, index, false)
-                && self.source[name].eq_ignore_ascii_case("footnote")
+            if self.tokens[index].token == Token::LeftBlock
+                && let Some((name, name_end)) =
+                    segment_head_name(self.tokens, index, false)
+                && name.start == self.tokens[index].span.end
+                && &self.source[name] == "footnote"
+                && self
+                    .tokens
+                    .get(name_end)
+                    .is_some_and(|token| token.token == Token::RightBlock)
             {
-                let mut cursor = name_end;
-                while cursor < self.tokens.len()
-                    && !matches!(
-                        self.tokens[cursor].token,
-                        Token::RightBlock | Token::LineBreak | Token::ParagraphBreak
-                    )
-                {
-                    cursor += 1;
-                }
-                if cursor < self.tokens.len()
-                    && self.tokens[cursor].token == Token::RightBlock
-                {
-                    let zone_end = self.footnote_zone_end_from(cursor + 1);
-                    let closer_byte = self
-                        .footnote_closer_byte(cursor + 1)
-                        .unwrap_or(self.source.len());
-                    zones
-                        .push((self.tokens[index].span.start, zone_end.min(closer_byte)));
-                    index = cursor + 1;
-                    continue;
-                }
+                let zone_end = self.footnote_zone_end_from(name_end + 1);
+                let closer_byte = self
+                    .footnote_closer_byte(name_end + 1)
+                    .unwrap_or(self.source.len());
+                zones.push((self.tokens[index].span.start, zone_end.min(closer_byte)));
+                index = name_end + 1;
+                continue;
             }
             index += 1;
         }
@@ -1132,18 +1121,28 @@ impl<'a, 't> Scanner<'a, 't> {
                     index = self.skip_comment(index)?;
                     continue;
                 }
-                Token::LeftBlock | Token::LeftBlockStar => {
+                Token::LeftBlock => {
                     if let Some((name, name_end)) =
                         segment_head_name(self.tokens, index, false)
-                        && self.source[name].eq_ignore_ascii_case("footnote")
+                        && name.start == token.span.end
+                        && &self.source[name] == "footnote"
+                        && self
+                            .tokens
+                            .get(name_end)
+                            .is_some_and(|end| end.token == Token::RightBlock)
                     {
                         index = name_end + 1;
                         continue;
                     }
                 }
                 Token::LeftBlockEnd => {
-                    if let Some((name, _)) = segment_head_name(self.tokens, index, true)
-                        && self.source[name].eq_ignore_ascii_case("footnote")
+                    if let Some((name, name_end)) =
+                        segment_head_name(self.tokens, index, true)
+                        && name.start == token.span.end
+                        && &self.source[name] == "footnote"
+                        && self.tokens.get(name_end).is_some_and(|end| {
+                            matches!(end.token, Token::RightBlock | Token::RightLink)
+                        })
                     {
                         return Some(token.span.start);
                     }
@@ -1179,8 +1178,13 @@ impl<'a, 't> Scanner<'a, 't> {
                     }
                 }
                 Token::LeftBlockEnd => {
-                    if let Some((name, _)) = segment_head_name(self.tokens, index, true)
-                        && self.source[name].eq_ignore_ascii_case("footnote")
+                    if let Some((name, name_end)) =
+                        segment_head_name(self.tokens, index, true)
+                        && name.start == token.span.end
+                        && &self.source[name] == "footnote"
+                        && self.tokens.get(name_end).is_some_and(|end| {
+                            matches!(end.token, Token::RightBlock | Token::RightLink)
+                        })
                     {
                         return usize::MAX;
                     }
@@ -3355,7 +3359,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 {
                     return next;
                 }
-                if rule_kind == BlockKind::Footnote
+                if self.is_exact_footnote_head(&head)
                     && self.walk.footnote_body_depth == 0
                     && let Some(FootnoteBodySpan {
                         body_start,
@@ -4239,7 +4243,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
             }
             _ => {
-                if rule_kind == BlockKind::Footnote {
+                if self.is_exact_footnote_head(&head) {
                     match self.measure_footnote(&head, limit, depth) {
                         Some(span) => {
                             self.record_reach(span.after);
@@ -4273,6 +4277,23 @@ impl<'a, 't> Scanner<'a, 't> {
         }
     }
 
+    fn is_exact_footnote_head(&self, head: &HeadRead) -> bool {
+        self.classify(head) == Some(BlockKind::Footnote)
+            && head.name == "footnote"
+            && !head.flag_star
+            && !head.flag_score
+            && !head.has_args
+            && head.head_end == head.name_end + 1
+    }
+
+    fn is_exact_footnote_closer(&self, head: &HeadRead) -> bool {
+        self.classify(head) == Some(BlockKind::Footnote)
+            && head.name == "footnote"
+            && !head.flag_star
+            && !head.flag_score
+            && head.head_end == head.name_end + 1
+    }
+
     fn measure_footnote(
         &self,
         head: &HeadRead,
@@ -4291,8 +4312,9 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 Token::LeftBlock | Token::LeftBlockStar => {
                     let inner = self.read_head(j, false);
-                    if inner.as_ref().and_then(|inner| self.classify(inner))
-                        == Some(BlockKind::Footnote)
+                    if inner
+                        .as_ref()
+                        .is_some_and(|inner| self.is_exact_footnote_head(inner))
                     {
                         j = inner?.head_end;
                     } else {
@@ -4301,7 +4323,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 Token::LeftBlockEnd => {
                     if let Some(close) = self.read_head(j, true) {
-                        if self.classify(&close) == Some(BlockKind::Footnote) {
+                        if self.is_exact_footnote_closer(&close) {
                             if head.head_end < j {
                                 self.output.footnote_body_ranges.borrow_mut().insert((
                                     self.tokens[head.head_end].span.start,

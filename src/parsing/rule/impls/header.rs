@@ -23,8 +23,8 @@ use super::prelude::*;
 use crate::parsing::ParseSuccess;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::tree::{
-    Container, Heading, HeadingReopen, WIKIDOT_HEADING_BARRIER_MARKER,
-    WIKIDOT_HEADING_EMPTIED_MARKER,
+    Container, Heading, HeadingReopen, PartialElement, WIKIDOT_HEADING_BARRIER_MARKER,
+    WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
 };
 use std::borrow::Cow;
 use std::convert::TryInto;
@@ -285,6 +285,10 @@ fn consume_header_once<'r, 't>(
 
     if parser.settings().layout.legacy() {
         elements = hoist_heading_explicit_lists(elements);
+        let toc_id = heading
+            .has_toc
+            .then(|| Cow::Owned(format!("toc{}", parser.table_of_contents_len() - 1)));
+        elements = split_wikidot_heading_aligned_images(elements, heading, toc_id);
     }
     if crossed_close_on_line
         && toc_elements.is_none()
@@ -682,6 +686,203 @@ fn hoist_heading_explicit_lists<'t>(elements: Elements<'t>) -> Elements<'t> {
     }
 }
 
+fn build_reopened_heading_image_div<'t>(
+    image: Element<'t>,
+    heading: Heading,
+    toc_id: &Option<Cow<'t, str>>,
+) -> Element<'t> {
+    let Element::Image {
+        source,
+        link,
+        alignment: Some(align),
+        attributes,
+        target,
+    } = image
+    else {
+        return image;
+    };
+    let mut reopen_attrs = AttributeMap::new();
+    reopen_attrs.insert(WIKIDOT_HEADING_REOPEN_MARKER, cow!(""));
+    if let Some(id) = toc_id {
+        reopen_attrs.insert("id", id.clone());
+    }
+    let unaligned = Element::Image {
+        source,
+        link,
+        alignment: None,
+        attributes,
+        target,
+    };
+    let reopened = Element::Container(Container::new(
+        ContainerType::Header(Heading {
+            level: heading.level,
+            has_toc: false,
+        }),
+        vec![unaligned],
+        reopen_attrs,
+    ));
+    let mut div_attrs = AttributeMap::new();
+    div_attrs.insert("class", align.wikidot_image_container_class());
+    Element::Container(Container::new(
+        ContainerType::Div,
+        vec![reopened],
+        div_attrs,
+    ))
+}
+
+fn trim_heading_tail_run(run: &mut Vec<Element<'_>>) {
+    let mut index = 0;
+    while index < run.len()
+        && matches!(
+            run[index],
+            Element::Partial(
+                PartialElement::InlineSpanClose(_) | PartialElement::InlineSizeClose(_)
+            )
+        )
+    {
+        index += 1;
+    }
+    while index < run.len() {
+        if let Element::Text(text) = &mut run[index] {
+            let trimmed = text.trim_start_matches([' ', '\t']);
+            if trimmed.len() == text.len() {
+                break;
+            }
+            if trimmed.is_empty() {
+                run.remove(index);
+            } else {
+                *text = Cow::Owned(trimmed.to_owned());
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    while let Some(Element::Text(text)) = run.last_mut() {
+        let trimmed = text.trim_end_matches([' ', '\t']);
+        if trimmed.len() == text.len() {
+            break;
+        }
+        if trimmed.is_empty() {
+            run.pop();
+        } else {
+            *text = Cow::Owned(trimmed.to_owned());
+            break;
+        }
+    }
+}
+
+fn flush_heading_aligned_image_tail<'t>(
+    run: &mut Vec<Element<'t>>,
+    output: &mut Vec<Element<'t>>,
+) {
+    trim_heading_tail_run(run);
+    if !run.is_empty() {
+        output.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            std::mem::take(run),
+            AttributeMap::new(),
+        )));
+    }
+}
+
+fn split_wikidot_heading_aligned_images<'t>(
+    elements: Elements<'t>,
+    heading: Heading,
+    toc_id: Option<Cow<'t, str>>,
+) -> Elements<'t> {
+    let Elements::Single(Element::Container(mut container)) = elements else {
+        return elements;
+    };
+    let Some(first_image) = container.elements().iter().position(|element| {
+        matches!(
+            element,
+            Element::Image {
+                alignment: Some(_),
+                ..
+            }
+        )
+    }) else {
+        return Element::Container(container).into();
+    };
+    let rest = container.elements_mut().split_off(first_image);
+    trim_heading_prefix_space(&mut container);
+    let label = std::mem::take(container.elements_mut());
+    let mut header_attrs = container.attributes().clone();
+    header_attrs.insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
+    let header = Element::Container(Container::new(
+        ContainerType::Header(heading),
+        vec![Element::Container(Container::new(
+            ContainerType::HeadingLabel,
+            label,
+            AttributeMap::new(),
+        ))],
+        header_attrs,
+    ));
+
+    let mut output = vec![header];
+    let mut iter = rest.into_iter().peekable();
+    let first_div = build_reopened_heading_image_div(
+        iter.next().expect("checked aligned image at first_image"),
+        heading,
+        &toc_id,
+    );
+    output.push(first_div);
+
+    let mut tail_run: Vec<Element<'t>> = Vec::new();
+    let mut in_reopen_chain = true;
+    while let Some(element) = iter.next() {
+        let is_aligned = matches!(
+            element,
+            Element::Image {
+                alignment: Some(_),
+                ..
+            }
+        );
+        if in_reopen_chain {
+            if matches!(&element, Element::Text(text) if text.bytes().all(|b| matches!(b, b' ' | b'\t')))
+            {
+                if iter.peek().is_some_and(|next| {
+                    matches!(
+                        next,
+                        Element::Image {
+                            alignment: Some(_),
+                            ..
+                        }
+                    )
+                }) {
+                    continue;
+                }
+            } else if is_aligned {
+                let nested_div =
+                    build_reopened_heading_image_div(element, heading, &toc_id);
+                let mut target = output.last_mut().expect("first div pushed");
+                while let Element::Container(div) = target {
+                    if matches!(
+                        div.elements().last(),
+                        Some(Element::Container(child)) if child.ctype() == ContainerType::Div
+                    ) {
+                        target = div.elements_mut().last_mut().expect("checked last");
+                    } else {
+                        div.elements_mut().push(nested_div);
+                        break;
+                    }
+                }
+                continue;
+            }
+            in_reopen_chain = false;
+        }
+        if is_aligned {
+            flush_heading_aligned_image_tail(&mut tail_run, &mut output);
+            output.push(element);
+        } else {
+            tail_run.push(element);
+        }
+    }
+    flush_heading_aligned_image_tail(&mut tail_run, &mut output);
+    Elements::Multiple(output)
+}
+
 fn trim_heading_prefix_space(container: &mut crate::tree::Container<'_>) {
     let Some(Element::Text(text)) = container.elements_mut().last_mut() else {
         return;
@@ -940,5 +1141,40 @@ mod tests {
             "{html}",
         );
         assert!(!html.contains("</h1><p><sup"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_heading_splits_aligned_images_into_reopened_heading_containers() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{source:?}: {errors:?}");
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("+ [[=image a.jpg]]"),
+            "<h1 id=\"toc0\"></h1><div class=\"image-container aligncenter\"><h1 id=\"toc0\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></h1></div>",
+        );
+        assert_eq!(
+            render("+* [[=image a.jpg]]"),
+            "<div class=\"image-container aligncenter\"><h1><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></h1></div>",
+        );
+        assert_eq!(
+            render("+ hello [[=image a.jpg]] world"),
+            "<h1 id=\"toc0\"><span>hello</span></h1><div class=\"image-container aligncenter\"><h1 id=\"toc0\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></h1></div><p><span>world</span></p>",
+        );
+        assert_eq!(
+            render("+ [[image a.jpg]]"),
+            "<h1 id=\"toc0\"><span><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></span></h1>",
+        );
     }
 }

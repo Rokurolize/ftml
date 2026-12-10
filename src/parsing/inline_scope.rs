@@ -173,6 +173,8 @@ struct HeadingState {
     wrapper_dying: bool,
     barrier_pended: bool,
     next_is_reopen_collapsible: bool,
+    next_is_reopen_heading_image: bool,
+    in_reopen_heading_image: bool,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -4840,6 +4842,7 @@ fn lower_root_sequence<'t>(
     let mut paragraph_group: Option<ParagraphGroup<'t>> = None;
     let mut previous_scored_close = false;
     let mut previous_heading_collapsible_tail = false;
+    let mut previous_was_aligned_image = false;
     let mut pending: Vec<Element<'t>> = Vec::new();
     // Tail shape of a span-content format pair that closed beyond the
     // explicit list just processed (spanin family); consumed by the next
@@ -4877,7 +4880,11 @@ fn lower_root_sequence<'t>(
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph
         );
-        if !is_paragraph && element.paragraph_safe() {
+        let treat_aligned_image_as_block = is_wikidot_aligned_image(&element)
+            && (active.has_active_scope()
+                || paragraph_group.is_some()
+                || pending.iter().any(contains_inline_scope_control));
+        if !is_paragraph && element.paragraph_safe() && !treat_aligned_image_as_block {
             pending.push(element);
             continue;
         }
@@ -5126,6 +5133,7 @@ fn lower_root_sequence<'t>(
             let starts_in_inline_scope = active.has_active_scope();
             let previous_is_own_chunk_block = collapsible_heading_body
                 || previous_heading_collapsible_tail
+                || previous_was_aligned_image
                 || matches!(
                     output.last(),
                     Some(
@@ -5186,6 +5194,23 @@ fn lower_root_sequence<'t>(
             }
             let continued_from_paragraph =
                 paragraph_group.is_some() || previous_is_own_chunk_block;
+            let trailing_aligned_image_id_spans =
+                if previous_was_aligned_image && close_only_paragraph {
+                    active_id_span_wrappers(active)
+                } else {
+                    None
+                };
+            let open_only_before_aligned_image = !container.elements().is_empty()
+                && container.elements().iter().all(|item| {
+                    matches!(
+                        item,
+                        Element::Partial(
+                            PartialElement::InlineSpanOpen(..)
+                                | PartialElement::InlineSizeOpen(..)
+                        )
+                    )
+                })
+                && iter.peek().is_some_and(is_wikidot_aligned_image);
             active.leading_space_moves_out = false;
             let had_elements = !container.elements().is_empty();
             let effects = lower_sequence(
@@ -5197,7 +5222,7 @@ fn lower_root_sequence<'t>(
                 bib,
                 LowerSeqFlags {
                     root_structural_boundary: false,
-                    segment: true,
+                    segment: !open_only_before_aligned_image,
                     bare_root: false,
                     after_collapsible: matches!(
                         output.last(),
@@ -5241,6 +5266,11 @@ fn lower_root_sequence<'t>(
                 ends_at_advanced_table: false,
             });
             group.elements.append(container.elements_mut());
+            if group.elements.is_empty()
+                && let Some(id_spans) = trailing_aligned_image_id_spans
+            {
+                group.elements = wrap_scope_elements(&id_spans, Vec::new());
+            }
             if (effects.saw_empty_inline_owner || (is_centered_paragraph && had_elements))
                 && group.elements.is_empty()
                 && !active.drop_empty_inline_owner_paragraph
@@ -5254,6 +5284,7 @@ fn lower_root_sequence<'t>(
             previous_heading_collapsible_tail = collapsible_heading_tail
                 || collapsible_heading_tail_paragraph
                 || heading_line_ended;
+            previous_was_aligned_image = false;
             continue;
         }
 
@@ -5269,6 +5300,15 @@ fn lower_root_sequence<'t>(
             && let Some(position) = active.anchor_position()
         {
             active.kill_from(position);
+        }
+        let current_is_aligned_image = is_wikidot_aligned_image(&element)
+            || is_wikidot_reopened_heading_image_div(&element);
+        if previous_was_aligned_image
+            && is_wikidot_heading(&element)
+            && let Some(wrapper) = active.heading.wrapper.take()
+        {
+            active.kill_scope(wrapper);
+            active.heading.wrapper_dying = false;
         }
         let scope_before = active.outer_active_position();
         let is_explicit_block_list = matches!(
@@ -5299,8 +5339,16 @@ fn lower_root_sequence<'t>(
             }
         }
         let previous_next_reopen = active.heading.next_is_reopen_collapsible;
+        let previous_next_reopen_image = active.heading.next_is_reopen_heading_image;
+        let previous_in_reopen_image = active.heading.in_reopen_heading_image;
         active.heading.next_is_reopen_collapsible = is_wikidot_heading(&element)
             && iter.peek().is_some_and(is_wikidot_reopen_collapsible_frame);
+        active.heading.next_is_reopen_heading_image = is_wikidot_heading(&element)
+            && iter
+                .peek()
+                .is_some_and(is_wikidot_reopened_heading_image_div);
+        active.heading.in_reopen_heading_image =
+            is_wikidot_reopened_heading_image_div(&element);
         let mut sequence = vec![element];
         lower_sequence(
             &mut sequence,
@@ -5320,6 +5368,8 @@ fn lower_root_sequence<'t>(
             },
         );
         active.heading.next_is_reopen_collapsible = previous_next_reopen;
+        active.heading.next_is_reopen_heading_image = previous_next_reopen_image;
+        active.heading.in_reopen_heading_image = previous_in_reopen_image;
         if is_explicit_block_list {
             fold_scope_break_unit(&mut output, &mut sequence);
         }
@@ -5328,6 +5378,7 @@ fn lower_root_sequence<'t>(
         append_root_sequence(&mut output, &mut sequence, scope_continues);
         previous_scored_close = false;
         previous_heading_collapsible_tail = false;
+        previous_was_aligned_image = current_is_aligned_image;
     }
 
     flush_root_pending(
@@ -7277,6 +7328,9 @@ fn lower_sequence<'t>(
         let is_stopped_pre = stopped_pre_segment(&element);
         let stopped_carries_anchor_close =
             is_stopped_pre && subtree_contains_anchor_close_partial(&element);
+        if active.has_active_scope() && is_wikidot_aligned_image(&element) {
+            element = wikidot_aligned_image_div(element);
+        }
         if active.has_active_scope()
             && element.paragraph_safe()
             && contains_inline_scope_control(&element)
@@ -8945,6 +8999,59 @@ fn html_joins_open_inline_scope(
         })
 }
 
+fn is_wikidot_aligned_image(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::Image {
+            alignment: Some(_),
+            ..
+        }
+    )
+}
+
+fn is_wikidot_reopened_heading_image_div(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    container.ctype() == ContainerType::Div
+        && matches!(
+            container.elements().first(),
+            Some(Element::Container(child))
+                if matches!(child.ctype(), ContainerType::Header(_))
+                    && child
+                        .attributes()
+                        .get()
+                        .contains_key(WIKIDOT_HEADING_REOPEN_MARKER)
+        )
+}
+
+fn wikidot_aligned_image_div<'t>(element: Element<'t>) -> Element<'t> {
+    let Element::Image {
+        source,
+        link,
+        alignment: Some(align),
+        attributes,
+        target,
+    } = element
+    else {
+        return element;
+    };
+    let mut div_attributes = AttributeMap::new();
+    div_attributes.insert("class", align.wikidot_image_container_class());
+    let inner = Element::Image {
+        source,
+        link,
+        alignment: None,
+        attributes,
+        target,
+    };
+    Element::Container(Container::new(
+        ContainerType::Div,
+        vec![inner],
+        div_attributes,
+    ))
+}
+
 fn is_block_boundary(element: &Element<'_>) -> bool {
     !matches!(element, Element::List { .. })
         && parent_is_block_segment(element)
@@ -10172,9 +10279,11 @@ fn lower_wikidot_heading_barrier<'t>(
     );
     active.wrap_suppression = outer_wrap_suppression;
     let mut kill = Vec::new();
+    let next_is_reopen_heading_image = active.heading.next_is_reopen_heading_image;
     for position in active.active_positions() {
         if position != wrapper
             && active.scopes[position].wrapper.tag() == InlineTag::Span
+            && !(next_is_reopen_heading_image && position > wrapper)
             && !(next_is_reopen_collapsible
                 && position < wrapper
                 && active.scopes[position].kind == ScopeKind::Size)
@@ -10382,8 +10491,15 @@ fn lower_children<'t>(
         {
             let outer_wrap_suppression = active.wrap_suppression;
             if active.wrap_suppression == ScopeWrapSuppression::Inactive {
-                active.wrap_suppression =
-                    ScopeWrapSuppression::BeforeOrdinal(active.scopes.len());
+                let watermark = if active.heading.in_reopen_heading_image {
+                    active
+                        .heading
+                        .wrapper
+                        .map_or(active.scopes.len(), |wrapper| wrapper + 1)
+                } else {
+                    active.scopes.len()
+                };
+                active.wrap_suppression = ScopeWrapSuppression::BeforeOrdinal(watermark);
             }
             lower_sequence(
                 container.elements_mut(),

@@ -267,3 +267,6 @@ mod wikidot_tier1_toc_math_c07;
 
 #[path = "wikidot_residuals_heading_list.rs"]
 mod wikidot_residuals_heading_list;
+
+#[path = "wikidot_aligned_image_inline.rs"]
+mod wikidot_aligned_image_inline;

@@ -19,6 +19,10 @@
  */
 
 use super::prelude::*;
+use crate::parsing::rule::impls::block::parser::{
+    WikidotNestedModuleKind, classify_wikidot_nested_module,
+    wikidot_has_later_line_start_module_closer,
+};
 
 pub const MODULE_CSS: ModuleRule = ModuleRule {
     name: "module-css",
@@ -136,22 +140,36 @@ fn parse_with_wikidot_boundary<'r, 't>(
                 }
 
                 if !wikidot_module_head_offsets(&body).is_empty() {
-                    match wikidot_css_module_boundary(parser) {
-                        Some(CssModuleBoundary::Unclosed) => {
+                    match classify_wikidot_nested_module(&body) {
+                        WikidotNestedModuleKind::None
+                        | WikidotNestedModuleKind::EmptyInnerWhitespace => {}
+                        WikidotNestedModuleKind::EmptyInnerZeroBytes
+                            if !wikidot_has_later_line_start_module_closer(
+                                &body_probe,
+                            ) => {}
+                        WikidotNestedModuleKind::EmptyInnerZeroBytes => {
                             return ok!(false; ModuleParseOutput::None);
                         }
-                        Some(CssModuleBoundary::Closed { nested_end_blocks }) => {
-                            let css = get_css_body_text_after_skipping_end_blocks(
-                                parser,
-                                nested_end_blocks,
-                            )?;
-                            return success_value(
-                                css_module_output(css, show),
-                                Vec::new(),
-                                false,
-                            );
+                        WikidotNestedModuleKind::NonEmptyInner => {
+                            match wikidot_css_module_boundary(parser) {
+                                Some(CssModuleBoundary::Unclosed) => {
+                                    return ok!(false; ModuleParseOutput::None);
+                                }
+                                Some(CssModuleBoundary::Closed { nested_end_blocks }) => {
+                                    let css =
+                                        get_css_body_text_after_skipping_end_blocks(
+                                            parser,
+                                            nested_end_blocks,
+                                        )?;
+                                    return success_value(
+                                        css_module_output(css, show),
+                                        Vec::new(),
+                                        false,
+                                    );
+                                }
+                                None => {}
+                            }
                         }
-                        None => {}
                     }
                 }
             }

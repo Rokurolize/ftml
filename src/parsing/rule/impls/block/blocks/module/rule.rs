@@ -21,7 +21,10 @@
 use super::mapping::get_module_rule_with_name;
 use super::prelude::*;
 use crate::parsing::ParagraphSplitKind;
-use crate::parsing::rule::impls::block::parser::BlockBodyStart;
+use crate::parsing::rule::impls::block::parser::{
+    BlockBodyStart, WikidotNestedModuleKind, classify_wikidot_nested_module,
+    wikidot_has_later_line_start_module_closer, wikidot_nested_module_disqualifies_body,
+};
 use crate::tree::{
     AnchorTarget, AttributeMap, LinkLabel, LinkLocation, LinkType, Module,
 };
@@ -173,27 +176,40 @@ fn parse_fn<'r, 't>(
                     }));
                 }
                 let mut body = body;
-                if wikidot_module_body_has_nested_opener(&body) {
-                    let mut extra = Cow::Borrowed("");
-                    let mut consumed_extra = false;
-                    while wikidot_module_extra_closer_ahead(&probe) {
-                        let mut next_probe = probe.clone();
-                        let next = match next_probe.get_body_text(&BLOCK_MODULE) {
-                            Ok(next) => next,
-                            Err(_) => break,
-                        };
-                        probe = next_probe;
-                        extra = Cow::Owned(format!("{extra}{next}"));
-                        consumed_extra = true;
-                    }
-                    if !consumed_extra {
+                match classify_wikidot_nested_module(&body) {
+                    WikidotNestedModuleKind::None
+                    | WikidotNestedModuleKind::EmptyInnerWhitespace => {}
+                    WikidotNestedModuleKind::EmptyInnerZeroBytes
+                        if !wikidot_has_later_line_start_module_closer(&probe) => {}
+                    WikidotNestedModuleKind::EmptyInnerZeroBytes => {
                         return ok!(false; Element::Module(Module::Runtime {
                             name: cow!(subname),
                             arguments: arguments.into_raw_vec(),
                             body: Cow::Borrowed(""),
                         }));
                     }
-                    body = Cow::Owned(format!("{body}{extra}"));
+                    WikidotNestedModuleKind::NonEmptyInner => {
+                        let mut extra = Cow::Borrowed("");
+                        let mut consumed_extra = false;
+                        while wikidot_module_extra_closer_ahead(&probe) {
+                            let mut next_probe = probe.clone();
+                            let next = match next_probe.get_body_text(&BLOCK_MODULE) {
+                                Ok(next) => next,
+                                Err(_) => break,
+                            };
+                            probe = next_probe;
+                            extra = Cow::Owned(format!("{extra}{next}"));
+                            consumed_extra = true;
+                        }
+                        if !consumed_extra {
+                            return ok!(false; Element::Module(Module::Runtime {
+                                name: cow!(subname),
+                                arguments: arguments.into_raw_vec(),
+                                body: Cow::Borrowed(""),
+                            }));
+                        }
+                        body = Cow::Owned(format!("{body}{extra}"));
+                    }
                 }
                 parser.update(&probe);
                 parser.record_wikidot_module_end(parser.current().span.start);
@@ -236,7 +252,7 @@ fn parse_fn<'r, 't>(
                 let mut probe = parser.clone();
                 if let Ok(body) = consume_wikidot_module_body_at(&mut probe, closer)
                     && !body.trim().is_empty()
-                    && !wikidot_body_starts_nested_module(&body)
+                    && !wikidot_nested_module_disqualifies_body(&body, &probe)
                 {
                     parser.update(&probe);
                 }
@@ -528,17 +544,6 @@ where
     Ok(Cow::Borrowed(&source[body_start..closer.body_end]))
 }
 
-fn wikidot_body_starts_nested_module(body: &str) -> bool {
-    body.lines().any(|line| {
-        line.len() > "[[module".len()
-            && line.as_bytes()[.."[[module".len()].eq_ignore_ascii_case(b"[[module")
-            && line
-                .as_bytes()
-                .get("[[module".len())
-                .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
-    })
-}
-
 // snapshot-108 (ftml-batch-verify-20261207-085913-a1a102d6 rev 0): live accepts
 // one-or-more whitespace separators between `module` and the module name.
 fn wikidot_module_opener_has_separator(
@@ -573,15 +578,6 @@ fn wikidot_valid_module_name(name: &str) -> bool {
         && name.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'/')
         })
-}
-
-fn wikidot_module_body_has_nested_opener(body: &str) -> bool {
-    body.lines().any(|line| {
-        line.get(.."[[module".len()).is_some_and(|head| {
-            head.eq_ignore_ascii_case("[[module")
-                && line["[[module".len()..].starts_with([' ', '\t', '\u{a0}'])
-        })
-    })
 }
 
 fn wikidot_module_extra_closer_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
@@ -1366,5 +1362,94 @@ mod tests {
             assert!(errors.is_empty(), "{input:?}: {errors:#?}");
             assert_eq!(html, "<p>TODO: module ListPages</p>", "{input:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_nested_empty_body_module_is_consumed_by_outer_module() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let has_style = tree
+                .elements
+                .iter()
+                .any(|el| matches!(el, Element::Style(_)));
+            (
+                has_style,
+                HtmlRender.render(&tree, &page_info, &settings).body,
+                errors,
+            )
+        };
+
+        let (_, unknown_html, errors) =
+            render("[[module NoSuchMod]]\nx\n[[module CSS]]\n[[/module]]\nafter");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            unknown_html,
+            concat!(
+                r#"<div class="error-block">[[module <em>NoSuchMod</em>]] No such module, please "#,
+                r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
+                " and fix this page.</div><p>after</p>",
+            ),
+        );
+
+        for input in [
+            "[[module Rate]]\nx\n[[module CSS]]\n[[/module]]\nafter",
+            "[[module Rate]]\nx\n[[module CSS]]\n   \n[[/module]]\nafter",
+            "[[module Rate]]\nx\n[[module CSS]]\n\n[[/module]]\nafter",
+            "[[module Rate]]\n[[module CSS]]\n[[/module]]\nafter",
+            "[[module Rate]]\nx\n[[module ListPages limit=\"1\"]]\n[[/module]]\nafter",
+            "[[module Rate]]\nx\n[[module NoSuchA]]\ny\n[[module CSS]]\n[[/module]]\nafter",
+        ] {
+            let (_, html, errors) = render(input);
+            assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+            assert_eq!(html, "<p>TODO: module Rate</p><p>after</p>", "{input:?}");
+        }
+
+        let (_, listpages_html, errors) =
+            render("[[module ListPages]]\n%%title%%\n[[module CSS]]\n[[/module]]\nafter");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(listpages_html, "<p>TODO: module ListPages</p><p>after</p>");
+
+        let (css_has_style, css_html, errors) = render(
+            "[[module CSS]]\nbody { color: red; }\n[[module Rate]]\n[[/module]]\nafter",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(css_has_style);
+        assert_eq!(css_html, "<p>after</p>");
+
+        // Control: non-empty inner body stays owned by the inner module.
+        let (_, nonempty_html, errors) =
+            render("[[module Rate]]\nx\n[[module CSS]]\ny\n[[/module]]\nafter");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            nonempty_html,
+            "<p>TODO: module Rate</p><p>x</p><p>after</p>",
+        );
+
+        // Control: zero-byte inner body with two closers lets the inner module
+        // consume both closers, leaving the outer module empty and `x` visible.
+        let (_, two_closers_zero, errors) =
+            render("[[module Rate]]\nx\n[[module CSS]]\n[[/module]]\n[[/module]]\nafter");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            two_closers_zero,
+            "<p>TODO: module Rate</p><p>x</p><p>after</p>",
+        );
+
+        // Control: whitespace-only inner body re-emits the first closer, so the
+        // outer module stops at the first closer and the second stays literal.
+        let (_, two_closers_ws, _) = render(
+            "[[module Rate]]\nx\n[[module CSS]]\n   \n[[/module]]\n[[/module]]\nafter",
+        );
+        assert_eq!(
+            two_closers_ws,
+            "<p>TODO: module Rate</p><p>[[/module]]<br />\nafter</p>",
+        );
     }
 }

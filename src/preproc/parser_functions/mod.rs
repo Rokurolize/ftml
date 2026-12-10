@@ -1828,4 +1828,22 @@ mod tests {
         );
         assert_eq!(comment_in_ifexpr, "syntax error near ``");
     }
+
+    #[test]
+    fn ifexpr_chained_comparisons_match_left_to_right_rpn_semantics() {
+        for (source, expected) in [
+            ("[[#ifexpr 1==2<3 | yes | no]]", "yes"),
+            ("[[#ifexpr 1<2==1 | yes | no]]", "yes"),
+            ("[[#ifexpr 1<2<3 | yes | no]]", "no"),
+            ("[[#ifexpr 3>2>1 | yes | no]]", "no"),
+            ("[[#ifexpr 1==2==0 | yes | no]]", "yes"),
+            ("[[#expr 1==2<3]]", "true"),
+            ("[[#expr 1<2==1]]", "true"),
+            ("[[#expr 1<2<3]]", "false"),
+        ] {
+            let mut output = source.to_owned();
+            crate::preprocess_for_layout(&mut output, crate::layout::Layout::Wikidot);
+            assert_eq!(output, expected, "{source}");
+        }
+    }
 }

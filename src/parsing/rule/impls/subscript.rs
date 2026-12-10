@@ -117,10 +117,52 @@ mod tests {
         HtmlRender.render(&tree, &page_info, &settings).body
     }
 
+    fn render_lenient(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = source.to_owned();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
     #[test]
     fn wikidot_line_started_subscript_and_superscript_closers_add_space() {
         assert_eq!(render("a,,x\n,,.b"), "<p>a<sub>x<br /></sub> .b</p>");
         assert_eq!(render("a^^x\n^^.b"), "<p>a<sup>x<br /></sup> .b</p>");
         assert_eq!(render("a,,x,,.b"), "<p>a<sub>x</sub>.b</p>");
+    }
+
+    #[test]
+    fn wikidot_subscript_interior_comma_runs_re_pair() {
+        let cases = [
+            (",,a,,,b,,", "<p><sub>a</sub>,b,,</p>"),
+            (",,a,,,,b,,", "<p><sub>a</sub><sub>b</sub></p>"),
+            (",,a,,,,,b,,", "<p><sub>a</sub><sub>,b</sub></p>"),
+            (",,a,,,,,,b,,", "<p><sub>a</sub>b,,</p>"),
+            (",,a,,,,,,,b,,", "<p><sub>a</sub>,b,,</p>"),
+            (",,a,,,,,,,,b,,", "<p><sub>a</sub><sub>b</sub></p>"),
+            (",,a,,,,,,,,,b,,", "<p><sub>a</sub><sub>,b</sub></p>"),
+            (
+                ",,a,,,,,b,,,,,c,,",
+                "<p><sub>a</sub><sub>,b</sub><sub>,c</sub></p>",
+            ),
+            (
+                ",,a,,,,b,,,,c,,",
+                "<p><sub>a</sub><sub>b</sub><sub>c</sub></p>",
+            ),
+            (",,a,,,,, b,,", "<p><sub>a</sub><sub>, b</sub></p>"),
+            (",,a,,,, b,,", "<p><sub>a</sub>,, b,,</p>"),
+            (",,a,,,,, b ,,", "<p><sub>a</sub>,,, b ,,</p>"),
+            (",,a,,,,,b", "<p><sub>a</sub>,,,b</p>"),
+            (",,a,,,,b", "<p><sub>a</sub>,,b</p>"),
+            (",,,a,,,,,b,,", "<p><sub>,a</sub><sub>,b</sub></p>"),
+            (",,a,,,,,b,,,", "<p><sub>a</sub><sub>,b</sub>,</p>"),
+            (",,,b,,", "<p><sub>,b</sub></p>"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(render_lenient(source), expected, "source: {source:?}");
+        }
     }
 }

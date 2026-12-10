@@ -565,6 +565,32 @@ fn compatibility_panic_witness_rendering_is_deterministic() {
     }
 }
 
+#[test]
+fn strict_url_trailing_comment_after_bridged_comment_does_not_panic() {
+    let witnesses = [
+        "\nhttp://a[!--x--]``[!--x--]\n",
+        "http://a[!--x--]b[!--y--]\n",
+        "http://a[!--x--]b[!--y--] tail",
+        "http://a[!--x--]b[!--unclosed tail",
+    ];
+    for source in witnesses {
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            let first = pipeline_snapshot(source, layout);
+            let second = pipeline_snapshot(source, layout);
+            assert_eq!(
+                first, second,
+                "nondeterministic pipeline for {source:?} in {layout:?}"
+            );
+        }
+    }
+    let (_, html, _) =
+        render_parts("http://a[!--x--]b[!--unclosed tail", Layout::Wikijump);
+    assert!(
+        html.contains(r#"href="http://ab""#) && html.contains("unclosed tail"),
+        "unclosed trailing comment should remain after bridged URL: {html}"
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 

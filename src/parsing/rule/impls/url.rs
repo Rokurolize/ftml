@@ -193,9 +193,11 @@ where
     probe.step().ok()?;
 
     let mut comments = Vec::new();
+    let mut pending_comments = Vec::new();
     let mut end = first_end;
     let mut scan_pos = first_end;
     let mut last_char = source[..first_end].chars().next_back();
+    let mut committed_probe = probe.clone();
 
     loop {
         let current = probe.current();
@@ -203,10 +205,12 @@ where
             break;
         }
         if current.token == Token::LeftComment && current.span.start == scan_pos {
-            match consume_valid_comment(&mut probe) {
+            let mut candidate = probe.clone();
+            match consume_valid_comment(&mut candidate) {
                 Ok(range) => {
+                    probe = candidate;
                     scan_pos = range.end;
-                    comments.push(range);
+                    pending_comments.push(range);
                     continue;
                 }
                 Err(_) => break,
@@ -218,17 +222,19 @@ where
         {
             break;
         }
+        comments.append(&mut pending_comments);
         end = current.span.end;
         scan_pos = end;
         last_char = current.slice.chars().next_back();
         probe.step().ok()?;
+        committed_probe = probe.clone();
     }
 
     if comments.is_empty() || end == first_end {
         return None;
     }
     let field = CommentElidedText::new(source, url_start..end, comments);
-    Some((field.into_cow(), probe))
+    Some((field.into_cow(), committed_probe))
 }
 
 fn strict_url_token_continues(

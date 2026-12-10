@@ -843,6 +843,21 @@ where
                         }
                     }
                 }
+                rule::impls::block::blocks::lower_wikidot_button_error_blocks(
+                    &mut elements,
+                );
+                for footnote in &mut footnotes {
+                    rule::impls::block::blocks::lower_wikidot_button_error_blocks(
+                        footnote,
+                    );
+                }
+                for bibliography in bibliographies.slice_mut() {
+                    for (_, items) in bibliography.slice_mut() {
+                        rule::impls::block::blocks::lower_wikidot_button_error_blocks(
+                            items,
+                        );
+                    }
+                }
             }
             strip_typography_boundaries(&mut elements);
             for footnote in &mut footnotes {

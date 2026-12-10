@@ -428,6 +428,7 @@ pub use self::bibliography::BLOCK_BIBLIOGRAPHY;
 pub use self::blockquote::BLOCK_BLOCKQUOTE;
 pub use self::bold::BLOCK_BOLD;
 pub use self::button::BLOCK_BUTTON;
+pub(crate) use self::button::lower_wikidot_button_error_blocks;
 pub use self::char::BLOCK_CHAR;
 pub use self::checkbox::BLOCK_CHECKBOX;
 pub use self::code::BLOCK_CODE;

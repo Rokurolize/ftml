@@ -16,9 +16,10 @@ use crate::parsing::discard_wikidot_controls;
 use crate::parsing::rule::impls::block::parser::parse_wikidot_attributes;
 use crate::tree::{
     AttributeMap, StandaloneButton, StandaloneButtonAction, TagAlteration,
-    is_safe_standalone_button_style,
+    WIKIDOT_BUTTON_ERROR_MARKER, is_safe_standalone_button_style,
 };
 use std::borrow::Cow;
+use std::mem;
 
 const MAX_BUTTON_HEAD_BYTES: usize = 1024 * 1024;
 
@@ -73,8 +74,8 @@ fn parse_fn<'r, 't>(
     let element = match head {
         Cow::Borrowed(head) => match parse_button_head(head, legacy) {
             Some(ParsedButton::Active(button)) => Element::StandaloneButton(button),
-            Some(ParsedButton::Unknown(action)) => unknown_button_error(action),
-            Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(),
+            Some(ParsedButton::Unknown(action)) => unknown_button_error(action, legacy),
+            Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(legacy),
             None => {
                 return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
             }
@@ -84,9 +85,9 @@ fn parse_fn<'r, 't>(
                 Element::StandaloneButton(button.to_owned())
             }
             Some(ParsedButton::Unknown(action)) => {
-                unknown_button_error(Cow::Owned(action.into_owned()))
+                unknown_button_error(Cow::Owned(action.into_owned()), legacy)
             }
-            Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(),
+            Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(legacy),
             None => {
                 return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
             }
@@ -318,23 +319,396 @@ fn wikidot_truthy(value: Option<Cow<'_, str>>, wikidot: bool) -> Option<Cow<'_, 
     nonempty(value).filter(|value| !(wikidot && value.as_ref() == "0"))
 }
 
-fn unknown_button_error<'t>(action: Cow<'t, str>) -> Element<'t> {
+fn unknown_button_error<'t>(action: Cow<'t, str>, legacy: bool) -> Element<'t> {
     let emphasized = Element::Container(Container::new(
         ContainerType::Italics,
         vec![Element::Text(action)],
         AttributeMap::new(),
     ));
-    error_block(vec![emphasized, text!(" is not a valid button type")])
+    error_block(
+        vec![emphasized, text!(" is not a valid button type")],
+        legacy,
+    )
 }
 
-fn missing_set_tags_text_error<'t>() -> Element<'t> {
-    error_block(vec![text!("You need to set text for set-tags button.")])
+fn missing_set_tags_text_error<'t>(legacy: bool) -> Element<'t> {
+    error_block(
+        vec![text!("You need to set text for set-tags button.")],
+        legacy,
+    )
 }
 
-fn error_block<'t>(elements: Vec<Element<'t>>) -> Element<'t> {
+fn error_block<'t>(elements: Vec<Element<'t>>, legacy: bool) -> Element<'t> {
     let mut attributes = AttributeMap::new();
     attributes.insert("class", cow!("error-block"));
-    Element::Container(Container::new(ContainerType::Div, elements, attributes))
+    if legacy {
+        attributes.insert(WIKIDOT_BUTTON_ERROR_MARKER, cow!("1"));
+        Element::Container(Container::new(ContainerType::Hidden, elements, attributes))
+    } else {
+        Element::Container(Container::new(ContainerType::Div, elements, attributes))
+    }
+}
+
+fn is_button_error_placeholder(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::Container(container)
+            if container.ctype() == ContainerType::Hidden
+                && container
+                    .attributes()
+                    .get()
+                    .contains_key(WIKIDOT_BUTTON_ERROR_MARKER)
+    )
+}
+
+fn element_contains_button_error(element: &Element<'_>) -> bool {
+    if is_button_error_placeholder(element) {
+        return true;
+    }
+    let mut found = false;
+    crate::parsing::inline_scope::visit_children(element, &mut |children| {
+        if !found && slice_contains_button_error(children) {
+            found = true;
+        }
+    });
+    found
+}
+
+fn slice_contains_button_error(elements: &[Element<'_>]) -> bool {
+    elements.iter().any(element_contains_button_error)
+}
+
+fn is_inline_wrapper_ctype(ctype: ContainerType) -> bool {
+    matches!(
+        ctype,
+        ContainerType::Bold
+            | ContainerType::Italics
+            | ContainerType::Underline
+            | ContainerType::Strikethrough
+            | ContainerType::Superscript
+            | ContainerType::Subscript
+            | ContainerType::Monospace
+            | ContainerType::Span
+            | ContainerType::Size
+            | ContainerType::Mark
+            | ContainerType::Insertion
+            | ContainerType::Deletion
+            | ContainerType::Invisible
+            | ContainerType::Hidden
+    )
+}
+
+#[derive(Clone)]
+enum InlineWrapper<'t> {
+    Container {
+        ctype: ContainerType,
+        attributes: AttributeMap<'t>,
+    },
+    Color {
+        color: Cow<'t, str>,
+        background: bool,
+        attributes: AttributeMap<'t>,
+    },
+}
+
+impl<'t> InlineWrapper<'t> {
+    fn wrap(&self, elements: Vec<Element<'t>>) -> Element<'t> {
+        match self {
+            InlineWrapper::Container { ctype, attributes } => {
+                Element::Container(Container::new(*ctype, elements, attributes.clone()))
+            }
+            InlineWrapper::Color {
+                color,
+                background,
+                attributes,
+            } => Element::Color {
+                color: color.clone(),
+                background: *background,
+                attributes: attributes.clone(),
+                elements,
+            },
+        }
+    }
+}
+
+struct ButtonErrorSplit<'t> {
+    error_div: Container<'t>,
+    tail: Vec<Element<'t>>,
+    pop_innermost_tail_wrapper: bool,
+}
+
+struct SplitResult<'t> {
+    head: Vec<Element<'t>>,
+    splits: Vec<ButtonErrorSplit<'t>>,
+}
+
+fn trim_trailing_ascii_spaces(elements: &mut Vec<Element<'_>>) {
+    while let Some(last) = elements.last_mut() {
+        match last {
+            Element::Text(text) => {
+                let trimmed_len = text.trim_end_matches(' ').len();
+                if trimmed_len == 0 {
+                    elements.pop();
+                } else {
+                    if trimmed_len < text.len() {
+                        *text = Cow::Owned(text[..trimmed_len].to_owned());
+                    }
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+}
+
+fn trim_leading_ascii_spaces(elements: &mut Vec<Element<'_>>) {
+    while let Some(first) = elements.first_mut() {
+        match first {
+            Element::Text(text) => {
+                let trimmed = text.trim_start_matches(' ');
+                if trimmed.is_empty() {
+                    elements.remove(0);
+                } else {
+                    if trimmed.len() < text.len() {
+                        *text = Cow::Owned(trimmed.to_owned());
+                    }
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+}
+
+fn current_inline_mut<'a, 't>(
+    head: &'a mut Vec<Element<'t>>,
+    splits: &'a mut [ButtonErrorSplit<'t>],
+) -> &'a mut Vec<Element<'t>> {
+    match splits.last_mut() {
+        Some(split) => &mut split.tail,
+        None => head,
+    }
+}
+
+fn split_inline_elements<'t>(
+    items: Vec<Element<'t>>,
+    in_italics: bool,
+) -> SplitResult<'t> {
+    let mut head = Vec::new();
+    let mut splits: Vec<ButtonErrorSplit<'t>> = Vec::new();
+
+    for item in items {
+        if is_button_error_placeholder(&item) {
+            let Element::Container(mut container) = item else {
+                unreachable!();
+            };
+            container
+                .attributes_mut()
+                .remove(WIKIDOT_BUTTON_ERROR_MARKER);
+            let attributes = container.attributes().clone();
+            let children = Vec::from(container);
+            let has_inner_italics = children.iter().any(|child| {
+                matches!(
+                    child,
+                    Element::Container(c) if c.ctype() == ContainerType::Italics
+                )
+            });
+            splits.push(ButtonErrorSplit {
+                error_div: Container::new(ContainerType::Div, children, attributes),
+                tail: Vec::new(),
+                pop_innermost_tail_wrapper: in_italics && has_inner_italics,
+            });
+            continue;
+        }
+
+        let wrapped = match item {
+            Element::Container(container)
+                if is_inline_wrapper_ctype(container.ctype())
+                    && slice_contains_button_error(container.elements()) =>
+            {
+                let ctype = container.ctype();
+                let attributes = container.attributes().clone();
+                let children = Vec::from(container);
+                Some((
+                    InlineWrapper::Container { ctype, attributes },
+                    children,
+                    ctype == ContainerType::Italics,
+                ))
+            }
+            Element::Color {
+                color,
+                background,
+                attributes,
+                elements,
+            } if slice_contains_button_error(&elements) => Some((
+                InlineWrapper::Color {
+                    color,
+                    background,
+                    attributes,
+                },
+                elements,
+                false,
+            )),
+            other => {
+                current_inline_mut(&mut head, &mut splits).push(other);
+                None
+            }
+        };
+
+        if let Some((wrapper, children, is_italics)) = wrapped {
+            let mut child = split_inline_elements(children, in_italics || is_italics);
+            trim_trailing_ascii_spaces(&mut child.head);
+            if !child.head.is_empty() {
+                current_inline_mut(&mut head, &mut splits).push(wrapper.wrap(child.head));
+            }
+            let split_count = child.splits.len();
+            for (idx, mut split) in child.splits.into_iter().enumerate() {
+                let inner = mem::take(split.error_div.elements_mut());
+                *split.error_div.elements_mut() = vec![wrapper.wrap(inner)];
+                trim_leading_ascii_spaces(&mut split.tail);
+                if idx + 1 < split_count {
+                    trim_trailing_ascii_spaces(&mut split.tail);
+                }
+                if split.pop_innermost_tail_wrapper {
+                    split.pop_innermost_tail_wrapper = false;
+                } else if !split.tail.is_empty() {
+                    split.tail = vec![wrapper.wrap(split.tail)];
+                }
+                splits.push(split);
+            }
+        }
+    }
+
+    SplitResult { head, splits }
+}
+
+fn is_direct_inline_button_error_carrier(element: &Element<'_>) -> bool {
+    if is_button_error_placeholder(element) {
+        return true;
+    }
+    match element {
+        Element::Container(container) if is_inline_wrapper_ctype(container.ctype()) => {
+            slice_contains_button_error(container.elements())
+        }
+        Element::Color { elements, .. } => slice_contains_button_error(elements),
+        _ => false,
+    }
+}
+
+pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'t>>) {
+    if !slice_contains_button_error(elements) {
+        return;
+    }
+
+    let input = mem::take(elements);
+    let input_len = input.len();
+    let mut output = Vec::with_capacity(input_len);
+    let mut iter = input.into_iter().enumerate().peekable();
+
+    while let Some((idx, mut element)) = iter.next() {
+        if let Element::Container(container) = &element
+            && container.ctype() == ContainerType::Paragraph
+            && slice_contains_button_error(container.elements())
+        {
+            let Element::Container(container) = element else {
+                unreachable!();
+            };
+            let attributes = container.attributes().clone();
+            let children = Vec::from(container);
+            let mut split = split_inline_elements(children, false);
+            trim_trailing_ascii_spaces(&mut split.head);
+            if !split.head.is_empty() {
+                output.push(Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    split.head,
+                    attributes,
+                )));
+            }
+            let split_count = split.splits.len();
+            let mut ended_with_bare_tail = false;
+            for (split_idx, mut part) in split.splits.into_iter().enumerate() {
+                if !output.is_empty()
+                    && !matches!(
+                        output.last(),
+                        Some(Element::Container(prev))
+                            if prev.ctype() == ContainerType::Paragraph
+                    )
+                    && !matches!(output.last(), Some(Element::LineBreak))
+                {
+                    output.push(text!("\n"));
+                }
+                output.push(Element::Container(part.error_div));
+                trim_leading_ascii_spaces(&mut part.tail);
+                if split_idx + 1 < split_count {
+                    trim_trailing_ascii_spaces(&mut part.tail);
+                }
+                if !part.tail.is_empty() {
+                    output.push(text!("\n"));
+                    output.extend(part.tail);
+                    ended_with_bare_tail = true;
+                } else {
+                    ended_with_bare_tail = false;
+                }
+            }
+            if ended_with_bare_tail && idx + 1 < input_len {
+                output.push(text!("\n"));
+            }
+            continue;
+        }
+
+        if is_direct_inline_button_error_carrier(&element) {
+            // Collect any preceding inline elements already pushed into `output`
+            // that belong to this same non-paragraph inline run (e.g. inside `<li>`,
+            // `<td>`, or footnotes) and split them together with this run.
+            let mut run = Vec::new();
+            while let Some(prev) = output.last() {
+                if prev.paragraph_safe() {
+                    run.push(output.pop().unwrap());
+                } else {
+                    break;
+                }
+            }
+            run.reverse();
+            run.push(element);
+            while let Some((_, next)) = iter.peek() {
+                if next.paragraph_safe() {
+                    run.push(iter.next().unwrap().1);
+                } else {
+                    break;
+                }
+            }
+            let mut split = split_inline_elements(run, false);
+            trim_trailing_ascii_spaces(&mut split.head);
+            if !split.head.is_empty() {
+                output.extend(split.head);
+            }
+            let split_count = split.splits.len();
+            for (split_idx, mut part) in split.splits.into_iter().enumerate() {
+                if !output.is_empty()
+                    && !matches!(output.last(), Some(Element::LineBreak))
+                {
+                    output.push(text!("\n"));
+                }
+                output.push(Element::Container(part.error_div));
+                trim_leading_ascii_spaces(&mut part.tail);
+                if split_idx + 1 < split_count {
+                    trim_trailing_ascii_spaces(&mut part.tail);
+                }
+                if !part.tail.is_empty() {
+                    output.push(text!("\n"));
+                    output.extend(part.tail);
+                }
+            }
+            continue;
+        }
+
+        crate::parsing::inline_scope::visit_children_mut(&mut element, &mut |children| {
+            lower_wikidot_button_error_blocks(children);
+        });
+        output.push(element);
+    }
+
+    *elements = output;
 }
 
 #[cfg(test)]
@@ -487,6 +861,150 @@ mod tests {
         assert_eq!(
             render_wikidot("[[button edit text=\"Click\"\n]]"),
             "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">Click</a></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_button_error_inline_ownership_and_formatting_parity() {
+        assert_eq!(
+            render_wikidot("[[button unknown]]"),
+            "<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>",
+        );
+        assert_eq!(
+            render_wikidot("x [[button unknown]] y"),
+            "<p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny",
+        );
+        assert_eq!(
+            render_wikidot("x [[button unknown]]"),
+            "<p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>",
+        );
+        assert_eq!(
+            render_wikidot("[[button unknown]] y"),
+            "<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny",
+        );
+        assert_eq!(
+            render_wikidot("x[[button unknown]]y"),
+            "<p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny",
+        );
+        assert_eq!(
+            render_wikidot("**x [[button unknown]] y**"),
+            "<p><strong>x</strong></p>\n<div class=\"error-block\"><strong><em>unknown</em> is not a valid button type</strong></div>\n<strong>y</strong>",
+        );
+        assert_eq!(
+            render_wikidot("//x [[button unknown]] y//"),
+            "<p><em>x</em></p>\n<div class=\"error-block\"><em><em>unknown</em> is not a valid button type</em></div>\ny",
+        );
+        assert_eq!(
+            render_wikidot("//x [[button set-tags]] y//"),
+            "<p><em>x</em></p>\n<div class=\"error-block\"><em>You need to set text for set-tags button.</em></div>\n<em>y</em>",
+        );
+        assert_eq!(
+            render_wikidot("**//x [[button unknown]] y//**"),
+            "<p><strong><em>x</em></strong></p>\n<div class=\"error-block\"><strong><em><em>unknown</em> is not a valid button type</em></strong></div>\n<strong>y</strong>",
+        );
+        assert_eq!(
+            render_wikidot("//**x [[button unknown]] y**//"),
+            "<p><em><strong>x</strong></em></p>\n<div class=\"error-block\"><em><strong><em>unknown</em> is not a valid button type</strong></em></div>\n<em>y</em>",
+        );
+        assert_eq!(
+            render_wikidot("__x [[button unknown]] y__"),
+            "<p><span style=\"text-decoration: underline;\">x</span></p>\n<div class=\"error-block\"><span style=\"text-decoration: underline;\"><em>unknown</em> is not a valid button type</span></div>\n<span style=\"text-decoration: underline;\">y</span>",
+        );
+        assert_eq!(
+            render_wikidot("--x [[button unknown]] y--"),
+            "<p><span style=\"text-decoration: line-through;\">x</span></p>\n<div class=\"error-block\"><span style=\"text-decoration: line-through;\"><em>unknown</em> is not a valid button type</span></div>\n<span style=\"text-decoration: line-through;\">y</span>",
+        );
+        assert_eq!(
+            render_wikidot("^^x [[button unknown]] y^^"),
+            "<p><sup>x</sup></p>\n<div class=\"error-block\"><sup><em>unknown</em> is not a valid button type</sup></div>\n<sup>y</sup>",
+        );
+        assert_eq!(
+            render_wikidot(",,x [[button unknown]] y,,"),
+            "<p><sub>x</sub></p>\n<div class=\"error-block\"><sub><em>unknown</em> is not a valid button type</sub></div>\n<sub>y</sub>",
+        );
+        assert_eq!(
+            render_wikidot("{{x [[button unknown]] y}}"),
+            "<p><tt>x</tt></p>\n<div class=\"error-block\"><tt><em>unknown</em> is not a valid button type</tt></div>\n<tt>y</tt>",
+        );
+        assert_eq!(
+            render_wikidot("##red|x [[button unknown]] y##"),
+            "<p><span style=\"color: red\">x</span></p>\n<div class=\"error-block\"><span style=\"color: red\"><em>unknown</em> is not a valid button type</span></div>\n<span style=\"color: red\">y</span>",
+        );
+        assert_eq!(
+            render_wikidot("[[span]]x [[button unknown]] y[[/span]]"),
+            "<p><span>x</span></p>\n<div class=\"error-block\"><span><em>unknown</em> is not a valid button type</span></div>\n<span>y</span>",
+        );
+        assert_eq!(
+            render_wikidot("[[size 120%]]x [[button unknown]] y[[/size]]"),
+            "<p><span style=\"font-size:120%;\">x</span></p>\n<div class=\"error-block\"><span style=\"font-size:120%;\"><em>unknown</em> is not a valid button type</span></div>\n<span style=\"font-size:120%;\">y</span>",
+        );
+        assert_eq!(
+            render_wikidot("**x [[button unknown]]**"),
+            "<p><strong>x</strong></p>\n<div class=\"error-block\"><strong><em>unknown</em> is not a valid button type</strong></div>",
+        );
+        assert_eq!(
+            render_wikidot("**[[button unknown]] y**"),
+            "<div class=\"error-block\"><strong><em>unknown</em> is not a valid button type</strong></div>\n<strong>y</strong>",
+        );
+        assert_eq!(
+            render_wikidot("**[[button unknown]]**"),
+            "<div class=\"error-block\"><strong><em>unknown</em> is not a valid button type</strong></div>",
+        );
+        assert_eq!(
+            render_wikidot("x [[button set-tags]] y"),
+            "<p>x</p>\n<div class=\"error-block\">You need to set text for set-tags button.</div>\ny",
+        );
+        assert_eq!(
+            render_wikidot("**x [[button set-tags]] y**"),
+            "<p><strong>x</strong></p>\n<div class=\"error-block\"><strong>You need to set text for set-tags button.</strong></div>\n<strong>y</strong>",
+        );
+        assert_eq!(
+            render_wikidot("x [[button unknown]] y [[button unknown2]] z"),
+            "<p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny\n<div class=\"error-block\"><em>unknown2</em> is not a valid button type</div>\nz",
+        );
+        assert_eq!(
+            render_wikidot("**x [[button unknown]] y [[button unknown2]] z**"),
+            "<p><strong>x</strong></p>\n<div class=\"error-block\"><strong><em>unknown</em> is not a valid button type</strong></div>\n<strong>y</strong>\n<div class=\"error-block\"><strong><em>unknown2</em> is not a valid button type</strong></div>\n<strong>z</strong>",
+        );
+        assert_eq!(
+            render_wikidot("x [[button unknown]] y\nz"),
+            "<p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny<br />\nz",
+        );
+        assert_eq!(
+            render_wikidot("x [[button unknown]] y\n\nz"),
+            "<p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny\n<p>z</p>",
+        );
+        assert_eq!(
+            render_wikidot("[[button unknown]]\ny"),
+            "<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\n<br />\ny",
+        );
+        assert_eq!(
+            render_wikidot("[[button unknown]] [[button unknown2]]"),
+            "<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\n<div class=\"error-block\"><em>unknown2</em> is not a valid button type</div>",
+        );
+        assert_eq!(
+            render_wikidot("[[button unknown]]]"),
+            "<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\n]",
+        );
+        assert_eq!(
+            render_wikidot("x [[button unknown]]] y"),
+            "<p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\n] y",
+        );
+        assert_eq!(
+            render_wikidot("* x [[button unknown]] y"),
+            "<ul>\n<li>x\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("> x [[button unknown]] y"),
+            "<blockquote><p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny</blockquote>",
+        );
+        assert_eq!(
+            render_wikidot("|| x [[button unknown]] y ||"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>x\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render_wikidot("[[div]]\nx [[button unknown]] y\n[[/div]]"),
+            "<div><p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny</div>",
         );
     }
 }

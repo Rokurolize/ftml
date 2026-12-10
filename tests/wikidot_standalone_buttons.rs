@@ -535,3 +535,34 @@ fn site_tools_and_lock_page_emit_typed_requirements_and_wikidot_handlers() {
         );
     }
 }
+
+#[test]
+fn invalid_button_error_blocks_preserve_post_tidy_inline_ownership_in_wikidot() {
+    for (source, expected) in [
+        (
+            "x [[button unknown]] y",
+            "<p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny",
+        ),
+        (
+            "**x [[button unknown]] y**",
+            "<p><strong>x</strong></p>\n<div class=\"error-block\"><strong><em>unknown</em> is not a valid button type</strong></div>\n<strong>y</strong>",
+        ),
+        (
+            "//x [[button unknown]] y//",
+            "<p><em>x</em></p>\n<div class=\"error-block\"><em><em>unknown</em> is not a valid button type</em></div>\ny",
+        ),
+        (
+            "**x [[button set-tags]] y**",
+            "<p><strong>x</strong></p>\n<div class=\"error-block\"><strong>You need to set text for set-tags button.</strong></div>\n<strong>y</strong>",
+        ),
+    ] {
+        let output = render(source, Layout::Wikidot);
+        assert_eq!(output.body, expected, "{source:?}");
+        assert!(
+            !output.body.contains("data-ftml-wikidot-button-error"),
+            "{source:?}: internal marker leaked into {}",
+            output.body
+        );
+        assert!(output.resource_requirements.is_empty(), "{source:?}");
+    }
+}

@@ -46,7 +46,8 @@ fn try_consume_fn<'r, 't>(
     }
 
     let list_item_context = parser.settings().layout.legacy()
-        && parser.in_wikidot_single_line_content()
+        && (parser.in_wikidot_single_line_content()
+            || parser.in_wikidot_definition_list_line())
         && !parser.in_wikidot_heading_line();
     let (current, next) = parser.next_two_tokens();
     let terminal = parser.settings().layout.legacy()
@@ -72,6 +73,14 @@ fn try_consume_fn<'r, 't>(
         return ok!(Element::LineBreak);
     }
 
+    if parser.settings().layout.legacy()
+        && paragraph_break
+        && parser.native_blockquote_depth().is_some()
+    {
+        parser.step()?;
+        return ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()));
+    }
+
     if list_item_context
         && parser.native_blockquote_depth().is_none()
         && next == Some(Token::LineBreak)
@@ -85,15 +94,18 @@ fn try_consume_fn<'r, 't>(
 
     parser.step_n(2)?;
 
+    let mut quote_reached_end = false;
     let quoted_list_continuation =
         list_item_context && parser.current().token == Token::Quote;
     if parser.settings().layout.legacy() && !quoted_list_continuation {
-        let stripped_quote = strip_same_depth_quote_prefix(parser)?;
+        let strip_outcome = strip_same_depth_quote_prefix(parser)?;
+        let stripped_quote = strip_outcome == QuotePrefixStrip::Stripped;
+        quote_reached_end = strip_outcome == QuotePrefixStrip::ReachedEnd;
         let line_start = parser.source_line_start_at(parser.current().span.start);
         if !paragraph_break {
             parser.mark_wikidot_break_join_head(line_start);
         }
-        if !stripped_quote && !paragraph_break {
+        if !stripped_quote && !quote_reached_end && !paragraph_break {
             if pre_break_line_rule(parser.current().token) {
                 parser.mark_wikidot_underscore_break_before_pre_break_line();
             } else {
@@ -102,29 +114,57 @@ fn try_consume_fn<'r, 't>(
         }
     }
 
-    if parser.settings().layout.legacy() && paragraph_break {
+    if parser.settings().layout.legacy() && (paragraph_break || quote_reached_end) {
         ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()))
     } else {
         ok!(Element::LineBreak)
     }
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum QuotePrefixStrip {
+    None,
+    Stripped,
+    ReachedEnd,
+}
+
 fn strip_same_depth_quote_prefix<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<bool, ParseError> {
+) -> Result<QuotePrefixStrip, ParseError> {
     let Some(active_depth) = parser.native_blockquote_depth() else {
-        return Ok(false);
+        return Ok(QuotePrefixStrip::None);
     };
-    if parser.current().token != Token::Quote
-        || parser.current().slice.len() != active_depth
+    let mut skipped_bare_empty = false;
+    while parser.current().token == Token::Quote
+        && parser.current().slice.len() == active_depth
     {
-        return Ok(false);
+        match parser.look_ahead(0).map(|token| token.token) {
+            Some(Token::LineBreak) => {
+                parser.step_n(2)?;
+                skipped_bare_empty = true;
+            }
+            Some(Token::ParagraphBreak | Token::InputEnd) | None => {
+                parser.step()?;
+                return Ok(QuotePrefixStrip::ReachedEnd);
+            }
+            _ => {
+                parser.step()?;
+                parser.get_optional_space()?;
+                parser.clear_start_of_line();
+                parser.mark_quote_body_prepared_at_current_line();
+                return Ok(QuotePrefixStrip::Stripped);
+            }
+        }
     }
-    parser.step()?;
-    parser.get_optional_space()?;
-    parser.clear_start_of_line();
-    parser.mark_quote_body_prepared_at_current_line();
-    Ok(true)
+    if skipped_bare_empty
+        && matches!(
+            parser.current().token,
+            Token::ParagraphBreak | Token::InputEnd
+        )
+    {
+        return Ok(QuotePrefixStrip::ReachedEnd);
+    }
+    Ok(QuotePrefixStrip::None)
 }
 
 fn pre_break_line_rule(token: Token) -> bool {
@@ -236,5 +276,158 @@ mod tests {
     fn wikidot_paragraph_break_after_underscore_emits_two_breaks() {
         assert_eq!(render("A _\n\nB"), "<p>A<br />\n<br />\nB</p>");
         assert_eq!(render("A _\nB"), "<p>A<br />\nB</p>");
+    }
+
+    #[test]
+    fn wikidot_trailing_underscore_break_in_native_and_definition_lists() {
+        assert_eq!(
+            render("* a _\n\n* b"),
+            "<ul>\n<li>a<br /></li>\n<li>b</li>\n</ul>",
+        );
+        assert_eq!(
+            render("* a _\n\n * b"),
+            "<ul>\n<li>a<br />\n\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>",
+        );
+        assert_eq!(
+            render("* a\n * b _\n\n* c"),
+            "<ul>\n<li>a\n<ul>\n<li>b<br /></li>\n</ul>\n</li>\n<li>c</li>\n</ul>",
+        );
+        assert_eq!(
+            render("# a _\n\n# b"),
+            "<ol>\n<li>a<br /></li>\n<li>b</li>\n</ol>",
+        );
+        assert_eq!(
+            render("* a _\n\n\n* b"),
+            "<ul>\n<li>a<br /></li>\n<li>b</li>\n</ul>",
+        );
+        assert_eq!(
+            render("* a _\n\n\n * b"),
+            "<ul>\n<li>a<br />\n\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>",
+        );
+        assert_eq!(
+            render("* a _\n\nb"),
+            "<ul>\n<li>a<br /></li>\n</ul><p>b</p>",
+        );
+        assert_eq!(
+            render("* a _\n\n# b"),
+            "<ul>\n<li>a<br /></li>\n</ul><ol>\n<li>b</li>\n</ol>",
+        );
+        assert_eq!(
+            render("* a\n\n* b"),
+            "<ul>\n<li>a</li>\n</ul><ul>\n<li>b</li>\n</ul>",
+        );
+        assert_eq!(
+            render(": t1 : d1 _\n\n: t2 : d2"),
+            "<dl>\n<dt>t1</dt>\n<dd>d1<br />\n</dd>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : d1 _\n\n\n: t2 : d2"),
+            "<dl>\n<dt>t1</dt>\n<dd>d1<br />\n</dd>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : d1 _\n\nb"),
+            "<dl>\n<dt>t1</dt>\n<dd>d1<br />\n</dd>\n</dl>\n<p>b</p>",
+        );
+        assert_eq!(
+            render(": t1 : d1 _"),
+            "<dl>\n<dt>t1</dt>\n<dd>d1<br />\n</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : d1 _\nb"),
+            "<dl>\n<dt>t1</dt>\n<dd>d1<br />\nb</dd>\n</dl>\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_trailing_underscore_break_in_blockquotes() {
+        assert_eq!(
+            render("> a _\n\n> b"),
+            "<blockquote>a<br />\n<br /></blockquote><blockquote><p>b</p></blockquote>",
+        );
+        assert_eq!(
+            render("> x\n> a _\n\n> b"),
+            "<blockquote>x<br />\na<br />\n<br /></blockquote><blockquote><p>b</p></blockquote>",
+        );
+        assert_eq!(
+            render("> p1\n> \n> a _\n\n> b"),
+            "<blockquote><p>p1</p>\na<br />\n<br /></blockquote><blockquote><p>b</p></blockquote>",
+        );
+        assert_eq!(
+            render("> p1\n> \n> a _\n\nb"),
+            "<blockquote><p>p1</p>\na<br />\n<br /></blockquote><p>b</p>",
+        );
+        assert_eq!(render("> a _"), "<blockquote>a<br />\n<br /></blockquote>",);
+        assert_eq!(
+            render(">> a _"),
+            "<blockquote><blockquote>a<br />\n<br /></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> p1\n> \n> a _"),
+            "<blockquote><p>p1</p>\na<br />\n<br /></blockquote>",
+        );
+        assert_eq!(
+            render(">> a _\n> b"),
+            "<blockquote><blockquote><p>a<br /></p></blockquote><p>b</p></blockquote>",
+        );
+        assert_eq!(
+            render(">>> a _\n> b"),
+            "<blockquote><blockquote><blockquote><p>a<br /></p></blockquote></blockquote><p>b</p></blockquote>",
+        );
+        assert_eq!(
+            render(">> x\n>> a _\n> b"),
+            "<blockquote><blockquote><p>x<br />\na<br /></p></blockquote><p>b</p></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n>> b"),
+            "<blockquote>a<br />\n<br />\n<blockquote><p>b</p></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n>>> b"),
+            "<blockquote>a<br />\n<br />\n<blockquote><blockquote><p>b</p></blockquote></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> p1\n> \n> a _\n>> b"),
+            "<blockquote><p>p1</p>\na<br />\n<br />\n<blockquote><p>b</p></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n>> b\n> c"),
+            "<blockquote>a<br />\n<br />\n<blockquote><p>b</p></blockquote><p>c</p></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n>\n> b"),
+            "<blockquote><p>a<br />\nb</p></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n>\n>\n> b"),
+            "<blockquote><p>a<br />\nb</p></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n>"),
+            "<blockquote>a<br />\n<br /></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n>\n>> b"),
+            "<blockquote>a<br />\n<br />\n<blockquote><p>b</p></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n> \n>> b"),
+            "<blockquote><p>a<br /></p><blockquote><p>b</p></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n> \n> b"),
+            "<blockquote><p>a<br />\n<br />\nb</p></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n> "),
+            "<blockquote><p>a<br /></p></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n> b"),
+            "<blockquote><p>a<br />\nb</p></blockquote>",
+        );
+        assert_eq!(
+            render("> a _\n> b\n\nc"),
+            "<blockquote><p>a<br />\nb</p></blockquote><p>c</p>",
+        );
     }
 }

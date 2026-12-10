@@ -1546,7 +1546,16 @@ fn collect_list_item_elements<'r, 't>(
     }
     let result = result?;
     Ok(result.map(|(elements, last, escape)| {
-        let ends_run = matches!(last.token, Token::ParagraphBreak | Token::InputEnd);
+        let trailing_underscore_break = parser.settings().layout.legacy()
+            && last.token == Token::ParagraphBreak
+            && matches!(elements.last(), Some(Element::LineBreak))
+            && parser
+                .full_text()
+                .inner()
+                .get(..last.span.start)
+                .is_some_and(|prefix| prefix.ends_with('_'));
+        let ends_run = matches!(last.token, Token::InputEnd)
+            || (last.token == Token::ParagraphBreak && !trailing_underscore_break);
         let ends_at_break =
             matches!(last.token, Token::LineBreak | Token::ParagraphBreak);
         (elements, ends_run, ends_at_break, escape)

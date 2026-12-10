@@ -1162,7 +1162,7 @@ fn try_consume_fn<'r, 't>(
         let ends_quote_run = if line.crossed_multiline_inline {
             line.ended_at_paragraph_break
         } else {
-            ends_quote_run
+            ends_quote_run || line.ended_at_paragraph_break
         };
         // BRIEF-QR45 part (b): the fresh run's paired `[[ /ul]]`/`[[ /ol]]`
         // row renders as an empty-list-style break, not literal text. The
@@ -1275,15 +1275,42 @@ fn try_consume_fn<'r, 't>(
             pending_literal_close_merge = Some((depth, depths.len()));
         }
         let marker_row = parser.settings().layout.legacy()
+            && matches!(
+                elements.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
             && quote_row_line_ends_with_marker(
                 parser.full_text().inner(),
                 content_start,
                 line_text_end,
             );
-        let marker_next_is_quote = parser.current().token == Token::Quote;
-        let marker_final = marker_row
-            && !marker_next_is_quote
-            && parser.current().token != Token::InputEnd;
+        let marker_next_is_quote =
+            !ends_quote_run && parser.current().token == Token::Quote;
+        let marker_deeper_quote = marker_row
+            && marker_next_is_quote
+            && parser.current().slice.len() > depth
+            && matches!(elements.last(), Some(Element::LineBreak));
+        let marker_shallower_quote = marker_row
+            && marker_next_is_quote
+            && parser.current().slice.len() < depth
+            && matches!(elements.last(), Some(Element::LineBreak));
+        let marker_spaced_before_depth_change = marker_row
+            && !ends_quote_run
+            && parser.current().token == Token::LineBreak
+            && parser.look_ahead(0).is_some_and(|token| {
+                token.token == Token::Quote && token.slice.len() != depth
+            })
+            && matches!(elements.last(), Some(Element::LineBreak));
+        if marker_deeper_quote && let Some(last) = elements.last_mut() {
+            *last = Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap());
+        }
+        let marker_final = marker_deeper_quote
+            || (marker_row
+                && !marker_next_is_quote
+                && !marker_spaced_before_depth_change
+                && parser.current().token != Token::LineBreak
+                && (parser.current().token != Token::InputEnd
+                    || matches!(elements.last(), Some(Element::LineBreaks(_)))));
         let mut paragraph_split = line.paragraph_split;
         if is_paired_close_row {
             paragraph_split = None;
@@ -1603,6 +1630,7 @@ fn try_consume_fn<'r, 't>(
 
         if marker_row
             && (marker_next_is_quote
+                || marker_spaced_before_depth_change
                 || matches!(elements.last(), Some(Element::LineBreaks(_))))
         {
             keep_line_break = false;
@@ -1898,6 +1926,9 @@ fn try_consume_fn<'r, 't>(
         });
         let cut_boundary = parser.take_wikidot_table_cut_boundary();
         let keep_trailing_break = quote_end_list_break
+            || marker_deeper_quote
+            || marker_shallower_quote
+            || marker_spaced_before_depth_change
             || (marker_final && !matches!(elements.last(), Some(Element::LineBreaks(_))))
             // BRIEF-BL69b: a paired-close row carrying surplus remnant
             // quotes keeps its trailing break (live renders them bare
@@ -2535,7 +2566,6 @@ fn build_blockquote_element(
 
     let tail_fused_list = quote_tail_is_fused_explicit_list(&list);
     let mut keep_trailing_break = false;
-    let mut marker_final = false;
     let mut residual_chunk = false;
     let mut open_quote_anchor = false;
     let mut blank_after_open_anchor = false;
@@ -2560,7 +2590,7 @@ fn build_blockquote_element(
         match item {
             DepthItem::Item(mut row) => {
                 keep_trailing_break = row.tail.keep_trailing_break;
-                marker_final = row.tail.marker_final;
+                let row_marker_final = row.tail.marker_final;
                 has_retained_empty_quote |= row.tail.retained_empty_quote;
                 residual_chunk |= row.boundary.residual_block
                     || row_has_residual_div(&row)
@@ -2635,10 +2665,14 @@ fn build_blockquote_element(
                 let wrap_fused_leading =
                     wikidot && quote_row_fused_explicit_list(&row.elements);
                 push_native_quote_row(&mut stack, row, wikidot, wrap_fused_leading);
+                if wikidot && row_marker_final {
+                    stack.mark_current_unwrapped();
+                }
             }
             DepthItem::List(_, list) => {
+                let keep_break = keep_trailing_break
+                    || nested_list_first_row_follows_paired_close(&list);
                 keep_trailing_break = false;
-                let keep_break = nested_list_first_row_follows_paired_close(&list);
                 if let Some(blockquote) = build_blockquote_element(list, wikidot) {
                     if !keep_break {
                         stack.pop_line_break();
@@ -2659,7 +2693,7 @@ fn build_blockquote_element(
     let mut elements = stack.into_elements();
     if wikidot {
         elements = unwrap_scored_alias_quote_paragraphs(elements);
-        if marker_final || tail_fused_list {
+        if tail_fused_list {
             elements = unwrap_all_quote_paragraphs(elements);
         }
         if residual_chunk {

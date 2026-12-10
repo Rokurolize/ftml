@@ -1146,6 +1146,7 @@ fn try_consume_fn<'r, 't>(
         }
 
         parser.clear_wikidot_quote_boundary_list_close();
+        parser.clear_wikidot_quote_shallower_close_depth();
         let _ = parser.take_wikidot_quote_boundary_li_auto_close();
         parser.set_native_blockquote_depth(Some(absolute_depth));
         let result = collect_native_blockquote_line(parser, close, Some(physical_depth));
@@ -1677,6 +1678,9 @@ fn try_consume_fn<'r, 't>(
                 })
             );
         let boundary_list_close = parser.take_wikidot_quote_boundary_list_close();
+        let shallower_list_close_depth = parser
+            .take_wikidot_quote_shallower_close_depth()
+            .filter(|&closer_depth| closer_depth > 0 && closer_depth < depth);
         let li_auto_close = parser.take_wikidot_quote_boundary_li_auto_close();
         let _ = parser.take_wikidot_quote_boundary_quoted_li_close();
         let text_hoist = parser.take_wikidot_quote_boundary_unquoted_close_text();
@@ -1687,6 +1691,13 @@ fn try_consume_fn<'r, 't>(
         absorb_unquoted_close_break |= text_hoist && !li_closed;
         let quote_end_list_break =
             quote_end_list_row && !boundary_list_close && !li_auto_close && !text_hoist;
+        let shallower_list_close_break_depth = if quote_end_list_break {
+            shallower_list_close_depth
+        } else {
+            None
+        };
+        let quote_end_list_break =
+            quote_end_list_break && shallower_list_close_break_depth.is_none();
         if quote_end_list_row && boundary_list_close {
             append_unquoted_close_break = true;
             append_from_list_boundary = true;
@@ -1982,6 +1993,19 @@ fn try_consume_fn<'r, 't>(
                 first_row_depth = Some(depth);
             }
             depths.push((depth - 1, (), row));
+            if let Some(close_depth) = shallower_list_close_break_depth {
+                depths.push((
+                    close_depth - 1,
+                    (),
+                    NativeQuoteRow {
+                        tail: QuoteRowTail {
+                            keep_trailing_break: true,
+                            ..Default::default()
+                        },
+                        ..NativeQuoteRow::content(vec![Element::LineBreak], false)
+                    },
+                ));
+            }
         }
         push_quote_row_units(
             &mut depths,
@@ -4709,6 +4733,48 @@ mod tests {
         assert_eq!(
             render("> [[ul class=\"a\"]]\n> [[li]]x[[/li]]\n> [[/ul]]\n> * y",),
             "<blockquote><ul class=\"a\">\n<li>x</li>\n</ul><ul>\n<li>y</li>\n</ul></blockquote>",
+        );
+    }
+
+    #[test]
+    fn wikidot_blockquote_cross_depth_container_closes_match_live() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render(">> [[div]]\n>> hello\n> [[/div]]"),
+            "<blockquote><blockquote><div><p>hello</p></div></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render(">> [[=]]\n>> hello\n> [[/=]]"),
+            "<blockquote><blockquote><div style=\"text-align: center;\"><p>hello</p></div></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render(">> [[note]]\n>> hello\n> [[/note]]"),
+            "<blockquote><blockquote><div class=\"wiki-note\"><p>hello</p></div></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render(">> [[ul]]\n>> [[li]]hi[[/li]]\n> [[/ul]]"),
+            "<blockquote><blockquote><ul>\n<li>hi</li>\n</ul></blockquote><br /></blockquote>",
+        );
+        assert_eq!(
+            render(">> [[ol]]\n>> [[li]]hi[[/li]]\n> [[/ol]]"),
+            "<blockquote><blockquote><ol>\n<li>hi</li>\n</ol></blockquote><br /></blockquote>",
+        );
+        assert_eq!(
+            render(">>> [[ul]]\n>>> [[li]]hi[[/li]]\n> [[/ul]]"),
+            "<blockquote><blockquote><blockquote><ul>\n<li>hi</li>\n</ul></blockquote></blockquote><br /></blockquote>",
+        );
+        assert_eq!(
+            render(">> [[div]]\n>> hello\n> unrelated"),
+            "<blockquote><blockquote><p>[[div]]<br />\nhello</p></blockquote><p>unrelated</p></blockquote>",
         );
     }
 }

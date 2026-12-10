@@ -895,4 +895,36 @@ mod tests {
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert_eq!(html, "<p><span>one</span><span>two</span></p>");
     }
+
+    #[test]
+    fn wikidot_nested_scored_span_claims_closer_before_outer_plain_span() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[[span class=\"a\"]]hi [[span_ class=\"b\"]]yo[[/span]]"),
+            "[[span class=&quot;a&quot;]]hi <span class=\"b\">yo</span>",
+        );
+        assert_eq!(
+            render("[[span class=\"a\"]]hi [[span_ class=\"b\"]]yo[[/span]] tail"),
+            "<p>[[span class=&quot;a&quot;]]hi <span class=\"b\">yo</span> tail</p>",
+        );
+        assert_eq!(
+            render(
+                "[[span class=\"a\"]]hi [[span_ class=\"b\"]]yo[[/span]] end[[/span]]"
+            ),
+            "<p><span class=\"a\">hi <span class=\"b\">yo</span> end</span></p>",
+        );
+        assert_eq!(
+            render("[[span class=\"a\"]]hi [[span class=\"b\"]]yo[[/span]]"),
+            "<p><span class=\"a\">hi [[span class=&quot;b&quot;]]yo</span></p>",
+        );
+    }
 }

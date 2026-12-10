@@ -3908,4 +3908,52 @@ mod tests {
             "<p><span data-x=\"\">hi</span></p>",
         );
     }
+
+    #[test]
+    fn wikidot_even_backslash_continuations_before_standalone_div_stay_bare() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("lead\\\n[[div]]\ninside\n[[/div]]"),
+            "lead\n<div><p>inside</p></div>",
+        );
+        assert_eq!(
+            render("lead\\\\\n[[div]]\ninside\n[[/div]]"),
+            "lead\\\n<div><p>inside</p></div>",
+        );
+        assert_eq!(
+            render("lead\\\\\\\n[[div]]\ninside\n[[/div]]"),
+            "lead\\\\\n<div><p>inside</p></div>",
+        );
+        assert_eq!(
+            render("lead\\\\\\\\\n[[div]]\ninside\n[[/div]]"),
+            "lead\\\\\\\n<div><p>inside</p></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_literal_scored_div_closer_does_not_inflate_closer_budget() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source =
+            "[[div class=\"a\"]]\nhello\n[[/div_]]\n[[div_ class=\"b\"]]\nworld\n[[/div]]"
+                .to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert_eq!(
+            html,
+            "<div class=\"a\"><p>hello<br />\n[[/div_]]<br />\n[[div_ class=&quot;b&quot;]]<br />\nworld</p></div>",
+        );
+    }
 }

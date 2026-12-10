@@ -486,6 +486,9 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
     }
 
     let literal = LiteralRegionIndex::new(text);
+    let math_ranges = collect_wikidot_math_ranges(text, &literal);
+    let in_opaque =
+        |pos: usize| literal.contains(pos) || position_in_ranges(&math_ranges, pos);
     let mut removals: Vec<Range<usize>> = Vec::new();
     let mut cursor = 0usize;
     let mut open_references = 0usize;
@@ -502,7 +505,7 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
         };
         if !is_open {
             cursor = at + FOOTNOTE_CLOSE.len();
-            if !literal.contains(at) && open_references > 0 {
+            if !in_opaque(at) && open_references > 0 {
                 open_references -= 1;
             }
             continue;
@@ -510,7 +513,7 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
 
         cursor = at + FOOTNOTE.len();
         let inside_footnote_reference = open_references > 0;
-        if literal.contains(at) || inside_footnote_reference {
+        if in_opaque(at) || inside_footnote_reference {
             continue;
         }
         let close_ahead = {
@@ -521,19 +524,16 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
                     break None;
                 };
                 let close_at = close_cursor + relative;
-                if !literal.contains(close_at) {
+                if !in_opaque(close_at) {
                     break Some(close_at);
                 }
                 close_cursor = close_at + FOOTNOTE_CLOSE.len();
             }
         };
-        let Some(close_at) = close_ahead else {
+        if close_ahead.is_none() {
             continue;
         };
         open_references += 1;
-        if wikidot_footnote_forward_bound_by_math(text, at, close_at) {
-            continue;
-        }
 
         let start = at;
         let mut space_start = start;
@@ -610,14 +610,59 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
     *text = output;
 }
 
-fn wikidot_footnote_forward_bound_by_math(text: &str, open: usize, close: usize) -> bool {
+fn collect_wikidot_math_ranges(
+    text: &str,
+    literal: &LiteralRegionIndex,
+) -> Vec<Range<usize>> {
     const MATH_OPEN: &str = "[[math";
     const MATH_CLOSE: &str = "[[/math]]";
-    const FOOTNOTE_CLOSE: &str = "[[/footnote]]";
 
-    contains_ignore_ascii_case(&text[..open], MATH_OPEN)
-        && ends_with_ignore_ascii_case(&text[..close], MATH_CLOSE)
-        && contains_ignore_ascii_case(&text[close + FOOTNOTE_CLOSE.len()..], MATH_OPEN)
+    if !contains_ignore_ascii_case(text, MATH_OPEN)
+        || !contains_ignore_ascii_case(text, MATH_CLOSE)
+    {
+        return Vec::new();
+    }
+
+    let mut ranges = Vec::new();
+    let mut offset = 0usize;
+    while offset < text.len() {
+        crate::work::record_work(1);
+        let line_end = text[offset..]
+            .find('\n')
+            .map_or(text.len(), |rel| offset + rel + 1);
+        if !literal.contains(offset)
+            && text[offset..]
+                .get(..MATH_OPEN.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(MATH_OPEN))
+            && let Some(close_start) = crate::parsing::wikidot_math_designated_end(
+                text,
+                offset + MATH_OPEN.len(),
+            )
+        {
+            let close_end = (close_start + MATH_CLOSE.len()).min(text.len());
+            ranges.push(offset..close_end);
+            offset = text[close_end..]
+                .find('\n')
+                .map_or(text.len(), |rel| close_end + rel + 1);
+            continue;
+        }
+        offset = line_end;
+    }
+    ranges
+}
+
+fn position_in_ranges(ranges: &[Range<usize>], pos: usize) -> bool {
+    ranges
+        .binary_search_by(|range| {
+            if pos < range.start {
+                std::cmp::Ordering::Greater
+            } else if pos >= range.end {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
@@ -626,16 +671,6 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     haystack
         .windows(needle.len())
         .any(|window| window.eq_ignore_ascii_case(needle))
-}
-
-fn ends_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    let haystack = haystack.as_bytes();
-    let needle = needle.as_bytes();
-    haystack
-        .len()
-        .checked_sub(needle.len())
-        .and_then(|start| haystack.get(start..))
-        .is_some_and(|tail| tail.eq_ignore_ascii_case(needle))
 }
 
 pub(crate) fn wikidot_marked_backslash_head(line: &str) -> bool {

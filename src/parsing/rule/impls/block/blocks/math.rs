@@ -890,4 +890,36 @@ mod tests {
         );
         assert!(html.contains("<strong>bold</strong>"), "{html}");
     }
+
+    #[test]
+    fn wikidot_div_wrapped_footnote_forward_bound_math_preserves_div() {
+        let (html, _) = render_wikidot(
+            "[[div class=\"c\"]]\n[[footnote]]\n[[math]]z[[/math]][[/footnote]]\n[[math]]\n[[/math]]\n[[/div]]",
+        );
+        assert_eq!(
+            html,
+            "<div class=\"c\"><p>[[footnote]]</p><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} z[[/math]][[/footnote]] [[math]] \\end{equation}</div></div>",
+        );
+
+        let (empty_first_html, _) = render_wikidot(
+            "[[div class=\"c\"]]\n[[footnote]]\n[[math]]\n[[/math]][[/footnote]]\n[[math]]\n[[/math]]\n[[/div]]",
+        );
+        assert_eq!(
+            empty_first_html,
+            "<div class=\"c\"><p>[[footnote]]</p><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} [[/math]][[/footnote]] [[math]] \\end{equation}</div></div>",
+        );
+
+        let (no_trailing_close_html, _) = render_wikidot(
+            "[[div class=\"c\"]]\n[[footnote]]\n[[math]]z[[/math]][[/footnote]]\n[[/div]]",
+        );
+        assert!(
+            no_trailing_close_html
+                .starts_with("<p>[[div class=&quot;c&quot;]]<sup class=\"footnoteref\">"),
+            "{no_trailing_close_html}",
+        );
+        assert!(
+            no_trailing_close_html.contains("[[math]]z[[/math]]"),
+            "{no_trailing_close_html}",
+        );
+    }
 }

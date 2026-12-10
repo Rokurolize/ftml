@@ -87,6 +87,56 @@ pub use self::error::{HiddenBodyFailure, ParseError, ParseErrorKind};
 pub(crate) use self::inline_format::wikidot_dash_run_elements;
 pub use self::outcome::ParseOutcome;
 pub(crate) use self::parser::DEEP_MAX_RECURSION_DEPTH;
+
+pub(crate) fn wikidot_math_designated_end(
+    text: &str,
+    body_start: usize,
+) -> Option<usize> {
+    Parser::wikidot_math_designated_end(text, body_start)
+}
+
+pub(crate) fn wikidot_math_swallows_position(text: &str, target: usize) -> bool {
+    const MATH_OPEN: &str = "[[math";
+    const MATH_CLOSE: &str = "[[/math]]";
+    if target >= text.len() {
+        return false;
+    }
+    let has_open_before = text.as_bytes()[..target]
+        .windows(MATH_OPEN.len())
+        .any(|window| window.eq_ignore_ascii_case(MATH_OPEN.as_bytes()));
+    let has_close_after = text.as_bytes()[target..]
+        .windows(MATH_CLOSE.len())
+        .any(|window| window.eq_ignore_ascii_case(MATH_CLOSE.as_bytes()));
+    if !has_open_before || !has_close_after {
+        return false;
+    }
+    let literal = crate::preproc::LiteralRegionIndex::new(text);
+    let mut offset = 0usize;
+    while offset < target {
+        crate::work::record_work(1);
+        let line_end = text[offset..]
+            .find('\n')
+            .map_or(text.len(), |rel| offset + rel + 1);
+        if !literal.contains(offset)
+            && text[offset..]
+                .get(..MATH_OPEN.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(MATH_OPEN))
+            && let Some(close_start) =
+                Parser::wikidot_math_designated_end(text, offset + MATH_OPEN.len())
+        {
+            let close_end = (close_start + MATH_CLOSE.len()).min(text.len());
+            if target < close_end {
+                return true;
+            }
+            offset = text[close_end..]
+                .find('\n')
+                .map_or(text.len(), |rel| close_end + rel + 1);
+            continue;
+        }
+        offset = line_end;
+    }
+    false
+}
 pub use self::result::{
     ParagraphSplitEntry, ParagraphSplitKind, ParseResult, ParseSuccess, success_elements,
     success_elements_with_paragraph_safety, success_value,

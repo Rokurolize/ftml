@@ -659,17 +659,25 @@ struct SegmentHit {
     range_end: usize,
 }
 
+#[derive(Clone)]
+struct CachedTabViewMeasure {
+    limit: usize,
+    reach: usize,
+    result: Option<Measure>,
+}
+
 #[derive(Default)]
 struct ScanMemos {
     module_skip_memo: std::cell::RefCell<std::collections::HashMap<usize, Option<usize>>>,
     table_measure_memo:
         std::cell::RefCell<std::collections::HashMap<(usize, usize), Option<Measure>>>,
     tabview_measure_memo: std::cell::RefCell<
-        std::collections::HashMap<(usize, usize, bool), Option<Measure>>,
+        std::collections::HashMap<(usize, bool, bool), CachedTabViewMeasure>,
     >,
     measure_guard: std::cell::Cell<usize>,
     measure_guard_trips: std::cell::Cell<usize>,
     tab_body_scan_depth: std::cell::Cell<u32>,
+    scan_reach: std::cell::Cell<usize>,
 }
 
 struct ScanWalkState {
@@ -716,6 +724,7 @@ struct ScanIndex<'t> {
     vanishing_div_closers: BTreeSet<usize>,
     module_closers: Vec<usize>,
     iftags_closers: Vec<usize>,
+    tab_closers: Vec<usize>,
     footnote_zones: Vec<(usize, usize)>,
     crossed_html_host_closers: BTreeSet<usize>,
     bib_ranges: Vec<(usize, usize)>,
@@ -878,14 +887,19 @@ impl<'a, 't> Scanner<'a, 't> {
 
         let mut module_closers = Vec::new();
         let mut iftags_closers = Vec::new();
+        let mut tab_closers = Vec::new();
         for index in 0..tokens.len() {
             if tokens[index].token == Token::LeftBlockEnd
                 && let Some((name, _)) = segment_head_name(tokens, index, true)
             {
                 if source[name.clone()].eq_ignore_ascii_case("module") {
                     module_closers.push(index);
-                } else if source[name].eq_ignore_ascii_case("iftags") {
+                } else if source[name.clone()].eq_ignore_ascii_case("iftags") {
                     iftags_closers.push(index);
+                } else if source[name.clone()].eq_ignore_ascii_case("tab")
+                    || source[name].contains("[!--")
+                {
+                    tab_closers.push(index);
                 }
             }
         }
@@ -907,6 +921,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 vanishing_div_closers: BTreeSet::new(),
                 module_closers,
                 iftags_closers,
+                tab_closers,
                 footnote_zones: Vec::new(),
                 crossed_html_host_closers: BTreeSet::new(),
                 bib_ranges: Vec::new(),
@@ -4191,8 +4206,14 @@ impl<'a, 't> Scanner<'a, 't> {
         match Self::kind_of(rule_kind) {
             Some(WikidotBlockKind::Table) => {
                 match self.measure_table(j, &head, limit, depth + 1) {
-                    Some(measure) => Some(measure.end),
-                    None => Some(head.head_end),
+                    Some(measure) => {
+                        self.record_reach(measure.end);
+                        Some(measure.end)
+                    }
+                    None => {
+                        self.record_reach(limit + 1);
+                        Some(head.head_end)
+                    }
                 }
             }
             Some(WikidotBlockKind::TabView) => {
@@ -4213,14 +4234,25 @@ impl<'a, 't> Scanner<'a, 't> {
             _ => {
                 if rule_kind == BlockKind::Footnote {
                     match self.measure_footnote(&head, limit, depth) {
-                        Some(span) => Some(span.after),
-                        None => Some(head.head_end),
+                        Some(span) => {
+                            self.record_reach(span.after);
+                            Some(span.after)
+                        }
+                        None => {
+                            self.record_reach(limit + 1);
+                            Some(head.head_end)
+                        }
                     }
                 } else if rule_kind == BlockKind::Module
                     && skip_module_bodies
                     && self.line_prefix_clean(j)
                 {
-                    self.module_skip(j, &head, limit)
+                    let skipped = self.module_skip(j, &head, limit);
+                    match skipped {
+                        Some(end) => self.record_reach(end),
+                        None => self.record_reach(limit + 1),
+                    }
+                    skipped
                 } else {
                     Some(head.head_end)
                 }
@@ -4382,10 +4414,14 @@ impl<'a, 't> Scanner<'a, 't> {
             };
             match self.classify(&close).and_then(Self::kind_of) {
                 Some(WikidotBlockKind::Tab) => saw_tab_close = true,
-                Some(WikidotBlockKind::TabView) if saw_tab_close => return true,
+                Some(WikidotBlockKind::TabView) if saw_tab_close => {
+                    self.record_reach(close.head_end);
+                    return true;
+                }
                 _ => {}
             }
         }
+        self.record_reach(limit + 1);
         false
     }
 
@@ -4395,6 +4431,10 @@ impl<'a, 't> Scanner<'a, 't> {
         limit: usize,
         depth: usize,
     ) -> Option<CloserTokenSpan> {
+        if !self.has_tab_closer_in(start, limit) {
+            self.record_reach(limit + 1);
+            return None;
+        }
         let mut j = start;
         while j < limit {
             if let Some(zone_end) = self.zone_end(j) {
@@ -4412,6 +4452,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     if let Some(close) = self.read_head(j, true) {
                         match self.classify(&close).and_then(Self::kind_of) {
                             Some(WikidotBlockKind::Tab) => {
+                                self.record_reach(close.head_end);
                                 return Some(CloserTokenSpan {
                                     closer: j,
                                     closer_end: close.head_end,
@@ -4431,6 +4472,7 @@ impl<'a, 't> Scanner<'a, 't> {
                                     j = close.head_end;
                                     continue;
                                 }
+                                self.record_reach(close.head_end);
                                 return None;
                             }
                             _ => j = close.head_end,
@@ -4442,6 +4484,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 _ => j += 1,
             }
         }
+        self.record_reach(limit + 1);
         None
     }
 
@@ -4848,12 +4891,13 @@ impl<'a, 't> Scanner<'a, 't> {
                             let Some(after) =
                                 self.skip_structure_space(tab_span.closer_end, limit)
                             else {
+                                self.record_reach(limit + 1);
                                 return false;
                             };
-                            if self
-                                .read_kind_closer(after, WikidotBlockKind::TabView)
-                                .is_some()
+                            if let Some(close) =
+                                self.read_kind_closer(after, WikidotBlockKind::TabView)
                             {
+                                self.record_reach(close.head_end);
                                 return true;
                             }
                             j = thead.head_end;
@@ -4869,17 +4913,21 @@ impl<'a, 't> Scanner<'a, 't> {
                         continue;
                     };
                     match self.classify(&close).and_then(Self::kind_of) {
-                        Some(WikidotBlockKind::TabView) => return false,
+                        Some(WikidotBlockKind::TabView) => {
+                            self.record_reach(close.head_end);
+                            return false;
+                        }
                         Some(WikidotBlockKind::Tab) => {
                             let Some(after) =
                                 self.skip_structure_space(close.head_end, limit)
                             else {
+                                self.record_reach(limit + 1);
                                 return false;
                             };
-                            if self
-                                .read_kind_closer(after, WikidotBlockKind::TabView)
-                                .is_some()
+                            if let Some(view_close) =
+                                self.read_kind_closer(after, WikidotBlockKind::TabView)
                             {
+                                self.record_reach(view_close.head_end);
                                 return true;
                             }
                             j = close.head_end;
@@ -4892,7 +4940,26 @@ impl<'a, 't> Scanner<'a, 't> {
                 _ => j += 1,
             }
         }
+        self.record_reach(limit + 1);
         false
+    }
+
+    fn record_reach(&self, reach: usize) {
+        let current = self.memos.scan_reach.get();
+        if reach > current {
+            self.memos.scan_reach.set(reach);
+        }
+    }
+
+    fn has_tab_closer_in(&self, start: usize, limit: usize) -> bool {
+        let idx = self
+            .index
+            .tab_closers
+            .partition_point(|&token| token < start);
+        self.index
+            .tab_closers
+            .get(idx)
+            .is_some_and(|&token| token < limit)
     }
 
     fn measure_tabview(
@@ -4903,33 +4970,52 @@ impl<'a, 't> Scanner<'a, 't> {
         depth: usize,
     ) -> Option<Measure> {
         if depth > MAX_SCAN_DEPTH {
+            self.record_reach(head.head_end);
             return None;
         }
         let nested_in_tab = self.memos.tab_body_scan_depth.get() > 0;
-        if let Some(cached) = self.memos.tabview_measure_memo.borrow().get(&(
-            head_index,
-            limit,
-            nested_in_tab,
-        )) {
-            return cached.clone();
+        let in_footnote = self.walk.footnote_body_depth > 0;
+        let key = (head_index, nested_in_tab, in_footnote);
+        if let Some(cached) = self.memos.tabview_measure_memo.borrow().get(&key) {
+            let valid = if cached.reach <= cached.limit {
+                limit >= cached.reach
+            } else {
+                limit == cached.limit
+            };
+            if valid {
+                self.record_reach(cached.reach);
+                return cached.result.clone();
+            }
         }
         if self.memos.measure_guard.get() >= MAX_SCAN_DEPTH {
             self.memos
                 .measure_guard_trips
                 .set(self.memos.measure_guard_trips.get() + 1);
+            self.record_reach(head.head_end);
             return None;
         }
         self.memos
             .measure_guard
             .set(self.memos.measure_guard.get() + 1);
+        let prev_reach = self.memos.scan_reach.replace(head.head_end);
         let result = self.measure_tabview_inner(head_index, head, limit, 0);
+        match &result {
+            Some(measure) => self.record_reach(measure.end),
+            None => self.record_reach(limit + 1),
+        }
+        let my_reach = self.memos.scan_reach.get();
+        self.memos.scan_reach.set(prev_reach.max(my_reach));
         self.memos
             .measure_guard
             .set(self.memos.measure_guard.get() - 1);
-        self.memos
-            .tabview_measure_memo
-            .borrow_mut()
-            .insert((head_index, limit, nested_in_tab), result.clone());
+        self.memos.tabview_measure_memo.borrow_mut().insert(
+            key,
+            CachedTabViewMeasure {
+                limit,
+                reach: my_reach,
+                result: result.clone(),
+            },
+        );
         result
     }
 
@@ -5078,6 +5164,10 @@ impl<'a, 't> Scanner<'a, 't> {
         measure: &mut Measure,
     ) -> Option<CloserTokenSpan> {
         if depth > MAX_SCAN_DEPTH {
+            return None;
+        }
+        if !self.has_tab_closer_in(start, limit) {
+            self.record_reach(limit + 1);
             return None;
         }
         let mut j = start;

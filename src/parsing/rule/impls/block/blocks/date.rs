@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::parsing::rule::impls::block::parser::parse_wikidot_attributes;
 use crate::tree::{DateItem, date_format_within_limits};
 use regex::Regex;
 use std::borrow::Cow;
@@ -50,7 +51,7 @@ pub const BLOCK_DATE: BlockRule = BlockRule {
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
-    _opener_start: usize,
+    opener_start: usize,
     flag_star: bool,
     flag_score: bool,
     in_head: bool,
@@ -62,22 +63,86 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy() && name != "date" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    let (leading_ws_count, first_non_ws_pos, is_empty_head) =
+        if parser.settings().layout.legacy() {
+            let source = parser.full_text().inner();
+            let (ws_count, non_ws_pos) =
+                wikidot_date_leading_whitespace(source, opener_start, name);
+            let empty_head = source
+                .get(non_ws_pos..)
+                .is_some_and(|rest| rest.starts_with("]]"));
+            (ws_count, non_ws_pos, empty_head)
+        } else {
+            (0, 0, false)
+        };
 
     let (value, mut arguments) =
         parser.get_head_name_map_wikidot_same_line_attrs(&BLOCK_DATE, in_head)?;
-    let value = if parser.settings().layout.legacy() {
-        wikidot_timestamp_value(value, &mut arguments)
-    } else {
-        value
-    };
-    if parser.settings().layout.legacy() && wikidot_blank_date_head(&value) {
-        return ok!(Elements::None);
-    }
-    // A format whose value evaluated to empty through raw inline markup keeps
-    // live's escape placeholders; its class serializes as `format_%FF<n>%FF`.
-    let authored_format = arguments
-        .take_explicit_empty_value("format")
-        .or_else(|| arguments.get("format"));
+    let (value, authored_format, timezone_count, arg_timezone) =
+        if parser.settings().layout.legacy() {
+            if is_empty_head {
+                return ok!(Elements::None);
+            }
+            if is_wikidot_numeric_timestamp(&value) {
+                let timestamp = arguments
+                    .take_explicit_empty_value("timestamp")
+                    .or_else(|| arguments.get("timestamp"));
+                let value = match timestamp {
+                    Some(ts) if ts.is_empty() => return ok!(Elements::None),
+                    Some(ts) => ts,
+                    None => value,
+                };
+                let authored_format = arguments
+                    .take_explicit_empty_value("format")
+                    .or_else(|| arguments.get("format"));
+                let timezone_count = arguments.count_key("tz");
+                let arg_timezone = arguments.get("tz");
+                (value, authored_format, timezone_count, arg_timezone)
+            } else if leading_ws_count < 2 {
+                return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
+            } else {
+                let head_end = parser.current().span.start;
+                let head_close_start = head_end.saturating_sub(2);
+                let raw_body = parser
+                    .full_text()
+                    .inner()
+                    .get(first_non_ws_pos..head_close_start)
+                    .unwrap_or("");
+                let stripped = strip_wikidot_comments(raw_body);
+                if stripped.contains('\n') || stripped.contains('\r') {
+                    return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
+                }
+                let mut head_args = parse_wikidot_attributes(&stripped);
+                let timestamp = head_args
+                    .take_explicit_empty_value("timestamp")
+                    .or_else(|| head_args.get("timestamp"));
+                let Some(timestamp) = timestamp.filter(|ts| !ts.is_empty()) else {
+                    return ok!(Elements::None);
+                };
+                let authored_format = head_args
+                    .take_explicit_empty_value("format")
+                    .or_else(|| head_args.get("format"))
+                    .map(|fmt| Cow::Owned(fmt.into_owned()));
+                let timezone_count = head_args.count_key("tz");
+                let arg_timezone =
+                    head_args.get("tz").map(|tz| Cow::Owned(tz.into_owned()));
+                (
+                    Cow::Owned(timestamp.into_owned()),
+                    authored_format,
+                    timezone_count,
+                    arg_timezone,
+                )
+            }
+        } else {
+            // A format whose value evaluated to empty through raw inline markup keeps
+            // live's escape placeholders; its class serializes as `format_%FF<n>%FF`.
+            let authored_format = arguments
+                .take_explicit_empty_value("format")
+                .or_else(|| arguments.get("format"));
+            let timezone_count = arguments.count_key("tz");
+            let arg_timezone = arguments.get("tz");
+            (value, authored_format, timezone_count, arg_timezone)
+        };
     let (format, ago_hover) = split_ago_hover_format(authored_format.clone());
     // Live Wikidot keeps an authored |agohover suffix inside the format class
     // string verbatim and ignores a hover attribute, so the Wikidot layout
@@ -90,14 +155,8 @@ fn parse_fn<'r, 't>(
             arguments.get("hover").as_deref() == Some("true") || ago_hover,
         )
     };
-    let timezone_count = arguments.count_key("tz");
-    let arg_timezone = arguments.get("tz");
 
-    if parser.settings().layout.legacy()
-        && (value.starts_with('+')
-            || (value.parse::<i128>().is_err()
-                && saturate_long_unix_timestamp(&value).is_none()))
-    {
+    if parser.settings().layout.legacy() && !is_wikidot_numeric_timestamp(&value) {
         return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
     }
 
@@ -131,43 +190,55 @@ fn parse_fn<'r, 't>(
     })
 }
 
-fn wikidot_timestamp_value<'t>(
-    value: Cow<'t, str>,
-    arguments: &mut Arguments<'t>,
-) -> Cow<'t, str> {
-    if let Some(timestamp) = arguments.get("timestamp") {
-        return timestamp;
+fn wikidot_date_leading_whitespace(
+    source: &str,
+    opener_start: usize,
+    name: &str,
+) -> (usize, usize) {
+    let mut pos = opener_start + 2 + name.len();
+    let bytes = source.as_bytes();
+    let mut ws_count = 0usize;
+    while pos < bytes.len() {
+        if source[pos..].starts_with("[!--") {
+            if let Some(end) = source[pos + 4..].find("--]") {
+                pos += 4 + end + 3;
+                continue;
+            }
+            break;
+        }
+        if matches!(bytes[pos], b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
+            ws_count += 1;
+            pos += 1;
+            continue;
+        }
+        break;
     }
-
-    if let Some(assignment) = value.strip_prefix("timestamp=") {
-        let assignment = strip_assignment_quotes(assignment);
-        return Cow::Owned(assignment.to_owned());
-    }
-
-    value
+    (ws_count, pos)
 }
 
-fn strip_assignment_quotes(value: &str) -> &str {
-    if let Some(rest) = value.strip_prefix('"') {
-        return rest.strip_suffix('"').unwrap_or(value);
-    }
-
-    if let Some(rest) = value.strip_prefix('\'') {
-        return rest.strip_suffix('\'').unwrap_or(value);
-    }
-
-    value
+fn is_wikidot_numeric_timestamp(value: &str) -> bool {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn wikidot_blank_date_head(value: &str) -> bool {
-    if value.trim().is_empty() {
-        return true;
+fn strip_wikidot_comments(text: &str) -> Cow<'_, str> {
+    if !text.contains("[!--") {
+        return Cow::Borrowed(text);
     }
-    let key_end = value
-        .bytes()
-        .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        .count();
-    key_end > 0 && value[key_end..].trim_start().starts_with('=')
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[!--") {
+        out.push_str(&rest[..start]);
+        let after_open = &rest[start + 4..];
+        if let Some(end) = after_open.find("--]") {
+            rest = &after_open[end + 3..];
+        } else {
+            out.push_str(&rest[start..]);
+            return Cow::Owned(out);
+        }
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
 }
 
 fn filter_supported_format<'t>(format: Option<Cow<'t, str>>) -> Option<Cow<'t, str>> {
@@ -589,6 +660,59 @@ fn date_block_rejects_conflicting_parsed_and_argument_timezones() {
             .any(|error| error.kind() == ParseErrorKind::BlockMalformedArguments),
         "{errors:?}",
     );
+}
+
+#[test]
+fn wikidot_date_head_distinguishes_single_vs_double_leading_whitespace() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |input: &str| {
+        let tokenization = crate::tokenize(input);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body
+    };
+
+    for (input, expected) in [
+        (
+            "[[date timestamp=\"1700000000\"]]",
+            "<p>[[date timestamp=&quot;1700000000&quot;]]</p>",
+        ),
+        (
+            "[[date  timestamp=\"1700000000\"]]",
+            "<p><span class=\"odate time_1700000000\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date  format=\"%Y\" timestamp=\"1700000000\"]]",
+            "<p><span class=\"odate time_1700000000 format_%25Y\">14 Nov 2023 22:13</span></p>",
+        ),
+        ("[[date  foo]]", ""),
+        ("[[date foo]]", "<p>[[date foo]]</p>"),
+        ("[[date  foo bar]]", ""),
+        ("[[date  +100]]", ""),
+        ("[[date +100]]", "<p>[[date +100]]</p>"),
+        ("[[date  format=\"%Y\"]]", ""),
+        (
+            "[[date format=\"%Y\"]]",
+            "<p>[[date format=&quot;%Y&quot;]]</p>",
+        ),
+        ("[[date ]]", ""),
+        ("[[date  ]]", ""),
+        ("[[date  foo\nbar]]", "<p>[[date foo<br />\nbar]]</p>"),
+        (
+            "[[date [!--x--] timestamp=\"0\"]]",
+            "<p><span class=\"odate time_0\">01 Jan 1970 00:00</span></p>",
+        ),
+        (
+            "[[date [!--x--]timestamp=\"0\"]]",
+            "<p>[[date timestamp=&quot;0&quot;]]</p>",
+        ),
+        ("[[date [!--x--] foo]]", ""),
+        ("[[date [!--x--]foo]]", "<p>[[date foo]]</p>"),
+    ] {
+        assert_eq!(render(input), expected, "{input:?}");
+    }
 }
 
 #[test]

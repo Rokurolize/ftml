@@ -1006,4 +1006,65 @@ mod tests {
                 .contains("html-block-iframe"),
         );
     }
+
+    #[test]
+    fn wikidot_html_crossing_earlier_code_and_form_blocks() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            (
+                tree.html_blocks.len(),
+                crate::render::html::HtmlRender
+                    .render(&tree, &page_info, &settings)
+                    .body,
+            )
+        };
+
+        let (blocks, html) = render("[[html]]\n[[code]]\n[[/html]]\n**bold**\n[[/code]]");
+        assert_eq!(blocks, 0, "{html}");
+        assert_eq!(
+            html,
+            "<p>[[html]]</p><div class=\"code\">\n<pre><code>[[/html]]\n**bold**</code></pre></div>",
+        );
+
+        let (blocks, html) = render("[[html]]\n[[form]]\n[[/html]]\n**bold**\n[[/form]]");
+        assert_eq!(blocks, 0, "{html}");
+        assert_eq!(
+            html,
+            "<p>[[html]]<br />\n<span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/html]]</span><br />\n<span style=\"white-space: pre-wrap;\">**bold**</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+        );
+
+        let (blocks, html) = render("[[html]]\n[[FORM]]\n[[/html]]\n**bold**\n[[/FORM]]");
+        assert_eq!(blocks, 0, "{html}");
+        assert_eq!(
+            html,
+            "<p>[[html]]<br />\n<span style=\"white-space: pre-wrap;\">[[FORM]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/html]]</span><br />\n<span style=\"white-space: pre-wrap;\">**bold**</span><br />\n<span style=\"white-space: pre-wrap;\">[[/FORM]]</span></p>",
+        );
+
+        let (blocks, html) =
+            render("[[html]]\n[[form]]\n[[code]]\n[[/form]]\n[[/html]]\n[[/code]]");
+        assert_eq!(blocks, 0, "{html}");
+        assert_eq!(
+            html,
+            "<p>[[html]]<br />\n[[form]]</p><div class=\"code\">\n<pre><code>[[/form]]\n[[/html]]</code></pre></div>",
+        );
+
+        let (blocks, html) =
+            render("[[html]]\n[[code]]\n[[/html]]\n**bold**\n[[/code]]\n[[/html]]");
+        assert_eq!(blocks, 1, "{html}");
+        assert!(!html.contains("<strong>"), "{html}");
+        assert!(!html.contains("[[/code]]"), "{html}");
+
+        let (blocks, html) = render("[[html]]\n[[code]]\n[[/html]]\n**bold**");
+        assert_eq!(blocks, 1, "{html}");
+        assert!(html.contains("<strong>bold</strong>"), "{html}");
+
+        let (blocks, html) = render("[[html]]\n[[form]]\n[[/html]]\n**bold**");
+        assert_eq!(blocks, 1, "{html}");
+        assert!(html.contains("<strong>bold</strong>"), "{html}");
+    }
 }

@@ -148,5 +148,9 @@ mod tests {
             render("[[form]]\n[[#if 1 | a | b]]\n[[/form]]"),
             "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[#if&#32;1&#32;|&#32;a&#32;|&#32;b]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
         );
+        assert_eq!(
+            render("[[form]]\n[[code]]\n[[/form]]\n**bold**\n[[/code]]"),
+            "<p>[[form]]</p><div class=\"code\">\n<pre><code>[[/form]]\n**bold**</code></pre></div>",
+        );
     }
 }

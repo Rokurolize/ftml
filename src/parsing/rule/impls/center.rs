@@ -800,8 +800,12 @@ fn try_consume_fn<'r, 't>(
             unreachable!("center rule always creates one container");
         };
         if let Some(div_index) = paragraph.elements().iter().position(|element| {
-            matches!(element, Element::Container(container) if container.ctype() == ContainerType::Div)
-                || matches!(element, Element::Collapsible { .. })
+            matches!(
+                element,
+                Element::Container(container)
+                    if matches!(container.ctype(), ContainerType::Div | ContainerType::Note)
+            )
+                || matches!(element, Element::Collapsible { .. } | Element::Table(_))
                 || matches!(
                     element,
                     Element::Image {
@@ -1071,6 +1075,38 @@ mod tests {
         assert_eq!(
             unaligned,
             "<p style=\"text-align: center;\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_center_line_splits_note_div_and_table_openers_out_of_paragraph() {
+        assert_eq!(
+            render_wikidot("= [[div]]\nx\n[[/div]]"),
+            "<p style=\"text-align: center;\"></p><div><p>x</p></div>",
+        );
+        assert_eq!(
+            render_wikidot("= [[note]]\nx\n[[/note]]"),
+            "<p style=\"text-align: center;\"></p><div class=\"wiki-note\"><p>x</p></div>",
+        );
+        assert_eq!(
+            render_wikidot("= a [[note]]\nx\n[[/note]]"),
+            "<p style=\"text-align: center;\">a</p><div class=\"wiki-note\"><p>x</p></div>",
+        );
+        assert_eq!(
+            render_wikidot("= [[note]]\nx\n\ny\n[[/note]]"),
+            "<p style=\"text-align: center;\"></p><div class=\"wiki-note\"><p>x</p><p>y</p></div>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "= [[table]]\n[[row]]\n[[cell]]\nx\n[[/cell]]\n[[/row]]\n[[/table]]"
+            ),
+            "<p style=\"text-align: center;\"></p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "= a [[table]]\n[[row]]\n[[cell]]\nx\n[[/cell]]\n[[/row]]\n[[/table]]"
+            ),
+            "<p style=\"text-align: center;\">a</p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
         );
     }
 }

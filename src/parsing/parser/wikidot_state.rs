@@ -99,10 +99,11 @@ pub(super) struct WikidotState {
     div_body_depth: u16,
     exhibited_body_depth: u16,
     scored_div_body_depth: u16,
-    scored_div_direct: (u32, u16),
+    scored_div_direct_start: u32,
+    scored_div_direct_depth: u16,
     scored_span_body_depth: u16,
     span_body_depth: u16,
-    size_body_depth: u8,
+    size_body_depth: u16,
     anchor_body_depth: u16,
     bibliography_body_depth: u16,
     bibliography_parse_body_depth: u16,
@@ -132,7 +133,8 @@ impl Default for WikidotState {
             div_body_depth: 0,
             exhibited_body_depth: 0,
             scored_div_body_depth: 0,
-            scored_div_direct: (SCORED_DIV_DIRECT_INACTIVE, 0),
+            scored_div_direct_start: SCORED_DIV_DIRECT_INACTIVE,
+            scored_div_direct_depth: 0,
             scored_span_body_depth: 0,
             span_body_depth: 0,
             size_body_depth: 0,
@@ -392,24 +394,28 @@ impl Parser<'_, '_> {
         body_start: usize,
         boundary_depth: usize,
     ) -> (u32, u16) {
-        let saved = self.wikidot.scored_div_direct;
-        self.wikidot.scored_div_direct = (
-            u32::try_from(body_start).unwrap_or(SCORED_DIV_DIRECT_INACTIVE - 1),
-            boundary_depth.min(u16::MAX as usize) as u16,
+        let saved = (
+            self.wikidot.scored_div_direct_start,
+            self.wikidot.scored_div_direct_depth,
         );
+        self.wikidot.scored_div_direct_start =
+            u32::try_from(body_start).unwrap_or(SCORED_DIV_DIRECT_INACTIVE - 1);
+        self.wikidot.scored_div_direct_depth =
+            boundary_depth.min(u16::MAX as usize) as u16;
         saved
     }
 
     #[inline]
     pub(crate) fn leave_wikidot_scored_div_direct_body(&mut self, saved: (u32, u16)) {
-        self.wikidot.scored_div_direct = saved;
+        self.wikidot.scored_div_direct_start = saved.0;
+        self.wikidot.scored_div_direct_depth = saved.1;
     }
 
     pub(crate) fn wikidot_scored_div_first_line_suppresses_at(&self, pos: usize) -> bool {
         if !self.settings().layout.legacy() || self.discarding_hidden_body() {
             return false;
         }
-        let (body_start, _) = self.wikidot.scored_div_direct;
+        let body_start = self.wikidot.scored_div_direct_start;
         if body_start == SCORED_DIV_DIRECT_INACTIVE {
             return false;
         }
@@ -430,11 +436,12 @@ impl Parser<'_, '_> {
         if !self.settings().layout.legacy() || self.discarding_hidden_body() {
             return false;
         }
-        let (body_start, boundary_depth) = self.wikidot.scored_div_direct;
+        let body_start = self.wikidot.scored_div_direct_start;
         if body_start == SCORED_DIV_DIRECT_INACTIVE {
             return false;
         }
-        self.body_end_boundary_depth() == boundary_depth as usize + 1
+        self.body_end_boundary_depth()
+            == self.wikidot.scored_div_direct_depth as usize + 1
     }
 
     #[inline]
@@ -483,7 +490,7 @@ impl Parser<'_, '_> {
     }
 
     #[inline]
-    pub(crate) fn wikidot_size_body_depth(&self) -> u8 {
+    pub(crate) fn wikidot_size_body_depth(&self) -> u16 {
         self.wikidot.size_body_depth
     }
 
@@ -748,7 +755,7 @@ impl Parser<'_, '_> {
                 .push(self.wikidot_span_body_depth());
             cache
                 .advanced_cell_size_depths
-                .push(self.wikidot_size_body_depth().into());
+                .push(self.wikidot_size_body_depth());
         } else {
             cache.advanced_cell_span_depths.pop();
             cache.advanced_cell_size_depths.pop();
@@ -772,7 +779,7 @@ impl Parser<'_, '_> {
         cache
             .advanced_cell_size_depths
             .last()
-            .is_some_and(|depth| u16::from(self.wikidot_size_body_depth()) > *depth)
+            .is_some_and(|depth| self.wikidot_size_body_depth() > *depth)
     }
 
     pub(crate) fn arm_wikidot_advanced_cell_paragraph(&mut self) {

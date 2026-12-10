@@ -1503,6 +1503,9 @@ where
     let element = if scored_close && normalized.eq_ignore_ascii_case("span") {
         Element::Text(close_source_cow.clone())
     } else if normalized.eq_ignore_ascii_case("size") {
+        if scored_close || !parser.in_wikidot_size_body() {
+            return Ok(None);
+        }
         Element::Partial(PartialElement::InlineSizeClose(close_source_cow.clone()))
     } else if normalized.eq_ignore_ascii_case("span") {
         Element::Partial(PartialElement::InlineSpanClose(close_source_cow.clone()))

@@ -107,12 +107,16 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
     let spec_comments = iftags_spec_comment_starts(text);
     let code_closer_comments = code_closer_comment_starts(text);
     let module_head_comments = module_head_comment_starts(text);
+    let code_ends: BTreeSet<usize> = crate::wikidot_code::active_ranges(text)
+        .into_iter()
+        .map(|range| range.end)
+        .collect();
     let mut output = String::with_capacity(text.len());
     let mut copied_until = 0usize;
     let mut scan = 0usize;
     let mut removed = false;
     let mut seams: Vec<usize> = Vec::new();
-    let mut break_drops: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut break_drops: Vec<(std::ops::Range<usize>, &'static str)> = Vec::new();
 
     while let Some(relative_open) = text[scan..].find("[!--") {
         crate::work::record_work(1);
@@ -140,11 +144,21 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
             scan = close;
             continue;
         }
-        if leading_comment_remains_an_owner_barrier(text, open, &literal_regions) {
+        if leading_comment_remains_an_owner_barrier(
+            text,
+            open,
+            &literal_regions,
+            &code_ends,
+        ) {
             if line_remainder_splices(text, close, &literal_regions, &block_name_comments)
                 && let Some(drop) = line_start_break_drop(text, open)
             {
-                break_drops.push(drop);
+                let replacement = if code_ends.contains(&drop.start) {
+                    " "
+                } else {
+                    ""
+                };
+                break_drops.push((drop, replacement));
             }
             scan = close;
             continue;
@@ -623,11 +637,11 @@ fn push_copied_range(
     output: &mut String,
     text: &str,
     range: std::ops::Range<usize>,
-    break_drops: &[std::ops::Range<usize>],
+    break_drops: &[(std::ops::Range<usize>, &'static str)],
     barriers: &[usize],
 ) {
     let mut cursor = range.start;
-    for drop in break_drops {
+    for (drop, replacement) in break_drops {
         crate::work::record_work(1);
         if drop.end <= cursor {
             continue;
@@ -637,6 +651,9 @@ fn push_copied_range(
         }
         if drop.start > cursor {
             push_slice_with_barriers(output, text, cursor..drop.start, barriers);
+        }
+        if !replacement.is_empty() {
+            output.push_str(replacement);
         }
         cursor = cursor.max(drop.end);
     }
@@ -723,6 +740,7 @@ fn leading_comment_remains_an_owner_barrier(
     source: &str,
     open: usize,
     literal_regions: &CommentLiteralRegions,
+    code_ends: &BTreeSet<usize>,
 ) -> bool {
     let mut line_start = source[..open].rfind('\n').map_or(0, |newline| newline + 1);
     if open
@@ -733,7 +751,7 @@ fn leading_comment_remains_an_owner_barrier(
     }
     if !source[line_start..open]
         .bytes()
-        .all(|byte| matches!(byte, b' ' | b'\t' | b'\0'))
+        .all(|byte| matches!(byte, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\0'))
     {
         return false;
     }
@@ -750,9 +768,14 @@ fn leading_comment_remains_an_owner_barrier(
         return true;
     };
     let rest = &source[close..];
-    !["====", "~~~~", "----"]
+    if ["====", "~~~~", "----"]
         .iter()
         .any(|marker| rest.starts_with(marker))
+    {
+        return line_start_break_drop(source, open)
+            .is_some_and(|drop| code_ends.contains(&drop.start));
+    }
+    true
 }
 
 fn code_closer_comment_starts(source: &str) -> BTreeSet<usize> {
@@ -1273,5 +1296,90 @@ mod tests {
         assert_eq!(code_count, 1);
         assert_eq!(error_count, 0);
         assert!(html.contains("A[!--kept--]B"), "{html}");
+    }
+
+    #[test]
+    fn control_whitespace_before_comment_preserves_paragraph_line_break() {
+        for source in [
+            "a\n\u{000b}[!--c--]\nb",
+            "a\n\u{000c}[!--c--]\nb",
+            "a\n\u{000b} [!--c--]\nb",
+            "a\n \u{000b}[!--c--]\nb",
+            "a\n\u{000b}[!--c--] \nb",
+            "a\n\u{000b}[!--c1--][!--c2--]\nb",
+            "a\n\u{000b}[!--c\nd--]\nb",
+        ] {
+            let (_, html) = preprocess_and_render(source);
+            assert_eq!(html, "<p>a<br />\n<br />\nb</p>", "{source:?}");
+        }
+
+        let (_, html) = preprocess_and_render("a\n\u{000b}[!--c--]");
+        assert_eq!(html, "<p>a<br /></p>");
+
+        let (_, html) = preprocess_and_render("\u{000b}[!--c--]\nb");
+        assert_eq!(html, "<p><br />\nb</p>");
+
+        for control in ["a\n\u{000b}\nb", "a\n\u{000c}\nb"] {
+            let (_, html) = preprocess_and_render(control);
+            assert_eq!(html, "<p>a</p><p>b</p>", "{control:?}");
+        }
+    }
+
+    #[test]
+    fn post_code_comment_with_trailing_residue_preserves_code_block() {
+        for (source, expected) in [
+            (
+                "[[code]]r[[/code]]\n[!--x--] z\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\nz<br />\nb",
+            ),
+            (
+                "[[code]]r[[/code]]\n[!--x--]--]\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\n&#8212;]<br />\nb",
+            ),
+            (
+                "[[code]]\nr\n[[/code]]\n[!--x--] z\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\nz<br />\nb",
+            ),
+            (
+                "[[code]]r[[/code]]\r\n[!--x--] z\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\nz<br />\nb",
+            ),
+            (
+                "[[code]]r[[/code]]\n[!--x--][!--y--] z\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\nz<br />\nb",
+            ),
+            (
+                "[[code]]r[[/code]]\n[!--x--]\n[!--y--] z\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\nz<br />\nb",
+            ),
+            (
+                "[[code]]r[[/code]]\n[!--x--]----\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\n&#8212;&#8212;<br />\nb",
+            ),
+            (
+                "[[code]]r[[/code]]\n[!--x--]====\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\n====<br />\nb",
+            ),
+            (
+                "[[code]]r[[/code]]\n[!--x--]~~~~\nb",
+                "<div class=\"code\">\n<pre><code>r</code></pre></div>\n~~~~<br />\nb",
+            ),
+            (
+                "[[code]]\n[[code]]i[[/code]]\n[[/code]]\n[!--x--] z\nb",
+                "<div class=\"code\">\n<pre><code>[[code]]i[[/code]]</code></pre></div>\nz<br />\nb",
+            ),
+        ] {
+            let (_, html) = preprocess_and_render(source);
+            assert_eq!(html, expected, "{source:?}");
+        }
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut preprocessed = "[[code]]r[[/code]][!--x--] z\nb".to_owned();
+        crate::preprocess_for_layout(&mut preprocessed, Layout::Wikidot);
+        let tokenization = crate::tokenize(&preprocessed);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(html, "<p>[[code]]r[[/code]] z<br />\nb</p>");
     }
 }

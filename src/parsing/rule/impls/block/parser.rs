@@ -467,10 +467,41 @@ fn protected_span_end(
 ) -> Option<usize> {
     match tokens.get(start)?.token {
         Token::Raw => {
+            if tokens.get(start + 1).is_some_and(|next| {
+                next.token == Token::Raw
+                    && tokens[start].span.end == next.span.start
+                    && source.as_bytes().get(next.span.end) == Some(&b'<')
+            }) {
+                let angle_start = tokens[start + 1].span.end - 1;
+                let bytes = source.as_bytes();
+                let body_start = angle_start + 2;
+                let line_end = bytes[body_start..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(bytes.len(), |rel| body_start + rel);
+                if let Some(rel_close) = bytes[body_start..line_end]
+                    .windows(2)
+                    .position(|window| window == b">@")
+                {
+                    let angle_end = body_start + rel_close + 2;
+                    let mut next = start + 2;
+                    while next < tokens.len() && tokens[next].span.start < angle_end {
+                        next += 1;
+                    }
+                    return Some(next);
+                }
+            }
             let mut i = start + 1;
             while i < tokens.len() {
                 match tokens[i].token {
                     Token::Raw => return Some(i + 1),
+                    Token::LineBreak
+                        if tokens
+                            .get(i + 1)
+                            .is_some_and(|next| next.token == Token::Raw) =>
+                    {
+                        return Some(i + 2);
+                    }
                     Token::LineBreak | Token::ParagraphBreak => return None,
                     _ => i += 1,
                 }
@@ -482,6 +513,15 @@ fn protected_span_end(
             while i < tokens.len() {
                 match tokens[i].token {
                     Token::RightRaw => return Some(i + 1),
+                    Token::Quote
+                        if tokens[i].slice == ">"
+                            && tokens.get(i + 1).is_some_and(|next| {
+                                next.token == Token::Raw
+                                    && tokens[i].span.end == next.span.start
+                            }) =>
+                    {
+                        return Some(i + 2);
+                    }
                     Token::LineBreak | Token::ParagraphBreak => return None,
                     _ => i += 1,
                 }

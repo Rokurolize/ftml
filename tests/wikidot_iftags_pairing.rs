@@ -416,3 +416,62 @@ fn refcorr115_comment_slicing_and_opaque_shielding() {
         "<hr>\n<hr>"
     );
 }
+
+#[test]
+fn issue_2050_iftags_closer_inside_angle_and_raw_spans_is_shielded() {
+    for (source, expected) in [
+        (
+            "[[iftags zz]]a@<x[[/iftags]]y>@b",
+            "<p>[[iftags zz]]a<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>b</p>",
+        ),
+        ("[[iftags zz]]a@<x[[/iftags]]y>@b[[/iftags]]c", "<p>c</p>"),
+        (
+            "[[iftags zz]]a@@<x[[/iftags]]y>@b",
+            "<p>[[iftags zz]]a@<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>b</p>",
+        ),
+        (
+            "[[iftags zz]]a@@@<x[[/iftags]]y>@b",
+            "<p>[[iftags zz]]a@@<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>b</p>",
+        ),
+        ("[[iftags zz]]a@@@<x[[/iftags]]y>@b[[/iftags]]c", "<p>c</p>"),
+        (
+            "[[iftags zz]]a@@@@<x[[/iftags]]y>@b",
+            "<p>[[iftags zz]]a@@@<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>b</p>",
+        ),
+        (
+            "[[iftags zz]]a@@@@<x[[/iftags]]y>@b@@c",
+            "<p>[[iftags zz]]a@@@<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>b@@c</p>",
+        ),
+        (
+            "[[iftags zz]]a@<>@@<x[[/iftags]]y>@b",
+            "<p>[[iftags zz]]a<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>b</p>",
+        ),
+        (
+            "[[iftags zz]]a@<1>@@<x[[/iftags]]y>@b[[/iftags]]c",
+            "<p>c</p>",
+        ),
+        (
+            "[[iftags zz]]a@<x[[/iftags]]y>@@b",
+            "<p>[[iftags zz]]a<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>@b</p>",
+        ),
+        (
+            "[[iftags -zz]]a@<x[[/iftags]]y>@@b",
+            "<p>[[iftags -zz]]a<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>@b</p>",
+        ),
+        (
+            "[[iftags -zz]]a@@@<x[[/iftags]]y>@b[[/iftags]]c",
+            "<p>a@@<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>bc</p>",
+        ),
+        (
+            "[[iftags zz]]a@@x[[/iftags]]y\n@@b",
+            "<p>[[iftags zz]]a<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span> b</p>",
+        ),
+        ("[[iftags zz]]a@@x[[/iftags]]y\n@@b[[/iftags]]c", "<p>c</p>"),
+    ] {
+        assert_eq!(
+            render_html(source, Layout::Wikidot, Vec::new()),
+            expected,
+            "source: {source:?}",
+        );
+    }
+}

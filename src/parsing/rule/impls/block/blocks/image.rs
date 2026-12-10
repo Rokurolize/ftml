@@ -296,9 +296,12 @@ fn scan_wikidot_crossline_raws(text: &str) -> CrosslineRawScan {
     }
 }
 
-fn raw_image_head<'t>(
-    parser: &mut Parser<'_, 't>,
-) -> Option<(Cow<'t, str>, Arguments<'t>)> {
+fn raw_image_head<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<(Cow<'t, str>, Arguments<'t>)>
+where
+    'r: 't,
+{
     let text = parser.full_text().inner();
     let start = parser.current().span.start;
     let close = text[start..].find("]]")? + start;
@@ -311,8 +314,26 @@ fn raw_image_head<'t>(
         return None;
     }
     while parser.current().span.start < close {
-        if matches!(parser.current().token, Token::LeftComment | Token::InputEnd)
+        let current = parser.current();
+        if matches!(current.token, Token::LeftComment | Token::InputEnd)
             || crate::parsing::rule::impls::block::parser::wikidot_head_at_user(parser)
+        {
+            return None;
+        }
+        if parser.at_body_end_boundary() {
+            return None;
+        }
+        if crate::parsing::rule::impls::block::parser::wikidot_image_head_at_enclosing_inline_close(parser) {
+            return None;
+        }
+        if (current.token == Token::LeftBlock
+            && parser
+                .wikidot_block_pair_at_head_byte(current.span.start)
+                .is_some())
+            || (current.token == Token::LeftBlockEnd
+                && parser
+                    .wikidot_block_pair_at_closer_byte(current.span.start)
+                    .is_some())
         {
             return None;
         }

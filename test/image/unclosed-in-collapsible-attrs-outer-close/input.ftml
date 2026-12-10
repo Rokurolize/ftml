@@ -1,0 +1,4 @@
+[[collapsible show="a" hide="b"]]
+[[image https://example.com/a.png width="100px"
+[[/collapsible]]
+]]

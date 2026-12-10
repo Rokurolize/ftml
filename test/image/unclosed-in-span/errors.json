@@ -1,0 +1,20 @@
+[
+    {
+        "token": "left-block-end",
+        "rule": "block-image",
+        "span": [
+            43,
+            46
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            9,
+            11
+        ],
+        "kind": "no-rules-match"
+    }
+]

@@ -2862,4 +2862,64 @@ mod tests {
             "<p>[<span class=\"wiki-email\">moc.elpmaxe|a#moc.elpmaxe|a</span> ]</p>",
         );
     }
+
+    #[test]
+    fn wikidot_stray_size_closer_forms_local_path_single_link() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "[[/size]][[size 120%]]",
+                "<p>[<a href=\"/size]][[size\">120%</a>]</p>",
+            ),
+            (
+                "x[[/size]][[size 120%]]",
+                "<p>x[<a href=\"/size]][[size\">120%</a>]</p>",
+            ),
+            ("[[/size]] label]", "<p>[<a href=\"/size]]\">label</a></p>"),
+            (
+                "[[/size]]foo label]",
+                "<p>[<a href=\"/size]]foo\">label</a></p>",
+            ),
+            (
+                "[[/size_]][[size 120%]]",
+                "<p>[<a href=\"/size_]][[size\">120%</a>]</p>",
+            ),
+            (
+                "[[/SIZE]][[size 120%]]",
+                "<p>[<a href=\"/SIZE]][[size\">120%</a>]</p>",
+            ),
+            (
+                "[[size 120%]]a[[/size]][[/size]][[size 120%]]",
+                "<p><span style=\"font-size:120%;\">a</span>[<a href=\"/size]][[size\">120%</a>]</p>",
+            ),
+            (
+                "[[size bad]]a[[/size]] label]",
+                "<p>[[size bad]]a[<a href=\"/size]]\">label</a></p>",
+            ),
+            (
+                "[[/size]][[size 120%]]x[[/size]]",
+                "<p>[[/size]]<span style=\"font-size:120%;\">x</span></p>",
+            ),
+            (
+                "[[size 120%]]a[[/size]] label]",
+                "<p><span style=\"font-size:120%;\">a</span> label]</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source}");
+        }
+
+        let code_html =
+            render("[[code]]\n[[size 120%]]\n[[/code]]\n[[/size]][[size 120%]]");
+        assert!(
+            code_html.contains("[<a href=\"/size]][[size\">120%</a>]"),
+            "{code_html}",
+        );
+    }
 }

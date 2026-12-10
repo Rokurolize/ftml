@@ -474,6 +474,9 @@ fn parse_fn<'r, 't>(
             WikidotSizeShadowStatus::OutsideInvalid => malformed,
         };
         if structurally_closed && shadowed && !head_source.is_empty() {
+            if parser.in_wikidot_size_body() {
+                parser.enter_wikidot_size_body();
+            }
             return ok!(wikidot_shadow_size_open_elements(head_source));
         }
     }

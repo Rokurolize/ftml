@@ -109,6 +109,11 @@ fn parse_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if parser.settings().layout.legacy()
+        && wikidot_math_has_forbidden_latex(latex_source.as_ref())
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     if latex_source.is_empty() && !parser.settings().layout.legacy() {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -397,6 +402,55 @@ fn wikidot_unclosed_block_depth(source: &str, block_name: &str) -> usize {
     }
 
     depth
+}
+
+fn is_pcre_ascii_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+fn contains_forbidden_latex_command(bytes: &[u8]) -> bool {
+    const COMMANDS: [&[u8]; 2] = [b"include", b"input"];
+
+    for start in 0..bytes.len() {
+        if !bytes[start].eq_ignore_ascii_case(&b'i') {
+            continue;
+        }
+        let tail = &bytes[start..];
+        for command in COMMANDS {
+            if tail.len() > command.len()
+                && tail[..command.len()].eq_ignore_ascii_case(command)
+            {
+                let mut idx = command.len();
+                while idx < tail.len() && is_pcre_ascii_whitespace(tail[idx]) {
+                    idx += 1;
+                }
+                if tail.get(idx) == Some(&b'{') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn wikidot_math_has_forbidden_latex(body: &str) -> bool {
+    let mut masked = crate::wikidot_raw_escape::raw_escapes(body);
+    masked.extend(crate::wikidot_raw_escape::rawold_escapes(body));
+    if masked.is_empty() {
+        return contains_forbidden_latex_command(body.as_bytes());
+    }
+
+    masked.sort_unstable_by_key(|escape| (escape.start, escape.end));
+    let mut cursor = 0;
+    for escape in masked {
+        if escape.start > cursor
+            && contains_forbidden_latex_command(&body.as_bytes()[cursor..escape.start])
+        {
+            return true;
+        }
+        cursor = cursor.max(escape.end);
+    }
+    contains_forbidden_latex_command(&body.as_bytes()[cursor..])
 }
 
 pub(crate) fn wikidot_math_name(name: &str) -> bool {
@@ -920,6 +974,80 @@ mod tests {
         assert!(
             no_trailing_close_html.contains("[[math]]z[[/math]]"),
             "{no_trailing_close_html}",
+        );
+    }
+
+    #[test]
+    fn wikidot_math_rejects_forbidden_include_and_input_commands() {
+        let rejected = [
+            "[[math]]\n\\include{x}\n[[/math]]",
+            "[[math]]\n\\input{x}\n[[/math]]",
+            "[[math]]\n\\INCLUDE{x}\n[[/math]]",
+            "[[math]]\n\\InPuT{x}\n[[/math]]",
+            "[[math]]\nx \\include{x} y\n[[/math]]",
+            "[[math]]\n\\include {x}\n[[/math]]",
+            "[[math]]\n\\include\t{x}\n[[/math]]",
+            "[[math]]\n\\include\n{x}\n[[/math]]",
+            "[[math]]\n\\include\x0b{x}\n[[/math]]",
+            "[[math]]\n\\include\x0c{x}\n[[/math]]",
+            "[[math]]\ninclude{x}\n[[/math]]",
+            "[[math]]\ninput{x}\n[[/math]]",
+            "[[math]]\nfoo_include{x}\n[[/math]]",
+            "[[math]]\n@@x@@ \\include{y}\n[[/math]]",
+            "[[math eq1]]\n\\include{x}\n[[/math]]",
+        ];
+        for source in rejected {
+            let (html, errors) = render_wikidot(source);
+            assert!(
+                !errors.is_empty(),
+                "expected parse error for {source:?}, got none ({html})"
+            );
+            assert!(
+                !html.contains("math-equation"),
+                "forbidden math block must not render equation for {source:?}: {html}"
+            );
+            assert!(
+                !html.contains("equation-number"),
+                "forbidden math block must not emit equation number for {source:?}: {html}"
+            );
+        }
+    }
+
+    #[test]
+    fn wikidot_math_allows_non_command_include_input_and_inline_math() {
+        let allowed_blocks = [
+            "[[math]]\ninclude x\n[[/math]]",
+            "[[math]]\ninput x\n[[/math]]",
+            "[[math]]\ninclude\u{00a0}{x}\n[[/math]]",
+            "[[math include]]\nx + y\n[[/math]]",
+            "[[math]]\n@@include{x}@@\n[[/math]]",
+            "[[math]]\n``input{x}``\n[[/math]]",
+            "[[math]]\n@<include{x}>@\n[[/math]]",
+            "[[math]]\nin@@x@@clude{y}\n[[/math]]",
+        ];
+        for source in allowed_blocks {
+            let (html, errors) = render_wikidot(source);
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert_eq!(
+                html.matches("math-equation").count(),
+                1,
+                "{source:?}: {html}"
+            );
+        }
+
+        let (inline_html, inline_errors) = render_wikidot("[[$ \\include{x} $]]");
+        assert!(inline_errors.is_empty(), "{inline_errors:#?}");
+        assert!(
+            inline_html.contains(r#"<span class="math-inline">$\include{x}$</span>"#),
+            "{inline_html}"
+        );
+
+        let (wj_html, wj_errors) =
+            render(Layout::Wikijump, "[[math]]\n\\include{x}\n[[/math]]");
+        assert!(wj_errors.is_empty(), "{wj_errors:#?}");
+        assert!(
+            wj_html.contains(r#"class="wj-math wj-math-block""#),
+            "{wj_html}"
         );
     }
 }

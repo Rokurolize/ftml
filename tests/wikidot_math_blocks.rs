@@ -388,3 +388,33 @@ fn wikidot_math_environment_gate_matches_live_allowlist_and_counter() {
         )
     );
 }
+
+#[test]
+fn wikidot_math_rejects_latex_include_and_input_commands() {
+    for source in [
+        "[[math]]\n\\include{x}\n[[/math]]",
+        "[[math]]\n\\input{x}\n[[/math]]",
+        "[[math]]\n\\INCLUDE{x}\n[[/math]]",
+        "[[math]]\nx \\include{x} y\n[[/math]]",
+        "[[math]]\n\\include {x}\n[[/math]]",
+        "[[math]]\ninclude{x}\n[[/math]]",
+        "[[math]]\ninput\t{x}\n[[/math]]",
+    ] {
+        let (html, errors) = render(source);
+        assert!(!errors.is_empty(), "{source:?}: {html}");
+        assert!(!html.contains("math-equation"), "{source:?}: {html}");
+        assert!(!html.contains("equation-number"), "{source:?}: {html}");
+    }
+
+    let (html, errors) = render(concat!(
+        "[[math]]\ninclude x\n[[/math]]\n\n",
+        "[[math]]\ninput x\n[[/math]]\n\n",
+        "[[$ \\include{x} $]]",
+    ));
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert_eq!(html.matches("math-equation").count(), 2, "{html}");
+    assert!(
+        html.contains(r#"<span class="math-inline">$\include{x}$</span>"#),
+        "{html}"
+    );
+}

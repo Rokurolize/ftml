@@ -1933,7 +1933,7 @@ fn collect_math_ranges(
         }
         index += 1;
     }
-    if let Some(start) = active {
+    if !wikidot && let Some(start) = active {
         ranges.push(start..text.len());
     }
 }
@@ -2698,5 +2698,90 @@ fn wikidot_smart_quotes_handle_nested_and_adjacent_footnote_cases() {
         "wikidot smart quotes nested/adjacent",
         substitute_wikidot,
         &CASES,
+    );
+}
+
+#[test]
+fn wikidot_unclosed_code_html_and_math_do_not_suppress_quotes_or_guillemets() {
+    let render_wikidot = |input: &str| {
+        use crate::prelude::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+        let page_info = PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let mut pre = input.to_owned();
+        crate::preprocess_for_layout(&mut pre, settings.layout);
+        let tokens = crate::tokenize(&pre);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    assert_eq!(
+        render_wikidot("[[code]]\n``a'' `b' ,,c'' <<d>> -- ... 1 000"),
+        "<p>[[code]]<br />\n&#8220;a&#8221; &#8216;b&#8217; &#8222;c&#8221; &#171;d&#187; &#8212; &#8230; 1&#160;000</p>",
+    );
+    assert_eq!(
+        render_wikidot("[[html]]\n``a'' <<d>>"),
+        "<p>[[html]]<br />\n&#8220;a&#8221; &#171;d&#187;</p>",
+    );
+    assert_eq!(
+        render_wikidot("[[math]]\n``a'' <<d>>"),
+        "<p>[[math]]<br />\n&#8220;a&#8221; &#171;d&#187;</p>",
+    );
+    assert_eq!(
+        render_wikidot("[[math label1]]\n``a'' <<d>>"),
+        "<p>[[math label1]]<br />\n&#8220;a&#8221; &#171;d&#187;</p>",
+    );
+    assert_eq!(
+        render_wikidot("[[code]]\n``a''\n[[/div]]\n``b''"),
+        "<p>[[code]]<br />\n&#8220;a&#8221;<br />\n[[/div]]<br />\n&#8220;b&#8221;</p>",
+    );
+    assert_eq!(
+        render_wikidot("> [[code]]\n> ``a'' <<d>>\noutside"),
+        "<blockquote><p>[[code]]<br />\n&#8220;a&#8221; &#171;d&#187;</p></blockquote><p>outside</p>",
+    );
+
+    let closed_code = render_wikidot("[[code]]\n``a'' <<d>>\n[[/code]]\n``e'' <<f>>");
+    assert!(
+        closed_code.contains("<code>``a'' &lt;&lt;d&gt;&gt;</code>"),
+        "{closed_code}"
+    );
+    assert!(
+        closed_code.contains("&#8220;e&#8221; &#171;f&#187;"),
+        "{closed_code}"
+    );
+
+    let unclosed_html_then_code =
+        render_wikidot("[[html]]\n``a''\n[[code]]\n``b''\n[[/code]]\n``c''");
+    assert!(
+        unclosed_html_then_code.contains("&#8220;a&#8221;"),
+        "{unclosed_html_then_code}"
+    );
+    assert!(
+        unclosed_html_then_code.contains("<code>``b''</code>"),
+        "{unclosed_html_then_code}"
+    );
+    assert!(
+        unclosed_html_then_code.contains("&#8220;c&#8221;"),
+        "{unclosed_html_then_code}"
+    );
+
+    let unclosed_code_then_math =
+        render_wikidot("[[code]]\n``a''\n[[math]]\n``b'' <<e>>\n[[/math]]\n``c''");
+    assert!(
+        unclosed_code_then_math.contains("&#8220;a&#8221;"),
+        "{unclosed_code_then_math}"
+    );
+    assert!(
+        unclosed_code_then_math
+            .contains(r"\begin{equation} ``b'' &lt;&lt;e&gt;&gt; \end{equation}"),
+        "{unclosed_code_then_math}",
+    );
+    assert!(
+        unclosed_code_then_math.contains("&#8220;c&#8221;"),
+        "{unclosed_code_then_math}"
     );
 }

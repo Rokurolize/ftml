@@ -1816,4 +1816,63 @@ mod tests {
             ),
         );
     }
+
+    #[test]
+    fn wikidot_collapsible_empty_raw_span_labels_render_empty_links() {
+        for source in [
+            "[[collapsible show=\"@@@@\" hide=\"@@@@\"]]\nhi\n[[/collapsible]]",
+            "[[collapsible show=\"@@@@@\" hide=\"@@@@@@\"]]\nhi\n[[/collapsible]]",
+            "[[collapsible show=\"@@@@hi\" hide=\"hi@@@@\"]]\nhi\n[[/collapsible]]",
+            "[[collapsible show=\" @@@@ \" hide=\"@@@@ @@@@\"]]\nhi\n[[/collapsible]]",
+        ] {
+            let (html, _, errors) = render(source);
+            assert!(errors.is_empty(), "{source}: {errors:#?}");
+            assert_eq!(
+                html,
+                concat!(
+                    "<div class=\"collapsible-block\">",
+                    "<div class=\"collapsible-block-folded\">",
+                    "<a class=\"collapsible-block-link\" href=\"javascript:;\"></a>",
+                    "</div>",
+                    "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+                    "<div class=\"collapsible-block-unfolded-link\">",
+                    "<a class=\"collapsible-block-link\" href=\"javascript:;\"></a>",
+                    "</div>",
+                    "<div class=\"collapsible-block-content\"><p>hi</p></div>",
+                    "</div>",
+                    "</div>",
+                ),
+                "{source}",
+            );
+        }
+
+        let (only_show, _, errors) =
+            render("[[collapsible show=\"@@@@\"]]\nhi\n[[/collapsible]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            only_show.contains("<div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\"></a></div>"),
+            "{only_show}",
+        );
+        assert!(
+            only_show.contains("–&nbsp;hide&nbsp;block</a>"),
+            "{only_show}"
+        );
+
+        let (only_hide, _, errors) =
+            render("[[collapsible hide=\"@@@@\"]]\nhi\n[[/collapsible]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            only_hide.contains("+&nbsp;show&nbsp;block</a>"),
+            "{only_hide}"
+        );
+        assert!(
+            only_hide.contains("<div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\"></a></div>"),
+            "{only_hide}",
+        );
+
+        let (literal_three, _, errors) =
+            render("[[collapsible show=\"@@@\"]]\nhi\n[[/collapsible]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(literal_three.contains(">@@@</a>"), "{literal_three}");
+    }
 }

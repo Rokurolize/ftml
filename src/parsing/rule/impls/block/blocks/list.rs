@@ -3398,6 +3398,33 @@ fn segment_has_block_marker(segment: &[Element]) -> bool {
         .any(|element| matches!(element, Element::Text(text) if text.contains("[[")))
 }
 
+/// Whether an explicit `[[li]]` body segment opens with a literal inner
+/// `[[li...]]` marker. In PHP `ExplicitListParser`, an inner `[[li]]` while
+/// already inside an open item strips one trailing newline from the preceding
+/// chunk and stays literal, turning a blank-line gap into `<br />\n` rather
+/// than a new `<p>` paragraph.
+fn segment_starts_with_literal_li(segment: &[Element]) -> bool {
+    let mut prefix = String::new();
+    for element in segment {
+        match element {
+            Element::Text(text) => {
+                prefix.push_str(text);
+                if prefix.len() >= 5 {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    let lowered = prefix.to_ascii_lowercase();
+    let Some(rest) = lowered.strip_prefix("[[li") else {
+        return false;
+    };
+    rest.as_bytes()
+        .first()
+        .is_some_and(|byte| matches!(byte, b']' | b' ' | b'\t' | b'_'))
+}
+
 fn post_list_run_has_content(run: &[Element]) -> bool {
     run.iter().any(|element| match element {
         Element::LineBreak | Element::LineBreaks(_) => false,
@@ -4307,6 +4334,15 @@ fn assemble_wikidot_li_segments<'t>(
         if index > 0 && index < last_index && wikidot_li_segment_is_blank(&segment) {
             continue;
         }
+        if segment_is_inline_content(&segment)
+            && segment_starts_with_literal_li(&segment)
+            && let Some(prev) = kept.last_mut()
+            && segment_is_inline_content(prev)
+        {
+            prev.push(Element::LineBreak);
+            prev.extend(segment);
+            continue;
+        }
         kept.push(segment);
     }
     let mut joins: Vec<bool> = Vec::new();
@@ -4350,8 +4386,7 @@ fn assemble_wikidot_li_segments<'t>(
     let kept_last = kept.len().saturating_sub(1);
     for (index, segment) in kept.into_iter().enumerate() {
         // Live wraps every blank-separated inline segment after the first in a
-        // paragraph, with one space before it (`first <p>second</p>`), in the
-        // document-final chunk too (snapshot-107 explicit `[[li]]` bodies).
+        // paragraph in the document-final chunk too.
         let middle_inline =
             index > 0 && index < kept_last && segment_is_inline_content(&segment);
         let closing_paragraph = index == kept_last
@@ -4359,6 +4394,11 @@ fn assemble_wikidot_li_segments<'t>(
         let wrapped = middle_inline || closing_paragraph;
         if index > 0 && joins[index - 1] {
             elements.push(Element::LineBreak);
+        } else if index > 0 && !wrapped {
+            // Blank-line segment boundaries inside a flat-shell body are
+            // paragraph boundaries for the post-heading wrap below; the
+            // empty-text marker is consumed there and never renders.
+            elements.push(Element::Text(std::borrow::Cow::Borrowed("")));
         }
         if wrapped {
             elements.push(Element::Container(Container::new(
@@ -5543,6 +5583,48 @@ Alpha
 
         let ul_lower_close = render_wikidot("[[UL]]\n[[LI]]Case[[/LI]]\n[[/ul]]");
         assert_eq!(ul_lower_close, "<ul>\n<li>Case<br />\n");
+    }
+
+    #[test]
+    fn wikidot_li_blank_line_before_crossed_anchor_heading_keeps_paragraph() {
+        let html = render_wikidot(concat!(
+            "[[div]]\n",
+            "[[ul]]\n",
+            "[[li]]\n",
+            "x\n",
+            "[[a href=\"http://example.org\"]]\n",
+            "\n",
+            "[[a href=\"http://example.org\"]]\n",
+            "+ h[[/div]]\n",
+            "[[/a]]\n",
+            "[[/a]]\n",
+            "[[/li]]\n",
+            "[[/ul]]\n",
+            "[[/div]]",
+        ));
+        assert!(
+            html.contains(
+                "<p><a href=\"http://example.org\"></a></p>\n\
+                 <h1 id=\"toc0\"><a href=\"http://example.org\"><span>h</span></a></h1>"
+            ),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn wikidot_li_blank_line_before_literal_inner_li_joins_with_break() {
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a\n\n[[li]]b[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>a<br />\n[[li]]b</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a\n\n[[li]]b\n\nc[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>a<br />\n[[li]]b\n<p>c</p>\n</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a\n\n[[div]]b[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>a\n<p>[[div]]b</p>\n</li>\n</ul><br />\n",
+        );
     }
 
     #[test]

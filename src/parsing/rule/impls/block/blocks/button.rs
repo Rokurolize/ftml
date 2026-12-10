@@ -13,15 +13,19 @@
 use super::super::parser::wikidot_trim_argument_fragment;
 use super::prelude::*;
 use crate::parsing::discard_wikidot_controls;
-use crate::parsing::rule::impls::block::parser::parse_wikidot_attributes;
+use crate::parsing::rule::impls::block::parser::{
+    parse_wikidot_attributes, try_consume_wikidot_earlier_construct,
+};
 use crate::tree::{
     AttributeMap, StandaloneButton, StandaloneButtonAction, TagAlteration,
     WIKIDOT_BUTTON_ERROR_MARKER, is_safe_standalone_button_style,
 };
 use std::borrow::Cow;
 use std::mem;
+use std::ops::Range;
 
 const MAX_BUTTON_HEAD_BYTES: usize = 1024 * 1024;
+const WIKIDOT_TOKEN_SENTINEL: &str = "\u{E000}FTML_WIKIDOT_TOKEN\u{E000}";
 
 pub const BLOCK_BUTTON: BlockRule = BlockRule {
     kind: BlockKind::Button,
@@ -58,29 +62,49 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
     }
 
-    let scanned = super::scan_single_block_head(parser, |parser, _head| {
-        parser.settings().layout.legacy()
-    })?;
+    let legacy = parser.settings().layout.legacy();
+    let before_state = legacy.then(|| parser.get_mutable_state());
+    let scanned = match scan_button_head(parser, legacy) {
+        Ok(scanned) => scanned,
+        Err(err) => {
+            if let Some(state) = before_state {
+                parser.reset_mutable_state(state);
+            }
+            return Err(err);
+        }
+    };
     let trailing_bracket = scanned.trailing_bracket;
     let has_generated_input = scanned.has_generated_input;
+    let has_earlier_tokens = !scanned.earlier_token_ranges.is_empty();
     let head = &parser.full_text().inner()[scanned.head_range.clone()];
     if has_generated_input || head.len() > MAX_BUTTON_HEAD_BYTES {
+        if let Some(state) = before_state {
+            parser.reset_mutable_state(state);
+        }
         return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
     }
 
     let head = scanned.resolve_text(parser);
 
-    let legacy = parser.settings().layout.legacy();
     let element = match head {
-        Cow::Borrowed(head) => match parse_button_head(head, legacy) {
-            Some(ParsedButton::Active(button)) => Element::StandaloneButton(button),
-            Some(ParsedButton::Unknown(action)) => unknown_button_error(action, legacy),
-            Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(legacy),
-            None => {
-                return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
+        Cow::Borrowed(head) => {
+            match parse_button_head(head, legacy, has_earlier_tokens) {
+                Some(ParsedButton::Active(button)) => Element::StandaloneButton(button),
+                Some(ParsedButton::Unknown(action)) => {
+                    unknown_button_error(action, legacy)
+                }
+                Some(ParsedButton::MissingSetTagsText) => {
+                    missing_set_tags_text_error(legacy)
+                }
+                None => {
+                    if let Some(state) = before_state {
+                        parser.reset_mutable_state(state);
+                    }
+                    return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
+                }
             }
-        },
-        Cow::Owned(head) => match parse_button_head(&head, legacy) {
+        }
+        Cow::Owned(head) => match parse_button_head(&head, legacy, has_earlier_tokens) {
             Some(ParsedButton::Active(button)) => {
                 Element::StandaloneButton(button.to_owned())
             }
@@ -89,6 +113,9 @@ fn parse_fn<'r, 't>(
             }
             Some(ParsedButton::MissingSetTagsText) => missing_set_tags_text_error(legacy),
             None => {
+                if let Some(state) = before_state {
+                    parser.reset_mutable_state(state);
+                }
                 return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
             }
         },
@@ -102,7 +129,195 @@ fn parse_fn<'r, 't>(
     }
 }
 
-fn parse_button_head(head: &str, wikidot: bool) -> Option<ParsedButton<'_>> {
+struct ScannedButtonHead<'r, 't> {
+    head_range: Range<usize>,
+    trailing_bracket: bool,
+    has_generated_input: bool,
+    saw_seam: bool,
+    earlier_token_ranges: Vec<Range<usize>>,
+    head_probe: Parser<'r, 't>,
+}
+
+impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
+    fn resolve_text(mut self, parser: &Parser<'r, 't>) -> Cow<'t, str> {
+        let source = parser.full_text().inner();
+        if self.earlier_token_ranges.is_empty() {
+            let head = &source[self.head_range.clone()];
+            return if self.saw_seam {
+                crate::parsing::collect::collect_text_resolved_head(
+                    &mut self.head_probe,
+                    parser.rule(),
+                    self.head_range.end,
+                )
+                .unwrap_or(Cow::Borrowed(head))
+            } else {
+                Cow::Borrowed(head)
+            };
+        }
+
+        let mut out = String::with_capacity(self.head_range.len());
+        let mut cursor = self.head_range.start;
+        for range in self.earlier_token_ranges {
+            if range.start > cursor {
+                if self.saw_seam {
+                    while self.head_probe.current().span.start < cursor
+                        && self.head_probe.current().token != Token::InputEnd
+                    {
+                        let _ = self.head_probe.step();
+                    }
+                    let segment = crate::parsing::collect::collect_text_resolved_head(
+                        &mut self.head_probe,
+                        parser.rule(),
+                        range.start,
+                    )
+                    .unwrap_or(Cow::Borrowed(&source[cursor..range.start]));
+                    out.push_str(&segment);
+                } else {
+                    out.push_str(&source[cursor..range.start]);
+                }
+            }
+            out.push_str(WIKIDOT_TOKEN_SENTINEL);
+            cursor = range.end;
+        }
+        if cursor < self.head_range.end {
+            if self.saw_seam {
+                while self.head_probe.current().span.start < cursor
+                    && self.head_probe.current().token != Token::InputEnd
+                {
+                    let _ = self.head_probe.step();
+                }
+                let segment = crate::parsing::collect::collect_text_resolved_head(
+                    &mut self.head_probe,
+                    parser.rule(),
+                    self.head_range.end,
+                )
+                .unwrap_or(Cow::Borrowed(&source[cursor..self.head_range.end]));
+                out.push_str(&segment);
+            } else {
+                out.push_str(&source[cursor..self.head_range.end]);
+            }
+        }
+        Cow::Owned(out)
+    }
+}
+
+fn scan_button_head<'r: 't, 't>(
+    parser: &mut Parser<'r, 't>,
+    legacy: bool,
+) -> Result<ScannedButtonHead<'r, 't>, ParseError> {
+    let start = parser.current().span.start;
+    let head_probe = parser.clone();
+    let mut saw_seam = false;
+    let mut fused_bracket_close = false;
+    let mut has_generated_input = false;
+    let mut earlier_token_ranges = Vec::new();
+
+    loop {
+        let current = parser.current();
+        if current.token == Token::LeftComment {
+            let mut probe = parser.clone();
+            if let Ok(range) = crate::parsing::collect::consume_valid_comment(&mut probe)
+            {
+                saw_seam = true;
+                while parser.current().span.start < range.end
+                    && parser.current().token != Token::InputEnd
+                {
+                    parser.step()?;
+                }
+                continue;
+            }
+        }
+        if current.token == Token::LeftBlock
+            && let Some(segment) = crate::parsing::collect::iftags_segment_fused(parser)
+        {
+            saw_seam = true;
+            while parser.current().span.end <= segment.range.end
+                && parser.current().token != Token::InputEnd
+            {
+                if matches!(
+                    parser.current().token,
+                    Token::RuntimeText
+                        | Token::GeneratedPageLink
+                        | Token::GeneratedTagLinks
+                ) {
+                    has_generated_input = true;
+                }
+                parser.step()?;
+            }
+            if segment.fused_closer {
+                let completes = {
+                    let current = parser.current();
+                    current.span.start < segment.range.end
+                        && current.span.end > segment.range.end
+                        && matches!(
+                            parser.remaining().first(),
+                            Some(next)
+                                if next.token == Token::RightBracket
+                                    && next.span.start == segment.range.end + 1
+                        )
+                };
+                if completes {
+                    parser.step()?;
+                    fused_bracket_close = true;
+                }
+            }
+            continue;
+        }
+        if legacy {
+            let construct_start = current.span.start;
+            if try_consume_wikidot_earlier_construct(parser, false, true)? {
+                earlier_token_ranges.push(construct_start..parser.current().span.start);
+                continue;
+            }
+        }
+        let fused_bracket_close = std::mem::take(&mut fused_bracket_close)
+            && current.token == Token::RightBracket;
+        let trailing_bracket = if fused_bracket_close {
+            false
+        } else {
+            match current.token {
+                Token::RightBlock => false,
+                Token::RightLink if current.slice == "]]]" => true,
+                Token::RuntimeText
+                | Token::GeneratedPageLink
+                | Token::GeneratedTagLinks => {
+                    has_generated_input = true;
+                    parser.step()?;
+                    continue;
+                }
+                Token::LineBreak | Token::ParagraphBreak => {
+                    if legacy {
+                        parser.step()?;
+                        continue;
+                    }
+                    return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
+                }
+                Token::InputEnd => {
+                    return Err(parser.make_err(ParseErrorKind::EndOfInput));
+                }
+                _ => {
+                    parser.step()?;
+                    continue;
+                }
+            }
+        };
+
+        return Ok(ScannedButtonHead {
+            head_range: start..current.span.start,
+            trailing_bracket,
+            has_generated_input,
+            saw_seam,
+            earlier_token_ranges,
+            head_probe,
+        });
+    }
+}
+
+fn parse_button_head(
+    head: &str,
+    wikidot: bool,
+    has_earlier_tokens: bool,
+) -> Option<ParsedButton<'_>> {
     let head = if wikidot {
         head.trim_start_matches(is_wikidot_set_tags_separator)
     } else {
@@ -130,24 +345,23 @@ fn parse_button_head(head: &str, wikidot: bool) -> Option<ParsedButton<'_>> {
     let action = normalize_button_type(action);
 
     if action.as_ref() == "set-tags" {
-        return Some(parse_set_tags(tail, wikidot));
+        return Some(parse_set_tags(tail, wikidot, has_earlier_tokens));
     }
 
     let mut arguments = parse_wikidot_attributes(tail);
-    let label = wikidot_truthy(
-        arguments.get("text").map(|value| {
-            if wikidot {
-                discard_wikidot_controls(value)
-            } else {
-                value
-            }
-        }),
-        wikidot,
-    )
-    .unwrap_or_else(|| Cow::Borrowed(default_button_label(&action).unwrap_or("")));
-    let class = wikidot_truthy(arguments.get("class"), wikidot);
-    let style = wikidot_truthy(arguments.get("style"), wikidot)
-        .filter(|value| is_safe_standalone_button_style(value));
+    let label =
+        wikidot_button_attr(arguments.get("text"), wikidot, has_earlier_tokens, true)
+            .unwrap_or_else(|| {
+                Cow::Borrowed(default_button_label(&action).unwrap_or(""))
+            });
+    let class =
+        wikidot_button_attr(arguments.get("class"), wikidot, has_earlier_tokens, false);
+    let style =
+        wikidot_button_attr(arguments.get("style"), wikidot, has_earlier_tokens, false)
+            .filter(|value| {
+                (wikidot && has_earlier_tokens && value.is_empty())
+                    || is_safe_standalone_button_style(value)
+            });
 
     let action = match action.as_ref() {
         "edit" => StandaloneButtonAction::Edit,
@@ -178,7 +392,11 @@ fn parse_button_head(head: &str, wikidot: bool) -> Option<ParsedButton<'_>> {
     }))
 }
 
-fn parse_set_tags(mut tail: &str, wikidot: bool) -> ParsedButton<'_> {
+fn parse_set_tags(
+    mut tail: &str,
+    wikidot: bool,
+    has_earlier_tokens: bool,
+) -> ParsedButton<'_> {
     let mut alterations = Vec::new();
     loop {
         tail = if wikidot {
@@ -219,7 +437,11 @@ fn parse_set_tags(mut tail: &str, wikidot: bool) -> ParsedButton<'_> {
         let Some(raw_text) = arguments.get("text") else {
             return ParsedButton::MissingSetTagsText;
         };
-        let cleaned = discard_wikidot_controls(raw_text);
+        let cleaned = if has_earlier_tokens && raw_text.contains(WIKIDOT_TOKEN_SENTINEL) {
+            Cow::Borrowed("")
+        } else {
+            discard_wikidot_controls(raw_text)
+        };
         if cleaned.is_empty() || cleaned.as_ref() == "0" {
             Cow::Borrowed("")
         } else {
@@ -231,9 +453,14 @@ fn parse_set_tags(mut tail: &str, wikidot: bool) -> ParsedButton<'_> {
         };
         label
     };
-    let class = wikidot_truthy(arguments.get("class"), wikidot);
-    let style = wikidot_truthy(arguments.get("style"), wikidot)
-        .filter(|value| is_safe_standalone_button_style(value));
+    let class =
+        wikidot_button_attr(arguments.get("class"), wikidot, has_earlier_tokens, false);
+    let style =
+        wikidot_button_attr(arguments.get("style"), wikidot, has_earlier_tokens, false)
+            .filter(|value| {
+                (wikidot && has_earlier_tokens && value.is_empty())
+                    || is_safe_standalone_button_style(value)
+            });
     ParsedButton::Active(StandaloneButton {
         action: StandaloneButtonAction::SetTags(alterations),
         label,
@@ -317,6 +544,24 @@ fn nonempty(value: Option<Cow<'_, str>>) -> Option<Cow<'_, str>> {
 
 fn wikidot_truthy(value: Option<Cow<'_, str>>, wikidot: bool) -> Option<Cow<'_, str>> {
     nonempty(value).filter(|value| !(wikidot && value.as_ref() == "0"))
+}
+
+fn wikidot_button_attr<'t>(
+    value: Option<Cow<'t, str>>,
+    wikidot: bool,
+    has_earlier_tokens: bool,
+    discard_controls: bool,
+) -> Option<Cow<'t, str>> {
+    let value = value?;
+    if wikidot && has_earlier_tokens && value.contains(WIKIDOT_TOKEN_SENTINEL) {
+        return Some(Cow::Borrowed(""));
+    }
+    let value = if wikidot && discard_controls {
+        discard_wikidot_controls(value)
+    } else {
+        value
+    };
+    wikidot_truthy(Some(value), wikidot)
 }
 
 fn unknown_button_error<'t>(action: Cow<'t, str>, legacy: bool) -> Element<'t> {
@@ -1006,5 +1251,76 @@ mod tests {
             render_wikidot("[[div]]\nx [[button unknown]] y\n[[/div]]"),
             "<div><p>x</p>\n<div class=\"error-block\"><em>unknown</em> is not a valid button type</div>\ny</div>",
         );
+    }
+
+    #[test]
+    fn wikidot_button_earlier_rule_in_quoted_attributes_parity() {
+        let edit_empty = "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\"></a></p>";
+        for source in [
+            r#"[[button edit text="[[user alice]]"]]"#,
+            r#"[[button edit text="[[*user alice]]"]]"#,
+            r#"[[button edit text="[[date 1234567890]]"]]"#,
+            r#"[[button edit text="[[date 1234567890 format=\"%Y\"]]"]]"#,
+            r#"[[button edit text="[[iframe https://example.com]]"]]"#,
+            r#"[[button edit text="[[iframe https://example.com width=\"100\"]]"]]"#,
+            r#"[[button edit text="prefix [[user alice]] suffix"]]"#,
+            r#"[[button edit text="prefix [[date 1234567890]] suffix"]]"#,
+            r#"[[button edit text="[[span]]hi[[/span]]"]]"#,
+            r#"[[button edit text="[[span style=\"color:red\"]]hi[[/span]]"]]"#,
+            r#"[[button edit text="[[size 120%]]hi[[/size]]"]]"#,
+            r#"[[button edit text="[[[some-page]]]"]]"#,
+            r#"[[button edit text="@@foo@@"]]"#,
+            r#"[[button edit text="@<foo>@"]]"#,
+        ] {
+            assert_eq!(render_wikidot(source), edit_empty, "{source:?}");
+        }
+
+        assert_eq!(
+            render_wikidot(r#"[[button edit text="[[user alice]]" class="foo"]]"#),
+            "<p><a class=\"foo\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\"></a></p>",
+        );
+        assert_eq!(
+            render_wikidot(r#"[[button edit class="[[date 1234567890]]"]]"#),
+            "<p><a class href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">edit</a></p>",
+        );
+        assert_eq!(
+            render_wikidot(r#"[[button edit style="[[date 1234567890]]"]]"#),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\" style>edit</a></p>",
+        );
+        assert_eq!(
+            render_wikidot(r#"[[button set-tags text="[[user alice]]"]]"#),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.updateTagsByButton(event, &#39;&#39;)\"></a></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[button edit [[date 1234567890]] ]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">edit</a></p>",
+        );
+        assert_eq!(
+            render_wikidot(r#"[[button edit text="[[date 1234567890]]"]]]"#),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\"></a>]</p>",
+        );
+
+        // Unclosed outer button stays literal while the inner earlier construct renders.
+        let unclosed =
+            render_wikidot_allow_errors(r#"[[button edit text="[[user alice]]"]"#);
+        assert!(
+            unclosed
+                .starts_with("<p>[[button edit text=&quot;<span class=\"printuser\">"),
+            "{unclosed}"
+        );
+        assert!(unclosed.ends_with("&quot;]</p>"), "{unclosed}");
+
+        // Later rules ([[file]]) and invalid earlier rules ([[date abc]]) do not consume `]]`.
+        for source in [
+            r#"[[button edit text="[[file a.txt]]"]]"#,
+            r#"[[button edit text="[[date abc]]"]]"#,
+            r#"[[button edit text="[[iframe not-a-url]]"]]"#,
+        ] {
+            assert_eq!(
+                render_wikidot_allow_errors(source),
+                "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">edit</a>&quot;]]</p>",
+                "{source:?}",
+            );
+        }
     }
 }

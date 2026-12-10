@@ -30,7 +30,7 @@ pub fn render_standalone_button(ctx: &mut HtmlContext, button: &StandaloneButton
             "onclick" => &onclick,
         ));
         if let Some(style) = &button.style
-            && is_safe_standalone_button_style(style)
+            && (style.is_empty() || is_safe_standalone_button_style(style))
         {
             anchor.attr(attr!("style" => style));
         }

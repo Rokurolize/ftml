@@ -1118,6 +1118,161 @@ pub(crate) fn wikidot_head_at_user(parser: &Parser<'_, '_>) -> bool {
     close_bracket > 0 && after_space[close_bracket..].starts_with("]]")
 }
 
+fn wikidot_earlier_block_name(
+    rest_after_open: &str,
+    star: bool,
+    include_button: bool,
+) -> bool {
+    let trimmed = if star {
+        rest_after_open
+    } else {
+        rest_after_open.trim_start_matches([' ', '\t'])
+    };
+    let name_end = trimmed
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        .count();
+    if name_end == 0 {
+        return false;
+    }
+    let name = &trimmed[..name_end];
+    if star {
+        return name.eq_ignore_ascii_case("user");
+    }
+    name.eq_ignore_ascii_case("date")
+        || name.eq_ignore_ascii_case("iframe")
+        || name.eq_ignore_ascii_case("user")
+        || name.eq_ignore_ascii_case("eref")
+        || name.eq_ignore_ascii_case("footnote")
+        || name.eq_ignore_ascii_case("span")
+        || name.eq_ignore_ascii_case("span_")
+        || name.eq_ignore_ascii_case("size")
+        || name.eq_ignore_ascii_case("size_")
+        || name.eq_ignore_ascii_case("a")
+        || name.eq_ignore_ascii_case("a_")
+        || name.eq_ignore_ascii_case("collapsible")
+        || (include_button && name.eq_ignore_ascii_case("button"))
+}
+
+/// Attempts to consume a complete Wikidot construct whose `Text_Wiki` rule
+/// runs before `Button` (or before `Image` when `include_button` is true).
+///
+/// When `keep_mutable_state` is false, shared parser registries are restored
+/// even on a match so the caller can reject its outer construct cleanly.
+pub(crate) fn try_consume_wikidot_earlier_construct<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    include_button: bool,
+    keep_mutable_state: bool,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy() {
+        return Ok(false);
+    }
+    let current = parser.current();
+    let start = current.span.start;
+    let source = parser.full_text().inner();
+    let rule = match current.token {
+        Token::LeftBlock => {
+            let after_open = source.get(current.span.end..).unwrap_or("");
+            if !wikidot_earlier_block_name(after_open, false, include_button) {
+                return Ok(false);
+            }
+            super::RULE_BLOCK
+        }
+        Token::LeftBlockStar => {
+            let after_open = source.get(current.span.end..).unwrap_or("");
+            if !wikidot_earlier_block_name(after_open, true, include_button) {
+                return Ok(false);
+            }
+            super::RULE_BLOCK_STAR
+        }
+        Token::LeftBlockEnd => {
+            let mut probe = parser.clone();
+            let Ok(name) = probe.get_end_block() else {
+                return Ok(false);
+            };
+            if probe.current().span.start <= start {
+                return Ok(false);
+            }
+            let scored = name.ends_with('_');
+            let bare = name.strip_suffix('_').unwrap_or(&name);
+            let matched = if bare.eq_ignore_ascii_case("span")
+                && parser.in_wikidot_span_body()
+            {
+                if keep_mutable_state {
+                    probe.leave_wikidot_span_body(scored);
+                }
+                true
+            } else if bare.eq_ignore_ascii_case("size") && parser.in_wikidot_size_body() {
+                if keep_mutable_state {
+                    probe.leave_wikidot_size_body();
+                }
+                true
+            } else if bare.eq_ignore_ascii_case("a") && parser.in_wikidot_anchor_body() {
+                if keep_mutable_state {
+                    probe.leave_wikidot_anchor_body();
+                }
+                true
+            } else {
+                parser.wikidot_block_pair_at_closer_byte(start).is_some()
+            };
+            if matched {
+                if keep_mutable_state {
+                    parser.update(&probe);
+                }
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        Token::LeftBlockAnchor => crate::parsing::rule::impls::RULE_ANCHOR,
+        Token::LeftLink => crate::parsing::rule::impls::RULE_LINK_TRIPLE,
+        Token::LeftLinkStar => crate::parsing::rule::impls::RULE_LINK_TRIPLE_NEW_TAB,
+        Token::LeftParentheses => {
+            let is_bibcite = parser.look_ahead(1).is_some_and(|token| {
+                token.token == Token::Identifier
+                    && token.slice.eq_ignore_ascii_case("bibcite")
+            });
+            if !is_bibcite {
+                return Ok(false);
+            }
+            crate::parsing::rule::impls::RULE_BIBCITE
+        }
+        Token::Raw | Token::LeftRaw if !include_button => {
+            crate::parsing::rule::impls::RULE_RAW
+        }
+        _ => return Ok(false),
+    };
+
+    let state = parser.get_mutable_state();
+    let mut probe = parser.clone();
+    if rule.try_consume(&mut probe).is_ok() && probe.current().span.start > start {
+        if keep_mutable_state {
+            parser.update(&probe);
+        } else {
+            parser.reset_mutable_state(state);
+        }
+        Ok(true)
+    } else {
+        parser.reset_mutable_state(state);
+        Ok(false)
+    }
+}
+
+pub(crate) fn wikidot_head_at_earlier_construct_for_image<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> bool
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    matches!(
+        try_consume_wikidot_earlier_construct(&mut probe, true, false),
+        Ok(true)
+    )
+}
+
 pub(crate) fn wikidot_image_head_at_enclosing_inline_close<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> bool
@@ -12014,6 +12169,7 @@ where
                         if block_rule.kind == BlockKind::Image
                             && (wikidot_head_at_footnote(self)
                                 || wikidot_head_at_user(self)
+                                || wikidot_head_at_earlier_construct_for_image(self)
                                 || self.at_body_end_boundary()
                                 || wikidot_image_head_at_enclosing_inline_close(self))
                         {
@@ -12079,6 +12235,7 @@ where
                     if block_rule.kind == BlockKind::Image
                         && (wikidot_head_at_footnote(self)
                             || wikidot_head_at_user(self)
+                            || wikidot_head_at_earlier_construct_for_image(self)
                             || self.at_body_end_boundary()
                             || wikidot_image_head_at_enclosing_inline_close(self))
                     {
@@ -12485,7 +12642,8 @@ where
         let field_start = field_scan.current().span.start;
         let field_end = self.current().span.start;
         if block_rule.kind == BlockKind::Image
-            && self.full_text().inner()[field_start..field_end].contains("[[")
+            && (self.full_text().inner()[field_start..field_end].contains("[[")
+                || self.full_text().inner()[field_start..field_end].contains("(("))
         {
             while field_scan.current().span.start < field_end {
                 if field_scan.current().token == Token::LeftComment {
@@ -12496,6 +12654,9 @@ where
                     }
                 }
                 if wikidot_head_at_user(&field_scan) {
+                    return Err(self.make_err(ParseErrorKind::RuleFailed));
+                }
+                if wikidot_head_at_earlier_construct_for_image(&field_scan) {
                     return Err(self.make_err(ParseErrorKind::RuleFailed));
                 }
                 field_scan.step()?;

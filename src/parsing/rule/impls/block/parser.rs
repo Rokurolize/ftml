@@ -11963,8 +11963,10 @@ where
                         | Token::RuntimeText
                 )
             });
+            let raw_head = block_rule.kind == BlockKind::Code;
             let scan = wikidot_head_scan(block_rule);
-            if head_has_comment
+            if !raw_head
+                && head_has_comment
                 && !head_has_non_authored_input
                 && scan == WikidotHeadScan::Plain
             {
@@ -12139,6 +12141,14 @@ where
                             },
                             WikidotHeadScan::Plain => match current.token {
                                 Token::RightBlock | Token::RightLink => break,
+                                Token::RightBracket
+                                    if raw_head
+                                        && self.full_text().inner()
+                                            [current.span.start..]
+                                            .starts_with("]]") =>
+                                {
+                                    break;
+                                }
                                 _ => {}
                             },
                             WikidotHeadScan::QuotedLinksPass => match current.token {
@@ -12332,14 +12342,25 @@ where
                         self.current().token,
                         Token::RightBracket | Token::RightLink
                     );
+                let raw_code_split_close = raw_head
+                    && !head_terminated
+                    && self.current().token == Token::RightBracket
+                    && self.full_text().inner()[self.current().span.start..]
+                        .starts_with("]]");
                 let fused_close = head_terminated
                     || self.current().token == Token::RightLink
-                    || line_end_greedy_extra_close;
+                    || line_end_greedy_extra_close
+                    || raw_code_split_close;
                 if fused_close && !head_terminated {
-                    if !line_end_greedy_extra_close {
-                        self.note_fused_name_residual(self.current().span.end);
+                    if raw_code_split_close {
+                        self.step()?;
+                        self.step()?;
+                    } else {
+                        if !line_end_greedy_extra_close {
+                            self.note_fused_name_residual(self.current().span.end);
+                        }
+                        self.step()?;
                     }
-                    self.step()?;
                 }
                 let mut arguments = parse_arguments(&head);
                 wikidot_purify_head_footnote_attributes(

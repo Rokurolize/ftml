@@ -87,7 +87,7 @@ impl LiteralRegionIndex {
 
     pub(crate) fn for_comments(source: &str) -> Self {
         let code_candidates = crate::wikidot_code::candidates(source);
-        let base = Self::build(source, &code_candidates, true, true);
+        let base = Self::build(source, &code_candidates, true, false);
         Self::for_comments_from_base(source, &base)
     }
 

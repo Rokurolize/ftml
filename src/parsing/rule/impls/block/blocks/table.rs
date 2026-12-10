@@ -99,17 +99,18 @@ enum AdvancedTableElement {
 
 impl AdvancedTableElement {
     fn accepts_attribute(self, key: &str, authored_value: &str) -> bool {
-        if authored_value.is_empty() || key == "title" {
+        if authored_value.is_empty()
+            || key == "title"
+            || key.eq_ignore_ascii_case("align")
+            || key
+                .get(..5)
+                .is_some_and(|head| head.eq_ignore_ascii_case("aria-"))
+        {
             return false;
         }
 
         match self {
-            AdvancedTableElement::Cell => {
-                !key.eq_ignore_ascii_case("align")
-                    && !key
-                        .get(..5)
-                        .is_some_and(|head| head.eq_ignore_ascii_case("aria-"))
-            }
+            AdvancedTableElement::Cell => true,
             AdvancedTableElement::Table | AdvancedTableElement::Row => {
                 !matches!(key, "colspan" | "rowspan")
             }

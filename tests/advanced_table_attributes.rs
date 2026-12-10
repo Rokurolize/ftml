@@ -129,6 +129,10 @@ fn advanced_table_element_attribute_matrix_matches_live_wikidot() {
         (r#" id="x""#, r#" id="u-x""#),
         (r#" data-x="1""#, r#" data-x="1""#),
         (r#" onclick="x""#, ""),
+        (r#" align="center""#, ""),
+        (r#" align="right""#, ""),
+        (r#" aria-label="t""#, ""),
+        (r#" aria-hidden="true""#, ""),
         (" class=grid", ""),
         (" class='grid'", ""),
         (r#" CLASS="grid""#, ""),
@@ -399,5 +403,62 @@ fn advanced_table_leading_nested_opener_keeps_outer_attributes() {
             "{:?}",
             cell.elements,
         );
+    }
+}
+
+#[test]
+fn advanced_table_drops_align_and_aria_across_table_row_and_cell() {
+    let source = concat!(
+        r#"[[table align="center" aria-label="t" class="c"]]"#,
+        r#"[[row align="right" aria-hidden="true" style="color:red"]]"#,
+        r#"[[cell align="left" aria-describedby="x"]]a[[/cell]]"#,
+        "[[/row]][[/table]]",
+    );
+    let tree = parse(source, Layout::Wikidot);
+    let (html, text) = render_tree(&tree, Layout::Wikidot);
+
+    assert_eq!(
+        html,
+        "<table class=\"c\">\n<tr style=\"color:red\">\n<td>a</td>\n</tr>\n</table>",
+    );
+    assert_eq!(text, "a");
+
+    let bare = concat!(
+        r#"[[table align="center" aria-label="t"]]"#,
+        r#"[[row align="right" aria-hidden="true"]]"#,
+        "[[cell]]a[[/cell]][[/row]][[/table]]",
+    );
+    let (bare_html, _) = render_tree(&parse(bare, Layout::Wikidot), Layout::Wikidot);
+    assert_eq!(bare_html, "<table>\n<tr>\n<td>a</td>\n</tr>\n</table>");
+}
+
+#[test]
+fn advanced_table_adjacent_head_text_stays_literal() {
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for (source, expected_html) in [
+        (
+            "[[tableclass=\"x\"]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]",
+            "<p>[[tableclass=&quot;x&quot;]]<br />\n[[row]]<br />\n[[cell]]x[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
+        ),
+        (
+            "[[table\u{200B}class=\"x\"]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]",
+            "<p>[[table\u{200B}class=&quot;x&quot;]]<br />\n[[row]]<br />\n[[cell]]x[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
+        ),
+        (
+            "[[table]]\n[[rowclass=\"x\"]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]",
+            "<p>[[table]]<br />\n[[rowclass=&quot;x&quot;]]<br />\n[[cell]]x[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
+        ),
+        (
+            "[[table]]\n[[row]]\n[[cellclass=\"x\"]]x[[/cell]]\n[[/row]]\n[[/table]]",
+            "<p>[[table]]<br />\n[[row]]<br />\n[[cellclass=&quot;x&quot;]]x[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
+        ),
+    ] {
+        let mut text = source.to_owned();
+        ftml::preprocess_for_layout(&mut text, settings.layout);
+        let tokenization = ftml::tokenize(&text);
+        let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let (html, _) = render_tree(&tree.to_owned(), Layout::Wikidot);
+        assert_eq!(html, expected_html, "{source:?}");
     }
 }

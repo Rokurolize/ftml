@@ -1464,4 +1464,104 @@ mod tests {
         assert!(html.contains("1. A</div>"), "{html}");
         assert!(!html.contains("1. <a href=\"/x\">A</a>"), "{html}");
     }
+
+    #[test]
+    fn wikidot_bibliography_entry_head_accepts_php_pcre_whitespace() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let valid_cases = [
+            ":\na : A",
+            ":\ra : A",
+            ":\r\na : A",
+            ":\x0ba : A",
+            ":\x0ca : A",
+            ": a\x0b: A",
+            ": a\x0c: A",
+            ": a :\x0bA",
+            ": a :\x0cA",
+            ":\na\n: A",
+            ":\na\n:\nA",
+            ":\na\x0b:\x0cA",
+            ": a :\x0b**A**",
+        ];
+        for entry in valid_cases {
+            let mut source = format!(
+                "Cite ((bibcite a)).\n\n[[bibliography]]\n{entry}\n[[/bibliography]]"
+            );
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{entry:?}: {errors:#?}");
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(
+                html.contains("class=\"bibcite\""),
+                "{entry:?} should resolve bibcite: {html}"
+            );
+            assert!(
+                html.contains("<div class=\"bibitem\" id=\"bibitem-1\">1. "),
+                "{entry:?} should render bibitem: {html}"
+            );
+            assert!(
+                !html.contains("not found"),
+                "{entry:?} should not emit missing-item error: {html}"
+            );
+        }
+
+        for sep in ['\x0b', '\x0c'] {
+            let mut source = format!(
+                "Cite ((bibcite a)).\n\n[[bibliography]]\n: a :{sep}\nA\n[[/bibliography]]"
+            );
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{sep:?}: {errors:#?}");
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(
+                html.contains(
+                    "<div class=\"bibitem\" id=\"bibitem-1\">1.</div>\nA</div>"
+                ),
+                "{sep:?} followed by newline should leave empty bibitem + residual A: {html}"
+            );
+        }
+
+        let invalid_cases = [
+            ":\0a : A",
+            ":\u{00a0}a : A",
+            ": a\0: A",
+            ": a\u{00a0}: A",
+            ": a :\0A",
+            ": a :\u{00a0}A",
+            ":\ta : A",
+            ": a\t: A",
+            ":\na\t: A",
+            ":\x0ba\t: A",
+            ":\ta\x0b: A",
+            ":\ta :\x0bA",
+        ];
+        for entry in invalid_cases {
+            let mut source = format!(
+                "Cite ((bibcite a)).\n\n[[bibliography]]\n{entry}\n[[/bibliography]]"
+            );
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{entry:?}: {errors:#?}");
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(
+                html.contains("Bibliography item <em>a</em> not found."),
+                "{entry:?} should remain invalid: {html}"
+            );
+        }
+
+        let mut outside = ":\na : A".to_owned();
+        crate::preprocess_for_layout(&mut outside, settings.layout);
+        let outside_tok = crate::tokenize(&outside);
+        let (outside_tree, _) = crate::parse(&outside_tok, &page_info, &settings).into();
+        let outside_html = HtmlRender.render(&outside_tree, &page_info, &settings).body;
+        assert_eq!(outside_html, "<p>:<br />\na : A</p>");
+    }
 }

@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::parsing::collect::{consume_valid_comment, is_table_column_token};
 use crate::tree::{AttributeMap, Embed};
 use std::borrow::Cow;
 
@@ -66,7 +67,7 @@ fn parse_fn<'r, 't>(
     ok!(Element::Embed(embed))
 }
 
-pub(crate) fn parse_wikidot_embed_body<'r, 't>(
+pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     rule: &BlockRule,
     name: &str,
@@ -83,6 +84,10 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
             BlockKind::Embed | BlockKind::EmbedVideo | BlockKind::EmbedAudio
         ),
     ) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if wikidot_embed_in_discarded_simple_table_suffix(parser, opener_start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -169,6 +174,68 @@ fn wikidot_embed_opener_matches(
         pos += 1;
     }
     false
+}
+
+fn wikidot_embed_in_discarded_simple_table_suffix<'r: 't, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool {
+    if !parser.in_wikidot_simple_table_cell()
+        || parser.in_footnote()
+        || parser.in_wikidot_collapsible()
+        || !parser.wikidot_head_on_table_row_line(opener_start)
+    {
+        return false;
+    }
+
+    let mut probe = parser.clone();
+    loop {
+        match probe.current().token {
+            token if is_table_column_token(token) => return false,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return true,
+            Token::LeftComment => {
+                let mut candidate = probe.clone();
+                if consume_valid_comment(&mut candidate).is_ok() {
+                    probe.update(&candidate);
+                    continue;
+                }
+            }
+            Token::Whitespace
+                if probe
+                    .look_ahead(0)
+                    .is_some_and(|token| token.token == Token::Underscore)
+                    && probe
+                        .look_ahead(1)
+                        .is_some_and(|token| token.token == Token::LineBreak) =>
+            {
+                if probe.step_n(3).is_err() {
+                    return true;
+                }
+                continue;
+            }
+            Token::Underscore
+                if probe
+                    .look_ahead(0)
+                    .is_some_and(|token| token.token == Token::LineBreak)
+                    && probe.current().span.start > 0
+                    && probe
+                        .full_text()
+                        .inner()
+                        .as_bytes()
+                        .get(probe.current().span.start - 1)
+                        .is_some_and(|byte| matches!(byte, b' ' | b'\t')) =>
+            {
+                if probe.step_n(2).is_err() {
+                    return true;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if probe.step().is_err() {
+            return true;
+        }
+    }
 }
 
 enum WikidotEmbedBody {
@@ -753,5 +820,183 @@ fn wikidot_embed_error_block_inside_a_div_keeps_the_line_break() {
             "<div class=\"error-block\">Sorry, no match for the embedded content.</div>",
             "</div>",
         ),
+    );
+}
+
+#[cfg(test)]
+fn render_wikidot_html(source: &str) -> String {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokenization = crate::tokenize(source);
+    let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    crate::render::html::HtmlRender
+        .render(&tree, &page_info, &settings)
+        .body
+}
+
+#[test]
+fn wikidot_simple_table_unterminated_row_discards_cross_line_embed_invalid_body() {
+    let html = render_wikidot_html("|| x [[embed]]\ny\n[[/embed]] z ||");
+    assert_eq!(
+        html,
+        concat!(
+            "<table class=\"wiki-content-table\">\n",
+            "<tr>\n",
+            "<td></td>\n",
+            "</tr>\n",
+            "</table><p>y<br />\n",
+            "[[/embed]] z ||</p>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_simple_table_unterminated_row_discards_cross_line_embed_iframe_body() {
+    let html = render_wikidot_html(
+        "|| x [[embed]]\n<iframe src=\"https://example.com\"></iframe>\n[[/embed]] z ||",
+    );
+    assert_eq!(
+        html,
+        concat!(
+            "<table class=\"wiki-content-table\">\n",
+            "<tr>\n",
+            "<td></td>\n",
+            "</tr>\n",
+            "</table><p>&lt;iframe src=&quot;<a href=\"https://example.com\">https://example.com</a>&quot;&gt;&lt;/iframe&gt;<br />\n",
+            "[[/embed]] z ||</p>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_simple_table_unterminated_row_discards_cross_family_embed_closers() {
+    for (opener, closer) in [
+        ("embed", "embedaudio"),
+        ("embedvideo", "embedvideo"),
+        ("embedaudio", "embedaudio"),
+        ("EmbedVideo", "embed"),
+    ] {
+        let source = format!("|| x [[{opener}]]\ny\n[[/{closer}]] z ||");
+        let html = render_wikidot_html(&source);
+        assert_eq!(
+            html,
+            format!(
+                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><p>y<br />\n[[/{closer}]] z ||</p>"
+            ),
+            "source: {source}",
+        );
+    }
+}
+
+#[test]
+fn wikidot_simple_table_trailing_suffix_discards_cross_line_embed_after_cell() {
+    let html = render_wikidot_html("|| a || x [[embed]]\ny\n[[/embed]] z ||");
+    assert_eq!(
+        html,
+        concat!(
+            "<table class=\"wiki-content-table\">\n",
+            "<tr>\n",
+            "<td>a</td>\n",
+            "</tr>\n",
+            "</table><p>y<br />\n",
+            "[[/embed]] z ||</p>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_simple_table_unterminated_row_with_comment_pipes_discards_embed() {
+    let html = render_wikidot_html("|| x [[embed]][!-- || --]\ny\n[[/embed]] z ||");
+    assert_eq!(
+        html,
+        concat!(
+            "<table class=\"wiki-content-table\">\n",
+            "<tr>\n",
+            "<td></td>\n",
+            "</tr>\n",
+            "</table><p>y<br />\n",
+            "[[/embed]] z ||</p>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_simple_table_unterminated_row_followed_by_next_row_discards_embed() {
+    let html = render_wikidot_html("|| x [[embed]]\n|| b ||\n[[/embed]]");
+    assert_eq!(
+        html,
+        concat!(
+            "<table class=\"wiki-content-table\">\n",
+            "<tr>\n",
+            "<td></td>\n",
+            "</tr>\n",
+            "<tr>\n",
+            "<td>b</td>\n",
+            "</tr>\n",
+            "</table><p>[[/embed]]</p>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_simple_table_unterminated_row_bold_wrapped_embed_is_discarded() {
+    let html = render_wikidot_html("|| **x [[embed]]\ny\n[[/embed]]** ||");
+    assert_eq!(
+        html,
+        concat!(
+            "<table class=\"wiki-content-table\">\n",
+            "<tr>\n",
+            "<td></td>\n",
+            "</tr>\n",
+            "</table><p>y<br />\n",
+            "[[/embed]]** ||</p>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_simple_table_terminated_cell_keeps_same_line_embed() {
+    let html = render_wikidot_html("|| x [[embed]]y[[/embed]] z ||");
+    assert_eq!(
+        html,
+        concat!(
+            "<table class=\"wiki-content-table\">\n",
+            "<tr>\n",
+            "<td>x <div class=\"error-block\">Sorry, no match for the embedded content.</div>\n",
+            " z</td>\n",
+            "</tr>\n",
+            "</table>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_simple_table_underscore_break_continuation_keeps_embed() {
+    let html = render_wikidot_html("|| x [[embed]] _\ny [[/embed]] ||");
+    assert_eq!(
+        html,
+        concat!(
+            "<table class=\"wiki-content-table\">\n",
+            "<tr>\n",
+            "<td>x <div class=\"error-block\">Sorry, no match for the embedded content.</div></td>\n",
+            "</tr>\n",
+            "</table>",
+        ),
+    );
+}
+
+#[test]
+fn wikidot_simple_table_unterminated_row_note_body_keeps_embed() {
+    let html = render_wikidot_html("|| [[note]]\n[[embed]]\ny\n[[/embed]]\n[[/note]]");
+    assert!(
+        html.contains(
+            "<div class=\"error-block\">Sorry, no match for the embedded content.</div>"
+        ),
+        "expected embed inside hoisted note body: {html}",
     );
 }

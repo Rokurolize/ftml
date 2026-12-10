@@ -219,7 +219,6 @@ pub(super) struct ScannedSingleHead<'r, 't> {
     pub head_range: std::ops::Range<usize>,
     pub close_end: usize,
     pub trailing_bracket: bool,
-    pub has_generated_input: bool,
     saw_seam: bool,
     head_probe: Parser<'r, 't>,
 }
@@ -251,7 +250,6 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
     let head_probe = parser.clone();
     let mut saw_seam = false;
     let mut fused_bracket_close = false;
-    let mut has_generated_input = false;
     loop {
         let current = parser.current();
         if current.token == crate::parsing::token::Token::LeftComment {
@@ -274,14 +272,6 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
             while parser.current().span.end <= segment.range.end
                 && parser.current().token != crate::parsing::token::Token::InputEnd
             {
-                if matches!(
-                    parser.current().token,
-                    crate::parsing::token::Token::RuntimeText
-                        | crate::parsing::token::Token::GeneratedPageLink
-                        | crate::parsing::token::Token::GeneratedTagLinks
-                ) {
-                    has_generated_input = true;
-                }
                 parser.step()?;
             }
             if segment.fused_closer {
@@ -314,7 +304,6 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
                 crate::parsing::token::Token::RuntimeText
                 | crate::parsing::token::Token::GeneratedPageLink
                 | crate::parsing::token::Token::GeneratedTagLinks => {
-                    has_generated_input = true;
                     parser.step()?;
                     continue;
                 }
@@ -345,7 +334,6 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
             head_range: start..current.span.start,
             close_end: current.span.end,
             trailing_bracket,
-            has_generated_input,
             saw_seam,
             head_probe,
         });

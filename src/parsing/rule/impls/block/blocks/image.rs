@@ -317,6 +317,7 @@ where
         let current = parser.current();
         if matches!(current.token, Token::LeftComment | Token::InputEnd)
             || crate::parsing::rule::impls::block::parser::wikidot_head_at_user(parser)
+            || crate::parsing::rule::impls::block::parser::wikidot_head_at_earlier_construct_for_image(parser)
         {
             return None;
         }
@@ -2016,5 +2017,66 @@ mod tests {
             html.contains("<img src=\"https://example.com/a\""),
             "{html}",
         );
+    }
+
+    #[test]
+    fn wikidot_image_rejects_earlier_rule_constructs_in_head() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        assert_eq!(
+            render(r#"[[image a.jpg alt="[[date 1234567890]]"]]"#),
+            r#"<p>[[image a.jpg alt=&quot;<span class="odate time_1234567890">13 Feb 2009 23:31</span>&quot;]]</p>"#,
+        );
+        assert_eq!(
+            render(r#"[[image a.jpg title="[[date 1234567890]]"]]"#),
+            r#"<p>[[image a.jpg title=&quot;<span class="odate time_1234567890">13 Feb 2009 23:31</span>&quot;]]</p>"#,
+        );
+        assert_eq!(
+            render(r#"[[image a.jpg alt="[[date 1234567890]]" title="ok"]]"#),
+            r#"<p>[[image a.jpg alt=&quot;<span class="odate time_1234567890">13 Feb 2009 23:31</span>&quot; title=&quot;ok&quot;]]</p>"#,
+        );
+        assert_eq!(
+            render(r#"[[image a.jpg alt="[[iframe https://example.com]]"]]"#),
+            r#"<p>[[image a.jpg alt=&quot;<iframe src="https://example.com" align="" frameborder="" height="" scrolling="" width="" class="" style=""></iframe>&quot;]]</p>"#,
+        );
+        assert_eq!(
+            render(r#"[[image a.jpg alt="[[span]]hi[[/span]]"]]"#),
+            r#"<p>[[image a.jpg alt=&quot;<span>hi</span>&quot;]]</p>"#,
+        );
+        assert_eq!(
+            render(r#"[[image a.jpg alt="[[size 120%]]hi[[/size]]"]]"#),
+            r#"<p>[[image a.jpg alt=&quot;<span style="font-size:120%;">hi</span>&quot;]]</p>"#,
+        );
+        assert_eq!(
+            render(r#"[[image a.jpg alt="[[[some-page]]]"]]"#),
+            r#"<p>[[image a.jpg alt=&quot;<a href="/some-page">some-page</a>&quot;]]</p>"#,
+        );
+        assert_eq!(
+            render(r#"[[image a.jpg alt="[[button edit]]"]]"#),
+            r#"<p>[[image a.jpg alt=&quot;<a class="wiki-standalone-button" href="javascript:;" onclick="WIKIDOT.page.listeners.editClick(event)">edit</a>&quot;]]</p>"#,
+        );
+        assert_eq!(
+            render("[[image [[date 1234567890]] ]]"),
+            r#"<p>[[image <span class="odate time_1234567890">13 Feb 2009 23:31</span> ]]</p>"#,
+        );
+
+        // Later rules ([[file]]) and invalid earlier rules ([[date abc]]) still allow the image.
+        for source in [
+            r#"[[image a.jpg alt="[[file a.txt]]"]]"#,
+            r#"[[image a.jpg alt="[[date abc]]"]]"#,
+            r#"[[image a.jpg alt="[[iframe not-a-url]]"]]"#,
+        ] {
+            let html = render(source);
+            assert!(html.contains("<img src="), "{source:?} => {html}");
+            assert!(html.ends_with("&quot;]]"), "{source:?} => {html}");
+        }
     }
 }

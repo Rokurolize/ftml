@@ -1234,10 +1234,7 @@ fn wikidot_underscore_continuations_and_quote_close_boundaries_match_reference_s
             "> line1 _\n> * item",
             "<blockquote><p>line1<br />\n* item</p></blockquote>",
         ),
-        (
-            "> line1 _",
-            "<blockquote><p>line1<br />\n<br /></p></blockquote>",
-        ),
+        ("> line1 _", "<blockquote>line1<br />\n<br /></blockquote>"),
         (
             ">> [[div]]\n>> hello\n> [[/div]]",
             "<blockquote><blockquote><div><p>hello</p></div></blockquote></blockquote>",

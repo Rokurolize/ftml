@@ -274,12 +274,9 @@ fn whitespace_comments_and_malformed_close_runs_stay_transactional() {
     let (html, text, errors) = render("[[#\talpha-beta_gamma]] [[# alpha\tbeta]]");
     assert_eq!(
         html,
-        concat!(
-            r#"<p>[   <a href="javascript:;">alpha-beta_gamma</a>] [<a href="javascript:;">"#,
-            "alpha    beta</a>]</p>",
-        ),
+        r#"<p>[ <a href="javascript:;">alpha-beta_gamma</a>] [<a href="javascript:;">alpha beta</a>]</p>"#,
     );
-    assert_eq!(text, "[   alpha-beta_gamma] [alpha    beta]");
+    assert_eq!(text, "[ alpha-beta_gamma] [alpha beta]");
     assert!(errors.is_empty(), "{errors:#?}");
 
     let (comment_html, comment_text, _) = render("A[!--[[# alpha]]--]B");
@@ -294,8 +291,11 @@ fn whitespace_comments_and_malformed_close_runs_stay_transactional() {
         let source = format!("[[# alpha{}", "]".repeat(brackets));
         let (html, text, _) = render(&source);
         if brackets == 1 {
-            assert_eq!(html, format!("<p>{source}</p>"), "{brackets}");
-            assert_eq!(text, source, "{brackets}");
+            assert_eq!(
+                html, r#"<p>[<a href="javascript:;">alpha</a></p>"#,
+                "{brackets}"
+            );
+            assert_eq!(text, "[alpha", "{brackets}");
         } else {
             let residual = "]".repeat(brackets - 2);
             assert_eq!(

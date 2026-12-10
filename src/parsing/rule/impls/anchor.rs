@@ -65,10 +65,18 @@ fn try_consume_anchor_body<'r, 't>(
 where
     'r: 't,
 {
-    let close = [
-        ParseCondition::current(Token::RightBlock),
-        ParseCondition::current(Token::RightLink),
-    ];
+    let close: &[ParseCondition] = if parser.settings().layout.legacy() {
+        &[
+            ParseCondition::current(Token::RightBracket),
+            ParseCondition::current(Token::RightBlock),
+            ParseCondition::current(Token::RightLink),
+        ]
+    } else {
+        &[
+            ParseCondition::current(Token::RightBlock),
+            ParseCondition::current(Token::RightLink),
+        ]
+    };
     let invalid = if parser.settings().layout.legacy() {
         vec![
             ParseCondition::current(Token::ParagraphBreak),
@@ -84,7 +92,7 @@ where
         ]
     };
     let (name, closer) =
-        collect_text_resolved_fused(parser, RULE_ANCHOR, &close, &invalid, None, false)?;
+        collect_text_resolved_fused(parser, RULE_ANCHOR, close, &invalid, None, false)?;
     let name = if parser.settings().layout.legacy() && name.contains('\t') {
         Cow::Owned(name.replace('\t', "    "))
     } else {
@@ -95,6 +103,7 @@ where
     } else {
         Cow::Owned(format!("{surplus}{name}"))
     };
+    let single_bracket_closer = closer.token == Token::RightBracket;
     let residual_closer = closer.token == Token::RightLink;
     let valid_wikidot_name = name
         .chars()
@@ -105,7 +114,10 @@ where
     if residual_closer
         && (!parser.settings().layout.legacy()
             || name.is_empty()
-            || !valid_wikidot_name && !nested_in_literal_triple_link && !bracketed_run)
+            || !valid_wikidot_name
+                && !name.trim().is_empty()
+                && !nested_in_literal_triple_link
+                && !bracketed_run)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -115,27 +127,28 @@ where
         return ok!(text!(&source[source_start..closer.span.end]));
     }
 
-    if parser.settings().layout.legacy() && !valid_wikidot_name {
-        let without_trailing = name.trim_end_matches([' ', '\t', '\r', '\n']);
-        let label = without_trailing.trim_start_matches([' ', '\t', '\r', '\n']);
-        let leading = without_trailing
-            .strip_suffix(label)
-            .expect("a start-trimmed label is a suffix of its source");
-        let trailing = &name[without_trailing.len()..];
+    if parser.settings().layout.legacy() && (single_bracket_closer || !valid_wikidot_name)
+    {
+        let without_leading = name.trim_start_matches([' ', '\t', '\r', '\n']);
+        let has_leading = without_leading.len() != name.len();
+        let label = without_leading.trim_end_matches([' ', '\t', '\r', '\n']);
+        let has_trailing = label.len() != without_leading.len();
         let mut elements = vec![text!("[")];
-        if !leading.is_empty() {
-            elements.push(Element::Text(Cow::Owned(leading.to_string())));
+        if has_leading {
+            elements.push(text!(" "));
         }
         elements.push(Element::Link {
             ltype: LinkType::Anchor,
             link: LinkLocation::Url(Cow::Borrowed("javascript:;")),
-            label: LinkLabel::Text(Cow::Owned(label.to_string())),
+            label: LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(label))),
             target: None,
         });
-        if !trailing.is_empty() {
+        if has_trailing {
             elements.push(text!(" "));
         }
-        elements.push(text!("]"));
+        if !single_bracket_closer {
+            elements.push(text!("]"));
+        }
         if residual_closer {
             elements.push(text!("]"));
         }
@@ -155,6 +168,23 @@ where
     } else {
         ok!(anchor)
     }
+}
+
+fn collapse_horizontal_spaces(text: &str) -> String {
+    let mut collapsed = String::with_capacity(text.len());
+    let mut previous_space = false;
+    for character in text.chars() {
+        if matches!(character, ' ' | '\t') {
+            if !previous_space {
+                collapsed.push(' ');
+                previous_space = true;
+            }
+        } else {
+            collapsed.push(character);
+            previous_space = false;
+        }
+    }
+    collapsed
 }
 
 #[cfg(test)]
@@ -255,5 +285,56 @@ mod tests {
             html,
             "<p>[<a href=\"javascript:;\">invalid name!</a>] [ <a href=\"javascript:;\">spaced</a> ] [[# ]]</p>",
         );
+    }
+
+    #[test]
+    fn wikidot_named_anchor_interior_right_bracket_stops_single_link_fallback() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, expected) in [
+            ("[[# a]b]]", "<p>[<a href=\"javascript:;\">a</a>b]]</p>"),
+            ("[[# a[b]c]]", "<p>[<a href=\"javascript:;\">a[b</a>c]]</p>"),
+            ("[[# a]b]]]", "<p>[<a href=\"javascript:;\">a</a>b]]]</p>"),
+            ("[[[# a]b]]]", "<p>[[<a href=\"javascript:;\">a</a>b]]]</p>"),
+            ("[[# ]a]]", "<p>[[# ]a]]</p>"),
+            (
+                "[[# a]b[[# c]]",
+                "<p>[<a href=\"javascript:;\">a</a>b<a name=\"c\"></a></p>",
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn wikidot_named_anchor_tab_and_whitespace_fallback_collapse_spaces() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, expected) in [
+            (
+                "[[#\tmy-anchor]]",
+                "<p>[ <a href=\"javascript:;\">my-anchor</a>]</p>",
+            ),
+            (
+                "[[# \tmy-anchor]]",
+                "<p>[ <a href=\"javascript:;\">my-anchor</a>]</p>",
+            ),
+            ("[[# a\tb]]", "<p>[<a href=\"javascript:;\">a b</a>]</p>"),
+            ("[[#\t]]", "<p>[ <a href=\"javascript:;\"></a>]</p>"),
+            ("[[#  ]]", "<p>[ <a href=\"javascript:;\"></a>]</p>"),
+            ("[[#\t]]]", "<p>[ <a href=\"javascript:;\"></a>]]</p>"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(errors.is_empty(), "{source}: {errors:#?}");
+            assert_eq!(html, expected, "{source}");
+        }
     }
 }

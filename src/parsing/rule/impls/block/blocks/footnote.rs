@@ -2337,4 +2337,60 @@ mod tests {
         assert!(html.contains("class=\"footnotes-footer\""), "{html}");
         assert!(html.contains(">1</a>. Banana</div>"), "{html}");
     }
+
+    #[test]
+    fn wikidot_adjacent_footnotes_with_closed_raw_bodies_stay_separate() {
+        let (html, _) = render_wikidot(
+            "[[/footnote]][[footnote]]\n@@ @@\n[[/footnote]][[footnote]] \n@@ @@\n[[/footnote]][[footnote]] ",
+        );
+        assert_eq!(
+            html,
+            "<p>[[/footnote]]\
+             <sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>\
+             <sup class=\"footnoteref\"><a id=\"footnoteref-2\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-2')\">2</a></sup>\
+             [[footnote]]</p>\
+             <div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>\
+             <div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. <span style=\"white-space: pre-wrap;\">&#32;</span></div>\
+             <div class=\"footnote-footer\" id=\"footnote-2\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-2')\">2</a>. <span style=\"white-space: pre-wrap;\">&#32;</span></div>\
+             </div>",
+        );
+
+        let (same_line, errors) = render_wikidot(
+            "[[footnote]]@@x@@[[/footnote]][[footnote]]@@y@@[[/footnote]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(same_line.contains("id=\"footnote-1\""), "{same_line}");
+        assert!(same_line.contains("id=\"footnote-2\""), "{same_line}");
+        assert!(!same_line.contains("[[/footnote]]"), "{same_line}");
+
+        let (empty_raw, errors) =
+            render_wikidot("[[footnote]]@@@@[[/footnote]][[footnote]]@@@@[[/footnote]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(empty_raw.contains("id=\"footnote-1\""), "{empty_raw}");
+        assert!(empty_raw.contains("id=\"footnote-2\""), "{empty_raw}");
+
+        let (nested, _) =
+            render_wikidot("[[footnote]]a[[footnote]]b[[/footnote]]c[[/footnote]]");
+        assert!(nested.contains("id=\"footnote-1\""), "{nested}");
+        assert!(!nested.contains("id=\"footnote-2\""), "{nested}");
+        assert!(nested.contains(">1</a>. a[[footnote]]b</div>"), "{nested}");
+
+        let (unpaired_cross, errors) =
+            render_wikidot("[[footnote]]@@[[/footnote]] [[footnote]]@@[[/footnote]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            unpaired_cross.contains("id=\"footnote-1\""),
+            "{unpaired_cross}"
+        );
+        assert!(
+            !unpaired_cross.contains("id=\"footnote-2\""),
+            "{unpaired_cross}"
+        );
+        assert!(
+            unpaired_cross.contains(
+                "<span style=\"white-space: pre-wrap;\">[[/footnote]]&#32;[[footnote]]</span>"
+            ),
+            "{unpaired_cross}",
+        );
+    }
 }

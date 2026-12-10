@@ -472,3 +472,66 @@ fn very_long_button_heads_remain_bounded_without_a_syntax_cliff() {
     assert!(output.body.contains("wiki-standalone-button"));
     assert!(!output.body.contains("[[button edit"));
 }
+
+#[test]
+fn site_tools_and_lock_page_emit_typed_requirements_and_wikidot_handlers() {
+    for (source, expected_action, expected_type, expected_handler, expected_label) in [
+        (
+            "[[button site-tools]]",
+            StandaloneButtonAction::SiteTools,
+            "site-tools",
+            "WIKIDOT.page.listeners.siteTools(event)",
+            "site tools",
+        ),
+        (
+            "[[button Site_Tools]]",
+            StandaloneButtonAction::SiteTools,
+            "site-tools",
+            "WIKIDOT.page.listeners.siteTools(event)",
+            "site tools",
+        ),
+        (
+            "[[button lock-page]]",
+            StandaloneButtonAction::LockPage,
+            "lock-page",
+            "WIKIDOT.page.listeners.blockClick(event)",
+            "lock page",
+        ),
+        (
+            "[[button LOCK-PAGE]]",
+            StandaloneButtonAction::LockPage,
+            "lock-page",
+            "WIKIDOT.page.listeners.blockClick(event)",
+            "lock page",
+        ),
+    ] {
+        let legacy = render(source, Layout::Wikidot);
+        assert_eq!(
+            legacy.body,
+            format!(
+                r#"<p><a class="wiki-standalone-button" href="javascript:;" onclick="{expected_handler}">{expected_label}</a></p>"#
+            ),
+            "{source:?}"
+        );
+        let requirement = legacy.resource_requirements[0]
+            .standalone_button_requirement()
+            .expect("standalone button requirement");
+        assert_eq!(requirement.action(), &expected_action);
+        let serialized =
+            serde_json::to_value(requirement).expect("serializable requirement");
+        assert_eq!(serialized["action"]["type"], expected_type);
+
+        let wikijump = render(source, Layout::Wikijump);
+        let wikijump_id = wikijump.resource_requirements[0]
+            .standalone_button_requirement()
+            .expect("standalone button requirement")
+            .id();
+        assert_eq!(
+            wikijump.body.replace(wikijump_id, "BUTTON_ID"),
+            format!(
+                r#"<p><button type="button" class="wj-standalone-button" id="BUTTON_ID">{expected_label}</button></p>"#
+            ),
+            "{source:?}"
+        );
+    }
+}

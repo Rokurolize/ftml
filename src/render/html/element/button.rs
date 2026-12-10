@@ -103,6 +103,12 @@ fn wikidot_onclick(action: &StandaloneButtonAction<'_>) -> String {
         StandaloneButtonAction::Watchers => {
             "WIKIDOT.page.listeners.watchersClick(event)".to_owned()
         }
+        StandaloneButtonAction::SiteTools => {
+            "WIKIDOT.page.listeners.siteTools(event)".to_owned()
+        }
+        StandaloneButtonAction::LockPage => {
+            "WIKIDOT.page.listeners.blockClick(event)".to_owned()
+        }
         StandaloneButtonAction::SetTags(alterations) => {
             let alterations = alterations
                 .iter()

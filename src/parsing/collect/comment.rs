@@ -226,11 +226,7 @@ where
         &mut traversed,
     );
     if let (Some(memo), Err(_)) = (link_memo, &result) {
-        parser.cache_link_target_scan_failed(
-            &traversed,
-            memo.line_break_separator,
-            memo.in_iftags_span,
-        );
+        parser.cache_link_target_scan_failed(&traversed, memo);
     }
     result
 }
@@ -295,11 +291,7 @@ where
             traversed.push(addr);
             #[cfg(test)]
             parser.add_unmatched_close_scan_visits(1);
-            if parser.link_target_scan_failed(
-                addr,
-                memo.line_break_separator,
-                memo.in_iftags_span,
-            ) {
+            if parser.link_target_scan_failed(addr, memo) {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
         }

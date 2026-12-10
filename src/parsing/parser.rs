@@ -1929,6 +1929,13 @@ impl<'r, 't> Parser<'r, 't> {
             .map(|index| index + 1)
             .unwrap_or(0);
         let line = &source[line_start..byte];
+        if last_ignore_ascii_case(line, "[[table").is_some()
+            && let Some(row_end) =
+                last_ignore_ascii_case(line, "[[/row]]").map(|at| at + "[[/row]]".len())
+            && line[row_end..].chars().all(char::is_whitespace)
+        {
+            return false;
+        }
         let cell_end = ["[[/cell]]", "[[/hcell]]"]
             .into_iter()
             .filter_map(|needle| {

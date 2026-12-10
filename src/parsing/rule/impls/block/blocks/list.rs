@@ -477,6 +477,7 @@ fn parse_list_block_impl<'r, 't>(
     } else {
         WikidotListWrapGates {
             wrap_enclosing: false,
+            frame_wraps: false,
             mid_join_enclosed: false,
             head_is_own_line: false,
         }
@@ -573,7 +574,6 @@ fn parse_list_block_impl<'r, 't>(
                 // [[li]] partials, scored/nested lists, and hoisted heads
                 // keep the old behavior (unprobed or live-split there).
                 if wikidot
-                    && !flag_score
                     && !nested
                     && (!li_wrap_enclosing || head_is_own_line)
                     && partial_count == 0
@@ -605,7 +605,6 @@ fn parse_list_block_impl<'r, 't>(
                     // before-first creation qualifies: anywhere else with
                     // content here is scored/nested/enclosed/partial shaped.
                     if wikidot
-                        && !flag_score
                         && !nested
                         && !li_wrap_enclosing
                         && partial_count == 0
@@ -623,10 +622,7 @@ fn parse_list_block_impl<'r, 't>(
                         literal_item_options,
                     );
                 }
-                if wikidot
-                    && !flag_score
-                    && matches!(items.last(), Some(ListItem::SubList { .. }))
-                {
+                if wikidot && matches!(items.last(), Some(ListItem::SubList { .. })) {
                     // Live puts sibling native lists under one outer item:
                     // each interior list joins the open inline-styled item
                     // instead of opening one of its own.
@@ -671,7 +667,6 @@ fn parse_list_block_impl<'r, 't>(
     // muse-probe-midblank-after-*).
     let mut trailing_joined = false;
     if wikidot
-        && !flag_score
         && !nested
         && partial_count == 0
         && literal_elements
@@ -702,20 +697,22 @@ fn parse_list_block_impl<'r, 't>(
     // runs wrap; muse-probe-midblank-textonly-*), and text appended to a
     // degraded item after its lists splits like the trailing path above
     // (muse-probe-midblank-before-after-blank).
-    if !trailing_joined
-        && wikidot
-        && !flag_score
-        && !nested
-        && !li_wrap_enclosing
-        && partial_count == 0
-    {
+    if !trailing_joined && wikidot && partial_count == 0 {
         if items.is_empty() {
+            let bare_edge = if wrap_gates.frame_wraps {
+                BareRunEdge::First
+            } else {
+                BareRunEdge::Both
+            };
             wikidot_assemble_blank_runs(
                 parser.full_text().inner(),
                 &mut literal_elements,
-                BareRunEdge::Both,
+                bare_edge,
             );
-        } else if matches!(items.last(), Some(ListItem::Elements { .. })) {
+        } else if !li_wrap_enclosing
+            && !nested
+            && matches!(items.last(), Some(ListItem::Elements { .. }))
+        {
             wikidot_assemble_blank_runs(
                 parser.full_text().inner(),
                 &mut literal_elements,
@@ -1318,6 +1315,7 @@ fn wikidot_li_wrap_enclosing(parser: &Parser<'_, '_>, from_byte: usize) -> bool 
 
 struct WikidotListWrapGates {
     wrap_enclosing: bool,
+    frame_wraps: bool,
     /// Whether the PU81 mid join also runs inside an enclosing flat frame or
     /// advanced table cell (BRIEF-DIVMID). Live keeps text between two
     /// native lists joined into one inline-styled item inside
@@ -1350,8 +1348,10 @@ fn wikidot_list_wrap_gates(
     let mid_join_enclosed = head_is_own_line
         && (frame_open || parser.in_wikidot_advanced_table_cell_body())
         && !follower_vetoes_frame;
+    let frame_wraps = frame_open && !follower_vetoes_frame;
     WikidotListWrapGates {
-        wrap_enclosing: follower_wraps || (frame_open && !follower_vetoes_frame),
+        wrap_enclosing: follower_wraps || frame_wraps,
+        frame_wraps,
         mid_join_enclosed,
         head_is_own_line,
     }
@@ -5885,6 +5885,123 @@ Alpha
                 "</table></li>\n",
                 "</ul>",
             ),
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_list_blank_line_followers_match_php_reference() {
+        // Blank-line-separated unscored `[[div]]` after explicit `[[ul]]`/`[[ol]]`
+        // materializes two `<br />` elements (matching PHP snapshot-133), while
+        // scored `[[div_]]` drops them and explicit `[[table]]` keeps one.
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div]]\nx\n[[/div]]"),
+            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n<div><p>x</p></div>",
+        );
+        assert_eq!(
+            render_wikidot("[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n\n[[div]]\nx\n[[/div]]"),
+            "<ol>\n<li>a</li>\n</ol><br />\n<br />\n<div><p>x</p></div>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n\n[[div]]\nx\n[[/div]]"),
+            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n<div><p>x</p></div>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div class=\"x\"]]\nx\n[[/div]]",
+            ),
+            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n<div class=\"x\"><p>x</p></div>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div]]\n+ h\n[[/div]]"),
+            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n<div><h1 id=\"toc0\"><span>h</span></h1></div>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div]]\n[[/div]]"),
+            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div_]]\nx\n[[/div]]"),
+            "<ul>\n<li>a</li>\n</ul><div>x</div>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div_]]\n+ h\n[[/div]]"),
+            "<ul>\n<li>a</li>\n</ul><div><h1 id=\"toc0\"><span>h</span></h1></div>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]",
+            ),
+            "<ul>\n<li>a</li>\n</ul><br />\n<table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]",
+            ),
+            "<ul>\n<li>a</li>\n</ul><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]b[[/li]]\n[[/ul]]",
+            ),
+            "<ul>\n<li>a</li>\n</ul><br />\n<ul>\n<li>b</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[div]]\nx\n[[/div]]"),
+            "<ul>\n<li>a</li>\n</ul><br />\n<div><p>x</p></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_list_no_li_blank_runs_match_php_reference() {
+        // Scored `[[ul_]]`/`[[ol_]]` and nested list-free `[[ul]]` follow the same
+        // blank-run assembly as root `[[ul]]`/`[[ol]]` (matching PHP snapshot-133).
+        assert_eq!(
+            render_wikidot("[[ul]]\nfirst\n\nsecond\n[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none\">firstsecond</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\nfirst\n\nsecond\n[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none\">firstsecond</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("[[ol_]]\nfirst\n\nsecond\n[[/ol]]"),
+            "<ol>\n<li style=\"list-style: none\">firstsecond</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\na\n\nb\n\nc\n[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none\">a\n<p>b</p>\nc</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("[[ol_]]\na\n\nb\n\nc\n[[/ol]]"),
+            "<ol>\n<li style=\"list-style: none\">a\n<p>b</p>\nc</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\n* x\n\nfirst\n\nsecond\n[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>x</li>\n</ul>\n\n<p>first</p>\nsecond</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\nfirst\n\nsecond\n\n* x\n[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none\">first\n<p>second</p>\n\n<ul>\n<li>x</li>\n</ul>\n</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("[[ol]]\n[[ul]]\nfirst\n\nsecond\n[[/ul]]\n[[/ol]]"),
+            "<ol>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li style=\"list-style: none\">firstsecond</li>\n</ul>\n</li>\n</ol><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_uppercase_explicit_list_trailing_whitespace_matches_php_reference() {
+        assert_eq!(
+            render_wikidot("[[UL]]\n[[LI]]x[[/LI]]\n[[/UL]]"),
+            "<ul>\n<li>x<br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[OL]]\n[[LI]]x[[/LI]]\n[[/OL]]"),
+            "<ul>\n<li>x<br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[LI]]x[[/LI]]\n[[/ul]]"),
+            "<ul>\n<li>x</li>\n</ul><br />\n",
         );
     }
 }

@@ -643,6 +643,36 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    fn take_wikidot_scored_div_marker(element: &mut Element<'_>) -> bool {
+        match element {
+            Element::Container(container) if container.ctype() == ContainerType::Div => {
+                container
+                    .attributes_mut()
+                    .remove(crate::tree::WIKIDOT_SCORED_DIV_MARKER)
+                    .is_some()
+            }
+            Element::Partial(PartialElement::WikidotBlockOpen(
+                WikidotBlockShell::Div { scored: true, .. },
+            )) => true,
+            _ => false,
+        }
+    }
+
+    fn wikidot_is_unscored_div(element: &Element<'_>, is_scored_div: bool) -> bool {
+        if is_scored_div {
+            return false;
+        }
+        match element {
+            Element::Container(container) if container.ctype() == ContainerType::Div => {
+                true
+            }
+            Element::Partial(PartialElement::WikidotBlockOpen(
+                WikidotBlockShell::Div { scored: false, .. },
+            )) => true,
+            _ => false,
+        }
+    }
+
     fn wikidot_post_list_break_absorber(element: &Element<'_>) -> bool {
         match element {
             // HMFOL: live drops the attached post-list break before math and
@@ -662,7 +692,13 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    fn wikidot_post_list_blank_swallower(element: &Element<'_>) -> bool {
+    fn wikidot_post_list_blank_swallower(
+        element: &Element<'_>,
+        is_scored_div: bool,
+    ) -> bool {
+        if is_scored_div {
+            return true;
+        }
         match element {
             Element::List {
                 wikidot_explicit_block: false,
@@ -689,14 +725,12 @@ impl<'t> ParagraphStack<'t> {
             | Element::Image {
                 alignment: Some(_), ..
             } => true,
-            Element::Table(table) => table.table_type != TableType::Simple,
             // HMFOL: align no longer swallows here — live keeps the
             // blank-separated post-list break before align (saved-page probes
             // `muse-probe-hmfol-ul/ol-blank-align`), routing it like prose.
             Element::Container(container) => matches!(
                 container.ctype(),
-                ContainerType::Div
-                    | ContainerType::Note
+                ContainerType::Note
                     | ContainerType::Blockquote
                     | ContainerType::Header(_)
             ),
@@ -1169,19 +1203,24 @@ impl<'t> ParagraphStack<'t> {
 
     fn wikidot_handle_post_list_block_follower(
         &mut self,
-        element: &Element<'_>,
+        element: &mut Element<'_>,
         attached: bool,
     ) {
+        let is_scored_div = Self::take_wikidot_scored_div_marker(element);
         if !self.wikidot
             || (!self.wikidot_bare_after_explicit_list && !self.explicit_pre.candidate)
         {
             return;
         }
-        if self.wikidot_poppable_post_list_break()
-            && (attached && Self::wikidot_post_list_break_absorber(element)
-                || !attached && Self::wikidot_post_list_blank_swallower(element))
-        {
-            self.wikidot_pop_post_list_break();
+        if self.wikidot_poppable_post_list_break() {
+            if attached && Self::wikidot_post_list_break_absorber(element)
+                || !attached
+                    && Self::wikidot_post_list_blank_swallower(element, is_scored_div)
+            {
+                self.wikidot_pop_post_list_break();
+            } else if !attached && Self::wikidot_is_unscored_div(element, is_scored_div) {
+                self.finished.push(Element::LineBreak);
+            }
         }
         if self.explicit_pre.candidate
             && Self::wikidot_explicit_pre_dissolver(element, attached)
@@ -2074,7 +2113,7 @@ impl<'t> ParagraphStack<'t> {
             }
             self.end_paragraph();
             self.wikidot_handle_post_list_block_follower(
-                &element,
+                &mut element,
                 !paragraph_break_separated,
             );
             self.finished.push(element);
@@ -2388,7 +2427,7 @@ impl<'t> ParagraphStack<'t> {
                     );
                 } else {
                     self.wikidot_handle_post_list_block_follower(
-                        &element,
+                        &mut element,
                         !paragraph_break_separated,
                     );
                 }

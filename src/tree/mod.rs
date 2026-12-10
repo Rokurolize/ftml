@@ -330,6 +330,10 @@ pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER: &str =
 /// placeholder so inline parsing treats it as inline until post-parse lowering
 /// hoists it into a post-Tidy `<div class="error-block">`. Never rendered.
 pub(crate) const WIKIDOT_BUTTON_ERROR_MARKER: &str = "data-ftml-wikidot-button-error";
+/// Internal marker on a Wikidot scored `[[div_]]` container so paragraph-stack
+/// post-list break routing can distinguish it from unscored `[[div]]`. Stripped
+/// before the syntax tree leaves parsing; never rendered.
+pub(crate) const WIKIDOT_SCORED_DIV_MARKER: &str = "data-ftml-wikidot-scored-div";
 use std::borrow::Cow;
 use std::collections::HashSet;
 

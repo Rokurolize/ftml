@@ -193,9 +193,10 @@ impl<'t> AttributeMap<'t> {
     /// since another mechanism stamped them.
     #[inline]
     pub(crate) fn is_effectively_empty(&self) -> bool {
-        self.inner
-            .iter()
-            .all(|(key, value)| !key.starts_with("data-ftml-") && value.trim().is_empty())
+        self.inner.iter().all(|(key, value)| {
+            key.as_ref() == crate::tree::WIKIDOT_SCORED_DIV_MARKER
+                || (!key.starts_with("data-ftml-") && value.trim().is_empty())
+        })
     }
 
     pub fn isolate_id(&mut self, settings: &WikitextSettings) {

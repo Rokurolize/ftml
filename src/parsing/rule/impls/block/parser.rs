@@ -12041,6 +12041,26 @@ where
                                             continue;
                                         }
                                     }
+                                    Token::DoubleQuote
+                                        if block_rule.kind == BlockKind::Table =>
+                                    {
+                                        if in_quote {
+                                            self.step()?;
+                                            if self.current().token == Token::DoubleQuote
+                                            {
+                                                self.step()?;
+                                            }
+                                            in_quote = false;
+                                        } else {
+                                            in_quote = (0..)
+                                                .map_while(|offset| {
+                                                    self.look_ahead(offset)
+                                                })
+                                                .any(|t| t.token == Token::DoubleQuote);
+                                            self.step()?;
+                                        }
+                                        continue;
+                                    }
                                     Token::DoubleQuote => {
                                         in_quote = !in_quote;
                                         self.step()?;

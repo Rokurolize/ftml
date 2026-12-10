@@ -19,55 +19,34 @@
  */
 
 use super::prelude::*;
-use crate::tree::DefinitionListItem;
+use crate::tree::{ContainerType, DefinitionListItem};
 
 const WIKIDOT_TERM_TRIM: [char; 6] = [' ', '\t', '\n', '\r', '\0', '\u{000b}'];
 
-fn wikidot_term_source_projection(term: &str) -> (bool, bool) {
-    let mut stripped = String::with_capacity(term.len());
-    let mut rest = term;
-    loop {
-        let comment = rest.find("[!--");
-        let raw = rest.find("@@@@");
-        let discard = rest
-            .char_indices()
-            .find(|(_, character)| crate::parsing::is_discarded_control(*character))
-            .map(|(index, _)| index);
-        let next = match (comment, raw, discard) {
-            (None, None, None) => {
-                stripped.push_str(rest);
-                break;
-            }
-            (comment, raw, discard) => [comment, raw, discard]
-                .into_iter()
-                .flatten()
-                .min()
-                .expect("one candidate is present"),
-        };
-        stripped.push_str(&rest[..next]);
-        rest = &rest[next..];
-        if rest.starts_with("[!--") {
-            let after = &rest[4..];
-            let Some(end) = after.find("--]") else {
-                stripped.push_str(rest);
-                break;
-            };
-            rest = &after[end + 3..];
-            continue;
+fn wikidot_term_element_renders_empty(element: &Element) -> bool {
+    match element {
+        Element::Text(text) => text.trim_matches(WIKIDOT_TERM_TRIM).is_empty(),
+        Element::Container(container)
+            if matches!(
+                container.ctype(),
+                ContainerType::Span
+                    | ContainerType::Size
+                    | ContainerType::Bold
+                    | ContainerType::Italics
+                    | ContainerType::Underline
+                    | ContainerType::Strikethrough
+                    | ContainerType::Superscript
+                    | ContainerType::Subscript
+            ) && !container.attributes().get().contains_key("id") =>
+        {
+            wikidot_term_renders_empty(container.elements())
         }
-        if rest.starts_with("@@@@") {
-            rest = &rest[4..];
-            continue;
-        }
-        let character = rest
-            .chars()
-            .next()
-            .expect("nonempty pending discarded control");
-        rest = &rest[character.len_utf8()..];
+        _ => false,
     }
-    let visible = !stripped.is_empty();
-    let padding = stripped.trim_matches(WIKIDOT_TERM_TRIM).is_empty();
-    (visible, padding)
+}
+
+fn wikidot_term_renders_empty(elements: &[Element]) -> bool {
+    elements.iter().all(wikidot_term_element_renders_empty)
 }
 
 pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem]) {
@@ -78,26 +57,18 @@ pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem
             ctx.push_raw('\n');
         }
         for DefinitionListItem {
-            key_string,
             key_elements,
             value_elements,
             ..
         } in items
         {
-            let legacy_term = ctx
-                .layout()
-                .legacy()
-                .then(|| wikidot_term_source_projection(key_string));
-            let render_term = match legacy_term {
-                Some((visible, _)) => visible,
-                None => !key_elements.is_empty(),
+            let render_term = if ctx.layout().legacy() {
+                !wikidot_term_renders_empty(key_elements)
+            } else {
+                !key_elements.is_empty()
             };
             if render_term {
-                let contents: &[Element] = match legacy_term {
-                    Some((_, true)) => &[],
-                    _ => key_elements.as_slice(),
-                };
-                ctx.html().dt().contents(contents);
+                ctx.html().dt().contents(key_elements);
                 if ctx.layout().legacy() {
                     ctx.push_raw('\n');
                 }
@@ -131,28 +102,6 @@ fn wikidot_definition_list_omits_an_empty_term_tag() {
         HtmlRender.render(&tree, &page_info, &settings).body,
         "<dl>\n<dd>Value</dd>\n</dl>\n",
     );
-}
-
-#[test]
-fn wikidot_term_source_projection_matches_live_term_omission() {
-    assert_eq!(wikidot_term_source_projection("@@@@"), (false, true));
-    assert_eq!(wikidot_term_source_projection("@@@@ @@@@"), (true, true));
-    assert_eq!(wikidot_term_source_projection("@@@@\t@@@@"), (true, true));
-    assert_eq!(wikidot_term_source_projection("@@@@\0@@@@"), (false, true));
-    assert_eq!(
-        wikidot_term_source_projection("@@@@\u{000b}@@@@"),
-        (false, true)
-    );
-    assert_eq!(
-        wikidot_term_source_projection("@@@@\u{000c}@@@@"),
-        (false, true)
-    );
-    assert_eq!(wikidot_term_source_projection("[!--x--]"), (false, true));
-    assert_eq!(
-        wikidot_term_source_projection("@@@@ [!--x--] @@@@"),
-        (true, true)
-    );
-    assert_eq!(wikidot_term_source_projection("@@@@x@@@@"), (true, false));
 }
 
 #[test]
@@ -194,5 +143,50 @@ fn wikidot_definition_list_value_ending_in_list_has_no_trailing_break() {
     assert_eq!(
         html,
         "<dl>\n<dt>term</dt>\n<dd><ul>\n<li style=\"list-style: none\">a</li>\n</ul></dd>\n</dl>\n",
+    );
+}
+
+#[test]
+fn wikidot_definition_list_omits_empty_inline_markup_terms() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let render = |source: &str| {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    for source in [
+        ": [[span]][[/span]] : def",
+        ": [[span class=\"x\"]][[/span]] : def",
+        ": **** : def",
+        ": //// : def",
+        ": [[size 120%]][[/size]] : def",
+        ": [!-- c --] : def",
+        ": @@@@ : def",
+        ": @@@@ @@@@ : def",
+    ] {
+        assert_eq!(render(source), "<dl>\n<dd>def</dd>\n</dl>\n", "{source}");
+    }
+
+    assert_eq!(
+        render(": [[span id=\"a\"]][[/span]] : def"),
+        "<dl>\n<dt><span id=\"u-a\"></span></dt>\n<dd>def</dd>\n</dl>\n",
+    );
+    assert_eq!(
+        render(": [[# foo]] : def"),
+        "<dl>\n<dt><a name=\"foo\"></a></dt>\n<dd>def</dd>\n</dl>\n",
+    );
+    assert_eq!(
+        render(": @@ @@ : def"),
+        "<dl>\n<dt><span style=\"white-space: pre-wrap;\">&#32;</span></dt>\n<dd>def</dd>\n</dl>\n",
     );
 }

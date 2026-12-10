@@ -1541,6 +1541,15 @@ where
     }
 }
 
+fn wikidot_single_line_table_closes_on_line(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let rest = &parser.full_text().inner()[opener_start..];
+    let line_end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+    find_ignore_ascii_case(&rest[..line_end], "[[/table]]").is_some()
+}
+
 fn parse_table<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -1563,8 +1572,37 @@ fn parse_table<'r, 't>(
         }
         return ok!(false; Elements::None);
     }
-    // Live Wikidot cannot start a table block on a native list-item line: the
-    // markers stay literal text in the item.
+    let legacy_single_line =
+        parser.settings().layout.legacy() && parser.in_wikidot_single_line_content();
+    if legacy_single_line {
+        // Multi-line tables starting on a native list-item line stay literal,
+        // but a self-contained single-line `[[table]]...[[/table]]` renders
+        // inside the item (Text_Wiki_Parse_List runs before Tableadv).
+        if !wikidot_single_line_table_closes_on_line(parser, opener_start) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        parser.set_in_wikidot_single_line_content(false);
+        let result =
+            parse_table_inner(parser, name, opener_start, flag_star, flag_score, in_head);
+        parser.set_in_wikidot_single_line_content(true);
+        let result = result?;
+        let source_end = parser.current().span.start;
+        if parser.full_text().inner()[opener_start..source_end].contains(['\n', '\r']) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        return Ok(result);
+    }
+    parse_table_inner(parser, name, opener_start, flag_star, flag_score, in_head)
+}
+
+fn parse_table_inner<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    name: &str,
+    opener_start: usize,
+    flag_star: bool,
+    flag_score: bool,
+    in_head: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
     if parser.settings().layout.legacy() && parser.in_wikidot_single_line_content() {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -3284,6 +3322,71 @@ mod tests {
         assert_eq!(
             render(raw_shielded),
             "<table>\n<tr>\n<td><span style=\"white-space: pre-wrap;\">[[/row]]</span></td>\n</tr>\n</table>",
+        );
+    }
+
+    #[test]
+    fn wikidot_single_line_explicit_table_in_native_list_renders_table() {
+        assert_eq!(
+            render("* [[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]"),
+            "<ul>\n<li><table>\n<tr>\n<td>a</td>\n</tr>\n</table></li>\n</ul>",
+        );
+        assert_eq!(
+            render("# [[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]"),
+            "<ol>\n<li><table>\n<tr>\n<td>a</td>\n</tr>\n</table></li>\n</ol>",
+        );
+        assert_eq!(
+            render("* [[table]][[row]][[hcell]]a[[/hcell]][[/row]][[/table]]"),
+            "<ul>\n<li><table>\n<tr>\n<th>a</th>\n</tr>\n</table></li>\n</ul>",
+        );
+        // Multi-line explicit tables starting on a native list-item line stay literal.
+        assert_eq!(
+            render("* [[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]"),
+            "<ul>\n<li>[[table]]</li>\n</ul><p>[[row]][[cell]]a[[/cell]][[/row]]<br />\n[[/table]]</p>",
+        );
+        assert_eq!(
+            render("* [[table]][[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]"),
+            "<ul>\n<li>[[table]][[row]][[cell]]a[[/cell]][[/row]]</li>\n</ul><p>[[/table]]</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_table_terminal_doubled_quote_in_head_parses_attribute() {
+        assert_eq!(
+            render(
+                "[[table style=\"color:red;\"\"]][[row]][[cell]]a[[/cell]][[/row]][[/table]]",
+            ),
+            "<table style=\"color:red;&quot;\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render(
+                "[[table style=\"color:red;\"\" class=\"foo\"]][[row]][[cell]]a[[/cell]][[/row]][[/table]]",
+            ),
+            "<table class=\"foo\" style=\"color:red;&quot;\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("[[table class=\"\"\"]][[row]][[cell]]a[[/cell]][[/row]][[/table]]"),
+            "<table class=\"&quot;\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render(
+                "[[table data-x=\"a]]b\"\"]][[row]][[cell]]a[[/cell]][[/row]][[/table]]",
+            ),
+            "<table data-x=\"a]]b&quot;\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+        );
+        // Preserves quoted `]]` when quotes are balanced.
+        assert_eq!(
+            render(
+                "[[table data-x=\"a]]b\"]][[row]][[cell]]a[[/cell]][[/row]][[/table]]",
+            ),
+            "<table data-x=\"a]]b\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+        );
+        // Interior `""` before `]]` ends the head early like PHP `(?:"[^"]*""|"[^"]*"|[^\]])*`.
+        let interior =
+            "[[table data-x=\"a\"\"]]b\"]][[row]][[cell]]a[[/cell]][[/row]][[/table]]";
+        assert_eq!(
+            render(interior),
+            "<p>[[table data-x=&quot;a&quot;&quot;]]b&quot;]][[row]][[cell]]a[[/cell]][[/row]][[/table]]</p>",
         );
     }
 }

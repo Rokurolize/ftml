@@ -2067,6 +2067,9 @@ fn parse_fn<'r, 't>(
                 normalize_wikidot_div_elements(&mut elements, flag_score, trailing_raw);
                 let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
                 arguments.insert_explicit_empty_marker(&mut attributes);
+                if flag_score {
+                    attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
+                }
                 let element = Element::Container(Container::new(
                     ContainerType::Div,
                     elements,
@@ -2148,6 +2151,9 @@ fn parse_fn<'r, 't>(
         // Live flattens the exhibited body: a standalone horizontal rule
         // (the onko themes carry one) does not survive it.
         elements.retain(|element| !matches!(element, Element::HorizontalRule));
+        if flag_score {
+            attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
+        }
         let element =
             Element::Container(Container::new(ContainerType::Div, elements, attributes));
         return ok!(element, errors);
@@ -2316,6 +2322,9 @@ fn parse_fn<'r, 't>(
         normalize_wikidot_div_elements(&mut elements, flag_score, trailing_raw);
         let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
         arguments.insert_explicit_empty_marker(&mut attributes);
+        if flag_score {
+            attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
+        }
         let element =
             Element::Container(Container::new(ContainerType::Div, elements, attributes));
         return ok!(element, errors);
@@ -2617,6 +2626,9 @@ fn parse_fn<'r, 't>(
         if parser.current().token == Token::LineBreak {
             parser.step()?;
         }
+    }
+    if parser.settings().layout.legacy() && flag_score {
+        attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
     }
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));

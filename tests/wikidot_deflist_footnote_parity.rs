@@ -51,7 +51,7 @@ fn definition_list_legacy_boundaries_are_literal_or_empty_as_live() {
     assert!(html.contains("<li>: a : b<br /></li>"), "{html}");
 
     let html = render_wikidot(": [[span]][[/span]] : def");
-    assert!(html.contains("<dt></dt>"), "{html}");
+    assert!(!html.contains("<dt"), "{html}");
 
     let html = render_wikidot(":  : def");
     assert!(!html.contains("<dt"), "{html}");

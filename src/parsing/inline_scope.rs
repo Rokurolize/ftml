@@ -11109,6 +11109,12 @@ pub(crate) fn strip_post_list_blank_gap_markers<'t>(elements: &mut Vec<Element<'
     for element in elements.iter_mut() {
         if let Element::List { attributes, .. } = element {
             attributes.remove(WIKIDOT_POST_LIST_BLANK_GAP_MARKER);
+        } else if let Element::Container(container) = element
+            && container.ctype() == ContainerType::Div
+        {
+            container
+                .attributes_mut()
+                .remove(crate::tree::WIKIDOT_SCORED_DIV_MARKER);
         }
         visit_children_mut(element, &mut |children| {
             strip_post_list_blank_gap_markers(children);

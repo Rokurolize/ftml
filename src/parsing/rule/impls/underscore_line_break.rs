@@ -114,7 +114,10 @@ fn try_consume_fn<'r, 't>(
         }
     }
 
-    if parser.settings().layout.legacy() && (paragraph_break || quote_reached_end) {
+    if parser.settings().layout.legacy()
+        && (quote_reached_end
+            || (paragraph_break && !wikidot_paragraph_break_followed_by_block(parser)))
+    {
         ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()))
     } else {
         ok!(Element::LineBreak)
@@ -126,6 +129,79 @@ enum QuotePrefixStrip {
     None,
     Stripped,
     ReachedEnd,
+}
+
+fn wikidot_paragraph_break_followed_by_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    match parser.current().token {
+        Token::TripleDash => {
+            parser.current().slice.len() >= 4
+                && parser.look_ahead(0).is_some_and(|token| {
+                    matches!(
+                        token.token,
+                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                    )
+                })
+        }
+        Token::Heading
+        | Token::Quote
+        | Token::BulletItem
+        | Token::NumberedItem
+        | Token::ClearFloatLeft
+        | Token::ClearFloatRight
+        | Token::ClearFloatBoth => true,
+        Token::LeftBlock => {
+            let mut probe = parser.clone();
+            probe
+                .get_block_name(false)
+                .is_ok_and(|head| is_wikidot_block_level_tag(&head.name))
+        }
+        Token::LeftBlockEnd => {
+            let mut probe = parser.clone();
+            probe.step().is_ok()
+                && probe
+                    .get_block_name_after_end_marker()
+                    .is_ok_and(|head| is_wikidot_block_level_close_tag(&head.name))
+        }
+        _ => false,
+    }
+}
+
+fn is_wikidot_block_level_tag(name: &str) -> bool {
+    let base = name.strip_suffix('_').unwrap_or(name);
+    base.eq_ignore_ascii_case("module")
+        || base.eq_ignore_ascii_case("div")
+        || base.eq_ignore_ascii_case("collapsible")
+        || base.eq_ignore_ascii_case("code")
+        || base.eq_ignore_ascii_case("tabview")
+        || base.eq_ignore_ascii_case("table")
+        || base.eq_ignore_ascii_case("note")
+        || base.eq_ignore_ascii_case("bibliography")
+        || base.eq_ignore_ascii_case("math")
+        || base.eq_ignore_ascii_case("html")
+        || base.eq_ignore_ascii_case("toc")
+        || base.eq_ignore_ascii_case("f<toc")
+        || base.eq_ignore_ascii_case("f>toc")
+        || base.eq_ignore_ascii_case("embed")
+        || base.eq_ignore_ascii_case("ul")
+        || base.eq_ignore_ascii_case("ol")
+        || base.eq_ignore_ascii_case("gallery")
+        || base.eq_ignore_ascii_case("iframe")
+        || base.eq_ignore_ascii_case("footnoteblock")
+        || matches!(base, "=" | "<" | ">" | "==")
+}
+
+fn is_wikidot_block_level_close_tag(name: &str) -> bool {
+    let base = name.strip_suffix('_').unwrap_or(name);
+    is_wikidot_block_level_tag(name)
+        || base.eq_ignore_ascii_case("tab")
+        || base.eq_ignore_ascii_case("cell")
+        || base.eq_ignore_ascii_case("row")
+        || base.eq_ignore_ascii_case("li")
+        || base.eq_ignore_ascii_case("blockquote")
+        || base.eq_ignore_ascii_case("form")
 }
 
 fn strip_same_depth_quote_prefix<'r, 't>(
@@ -429,5 +505,78 @@ mod tests {
             render("> a _\n> b\n\nc"),
             "<blockquote><p>a<br />\nb</p></blockquote><p>c</p>",
         );
+    }
+
+    /// Live-pinned against sandbox-for-codex/ftml-2414-underscore-20261208-115400-e793bcd1
+    /// (rev 0 / 1548880125).
+    #[test]
+    fn wikidot_underscore_before_blank_and_block_emits_single_break() {
+        assert_eq!(render("a\n\n _\n\n----"), "<p>a</p><p><br /></p><hr>");
+        assert_eq!(render("a _\n\n----"), "<p>a<br /></p><hr>");
+        assert_eq!(render(" _\n\n----"), "<p><br /></p><hr>");
+        assert_eq!(render("a\n\n _\n\n\n----"), "<p>a</p><p><br /></p><hr>");
+        assert_eq!(
+            render(
+                "a\n\n _\n\n[[module CSS]]\n.probe-2414-a { display: block; }\n[[/module]]\n\nb"
+            ),
+            "<p>a</p><p><br /></p><p>b</p>",
+        );
+        assert_eq!(
+            render(
+                "a _\n\n[[module CSS]]\n.probe-2414-b { display: block; }\n[[/module]]\n\nb"
+            ),
+            "<p>a<br /></p><p>b</p>",
+        );
+        assert_eq!(
+            render("a\n\n _\n\n[[div]]\nx\n[[/div]]"),
+            "<p>a</p><p><br /></p><div><p>x</p></div>",
+        );
+        assert_eq!(
+            render("a\n\n _\n\n+ h"),
+            "<p>a</p><p><br /></p><h1 id=\"toc0\"><span>h</span></h1>",
+        );
+        assert_eq!(
+            render("a\n\n _\n\n> q"),
+            "<p>a</p><p><br /></p><blockquote><p>q</p></blockquote>",
+        );
+        assert_eq!(
+            render("a\n\n _\n\n* item"),
+            "<p>a</p><p><br /></p><ul>\n<li>item</li>\n</ul>",
+        );
+        assert_eq!(
+            render("a\n\n _\n\n[[code]]\nx\n[[/code]]"),
+            "<p>a</p><p><br /></p><div class=\"code\">\n<pre><code>x</code></pre></div>",
+        );
+        assert_eq!(
+            render("[[div]]\na\n\n _\n\n[[/div]]"),
+            "<div><p>a</p><p><br /></p></div>",
+        );
+        // Simple table control: live keeps two bare breaks before ||c||.
+        assert_eq!(
+            render("a\n\n _\n\n||c||"),
+            "<p>a</p><br />\n<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n</tr>\n</table>",
+        );
+    }
+
+    /// Live-pinned against sandbox-for-codex/ftml-2414-underscore-20261208-115400-e793bcd1
+    /// (rev 0 / 1548880125).
+    #[test]
+    fn wikidot_consecutive_standalone_underscore_lines_keep_all_breaks() {
+        assert_eq!(render("a\n\n _\nb"), "<p>a</p><p><br />\nb</p>");
+        assert_eq!(render("a\n\n _\n _\nb"), "<p>a</p><p><br />\n<br />\nb</p>");
+        assert_eq!(render("a\n\n _\n\nb"), "<p>a</p><p><br />\n<br />\nb</p>");
+        assert_eq!(
+            render("a\n\n _\n _\n\nb"),
+            "<p>a</p><p><br />\n<br />\n<br />\nb</p>",
+        );
+        assert_eq!(
+            render("a\n\n _\n _\n _\n\nb"),
+            "<p>a</p><p><br />\n<br />\n<br />\n<br />\nb</p>",
+        );
+        assert_eq!(
+            render("a\n\n _\n _\n\n----"),
+            "<p>a</p><p><br />\n<br /></p><hr>",
+        );
+        assert_eq!(render(" _\nb"), "<p><br />\nb</p>");
     }
 }

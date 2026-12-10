@@ -247,7 +247,10 @@ fn parse_list_block_impl<'r, 't>(
     } else {
         &[block_rule.accepts_names[0]]
     };
-    if wikidot && parser.wikidot_greedy_tail_eats_closers(opener_start, greedy_names) {
+    if wikidot
+        && !raw_case_unclosed_list
+        && parser.wikidot_greedy_tail_eats_closers(opener_start, greedy_names)
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if wikidot
@@ -293,6 +296,7 @@ fn parse_list_block_impl<'r, 't>(
         );
 
     let is_list_container = block_rule.is_list_container();
+    let never_close = wikidot && name != block_rule.accepts_names[0];
     let quote_context_body = wikidot
         && parser.native_blockquote_depth().is_some_and(|depth| {
             parser.has_native_blockquote_body_end(block_rule, depth)
@@ -306,16 +310,22 @@ fn parse_list_block_impl<'r, 't>(
                 || (is_list_container
                     && parser.has_li_close_before_list_close(depth).is_some())
         });
+    let prev_never_close_cross =
+        never_close.then(|| parser.set_wikidot_li_cross_list_close(true));
     let body = if quote_context_body {
         parser.get_body_elements_with_literal_quote_context(
             block_rule,
             false,
             BlockBodyStart::NextPhysicalLine,
             None,
-        )?
+        )
     } else {
-        parser.get_body_elements(block_rule, false)?
+        parser.get_body_elements(block_rule, false)
     };
+    if let Some(prev) = prev_never_close_cross {
+        parser.set_wikidot_li_cross_list_close(prev);
+    }
+    let body = body?;
     let fused_close = parser.wikidot_body_closed_with_fused_close(block_rule);
     let list_end = parser.current().span.start;
     let closer_has_same_line_residual =
@@ -344,7 +354,6 @@ fn parse_list_block_impl<'r, 't>(
         return ok!(false; Elements::None, errors);
     }
 
-    let never_close = wikidot && name != block_rule.accepts_names[0];
     let mut never_close_unclosed = false;
     let mut never_close_swallowed_break = false;
     let mut never_close_had_tail = false;
@@ -372,6 +381,7 @@ fn parse_list_block_impl<'r, 't>(
                 let before = parser.current().span.start;
                 let blank_after_swallowed_close =
                     wikidot_blank_after_position(parser.full_text().inner(), before);
+                let prev_cross = parser.set_wikidot_li_cross_list_close(true);
                 let segment_result = if quote_context_body {
                     parser.get_body_elements_with_literal_quote_context(
                         block_rule,
@@ -382,6 +392,7 @@ fn parse_list_block_impl<'r, 't>(
                 } else {
                     parser.get_body_elements(block_rule, false)
                 };
+                parser.set_wikidot_li_cross_list_close(prev_cross);
                 if let Some(close_byte) = close_byte {
                     parser.clear_wikidot_literal_list_close_at(close_byte);
                 }
@@ -402,6 +413,15 @@ fn parse_list_block_impl<'r, 't>(
                 if !moved {
                     break;
                 }
+            }
+            if !never_close_had_tail
+                && let Some(last_item_idx) = elements.iter().rposition(|element| {
+                    matches!(element, Element::Partial(PartialElement::ListItem(_)))
+                })
+            {
+                never_close_had_tail = elements[last_item_idx + 1..]
+                    .iter()
+                    .any(|element| !element.is_whitespace());
             }
             never_close_unclosed = true;
             list_end = parser.current().span.start;
@@ -1373,7 +1393,12 @@ fn wikidot_source_ends_with_list_close(
     if let Some(stripped) = tail.strip_suffix('_') {
         tail = stripped;
     }
-    block_rule.accepts_names.iter().any(|name| {
+    let names: &[&str] = if block_rule.is_list_container() {
+        &["ul", "ol"]
+    } else {
+        block_rule.accepts_names
+    };
+    names.iter().any(|name| {
         let Some(written) = tail.get(tail.len().saturating_sub(name.len())..) else {
             return false;
         };
@@ -2714,9 +2739,13 @@ fn wikidot_next_list_close(
         while matches!(bytes.get(cursor), Some(b' ' | b'\t' | b'\n' | b'\r' | b'_')) {
             cursor += 1;
         }
+        let names: &[&str] = if block_rule.is_list_container() {
+            &["ul", "ol"]
+        } else {
+            block_rule.accepts_names
+        };
         if source[cursor..].starts_with("]]")
-            && block_rule
-                .accepts_names
+            && names
                 .iter()
                 .any(|accepted| accepted.eq_ignore_ascii_case(name))
         {
@@ -5514,6 +5543,54 @@ Alpha
 
         let ul_lower_close = render_wikidot("[[UL]]\n[[LI]]Case[[/LI]]\n[[/ul]]");
         assert_eq!(ul_lower_close, "<ul>\n<li>Case<br />\n");
+    }
+
+    #[test]
+    fn raw_case_list_without_closer_or_with_cross_type_closer_forms_unclosed_list() {
+        assert_eq!(
+            render_wikidot("[[UL]]\n[[li]]x[[/li]]"),
+            "<ul>\n<li>x<br />\n"
+        );
+        assert_eq!(
+            render_wikidot("[[OL]]\n[[li]]x[[/li]]"),
+            "<ul>\n<li>x<br />\n"
+        );
+        assert_eq!(
+            render_wikidot("[[Ul]]\n[[li]]x[[/li]]"),
+            "<ul>\n<li>x<br />\n"
+        );
+        assert_eq!(
+            render_wikidot("[[UL]]\n[[li]]x[[/li]]\n[[/ol]]"),
+            "<ul>\n<li>x<br />\n"
+        );
+        assert_eq!(
+            render_wikidot("[[UL]]\n[[li]]x[[/li]]\n[[/ol]]\n\nAFTER"),
+            "<ul>\n<li>x<br />\nAFTER\n"
+        );
+        assert_eq!(
+            render_wikidot("[[UL]]\n[[li]]x[[/li]]\nAFTER"),
+            "<ul>\n<li>xAFTER\n"
+        );
+    }
+
+    #[test]
+    fn raw_case_multi_item_list_matches_php_reference() {
+        assert_eq!(
+            render_wikidot("[[UL]]\n[[li]]a[[/li]]\n[[li]]b[[/li]]\n[[/UL]]"),
+            "<ul>\n<li>a</li>\n<li>b<br />\n"
+        );
+        assert_eq!(
+            render_wikidot("[[OL]]\n[[li]]a[[/li]]\n[[li]]b[[/li]]\n[[/OL]]"),
+            "<ul>\n<li>a</li>\n<li>b<br />\n"
+        );
+        assert_eq!(
+            render_wikidot("[[Ul]]\n[[li]]a[[/li]]\n[[li]]b[[/li]]\n[[/Ul]]"),
+            "<ul>\n<li>a</li>\n<li>b<br />\n"
+        );
+        assert_eq!(
+            render_wikidot("[[UL]]\n[[li]]a[[/li]]\n[[li]]b[[/li]]"),
+            "<ul>\n<li>a</li>\n<li>b<br />\n"
+        );
     }
 
     #[test]

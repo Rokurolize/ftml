@@ -3514,9 +3514,19 @@ fn native_list_element<'a, 't>(
     row: &'a mut NativeQuoteRow<'t>,
 ) -> Option<&'a mut Element<'t>> {
     match row.elements.as_mut_slice() {
-        [Element::List { .. }] | [Element::List { .. }, Element::LineBreak] => {
-            row.elements.first_mut()
-        }
+        [
+            Element::List {
+                wikidot_explicit_block: false,
+                ..
+            },
+        ]
+        | [
+            Element::List {
+                wikidot_explicit_block: false,
+                ..
+            },
+            Element::LineBreak,
+        ] => row.elements.first_mut(),
         _ => None,
     }
 }
@@ -4641,6 +4651,64 @@ mod tests {
                  <div class=\"footnote-footer\" id=\"footnote-1\">\
                  <a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. x</div></div>"
             ),
+        );
+    }
+
+    #[test]
+    fn wikidot_blockquote_explicit_list_does_not_merge_with_native_list() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut input = source.to_string();
+            crate::preprocess(&mut input);
+            let tokenization = crate::tokenize(&input);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{errors:#?}");
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("> [[ul]]\n> [[li]]x[[/li]]\n> [[/ul]]\n> * y"),
+            "<blockquote><ul>\n<li>x</li>\n</ul><ul>\n<li>y</li>\n</ul></blockquote>",
+        );
+        assert_eq!(
+            render("> * x\n> [[ul]]\n> [[li]]y[[/li]]\n> [[/ul]]"),
+            "<blockquote><ul>\n<li>x</li>\n</ul><ul>\n<li>y</li>\n</ul><br /></blockquote>",
+        );
+        assert_eq!(
+            render("> [[ol]]\n> [[li]]x[[/li]]\n> [[/ol]]\n> # y"),
+            "<blockquote><ol>\n<li>x</li>\n</ol><ol>\n<li>y</li>\n</ol></blockquote>",
+        );
+        assert_eq!(
+            render("> # x\n> [[ol]]\n> [[li]]y[[/li]]\n> [[/ol]]"),
+            "<blockquote><ol>\n<li>x</li>\n</ol><ol>\n<li>y</li>\n</ol><br /></blockquote>",
+        );
+        assert_eq!(
+            render("> [[ul]]\n> [[li]]x[[/li]]\n> [[/ul]]\n>\n> * y"),
+            "<blockquote><ul>\n<li>x</li>\n</ul><ul>\n<li>y</li>\n</ul></blockquote>",
+        );
+        assert_eq!(
+            render(
+                "> [[ul]]\n> [[li]]x[[/li]]\n> [[/ul]]\n> [[ul]]\n> [[li]]y[[/li]]\n> [[/ul]]",
+            ),
+            "<blockquote><ul>\n<li>x</li>\n</ul><ul>\n<li>y</li>\n</ul><br /></blockquote>",
+        );
+        assert_eq!(
+            render("> [[ul]]\n> [[li]]x[[/li]]\n> [[/ul]]\n>  * y"),
+            "<blockquote><ul>\n<li>x</li>\n</ul>\n* y</blockquote>",
+        );
+        assert_eq!(
+            render("> * x\n>  [[ul]]\n>  [[li]]y[[/li]]\n>  [[/ul]]"),
+            "<blockquote><ul>\n<li>x</li>\n</ul><ul>\n<li>y</li>\n</ul><br /></blockquote>",
+        );
+        assert_eq!(
+            render(">> [[ul]]\n>> [[li]]x[[/li]]\n>> [[/ul]]\n>> * y"),
+            "<blockquote><blockquote><ul>\n<li>x</li>\n</ul><ul>\n<li>y</li>\n</ul></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> [[ul class=\"a\"]]\n> [[li]]x[[/li]]\n> [[/ul]]\n> * y",),
+            "<blockquote><ul class=\"a\">\n<li>x</li>\n</ul><ul>\n<li>y</li>\n</ul></blockquote>",
         );
     }
 }

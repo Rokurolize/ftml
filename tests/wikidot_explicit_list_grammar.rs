@@ -506,6 +506,111 @@ fn issue_485_scored_list_recovery_keeps_literal_markers_in_one_item() {
 }
 
 #[test]
+fn issue_2027_leading_literal_bracket_before_explicit_list_and_table() {
+    let (ul_inline, _, _) = render("[[[ul]]x[[/ul]]");
+    assert_eq!(
+        ul_inline,
+        "[<ul>\n<li style=\"list-style: none\">x</li>\n</ul><br />\n",
+    );
+
+    let (ol_inline, _, _) = render("[[[ol]]x[[/ol]]");
+    assert_eq!(
+        ol_inline,
+        "[<ol>\n<li style=\"list-style: none\">x</li>\n</ol><br />\n",
+    );
+
+    let (ul_scored, _, _) = render("[[[ul_]]x[[/ul]]");
+    assert_eq!(
+        ul_scored,
+        "[<ul>\n<li style=\"list-style: none\">x</li>\n</ul>",
+    );
+
+    let (ul_multiline, _, _) = render("[[[ul]]\n[[li]]x[[/li]]\n[[/ul]]");
+    assert_eq!(ul_multiline, "[<ul>\n<li>x</li>\n</ul><br />\n");
+
+    let (ul_attr, _, _) = render("[[[ul class=\"a\"]]x[[/ul]]");
+    assert_eq!(
+        ul_attr,
+        "[<ul class=\"a\">\n<li style=\"list-style: none\">x</li>\n</ul><br />\n",
+    );
+
+    let (ul_open_para, _, _) = render("foo [[[ul]]x[[/ul]]");
+    assert_eq!(
+        ul_open_para,
+        "foo [<ul>\n<li style=\"list-style: none\">x</li>\n</ul><br />\n",
+    );
+
+    let (table_multiline, _, _) =
+        render("[[[table]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]");
+    assert_eq!(
+        table_multiline,
+        "<p>[</p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+    );
+
+    let (table_attr, _, _) = render(
+        "[[[table class=\"a\"]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]",
+    );
+    assert_eq!(
+        table_attr,
+        "<p>[</p><table class=\"a\">\n<tr>\n<td>x</td>\n</tr>\n</table>",
+    );
+
+    let (table_open_para, _, _) =
+        render("foo\n[[[table]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]");
+    assert_eq!(
+        table_open_para,
+        "<p>foo<br />\n[</p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+    );
+
+    let (table_inline_para, _, _) =
+        render("foo [[[table]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]");
+    assert_eq!(
+        table_inline_para,
+        "<p>foo [</p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+    );
+
+    let (table_quoted, _, _) =
+        render("> [[[table]]\n> [[row]]\n> [[cell]]x[[/cell]]\n> [[/row]]\n> [[/table]]");
+    assert!(
+        table_quoted.contains("<table>"),
+        "quoted leading-bracket table should still parse: {table_quoted}"
+    );
+
+    // Controls: triple links must remain links, and malformed/raw blocks stay literal.
+    let (triple_page, _, _) = render("[[[page]]]");
+    assert_eq!(triple_page, "<p><a href=\"/page\">page</a></p>");
+
+    let (triple_ul, _, _) = render("[[[ul]]] [[/ul]]");
+    assert_eq!(triple_ul, "<p><a href=\"/ul\">ul</a> [[/ul]]</p>");
+
+    let (triple_ul_attr, _, _) =
+        render("[[[ul class=\"foo\"]]]\n[[li]]x[[/li]]\n[[/ul]]");
+    assert!(triple_ul_attr.starts_with("<p><a href=\"/ul-class-foo\">"));
+
+    let (triple_table, _, _) =
+        render("[[[table]]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]");
+    assert!(triple_table.starts_with("<p><a href=\"/table\">table</a>"));
+
+    let (empty_table, _, _) = render("[[[table]]\n[[/table]]");
+    assert_eq!(empty_table, "<p>[[[table]]<br />\n[[/table]]</p>");
+
+    let (malformed_code, _, _) = render("[[[code]]\nx\n[[/code]]");
+    assert_eq!(malformed_code, "<p>[[[code]]<br />\nx<br />\n[[/code]]</p>",);
+
+    let (inside_code, _, _) = render("[[code]]\n[[[ul]]x[[/ul]]\n[[/code]]");
+    assert_eq!(
+        inside_code,
+        "<div class=\"code\">\n<pre><code>[[[ul]]x[[/ul]]</code></pre></div>",
+    );
+
+    let (inside_raw, _, _) = render("@@[[[ul]]x[[/ul]]@@");
+    assert_eq!(
+        inside_raw,
+        "<p><span style=\"white-space: pre-wrap;\">[[[ul]]x[[/ul]]</span></p>",
+    );
+}
+
+#[test]
 fn issue_803_stray_li_closer_in_scored_recovery_stays_literal() {
     let (html, text, errors) = render(concat!(
         "[[ul]]\n\n",

@@ -1168,6 +1168,35 @@ fn repair_bracket_run_tokenization<'t>(
                 continue;
             }
         }
+        let leading_bracket_explicit_block = settings.layout.legacy()
+            && tokens[index].token == Token::LeftLink
+            && tokens[index].span.end - tokens[index].span.start == 3
+            && tokens.get(index + 1).is_some_and(|token| {
+                token.token == Token::Identifier
+                    && token.span.start == tokens[index].span.end
+                    && bracket_run_leading_bracket_explicit_block_name(token.slice)
+            })
+            && bracket_run_head_closes_with_right_block(&tokens, index + 1);
+        if leading_bracket_explicit_block {
+            let start = tokens[index].span.start;
+            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
+                token,
+                slice: &source[span.clone()],
+                span,
+            };
+            tokens.splice(
+                index..index + 1,
+                [
+                    token_at(Token::LeftBracket, start..start + 1),
+                    token_at(Token::LeftBlock, start + 1..start + 3),
+                ],
+            );
+            repaired = true;
+            index += 2;
+            head_gate.reset(index);
+            name_gate.reset();
+            continue;
+        }
         let pair = tokens[index].token == Token::LeftBracket
             && tokens[index + 1].token == Token::LeftLink
             && tokens[index + 1].span.start == tokens[index].span.end
@@ -1362,6 +1391,62 @@ fn bracket_run_math_fused_open_may_match(
     layout: crate::layout::Layout,
 ) -> bool {
     layout.legacy() && name.eq_ignore_ascii_case("math")
+}
+
+fn bracket_run_leading_bracket_explicit_block_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("ul")
+        || name.eq_ignore_ascii_case("ol")
+        || name.eq_ignore_ascii_case("table")
+}
+
+fn bracket_run_head_closes_with_right_block(
+    tokens: &[ExtractedToken<'_>],
+    name_index: usize,
+) -> bool {
+    let Some(name_token) = tokens.get(name_index) else {
+        return false;
+    };
+    let mut from = name_index + 1;
+    if (name_token.slice.eq_ignore_ascii_case("ul")
+        || name_token.slice.eq_ignore_ascii_case("ol"))
+        && tokens.get(from).is_some_and(|token| {
+            token.slice == "_" && token.span.start == name_token.span.end
+        })
+    {
+        from += 1;
+    }
+    let Some(first) = tokens.get(from) else {
+        return false;
+    };
+    if first.token == Token::RightBlock {
+        return true;
+    }
+    if first.token != Token::Whitespace {
+        return false;
+    }
+    let mut in_quote = false;
+    let mut cursor = from + 1;
+    while let Some(token) = tokens.get(cursor) {
+        if token.slice == "\"" {
+            in_quote = !in_quote;
+            cursor += 1;
+            continue;
+        }
+        if !in_quote {
+            match token.token {
+                Token::RightBlock => return true,
+                Token::RightLink
+                | Token::LineBreak
+                | Token::ParagraphBreak
+                | Token::InputEnd => return false,
+                _ => {}
+            }
+        } else if token.token == Token::InputEnd {
+            return false;
+        }
+        cursor += 1;
+    }
+    false
 }
 
 fn bracket_run_lookup_may_match(name: &str, layout: crate::layout::Layout) -> bool {

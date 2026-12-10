@@ -2886,6 +2886,19 @@ pub(crate) fn wikidot_div_head_attributes<'r, 't>(
     let mut attributes = arguments.take_wikidot_block_attribute_map(parser.settings());
     if parser.settings().layout.legacy() {
         super::super::arguments::retain_wikidot_html_attributes(&mut attributes);
+        let empty_unauthored_data: Vec<_> = attributes
+            .get()
+            .iter()
+            .filter(|(key, value)| {
+                key.starts_with("data-")
+                    && value.is_empty()
+                    && !arguments.has_authored_non_empty_data_value(key)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in empty_unauthored_data {
+            attributes.remove(&key);
+        }
         if !attributes.get().contains_key("class")
             && let Some(class) = arguments.take_normalized_wikidot_class()
         {
@@ -3836,6 +3849,51 @@ mod tests {
         assert_eq!(
             render("> [[div]]\n> hello\n\n> world"),
             "<blockquote><p>[[div]]<br />\nhello</p></blockquote><blockquote><p>world</p></blockquote>",
+        );
+    }
+
+    #[test]
+    fn wikidot_div_strips_explicitly_empty_data_attributes() {
+        assert_eq!(
+            render("[[div data-x=\"\"]]\nhi\n[[/div]]", Layout::Wikidot),
+            "<div><p>hi</p></div>",
+        );
+        assert_eq!(
+            render("[[div_ data-x=\"\"]]\nhi\n[[/div]]", Layout::Wikidot),
+            "<div>hi</div>",
+        );
+        assert_eq!(
+            render(
+                "[[div data-X=\"\" data-x=\"\"]]\nhi\n[[/div]]",
+                Layout::Wikidot,
+            ),
+            "<div><p>hi</p></div>",
+        );
+        assert_eq!(
+            render(
+                "[[div data-x=\"\" data-y=\"1\"]]\nhi\n[[/div]]",
+                Layout::Wikidot,
+            ),
+            "<div data-y=\"1\"><p>hi</p></div>",
+        );
+        assert_eq!(
+            render("[[div data-x=\"   \"]]\nhi\n[[/div]]", Layout::Wikidot),
+            "<div data-x=\"\"><p>hi</p></div>",
+        );
+        assert_eq!(
+            render(
+                "[[div data-X=\"1\" data-x=\"\"]]\nhi\n[[/div]]",
+                Layout::Wikidot,
+            ),
+            "<div data-x=\"\"><p>hi</p></div>",
+        );
+        assert_eq!(
+            render("[[div data-x=\"@@@@\"]]\nhi\n[[/div]]", Layout::Wikidot),
+            "<div data-x=\"\"><p>hi</p></div>",
+        );
+        assert_eq!(
+            render("[[span data-x=\"\"]]hi[[/span]]", Layout::Wikidot),
+            "<p><span data-x=\"\">hi</span></p>",
         );
     }
 }

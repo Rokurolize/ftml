@@ -3452,16 +3452,6 @@ where
                         return Ok(false);
                     }
                     if parser.settings().layout.legacy()
-                        && !parser.discarding_hidden_body()
-                        && block_rule.kind == BlockKind::Footnote
-                        && Self::wikidot_at_run_spans_footnote_boundary(
-                            parser.full_text().inner(),
-                            end_start,
-                        )
-                    {
-                        return Ok(false);
-                    }
-                    if parser.settings().layout.legacy()
                         && block_rule.kind == BlockKind::Footnote
                         && parser
                             .full_text()
@@ -6453,34 +6443,6 @@ where
             return Self::wikidot_math_prev_valid_closer(text, close_start, blocked);
         }
         Some(close_start)
-    }
-
-    fn wikidot_at_run_spans_footnote_boundary(text: &str, close_start: usize) -> bool {
-        const CLOSER: &str = "[[/footnote]]";
-        const OPENER: &str = "[[footnote]]";
-        let Some(prefix) = text.get(..close_start) else {
-            return false;
-        };
-        let prefix = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
-        if !prefix.ends_with("@@") {
-            return false;
-        }
-        let Some(suffix) = text
-            .get(close_start + CLOSER.len()..)
-            .and_then(|rest| rest.get(..rest.len().min(512)))
-        else {
-            return false;
-        };
-        let Some(next_opener) = suffix.find(OPENER) else {
-            return false;
-        };
-        let Some(next_run) = suffix.find("@@") else {
-            return false;
-        };
-        let Some(next_closer) = suffix.find(CLOSER) else {
-            return false;
-        };
-        next_opener < next_run && next_run < next_closer
     }
 
     fn wikidot_math_swallows_closer(text: &str, closer_start: usize) -> bool {

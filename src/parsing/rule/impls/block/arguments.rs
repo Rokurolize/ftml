@@ -625,6 +625,20 @@ impl<'t> Arguments<'t> {
             .count()
     }
 
+    pub(crate) fn has_authored_non_empty_data_value(&self, lowered_key: &str) -> bool {
+        self.raw.iter().any(|argument| {
+            argument.name.starts_with("data-")
+                && argument.name.eq_ignore_ascii_case(lowered_key)
+                && (!argument.value.is_empty()
+                    || self
+                        .explicit_empty
+                        .contains(&self.key_cow(argument.name.clone()))
+                    || self
+                        .whitespace_empty
+                        .contains(&self.key_cow(argument.name.clone())))
+        })
+    }
+
     pub fn mark_spaced_equals(&mut self) {
         self.spaced_equals = true;
     }

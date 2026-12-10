@@ -229,23 +229,171 @@ fn wikidot_quote_crosses_boundary(
         .any(|line| line.is_boundary || line.quote_depth != open_depth)
 }
 
+struct WikidotQuoteSpec {
+    open: &'static str,
+    close: &'static str,
+    begin: &'static str,
+    end: &'static str,
+    include_subscripts: bool,
+}
+
+const WIKIDOT_DOUBLE_QUOTE_SPEC: WikidotQuoteSpec = WikidotQuoteSpec {
+    open: "``",
+    close: "''",
+    begin: "\u{201c}",
+    end: "\u{201d}",
+    include_subscripts: false,
+};
+
+const WIKIDOT_LOW_DOUBLE_QUOTE_SPEC: WikidotQuoteSpec = WikidotQuoteSpec {
+    open: ",,",
+    close: "''",
+    begin: "\u{201e}",
+    end: "\u{201d}",
+    include_subscripts: true,
+};
+
+const WIKIDOT_SINGLE_QUOTE_SPEC: WikidotQuoteSpec = WikidotQuoteSpec {
+    open: "`",
+    close: "'",
+    begin: "\u{2018}",
+    end: "\u{2019}",
+    include_subscripts: false,
+};
+
+fn wikidot_footnote_ranges(
+    text: &str,
+    literal_regions: &LiteralRegionIndex,
+) -> Vec<Range<usize>> {
+    const OPEN: &str = "[[footnote]]";
+    const CLOSE: &str = "[[/footnote]]";
+
+    if !text.contains(OPEN) || !text.contains(CLOSE) {
+        return Vec::new();
+    }
+
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(rel_open) = text[cursor..].find(OPEN) {
+        crate::work::record_work(1);
+        let open = cursor + rel_open;
+        if let Some(region_end) = literal_regions.range_end_containing(open) {
+            cursor = region_end.max(open + OPEN.len());
+            continue;
+        }
+        let mut close_cursor = open + OPEN.len();
+        let close_end = loop {
+            crate::work::record_work(1);
+            let Some(rel_close) = text[close_cursor..].find(CLOSE) else {
+                break None;
+            };
+            let close = close_cursor + rel_close;
+            if let Some(region_end) = literal_regions.range_end_containing(close) {
+                close_cursor = region_end.max(close + CLOSE.len());
+                continue;
+            }
+            break Some(close + CLOSE.len());
+        };
+        let Some(end) = close_end else {
+            break;
+        };
+        ranges.push(open..end);
+        cursor = end;
+    }
+    ranges
+}
+
+fn substitute_wikidot_smart_quotes(text: &mut String, buffer: &mut String) {
+    let literal_regions = LiteralRegionIndex::for_typography(text);
+    let footnote_ranges = wikidot_footnote_ranges(text, &literal_regions);
+    if footnote_ranges.is_empty() {
+        substitute_wikidot_smart_quotes_flat(text, buffer);
+        return;
+    }
+
+    let mut sentinel_open = String::from("\u{fdd2}");
+    while text.contains(sentinel_open.as_str()) {
+        crate::work::record_work(1);
+        sentinel_open.push('\u{fdd2}');
+    }
+    let sentinel_close = '\u{fdd3}';
+
+    let mut masked = String::with_capacity(text.len());
+    let mut bodies = Vec::with_capacity(footnote_ranges.len());
+    let mut cursor = 0usize;
+    for (index, range) in footnote_ranges.iter().enumerate() {
+        crate::work::record_work(1);
+        masked.push_str(&text[cursor..range.start]);
+        masked.push_str(&sentinel_open);
+        let _ = std::fmt::Write::write_fmt(&mut masked, format_args!("{index}"));
+        masked.push(sentinel_close);
+        bodies.push(
+            text[range.start + "[[footnote]]".len()..range.end - "[[/footnote]]".len()]
+                .to_owned(),
+        );
+        cursor = range.end;
+    }
+    masked.push_str(&text[cursor..]);
+
+    substitute_wikidot_smart_quotes_flat(&mut masked, buffer);
+    for body in &mut bodies {
+        crate::work::record_work(1);
+        if body.contains("``") || body.contains(",,") || body.contains('`') {
+            substitute_wikidot_smart_quotes_flat(body, buffer);
+        }
+    }
+
+    let mut restored = String::with_capacity(text.len());
+    let mut masked_cursor = 0usize;
+    for (index, body) in bodies.iter().enumerate() {
+        crate::work::record_work(1);
+        let marker = format!("{sentinel_open}{index}{sentinel_close}");
+        let Some(rel) = masked[masked_cursor..].find(&marker) else {
+            break;
+        };
+        let at = masked_cursor + rel;
+        restored.push_str(&masked[masked_cursor..at]);
+        restored.push_str("[[footnote]]");
+        restored.push_str(body);
+        restored.push_str("[[/footnote]]");
+        masked_cursor = at + marker.len();
+    }
+    restored.push_str(&masked[masked_cursor..]);
+    *text = restored;
+}
+
+fn substitute_wikidot_smart_quotes_flat(text: &mut String, buffer: &mut String) {
+    if text.contains("``") {
+        replace_within_paragraphs(&WIKIDOT_DOUBLE_QUOTE_SPEC, text, buffer);
+    }
+    if text.contains(",,") {
+        replace_within_paragraphs(&WIKIDOT_LOW_DOUBLE_QUOTE_SPEC, text, buffer);
+    }
+    if text.contains('`') {
+        replace_within_paragraphs(&WIKIDOT_SINGLE_QUOTE_SPEC, text, buffer);
+    }
+}
+
 fn replace_within_paragraphs(
-    replacer: &Replacer,
+    spec: &WikidotQuoteSpec,
     text: &mut String,
     buffer: &mut String,
 ) {
+    let has_pair = text
+        .find(spec.open)
+        .is_some_and(|open| text[open + spec.open.len()..].contains(spec.close));
+    if !has_pair {
+        return;
+    }
     let literal_regions = LiteralRegionIndex::for_typography(text);
-    let Replacer::RegexSurround { regex, .. } = replacer else {
-        unreachable!("Wikidot quote replacement requires a surround replacer");
-    };
-    let (protected_ranges, owner_ranges) = if regex.find_iter(text).next().is_some() {
-        (
-            typography_protected_ranges(text, true),
-            typography_owner_ranges(text),
-        )
+    let protected_ranges = if spec.include_subscripts {
+        let mut protected = typography_protected_ranges(text, true);
+        protected.extend(wikidot_subscript_ranges(text, &literal_regions));
+        super::merge_sorted_ranges(protected)
     } else {
-        (Vec::new(), Vec::new())
+        typography_protected_ranges(text, true)
     };
+    let owner_ranges = typography_owner_ranges(text);
     let mut output = String::with_capacity(text.len());
     let mut paragraph_start = 0;
     for paragraph in text.split_inclusive("\n\n") {
@@ -253,7 +401,7 @@ fn replace_within_paragraphs(
         let source_len = paragraph.len();
         let mut paragraph = paragraph.to_owned();
         replace_surround_outside_closed_iftags(
-            replacer,
+            spec,
             &mut paragraph,
             buffer,
             paragraph_start,
@@ -263,39 +411,6 @@ fn replace_within_paragraphs(
         );
         output.push_str(&paragraph);
         paragraph_start += source_len;
-    }
-    *text = output;
-}
-
-fn replace_low_quotes_within_paragraphs(text: &mut String, buffer: &mut String) {
-    let literal_regions = LiteralRegionIndex::for_typography(text);
-    let (protected_ranges, owner_ranges) =
-        if LOW_DOUBLE_QUOTES.regex().find_iter(text).next().is_some() {
-            let mut protected = typography_protected_ranges(text, true);
-            protected.extend(wikidot_subscript_ranges(text, &literal_regions));
-            (
-                super::merge_sorted_ranges(protected),
-                typography_owner_ranges(text),
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
-    let mut output = String::with_capacity(text.len());
-    let mut paragraph_start = 0;
-    for paragraph in text.split_inclusive("\n\n") {
-        crate::work::record_work(1);
-        let source_len = paragraph.len();
-        let mut paragraph = paragraph.to_owned();
-        replace_low_quote_surrounds(
-            &mut paragraph,
-            buffer,
-            paragraph_start,
-            &literal_regions,
-            &protected_ranges,
-            &owner_ranges,
-        );
-        paragraph_start += source_len;
-        output.push_str(&paragraph);
     }
     *text = output;
 }
@@ -368,60 +483,7 @@ fn subscript_boundary_whitespace(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\r' | '\u{000b}' | '\u{000c}')
 }
 
-fn replace_low_quote_surrounds(
-    text: &mut String,
-    buffer: &mut String,
-    source_offset: usize,
-    literal_regions: &LiteralRegionIndex,
-    protected_ranges: &[Range<usize>],
-    owner_ranges: &[Range<usize>],
-) {
-    let Replacer::RegexSurround { regex, begin, end } = &*LOW_DOUBLE_QUOTES else {
-        unreachable!("Wikidot low quote replacement requires a surround replacer");
-    };
-    let mut last_copied = 0;
-    let quote_boundary_lines = wikidot_quote_boundary_lines(text);
-    buffer.clear();
-    buffer.reserve(text.len());
-    let mut search_from = 0usize;
-    while let Some(captures) = regex.captures_at(text, search_from) {
-        crate::work::record_work(1);
-        let full = captures.get(0).unwrap();
-        let skip = literal_regions.contains(source_offset + full.start())
-            || ranges_contain(protected_ranges, source_offset + full.start())
-            || ranges_contain(owner_ranges, source_offset + full.end() - 1)
-            || wikidot_quote_crosses_boundary(
-                &quote_boundary_lines,
-                full.start(),
-                full.end(),
-            )
-            || contains_closed_conditional(
-                full.as_str(),
-                &["iftags"],
-                source_offset + full.start(),
-                literal_regions,
-            );
-        if skip {
-            search_from = full.start() + 2;
-            continue;
-        }
-        let content = captures.get(1).unwrap();
-        buffer.push_str(&text[last_copied..full.start()]);
-        buffer.push_str(begin);
-        buffer.push_str(content.as_str());
-        buffer.push_str(end);
-        last_copied = full.end();
-        search_from = full.end();
-    }
-    buffer.push_str(&text[last_copied..]);
-    std::mem::swap(text, buffer);
-}
-
-fn literal_region_end(
-    literal_regions: &LiteralRegionIndex,
-    offset: usize,
-) -> Option<usize> {
-    let ranges = literal_regions.ranges();
+fn range_end_containing(ranges: &[Range<usize>], offset: usize) -> Option<usize> {
     let insertion = ranges.partition_point(|range| range.start <= offset);
     if insertion > 0 && offset < ranges[insertion - 1].end {
         Some(ranges[insertion - 1].end)
@@ -430,8 +492,42 @@ fn literal_region_end(
     }
 }
 
+fn find_wikidot_quote_closer(
+    text: &str,
+    from: usize,
+    close_delim: &str,
+    source_offset: usize,
+    literal_regions: &LiteralRegionIndex,
+    owner_ranges: &[Range<usize>],
+) -> Option<usize> {
+    let mut search = from;
+    while let Some(rel_close) = text[search..].find(close_delim) {
+        crate::work::record_work(1);
+        let close_start = search + rel_close;
+        let close_end = close_start + close_delim.len();
+        let blocked_end = literal_regions
+            .range_end_containing(source_offset + close_start)
+            .or_else(|| {
+                literal_regions.range_end_containing(source_offset + close_end - 1)
+            })
+            .or_else(|| range_end_containing(owner_ranges, source_offset + close_start))
+            .or_else(|| {
+                range_end_containing(owner_ranges, source_offset + close_end - 1)
+            });
+        if let Some(region_end) = blocked_end {
+            search = region_end
+                .saturating_sub(source_offset)
+                .max(close_start + 1)
+                .min(text.len());
+            continue;
+        }
+        return Some(close_start);
+    }
+    None
+}
+
 fn replace_surround_outside_closed_iftags(
-    replacer: &Replacer,
+    spec: &WikidotQuoteSpec,
     text: &mut String,
     buffer: &mut String,
     source_offset: usize,
@@ -439,57 +535,68 @@ fn replace_surround_outside_closed_iftags(
     protected_ranges: &[Range<usize>],
     owner_ranges: &[Range<usize>],
 ) {
-    let Replacer::RegexSurround { regex, begin, end } = replacer else {
-        unreachable!("Wikidot quote replacement requires a surround replacer");
-    };
     let mut last_copied = 0;
     let quote_boundary_lines = wikidot_quote_boundary_lines(text);
     buffer.clear();
     buffer.reserve(text.len());
     let mut search_from = 0usize;
-    while let Some(captures) = regex.captures_at(text.as_str(), search_from) {
+    while let Some(rel_open) = text[search_from..].find(spec.open) {
         crate::work::record_work(1);
-        let full = captures.get(0).unwrap();
+        let open_start = search_from + rel_open;
         if let Some(region_end) =
-            literal_region_end(literal_regions, source_offset + full.start())
+            literal_regions.range_end_containing(source_offset + open_start)
         {
             let next_start = region_end
                 .saturating_sub(source_offset)
-                .max(full.start() + 1)
+                .max(open_start + 1)
                 .min(text.len());
             search_from = next_start;
             continue;
         }
-        if ranges_contain(protected_ranges, source_offset + full.start())
-            || ranges_contain(owner_ranges, source_offset + full.end() - 1)
-            || wikidot_quote_crosses_boundary(
-                &quote_boundary_lines,
-                full.start(),
-                full.end(),
-            )
+        if let Some(region_end) =
+            range_end_containing(protected_ranges, source_offset + open_start)
         {
-            search_from = text[full.start()..]
-                .chars()
-                .next()
-                .map_or(text.len(), |ch| full.start() + ch.len_utf8());
+            search_from = region_end
+                .saturating_sub(source_offset)
+                .max(open_start + 1)
+                .min(text.len());
+            continue;
+        }
+        let body_start = open_start + spec.open.len();
+        let Some(close_start) = find_wikidot_quote_closer(
+            text,
+            body_start,
+            spec.close,
+            source_offset,
+            literal_regions,
+            owner_ranges,
+        ) else {
+            break;
+        };
+        let full_end = close_start + spec.close.len();
+        if wikidot_quote_crosses_boundary(&quote_boundary_lines, open_start, full_end) {
+            search_from = open_start + if spec.include_subscripts { 2 } else { 1 };
             continue;
         }
         if contains_closed_conditional(
-            full.as_str(),
+            &text[open_start..full_end],
             &["iftags"],
-            source_offset + full.start(),
+            source_offset + open_start,
             literal_regions,
         ) {
-            search_from = full.end();
+            search_from = if spec.include_subscripts {
+                open_start + 2
+            } else {
+                full_end
+            };
             continue;
         }
-        let content = captures.get(1).unwrap();
-        buffer.push_str(&text[last_copied..full.start()]);
-        buffer.push_str(begin);
-        buffer.push_str(content.as_str());
-        buffer.push_str(end);
-        last_copied = full.end();
-        search_from = full.end();
+        buffer.push_str(&text[last_copied..open_start]);
+        buffer.push_str(spec.begin);
+        buffer.push_str(&text[body_start..close_start]);
+        buffer.push_str(spec.end);
+        last_copied = full_end;
+        search_from = full_end;
     }
     if last_copied == 0 {
         return;
@@ -774,6 +881,7 @@ fn native_head_value_ranges(text: &str) -> Vec<Range<usize>> {
 fn typography_owner_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = wikidot_head_value_ranges(text);
     ranges.extend(wikidot_block_attribute_ranges(text));
+    ranges.extend(wikidot_inline_math_ranges(text));
     ranges.extend(wikidot_local_link_separator_ranges(text));
     let tokenization = crate::tokenize(text);
     collect_link_ranges(tokenization.tokens(), &mut ranges, false);
@@ -1127,14 +1235,8 @@ fn substitute_wikidot_impl(text: &mut String, defer_conditionals: bool) {
     debug!("Performing typography substitutions");
 
     remove_empty_inline_tokens_in_typography_runs(text);
-    if text.contains("``") {
-        replace_within_paragraphs(&DOUBLE_QUOTES, text, &mut buffer);
-    }
-    if text.contains(",,") {
-        replace_low_quotes_within_paragraphs(text, &mut buffer);
-    }
-    if text.contains('`') {
-        replace_within_paragraphs(&SINGLE_QUOTES, text, &mut buffer);
+    if text.contains("``") || text.contains(",,") || text.contains('`') {
+        substitute_wikidot_smart_quotes(text, &mut buffer);
     }
     if defer_conditionals {
         replace_wikidot_angle_quotes_deferring(text, &mut buffer);
@@ -2481,4 +2583,120 @@ fn wikidot_single_bracket_links_keep_ellipsis_and_quotes_literal() {
         crate::preproc::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
         assert_eq!(text, source, "{source:?}");
     }
+}
+
+#[test]
+fn wikidot_smart_quotes_skip_raw_spans_urls_and_footnotes() {
+    use super::test::test_substitution;
+
+    const CASES: [(&str, &str); 25] = [
+        ("``a @@b'' c@@ d''", "“a @@b'' c@@ d”"),
+        ("``a @<b'' c>@ d''", "“a @<b'' c>@ d”"),
+        ("`a @@b' c@@ d'", "‘a @@b' c@@ d’"),
+        ("`a @<b' c>@ d'", "‘a @<b' c>@ d’"),
+        (",,a @@b'' c@@ d''", "„a @@b'' c@@ d”"),
+        (",,a @<b'' c>@ d''", "„a @<b'' c>@ d”"),
+        ("``a @@b'' c@@ d", "``a @@b'' c@@ d"),
+        ("``a @@''@@ b''", "“a @@''@@ b”"),
+        ("`a @@''@@ b'", "‘a @@''@@ b’"),
+        ("``a @@b''@@ @@c''@@ d''", "“a @@b''@@ @@c''@@ d”"),
+        ("``a @@b''@@ c'' ``d''", "“a @@b''@@ c” “d”"),
+        (
+            "``a [http://example.com b'' c] d''",
+            "“a [http://example.com b'' c] d”",
+        ),
+        (
+            "`a [http://example.com b' c] d'",
+            "‘a [http://example.com b' c] d’",
+        ),
+        (
+            ",,a [http://example.com b'' c] d''",
+            "„a [http://example.com b'' c] d”",
+        ),
+        (
+            "``a [http://example.com b'' c] d",
+            "``a [http://example.com b'' c] d",
+        ),
+        ("``a [/page b'' c] d''", "“a [/page b'' c] d”"),
+        (
+            "``a [*http://example.com b'' c] d''",
+            "“a [*http://example.com b'' c] d”",
+        ),
+        ("``a [[[page|b'' c]]] d''", "“a [[[page|b'' c]]] d”"),
+        ("``a [[$ b'' $]] c''", "“a [[$ b'' $]] c”"),
+        (
+            "``a[[footnote]]b''[[/footnote]] c''",
+            "“a[[footnote]]b''[[/footnote]] c”",
+        ),
+        (
+            "`a[[footnote]]b'[[/footnote]] c'",
+            "‘a[[footnote]]b'[[/footnote]] c’",
+        ),
+        (
+            ",,a[[footnote]]b''[[/footnote]] c''",
+            "„a[[footnote]]b''[[/footnote]] c”",
+        ),
+        (
+            "``a[[footnote]]b''\n\nc[[/footnote]] d''",
+            "“a[[footnote]]b''\n\nc[[/footnote]] d”",
+        ),
+        (
+            "[[footnote]]``a[[/footnote]] b''",
+            "[[footnote]]``a[[/footnote]] b''",
+        ),
+        (
+            "``a[[footnote]]b''[[/footnote]] c",
+            "``a[[footnote]]b''[[/footnote]] c",
+        ),
+    ];
+
+    test_substitution("wikidot smart quotes", substitute_wikidot, &CASES);
+}
+
+#[test]
+fn wikidot_smart_quotes_handle_nested_and_adjacent_footnote_cases() {
+    use super::test::test_substitution;
+
+    const CASES: [(&str, &str); 10] = [
+        (
+            "`a [[footnote]]`b'[[/footnote]] c'",
+            "‘a [[footnote]]‘b’[[/footnote]] c’",
+        ),
+        (
+            ",,a [[footnote]],,b''[[/footnote]] c''",
+            "„a [[footnote]]„b”[[/footnote]] c”",
+        ),
+        (
+            "``a [[footnote]]`b'[[/footnote]] c''",
+            "“a [[footnote]]‘b’[[/footnote]] c”",
+        ),
+        (
+            "`a[[footnote]]``b''[[/footnote]] c'",
+            "‘a[[footnote]]“b”[[/footnote]] c’",
+        ),
+        (
+            "[[footnote]]``a\n\nb''[[/footnote]]",
+            "[[footnote]]``a\n\nb''[[/footnote]]",
+        ),
+        (
+            ",,a[[footnote]]b,,c,,d''[[/footnote]] e''",
+            "„a[[footnote]]b,,c,,d''[[/footnote]] e”",
+        ),
+        (
+            "``a[[footnote]]@@[[/footnote]]@@ b''[[/footnote]] c''",
+            "“a[[footnote]]@@[[/footnote]]@@ b''[[/footnote]] c”",
+        ),
+        (
+            "``a @@[[footnote]]b''[[/footnote]]@@ c''",
+            "“a @@[[footnote]]b''[[/footnote]]@@ c”",
+        ),
+        ("``a''``b''", "“a”“b”"),
+        ("``a `b' c''", "“a ‘b’ c”"),
+    ];
+
+    test_substitution(
+        "wikidot smart quotes nested/adjacent",
+        substitute_wikidot,
+        &CASES,
+    );
 }

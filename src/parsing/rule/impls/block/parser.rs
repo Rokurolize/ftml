@@ -2017,7 +2017,11 @@ where
         }
         let bytes = self.full_text().inner().as_bytes();
         let start = self.current().span.start;
-        start >= 2 && bytes[start - 2] == b'[' && bytes[start - 1] == b'['
+        (start >= 2 && bytes[start - 2] == b'[' && bytes[start - 1] == b'[')
+            || (start >= 3
+                && bytes[start - 3] == b'['
+                && bytes[start - 2] == b'['
+                && bytes[start - 1] == b'/')
     }
 
     /// Consume discarded control tokens (and the spaces around them) before a

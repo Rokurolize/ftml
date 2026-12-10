@@ -134,6 +134,7 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             email,
             label,
             claimed_placeholder,
+            newline_placeholders,
         } => {
             if ctx.title_mode() && ctx.settings().layout.legacy() {
                 match claimed_placeholder {
@@ -141,7 +142,11 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                         ctx.push_str(&wikidot_obfuscated_email_claimed(email, *index));
                     }
                     None if email.contains('@') => {
-                        ctx.push_str(&wikidot_obfuscated_email_described(email, label));
+                        ctx.push_str(&wikidot_obfuscated_email_described(
+                            email,
+                            label,
+                            newline_placeholders,
+                        ));
                     }
                     None => ctx.push_str(label),
                 }

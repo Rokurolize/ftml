@@ -125,6 +125,8 @@ pub enum Element<'t> {
         label: Cow<'t, str>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         claimed_placeholder: Option<usize>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        newline_placeholders: Vec<usize>,
     },
 
     #[serde(skip)]
@@ -782,10 +784,12 @@ impl<'t> Element<'t> {
                 email,
                 label,
                 claimed_placeholder,
+                newline_placeholders,
             } => Element::EmailDescribed {
                 email: string_to_owned(email),
                 label: string_to_owned(label),
                 claimed_placeholder: *claimed_placeholder,
+                newline_placeholders: newline_placeholders.clone(),
             },
             Element::Delayed(delayed) => Element::Delayed(delayed.to_owned()),
             Element::ContentSeparator => Element::ContentSeparator,

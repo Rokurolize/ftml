@@ -128,11 +128,8 @@ impl LiteralRegionIndex {
                 .map(|escape| escape.start..escape.end),
         );
         let (has_double_at, has_at_lt) = scan_at_markers(source.as_bytes());
-        if has_double_at {
-            collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
-        }
-        if has_at_lt {
-            collect_same_line_paired_ranges(source, "@<", ">@", &mut ranges);
+        if has_double_at || has_at_lt {
+            collect_wikidot_raw_ranges(source, &mut ranges);
         }
         let base = LiteralRegionIndex {
             ranges: crate::preproc::merge_sorted_ranges(ranges.clone()),
@@ -793,6 +790,182 @@ fn collect_same_line_paired_ranges(
             }
         }
         line_offset += line.len();
+    }
+}
+
+fn find_angle_raw_end(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start..start + 2) != Some(b"@<".as_slice()) {
+        return None;
+    }
+    let body_start = start + 2;
+    let line_end = bytes[body_start..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(bytes.len(), |rel| body_start + rel);
+    let line_tail = &bytes[body_start..line_end];
+    let rel_close = find_byte_pair(line_tail, b'>', b'@')?;
+    if line_tail[..rel_close].contains(&0x1f) {
+        return None;
+    }
+    Some(body_start + rel_close + 2)
+}
+
+fn ordinary_double_raw_closer_exists(bytes: &[u8], body_start: usize) -> bool {
+    let Some(rel_close) = find_byte_pair(&bytes[body_start..], b'@', b'@') else {
+        return false;
+    };
+    let close = body_start + rel_close;
+    let Some(rel_nl) = bytes[body_start..].iter().position(|&b| b == b'\n') else {
+        return true;
+    };
+    let nl = body_start + rel_nl;
+    close < nl || close == nl + 1
+}
+
+fn body_contains_complete_angle_raw(body: &[u8]) -> bool {
+    let mut cursor = 0usize;
+    while let Some(rel_open) = find_byte_pair(&body[cursor..], b'@', b'<') {
+        let open = cursor + rel_open;
+        if find_angle_raw_end(body, open).is_some() {
+            return true;
+        }
+        cursor = open + 2;
+    }
+    false
+}
+
+fn collect_wikidot_raw_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    let mut at_raw_boundary = false;
+
+    while i < n {
+        if bytes[i] != b'@' {
+            let Some(rel_at) = bytes[i..].iter().position(|&b| b == b'@') else {
+                break;
+            };
+            i += rel_at;
+            at_raw_boundary = false;
+        }
+
+        if bytes.get(i..i + 2) == Some(b"@<".as_slice())
+            && (at_raw_boundary || !(i > 0 && bytes[i - 1] == b'@'))
+            && let Some(end) = find_angle_raw_end(bytes, i)
+        {
+            ranges.push(i..end);
+            i = end;
+            at_raw_boundary = true;
+            continue;
+        }
+
+        if bytes.get(i..i + 2) != Some(b"@@".as_slice())
+            || (!at_raw_boundary && i > 0 && bytes[i - 1] == b'@')
+        {
+            i += 1;
+            at_raw_boundary = false;
+            continue;
+        }
+
+        at_raw_boundary = false;
+        let mut j = i;
+        while j < n && bytes[j] == b'@' {
+            j += 1;
+        }
+        let run = j - i;
+
+        if find_angle_raw_end(bytes, j - 1).is_some()
+            && (run >= 4 || !ordinary_double_raw_closer_exists(bytes, j))
+        {
+            i = j - 1;
+            at_raw_boundary = true;
+            continue;
+        }
+
+        if run > 2 {
+            let close = find_byte_pair(&bytes[j..], b'@', b'@').map(|rel| j + rel);
+            let line_end = bytes[j..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(n, |rel| j + rel);
+            let close_run = match close {
+                Some(close_pos) => {
+                    let mut cr = close_pos;
+                    while cr < n && bytes[cr] == b'@' {
+                        cr += 1;
+                    }
+                    cr - close_pos
+                }
+                None => 0,
+            };
+            let later_run = if let Some(close_pos) = close
+                && close_run <= 3
+            {
+                let scan = close_pos + close_run;
+                scan < line_end
+                    && find_byte_pair(&bytes[scan..line_end], b'@', b'@').is_some()
+            } else {
+                false
+            };
+            if close.is_none()
+                || (run >= 4
+                    && (close.is_some_and(|c| c >= line_end)
+                        || close_run >= 4
+                        || later_run))
+            {
+                i = j;
+                continue;
+            }
+        }
+
+        let Some(rel_close) = find_byte_pair(&bytes[j..], b'@', b'@') else {
+            i = j;
+            continue;
+        };
+        let close = j + rel_close;
+        let mut k = close;
+        while k < n && bytes[k] == b'@' {
+            k += 1;
+        }
+        let close_run = k - close;
+        let body = &bytes[j..close];
+
+        if body.ends_with(b"\n")
+            && body.iter().filter(|&&b| b == b'\n').count() == 1
+            && close_run >= 2
+        {
+            ranges.push(i..k);
+            i = k;
+            continue;
+        }
+
+        if body.contains(&b'\n') {
+            i = j;
+            continue;
+        }
+
+        if (run == 2 || run == 3) && body_contains_complete_angle_raw(body) {
+            ranges.push(i..k);
+            i = k;
+            continue;
+        }
+
+        let lead = run - 2;
+        let trail = close_run - 2;
+        if body.is_empty() || lead >= 2 {
+            i = k;
+            continue;
+        }
+
+        if trail >= 1 && find_angle_raw_end(bytes, k - 1).is_some() {
+            ranges.push(i..k - 1);
+            i = k - 1;
+            at_raw_boundary = true;
+            continue;
+        }
+
+        ranges.push(i..k);
+        i = k;
     }
 }
 
@@ -1505,5 +1678,29 @@ mod tests {
         let many_unclosed = format!("{}``tail''", "[[code]]\n".repeat(4000));
         let index = LiteralRegionIndex::for_typography(&many_unclosed);
         assert!(!index.contains(many_unclosed.find("``tail''").unwrap()));
+    }
+
+    #[test]
+    fn for_parser_functions_tracks_wikidot_raw_angle_and_crossline_spans() {
+        for source in [
+            "[[iftags zz]]a@<x[[/iftags]]y>@b",
+            "[[iftags zz]]a@@<x[[/iftags]]y>@b",
+            "[[iftags zz]]a@@@<x[[/iftags]]y>@b",
+            "[[iftags zz]]a@@@@<x[[/iftags]]y>@b",
+            "[[iftags zz]]a@@@@<x[[/iftags]]y>@b@@c",
+            "[[iftags zz]]a@<>@@<x[[/iftags]]y>@b",
+            "[[iftags zz]]a@<1>@@<x[[/iftags]]y>@b",
+            "[[iftags zz]]a@@x[[/iftags]]y\n@@b",
+        ] {
+            let index = LiteralRegionIndex::for_parser_functions(source);
+            assert!(
+                index.contains(source.find("[[/iftags]]").unwrap()),
+                "expected raw span to shield closer in {source:?}",
+            );
+        }
+
+        let cancelled = "[[iftags zz]]@@@@x[[/iftags]]y@@";
+        let cancelled_index = LiteralRegionIndex::for_parser_functions(cancelled);
+        assert!(!cancelled_index.contains(cancelled.find("[[/iftags]]").unwrap()));
     }
 }

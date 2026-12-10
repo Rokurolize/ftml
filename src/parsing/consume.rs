@@ -3340,19 +3340,20 @@ fn subscript_close_ahead(parser: &Parser<'_, '_>) -> bool {
     start == 0 || !parser.full_text().inner().as_bytes()[start - 1].is_ascii_whitespace()
 }
 
+fn is_comma_run_barrier(token: Token) -> bool {
+    matches!(
+        token,
+        Token::ParagraphBreak | Token::InputEnd | Token::LeftBlock | Token::LeftBlockStar
+    )
+}
+
 fn has_later_comma_close(parser: &Parser<'_, '_>) -> bool {
     let mut probe = parser.clone();
     loop {
         if probe.step().is_err() {
             return false;
         }
-        if matches!(
-            probe.current().token,
-            Token::ParagraphBreak
-                | Token::InputEnd
-                | Token::LeftBlock
-                | Token::LeftBlockStar
-        ) {
+        if is_comma_run_barrier(probe.current().token) {
             return false;
         }
         if comma_run_len(probe.current()).is_some() || subscript_close_ahead(&probe) {
@@ -3450,92 +3451,131 @@ fn try_consume_comma_run_subscript<'r, 't>(
         return miss();
     }
 
-    let mut body = Vec::new();
+    let mut items = Vec::new();
     let mut errors = Vec::new();
     let mut paragraph_safe = true;
-    if !lead.is_empty() {
-        body.push(text!(lead));
-    }
-    parser.set_wikidot_comma_run_body(true);
-    let parsed = loop {
-        if comma_run_len(parser.current()).is_some()
-            || subscript_close_ahead(parser)
-            || matches!(
-                parser.current().token,
-                Token::ParagraphBreak | Token::InputEnd
-            )
-        {
-            break true;
+    let mut current_lead = lead;
+    let mut current_bare_marker = bare_marker;
+    let mut pending_tail: Option<&'t str> = None;
+    let mut span_checkpoint = checkpoint;
+
+    loop {
+        let mut body = Vec::new();
+        let mut span_errors = Vec::new();
+        let mut span_paragraph_safe = true;
+        if !current_lead.is_empty() {
+            body.push(text!(current_lead));
         }
-        let mark = parser.current().span.clone();
-        match consume(parser) {
-            Ok(consumed) => {
-                paragraph_safe &= consumed.paragraph_safe;
-                errors.extend(consumed.errors);
-                extend_consumed(&mut body, consumed.item);
-                if parser.current().span == mark {
-                    break false;
-                }
-            }
-            Err(_) => break false,
-        }
-    };
-    parser.set_wikidot_comma_run_body(false);
-    if !parsed {
-        parser.update(&checkpoint);
-        return miss();
-    }
-    let mut consumed_commas = 2;
-    if bare_marker {
-        let start = parser.current().span.start;
-        if start > 0 {
-            let preceding = parser.full_text().inner().as_bytes()[start - 1];
-            if matches!(preceding, b' ' | b'\t') {
-                if comma_run_len(parser.current()).is_some_and(|len| len >= 3)
-                    && comma_run_break_padded_body(&body)
-                {
-                    body.push(text!(","));
-                    consumed_commas = 3;
-                } else {
-                    parser.update(&checkpoint);
-                    return miss();
-                }
-            } else if preceding.is_ascii_whitespace()
-                && !matches!(preceding, b'\r' | b'\n')
+        parser.set_wikidot_comma_run_body(true);
+        let parsed = loop {
+            if comma_run_len(parser.current()).is_some()
+                || subscript_close_ahead(parser)
+                || matches!(
+                    parser.current().token,
+                    Token::ParagraphBreak | Token::InputEnd
+                )
             {
-                parser.update(&checkpoint);
-                return miss();
+                break true;
+            }
+            let mark = parser.current().span.clone();
+            match consume(parser) {
+                Ok(consumed) => {
+                    span_paragraph_safe &= consumed.paragraph_safe;
+                    span_errors.extend(consumed.errors);
+                    extend_consumed(&mut body, consumed.item);
+                    if parser.current().span == mark {
+                        break false;
+                    }
+                }
+                Err(_) => break false,
+            }
+        };
+        parser.set_wikidot_comma_run_body(false);
+
+        let mut consumed_commas = 2;
+        let mut valid_close = parsed;
+        if valid_close && current_bare_marker {
+            let start = parser.current().span.start;
+            if start > 0 {
+                let preceding = parser.full_text().inner().as_bytes()[start - 1];
+                if matches!(preceding, b' ' | b'\t') {
+                    if comma_run_len(parser.current()).is_some_and(|len| len >= 3)
+                        && comma_run_break_padded_body(&body)
+                    {
+                        body.push(text!(","));
+                        consumed_commas = 3;
+                    } else {
+                        valid_close = false;
+                    }
+                } else if preceding.is_ascii_whitespace()
+                    && !matches!(preceding, b'\r' | b'\n')
+                {
+                    valid_close = false;
+                }
             }
         }
-    }
 
-    let tail: &'t str = if let Some(run_len) = comma_run_len(parser.current()) {
-        // Live re-pairs each leftover quad as an empty subscript.
-        let tail_len = (run_len - consumed_commas) % 4;
-        &parser.current().slice[consumed_commas..consumed_commas + tail_len]
-    } else if subscript_close_ahead(parser) {
-        ""
-    } else {
-        parser.update(&checkpoint);
-        return miss();
-    };
-    if parser.step().is_err() {
-        parser.update(&checkpoint);
-        return miss();
-    }
+        let tail: Option<&'t str> = if !valid_close {
+            None
+        } else if let Some(run_len) = comma_run_len(parser.current()) {
+            // Live re-pairs each leftover quad as an empty subscript.
+            let tail_len = (run_len - consumed_commas) % 4;
+            Some(&parser.current().slice[consumed_commas..consumed_commas + tail_len])
+        } else if subscript_close_ahead(parser) {
+            Some("")
+        } else {
+            None
+        };
 
-    let closes_at_line_start = matches!(body.last(), Some(Element::LineBreak));
-    let element = Element::Container(crate::tree::Container::new(
-        crate::tree::ContainerType::Subscript,
-        body,
-        crate::tree::AttributeMap::new(),
-    ));
-    let mut items = vec![element];
-    if closes_at_line_start {
-        items.push(text!(" "));
-    }
-    if !tail.is_empty() {
-        items.push(text!(tail));
+        let Some(tail) = tail else {
+            parser.update(&span_checkpoint);
+            if let Some(literal_tail) = pending_tail {
+                items.push(text!(literal_tail));
+                break;
+            }
+            return miss();
+        };
+
+        if parser.step().is_err() {
+            parser.update(&span_checkpoint);
+            if let Some(literal_tail) = pending_tail {
+                items.push(text!(literal_tail));
+                break;
+            }
+            return miss();
+        }
+
+        errors.extend(span_errors);
+        paragraph_safe &= span_paragraph_safe;
+        let closes_at_line_start = matches!(body.last(), Some(Element::LineBreak));
+        let element = Element::Container(crate::tree::Container::new(
+            crate::tree::ContainerType::Subscript,
+            body,
+            crate::tree::AttributeMap::new(),
+        ));
+        items.push(element);
+        if closes_at_line_start {
+            items.push(text!(" "));
+        }
+
+        if tail.is_empty() {
+            break;
+        }
+        if tail.len() == 1 {
+            items.push(text!(tail));
+            break;
+        }
+        let can_reopen = !is_comma_run_barrier(parser.current().token)
+            && !(tail.len() == 2 && parser.current().token == Token::Whitespace)
+            && has_later_comma_close(parser);
+        if !can_reopen {
+            items.push(text!(tail));
+            break;
+        }
+        span_checkpoint = parser.clone();
+        pending_tail = Some(tail);
+        current_lead = if tail.len() == 2 { "" } else { "," };
+        current_bare_marker = tail.len() == 2;
     }
     let elements = if items.len() == 1 {
         Elements::Single(items.remove(0))

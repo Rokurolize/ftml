@@ -2543,6 +2543,13 @@ fn join_continued_lines(
     };
     let mut html_body_index = 0usize;
 
+    let code_ranges = if wikidot_compatibility {
+        crate::wikidot_code::active_ranges(text)
+    } else {
+        Vec::new()
+    };
+    let mut code_range_index = 0usize;
+
     buffer.clear();
     buffer.reserve(text.len());
 
@@ -2602,6 +2609,15 @@ fn join_continued_lines(
             let in_html_body = html_body_ranges
                 .get(html_body_index)
                 .is_some_and(|range| range.contains(&index));
+            while code_ranges
+                .get(code_range_index)
+                .is_some_and(|range| range.start <= index)
+            {
+                code_range_index += 1;
+            }
+            let continued_code_opener = code_ranges
+                .get(code_range_index)
+                .is_some_and(|range| range.start == index + 1);
             let continued_div_opener =
                 wikidot_compatibility && wikidot_continued_div_opener(&text[index + 1..]);
             if wikidot_compatibility
@@ -2642,6 +2658,7 @@ fn join_continued_lines(
                 buffer.push('\u{0001}');
             } else if wikidot_compatibility
                 && (wikidot_continued_literal_block_opener(&text[index + 1..])
+                    || continued_code_opener
                     || (buffer.len() > 1
                         && buffer.as_bytes().iter().rev().nth(1) != Some(&b'\\')
                         && wikidot_continued_math_opener_with_body(&text[index + 1..])))

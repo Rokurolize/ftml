@@ -752,4 +752,44 @@ mod tests {
             assert_eq!(render_wikidot(source), expected, "{source:?}");
         }
     }
+
+    #[test]
+    fn wikidot_invalid_size_with_residual_bracket_does_not_duplicate() {
+        for (source, expected) in [
+            ("[[size]]x[[/size]]]", "<p>[[size]]x[[/size]]]</p>"),
+            ("[[size bad]]x[[/size]]]", "<p>[[size bad]]x[[/size]]]</p>"),
+            ("[[size]]x[[/size]]]]", "<p>[[size]]x[[/size]]]]</p>"),
+            (
+                "[[size bad]]x[[/size]]]]",
+                "<p>[[size bad]]x[[/size]]]]</p>",
+            ),
+            (
+                "[[size 120%]]x[[/size]]]",
+                "<p><span style=\"font-size:120%;\">x</span>]</p>",
+            ),
+            ("[[size]]x[[/size]]", "<p>[[size]]x[[/size]]</p>"),
+            ("[[size bad]]x[[/size]]", "<p>[[size bad]]x[[/size]]</p>"),
+            (
+                "[[size 120%]][[size bad]]x[[/size]]][[/size]]",
+                "<p><span style=\"font-size:120%;\">[[size bad]]x[[/size]]]</span></p>",
+            ),
+            (
+                "[[size 120%]][[size]]x[[/size]]][[/size]]",
+                "<p><span style=\"font-size:120%;\">[[size]]x</span>][[/size]]</p>",
+            ),
+            ("[[size]]x[[/size_]]]", "<p>[[size]]x[[/size_]]]</p>"),
+            ("[[/size]]]", "<p>[[/size]]]</p>"),
+            ("[[/size_]]]", "<p>[[/size_]]]</p>"),
+            ("[[/span]]]", "<p>[[/span]]]</p>"),
+            ("[[/span_]]]", "<p>[[/span_]]]</p>"),
+            ("[[/a_]]]", "<p>[[/a_]]]</p>"),
+            ("[[span]]x[[/span_]]]", "<p>[[span]]x[[/span_]]]</p>"),
+            (
+                "[[size 120%]]x[[/size_]]]",
+                "<p>[[size 120%]]x[[/size_]]]</p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{source:?}");
+        }
+    }
 }

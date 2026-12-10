@@ -855,10 +855,18 @@ fn form_opener_body_start(source: &str, opener_start: usize) -> Option<usize> {
     None
 }
 
+fn contains_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
 fn find_wikidot_form_closer(
     source: &str,
     body_start: usize,
     base: Option<&LiteralRegionIndex>,
+    blocked: &[Range<usize>],
 ) -> Option<usize> {
     let mut search = body_start;
     while let Some(rel_close) = source[search..].find("\n[[/") {
@@ -868,7 +876,9 @@ fn find_wikidot_form_closer(
             .get(close_start..close_end)
             .is_some_and(|head| head.eq_ignore_ascii_case("[[/form]]"))
         {
-            if base.is_none_or(|regions| !regions.contains(close_start)) {
+            if base.is_none_or(|regions| !regions.contains(close_start))
+                && !ranges_contain(blocked, close_start)
+            {
                 return Some(close_end);
             }
             search = close_end;
@@ -881,7 +891,135 @@ fn find_wikidot_form_closer(
 
 pub(crate) fn wikidot_form_block_end(source: &str, opener_start: usize) -> Option<usize> {
     let body_start = form_opener_body_start(source, opener_start)?;
-    find_wikidot_form_closer(source, body_start, None)
+    let code_ranges = if contains_ascii_case_insensitive(source, b"[[code") {
+        crate::preproc::merge_sorted_ranges(crate::wikidot_code::active_ranges(source))
+    } else {
+        Vec::new()
+    };
+    if ranges_contain(&code_ranges, opener_start) {
+        return None;
+    }
+    find_wikidot_form_closer(source, body_start, None, &code_ranges)
+}
+
+fn collect_wikidot_form_ranges(
+    source: &str,
+    blocked: &[Range<usize>],
+    out: &mut Vec<Range<usize>>,
+) {
+    if !source.contains("\n[[/") || !contains_ascii_case_insensitive(source, b"[[form]]")
+    {
+        return;
+    }
+    let lower = source.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel_open) = lower[cursor..].find("[[form]]") {
+        let open = cursor + rel_open;
+        let after_open = open + "[[form]]".len();
+        if ranges_contain(blocked, open) {
+            cursor = after_open;
+            continue;
+        }
+        let Some(body_start) = form_opener_body_start(source, open) else {
+            cursor = after_open;
+            continue;
+        };
+        if let Some(close_end) =
+            find_wikidot_form_closer(source, body_start, None, blocked)
+        {
+            out.push(open..close_end);
+            cursor = close_end;
+        } else {
+            break;
+        }
+    }
+}
+
+fn collect_wikidot_html_ranges(
+    source: &str,
+    blocked: &[Range<usize>],
+    out: &mut Vec<Range<usize>>,
+) {
+    if !contains_ascii_case_insensitive(source, b"[[html")
+        || !contains_ascii_case_insensitive(source, b"[[/html]]")
+    {
+        return;
+    }
+    let lower = source.to_ascii_lowercase();
+    let bytes = source.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel_open) = lower[cursor..].find("[[html") {
+        let open = cursor + rel_open;
+        let after_name = open + "[[html".len();
+        if (open > 0 && bytes[open - 1] != b'\n')
+            || ranges_contain(blocked, open)
+            || !bytes
+                .get(after_name)
+                .is_some_and(|b| *b == b']' || b.is_ascii_whitespace())
+        {
+            cursor = after_name;
+            continue;
+        }
+        let line_end = source[after_name..]
+            .find('\n')
+            .map_or(source.len(), |rel| after_name + rel);
+        let Some(rel_head_end) = source[after_name..line_end].find("]]") else {
+            cursor = after_name;
+            continue;
+        };
+        let body_start = after_name + rel_head_end + 2;
+        let mut search = body_start;
+        let mut found_end = None;
+        while let Some(rel_close) = lower[search..].find("[[/html]]") {
+            let close_start = search + rel_close;
+            let close_end = close_start + "[[/html]]".len();
+            if !ranges_contain(blocked, close_start) {
+                found_end = Some(close_end);
+                break;
+            }
+            search = close_end;
+        }
+        if let Some(close_end) = found_end {
+            out.push(open..close_end);
+            cursor = close_end;
+        } else {
+            break;
+        }
+    }
+}
+
+pub(crate) fn wikidot_earlier_literal_ranges(
+    source: &str,
+    include_html: bool,
+) -> Vec<Range<usize>> {
+    let has_code = contains_ascii_case_insensitive(source, b"[[code");
+    let has_form = contains_ascii_case_insensitive(source, b"[[form]]");
+    let has_html = include_html && contains_ascii_case_insensitive(source, b"[[html");
+    if !has_code && !has_form && !has_html {
+        return Vec::new();
+    }
+    let mut ranges = if has_code {
+        crate::preproc::merge_sorted_ranges(crate::wikidot_code::active_ranges(source))
+    } else {
+        Vec::new()
+    };
+    if has_form {
+        let mut form_ranges = Vec::new();
+        collect_wikidot_form_ranges(source, &ranges, &mut form_ranges);
+        if !form_ranges.is_empty() {
+            ranges.extend(form_ranges);
+            ranges = crate::preproc::merge_sorted_ranges(ranges);
+        }
+    }
+    if has_html {
+        let mut html_ranges = Vec::new();
+        collect_wikidot_html_ranges(source, &ranges, &mut html_ranges);
+        if !html_ranges.is_empty() {
+            ranges.extend(html_ranges);
+            ranges = crate::preproc::merge_sorted_ranges(ranges);
+        }
+    }
+    ranges
 }
 
 fn collect_form_body_ranges(
@@ -905,7 +1043,8 @@ fn collect_form_body_ranges(
             cursor = after_open;
             continue;
         };
-        if let Some(close_end) = find_wikidot_form_closer(source, body_start, Some(base))
+        if let Some(close_end) =
+            find_wikidot_form_closer(source, body_start, Some(base), &[])
         {
             ranges.push(open..close_end);
             cursor = close_end;

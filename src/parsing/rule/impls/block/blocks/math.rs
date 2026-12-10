@@ -846,4 +846,48 @@ mod tests {
         assert!(html.contains(r#"data-name="named-equation""#), "{html}");
         assert!(!html.contains(r#"class="math-equation""#), "{html}");
     }
+
+    #[test]
+    fn wikidot_math_crossing_earlier_code_form_and_html_blocks() {
+        let (html, _) =
+            render_wikidot("[[math]]\n[[code]]\n[[/math]]\n**bold**\n[[/code]]");
+        assert_eq!(
+            html,
+            "<p>[[math]]</p><div class=\"code\">\n<pre><code>[[/math]]\n**bold**</code></pre></div>",
+        );
+
+        let (html, _) =
+            render_wikidot("[[math]]\n[[form]]\n[[/math]]\n**bold**\n[[/form]]");
+        assert_eq!(
+            html,
+            "<p>[[math]]<br />\n<span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/math]]</span><br />\n<span style=\"white-space: pre-wrap;\">**bold**</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+        );
+
+        for source in [
+            "[[math]]\n[[html]]\n[[/math]]\n**bold**\n[[/html]]",
+            "[[math]]\n[[HTML]]\n[[/math]]\n**bold**\n[[/HTML]]",
+            "[[math]]\n[[html class=\"x\"]]\n[[/math]]\n**bold**\n[[/html]]",
+            "[[math]]\n[[html]]\n[[/math]]\n**bold** [[/html]]",
+        ] {
+            let (html, _) = render_wikidot(source);
+            assert!(html.contains("[[math]]"), "{source}: {html}");
+            assert!(html.contains("html-block-iframe"), "{source}: {html}");
+            assert!(!html.contains("math-equation"), "{source}: {html}");
+            assert!(!html.contains("<strong>bold</strong>"), "{source}: {html}");
+        }
+
+        let (html, _) = render_wikidot("[[math]]\n[[code]]\n[[/math]]\n**bold**");
+        assert!(
+            html.contains("\\begin{equation} [[code]] \\end{equation}"),
+            "{html}"
+        );
+        assert!(html.contains("<strong>bold</strong>"), "{html}");
+
+        let (html, _) = render_wikidot("[[math]]\n[[html]]\n[[/math]]\n**bold**");
+        assert!(
+            html.contains("\\begin{equation} [[html]] \\end{equation}"),
+            "{html}"
+        );
+        assert!(html.contains("<strong>bold</strong>"), "{html}");
+    }
 }

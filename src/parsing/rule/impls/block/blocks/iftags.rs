@@ -1628,4 +1628,51 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html, "<div class=\"w\"></div>");
     }
+
+    #[test]
+    fn wikidot_iftags_crossing_form_blocks() {
+        let info = PageInfo {
+            tags: Vec::new(),
+            ..PageInfo::dummy()
+        };
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &info,
+                &legacy,
+            )
+            .body
+        };
+
+        assert_eq!(
+            render("[[iftags +nonexistent]]\n[[form]]\n[[/iftags]]\n**bold**\n[[/form]]"),
+            "<p>[[iftags +nonexistent]]<br />\n<span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/iftags]]</span><br />\n<span style=\"white-space: pre-wrap;\">**bold**</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+        );
+        assert_eq!(
+            render("[[iftags -nonexistent]]\n[[form]]\n[[/iftags]]\n**bold**\n[[/form]]"),
+            "<p>[[iftags -nonexistent]]<br />\n<span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/iftags]]</span><br />\n<span style=\"white-space: pre-wrap;\">**bold**</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+        );
+        assert_eq!(
+            render(
+                "[[iftags +nonexistent]]\n[[form]]\n[[/iftags]]\n**bold**\n[[/form]]\n[[/iftags]]"
+            ),
+            "",
+        );
+        assert_eq!(
+            render(
+                "[[iftags -nonexistent]]\n[[form]]\n[[/iftags]]\n**bold**\n[[/form]]\n[[/iftags]]"
+            ),
+            "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">[[/iftags]]</span><br />\n<span style=\"white-space: pre-wrap;\">**bold**</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+        );
+        assert_eq!(
+            render("[[iftags +nonexistent]]\n[[form]]\n[[/iftags]]\n**bold**"),
+            "<p><strong>bold</strong></p>",
+        );
+    }
 }

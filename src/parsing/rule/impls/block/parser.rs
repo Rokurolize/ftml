@@ -344,6 +344,7 @@ fn raw_block_span_name<'r, 't>(
     }
     let name = ident.slice;
     name.eq_ignore_ascii_case("code")
+        || name.eq_ignore_ascii_case("form")
         || name.eq_ignore_ascii_case("html")
         || name.eq_ignore_ascii_case("module")
 }
@@ -558,6 +559,15 @@ fn raw_block_span_end(
         return None;
     }
     let name = ident.slice;
+    if name.eq_ignore_ascii_case("form") {
+        let owner_end =
+            crate::preproc::wikidot_form_block_end(source, tokens[start].span.start)?;
+        let mut next = start + 1;
+        while next < tokens.len() && tokens[next].span.start < owner_end {
+            next += 1;
+        }
+        return Some(next);
+    }
     let line_owned =
         name.eq_ignore_ascii_case("code") || name.eq_ignore_ascii_case("html");
     let whole_line = name.eq_ignore_ascii_case("module");
@@ -5559,12 +5569,26 @@ where
         let wikidot_math = self.settings().layout.legacy()
             && !self.discarding_hidden_body()
             && block_rule.kind == BlockKind::Math;
+        let earlier_literal_ranges = if self.settings().layout.legacy()
+            && matches!(block_rule.kind, BlockKind::Html | BlockKind::Math)
+        {
+            crate::preproc::wikidot_earlier_literal_ranges(
+                self.full_text().inner(),
+                block_rule.kind == BlockKind::Math,
+            )
+        } else {
+            Vec::new()
+        };
         let mut nested_wikidot_math = 0;
         let mut suppress_nested_wikidot_math = false;
         let mut last_nested_close = None;
         let start = self.current();
         let designated_math_end = if wikidot_math {
-            Self::wikidot_math_designated_end(self.full_text().inner(), start.span.start)
+            Self::wikidot_math_designated_end_with_blocked(
+                self.full_text().inner(),
+                start.span.start,
+                &earlier_literal_ranges,
+            )
         } else {
             None
         };
@@ -5573,7 +5597,19 @@ where
             let before_end = self.clone();
             let crossed_math_close =
                 wikidot_math && self.at_wikidot_crossed_math_close(first);
-            let at_end_block = self.verify_end_block(first, block_rule, false, false);
+            let at_end_block = self
+                .verify_end_block(first, block_rule, false, false)
+                .filter(|end| {
+                    if crate::preproc::index_in_ranges(
+                        &earlier_literal_ranges,
+                        end.span.start,
+                    ) {
+                        self.update(&before_end);
+                        false
+                    } else {
+                        true
+                    }
+                });
 
             if let Some(end) = at_end_block {
                 if let Some(designated) = designated_math_end {
@@ -5599,6 +5635,7 @@ where
                         self.full_text().inner(),
                         start.span.start,
                         end.span.start,
+                        &earlier_literal_ranges,
                     )
                     && !Self::wikidot_math_closer_closes_nested_body(
                         self.full_text().inner(),
@@ -5623,6 +5660,10 @@ where
             } else if wikidot_math
                 && !suppress_nested_wikidot_math
                 && self.at_wikidot_nested_math_opener()
+                && !crate::preproc::index_in_ranges(
+                    &earlier_literal_ranges,
+                    self.current().span.end,
+                )
                 && !self.at_wikidot_math_body_head_break(start)
             {
                 nested_wikidot_math += 1;
@@ -5659,20 +5700,28 @@ where
         }
     }
 
-    fn math_body_has_unclosed_opener(text: &str, start: usize, end: usize) -> bool {
+    fn math_body_has_unclosed_opener(
+        text: &str,
+        start: usize,
+        end: usize,
+        blocked: &[std::ops::Range<usize>],
+    ) -> bool {
         let Some(body) = text.get(start..end) else {
             return false;
         };
         let mut depth = 0i32;
         let mut first = true;
+        let mut offset = start;
         for line in body.split('\n') {
+            let line_offset = offset;
+            offset += line.len() + 1;
             let line_start = !first
                 || start == 0
                 || text
                     .get(..start)
                     .is_some_and(|before| before.ends_with('\n'));
             first = false;
-            if !line_start {
+            if !line_start || crate::preproc::index_in_ranges(blocked, line_offset) {
                 continue;
             }
             if let Some(head) = line.strip_prefix("[[")
@@ -5825,11 +5874,16 @@ where
     fn wikidot_math_fossil_match_at(
         text: &str,
         pos: usize,
+        blocked: &[std::ops::Range<usize>],
         memo: &mut std::collections::HashMap<usize, Option<(usize, usize, usize)>>,
         budget: &mut usize,
     ) -> Option<(usize, usize, usize)> {
         if let Some(cached) = memo.get(&pos) {
             return *cached;
+        }
+        if crate::preproc::index_in_ranges(blocked, pos) {
+            memo.insert(pos, None);
+            return None;
         }
         let mut result = None;
         if text[pos..]
@@ -5844,6 +5898,7 @@ where
                     && let Some(found) = Self::wikidot_math_fossil_search_body(
                         text,
                         head_end + 2,
+                        blocked,
                         memo,
                         budget,
                     )
@@ -5861,6 +5916,7 @@ where
     fn wikidot_math_fossil_search_body(
         text: &str,
         start: usize,
+        blocked: &[std::ops::Range<usize>],
         memo: &mut std::collections::HashMap<usize, Option<(usize, usize, usize)>>,
         budget: &mut usize,
     ) -> Option<(usize, usize)> {
@@ -5928,7 +5984,9 @@ where
             }
             match frame.stage {
                 FossilSearchStage::CheckClose => {
-                    if let Some(end) = Self::wikidot_math_fossil_close_at(text, q) {
+                    if let Some(end) = Self::wikidot_math_fossil_close_at(text, q)
+                        && !crate::preproc::index_in_ranges(blocked, q + 1)
+                    {
                         let value = Some((q + 1, end));
                         let done = stack.pop().unwrap();
                         let _ = done;
@@ -5942,8 +6000,10 @@ where
                 }
                 FossilSearchStage::TrySubMatch => {
                     let line_start = q == 0 || bytes.get(q - 1) == Some(&b'\n');
-                    let sub = if line_start {
-                        Self::wikidot_math_fossil_match_at(text, q, memo, budget)
+                    let sub = if line_start
+                        && !crate::preproc::index_in_ranges(blocked, q)
+                    {
+                        Self::wikidot_math_fossil_match_at(text, q, blocked, memo, budget)
                     } else {
                         None
                     };
@@ -5988,7 +6048,11 @@ where
         None
     }
 
-    fn wikidot_math_prev_valid_closer(text: &str, before: usize) -> Option<usize> {
+    fn wikidot_math_prev_valid_closer(
+        text: &str,
+        before: usize,
+        blocked: &[std::ops::Range<usize>],
+    ) -> Option<usize> {
         let mut found = None;
         let mut offset = 0;
         for line in text[..before].split('\n') {
@@ -5997,7 +6061,9 @@ where
                 .is_some_and(|part| part.eq_ignore_ascii_case("[[/math]]"))
             {
                 let rest = &line[9.min(line.len())..];
-                if rest.is_empty() || rest.starts_with([' ', '\t', '\r']) {
+                if (rest.is_empty() || rest.starts_with([' ', '\t', '\r']))
+                    && !crate::preproc::index_in_ranges(blocked, offset)
+                {
                     found = Some(offset);
                 }
             }
@@ -6009,6 +6075,15 @@ where
     pub(crate) fn wikidot_math_designated_end(
         text: &str,
         body_start: usize,
+    ) -> Option<usize> {
+        let blocked = crate::preproc::wikidot_earlier_literal_ranges(text, true);
+        Self::wikidot_math_designated_end_with_blocked(text, body_start, &blocked)
+    }
+
+    fn wikidot_math_designated_end_with_blocked(
+        text: &str,
+        body_start: usize,
+        blocked: &[std::ops::Range<usize>],
     ) -> Option<usize> {
         let mut j = body_start;
         if j > 0 && text.as_bytes().get(j - 1) == Some(&b'\n') {
@@ -6027,7 +6102,13 @@ where
         let mut memo = std::collections::HashMap::new();
         let mut budget: usize = 4_000_000;
         let (close_start, _match_end, fossil_body_start) =
-            Self::wikidot_math_fossil_match_at(text, opener, &mut memo, &mut budget)?;
+            Self::wikidot_math_fossil_match_at(
+                text,
+                opener,
+                blocked,
+                &mut memo,
+                &mut budget,
+            )?;
         let body = &text[fossil_body_start..close_start - 1];
         let mut trailing_clean = 0usize;
         for line in body.split('\n').rev() {
@@ -6039,7 +6120,7 @@ where
             }
         }
         if trailing_clean % 2 == 1 {
-            return Self::wikidot_math_prev_valid_closer(text, close_start);
+            return Self::wikidot_math_prev_valid_closer(text, close_start, blocked);
         }
         Some(close_start)
     }

@@ -33,7 +33,9 @@ pub(crate) use self::compatibility::{
     WikidotCrossedCloseSentinel, quote_depth_and_body,
     wikidot_outer_div_still_open_at_collapsible_close,
 };
-pub(crate) use self::parser_functions::{LiteralRegionIndex, wikidot_form_block_end};
+pub(crate) use self::parser_functions::{
+    LiteralRegionIndex, wikidot_earlier_literal_ranges, wikidot_form_block_end,
+};
 
 pub(crate) fn substitute_wikidot_post_iftags(text: &mut String) {
     if text.contains("[!--") {

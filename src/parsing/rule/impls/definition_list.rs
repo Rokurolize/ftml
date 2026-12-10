@@ -587,6 +587,14 @@ fn starts_wikidot_bibliography_item(parser: &Parser<'_, '_>) -> bool {
         .is_some()
 }
 
+fn is_wikidot_bibliography_head_ws(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
+}
+
+fn is_wikidot_bibliography_horizontal_ws(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r')
+}
+
 fn wikidot_bibliography_head(
     text: &str,
     line_start: usize,
@@ -597,7 +605,11 @@ fn wikidot_bibliography_head(
         return None;
     }
     index += 1;
-    if bytes.get(index) == Some(&b' ') {
+    if bytes
+        .get(index)
+        .copied()
+        .is_some_and(is_wikidot_bibliography_head_ws)
+    {
         index += 1;
     }
     let label_start = index;
@@ -610,7 +622,10 @@ fn wikidot_bibliography_head(
     let label = label_start..index;
     let after_separator = if bytes.get(index) == Some(&b':') {
         index + 1
-    } else if matches!(bytes.get(index), Some(&b' ') | Some(&b'\n'))
+    } else if bytes
+        .get(index)
+        .copied()
+        .is_some_and(is_wikidot_bibliography_head_ws)
         && bytes.get(index + 1) == Some(&b':')
     {
         index + 2
@@ -619,9 +634,17 @@ fn wikidot_bibliography_head(
     };
     let value_start = if bytes.get(after_separator) == Some(&b'\n') {
         after_separator + 1
-    } else if matches!(bytes.get(after_separator), Some(&b' ') | Some(&b'\t')) {
+    } else if bytes
+        .get(after_separator)
+        .copied()
+        .is_some_and(is_wikidot_bibliography_horizontal_ws)
+    {
         let mut end = after_separator;
-        while matches!(bytes.get(end), Some(&b' ') | Some(&b'\t')) {
+        while bytes
+            .get(end)
+            .copied()
+            .is_some_and(is_wikidot_bibliography_horizontal_ws)
+        {
             end += 1;
         }
         end

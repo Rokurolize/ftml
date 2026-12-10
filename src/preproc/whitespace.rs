@@ -1846,15 +1846,22 @@ fn preserve_wikidot_bibliography_tab_gap(text: &mut String) {
 
     let mut insertions = Vec::new();
     let mut line_start = 0usize;
+    let mut prev_line_was_bare_colon = false;
     for line in text.split_inclusive('\n') {
         crate::work::record_work(1);
         let bytes = line.as_bytes();
-        let mut index = 0usize;
-        if bytes.get(index) == Some(&b':') {
-            index += 1;
-            if bytes.get(index) == Some(&b' ') {
-                index += 1;
+        let mut index = if prev_line_was_bare_colon {
+            Some(0usize)
+        } else if bytes.first() == Some(&b':') {
+            let mut next = 1usize;
+            if matches!(bytes.get(next), Some(b' ' | b'\x0b' | b'\x0c' | b'\r')) {
+                next += 1;
             }
+            Some(next)
+        } else {
+            None
+        };
+        if let Some(mut index) = index.take() {
             let label_start = index;
             while bytes.get(index).is_some_and(u8::is_ascii_alphanumeric) {
                 crate::work::record_work(1);
@@ -1868,6 +1875,7 @@ fn preserve_wikidot_bibliography_tab_gap(text: &mut String) {
                 insertions.push(line_start + index);
             }
         }
+        prev_line_was_bare_colon = line == ":\n";
         line_start += line.len();
     }
     if insertions.is_empty() {
@@ -1924,7 +1932,7 @@ fn preserve_wikidot_bibliography_tab_prefix(text: &mut String) {
                 Some(index + 1)
             } else if matches!(
                 bytes.get(index),
-                Some(&b' ') | Some(&b'\n') | Some(&b'\t')
+                Some(b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
             ) && bytes.get(index + 1) == Some(&b':')
             {
                 Some(index + 2)
@@ -1935,7 +1943,7 @@ fn preserve_wikidot_bibliography_tab_prefix(text: &mut String) {
                 after == bytes.len()
                     || matches!(
                         bytes.get(after),
-                        Some(&b' ') | Some(&b'\t') | Some(&b'\n')
+                        Some(b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
                     )
             });
             if valid && !index_in_ranges(&protected_ranges, line_start + 1) {

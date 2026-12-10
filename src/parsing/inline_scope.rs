@@ -113,6 +113,7 @@ impl<'t> ScopeWrapper<'t> {
 struct PendingScope {
     ordinal: usize,
     accepted: bool,
+    scored: bool,
 }
 
 fn pending_block_closer_literal(output: &[Element<'_>], run: &[Element<'_>]) -> bool {
@@ -1947,6 +1948,10 @@ impl PendingScopes {
     }
 
     fn open(&mut self, class: ScopeClass, ordinal: &mut usize) {
+        self.open_with_scored(class, ordinal, false);
+    }
+
+    fn open_with_scored(&mut self, class: ScopeClass, ordinal: &mut usize, scored: bool) {
         let accepted = self.active_count < MAX_ACTIVE_INLINE_SCOPES;
         if accepted {
             self.active_count += 1;
@@ -1954,6 +1959,7 @@ impl PendingScopes {
         self.stack_mut(class).push_back(PendingScope {
             ordinal: *ordinal,
             accepted,
+            scored,
         });
         *ordinal += 1;
     }
@@ -2004,10 +2010,13 @@ impl PendingScopes {
             }
         }
         let stack = self.stack_mut(class);
-        let popped = if !synthetic
-            && matches!(class, ScopeClass::Span | ScopeClass::Anchor)
-            && !stack.is_empty()
-        {
+        let popped = if !synthetic && class == ScopeClass::Span && !stack.is_empty() {
+            if let Some(index) = stack.iter().rposition(|scope| scope.scored) {
+                stack.remove(index)
+            } else {
+                stack.pop_front()
+            }
+        } else if !synthetic && class == ScopeClass::Anchor && !stack.is_empty() {
             stack.pop_front()
         } else {
             stack.pop_back()
@@ -6425,8 +6434,9 @@ fn collect_valid_pairs(
             Element::Partial(PartialElement::InlineSizeClose(source)) => {
                 pending.close(ScopeClass::Size, ordinal, valid, source.is_empty());
             }
-            Element::Partial(PartialElement::InlineSpanOpen(..)) => {
-                pending.open(ScopeClass::Span, ordinal);
+            Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
+                let scored = attributes.get().contains_key("data-ftml-score-span");
+                pending.open_with_scored(ScopeClass::Span, ordinal, scored);
             }
             Element::Partial(PartialElement::InlineSpanClose(source)) => {
                 pending.close(ScopeClass::Span, ordinal, valid, source.is_empty());

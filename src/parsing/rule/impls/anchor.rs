@@ -337,4 +337,26 @@ mod tests {
             assert_eq!(html, expected, "{source}");
         }
     }
+
+    #[test]
+    fn wikidot_triple_bracket_hash_anchor_matches_live_refcorr85() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(render("[[[# valid]]]"), "<p>[<a name=\"valid\"></a>]</p>");
+        assert_eq!(
+            render("[[[# bad name]]]"),
+            "<p>[[<a href=\"javascript:;\">bad name</a>]]</p>",
+        );
+        assert_eq!(render("[[[#a]]]"), "<p>[[[#a]]]</p>");
+        assert_eq!(render("[[[#a|L]]]"), "<p>[[[#a|L]]]</p>");
+        assert_eq!(render("[[# valid]]]"), "<p><a name=\"valid\"></a>]</p>");
+    }
 }

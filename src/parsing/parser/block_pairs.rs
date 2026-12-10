@@ -1611,7 +1611,7 @@ impl<'a, 't> Scanner<'a, 't> {
         if edited && (trimmed.contains(char::is_whitespace) || trimmed.contains("]]")) {
             return None;
         }
-        let flag_score = trimmed.ends_with('_');
+        let flag_score = !end && trimmed.ends_with('_');
         let name = if flag_score {
             let stripped = trimmed.strip_suffix('_').unwrap_or(trimmed);
             if stripped.ends_with('_') {

@@ -2643,6 +2643,9 @@ fn join_continued_lines(
                 || continued_div_opener
                 || (wikidot_compatibility && index + 1 == text.len())
             {
+                if !in_raw_body && continued_div_opener && buffer.ends_with("\\\\") {
+                    buffer.insert(buffer.len() - 1, '\u{0001}');
+                }
                 buffer.push(character);
             } else if wikidot_compatibility
                 && buffer.ends_with("\\\\")

@@ -821,9 +821,12 @@ where
         return false;
     };
 
-    ["span", "size", "image", "footnote", "iframe", "a", "anchor"]
-        .iter()
-        .any(|owner| name.eq_ignore_ascii_case(owner))
+    [
+        "span", "size", "image", "=image", "<image", ">image", "f<image", "f=image",
+        "f>image", "footnote", "iframe", "a", "anchor",
+    ]
+    .iter()
+    .any(|owner| name.eq_ignore_ascii_case(owner))
         && block.head_word_is_actionable(&name, matches!(name, Cow::Borrowed(_)), segment)
 }
 

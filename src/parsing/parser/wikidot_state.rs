@@ -1243,7 +1243,7 @@ fn div_stream_skip_comment(tokens: &[ExtractedToken<'_>], index: usize) -> Optio
 fn div_stream_resolved_name<'a>(
     tokens: &[ExtractedToken<'a>],
     index: usize,
-) -> Option<std::borrow::Cow<'a, str>> {
+) -> Option<(std::borrow::Cow<'a, str>, usize)> {
     let mut name = std::borrow::Cow::Borrowed("");
     let mut index = index + 1;
     while let Some(token) = tokens.get(index) {
@@ -1264,7 +1264,7 @@ fn div_stream_resolved_name<'a>(
             _ => break,
         }
     }
-    (!name.is_empty()).then_some(name)
+    (!name.is_empty()).then_some((name, index))
 }
 
 fn div_stream_user_eating_head_end(
@@ -1344,7 +1344,26 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
 
     fn is_div_name(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
         div_stream_resolved_name(tokens, index)
-            .is_some_and(|name| name.eq_ignore_ascii_case("div"))
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("div"))
+    }
+
+    fn is_div_closer(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+        let Some((name, after_name)) = div_stream_resolved_name(tokens, index) else {
+            return false;
+        };
+        if !name.eq_ignore_ascii_case("div") {
+            return false;
+        }
+        matches!(
+            tokens.get(after_name).map(|token| token.token),
+            Some(
+                Token::RightBlock
+                    | Token::RightLink
+                    | Token::Whitespace
+                    | Token::LineBreak
+                    | Token::ParagraphBreak
+            )
+        )
     }
 
     let mut resolved: Vec<(usize, u32, u32)> = Vec::new();
@@ -1433,7 +1452,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
                 }
                 _ => {}
             }
-        } else if token.token == Token::LeftBlockEnd && is_div_name(tokens, index) {
+        } else if token.token == Token::LeftBlockEnd && is_div_closer(tokens, index) {
             // Every real closer token is recorded for the document-wide
             // counts, including ones the balance walk cannot use (an
             // orphan past a balanced region still counts as surplus on

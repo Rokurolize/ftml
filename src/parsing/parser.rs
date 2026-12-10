@@ -499,6 +499,7 @@ struct QuoteBoundaryListState {
     li_close_remnant_quotes: Cell<u8>,
     merge_follow: Cell<bool>,
     pending_unquoted_evaporation_close: Cell<Option<UnquotedCloseAftermath>>,
+    shallower_close_depth: Cell<Option<usize>>,
 }
 
 #[derive(Debug, Default)]
@@ -2032,6 +2033,33 @@ impl<'r, 't> Parser<'r, 't> {
             .take()
     }
 
+    pub(crate) fn clear_wikidot_quote_shallower_close_depth(&self) {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .quote_boundary_list
+            .shallower_close_depth
+            .set(None);
+    }
+
+    pub(crate) fn set_wikidot_quote_shallower_close_depth(&self, depth: usize) {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .quote_boundary_list
+            .shallower_close_depth
+            .set(Some(depth));
+    }
+
+    pub(crate) fn take_wikidot_quote_shallower_close_depth(&self) -> Option<usize> {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .quote_boundary_list
+            .shallower_close_depth
+            .take()
+    }
+
     pub(crate) fn wikidot_quote_boundary_shallower_li(&self) -> bool {
         self.shared_parse_store
             .cursor
@@ -3172,6 +3200,9 @@ impl<'r, 't> Parser<'r, 't> {
                 prepared.get_optional_space()?;
                 prepared.mark_virtual_start_of_line();
                 if prepared.current().token == Token::LeftBlockEnd {
+                    prepared.set_wikidot_quote_shallower_close_depth(
+                        cursor.required_depth - remaining_depth,
+                    );
                     prepared.quote_body_cursor = Some(QuoteBodyCursor {
                         required_depth: cursor.required_depth,
                         line_state: QuoteBodyLineState::PreparedContent {

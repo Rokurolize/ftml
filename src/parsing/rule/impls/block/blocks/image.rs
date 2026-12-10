@@ -2079,4 +2079,36 @@ mod tests {
             assert!(html.ends_with("&quot;]]"), "{source:?} => {html}");
         }
     }
+
+    #[test]
+    fn wikidot_image_with_extra_closers_after_earlier_brackets_parses() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        assert_eq!(
+            render("[[[page|[[image https://a.com/img.png]]]]]"),
+            "\n\n[[[page|<img src=\"https://a.com/img.png\" alt=\"img.png\" class=\"image\">]]]",
+        );
+        assert_eq!(
+            render("[[span]]x[[/span]] [[image https://a.com/img.png]]]"),
+            "\n\n<span>x</span> <img src=\"https://a.com/img.png\" alt=\"img.png\" class=\"image\">]",
+        );
+        assert_eq!(
+            render("[[[page|[[f<image https://a.com/img.png]]]]]"),
+            "<p>[[[page|</p><div class=\"image-container floatleft\"><img src=\"https://a.com/img.png\" alt=\"img.png\" class=\"image\"></div><p>]]]</p>",
+        );
+        assert_eq!(
+            render("[[[page|[[=image https://a.com/img.png]]]]]"),
+            "<p>[[[page|</p><div class=\"image-container aligncenter\"><img src=\"https://a.com/img.png\" alt=\"img.png\" class=\"image\"></div><p>]]]</p>",
+        );
+    }
 }

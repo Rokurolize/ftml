@@ -326,6 +326,10 @@ pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER: &str =
 /// Stamped alongside FOLD; consumed by inline-scope lowering; never rendered.
 pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER: &str =
     "data-ftml-understrike-list-close-tail-blank";
+/// Internal marker on a Wikidot invalid-button `ContainerType::Hidden`
+/// placeholder so inline parsing treats it as inline until post-parse lowering
+/// hoists it into a post-Tidy `<div class="error-block">`. Never rendered.
+pub(crate) const WIKIDOT_BUTTON_ERROR_MARKER: &str = "data-ftml-wikidot-button-error";
 use std::borrow::Cow;
 use std::collections::HashSet;
 

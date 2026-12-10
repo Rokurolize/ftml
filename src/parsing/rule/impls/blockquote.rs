@@ -2388,10 +2388,42 @@ fn next_line_break_end(parser: &Parser<'_, '_>) -> usize {
 }
 
 fn is_wikidot_multiline_inline_token(element: &Element<'_>) -> bool {
-    matches!(
-        element,
-        Element::Link { .. } | Element::Footnote(_) | Element::User { .. }
-    )
+    match element {
+        Element::Link { .. } | Element::Footnote(_) | Element::User { .. } => true,
+        Element::Container(container)
+            if matches!(
+                container.ctype(),
+                ContainerType::Bold
+                    | ContainerType::Italics
+                    | ContainerType::Underline
+                    | ContainerType::Superscript
+                    | ContainerType::Subscript
+                    | ContainerType::Strikethrough
+                    | ContainerType::Monospace
+                    | ContainerType::Span
+                    | ContainerType::Mark
+                    | ContainerType::Insertion
+                    | ContainerType::Deletion
+                    | ContainerType::Hidden
+                    | ContainerType::Invisible
+                    | ContainerType::Size
+                    | ContainerType::Ruby
+                    | ContainerType::RubyText
+            ) =>
+        {
+            container
+                .elements()
+                .iter()
+                .any(is_wikidot_multiline_inline_token)
+        }
+        Element::Anchor { elements, .. } => {
+            elements.iter().any(is_wikidot_multiline_inline_token)
+        }
+        Element::Color { elements, .. } => {
+            elements.iter().any(is_wikidot_multiline_inline_token)
+        }
+        _ => false,
+    }
 }
 
 fn collect_native_blockquote_line<'r, 't>(
@@ -2457,8 +2489,8 @@ fn collect_native_blockquote_line<'r, 't>(
             Elements::None => Vec::new(),
         };
         let consumed_multiline_inline_token = parser.settings().layout.legacy()
-            && chunk.len() == 1
-            && is_wikidot_multiline_inline_token(&chunk[0]);
+            && chunk_safe
+            && chunk.iter().any(is_wikidot_multiline_inline_token);
         merge_quote_line_chunk(
             &mut layout,
             &mut layout_live,
@@ -2474,19 +2506,22 @@ fn collect_native_blockquote_line<'r, 't>(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             );
-            // In Wikidot Text_Wiki, inline/token rules (Freelink, Footnote, User)
-            // run before Blockquote and replace multiline tokens with single-line
-            // placeholders, so trailing text on the closing line stays in the
-            // same logical quote row even without a leading `>`.
-            if consumed_multiline_inline_token && !at_break {
-                crossed_multiline_inline = true;
-                line_end = next_line_break_end(parser);
-                continue;
-            }
             let row_marker_ahead = parser.current().token == Token::Quote;
             let source = parser.full_text().inner();
             let here = parser.current().span.start.min(source.len());
             let line_start = source[..here].rfind('\n').map_or(0, |index| index + 1);
+            let row_marker_at_line_start = row_marker_ahead && here == line_start;
+            // In Wikidot Text_Wiki, inline/token rules (Freelink, Footnote, User)
+            // run before Blockquote and replace multiline tokens with single-line
+            // placeholders, so trailing text on the closing line stays in the
+            // same logical quote row even without a leading `>`.
+            if consumed_multiline_inline_token {
+                crossed_multiline_inline = true;
+                if !at_break && !row_marker_at_line_start {
+                    line_end = next_line_break_end(parser);
+                    continue;
+                }
+            }
             let quoted_line = source[line_start..].starts_with('>');
             // A closer that paired across an explicit list ate this row's
             // prefix: resume the same-depth remainder with the prefix space
@@ -2509,7 +2544,20 @@ fn collect_native_blockquote_line<'r, 't>(
                 continue;
             }
             if at_break || row_marker_ahead || !quoted_line {
-                return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units, crossed_multiline_inline, false), errors);
+                let ended_at_paragraph_break = crossed_multiline_inline
+                    && parser.current().token == Token::ParagraphBreak;
+                return ok!(
+                    paragraph_safe;
+                    native_quote_line(
+                        elements,
+                        layout,
+                        layout_live,
+                        escaped_units,
+                        crossed_multiline_inline,
+                        ended_at_paragraph_break,
+                    ),
+                    errors
+                );
             }
             if parser.settings().layout.legacy() {
                 line_end = next_line_break_end(parser);
@@ -4392,6 +4440,201 @@ mod tests {
         assert_eq!(
             render("> [[ul]]\n> [[/ul]]", true),
             "<blockquote><br /></blockquote>",
+        );
+    }
+
+    #[test]
+    fn wikidot_multiline_footnote_blank_line_keeps_enclosing_blockquote() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render = |src: &str, expect_clean: bool| {
+            let mut input = String::from(src);
+            crate::preprocess(&mut input);
+            let tokenization = crate::tokenize(&input);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            if expect_clean {
+                assert!(errors.is_empty(), "{src:?}: {errors:#?}");
+            }
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let ref1 = concat!(
+            "<sup class=\"footnoteref\">",
+            "<a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" ",
+            "onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a>",
+            "</sup>",
+        );
+        let ref2 = concat!(
+            "<sup class=\"footnoteref\">",
+            "<a id=\"footnoteref-2\" href=\"javascript:;\" class=\"footnoteref\" ",
+            "onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-2')\">2</a>",
+            "</sup>",
+        );
+        let footer1 = concat!(
+            "<div class=\"footnotes-footer\">",
+            "<div class=\"title\">Footnotes</div>",
+            "<div class=\"footnote-footer\" id=\"footnote-1\">",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. x\n<p>y</p>",
+            "</div></div>",
+        );
+
+        let single_quote_expected =
+            format!("<blockquote><p>a{ref1}<br />\nb</p></blockquote>{footer1}");
+        for src in [
+            "> a[[footnote]]x\n\ny\n[[/footnote]]\n> b",
+            "> a[[footnote]]x\n\ny[[/footnote]]\n> b",
+            "> a[[footnote]]x\n\n\ny\n[[/footnote]]\n> b",
+            "> a[[footnote]]x\n\ny\n> [[/footnote]]\n> b",
+            "> a[[footnote]]x\n\ny\n[[/footnote]]\n>\n> b",
+            "> a[[footnote]]x\n\ny\n[[/footnote]]   \n> b",
+        ] {
+            assert_eq!(render(src, true), single_quote_expected, "{src:?}");
+        }
+
+        assert_eq!(
+            render("> a[[footnote]]x\n\ny\n[[/footnote]] c\n> b", true),
+            format!("<blockquote><p>a{ref1} c<br />\nb</p></blockquote>{footer1}"),
+        );
+
+        assert_eq!(
+            render("> a[[footnote]]x\n\ny\n[[/footnote]]\n> \n> b", true),
+            format!("<blockquote><p>a{ref1}</p><p>b</p></blockquote>{footer1}"),
+        );
+
+        assert_eq!(
+            render(">> a[[footnote]]x\n\ny\n[[/footnote]]\n>> b", true),
+            format!(
+                "<blockquote><blockquote><p>a{ref1}<br />\nb</p></blockquote></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render(">> a[[footnote]]x\n\ny\n[[/footnote]]\n> b", true),
+            format!(
+                "<blockquote><blockquote><p>a{ref1}</p></blockquote><p>b</p></blockquote>{footer1}"
+            ),
+        );
+
+        assert_eq!(
+            render(
+                "> a[[footnote]]x\n\ny\n[[/footnote]]\n> b[[footnote]]p\n\nq\n[[/footnote]]\n> c",
+                true,
+            ),
+            format!(
+                "<blockquote><p>a{ref1}<br />\nb{ref2}<br />\nc</p></blockquote>\
+                 <div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>\
+                 <div class=\"footnote-footer\" id=\"footnote-1\">\
+                 <a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. x\n<p>y</p></div>\
+                 <div class=\"footnote-footer\" id=\"footnote-2\">\
+                 <a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-2')\">2</a>. p\n<p>q</p></div></div>"
+            ),
+        );
+
+        let div_fn = render(
+            "> a[[footnote]]x\n\n[[div]]\nz\n[[/div]]\n[[/footnote]]\n> b",
+            true,
+        );
+        assert_eq!(div_fn.matches("<blockquote>").count(), 1, "{div_fn}");
+        assert!(
+            div_fn.contains(&format!("<blockquote><p>a{ref1}<br />\nb</p></blockquote>")),
+            "{div_fn}"
+        );
+
+        let html_fn = render(
+            "> a[[footnote]]x\n\n[[html]]\n[[/html]]\n[[/footnote]]\n> b",
+            true,
+        );
+        assert_eq!(html_fn.matches("<blockquote>").count(), 1, "{html_fn}");
+        assert!(
+            html_fn
+                .contains(&format!("<blockquote><p>a{ref1}<br />\nb</p></blockquote>")),
+            "{html_fn}"
+        );
+
+        assert_eq!(
+            render("> **a[[footnote]]x\n\ny\n[[/footnote]]**\n> b", true),
+            format!(
+                "<blockquote><p><strong>a{ref1}</strong><br />\nb</p></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render("> **a[[footnote]]x\n\ny\n[[/footnote]]** c\n> b", true),
+            format!(
+                "<blockquote><p><strong>a{ref1}</strong> c<br />\nb</p></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render("> //a[[footnote]]x\n\ny\n[[/footnote]]//\n> b", true),
+            format!("<blockquote><p><em>a{ref1}</em><br />\nb</p></blockquote>{footer1}"),
+        );
+        assert_eq!(
+            render(
+                "> [[span]]a[[footnote]]x\n\ny\n[[/footnote]][[/span]]\n> b",
+                true
+            ),
+            format!(
+                "<blockquote><p><span>a{ref1}</span><br />\nb</p></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render("> ##red|a[[footnote]]x\n\ny\n[[/footnote]]##\n> b", true),
+            format!(
+                "<blockquote><p><span style=\"color: red\">a{ref1}</span><br />\nb</p></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render(
+                "> [[size 120%]]a[[footnote]]x\n\ny\n[[/footnote]][[/size]]\n> b",
+                true,
+            ),
+            format!(
+                "<blockquote><p><span style=\"font-size:120%;\">a{ref1}</span><br />\nb</p></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render(
+                "[[div]]\n> a[[footnote]]x\n\ny\n[[/footnote]]\n> b\n[[/div]]",
+                true
+            ),
+            format!(
+                "<div><blockquote><p>a{ref1}<br />\nb</p></blockquote></div>{footer1}"
+            ),
+        );
+
+        assert_eq!(
+            render("> a[[footnote]]x\n\ny\n[[/footnote]]\n\n> b", true),
+            format!(
+                "<blockquote><p>a{ref1}</p></blockquote><blockquote><p>b</p></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render("> a[[footnote]]x\n\ny\n[[/footnote]] c\n\n> b", true),
+            format!(
+                "<blockquote><p>a{ref1} c</p></blockquote><blockquote><p>b</p></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render("> a[[footnote]]x\n\ny\n[[/footnote]]\nplain\n> b", true),
+            format!(
+                "<blockquote><p>a{ref1}</p></blockquote><p>plain</p><blockquote><p>b</p></blockquote>{footer1}"
+            ),
+        );
+        assert_eq!(
+            render("> a[[footnote]]x\n\ny\n> b", false),
+            "<blockquote><p>a[[footnote]]x</p></blockquote><p>y</p><blockquote><p>b</p></blockquote>",
+        );
+        assert_eq!(
+            render(
+                "> [[span]]a[[footnote]]x[[/footnote]]\n\ny[[/span]]\n> b",
+                true
+            ),
+            format!(
+                "<blockquote><p><span>a{ref1}</span></p></blockquote><p><span>y</span></p><blockquote><p>b</p></blockquote>\
+                 <div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>\
+                 <div class=\"footnote-footer\" id=\"footnote-1\">\
+                 <a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. x</div></div>"
+            ),
         );
     }
 }

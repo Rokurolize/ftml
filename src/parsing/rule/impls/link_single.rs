@@ -1809,6 +1809,7 @@ where
                 return true;
             }
             Token::LeftBlock => {
+                let head_start = scan.current().span.start;
                 let mut opener = scan.clone();
                 if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
                     name,
@@ -1817,7 +1818,12 @@ where
                 }) = opener.get_block_name(false)
                 {
                     let mut head_complete = !in_head;
-                    let mut head_has_content = false;
+                    let footnote_head_exact = !in_head
+                        || (opener.current().token == Token::RightLink
+                            && opener.current().slice == "]]]"
+                            && !opener.full_text().inner()
+                                [head_start..opener.current().span.start]
+                                .ends_with(|ch: char| ch.is_ascii_whitespace()));
                     if in_head {
                         loop {
                             match opener.current().token {
@@ -1836,13 +1842,7 @@ where
                                 | Token::LineBreak
                                 | Token::ParagraphBreak
                                 | Token::InputEnd => break,
-                                Token::Whitespace => {
-                                    if opener.step().is_err() {
-                                        break;
-                                    }
-                                }
                                 _ => {
-                                    head_has_content = true;
                                     if opener.step().is_err() {
                                         break;
                                     }
@@ -1870,8 +1870,8 @@ where
                         if actionable {
                             span_open |= name.eq_ignore_ascii_case("span");
                             if footnote_may_own
-                                && name.eq_ignore_ascii_case("footnote")
-                                && !head_has_content
+                                && name == "footnote"
+                                && footnote_head_exact
                             {
                                 if opener.has_body_end_block(
                                     &super::block::blocks::BLOCK_FOOTNOTE,
@@ -1922,7 +1922,7 @@ where
                         }
                         return true;
                     }
-                    if footnote_open && name.eq_ignore_ascii_case("footnote") {
+                    if footnote_open && name == "footnote" {
                         if use_cache {
                             parser.cache_single_link_label_owner_scan_outcomes(
                                 &traversed, true,
@@ -2921,5 +2921,80 @@ mod tests {
             code_html.contains("[<a href=\"/size]][[size\">120%</a>]"),
             "{code_html}",
         );
+    }
+
+    #[test]
+    fn wikidot_nonexact_footnote_does_not_shield_single_link_or_tabview() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "[/a [[FOOTNOTE]]x[[/FOOTNOTE]]",
+                "<p><a href=\"/a\">[[FOOTNOTE</a>]x[[/FOOTNOTE]]</p>",
+            ),
+            (
+                "[/a [[Footnote]]x[[/Footnote]]",
+                "<p><a href=\"/a\">[[Footnote</a>]x[[/Footnote]]</p>",
+            ),
+            (
+                "[/a [[footnote]]x[[/FOOTNOTE]]",
+                "<p><a href=\"/a\">[[footnote</a>]x[[/FOOTNOTE]]</p>",
+            ),
+            (
+                "[/a [[FOOTNOTE]]x[[/footnote]]",
+                "<p><a href=\"/a\">[[FOOTNOTE</a>]x[[/footnote]]</p>",
+            ),
+            (
+                "[/a [[footnote ]]x[[/footnote]]",
+                "<p><a href=\"/a\">[[footnote</a>]x[[/footnote]]</p>",
+            ),
+            (
+                "[/a [[FOOTNOTE]]x[[/FOOTNOTE]]]",
+                "<p><a href=\"/a\">[[FOOTNOTE</a>]x[[/FOOTNOTE]]]</p>",
+            ),
+            (
+                "[/a label [[FOOTNOTE]]x[[/FOOTNOTE]]",
+                "<p><a href=\"/a\">label [[FOOTNOTE</a>]x[[/FOOTNOTE]]</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source}");
+        }
+
+        let valid = render("[/a [[footnote]]x[[/footnote]]");
+        assert!(
+            valid.starts_with("<p>[/a<sup class=\"footnoteref\">"),
+            "{valid}",
+        );
+        assert!(valid.contains("class=\"footnotes-footer\""), "{valid}");
+
+        let valid_with_label = render("[/a label [[footnote]]x[[/footnote]]");
+        assert!(
+            valid_with_label.starts_with("<p>[/a label<sup class=\"footnoteref\">"),
+            "{valid_with_label}",
+        );
+        assert!(
+            valid_with_label.contains("class=\"footnotes-footer\""),
+            "{valid_with_label}",
+        );
+
+        let valid_extra_bracket = render("[/a [[footnote]]]x[[/footnote]]");
+        assert!(
+            valid_extra_bracket.starts_with("<p>[/a<sup class=\"footnoteref\">"),
+            "{valid_extra_bracket}",
+        );
+
+        let tabview = render(
+            "[[FOOTNOTE]]\n[[tabview]]\n[[tab a]]\nx\n[[/tab]]\n[[/tabview]]\n[[/FOOTNOTE]]",
+        );
+        assert!(tabview.contains("class=\"yui-navset\""), "{tabview}");
+        assert!(!tabview.contains("class=\"footnoteref\""), "{tabview}");
     }
 }

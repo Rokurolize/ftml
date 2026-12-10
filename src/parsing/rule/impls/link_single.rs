@@ -345,25 +345,267 @@ where
     let ws_len = attempt.current().slice.len();
     attempt.step().ok()?;
 
-    let WikidotLabel {
+    let WikidotDescribedEmailLabel {
         text: label,
         residual_closer,
-    } = collect_wikidot_label(&mut attempt, false, None).ok()?;
+        newline_offsets,
+    } = collect_wikidot_described_email_label(&mut attempt).ok()?;
     if label.is_empty() && ws_len < 2 {
         return None;
     }
+
+    let newline_placeholders = if newline_offsets.is_empty() {
+        Vec::new()
+    } else {
+        wikidot_newline_placeholder_indices(parser, &newline_offsets)
+    };
 
     parser.update(&attempt);
     let element = Element::EmailDescribed {
         email,
         label,
         claimed_placeholder: None,
+        newline_placeholders,
     };
     if residual_closer.is_empty() {
         Some(Elements::Single(element))
     } else {
         Some(Elements::Multiple(vec![element, text!(residual_closer)]))
     }
+}
+
+struct WikidotDescribedEmailLabel<'t> {
+    text: Cow<'t, str>,
+    residual_closer: &'t str,
+    newline_offsets: Vec<usize>,
+}
+
+fn collect_wikidot_described_email_label<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<WikidotDescribedEmailLabel<'t>, ParseError>
+where
+    'r: 't,
+{
+    if wikidot_label_has_complete_owner_with_math(parser, false) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    let source = parser.full_text().inner();
+    let mut start = parser.current().span.start;
+    if source[start..].starts_with("@@@@") {
+        let run = source[start..]
+            .bytes()
+            .take_while(|byte| *byte == b'@')
+            .count();
+        start += run;
+    }
+    let mut copied_until = start;
+    let mut output = None::<String>;
+    let mut newline_offsets = Vec::new();
+
+    loop {
+        match parser.current().token {
+            token
+                if parser.in_wikidot_simple_table_cell()
+                    && is_table_column_token(token) =>
+            {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            Token::RightBracket | Token::RightBlock | Token::RightLink => {
+                let end = parser.current().span.start;
+                if let Some(buf) = output.as_mut() {
+                    buf.push_str(&source[copied_until..end]);
+                }
+                let residual_closer = &parser.current().slice[1..];
+                parser.step()?;
+                return Ok(WikidotDescribedEmailLabel {
+                    text: match output {
+                        Some(buf) => Cow::Owned(buf),
+                        None => Cow::Borrowed(&source[start..end]),
+                    },
+                    residual_closer,
+                    newline_offsets,
+                });
+            }
+            Token::RightMath => {
+                // PHP's Email rule runs before Mathinline and closes lazily at
+                // the first `]` inside `$]]`, keeping `$` in the label and
+                // leaving the trailing `]` outside.
+                let end = parser.current().span.start + 1;
+                if let Some(buf) = output.as_mut() {
+                    buf.push_str(&source[copied_until..end]);
+                }
+                let residual_closer = &parser.current().slice[2..];
+                parser.step()?;
+                return Ok(WikidotDescribedEmailLabel {
+                    text: match output {
+                        Some(buf) => Cow::Owned(buf),
+                        None => Cow::Borrowed(&source[start..end]),
+                    },
+                    residual_closer,
+                    newline_offsets,
+                });
+            }
+            Token::LeftComment => {
+                let comment_start = parser.current().span.start;
+                let buf = output
+                    .get_or_insert_with(|| String::with_capacity(comment_start - start));
+                buf.push_str(&source[copied_until..comment_start]);
+
+                let mut comment = parser.clone();
+                consume_valid_comment(&mut comment)?;
+                parser.update(&comment);
+                copied_until = parser.current().span.start;
+            }
+            Token::LeftBlock => match consume_iftags_segment_fused(parser)? {
+                Some(segment) => {
+                    {
+                        let buf = output.get_or_insert_with(|| {
+                            String::with_capacity(segment.range.start - start)
+                        });
+                        buf.push_str(&source[copied_until..segment.range.start]);
+                        if segment.include_body {
+                            buf.push_str(&source[segment.body.clone()]);
+                        }
+                    }
+                    copied_until = segment.range.end;
+
+                    if segment.fused_closer {
+                        return Ok(WikidotDescribedEmailLabel {
+                            text: Cow::Owned(output.take().unwrap()),
+                            residual_closer: "",
+                            newline_offsets,
+                        });
+                    }
+                }
+                None => {
+                    parser.step()?;
+                }
+            },
+            Token::LineBreak => {
+                if parser.in_wikidot_simple_table_cell() {
+                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                }
+                let nl_start = parser.current().span.start;
+                let buf = output
+                    .get_or_insert_with(|| String::with_capacity(nl_start - start + 1));
+                buf.push_str(&source[copied_until..nl_start]);
+                buf.push('\n');
+                newline_offsets.push(nl_start);
+                parser.step()?;
+                copied_until = parser.current().span.start;
+            }
+            Token::ParagraphBreak => {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            Token::LeftBlockEnd if parser.at_body_end_boundary() => {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            Token::InputEnd => return Err(parser.make_err(ParseErrorKind::EndOfInput)),
+            Token::GeneratedPageLink | Token::GeneratedTagLinks | Token::RuntimeText => {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            _ => {
+                parser.step()?;
+            }
+        }
+    }
+}
+
+fn wikidot_newline_placeholder_indices(
+    parser: &Parser<'_, '_>,
+    newline_offsets: &[usize],
+) -> Vec<usize> {
+    let source = parser.full_text().inner();
+    let mut raw_total = 0usize;
+    let mut raw_state = 0u8;
+    let mut skip_until = 0usize;
+    let mut had_content_on_line = false;
+    let mut newline_ranks = Vec::with_capacity(newline_offsets.len());
+    let mut newline_count = 0usize;
+    let mut target_idx = 0usize;
+
+    let tokenization = crate::tokenize(source);
+    for token in tokenization.tokens() {
+        if token.span.start < skip_until {
+            continue;
+        }
+        match raw_state {
+            1 => match token.token {
+                Token::Raw => {
+                    raw_state = 0;
+                    raw_total += 1;
+                    had_content_on_line = true;
+                }
+                Token::LineBreak => {
+                    raw_state = 0;
+                    if had_content_on_line {
+                        newline_count += 1;
+                        while target_idx < newline_offsets.len()
+                            && newline_offsets[target_idx] == token.span.start
+                        {
+                            newline_ranks.push(newline_count);
+                            target_idx += 1;
+                        }
+                    }
+                    had_content_on_line = false;
+                }
+                Token::ParagraphBreak => {
+                    raw_state = 0;
+                    had_content_on_line = false;
+                }
+                _ => {}
+            },
+            2 => {
+                if token.token == Token::RightRaw {
+                    raw_state = 0;
+                    raw_total += 1;
+                    had_content_on_line = true;
+                }
+            }
+            _ => match token.token {
+                Token::LeftComment => {
+                    if let Some(rel) = source[token.span.end..].find("--]") {
+                        skip_until = token.span.end + rel + "--]".len();
+                    } else {
+                        had_content_on_line = true;
+                    }
+                }
+                Token::Raw => {
+                    raw_state = 1;
+                    had_content_on_line = true;
+                }
+                Token::LeftRaw => {
+                    raw_state = 2;
+                    had_content_on_line = true;
+                }
+                Token::LineBreak => {
+                    if had_content_on_line {
+                        newline_count += 1;
+                        while target_idx < newline_offsets.len()
+                            && newline_offsets[target_idx] == token.span.start
+                        {
+                            newline_ranks.push(newline_count);
+                            target_idx += 1;
+                        }
+                    }
+                    had_content_on_line = false;
+                }
+                Token::ParagraphBreak => {
+                    had_content_on_line = false;
+                }
+                Token::InputStart | Token::InputEnd => {}
+                _ => {
+                    had_content_on_line = true;
+                }
+            },
+        }
+    }
+
+    newline_ranks
+        .into_iter()
+        .map(|rank| raw_total + rank)
+        .collect()
 }
 
 fn wikidot_described_email_claim<'r, 't>(
@@ -427,6 +669,7 @@ where
         email,
         label,
         claimed_placeholder: Some(index),
+        newline_placeholders: Vec::new(),
     };
     if residual_closer.is_empty() {
         Some(Elements::Single(element))
@@ -1492,23 +1735,33 @@ fn wikidot_label_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
 {
+    wikidot_label_has_complete_owner_with_math(parser, true)
+}
+
+fn wikidot_label_has_complete_owner_with_math<'r, 't>(
+    parser: &Parser<'r, 't>,
+    check_math: bool,
+) -> bool
+where
+    'r: 't,
+{
     let start = parser.current().span.start;
     let in_span = parser.in_wikidot_span_body();
     let in_size = parser.in_wikidot_size_body();
     let in_anchor = parser.in_wikidot_anchor_body();
-    if !in_span
-        && !in_size
-        && !in_anchor
-        && let Some(outcome) = parser.single_link_label_owner_scan_outcome(start)
+    let use_cache = check_math && !in_span && !in_size && !in_anchor;
+    if use_cache && let Some(outcome) = parser.single_link_label_owner_scan_outcome(start)
     {
         return outcome;
     }
 
     if wikidot_label_has_complete_named_anchor_owner(parser)
         || wikidot_label_has_complete_bibcite_owner(parser)
-        || wikidot_label_has_complete_math_owner(parser)
+        || (check_math && wikidot_label_has_complete_math_owner(parser))
     {
-        parser.cache_single_link_label_owner_scan_outcomes(&[start], true);
+        if use_cache {
+            parser.cache_single_link_label_owner_scan_outcomes(&[start], true);
+        }
         return true;
     }
 
@@ -1530,7 +1783,11 @@ where
                 if last_raw_end == Some(scan.current().span.start) {
                     raw_open = false;
                 } else if raw_open {
-                    parser.cache_single_link_label_owner_scan_outcomes(&traversed, true);
+                    if use_cache {
+                        parser.cache_single_link_label_owner_scan_outcomes(
+                            &traversed, true,
+                        );
+                    }
                     return true;
                 } else {
                     raw_open = true;
@@ -1539,12 +1796,16 @@ where
             }
             Token::LeftRaw => alternate_raw_open = true,
             Token::RightRaw if alternate_raw_open => {
-                parser.cache_single_link_label_owner_scan_outcomes(&traversed, true);
+                if use_cache {
+                    parser.cache_single_link_label_owner_scan_outcomes(&traversed, true);
+                }
                 return true;
             }
             Token::LeftLink | Token::LeftLinkStar => triple_link_open = true,
             Token::RightLink if triple_link_open => {
-                parser.cache_single_link_label_owner_scan_outcomes(&traversed, true);
+                if use_cache {
+                    parser.cache_single_link_label_owner_scan_outcomes(&traversed, true);
+                }
                 return true;
             }
             Token::LeftBlock => {
@@ -1599,9 +1860,11 @@ where
                             && (name.eq_ignore_ascii_case("image")
                                 || name.eq_ignore_ascii_case("user"))
                         {
-                            parser.cache_single_link_label_owner_scan_outcomes(
-                                &traversed, true,
-                            );
+                            if use_cache {
+                                parser.cache_single_link_label_owner_scan_outcomes(
+                                    &traversed, true,
+                                );
+                            }
                             return true;
                         }
                         if actionable {
@@ -1613,7 +1876,7 @@ where
                                 if opener.has_body_end_block(
                                     &super::block::blocks::BLOCK_FOOTNOTE,
                                 ) {
-                                    if !in_span && !in_size && !in_anchor {
+                                    if use_cache {
                                         parser
                                             .cache_single_link_label_owner_scan_outcomes(
                                                 &traversed, true,
@@ -1636,7 +1899,7 @@ where
                 if let Ok((name, _residual)) = close.get_wikidot_end_block_with_residual()
                 {
                     if (span_open || in_span) && name.eq_ignore_ascii_case("span") {
-                        if !in_span && !in_size && !in_anchor {
+                        if use_cache {
                             parser.cache_single_link_label_owner_scan_outcomes(
                                 &traversed, true,
                             );
@@ -1644,7 +1907,7 @@ where
                         return true;
                     }
                     if (size_open || in_size) && name.eq_ignore_ascii_case("size") {
-                        if !in_span && !in_size && !in_anchor {
+                        if use_cache {
                             parser.cache_single_link_label_owner_scan_outcomes(
                                 &traversed, true,
                             );
@@ -1652,7 +1915,7 @@ where
                         return true;
                     }
                     if (a_open || in_anchor) && name.eq_ignore_ascii_case("a") {
-                        if !in_span && !in_size && !in_anchor {
+                        if use_cache {
                             parser.cache_single_link_label_owner_scan_outcomes(
                                 &traversed, true,
                             );
@@ -1660,7 +1923,7 @@ where
                         return true;
                     }
                     if footnote_open && name.eq_ignore_ascii_case("footnote") {
-                        if !in_span && !in_size && !in_anchor {
+                        if use_cache {
                             parser.cache_single_link_label_owner_scan_outcomes(
                                 &traversed, true,
                             );
@@ -1691,20 +1954,20 @@ where
                         open_scopes,
                     )
                 {
-                    if !in_span && !in_size && !in_anchor {
+                    if use_cache {
                         parser.cache_single_link_label_owner_scan_outcomes(
                             &traversed, true,
                         );
                     }
                     return true;
                 }
-                if !in_span && !in_size && !in_anchor {
+                if use_cache {
                     parser.cache_single_link_label_owner_scan_outcomes(&traversed, false);
                 }
                 return false;
             }
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
-                if !in_span && !in_size && !in_anchor {
+                if use_cache {
                     parser.cache_single_link_label_owner_scan_outcomes(&traversed, false);
                 }
                 return false;
@@ -1712,7 +1975,9 @@ where
             _ => {}
         }
         if scan.step().is_err() {
-            parser.cache_single_link_label_owner_scan_outcomes(&traversed, false);
+            if use_cache {
+                parser.cache_single_link_label_owner_scan_outcomes(&traversed, false);
+            }
             return false;
         }
     }
@@ -2489,6 +2754,112 @@ mod tests {
         assert_eq!(
             html,
             "<p><a href=\"https://example.com/\">[[span class=&quot;c&quot;</a>]Y]</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_described_email_lazy_math_close_and_newline_placeholders() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // #2047: Email runs before Mathinline in PHP and stops lazily at the first `]`.
+        assert_eq!(
+            render("[a@example.com [[$x$]] label]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#$x$[[</span>] label]</p>",
+        );
+        assert_eq!(
+            render("[a@example.com [[$x$]]]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#$x$[[</span>]]</p>",
+        );
+        assert_eq!(
+            render("[[$y$]] [a@example.com [[$x$]] label]"),
+            "<p><span class=\"math-inline\">$y$</span> <span class=\"wiki-email\">moc.elpmaxe|a#$x$[[</span>] label]</p>",
+        );
+        assert_eq!(
+            render("[a@example.com [[$x$]] [[$y$]] label]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#$x$[[</span>] <span class=\"math-inline\">$y$</span> label]</p>",
+        );
+        // Negative control: ordinary single links still defer to complete inline math.
+        assert_eq!(
+            render("[http://example.com [[$x$]] label]"),
+            "<p>[<a href=\"http://example.com\">http://example.com</a> <span class=\"math-inline\">$x$</span> label]</p>",
+        );
+
+        // #2034: Single newline tokens inside described-email labels remain placeholders.
+        assert_eq!(
+            render("[a@example.com a\nb]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}1\u{fffd}a</span></p>",
+        );
+        assert_eq!(
+            render("[a@example.com a\nb\nc]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#c\u{fffd}2\u{fffd}b\u{fffd}1\u{fffd}a</span></p>",
+        );
+        assert_eq!(
+            render("x\ny\n[a@example.com a\nb]"),
+            "<p>x<br />\ny<br />\n<span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}3\u{fffd}a</span></p>",
+        );
+        assert_eq!(
+            render("p1\n\n[a@example.com a\nb]"),
+            "<p>p1</p><p><span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}1\u{fffd}a</span></p>",
+        );
+        assert_eq!(
+            render("@@raw@@\n[a@example.com a\nb]"),
+            "<p><span style=\"white-space: pre-wrap;\">raw</span><br />\n<span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}3\u{fffd}a</span></p>",
+        );
+        assert_eq!(
+            render("[a@example.com \n]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#\u{fffd}1\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("[a@example.com a\r\nb]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}1\u{fffd}a</span></p>",
+        );
+        assert_eq!(
+            render("[a@example.com a\n[[$x$]] b]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#$x$[[\u{fffd}1\u{fffd}a</span>] b]</p>",
+        );
+        assert_eq!(
+            render("[a@example.com a\nb]\n[c@example.com d\ne]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}1\u{fffd}a</span><br />\n<span class=\"wiki-email\">moc.elpmaxe|c#e\u{fffd}3\u{fffd}d</span></p>",
+        );
+        assert_eq!(
+            render("[a@example.com a\nb]\n@@raw@@"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}2\u{fffd}a</span><br />\n<span style=\"white-space: pre-wrap;\">raw</span></p>",
+        );
+        assert_eq!(
+            render("[!-- x\ny --]\n[a@example.com a\nb]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}1\u{fffd}a</span></p>",
+        );
+        assert_eq!(
+            render("[a@example.com あ\nい]"),
+            "<p><span class=\"wiki-email\">moc.elpmaxe|a#\u{fffd}\u{fffd}\u{fffd}\u{fffd}1\u{fffd}\u{fffd}\u{fffd}\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("||[a@example.com [[$x$]] label]||c||"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td><span class=\"wiki-email\">moc.elpmaxe|a#$x$[[</span>] label]</td>\n<td>c</td>\n</tr>\n</table>",
+        );
+        let twelve_lines = (0..12)
+            .map(|i| format!("l{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            render(&format!("{twelve_lines}\n[a@example.com a\nb]")).contains(
+                "<span class=\"wiki-email\">moc.elpmaxe|a#b\u{fffd}31\u{fffd}a</span>"
+            ),
+        );
+        // Negative controls: paragraph break and empty single-space label still decline.
+        assert_eq!(
+            render("[a@example.com a\n\nb]"),
+            "<p>[<span class=\"wiki-email\">moc.elpmaxe|a#moc.elpmaxe|a</span> a</p><p>b]</p>",
+        );
+        assert_eq!(
+            render("[a@example.com ]"),
+            "<p>[<span class=\"wiki-email\">moc.elpmaxe|a#moc.elpmaxe|a</span> ]</p>",
         );
     }
 }

@@ -124,6 +124,7 @@ pub fn render_email_described(
     email: &str,
     label: &str,
     claimed_placeholder: Option<usize>,
+    newline_placeholders: &[usize],
 ) {
     debug!("Rendering described email address");
 
@@ -131,7 +132,9 @@ pub fn render_email_described(
         Layout::Wikidot => {
             let obfuscated = escape_wikidot_email(&match claimed_placeholder {
                 Some(index) => wikidot_obfuscated_email_claimed(email, index),
-                None => wikidot_obfuscated_email_described(email, label),
+                None => {
+                    wikidot_obfuscated_email_described(email, label, newline_placeholders)
+                }
             });
             ctx.html()
                 .span()
@@ -168,9 +171,29 @@ pub(crate) fn wikidot_obfuscated_email(email: &str) -> String {
     wikidot_obfuscate_email(email, &label)
 }
 
-pub(crate) fn wikidot_obfuscated_email_described(email: &str, label: &str) -> String {
-    let label = label.bytes().rev().collect::<Vec<u8>>();
-    wikidot_obfuscate_email(email, &label)
+pub(crate) fn wikidot_obfuscated_email_described(
+    email: &str,
+    label: &str,
+    newline_placeholders: &[usize],
+) -> String {
+    if newline_placeholders.is_empty() {
+        let label = label.bytes().rev().collect::<Vec<u8>>();
+        return wikidot_obfuscate_email(email, &label);
+    }
+
+    let segments: Vec<&str> = label.split('\n').collect();
+    let mut reversed = Vec::with_capacity(label.len() + newline_placeholders.len() * 8);
+    if let Some((&last, rest)) = segments.split_last() {
+        reversed.extend(last.bytes().rev());
+        for (segment, index) in rest.iter().zip(newline_placeholders.iter()).rev() {
+            let digits = index.to_string();
+            reversed.extend_from_slice("\u{fffd}".as_bytes());
+            reversed.extend(digits.bytes().rev());
+            reversed.extend_from_slice("\u{fffd}".as_bytes());
+            reversed.extend(segment.bytes().rev());
+        }
+    }
+    wikidot_obfuscate_email(email, &reversed)
 }
 
 pub(crate) fn wikidot_obfuscated_email_claimed(email: &str, index: usize) -> String {

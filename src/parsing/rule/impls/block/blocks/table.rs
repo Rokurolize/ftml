@@ -2323,6 +2323,9 @@ fn parse_cell_regular<'r, 't>(
         }
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if legacy && cell_body_has_wikidot_row_closer(source, &parsed.elements) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let (mut cell_elements, foster, had_foster) =
         split_wikidot_foster(parser, parsed.elements);
     if legacy && parser.native_blockquote_depth().is_some() {
@@ -2407,6 +2410,9 @@ fn parse_cell_header<'r, 't>(
         }
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    if legacy && cell_body_has_wikidot_row_closer(source, &parsed.elements) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let (mut cell_elements, foster, had_foster) =
         split_wikidot_foster(parser, parsed.elements);
     if legacy && parser.native_blockquote_depth().is_some() {
@@ -2434,6 +2440,77 @@ fn parse_cell_header<'r, 't>(
 
 fn cell_closer_is_header<'r: 't, 't>(probe: &Parser<'r, 't>, end: usize) -> bool {
     explicit_closer_name(probe, end).as_deref() == Some("hcell")
+}
+
+fn text_contains_wikidot_row_closer(text: &str) -> bool {
+    find_ignore_ascii_case(text, "[[/row]]").is_some()
+}
+
+fn cell_body_has_wikidot_row_closer(source: &str, elements: &[Element<'_>]) -> bool {
+    if !text_contains_wikidot_row_closer(source) {
+        return false;
+    }
+    elements_contain_wikidot_row_closer(elements)
+}
+
+fn elements_contain_wikidot_row_closer(elements: &[Element<'_>]) -> bool {
+    let mut text_run = String::new();
+    for element in elements {
+        match element {
+            Element::Text(text) => {
+                text_run.push_str(text);
+                if text_contains_wikidot_row_closer(&text_run) {
+                    return true;
+                }
+            }
+            other => {
+                text_run.clear();
+                let found = match other {
+                    Element::MathInline { latex_source } => {
+                        text_contains_wikidot_row_closer(latex_source)
+                    }
+                    Element::Container(container) => {
+                        elements_contain_wikidot_row_closer(container.elements())
+                    }
+                    Element::Anchor { elements, .. }
+                    | Element::Color { elements, .. }
+                    | Element::Collapsible { elements, .. }
+                    | Element::Include { elements, .. }
+                    | Element::Partial(PartialElement::WikidotFoster(elements)) => {
+                        elements_contain_wikidot_row_closer(elements)
+                    }
+                    Element::WikidotBlockFrame { children, .. } => {
+                        elements_contain_wikidot_row_closer(children)
+                    }
+                    Element::List { items, .. } => items.iter().any(|item| match item {
+                        crate::tree::ListItem::Elements { elements, .. } => {
+                            elements_contain_wikidot_row_closer(elements)
+                        }
+                        crate::tree::ListItem::SubList { element } => {
+                            elements_contain_wikidot_row_closer(std::slice::from_ref(
+                                element.as_ref(),
+                            ))
+                        }
+                    }),
+                    Element::DefinitionList(items) => items.iter().any(|item| {
+                        elements_contain_wikidot_row_closer(&item.key_elements)
+                            || elements_contain_wikidot_row_closer(&item.value_elements)
+                    }),
+                    Element::Link {
+                        label:
+                            crate::tree::LinkLabel::Text(text)
+                            | crate::tree::LinkLabel::TextPreservingNul(text),
+                        ..
+                    } => text_contains_wikidot_row_closer(text),
+                    _ => false,
+                };
+                if found {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 struct CellParseConfig {
@@ -3187,6 +3264,25 @@ mod tests {
                 "</tr>\n</table>",
                 "<ul>\n<li>li1</li>\n</ul>",
             ),
+        );
+    }
+
+    #[test]
+    fn wikidot_row_closer_inside_cell_leaves_table_literal() {
+        let cell = "[[table]][[row]][[cell]]a[[/row]]b[[/cell]][[/row]][[/table]]";
+        assert_eq!(render(cell), format!("<p>{cell}</p>"));
+
+        let hcell = "[[table]][[row]][[hcell]]a[[/row]]b[[/hcell]][[/row]][[/table]]";
+        assert_eq!(render(hcell), format!("<p>{hcell}</p>"));
+
+        let upper = "[[table]][[row]][[cell]]a[[/ROW]]b[[/cell]][[/row]][[/table]]";
+        assert_eq!(render(upper), format!("<p>{upper}</p>"));
+
+        let raw_shielded =
+            "[[table]][[row]][[cell]]@@[[/row]]@@[[/cell]][[/row]][[/table]]";
+        assert_eq!(
+            render(raw_shielded),
+            "<table>\n<tr>\n<td><span style=\"white-space: pre-wrap;\">[[/row]]</span></td>\n</tr>\n</table>",
         );
     }
 }

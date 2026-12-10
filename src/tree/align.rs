@@ -124,6 +124,14 @@ impl FloatAlignment {
         }
     }
 
+    pub(crate) fn wikidot_image_container_class(self) -> std::borrow::Cow<'static, str> {
+        if !self.recognized || (self.float && self.align == Alignment::Center) {
+            std::borrow::Cow::Borrowed("image-container")
+        } else {
+            std::borrow::Cow::Owned(format!("image-container {}", self.wd_html_class()))
+        }
+    }
+
     pub fn wj_html_class(self) -> &'static str {
         match (self.align, self.float) {
             (align, false) => align.wj_html_class(),

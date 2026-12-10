@@ -21,7 +21,7 @@
 use super::prelude::*;
 use crate::parsing::collect::QuoteBodyCursorInstallation;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
-use crate::tree::{Alignment, AttributeMap, Container};
+use crate::tree::{Alignment, AttributeMap, Container, PartialElement};
 
 pub const RULE_CENTER: Rule = Rule {
     name: "center",
@@ -607,6 +607,82 @@ fn trim_trailing_ascii_space_elements(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+fn trim_trailing_ascii_space_before_inline_opens(elements: &mut Vec<Element<'_>>) {
+    let mut index = elements.len();
+    while index > 0
+        && matches!(
+            elements[index - 1],
+            Element::Partial(
+                PartialElement::InlineSpanOpen(..) | PartialElement::InlineSizeOpen(..)
+            )
+        )
+    {
+        index -= 1;
+    }
+    while index > 0 {
+        if let Element::Text(text) = &mut elements[index - 1] {
+            let trimmed_len = text.trim_end_matches([' ', '\t']).len();
+            if trimmed_len == text.len() {
+                break;
+            }
+            if trimmed_len == 0 {
+                elements.remove(index - 1);
+                index -= 1;
+            } else {
+                *text = std::borrow::Cow::Owned(text[..trimmed_len].to_string());
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+}
+
+fn trim_leading_ascii_space_after_inline_closes(elements: &mut Vec<Element<'_>>) {
+    let mut index = 0;
+    while index < elements.len()
+        && matches!(
+            elements[index],
+            Element::Partial(
+                PartialElement::InlineSpanClose(_) | PartialElement::InlineSizeClose(_)
+            )
+        )
+    {
+        index += 1;
+    }
+    while index < elements.len() {
+        if let Element::Text(text) = &mut elements[index] {
+            let trimmed = text.trim_start_matches([' ', '\t']);
+            if trimmed.len() == text.len() {
+                break;
+            }
+            if trimmed.is_empty() {
+                elements.remove(index);
+            } else {
+                *text = std::borrow::Cow::Owned(trimmed.to_string());
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+}
+
+fn flush_center_aligned_image_tail<'t>(
+    run: &mut Vec<Element<'t>>,
+    output: &mut Vec<Element<'t>>,
+) {
+    trim_leading_ascii_space_after_inline_closes(run);
+    trim_trailing_ascii_space_elements(run);
+    if !run.is_empty() {
+        output.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            std::mem::take(run),
+            AttributeMap::new(),
+        )));
+    }
+}
+
 fn collect_legacy_center_paragraph_before<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close_byte: usize,
@@ -726,16 +802,43 @@ fn try_consume_fn<'r, 't>(
         if let Some(div_index) = paragraph.elements().iter().position(|element| {
             matches!(element, Element::Container(container) if container.ctype() == ContainerType::Div)
                 || matches!(element, Element::Collapsible { .. })
+                || matches!(
+                    element,
+                    Element::Image {
+                        alignment: Some(_),
+                        ..
+                    }
+                )
         }) {
+            let split_on_aligned_image = matches!(
+                paragraph.elements()[div_index],
+                Element::Image {
+                    alignment: Some(_),
+                    ..
+                }
+            );
             let mut prefix = paragraph.elements()[..div_index].to_vec();
             let mut rest = paragraph.elements()[div_index..].to_vec();
-            trim_trailing_ascii_space_elements(&mut prefix);
+            if split_on_aligned_image {
+                trim_trailing_ascii_space_before_inline_opens(&mut prefix);
+            } else {
+                trim_trailing_ascii_space_elements(&mut prefix);
+            }
             let mut centered_attributes = AttributeMap::new();
             assert!(
                 centered_attributes
                     .insert("style", cow!(Alignment::Center.wd_html_style()))
             );
-            if prefix.is_empty() {
+            let prefix_visually_empty = prefix.iter().all(|element| {
+                matches!(
+                    element,
+                    Element::Partial(
+                        PartialElement::InlineSpanOpen(..)
+                            | PartialElement::InlineSizeOpen(..)
+                    )
+                )
+            });
+            if prefix_visually_empty {
                 centered_attributes
                     .insert(crate::tree::WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER, cow!(""));
             }
@@ -745,7 +848,26 @@ fn try_consume_fn<'r, 't>(
                 centered_attributes,
             ));
             let mut output = vec![centered];
-            output.append(&mut rest);
+            if split_on_aligned_image {
+                let mut run = Vec::new();
+                for element in rest {
+                    if matches!(
+                        element,
+                        Element::Image {
+                            alignment: Some(_),
+                            ..
+                        }
+                    ) {
+                        flush_center_aligned_image_tail(&mut run, &mut output);
+                        output.push(element);
+                    } else {
+                        run.push(element);
+                    }
+                }
+                flush_center_aligned_image_tail(&mut run, &mut output);
+            } else {
+                output.append(&mut rest);
+            }
             return ok!(false; Elements::Multiple(output), errors);
         }
         if parser.wikidot_li_inside_item_body()
@@ -929,5 +1051,26 @@ mod tests {
         let unowned = HtmlRender.render(&tree, &page_info, &settings).body;
         assert!(!errors.is_empty());
         assert!(unowned.contains("[[/div]]"), "{unowned}");
+    }
+
+    #[test]
+    fn wikidot_center_line_splits_aligned_images_out_of_paragraph() {
+        let sole = render_wikidot("= [[=image a.jpg]]");
+        assert_eq!(
+            sole,
+            "<p style=\"text-align: center;\"></p><div class=\"image-container aligncenter\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></div>",
+        );
+
+        let with_text = render_wikidot("= hello [[=image a.jpg]] world");
+        assert_eq!(
+            with_text,
+            "<p style=\"text-align: center;\">hello</p><div class=\"image-container aligncenter\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></div><p>world</p>",
+        );
+
+        let unaligned = render_wikidot("= [[image a.jpg]]");
+        assert_eq!(
+            unaligned,
+            "<p style=\"text-align: center;\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></p>",
+        );
     }
 }

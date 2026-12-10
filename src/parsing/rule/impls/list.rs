@@ -945,6 +945,14 @@ where
                 run_leaf: None,
             });
         }
+        if matches!(
+            elements.get(boundary),
+            Some(Element::Partial(PartialElement::WikidotBlockOpen(
+                crate::tree::WikidotBlockShell::Div { scored: true, .. },
+            )))
+        ) {
+            return Ok(ListItemStep::Item((depth, list_type, elements), ends_run));
+        }
         let flat_collapsible_open = matches!(
             elements.get(boundary),
             Some(Element::Partial(PartialElement::WikidotBlockOpen(
@@ -2774,5 +2782,58 @@ mod tests {
                 "{head}: {item}"
             );
         }
+    }
+
+    #[test]
+    fn wikidot_list_item_scored_and_plain_div_openers_preserve_list_shell() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        assert_eq!(render("* [[div]]\nx\n[[/div]]"), "<p>x</p>");
+        assert_eq!(
+            render("* [[div class=\"foo\"]]\nx\n[[/div]]"),
+            "<ul>\n<li><div class=\"foo\"></div></li>\n</ul><p>x</p>"
+        );
+        assert_eq!(
+            render("* [[div_]]\nx\n[[/div]]"),
+            "<ul>\n<li><div>x</div></li>\n</ul>"
+        );
+        assert_eq!(
+            render("* [[div_ class=\"foo\"]]\nx\n[[/div]]"),
+            "<ul>\n<li><div class=\"foo\">x</div></li>\n</ul>"
+        );
+        assert_eq!(
+            render("* a [[div_]]\nx\n[[/div]]"),
+            "<ul>\n<li>a <div>x</div></li>\n</ul>"
+        );
+        assert_eq!(
+            render("* [[div_]]\nx\ny\n[[/div]]"),
+            "<ul>\n<li><div>x</div></li>\n</ul>\ny"
+        );
+        assert_eq!(
+            render("# [[div_]]\nx\n[[/div]]"),
+            "<ol>\n<li><div>x</div></li>\n</ol>"
+        );
+        assert_eq!(
+            render("* [[div_]]\n* x\n[[/div]]"),
+            "<ul>\n<li><div>* x</div></li>\n</ul>"
+        );
+        assert_eq!(
+            render("* [[div_]]\nx\n* y\n[[/div]]"),
+            "<ul>\n<li><div>x</div></li>\n<li>y</li>\n</ul>"
+        );
     }
 }

@@ -1889,6 +1889,49 @@ fn wikidot_div_head_has_unquoted_raw(source: &str, start: usize, end: usize) -> 
     false
 }
 
+#[inline(never)]
+fn consume_wikidot_list_line_div_head<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    flag_score: bool,
+) -> Result<Option<&'t str>, ParseError>
+where
+    'r: 't,
+{
+    if parser.current().token == Token::Whitespace {
+        let mut lookahead = parser.clone();
+        lookahead.step()?;
+        let break_follows = if flag_score {
+            matches!(
+                lookahead.current().token,
+                Token::LineBreak | Token::ParagraphBreak
+            )
+        } else {
+            lookahead.current().token == Token::LineBreak
+        };
+        if break_follows {
+            parser.step()?;
+        }
+    }
+    if !flag_score {
+        return Ok(None);
+    }
+    while matches!(
+        parser.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) {
+        parser.step()?;
+    }
+    if matches!(
+        parser.current().token,
+        Token::BulletItem | Token::NumberedItem
+    ) {
+        let marker = parser.current().slice;
+        parser.step()?;
+        return Ok(Some(marker));
+    }
+    Ok(None)
+}
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -2123,14 +2166,9 @@ fn parse_fn<'r, 't>(
         {
             return Ok(parsed);
         }
+        let mut list_line_marker: Option<&'t str> = None;
         if parser.wikidot_byte_on_list_item_line(opener_start) {
-            if parser.current().token == Token::Whitespace {
-                let mut lookahead = parser.clone();
-                lookahead.step()?;
-                if lookahead.current().token == Token::LineBreak {
-                    parser.step()?;
-                }
-            }
+            list_line_marker = consume_wikidot_list_line_div_head(parser, flag_score)?;
         } else {
             consume_wikidot_flat_head_break(parser, false)?;
         }
@@ -2155,7 +2193,14 @@ fn parse_fn<'r, 't>(
             scored: flag_score,
             outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
         };
-        return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
+        let open = Element::Partial(PartialElement::WikidotBlockOpen(shell));
+        if let Some(marker) = list_line_marker {
+            return ok!(Elements::Multiple(vec![
+                open,
+                Element::Text(Cow::Borrowed(marker)),
+            ]));
+        }
+        return ok!(open);
     }
     let cacheable_wikijump_failure = !parser.settings().layout.legacy();
     if cacheable_wikijump_failure

@@ -11860,7 +11860,7 @@ impl<'t> WikidotFrameAssembly<'t> {
         }
         Self::wrap_note_frame_children(&frame.attributes, &mut frame.children);
         let suffix = self.take_row_suffix(&mut frame);
-        if frame.link.is_none() {
+        if frame.link.is_none() && !frame.scored_div {
             form_wikidot_frame_paragraphs(&mut frame.children);
         }
         if kept_break {
@@ -11979,7 +11979,7 @@ impl<'t> WikidotFrameAssembly<'t> {
             }
             Self::wrap_note_frame_children(&frame.attributes, &mut frame.children);
             let suffix = self.take_row_suffix(&mut frame);
-            if frame.link.is_none() {
+            if frame.link.is_none() && !frame.scored_div {
                 form_wikidot_frame_paragraphs(&mut frame.children);
             }
             let element = Element::WikidotBlockFrame {
@@ -12029,7 +12029,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 || self.omit_close_heads.contains(&frame.head);
             Self::wrap_note_frame_children(&frame.attributes, &mut frame.children);
             let suffix = self.take_row_suffix(&mut frame);
-            if frame.link.is_none() {
+            if frame.link.is_none() && !frame.scored_div {
                 form_wikidot_frame_paragraphs(&mut frame.children);
             }
             let element = Element::WikidotBlockFrame {

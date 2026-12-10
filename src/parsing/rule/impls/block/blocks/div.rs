@@ -312,10 +312,18 @@ fn wikidot_div_head_then_closed_footnote(source: &str, opener_start: usize) -> b
     if !source[first..].starts_with(OPEN) {
         return false;
     }
-    let Some(footnote_close) = source[first + OPEN.len()..]
-        .find(FOOTNOTE_CLOSE)
-        .map(|offset| first + OPEN.len() + offset)
-    else {
+    let mut search = first + OPEN.len();
+    let footnote_close = loop {
+        let Some(offset) = source[search..].find(FOOTNOTE_CLOSE) else {
+            break None;
+        };
+        let candidate = search + offset;
+        if !crate::parsing::wikidot_math_swallows_position(source, candidate) {
+            break Some(candidate);
+        }
+        search = candidate + FOOTNOTE_CLOSE.len();
+    };
+    let Some(footnote_close) = footnote_close else {
         return false;
     };
     let Some(div_close) = find_ascii_case_insensitive(

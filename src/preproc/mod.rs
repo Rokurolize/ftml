@@ -26,7 +26,10 @@ mod compatibility;
 mod modulepre;
 mod parser_functions;
 
-pub(crate) use self::comments::substitute_wikidot_after_iftags as substitute_wikidot_comments_after_iftags;
+pub(crate) use self::comments::{
+    has_comment_interrupted_iftags_opener,
+    substitute_wikidot_after_iftags as substitute_wikidot_comments_after_iftags,
+};
 pub(crate) use self::compatibility::{
     WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL, WIKIDOT_CROSSED_LIST_BREAK_SENTINEL,
     WIKIDOT_CROSSED_OL_OPEN_SENTINEL, WIKIDOT_CROSSED_OL_TAIL_SENTINEL,

@@ -660,15 +660,13 @@ fn recover_branch_residual(
     if before_closing.contains("]]") {
         return None;
     }
-    let after_closing = source[after_closing..outer_close]
-        .strip_prefix(' ')
-        .unwrap_or(&source[after_closing..outer_close]);
+    let after_closing = &source[after_closing..outer_close];
     if after_closing.contains("[[") || after_closing.contains('\n') {
         return None;
     }
     Some((
         outer_close + 2,
-        format!("{replacement}{before_closing}{closing} {after_closing}]]"),
+        format!("{replacement}{before_closing}{closing}{after_closing}]]"),
     ))
 }
 
@@ -1876,6 +1874,64 @@ mod tests {
                 expected,
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn crossing_bracket_if_and_residual_recovery_match_wikidot_render() {
+        fn render_wikidot(source: &str) -> String {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        }
+
+        for (source, expected) in [
+            ("[[#if 1 | [[a]] | no]]", "<p>[[a | no]]</p>"),
+            ("[[#if 0 | yes | [[a]]]]", "<p>[[a]]</p>"),
+            (
+                "[[#if 1 | [[#expr 1+1]] | no]]",
+                "<p>[<a href=\"#expr\">1+1 | no</a>]</p>",
+            ),
+            (
+                "[[#if 0 | yes | [[#expr 1+1]]]]",
+                "<p>[<a href=\"#expr\">1+1</a>]</p>",
+            ),
+            (
+                "[[#if 1 | [[code]]x[[/code]] | no]]",
+                "<p>[[codex[<a href=\"/code]]\">| no</a>]</p>",
+            ),
+            (
+                "[[#if 0 | yes | [[code]]x[[/code]]]]",
+                "<p>[[codex[[/code]]]]</p>",
+            ),
+            (
+                "[[#if 0 | yes | [[code]]x[[/code]]y]]",
+                "<p>[[codex[[/code]]y]]</p>",
+            ),
+            (
+                "[[#if 1 | [[code]]x[[/code]]| no]]",
+                "<p>[[codex[<a href=\"/code]]|\">no</a>]</p>",
+            ),
+            ("[[#if 0 | yes | [[a]]x[[/a]]]]", "<p>[[ax[[/a]]]]</p>"),
+            (
+                "[[#ifexpr 0 | yes | [[code]]x[[/code]]]]",
+                "<p>[[codex[[/code]]]]</p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{source}");
         }
     }
 }

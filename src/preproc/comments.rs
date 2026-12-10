@@ -91,6 +91,25 @@ pub(crate) fn substitute_wikidot_after_iftags(text: &mut String) {
     substitute_wikidot_impl(text, true);
 }
 
+pub(crate) fn has_comment_interrupted_iftags_opener(source: &str) -> bool {
+    if !source.contains("[!--") {
+        return false;
+    }
+    let mut cursor = 0usize;
+    while let Some(rel) = source[cursor..].find('[') {
+        crate::work::record_work(1);
+        let open = cursor + rel;
+        cursor = open + 1;
+        if source[open..].starts_with("[!--") {
+            continue;
+        }
+        if match_comment_interrupted_literal(source, open, b"[[iftags").is_some() {
+            return true;
+        }
+    }
+    false
+}
+
 fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
     crate::work::observe_input(text.len());
     if !text.contains("[!--") {
@@ -105,6 +124,11 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
     let literal_regions = CommentLiteralRegions::new(text);
     let block_name_comments = regular_block_name_comment_starts(text);
     let spec_comments = iftags_spec_comment_starts(text);
+    let iftags_delimiter_comments = if after_iftags {
+        BTreeSet::new()
+    } else {
+        iftags_delimiter_comment_starts(text)
+    };
     let code_closer_comments = code_closer_comment_starts(text);
     let module_head_comments = module_head_comment_starts(text);
     let code_ends: BTreeSet<usize> = crate::wikidot_code::active_ranges(text)
@@ -124,6 +148,7 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
         if literal_regions.contains(open)
             || block_name_comments.contains(&open)
             || spec_comments.contains(&open)
+            || iftags_delimiter_comments.contains(&open)
             || code_closer_comments.contains(&open)
             || module_head_comments.contains(&open)
         {
@@ -206,6 +231,11 @@ fn elide_comment_only_lines(text: &mut String, after_iftags: bool) {
     let literal_regions = CommentLiteralRegions::new(text);
     let block_name_comments = regular_block_name_comment_starts(text);
     let spec_comments = iftags_spec_comment_starts(text);
+    let iftags_delimiter_comments = if after_iftags {
+        BTreeSet::new()
+    } else {
+        iftags_delimiter_comment_starts(text)
+    };
     let code_closer_comments = code_closer_comment_starts(text);
     let module_head_comments = module_head_comment_starts(text);
 
@@ -219,6 +249,7 @@ fn elide_comment_only_lines(text: &mut String, after_iftags: bool) {
         if literal_regions.contains(open)
             || block_name_comments.contains(&open)
             || spec_comments.contains(&open)
+            || iftags_delimiter_comments.contains(&open)
             || code_closer_comments.contains(&open)
             || module_head_comments.contains(&open)
         {
@@ -944,6 +975,9 @@ fn iftags_spec_comment_starts(source: &str) -> BTreeSet<usize> {
                 let Some(relative) = source[pos..region_end].find("[!--") else {
                     break;
                 };
+                if source[pos..pos + relative].contains(']') {
+                    break;
+                }
                 let comment = pos + relative;
                 comments.insert(comment);
                 pos = comment + "[!--".len();
@@ -952,6 +986,101 @@ fn iftags_spec_comment_starts(source: &str) -> BTreeSet<usize> {
         cursor = open + 2;
     }
     comments
+}
+
+/// Find `[!--...--]` comments whose removal would stitch together a Wikidot
+/// `[[/iftags]]` closer or `[[iftags` / `[[iftags ...]]` opener. In PHP
+/// `Text/Wiki.php`, `Iftags` runs before `Comment`, so a comment-interrupted
+/// delimiter must stay interrupted until after `wikidot_iftags` resolves.
+fn iftags_delimiter_comment_starts(source: &str) -> BTreeSet<usize> {
+    let mut comments = BTreeSet::new();
+    let bytes = source.as_bytes();
+    let mut cursor = 0usize;
+
+    while let Some(rel) = source[cursor..].find('[') {
+        crate::work::record_work(1);
+        let open = cursor + rel;
+        cursor = open + 1;
+        if source[open..].starts_with("[!--") {
+            continue;
+        }
+
+        if let Some(found) =
+            match_comment_interrupted_literal(source, open, b"[[/iftags]]")
+        {
+            comments.extend(found);
+            continue;
+        }
+
+        if let Some(found) = match_comment_interrupted_literal(source, open, b"[[iftags")
+        {
+            comments.extend(found);
+            continue;
+        }
+
+        if bytes
+            .get(open..open + 8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[iftags"))
+        {
+            let after_name = open + 8;
+            if bytes
+                .get(after_name)
+                .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+            {
+                let mut at = after_name + 1;
+                while at < bytes.len() && bytes[at] != b']' {
+                    crate::work::record_work(1);
+                    at += 1;
+                }
+                if bytes.get(at) == Some(&b']') {
+                    let mut close_at = at + 1;
+                    let mut found = Vec::new();
+                    while source[close_at..].starts_with("[!--") {
+                        crate::work::record_work(1);
+                        let close_search = close_at + "[!--".len();
+                        let Some(rel_close) = source[close_search..].find("--]") else {
+                            found.clear();
+                            break;
+                        };
+                        found.push(close_at);
+                        close_at = close_search + rel_close + "--]".len();
+                    }
+                    if !found.is_empty() && bytes.get(close_at) == Some(&b']') {
+                        comments.extend(found);
+                    }
+                }
+            }
+        }
+    }
+
+    comments
+}
+
+fn match_comment_interrupted_literal(
+    source: &str,
+    start: usize,
+    target: &[u8],
+) -> Option<Vec<usize>> {
+    let bytes = source.as_bytes();
+    if bytes.get(start).copied()?.to_ascii_lowercase() != target[0] {
+        return None;
+    }
+    let mut at = start + 1;
+    let mut found = Vec::new();
+    for &expected in &target[1..] {
+        while source[at..].starts_with("[!--") {
+            crate::work::record_work(1);
+            let close_search = at + "[!--".len();
+            let rel_close = source[close_search..].find("--]")?;
+            found.push(at);
+            at = close_search + rel_close + "--]".len();
+        }
+        if bytes.get(at).copied()?.to_ascii_lowercase() != expected {
+            return None;
+        }
+        at += 1;
+    }
+    (!found.is_empty()).then_some(found)
 }
 
 fn module_head_comment_starts(source: &str) -> BTreeSet<usize> {
@@ -1518,5 +1647,100 @@ mod tests {
             html,
             "<div class=\"code\">\n<pre><code>x[[/co[!--c--]de]]</code></pre></div>",
         );
+    }
+
+    #[test]
+    fn comment_or_continuation_interrupted_iftags_delimiters_stay_literal() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "[[iftags -zz]]x[[/if[!--c--]tags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[/[!--c--]iftags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[/iftags[!--c--]]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[/iftags][!--c--]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[!--c--][/iftags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[[!--c--]/iftags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[/i[!--a--]f[!--b--]tags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[/if[!--c\n--]tags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[IFTAGS -zz]]x[[/IF[!--c--]TAGS]]",
+                "<p>[[IFTAGS -zz]]x[[/IFTAGS]]</p>",
+            ),
+            (
+                "[[iftags +zz]]x[[/if[!--c--]tags]]",
+                "<p>[[iftags +zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[/iftags\\\n]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[/if\\\ntags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]x[[/iftags]]\n\n[[iftags -zz]]y[[/if[!--c--]tags]]",
+                "<p>x</p><p>[[iftags -zz]]y[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz]]a[[/if[!--c--]tags]] [[iftags -zz]]b[[/iftags]]",
+                "<p>a[<a href=\"/iftags]]\">[[iftags -zz</a>]b</p>",
+            ),
+            (
+                "[[iftags -zz]]a[[iftags -zz]]b[[/if[!--c--]tags]]c[[/iftags]]",
+                "<p>a[[iftags -zz]]b[[/iftags]]c</p>",
+            ),
+            (
+                "[[!--c--][iftags -zz]]x[[/iftags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[[!--c--]iftags -zz]]x[[/iftags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            (
+                "[[iftags -zz][!--c--]]x[[/iftags]]",
+                "<p>[[iftags -zz]]x[[/iftags]]</p>",
+            ),
+            // Controls: comments adjacent to or inside body still allow resolution.
+            ("[[iftags -zz]]x[!--c--][[/iftags]]", "<p>x</p>"),
+            ("[[iftags -zz]]x[[/iftags]][!--c--]", "<p>x</p>"),
+            ("[[iftags -zz]]x[!--c--]y[[/iftags]]", "<p>xy</p>"),
+            ("[[iftags -zz[!--c--]]]x[[/iftags]]", "<p>]x</p>"),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
     }
 }

@@ -1216,6 +1216,38 @@ pub(crate) fn parse_wikidot_attributes(value: &str) -> Arguments<'_> {
     parse_wikidot_attribute_field(&field)
 }
 
+fn parse_wikidot_date_attribute_field<'t>(
+    field: &CommentElidedText<'t>,
+) -> Arguments<'t> {
+    let source = field.source();
+    let trimmed_len = source
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C))
+        .count();
+    if trimmed_len == 0 {
+        return parse_wikidot_attribute_field(field);
+    }
+    let span = field.span();
+    let start = span.start + trimmed_len;
+    let clamp = |ranges: &[std::ops::Range<usize>]| {
+        ranges
+            .iter()
+            .filter_map(|range| {
+                let s = range.start.max(start);
+                let e = range.end.min(span.end);
+                (s < e).then_some(s..e)
+            })
+            .collect::<Vec<_>>()
+    };
+    let trimmed = CommentElidedText::new(
+        field.full_source(),
+        start..span.end,
+        clamp(field.comment_ranges()),
+    )
+    .with_segments(clamp(field.segment_ranges()));
+    parse_wikidot_attribute_field(&trimmed)
+}
+
 fn parse_wikidot_attribute_field<'t>(field: &CommentElidedText<'t>) -> Arguments<'t> {
     let source = field.source();
     let span = field.span();
@@ -12211,14 +12243,42 @@ where
         }
 
         let missing_name = ParseErrorKind::ModuleMissingName;
-        let (subname, in_head) = self.get_head_word(missing_name)?;
+        if !self.head_starts_with_discarded_control() {
+            self.skip_head_discarded_controls()?;
+        }
+        let checkpoint = self.clone();
+        let start_offset = self.current().span.start;
+        let (mut subname, mut in_head) = self.get_head_word(missing_name)?;
+        let mut formfeed_separator = false;
+        if let Some((split, separator)) = subname
+            .char_indices()
+            .find(|(_, character)| matches!(*character, '\u{000B}' | '\u{000C}'))
+        {
+            let split_offset = start_offset + split;
+            let source = self.full_text().inner();
+            if let Some(prefix) = source
+                .get(start_offset..split_offset)
+                .filter(|prefix| !prefix.is_empty() && *prefix == &subname[..split])
+            {
+                self.update(&checkpoint);
+                while self.current().span.start < split_offset {
+                    self.step()?;
+                }
+                subname = Cow::Borrowed(prefix);
+                in_head = true;
+                formfeed_separator = separator == '\u{000C}';
+            }
+        }
         if !in_head {
             return Ok((subname, Arguments::default()));
         }
         while matches!(
             self.current().token,
             Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
-        ) {
+        ) || (!formfeed_separator
+            && self.current().token == Token::DiscardedControl
+            && matches!(self.current().slice, "\u{000b}" | "\u{000c}"))
+        {
             self.step()?;
         }
         if self.current().token == Token::RightBlock {
@@ -12228,9 +12288,14 @@ where
         let (arguments, _) = self.get_head_map_with_body_start_wikidot_custom(
             block_rule,
             true,
-            parse_wikidot_attribute_field,
+            parse_wikidot_date_attribute_field,
             true,
         )?;
+        let arguments = if formfeed_separator {
+            Arguments::default()
+        } else {
+            arguments
+        };
         Ok((subname, arguments))
     }
 

@@ -619,3 +619,73 @@ fn date_block_rejects_newlines_in_or_between_attributes() {
         "<p><span class=\"odate time_1700000000 format_%25Y\">14 Nov 2023 22:13</span></p>",
     );
 }
+
+#[test]
+fn date_block_handles_vertical_tab_and_form_feed_separators() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |input: &str| {
+        let tokenization = crate::tokenize(input);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body
+    };
+
+    for (input, expected) in [
+        (
+            "[[date 1700000000\x0bformat=\"%Y\"]]",
+            "<p><span class=\"odate time_1700000000 format_%25Y\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000\x0b format=\"%Y\"]]",
+            "<p><span class=\"odate time_1700000000 format_%25Y\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000\x0b]]",
+            "<p><span class=\"odate time_1700000000\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000\x0cformat=\"%Y\"]]",
+            "<p><span class=\"odate time_1700000000\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000\x0c format=\"%Y\"]]",
+            "<p><span class=\"odate time_1700000000\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000\x0cfoo=\"bar\" format=\"%Y\"]]",
+            "<p><span class=\"odate time_1700000000\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000\x0c]]",
+            "<p><span class=\"odate time_1700000000\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000 \x0cformat=\"%Y\"]]",
+            "<p><span class=\"odate time_1700000000 format_%25Y\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000\x0b\x0cformat=\"%Y\"]]",
+            "<p><span class=\"odate time_1700000000 format_%25Y\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date -100\x0bformat=\"%Y\"]]",
+            "<p><span class=\"odate time_-100 format_%25Y\">31 Dec 1969 23:58</span></p>",
+        ),
+        (
+            "[[date -100\x0cformat=\"%Y\"]]",
+            "<p><span class=\"odate time_-100\">31 Dec 1969 23:58</span></p>",
+        ),
+        (
+            "[[date  \x0b1700000000\x0bformat=\"%Y\"]]",
+            "<p><span class=\"odate time_1700000000 format_%25Y\">14 Nov 2023 22:13</span></p>",
+        ),
+        (
+            "[[date 1700000000\x0bformat=\"%Y\"",
+            "<p>[[date 1700000000format=&quot;%Y&quot;</p>",
+        ),
+    ] {
+        assert_eq!(render(input), expected, "{input:?}");
+    }
+}

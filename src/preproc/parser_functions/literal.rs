@@ -29,7 +29,7 @@ pub(crate) struct LiteralRegionIndex {
 impl LiteralRegionIndex {
     pub(crate) fn new(source: &str) -> Self {
         let code_candidates = crate::wikidot_code::candidates(source);
-        Self::build(source, &code_candidates, false)
+        Self::build(source, &code_candidates, false, true)
     }
 
     pub(crate) fn new_with_code_candidates(
@@ -39,7 +39,7 @@ impl LiteralRegionIndex {
             crate::wikidot_code::WikidotCodeCandidate,
         >,
     ) -> Self {
-        Self::build(source, code_candidates, false)
+        Self::build(source, code_candidates, false, true)
     }
 
     fn build(
@@ -49,9 +49,18 @@ impl LiteralRegionIndex {
             crate::wikidot_code::WikidotCodeCandidate,
         >,
         require_code_terminator: bool,
+        include_unclosed: bool,
     ) -> Self {
         let mut ranges = Vec::new();
-        collect_wikidot_literal_blocks(source, &mut ranges, require_code_terminator);
+        if include_unclosed {
+            collect_wikidot_literal_blocks(source, &mut ranges, require_code_terminator);
+        } else {
+            collect_closed_wikidot_literal_blocks(
+                source,
+                &mut ranges,
+                require_code_terminator,
+            );
+        }
         ranges.extend(crate::wikidot_code::active_ranges_from_candidates(
             source,
             code_candidates,
@@ -78,7 +87,7 @@ impl LiteralRegionIndex {
 
     pub(crate) fn for_comments(source: &str) -> Self {
         let code_candidates = crate::wikidot_code::candidates(source);
-        let base = Self::build(source, &code_candidates, true);
+        let base = Self::build(source, &code_candidates, true, true);
         Self::for_comments_from_base(source, &base)
     }
 
@@ -97,7 +106,8 @@ impl LiteralRegionIndex {
     }
 
     pub(crate) fn for_typography(source: &str) -> Self {
-        let mut ranges = Self::new(source).ranges;
+        let code_candidates = crate::wikidot_code::candidates(source);
+        let mut ranges = Self::build(source, &code_candidates, false, false).ranges;
         collect_module_body_ranges(source, &mut ranges);
         collect_rawold_ranges(source, &mut ranges);
         Self {
@@ -441,6 +451,129 @@ fn scan_at_markers(bytes: &[u8]) -> (bool, bool) {
         index += 1;
     }
     (has_double_at, has_at_lt)
+}
+
+fn literal_block_kind(close: &str) -> usize {
+    match close {
+        "[[/code]]" => 0,
+        "[[/html]]" => 1,
+        _ => 2,
+    }
+}
+
+fn collect_closed_wikidot_literal_blocks(
+    source: &str,
+    ranges: &mut Vec<Range<usize>>,
+    require_code_terminator: bool,
+) {
+    let mut no_close_before_depth0 = [0usize; 3];
+    let mut no_close_before_quoted = [(0usize, 0usize); 3];
+    let mut offset = 0usize;
+
+    while offset < source.len() {
+        let rest = &source[offset..];
+        let line_len = rest.find('\n').map_or(rest.len(), |idx| idx + 1);
+        let line = &rest[..line_len];
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let (quote_depth, logical) = quote_depth_and_body(body);
+        let logical_start = offset + body.len() - logical.len();
+
+        if !logical.starts_with("[[") {
+            offset += line_len;
+            continue;
+        }
+        let lower = logical.to_ascii_lowercase();
+        let Some((close, opener_end)) = literal_block(&lower) else {
+            offset += line_len;
+            continue;
+        };
+
+        match literal_block_close(
+            source,
+            &lower,
+            close,
+            opener_end,
+            logical_start,
+            require_code_terminator,
+        ) {
+            LiteralBlockClose::Found(close_end) => {
+                ranges.push(logical_start..close_end);
+                offset += line_len;
+                continue;
+            }
+            LiteralBlockClose::Invalid => {
+                offset += line_len;
+                continue;
+            }
+            LiteralBlockClose::Absent => {}
+        }
+
+        let kind = literal_block_kind(close);
+        if quote_depth == 0 {
+            if offset < no_close_before_depth0[kind] {
+                offset += line_len;
+                continue;
+            }
+        } else {
+            let (cached_depth, cached_end) = no_close_before_quoted[kind];
+            if cached_depth == quote_depth && offset < cached_end {
+                offset += line_len;
+                continue;
+            }
+        }
+
+        let mut scan_offset = offset + line_len;
+        let mut found: Option<(usize, usize)> = None;
+        while scan_offset < source.len() {
+            let scan_rest = &source[scan_offset..];
+            let scan_line_len =
+                scan_rest.find('\n').map_or(scan_rest.len(), |idx| idx + 1);
+            let scan_line = &scan_rest[..scan_line_len];
+            let scan_body = scan_line.strip_suffix('\n').unwrap_or(scan_line);
+            let (scan_quote_depth, scan_logical) = quote_depth_and_body(scan_body);
+            if quote_depth > 0 && scan_quote_depth < quote_depth {
+                break;
+            }
+            let close_depth_matches = quote_depth == 0 || scan_quote_depth == quote_depth;
+            if close_depth_matches
+                && find_byte_pair(scan_logical.as_bytes(), b'[', b'[').is_some()
+            {
+                let scan_logical_start =
+                    scan_offset + scan_body.len() - scan_logical.len();
+                let scan_lower = scan_logical.to_ascii_lowercase();
+                match literal_block_close(
+                    source,
+                    &scan_lower,
+                    close,
+                    0,
+                    scan_logical_start,
+                    require_code_terminator,
+                ) {
+                    LiteralBlockClose::Found(close_end) => {
+                        found = Some((close_end, scan_offset + scan_line_len));
+                        break;
+                    }
+                    LiteralBlockClose::Invalid => {
+                        break;
+                    }
+                    LiteralBlockClose::Absent => {}
+                }
+            }
+            scan_offset += scan_line_len;
+        }
+
+        if let Some((close_end, next_offset)) = found {
+            ranges.push(logical_start..close_end);
+            offset = next_offset;
+        } else {
+            if quote_depth == 0 {
+                no_close_before_depth0[kind] = scan_offset;
+            } else {
+                no_close_before_quoted[kind] = (quote_depth, scan_offset);
+            }
+            offset += line_len;
+        }
+    }
 }
 
 fn collect_wikidot_literal_blocks(
@@ -1327,5 +1460,50 @@ mod tests {
         let source = format!("{}\n[[/div]]\n[[#expr 1+1]]", "[[form]]\n".repeat(4000));
         let index = LiteralRegionIndex::for_parser_functions(&source);
         assert!(!index.contains(source.find("[[#expr").unwrap()));
+    }
+
+    #[test]
+    fn for_typography_ignores_unclosed_code_html_and_raw_blocks() {
+        for source in [
+            "[[code]]\n``a'' <<d>>",
+            "[[code]]\n``a''\n[[/div]]\n``b''",
+            "[[html]]\n``a'' <<d>>",
+            "[[raw]]\n``a'' <<d>>",
+            "> [[code]]\n> ``a'' <<d>>\noutside",
+            "> [[html]]\n> ``a'' <<d>>\noutside",
+        ] {
+            let index = LiteralRegionIndex::for_typography(source);
+            assert!(!index.contains(source.find("``a''").unwrap()), "{source:?}",);
+        }
+
+        let unclosed_code_before_html = concat!(
+            "[[code]]\n",
+            "``before''\n",
+            "[[html]]\n",
+            "<p>``inside''</p>\n",
+            "[[/html]]\n",
+            "``after''",
+        );
+        let index = LiteralRegionIndex::for_typography(unclosed_code_before_html);
+        assert!(!index.contains(unclosed_code_before_html.find("``before''").unwrap()));
+        assert!(index.contains(unclosed_code_before_html.find("``inside''").unwrap()));
+        assert!(!index.contains(unclosed_code_before_html.find("``after''").unwrap()));
+
+        let unclosed_html_before_code = concat!(
+            "[[html]]\n",
+            "``before''\n",
+            "[[code]]\n",
+            "``inside''\n",
+            "[[/code]]\n",
+            "``after''",
+        );
+        let index = LiteralRegionIndex::for_typography(unclosed_html_before_code);
+        assert!(!index.contains(unclosed_html_before_code.find("``before''").unwrap()));
+        assert!(index.contains(unclosed_html_before_code.find("``inside''").unwrap()));
+        assert!(!index.contains(unclosed_html_before_code.find("``after''").unwrap()));
+
+        let many_unclosed = format!("{}``tail''", "[[code]]\n".repeat(4000));
+        let index = LiteralRegionIndex::for_typography(&many_unclosed);
+        assert!(!index.contains(many_unclosed.find("``tail''").unwrap()));
     }
 }

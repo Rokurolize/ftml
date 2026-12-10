@@ -1286,20 +1286,38 @@ where
     } else {
         &[ParseCondition::current(Token::Whitespace)]
     };
-    let invalids: &[ParseCondition] = if line_break_separator {
-        &[
+    let in_table_cell = parser.in_wikidot_simple_table_cell();
+    let invalids: &[ParseCondition] = match (line_break_separator, in_table_cell) {
+        (true, false) => &[
             ParseCondition::current(Token::ParagraphBreak),
             ParseCondition::current(Token::DoubleQuote),
-        ]
-    } else {
-        &[
+        ],
+        (false, false) => &[
             ParseCondition::current(Token::LineBreak),
             ParseCondition::current(Token::ParagraphBreak),
             ParseCondition::current(Token::DoubleQuote),
-        ]
+        ],
+        (true, true) => &[
+            ParseCondition::current(Token::ParagraphBreak),
+            ParseCondition::current(Token::DoubleQuote),
+            ParseCondition::current(Token::TableColumn),
+            ParseCondition::current(Token::TableColumnRight),
+            ParseCondition::current(Token::TableColumnCenter),
+            ParseCondition::current(Token::TableColumnTitle),
+        ],
+        (false, true) => &[
+            ParseCondition::current(Token::LineBreak),
+            ParseCondition::current(Token::ParagraphBreak),
+            ParseCondition::current(Token::DoubleQuote),
+            ParseCondition::current(Token::TableColumn),
+            ParseCondition::current(Token::TableColumnRight),
+            ParseCondition::current(Token::TableColumnCenter),
+            ParseCondition::current(Token::TableColumnTitle),
+        ],
     };
     let memo = link_memo.then(|| LinkTargetScanMemo {
         line_break_separator,
+        in_table_cell,
         in_iftags_span: parser.in_wikidot_iftags_span(),
     });
     let (target, _) = match start {

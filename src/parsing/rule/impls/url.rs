@@ -19,7 +19,9 @@
  */
 
 use super::prelude::*;
-use crate::parsing::collect::{CommentElidedText, consume_valid_comment};
+use crate::parsing::collect::{
+    CommentElidedText, consume_valid_comment, is_table_column_token,
+};
 use crate::parsing::{discard_wikidot_controls, is_discarded_control};
 use crate::tree::{AnchorTarget, LinkLabel, LinkLocation, LinkType};
 use std::borrow::Cow;
@@ -72,6 +74,7 @@ pub(crate) fn starts_wikidot_only_scheme_url(source: &str, start: usize) -> bool
                 source,
                 scan_from,
                 source.len(),
+                false,
                 false,
                 false,
             ) > scan_from;
@@ -505,6 +508,11 @@ where
         if parser.at_body_end_boundary() {
             break;
         }
+        if parser.in_wikidot_simple_table_cell()
+            && is_table_column_token(parser.current().token)
+        {
+            break;
+        }
         if parser.current().token == Token::Pipe
             && parser.look_ahead(0).is_some_and(|token| {
                 token.token == Token::EscapedDoubleQuote
@@ -666,6 +674,7 @@ where
                 next_end,
                 bracket_fallback,
                 false,
+                parser.in_wikidot_simple_table_cell(),
             ) == next_start
             {
                 non_ascii_space_boundary = zs_boundary;
@@ -684,6 +693,7 @@ where
             token.span.end,
             bracket_fallback,
             bracket_pair_follows,
+            parser.in_wikidot_simple_table_cell(),
         );
         if fragment_end != token.span.end {
             break;
@@ -752,7 +762,8 @@ where
             | Token::ParagraphBreak
             | Token::RightBlock
             | Token::RightLink
-    ) || suffix.is_some()
+    ) || is_table_column_token(parser.current().token)
+        || suffix.is_some()
         || declined_triple_link
         || following_block == WikidotFollowingBlock::Boundary
         || stopped_before_inline_link
@@ -1145,6 +1156,7 @@ fn wikidot_automatic_url_end(
     limit: usize,
     bracket_fallback: bool,
     bracket_pair_follows: bool,
+    in_simple_table_cell: bool,
 ) -> usize {
     let bytes = source.as_bytes();
     while end < limit {
@@ -1155,6 +1167,7 @@ fn wikidot_automatic_url_end(
                 0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f
             )
             || crate::parsing::token::is_url_terminal_backslash(bytes, end)
+            || (in_simple_table_cell && source[end..].starts_with("||"))
             || (!bracket_fallback
                 && (source[end..].starts_with("[[")
                     || source[end..].starts_with("]]")
@@ -1726,5 +1739,136 @@ mod tests {
             ),
             "{footnote}",
         );
+    }
+
+    #[test]
+    fn wikidot_simple_table_urls_stop_at_cell_separators() {
+        use crate::render::Render;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let render_case = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        for (input, expected) in [
+            (
+                "||http://example.com/a||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a></td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "|| http://example.com/a||b ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a></td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a||||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a></td>\n<td colspan=\"2\">b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a|b||c||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a|b\">http://example.com/a|b</a></td>\n<td>c</td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a|||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a></td>\n<td>|b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a></td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a||http://example.com/b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a></td>\n<td><a href=\"http://example.com/b\">http://example.com/b</a></td>\n</tr>\n</table>",
+            ),
+            (
+                "||~ http://example.com/a||~ b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th><a href=\"http://example.com/a\">http://example.com/a</a></th>\n<th>b</th>\n</tr>\n</table>",
+            ),
+            (
+                "||*http://example.com/a||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\" target=\"_blank\">http://example.com/a</a></td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a.||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a>.</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a.||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a>.</td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a\u{00a0}||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a>&#160;</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||**http://example.com/a**||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>*<a href=\"http://example.com/a\" target=\"_blank\">http://example.com/a</a>**</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||http://example.com/a||b",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a></td>\n</tr>\n</table>",
+            ),
+            (
+                "||gopher://example.com/a||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"gopher://example.com/a\">gopher://example.com/a</a></td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||mailto:a@example.com||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"mailto:a@example.com\">mailto:a@example.com</a></td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "> ||http://example.com/a||b||",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a></td>\n<td>b</td>\n</tr>\n</table></blockquote>",
+            ),
+            (
+                "http://example.com/a||b",
+                "<p><a href=\"http://example.com/a||b\">http://example.com/a||b</a></p>",
+            ),
+            (
+                "http://example.com/a|b",
+                "<p><a href=\"http://example.com/a|b\">http://example.com/a|b</a></p>",
+            ),
+            (
+                "http://example.com/a||",
+                "<p><a href=\"http://example.com/a\">http://example.com/a</a>||</p>",
+            ),
+            (
+                "http://example.com/a.||",
+                "<p><a href=\"http://example.com/a\">http://example.com/a</a>.||</p>",
+            ),
+            (
+                "[[table]]\n[[row]]\n[[cell]]\nhttp://example.com/a||b\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td><a href=\"http://example.com/a||b\">http://example.com/a||b</a></td>\n</tr>\n</table>",
+            ),
+            (
+                "||[http://example.com/a link]||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">link</a></td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "||[http://example.com/a|b link]||c||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a|b\">link</a></td>\n<td>c</td>\n</tr>\n</table>",
+            ),
+            (
+                "||[http://example.com/a||b link]||c||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>[<a href=\"http://example.com/a\">http://example.com/a</a></td>\n<td>b link]</td>\n<td>c</td>\n</tr>\n</table>",
+            ),
+            (
+                "||[*http://example.com/a||b link]||c||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>[<a href=\"http://example.com/a\" target=\"_blank\">http://example.com/a</a></td>\n<td>b link]</td>\n<td>c</td>\n</tr>\n</table>",
+            ),
+            (
+                "||[http://example.com/a]]||b||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>[<a href=\"http://example.com/a\">http://example.com/a</a>]]</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+        ] {
+            assert_eq!(render_case(input), expected, "{input:?}");
+        }
     }
 }

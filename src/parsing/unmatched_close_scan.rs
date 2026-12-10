@@ -72,15 +72,16 @@ pub(super) struct UnmatchedCloseScanCache {
     link_head_scans: HashMap<(usize, usize, Option<RuleAttemptKey>), LinkHeadScan>,
     div_line_close: Option<(usize, Option<usize>)>,
     next_line_break: Option<(usize, Option<usize>)>,
-    target_failures: BTreeMap<(usize, bool, bool), ()>,
+    target_failures: BTreeMap<(usize, LinkTargetScanMemo), ()>,
     label_failures: BTreeMap<(usize, LinkLabelScanMemo), ()>,
     #[cfg(test)]
     visits: Cell<usize>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct LinkTargetScanMemo {
     pub line_break_separator: bool,
+    pub in_table_cell: bool,
     pub in_iftags_span: bool,
 }
 
@@ -461,27 +462,25 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn link_target_scan_failed(
         &self,
         token_addr: usize,
-        line_break_separator: bool,
-        in_iftags_span: bool,
+        memo: LinkTargetScanMemo,
     ) -> bool {
         self.shared_parse_store
             .memos
             .borrow()
             .unmatched_close_scan
             .target_failures
-            .contains_key(&(token_addr, line_break_separator, in_iftags_span))
+            .contains_key(&(token_addr, memo))
     }
 
     pub(crate) fn cache_link_target_scan_failed(
         &self,
         token_addrs: &[usize],
-        line_break_separator: bool,
-        in_iftags_span: bool,
+        memo: LinkTargetScanMemo,
     ) {
         let mut cache = self.shared_parse_store.memos.borrow_mut();
         let failures = &mut cache.unmatched_close_scan.target_failures;
         for &addr in token_addrs {
-            failures.insert((addr, line_break_separator, in_iftags_span), ());
+            failures.insert((addr, memo), ());
         }
     }
 

@@ -1306,6 +1306,12 @@ fn try_consume_fn<'r, 't>(
         }
         let marker_final = marker_deeper_quote
             || (marker_row
+                && marker_next_is_quote
+                && matches!(
+                    elements.last(),
+                    Some(Element::LineBreaks(count)) if count.get() >= 2
+                ))
+            || (marker_row
                 && !marker_next_is_quote
                 && !marker_spaced_before_depth_change
                 && parser.current().token != Token::LineBreak

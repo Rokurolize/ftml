@@ -84,9 +84,7 @@ fn try_consume_fn<'r, 't>(
     if list_item_context
         && parser.native_blockquote_depth().is_none()
         && next == Some(Token::LineBreak)
-        && parser
-            .look_ahead(1)
-            .is_some_and(|token| pre_break_line_rule(token.token))
+        && list_next_line_is_pre_break_rule(parser)
     {
         parser.step()?;
         return ok!(Element::LineBreak);
@@ -94,19 +92,24 @@ fn try_consume_fn<'r, 't>(
 
     parser.step_n(2)?;
 
-    let mut quote_reached_end = false;
+    let mut strip_outcome = QuotePrefixStrip::None;
     let quoted_list_continuation =
         list_item_context && parser.current().token == Token::Quote;
     if parser.settings().layout.legacy() && !quoted_list_continuation {
-        let strip_outcome = strip_same_depth_quote_prefix(parser)?;
+        strip_outcome = strip_same_depth_quote_prefix(parser)?;
         let stripped_quote = strip_outcome == QuotePrefixStrip::Stripped;
-        quote_reached_end = strip_outcome == QuotePrefixStrip::ReachedEnd;
+        let quote_kept_sol = matches!(
+            strip_outcome,
+            QuotePrefixStrip::ReachedEnd
+                | QuotePrefixStrip::BeforeUnwrappedPreBreak
+                | QuotePrefixStrip::BeforeClearFloat
+        );
         let line_start = parser.source_line_start_at(parser.current().span.start);
         if !paragraph_break {
             parser.mark_wikidot_break_join_head(line_start);
         }
-        if !stripped_quote && !quote_reached_end && !paragraph_break {
-            if pre_break_line_rule(parser.current().token) {
+        if !stripped_quote && !quote_kept_sol && !paragraph_break {
+            if pre_break_line_rule_at_current(parser) {
                 parser.mark_wikidot_underscore_break_before_pre_break_line();
             } else {
                 parser.clear_start_of_line();
@@ -115,10 +118,17 @@ fn try_consume_fn<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && (quote_reached_end
-            || (paragraph_break && !wikidot_paragraph_break_followed_by_block(parser)))
+        && ((paragraph_break && !wikidot_paragraph_break_followed_by_block(parser))
+            || matches!(
+                strip_outcome,
+                QuotePrefixStrip::ReachedEnd | QuotePrefixStrip::BeforeUnwrappedPreBreak
+            ))
     {
         ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()))
+    } else if parser.settings().layout.legacy()
+        && strip_outcome == QuotePrefixStrip::BeforeClearFloat
+    {
+        ok!(Element::LineBreaks(NonZeroU32::new(1).unwrap()))
     } else {
         ok!(Element::LineBreak)
     }
@@ -129,6 +139,8 @@ enum QuotePrefixStrip {
     None,
     Stripped,
     ReachedEnd,
+    BeforeUnwrappedPreBreak,
+    BeforeClearFloat,
 }
 
 fn wikidot_paragraph_break_followed_by_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
@@ -214,6 +226,9 @@ fn strip_same_depth_quote_prefix<'r, 't>(
     while parser.current().token == Token::Quote
         && parser.current().slice.len() == active_depth
     {
+        if let Some(outcome) = quoted_pre_break_line_rule(parser) {
+            return Ok(outcome);
+        }
         match parser.look_ahead(0).map(|token| token.token) {
             Some(Token::LineBreak) => {
                 parser.step_n(2)?;
@@ -243,8 +258,64 @@ fn strip_same_depth_quote_prefix<'r, 't>(
     Ok(QuotePrefixStrip::None)
 }
 
-fn pre_break_line_rule(token: Token) -> bool {
-    matches!(token, Token::Quote | Token::Heading | Token::TripleDash)
+fn quoted_pre_break_line_rule(parser: &Parser<'_, '_>) -> Option<QuotePrefixStrip> {
+    let space = parser.look_ahead(0)?;
+    if space.token != Token::Whitespace || space.slice != " " {
+        return None;
+    }
+    let marker = parser.look_ahead(1)?;
+    let after_marker = parser.look_ahead(2).map(|token| token.token);
+    match marker.token {
+        Token::Heading if after_marker == Some(Token::Whitespace) => {
+            Some(QuotePrefixStrip::BeforeUnwrappedPreBreak)
+        }
+        Token::TripleDash
+            if matches!(
+                after_marker,
+                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
+            ) =>
+        {
+            Some(QuotePrefixStrip::BeforeUnwrappedPreBreak)
+        }
+        Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
+            if matches!(
+                after_marker,
+                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
+            ) =>
+        {
+            Some(QuotePrefixStrip::BeforeClearFloat)
+        }
+        _ => None,
+    }
+}
+
+fn list_next_line_is_pre_break_rule(parser: &Parser<'_, '_>) -> bool {
+    let Some(token) = parser.look_ahead(1).map(|token| token.token) else {
+        return false;
+    };
+    match token {
+        Token::Quote | Token::Heading | Token::TripleDash => true,
+        Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight => {
+            matches!(
+                parser.look_ahead(2).map(|token| token.token),
+                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
+            )
+        }
+        _ => false,
+    }
+}
+
+fn pre_break_line_rule_at_current(parser: &Parser<'_, '_>) -> bool {
+    match parser.current().token {
+        Token::Quote | Token::Heading | Token::TripleDash => true,
+        Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight => {
+            matches!(
+                parser.look_ahead(0).map(|token| token.token),
+                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
+            )
+        }
+        _ => false,
+    }
 }
 
 fn wikidot_heading_owns_underscore(parser: &Parser<'_, '_>) -> bool {
@@ -578,5 +649,158 @@ mod tests {
             "<p>a</p><p><br />\n<br /></p><hr>",
         );
         assert_eq!(render(" _\nb"), "<p><br />\nb</p>");
+    }
+
+    #[test]
+    fn wikidot_underscore_break_preserves_clear_float_start_of_line() {
+        assert_eq!(
+            render("alpha _\n~~~~"),
+            "<p>alpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render("alpha _\n~~~~<"),
+            "<p>alpha<br /></p><div style=\"clear:left; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render("alpha _\n~~~~>"),
+            "<p>alpha<br /></p><div style=\"clear:right; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render("alpha _\n~~~~~"),
+            "<p>alpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render("alpha _\n~~~~\nbeta"),
+            "<p>alpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div><p>beta</p>",
+        );
+        assert_eq!(
+            render(" _\n~~~~"),
+            "<p><br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render("alpha _\n~~~~ trailing"),
+            "<p>alpha<br />\n~~~~ trailing</p>",
+        );
+        assert_eq!(render("alpha _\n~~~~ "), "<p>alpha<br />\n~~~~</p>");
+        assert_eq!(
+            render("* alpha _\n~~~~"),
+            "<ul>\n<li>alpha<br /></li>\n</ul><div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render("* alpha _\n~~~~<"),
+            "<ul>\n<li>alpha<br /></li>\n</ul><div style=\"clear:left; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render("* alpha _\n~~~~>"),
+            "<ul>\n<li>alpha<br /></li>\n</ul><div style=\"clear:right; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render("* alpha _\n~~~~ trailing"),
+            "<ul>\n<li>alpha<br />\n~~~~ trailing</li>\n</ul>",
+        );
+    }
+
+    #[test]
+    fn wikidot_underscore_break_preserves_quoted_pre_break_block_markers() {
+        assert_eq!(
+            render("> alpha _\n> + Heading"),
+            "<blockquote>alpha<br />\n<br />\n<h1 id=\"toc0\"><span>Heading</span></h1></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> ----"),
+            "<blockquote>alpha<br />\n<br />\n<hr></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> ~~~~"),
+            "<blockquote><p>alpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> ~~~~<"),
+            "<blockquote><p>alpha<br /></p><div style=\"clear:left; height: 0px; font-size: 1px\"></div></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> ~~~~>"),
+            "<blockquote><p>alpha<br /></p><div style=\"clear:right; height: 0px; font-size: 1px\"></div></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> + Heading\n> beta"),
+            "<blockquote>alpha<br />\n<br />\n<h1 id=\"toc0\"><span>Heading</span></h1><p>beta</p></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> ----\n> beta"),
+            "<blockquote>alpha<br />\n<br />\n<hr><p>beta</p></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> ~~~~\n> beta"),
+            "<blockquote><p>alpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div><p>beta</p></blockquote>",
+        );
+        assert_eq!(
+            render("> line1\n> alpha _\n> + Heading"),
+            "<blockquote>line1<br />\nalpha<br />\n<br />\n<h1 id=\"toc0\"><span>Heading</span></h1></blockquote>",
+        );
+        assert_eq!(
+            render("> line1\n> alpha _\n> ~~~~"),
+            "<blockquote><p>line1<br />\nalpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div></blockquote>",
+        );
+        assert_eq!(
+            render("> p1\n> \n> alpha _\n> + Heading"),
+            "<blockquote><p>p1</p>\nalpha<br />\n<br />\n<h1 id=\"toc0\"><span>Heading</span></h1></blockquote>",
+        );
+        assert_eq!(
+            render("> p1\n> \n> alpha _\n> ----"),
+            "<blockquote><p>p1</p>\nalpha<br />\n<br />\n<hr></blockquote>",
+        );
+        assert_eq!(
+            render("> p1\n> \n> alpha _\n> ~~~~"),
+            "<blockquote><p>p1</p><p>alpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div></blockquote>",
+        );
+        assert_eq!(
+            render(">> alpha _\n>> + Heading"),
+            "<blockquote><blockquote>alpha<br />\n<br />\n<h1 id=\"toc0\"><span>Heading</span></h1></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render(">> alpha _\n>> ----"),
+            "<blockquote><blockquote>alpha<br />\n<br />\n<hr></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render(">> alpha _\n>> ~~~~"),
+            "<blockquote><blockquote><p>alpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n>\n> + Heading"),
+            "<blockquote>alpha<br />\n<br />\n<h1 id=\"toc0\"><span>Heading</span></h1></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n>\n> ----"),
+            "<blockquote>alpha<br />\n<br />\n<hr></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n>\n> ~~~~"),
+            "<blockquote><p>alpha<br /></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n>  + Heading"),
+            "<blockquote><p>alpha<br />\n+ Heading</p></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n>  ----"),
+            "<blockquote><p>alpha<br />\n&#8212;&#8212;</p></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n>  ~~~~"),
+            "<blockquote><p>alpha<br />\n~~~~</p></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> ~~~~ trailing"),
+            "<blockquote><p>alpha<br />\n~~~~ trailing</p></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n> ---- trailing"),
+            "<blockquote><p>alpha<br />\n&#8212;&#8212; trailing</p></blockquote>",
+        );
+        assert_eq!(
+            render("> alpha _\n>\t+ Heading"),
+            "<blockquote><p>alpha<br />\n+ Heading</p></blockquote>",
+        );
     }
 }

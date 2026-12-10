@@ -226,32 +226,43 @@ fn straddle_opens_row(tail: &[Element<'_>]) -> bool {
 }
 
 fn trim_inter_row_gap(tail: &mut Vec<Element<'_>>) {
-    if let Some(Element::Text(first)) = tail.first_mut()
-        && let Some(rest) = first.strip_prefix('\n')
-    {
-        *first = Cow::Owned(rest.to_owned());
+    loop {
+        match tail.first_mut() {
+            Some(Element::LineBreak) => {
+                tail.remove(0);
+            }
+            Some(Element::Text(first)) => {
+                let trimmed = first.trim_start_matches([' ', '\t', '\n', '\r']);
+                if trimmed.is_empty() {
+                    tail.remove(0);
+                } else {
+                    if trimmed.len() != first.len() {
+                        *first = Cow::Owned(trimmed.to_owned());
+                    }
+                    break;
+                }
+            }
+            _ => break,
+        }
     }
     loop {
         match tail.last_mut() {
             Some(Element::LineBreak) => {
                 tail.pop();
             }
-            Some(Element::Text(last)) if last.ends_with('\n') => {
-                let trimmed = last.trim_end_matches('\n').to_owned();
+            Some(Element::Text(last)) => {
+                let trimmed = last.trim_end_matches([' ', '\t', '\n', '\r']);
                 if trimmed.is_empty() {
                     tail.pop();
                 } else {
-                    *last = Cow::Owned(trimmed);
+                    if trimmed.len() != last.len() {
+                        *last = Cow::Owned(trimmed.to_owned());
+                    }
+                    break;
                 }
             }
             _ => break,
         }
-    }
-    if tail
-        .first()
-        .is_some_and(|first| matches!(first, Element::Text(text) if text.is_empty()))
-    {
-        tail.remove(0);
     }
     if tail.iter().all(Element::is_whitespace) {
         tail.clear();
@@ -308,9 +319,12 @@ fn extract_table_rows<'r, 't>(
     parser: &Parser<'r, 't>,
     elements: Vec<Element<'t>>,
 ) -> Result<ExtractedTableRows<'t>, ParseError> {
+    let legacy = parser.settings().layout.legacy();
     let mut rows = Vec::new();
     let mut residuals = Vec::new();
     let mut foster = Vec::new();
+    let mut foster_has_splice = false;
+    let mut foster_has_inter_row = false;
     let mut straddle_tail: Vec<Element<'t>> = Vec::new();
     let mut after_seam = false;
 
@@ -320,20 +334,22 @@ fn extract_table_rows<'r, 't>(
         match element {
             Element::Partial(PartialElement::TableRow(row)) => {
                 if !straddle_tail.is_empty() {
-                    if !parser.settings().layout.legacy()
-                        || rows.is_empty()
-                        || straddle_opens_row(&straddle_tail)
-                    {
+                    if !legacy || rows.is_empty() || straddle_opens_row(&straddle_tail) {
                         return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
                     }
                     trim_inter_row_gap(&mut straddle_tail);
-                    foster.append(&mut straddle_tail);
+                    if !straddle_tail.is_empty() {
+                        foster.append(&mut straddle_tail);
+                        foster_has_inter_row = true;
+                    }
                 }
+                foster_has_splice = false;
                 rows.push(row);
             }
 
             Element::Partial(PartialElement::WikidotFoster(_)) => {
                 foster.push(element);
+                foster_has_splice = true;
             }
 
             Element::Partial(
@@ -342,13 +358,18 @@ fn extract_table_rows<'r, 't>(
             ) => {
                 foster.append(&mut straddle_tail);
                 foster.push(element);
+                foster_has_splice = true;
             }
 
             Element::Text(text) if is_cell_closer_residual(&text) => {
                 residuals.push(text);
             }
 
-            Element::LineBreak if !foster.is_empty() => {
+            Element::LineBreak if !straddle_tail.is_empty() => {
+                straddle_tail.push(element);
+            }
+
+            Element::LineBreak if foster_has_splice => {
                 foster.push(element);
             }
 
@@ -357,6 +378,10 @@ fn extract_table_rows<'r, 't>(
             }
 
             Element::Text(ref text) if !text.trim().is_empty() => {
+                straddle_tail.push(element);
+            }
+
+            Element::Text(_) if !straddle_tail.is_empty() => {
                 straddle_tail.push(element);
             }
 
@@ -372,6 +397,14 @@ fn extract_table_rows<'r, 't>(
 
             element if element.is_whitespace() => {}
 
+            element
+                if legacy
+                    && !rows.is_empty()
+                    && !matches!(element, Element::Partial(_)) =>
+            {
+                straddle_tail.push(element);
+            }
+
             _element => {
                 return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
             }
@@ -382,6 +415,12 @@ fn extract_table_rows<'r, 't>(
             Ok(fostered) => foster.extend(fostered),
             Err(_) => return Err(parser.make_err(ParseErrorKind::TableContainsNonRow)),
         }
+    }
+    if foster_has_inter_row
+        && !foster_has_splice
+        && !matches!(foster.last(), None | Some(Element::Text(_)))
+    {
+        foster.push(Element::Text(Cow::Borrowed("\n")));
     }
 
     Ok((rows, residuals, foster))

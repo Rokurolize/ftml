@@ -501,3 +501,138 @@ fn advanced_table_fosters_inter_row_content_before_the_table() {
         "<p>[[table]]<br>[[row]][[cell]]a[[/cell]][[/row]]<br>hello<br>[[row]][[cell]]b[[/cell]][[/row]]<br>[[/table]]</p>",
     );
 }
+
+#[test]
+fn advanced_table_fosters_multiword_formatted_and_block_inter_row_gaps() {
+    let table_ab = "<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>";
+
+    // Plain multi-word text preserves interior spaces and trims edge whitespace.
+    let multiword = concat!(
+        "[[table]]\n",
+        "[[row]][[cell]]a[[/cell]][[/row]]\n",
+        "foo bar\n",
+        "[[row]][[cell]]b[[/cell]][[/row]]\n",
+        "[[/table]]\n",
+    );
+    assert_eq!(render(multiword), format!("foo bar\n{table_ab}"));
+    assert_eq!(
+        render_with_layout(multiword, Layout::Wikijump),
+        "<p>[[table]]<br>[[row]][[cell]]a[[/cell]][[/row]]<br>foo bar<br>[[row]][[cell]]b[[/cell]][[/row]]<br>[[/table]]</p>",
+    );
+
+    // Leading/trailing spaces around an inline or line-separated gap are trimmed.
+    assert_eq!(
+        render(concat!(
+            "[[table]]\n",
+            "[[row]][[cell]]a[[/cell]][[/row]]\n",
+            "  foo bar  \n",
+            "[[row]][[cell]]b[[/cell]][[/row]]\n",
+            "[[/table]]\n",
+        )),
+        format!("foo bar\n{table_ab}"),
+    );
+    assert_eq!(
+        render(concat!(
+            "[[table]]\n",
+            "[[row]][[cell]]a[[/cell]][[/row]] hello world [[row]][[cell]]b[[/cell]][[/row]]\n",
+            "[[/table]]\n",
+        )),
+        format!("hello world\n{table_ab}"),
+    );
+
+    // Multi-line plain gap preserves the interior line break.
+    assert_eq!(
+        render(concat!(
+            "[[table]]\n",
+            "[[row]][[cell]]a[[/cell]][[/row]]\n",
+            "line 1\n",
+            "line 2\n",
+            "[[row]][[cell]]b[[/cell]][[/row]]\n",
+            "[[/table]]\n",
+        )),
+        format!("line 1<br />\nline 2\n{table_ab}"),
+    );
+
+    // Inline formatted inter-row gap fosters above the table.
+    let bold_gap = concat!(
+        "[[table]]\n",
+        "[[row]][[cell]]a[[/cell]][[/row]]\n",
+        "**bold**\n",
+        "[[row]][[cell]]b[[/cell]][[/row]]\n",
+        "[[/table]]\n",
+    );
+    assert_eq!(
+        render(bold_gap),
+        format!("<strong>bold</strong>\n{table_ab}")
+    );
+    assert_eq!(
+        render_with_layout(bold_gap, Layout::Wikijump),
+        "<p>[[table]]<br>[[row]][[cell]]a[[/cell]][[/row]]<br><strong>bold</strong><br>[[row]][[cell]]b[[/cell]][[/row]]<br>[[/table]]</p>",
+    );
+
+    // Block element (list) inter-row gap fosters above the table.
+    let list_gap = concat!(
+        "[[table]]\n",
+        "[[row]][[cell]]a[[/cell]][[/row]]\n",
+        "* item 1\n",
+        "* item 2\n",
+        "[[row]][[cell]]b[[/cell]][[/row]]\n",
+        "[[/table]]\n",
+    );
+    assert_eq!(
+        render(list_gap),
+        format!("<ul>\n<li>item 1</li>\n<li>item 2</li>\n</ul>\n{table_ab}"),
+    );
+
+    // Multiple inter-row gaps concatenate in order without stray line breaks.
+    assert_eq!(
+        render(concat!(
+            "[[table]]\n",
+            "[[row]][[cell]]a[[/cell]][[/row]]\n",
+            "first gap\n",
+            "[[row]][[cell]]b[[/cell]][[/row]]\n",
+            "second **gap**\n",
+            "[[row]][[cell]]c[[/cell]][[/row]]\n",
+            "[[/table]]\n",
+        )),
+        concat!(
+            "first gapsecond <strong>gap</strong>\n",
+            "<table>\n",
+            "<tr>\n<td>a</td>\n</tr>\n",
+            "<tr>\n<td>b</td>\n</tr>\n",
+            "<tr>\n<td>c</td>\n</tr>\n",
+            "</table>",
+        ),
+    );
+
+    // Non-row content before the first row, after the last row, or containing
+    // an unclosed [[row]] opener still aborts the table to literal text.
+    assert_eq!(
+        render(concat!(
+            "[[table]]\n",
+            "**before**\n",
+            "[[row]][[cell]]a[[/cell]][[/row]]\n",
+            "[[/table]]\n",
+        )),
+        "<p>[[table]]<br />\n<strong>before</strong><br />\n[[row]][[cell]]a[[/cell]][[/row]]<br />\n[[/table]]</p>",
+    );
+    assert_eq!(
+        render(concat!(
+            "[[table]]\n",
+            "[[row]][[cell]]a[[/cell]][[/row]]\n",
+            "**after**\n",
+            "[[/table]]\n",
+        )),
+        "<p>[[table]]<br />\n[[row]][[cell]]a[[/cell]][[/row]]<br />\n<strong>after</strong><br />\n[[/table]]</p>",
+    );
+    assert_eq!(
+        render(concat!(
+            "[[table]]\n",
+            "[[row]][[cell]]a[[/cell]][[/row]]\n",
+            "[[row]]stray\n",
+            "[[row]][[cell]]b[[/cell]][[/row]]\n",
+            "[[/table]]\n",
+        )),
+        "<p>[[table]]<br />\n[[row]][[cell]]a[[/cell]][[/row]]<br />\n[[row]]stray<br />\n[[row]][[cell]]b[[/cell]][[/row]]<br />\n[[/table]]</p>",
+    );
+}

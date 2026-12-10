@@ -847,6 +847,31 @@ mod tests {
     }
 
     #[test]
+    fn evaluates_chained_comparisons_left_to_right_with_boolean_coercion() {
+        let options = WikidotParserFunctionOptions::default();
+        for (expression, expected) in [
+            ("1==2<3", true),
+            ("1<2==1", true),
+            ("1<2<3", false),
+            ("3>2>1", false),
+            ("3>2>0", true),
+            ("1==2==0", true),
+            ("1==2==false", true),
+            ("1==1==1", true),
+            ("1!=2!=1", false),
+            ("1!=2!=0", true),
+            ("1==2<-1", true),
+            ("1==1==-1", true),
+        ] {
+            assert_eq!(
+                evaluate(expression, options),
+                Ok(Value::Boolean(expected)),
+                "{expression}",
+            );
+        }
+    }
+
+    #[test]
     fn min_max_select_by_loose_comparison_for_bool_and_null_arguments() {
         let options = WikidotParserFunctionOptions::default();
         assert_eq!(evaluate("min(null, -1)", options), number(0.0));

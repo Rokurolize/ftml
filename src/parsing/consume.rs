@@ -1470,6 +1470,12 @@ where
     let raw_close_source = &parser.full_text().inner()[start..end];
     let close_source_cow: Cow<'t, str> = if resolved_close {
         Cow::Owned(format!("[[/{normalized}]]"))
+    } else if residual_close_bracket {
+        Cow::Borrowed(
+            raw_close_source
+                .strip_suffix(']')
+                .unwrap_or(raw_close_source),
+        )
     } else {
         Cow::Borrowed(raw_close_source)
     };
@@ -1533,7 +1539,12 @@ where
             && wikidot_flat_align_head_in_quote_row(parser.full_text().inner(), *head)
         {
             parser.update(&close);
-            return Ok(Some(Element::Text(close_source_cow).into()));
+            let literal = if residual_close_bracket {
+                Cow::Borrowed(raw_close_source)
+            } else {
+                close_source_cow
+            };
+            return Ok(Some(Element::Text(literal).into()));
         }
         Element::Partial(PartialElement::WikidotBlockClose(kind))
     } else {

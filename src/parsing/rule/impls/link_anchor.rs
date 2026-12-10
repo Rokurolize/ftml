@@ -153,6 +153,9 @@ where
         }
     };
 
+    if parser.settings().layout.legacy() && label.contains("[[$") {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let label = if parser.settings().layout.legacy() {
         trim_wikidot_ascii_cow(discard_wikidot_controls(label))
     } else {
@@ -249,6 +252,9 @@ where
     if parser.anchor_label_reaches_input_end(start) {
         parser.jump_to_input_end();
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
+    }
+    if super::link_single::wikidot_label_has_complete_owner(parser) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     let mut copied_until = start;
@@ -427,5 +433,33 @@ mod tests {
         assert_eq!(render("[#a:b Label]"), "<p>[#a:b Label]</p>");
         assert_eq!(render("[#a+b Label]"), "<p>[#a+b Label]</p>");
         assert_eq!(render("[#my-anchor]"), "<p>[#my-anchor]</p>");
+    }
+
+    #[test]
+    fn wikidot_anchor_links_yield_on_earlier_rule_owners_and_math_openers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[#anchor pre [[$x post]"),
+            "<p>[#anchor pre [[$x post]</p>",
+        );
+        assert_eq!(
+            render("[*#anchor pre [[$x post]"),
+            "<p>[*#anchor pre [[$x post]</p>",
+        );
+        assert_eq!(
+            render("[#anchor pre [[date 0]] post]"),
+            "<p>[#anchor pre <span class=\"odate time_0\">01 Jan 1970 00:00</span> post]</p>",
+        );
+        assert_eq!(
+            render("[#anchor pre [[span]]x[[/span]] post]"),
+            "<p>[#anchor pre <span>x</span> post]</p>",
+        );
     }
 }

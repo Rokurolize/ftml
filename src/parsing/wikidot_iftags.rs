@@ -42,6 +42,13 @@ pub(crate) fn resolve_wikidot_iftags(
     page_info: &PageInfo<'_>,
 ) -> WikidotIftagsResolution {
     if !contains_iftags_opener(source) {
+        if crate::preproc::has_comment_interrupted_iftags_opener(source) {
+            let mut rewritten = source.to_owned();
+            crate::preproc::substitute_wikidot_comments_after_iftags(&mut rewritten);
+            if rewritten != source {
+                return WikidotIftagsResolution::Rewritten(rewritten);
+            }
+        }
         return WikidotIftagsResolution::NotApplicable;
     }
 

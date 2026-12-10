@@ -1846,4 +1846,36 @@ mod tests {
             assert_eq!(output, expected, "{source}");
         }
     }
+
+    #[test]
+    fn expr_and_ifexpr_match_live_null_comparison_and_superseded_s107_cases() {
+        for (source, expected) in [
+            ("[[#expr null < -1]]", "true"),
+            ("[[#expr null > -1]]", "false"),
+            ("[[#ifexpr null < -1 | yes | no]]", "yes"),
+            ("[[#ifexpr null > -1 | yes | no]]", "no"),
+            (
+                "[[#expr ABS(-2)]]",
+                r#"run-time error: undefined function "ABS""#,
+            ),
+            (
+                "[[#expr Abs(-2)]]",
+                r#"run-time error: undefined function "Abs""#,
+            ),
+            (
+                "[[#expr abs(4]]",
+                "parser error: incorrect nesting of `(` and `)`",
+            ),
+            ("[[#expr\n1+1]]", "[[#expr\n1+1]]"),
+            ("[[#ifexpr\n1 | yes | no]]", "[[#ifexpr\n1 | yes | no]]"),
+            ("[[#expr\x0b1+1]]", "[[#expr\x0b1+1]]"),
+            ("[[#expr\x0c1+1]]", "[[#expr\x0c1+1]]"),
+        ] {
+            assert_eq!(
+                resolve_wikidot_parser_functions(source),
+                expected,
+                "{source}"
+            );
+        }
+    }
 }

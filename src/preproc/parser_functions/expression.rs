@@ -744,7 +744,9 @@ fn loose_ordering(left: Value, right: Value) -> Ordering {
 }
 
 fn compare_values(operator: &str, left: Value, right: Value) -> bool {
-    if matches!(left, Value::Boolean(_)) || matches!(right, Value::Boolean(_)) {
+    if matches!(left, Value::Boolean(_) | Value::Null)
+        || matches!(right, Value::Boolean(_) | Value::Null)
+    {
         let left = u8::from(truthy(left));
         let right = u8::from(truthy(right));
         return match operator {
@@ -892,6 +894,43 @@ mod tests {
         assert_eq!(evaluate("max(true, -1)", options), number(1.0));
         assert_eq!(evaluate("max(2, true)", options), number(2.0));
         assert_eq!(evaluate("max(true, 2)", options), number(1.0));
+    }
+
+    #[test]
+    fn null_loose_comparison_matches_php_boolean_coercion() {
+        let options = WikidotParserFunctionOptions::default();
+        for (expression, expected) in [
+            ("null < -1", true),
+            ("null > -1", false),
+            ("null <= -1", true),
+            ("null >= -1", false),
+            ("-1 < null", false),
+            ("-1 > null", true),
+            ("-1 <= null", false),
+            ("-1 >= null", true),
+            ("NULL < -1", true),
+            ("NULL > -1", false),
+            ("null == 0", true),
+            ("null != 0", false),
+            ("null < 0", false),
+            ("null > 0", false),
+            ("null <= 0", true),
+            ("null >= 0", true),
+            ("null < 1", true),
+            ("null > 1", false),
+            ("null == -1", false),
+            ("null != -1", true),
+            ("null < (-1)^0.5", true),
+            ("(-1)^0.5 > null", true),
+            ("null <= (-1)^0.5", true),
+            ("(-1)^0.5 >= null", true),
+        ] {
+            assert_eq!(
+                evaluate(expression, options),
+                Ok(Value::Boolean(expected)),
+                "{expression}",
+            );
+        }
     }
 
     #[test]

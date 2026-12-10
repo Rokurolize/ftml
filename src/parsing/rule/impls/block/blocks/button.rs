@@ -102,7 +102,11 @@ fn parse_fn<'r, 't>(
 }
 
 fn parse_button_head(head: &str, wikidot: bool) -> Option<ParsedButton<'_>> {
-    let head = wikidot_trim_argument_fragment(head);
+    let head = if wikidot {
+        head.trim_start_matches(is_wikidot_set_tags_separator)
+    } else {
+        wikidot_trim_argument_fragment(head)
+    };
     if head.is_empty() {
         return None;
     }
@@ -114,7 +118,14 @@ fn parse_button_head(head: &str, wikidot: bool) -> Option<ParsedButton<'_>> {
     }
     .unwrap_or(head.len());
     let action = &head[..action_end];
-    let tail = wikidot_trim_argument_fragment(&head[action_end..]);
+    if wikidot && !is_valid_wikidot_button_action(action) {
+        return None;
+    }
+    let raw_tail = &head[action_end..];
+    if wikidot && !raw_tail.is_empty() && (raw_tail.len() == 1 || raw_tail == "\r\n") {
+        return None;
+    }
+    let tail = wikidot_trim_argument_fragment(raw_tail);
     let action = normalize_button_type(action);
 
     if action.as_ref() == "set-tags" {
@@ -153,6 +164,8 @@ fn parse_button_head(head: &str, wikidot: bool) -> Option<ParsedButton<'_>> {
         "parent" => StandaloneButtonAction::Parent,
         "edit-meta" => StandaloneButtonAction::EditMeta,
         "watchers" => StandaloneButtonAction::Watchers,
+        "site-tools" => StandaloneButtonAction::SiteTools,
+        "lock-page" => StandaloneButtonAction::LockPage,
         _ => return Some(ParsedButton::Unknown(action)),
     };
 
@@ -267,8 +280,17 @@ fn default_button_label(action: &str) -> Option<&'static str> {
         "parent" => Some("parent"),
         "edit-meta" => Some("edit meta"),
         "watchers" => Some("watchers"),
+        "site-tools" => Some("site tools"),
+        "lock-page" => Some("lock page"),
         _ => None,
     }
+}
+
+fn is_valid_wikidot_button_action(action: &str) -> bool {
+    !action.is_empty()
+        && action
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn is_wikidot_set_tags_separator(character: char) -> bool {
@@ -350,6 +372,121 @@ mod tests {
         assert_eq!(
             render_wikidot("[[button set-tags text=\"0\"]]"),
             "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.updateTagsByButton(event, &#39;&#39;)\"></a></p>",
+        );
+    }
+
+    fn render_wikidot_allow_errors(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body
+    }
+
+    #[test]
+    fn wikidot_button_site_tools_lock_page_and_action_charset_parity() {
+        assert_eq!(
+            render_wikidot("[[button site-tools]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.siteTools(event)\">site tools</a></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[button Site_Tools]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.siteTools(event)\">site tools</a></p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[button site-tools text=\"Tools\" class=\"foo\" style=\"color:red\"]]"
+            ),
+            "<p><a class=\"foo\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.siteTools(event)\" style=\"color:red\">Tools</a></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[button lock-page]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.blockClick(event)\">lock page</a></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[button LOCK-PAGE]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.blockClick(event)\">lock page</a></p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[button lock-page text=\"Lock\" class=\"foo\" style=\"color:red\"]]"
+            ),
+            "<p><a class=\"foo\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.blockClick(event)\" style=\"color:red\">Lock</a></p>",
+        );
+
+        assert_eq!(
+            render_wikidot_allow_errors("[[button é]]"),
+            "<p>[[button é]]</p>"
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button edit+sections]]"),
+            "<p>[[button edit+sections]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button edit+sections text=\"Hi\"]]"),
+            "<p>[[button edit+sections text=&quot;Hi&quot;]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button edit+sections\ntext=\"Hi\"]]"),
+            "<p>[[button edit+sections<br />\ntext=&quot;Hi&quot;]]</p>",
+        );
+
+        assert_eq!(
+            render_wikidot("[[button -]]"),
+            "<div class=\"error-block\"><em>-</em> is not a valid button type</div>",
+        );
+        assert_eq!(
+            render_wikidot("[[button _]]"),
+            "<div class=\"error-block\"><em>-</em> is not a valid button type</div>",
+        );
+        assert_eq!(
+            render_wikidot("[[button 123]]"),
+            "<div class=\"error-block\"><em>123</em> is not a valid button type</div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_button_terminal_whitespace_before_closer_parity() {
+        assert_eq!(
+            render_wikidot_allow_errors("[[button edit\n]]"),
+            "<p>[[button edit<br />\n]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button edit\r\n]]"),
+            "<p>[[button edit<br />\n]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button unknown\n]]"),
+            "<p>[[button unknown<br />\n]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button set-tags\n]]"),
+            "<p>[[button set-tags<br />\n]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button edit ]]"),
+            "<p>[[button edit ]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button edit\u{000b}]]"),
+            "<p>[[button edit]]</p>",
+        );
+        assert_eq!(
+            render_wikidot_allow_errors("[[button edit\u{000c}]]"),
+            "<p>[[button edit]]</p>",
+        );
+
+        let edit_button = "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">edit</a></p>";
+        assert_eq!(render_wikidot("[[button\nedit]]"), edit_button);
+        assert_eq!(render_wikidot("[[button edit \n]]"), edit_button);
+        assert_eq!(render_wikidot("[[button edit  ]]"), edit_button);
+        assert_eq!(render_wikidot("[[button edit\n\n]]"), edit_button);
+        assert_eq!(render_wikidot("[[button edit\n ]]"), edit_button);
+        assert_eq!(
+            render_wikidot("[[button edit text=\"Click\"\n]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">Click</a></p>",
         );
     }
 }

@@ -56,6 +56,8 @@ pub enum StandaloneButtonAction<'t> {
     Parent,
     EditMeta,
     Watchers,
+    SiteTools,
+    LockPage,
     SetTags(Vec<TagAlteration<'t>>),
 }
 
@@ -77,6 +79,8 @@ impl StandaloneButtonAction<'_> {
             Self::Parent => StandaloneButtonAction::Parent,
             Self::EditMeta => StandaloneButtonAction::EditMeta,
             Self::Watchers => StandaloneButtonAction::Watchers,
+            Self::SiteTools => StandaloneButtonAction::SiteTools,
+            Self::LockPage => StandaloneButtonAction::LockPage,
             Self::SetTags(alterations) => StandaloneButtonAction::SetTags(
                 alterations.iter().map(TagAlteration::to_owned).collect(),
             ),

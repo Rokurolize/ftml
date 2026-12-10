@@ -637,17 +637,21 @@ where
     Some((name_owned, actionable))
 }
 
-fn wikidot_date_block_opens(parser: &Parser<'_, '_>) -> bool {
+pub(super) fn wikidot_date_block_opens(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
     let Some(rest) = source[parser.current().span.start..].strip_prefix("[[date") else {
         return false;
     };
+    let line = rest.split('\n').next().unwrap_or(rest);
     let trimmed =
-        rest.trim_start_matches(|character: char| character.is_ascii_whitespace());
-    if trimmed.len() == rest.len() {
+        line.trim_start_matches(|character: char| character.is_ascii_whitespace());
+    if trimmed.len() == line.len() {
         return false;
     }
     if trimmed.starts_with("]]") {
+        return true;
+    }
+    if line.len() - trimmed.len() >= 2 && trimmed.contains("]]") {
         return true;
     }
     let bytes = trimmed.as_bytes();
@@ -734,21 +738,6 @@ where
     } else {
         None
     }
-}
-
-pub(super) fn wikidot_math_candidate_is_complete<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
-    if parser.current().token != Token::LeftMath {
-        return false;
-    }
-
-    let mut scan = parser.clone();
-    if scan.step().is_err() {
-        return false;
-    }
-    collect_wikidot_math_source(&mut scan).is_ok()
 }
 
 #[cfg(test)]

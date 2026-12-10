@@ -321,7 +321,7 @@ fn complete_math_owns_only_authored_link_label_candidates() {
     let (html, _, _) = render(malformed);
     assert_eq!(
         html,
-        r#"<p><a href="https://example.com">[[$x</a> Label]</p>"#,
+        r#"<p>[<a href="https://example.com">https://example.com</a> [[$x] Label]</p>"#,
     );
 }
 

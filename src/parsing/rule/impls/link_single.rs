@@ -19,7 +19,7 @@
  */
 
 use super::RULE_COMMENT;
-use super::math::wikidot_math_candidate_is_complete;
+use super::math::wikidot_date_block_opens;
 use super::prelude::*;
 use super::rawold::{backtick_starts_rawold, contains_wikidot_code_token};
 use crate::delayed::{DelayedElement, GeneratedKind};
@@ -309,11 +309,18 @@ where
         return success_elements(Element::Text(literal));
     }
 
+    let target_start_parser = parser.clone();
     let WikidotTarget {
         url,
         authored_prefix_has_link_authority,
         target_end,
     } = collect_wikidot_target(parser)?;
+    if wikidot_link_disposition(&url) == WikidotLinkDisposition::Link
+        && (url.contains("[[") || url.contains("(("))
+        && wikidot_target_has_complete_owner(&target_start_parser)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let preserve_leading_space = url.ends_with('|');
     wikidot_link_from_target(
         parser,
@@ -1334,6 +1341,12 @@ where
         text: label,
         residual_closer,
     } = collect_wikidot_label(parser, link_memo, label_start)?;
+    if disposition == WikidotLinkDisposition::Link
+        && (label.contains("[[$")
+            || (url.contains("]]") && (url.contains("$]") || label.ends_with('$'))))
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     if disposition == WikidotLinkDisposition::LabelOnly && label.contains('[') {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -1731,7 +1744,194 @@ where
     }
 }
 
-fn wikidot_label_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
+fn scan_wikidot_block_head<'r, 't>(
+    opener: &mut Parser<'r, 't>,
+    in_head: bool,
+) -> (bool, bool)
+where
+    'r: 't,
+{
+    let mut head_complete = !in_head;
+    let mut head_has_content = false;
+    if in_head {
+        loop {
+            match opener.current().token {
+                Token::RightBlock => {
+                    let _ = opener.step();
+                    head_complete = true;
+                    break;
+                }
+                Token::RightLink if opener.current().slice == "]]]" => {
+                    let _ = opener.step();
+                    head_complete = true;
+                    break;
+                }
+                Token::RightBracket
+                | Token::RightLink
+                | Token::LineBreak
+                | Token::ParagraphBreak
+                | Token::InputEnd => break,
+                Token::Whitespace => {
+                    if opener.step().is_err() {
+                        break;
+                    }
+                }
+                _ => {
+                    head_has_content = true;
+                    if opener.step().is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    (head_complete, head_has_content)
+}
+
+fn wikidot_target_triple_link_closes<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    if scan.step().is_err() {
+        return false;
+    }
+    loop {
+        match scan.current().token {
+            Token::RightLink => return true,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return false,
+            _ => {
+                if scan.step().is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+fn wikidot_target_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    let in_table_cell = parser.in_wikidot_simple_table_cell();
+    let footnote_may_own = !parser.in_footnote();
+    let mut scan = parser.clone();
+    loop {
+        match scan.current().token {
+            Token::Whitespace
+            | Token::LineBreak
+            | Token::ParagraphBreak
+            | Token::DoubleQuote
+            | Token::InputEnd => return false,
+            token if in_table_cell && is_table_column_token(token) => return false,
+            Token::LeftComment => {
+                let mut comment = scan.clone();
+                if consume_valid_comment(&mut comment).is_err() {
+                    return false;
+                }
+                scan.update(&comment);
+                continue;
+            }
+            Token::LeftLink | Token::LeftLinkStar => {
+                if wikidot_target_triple_link_closes(&scan) {
+                    return true;
+                }
+            }
+            Token::LeftBlockAnchor => {
+                if wikidot_label_has_complete_named_anchor_owner(&scan) {
+                    return true;
+                }
+            }
+            Token::LeftParentheses => {
+                if wikidot_label_has_complete_bibcite_owner(&scan) {
+                    return true;
+                }
+            }
+            Token::LeftBlock => {
+                if wikidot_date_block_opens(&scan) {
+                    return true;
+                }
+                let mut opener = scan.clone();
+                if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                    name,
+                    in_head,
+                    had_segment: segment,
+                }) = opener.get_block_name(false)
+                {
+                    let (head_complete, head_has_content) =
+                        scan_wikidot_block_head(&mut opener, in_head);
+                    if head_complete
+                        && opener.head_word_is_actionable(
+                            &name,
+                            matches!(name, Cow::Borrowed(_)),
+                            segment,
+                        )
+                    {
+                        if head_has_content
+                            && (name.eq_ignore_ascii_case("image")
+                                || name.eq_ignore_ascii_case("user")
+                                || name == "eref"
+                                || name.eq_ignore_ascii_case("button")
+                                || name.eq_ignore_ascii_case("file"))
+                        {
+                            return true;
+                        }
+                        if footnote_may_own
+                            && name.eq_ignore_ascii_case("footnote")
+                            && !head_has_content
+                            && opener
+                                .has_body_end_block(&super::block::blocks::BLOCK_FOOTNOTE)
+                        {
+                            return true;
+                        }
+                        let open_scopes = super::inline_delimiter::OpenInlineScopes {
+                            span: name.eq_ignore_ascii_case("span"),
+                            size: name.eq_ignore_ascii_case("size"),
+                            anchor: name.eq_ignore_ascii_case("a"),
+                        };
+                        if open_scopes.any()
+                            && super::inline_delimiter::wikidot_tail_closes_open_inline(
+                                &opener,
+                                open_scopes,
+                            )
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            Token::LeftBlockStar => {
+                let mut opener = scan.clone();
+                if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                    name,
+                    in_head,
+                    had_segment: segment,
+                }) = opener.get_block_name(true)
+                {
+                    let (head_complete, head_has_content) =
+                        scan_wikidot_block_head(&mut opener, in_head);
+                    if head_complete
+                        && head_has_content
+                        && opener.head_word_is_actionable(
+                            &name,
+                            matches!(name, Cow::Borrowed(_)),
+                            segment,
+                        )
+                        && name.eq_ignore_ascii_case("user")
+                    {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if scan.step().is_err() {
+            return false;
+        }
+    }
+}
+
+pub(super) fn wikidot_label_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
 {
@@ -1757,7 +1957,7 @@ where
 
     if wikidot_label_has_complete_named_anchor_owner(parser)
         || wikidot_label_has_complete_bibcite_owner(parser)
-        || (check_math && wikidot_label_has_complete_math_owner(parser))
+        || (check_math && wikidot_label_has_math_opener(parser))
     {
         if use_cache {
             parser.cache_single_link_label_owner_scan_outcomes(&[start], true);
@@ -1810,6 +2010,14 @@ where
             }
             Token::LeftBlock => {
                 let head_start = scan.current().span.start;
+                if wikidot_date_block_opens(&scan) {
+                    if use_cache {
+                        parser.cache_single_link_label_owner_scan_outcomes(
+                            &traversed, true,
+                        );
+                    }
+                    return true;
+                }
                 let mut opener = scan.clone();
                 if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
                     name,
@@ -1817,39 +2025,14 @@ where
                     had_segment: segment,
                 }) = opener.get_block_name(false)
                 {
-                    let mut head_complete = !in_head;
                     let footnote_head_exact = !in_head
                         || (opener.current().token == Token::RightLink
                             && opener.current().slice == "]]]"
                             && !opener.full_text().inner()
                                 [head_start..opener.current().span.start]
                                 .ends_with(|ch: char| ch.is_ascii_whitespace()));
-                    if in_head {
-                        loop {
-                            match opener.current().token {
-                                Token::RightBlock => {
-                                    let _ = opener.step();
-                                    head_complete = true;
-                                    break;
-                                }
-                                Token::RightLink if opener.current().slice == "]]]" => {
-                                    let _ = opener.step();
-                                    head_complete = true;
-                                    break;
-                                }
-                                Token::RightBracket
-                                | Token::RightLink
-                                | Token::LineBreak
-                                | Token::ParagraphBreak
-                                | Token::InputEnd => break,
-                                _ => {
-                                    if opener.step().is_err() {
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let (head_complete, head_has_content) =
+                        scan_wikidot_block_head(&mut opener, in_head);
                     if head_complete {
                         let actionable = opener.head_word_is_actionable(
                             &name,
@@ -1858,7 +2041,11 @@ where
                         );
                         if actionable
                             && (name.eq_ignore_ascii_case("image")
-                                || name.eq_ignore_ascii_case("user"))
+                                || name.eq_ignore_ascii_case("user")
+                                || (head_has_content
+                                    && (name == "eref"
+                                        || name.eq_ignore_ascii_case("button")
+                                        || name.eq_ignore_ascii_case("file"))))
                         {
                             if use_cache {
                                 parser.cache_single_link_label_owner_scan_outcomes(
@@ -1888,6 +2075,35 @@ where
                             }
                             size_open |= name.eq_ignore_ascii_case("size");
                             a_open |= name.eq_ignore_ascii_case("a");
+                        }
+                        scan.update(&opener);
+                        continue;
+                    }
+                }
+            }
+            Token::LeftBlockStar => {
+                let mut opener = scan.clone();
+                if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                    name,
+                    in_head,
+                    had_segment: segment,
+                }) = opener.get_block_name(true)
+                {
+                    let (head_complete, head_has_content) =
+                        scan_wikidot_block_head(&mut opener, in_head);
+                    if head_complete {
+                        if head_has_content
+                            && opener.head_word_is_actionable(
+                                &name,
+                                matches!(name, Cow::Borrowed(_)),
+                                segment,
+                            )
+                            && name.eq_ignore_ascii_case("user")
+                        {
+                            parser.cache_single_link_label_owner_scan_outcomes(
+                                &traversed, true,
+                            );
+                            return true;
                         }
                         scan.update(&opener);
                         continue;
@@ -2020,7 +2236,7 @@ where
     }
 }
 
-fn wikidot_label_has_complete_math_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
+fn wikidot_label_has_math_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
 {
@@ -2035,7 +2251,7 @@ where
         }
 
         match scan.current().token {
-            Token::LeftMath => return wikidot_math_candidate_is_complete(&scan),
+            Token::LeftMath => return true,
             Token::RightBracket
             | Token::RightBlock
             | Token::RightLink
@@ -2996,5 +3212,146 @@ mod tests {
         );
         assert!(tabview.contains("class=\"yui-navset\""), "{tabview}");
         assert!(!tabview.contains("class=\"footnoteref\""), "{tabview}");
+    }
+
+    #[test]
+    fn wikidot_described_url_yields_on_unclosed_inline_math_opener_in_label() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[https://example.com pre [[$x post]"),
+            "<p>[<a href=\"https://example.com\">https://example.com</a> pre [[$x post]</p>",
+        );
+        assert_eq!(
+            render("[*https://example.com pre [[$x post]"),
+            "<p>[<a href=\"https://example.com\" target=\"_blank\">https://example.com</a> pre [[$x post]</p>",
+        );
+        assert_eq!(
+            render("[/page pre [[$x post]"),
+            "<p>[/page pre [[$x post]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com pre [[[$x post]"),
+            "<p>[<a href=\"https://example.com\">https://example.com</a> pre [[[$x post]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com pre $x post]"),
+            "<p><a href=\"https://example.com\">pre $x post</a></p>",
+        );
+        assert_eq!(
+            render("[https://example.com pre [[x post]"),
+            "<p><a href=\"https://example.com\">pre [[x post</a></p>",
+        );
+        assert_eq!(
+            render("[https://example.com/[[$x label]"),
+            "<p><a href=\"https://example.com/[[$x\">label</a></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_described_url_yields_on_target_inline_math_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[https://example.com/[[$x$]] label]"),
+            "<p>[<a href=\"https://example.com/\">https://example.com/</a><span class=\"math-inline\">$x$</span> label]</p>",
+        );
+        assert_eq!(
+            render("[*https://example.com/[[$x$]] label]"),
+            "<p>[<a href=\"https://example.com/\" target=\"_blank\">https://example.com/</a><span class=\"math-inline\">$x$</span> label]</p>",
+        );
+        assert_eq!(
+            render("[/page/[[$x$]] label]"),
+            "<p>[/page/<span class=\"math-inline\">$x$</span> label]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com/a$]] label]"),
+            "<p>[<a href=\"https://example.com/a\">https://example.com/a</a>$]] label]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com/a]] label$]"),
+            "<p>[<a href=\"https://example.com/a\">https://example.com/a</a>]] label$]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com/a$ label]"),
+            "<p><a href=\"https://example.com/a$\">label</a></p>",
+        );
+        assert_eq!(
+            render("[https://example.com/a]] label]"),
+            "<p><a href=\"https://example.com/a]]\">label</a></p>",
+        );
+        assert_eq!(
+            render("[https://example.com/a]] label$ ]"),
+            "<p><a href=\"https://example.com/a]]\">label$</a></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_described_url_yields_on_earlier_rule_constructs_in_target_or_label() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("[https://example.com/[[date 0]] label]"),
+            "<p>[<a href=\"https://example.com/\">https://example.com/</a><span class=\"odate time_0\">01 Jan 1970 00:00</span> label]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com pre [[date 0]] post]"),
+            "<p>[<a href=\"https://example.com\">https://example.com</a> pre <span class=\"odate time_0\">01 Jan 1970 00:00</span> post]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com/[[span]]x[[/span]] label]"),
+            "<p>[<a href=\"https://example.com/\">https://example.com/</a><span>x</span> label]</p>",
+        );
+        let footnote_html =
+            render("[https://example.com/[[footnote]]N[[/footnote]] label]");
+        assert!(
+            footnote_html.contains(
+                "<p>[<a href=\"https://example.com/\">https://example.com/</a><sup class=\"footnoteref\">"
+            ),
+            "{footnote_html}",
+        );
+        assert!(footnote_html.contains("label]</p>"), "{footnote_html}");
+        assert_eq!(
+            render("[/page/[[date 0]] label]"),
+            "<p>[/page/<span class=\"odate time_0\">01 Jan 1970 00:00</span> label]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com/a][[date 0]] label]"),
+            "<p>[<a href=\"https://example.com/a\">https://example.com/a</a>]<span class=\"odate time_0\">01 Jan 1970 00:00</span> label]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com/[[x]] label]"),
+            "<p><a href=\"https://example.com/[[x]]\">label</a></p>",
+        );
+        assert_eq!(
+            render("[https://example.com/[[date]] label]"),
+            "<p><a href=\"https://example.com/[[date]]\">label</a></p>",
+        );
+        assert_eq!(
+            render("[https://example.com/[[date notanumber]] label]"),
+            "<p><a href=\"https://example.com/[[date\">notanumber</a>] label]</p>",
+        );
+        assert_eq!(
+            render("[https://example.com/[[span]]x label]"),
+            "<p><a href=\"https://example.com/[[span]]x\">label</a></p>",
+        );
     }
 }

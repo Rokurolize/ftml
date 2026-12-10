@@ -685,14 +685,98 @@ fn block_rule_end_names(
     }
 }
 
-fn wikidot_body_starts_nested_module(body: &str) -> bool {
-    body.lines().any(|line| {
-        let Some(head) = line.get(.."[[module".len()) else {
-            return false;
-        };
-        head.eq_ignore_ascii_case("[[module")
-            && line["[[module".len()..].starts_with([' ', '\t'])
-    })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WikidotNestedModuleKind {
+    None,
+    EmptyInnerZeroBytes,
+    EmptyInnerWhitespace,
+    NonEmptyInner,
+}
+
+fn is_wikidot_nested_module_opener_line(line: &str) -> bool {
+    let Some(head) = line.get(.."[[module".len()) else {
+        return false;
+    };
+    head.eq_ignore_ascii_case("[[module")
+        && line["[[module".len()..].starts_with([' ', '\t', '\u{a0}'])
+}
+
+pub(crate) fn classify_wikidot_nested_module(body: &str) -> WikidotNestedModuleKind {
+    let mut last_opener: Option<(&str, bool, usize)> = None;
+    let mut offset = 0;
+    for segment in body.split_inclusive('\n') {
+        let has_newline = segment.ends_with('\n');
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if is_wikidot_nested_module_opener_line(line) {
+            last_opener = Some((line, has_newline, offset + segment.len()));
+        }
+        offset += segment.len();
+    }
+
+    let Some((opener_line, has_newline_after_opener, after_offset)) = last_opener else {
+        return WikidotNestedModuleKind::None;
+    };
+
+    let Some(close_idx) = opener_line.find("]]") else {
+        return WikidotNestedModuleKind::NonEmptyInner;
+    };
+    if !opener_line[close_idx + 2..].trim().is_empty() {
+        return WikidotNestedModuleKind::NonEmptyInner;
+    }
+
+    let after_opener = &body[after_offset..];
+    if !has_newline_after_opener && after_opener.is_empty() {
+        WikidotNestedModuleKind::EmptyInnerZeroBytes
+    } else if after_opener
+        .trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\0' | '\u{b}'))
+        .is_empty()
+    {
+        WikidotNestedModuleKind::EmptyInnerWhitespace
+    } else {
+        WikidotNestedModuleKind::NonEmptyInner
+    }
+}
+
+pub(crate) fn wikidot_has_later_line_start_module_closer(
+    parser: &Parser<'_, '_>,
+) -> bool {
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start;
+    if (start == 0 || source.as_bytes()[start - 1] == b'\n')
+        && source
+            .get(start..start + "[[/module]]".len())
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[/module]]"))
+    {
+        return true;
+    }
+    let mut cursor = start;
+    while let Some(rel) = source[cursor..].find('\n') {
+        let line_start = cursor + rel + 1;
+        if source
+            .get(line_start..line_start + "[[/module]]".len())
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[/module]]"))
+        {
+            return true;
+        }
+        cursor = line_start;
+    }
+    false
+}
+
+pub(crate) fn wikidot_nested_module_disqualifies_body(
+    body: &str,
+    after_closer: &Parser<'_, '_>,
+) -> bool {
+    match classify_wikidot_nested_module(body) {
+        WikidotNestedModuleKind::None | WikidotNestedModuleKind::EmptyInnerWhitespace => {
+            false
+        }
+        WikidotNestedModuleKind::EmptyInnerZeroBytes => {
+            wikidot_has_later_line_start_module_closer(after_closer)
+        }
+        WikidotNestedModuleKind::NonEmptyInner => true,
+    }
 }
 
 fn block_rule_accepts_end_name(
@@ -6348,7 +6432,8 @@ where
         let mut probe = self.clone();
         match probe.get_body_text(block_rule) {
             Ok(body)
-                if body.trim().is_empty() || wikidot_body_starts_nested_module(&body) =>
+                if body.trim().is_empty()
+                    || wikidot_nested_module_disqualifies_body(&body, &probe) =>
             {
                 Ok(Cow::Borrowed(""))
             }
@@ -6374,7 +6459,7 @@ where
         probe.module_line_start_closer = true;
         if let Ok(body) = probe.get_body_text(block_rule)
             && !body.trim().is_empty()
-            && !wikidot_body_starts_nested_module(&body)
+            && !wikidot_nested_module_disqualifies_body(&body, &probe)
         {
             self.update(&probe);
         }

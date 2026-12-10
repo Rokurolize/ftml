@@ -1268,7 +1268,7 @@ fn repair_wikidot_blockquote_crossed_malformed_block<'t>(
         return;
     }
     let mut index = 0;
-    while index + 5 < elements.len() {
+    while index + 3 < elements.len() {
         let valid_outer = matches!(
             elements.get(index),
             Some(Element::Container(container))
@@ -1291,12 +1291,10 @@ fn repair_wikidot_blockquote_crossed_malformed_block<'t>(
         if leading_space {
             open += 1;
         }
-        let crosses = open + 4 < elements.len()
+        let crosses = open + 2 < elements.len()
             && matches!(elements.get(open), Some(Element::Text(text)) if text.as_ref() == "[[")
-            && matches!(elements.get(open + 1), Some(Element::Text(text)) if text.as_ref() == " ")
-            && matches!(elements.get(open + 2), Some(Element::Text(text)) if !text.trim().is_empty())
-            && matches!(elements.get(open + 3), Some(Element::Text(text)) if text.as_ref() == " ")
-            && matches!(elements.get(open + 4), Some(Element::Text(text)) if text.as_ref() == "]]");
+            && matches!(elements.get(open + 1), Some(Element::Text(text)) if !text.trim().is_empty())
+            && matches!(elements.get(open + 2), Some(Element::Text(text)) if text.as_ref() == "]]");
         if !crosses {
             index += 1;
             continue;
@@ -1304,8 +1302,6 @@ fn repair_wikidot_blockquote_crossed_malformed_block<'t>(
         if let Some(Element::Container(container)) = elements.get_mut(index) {
             container.elements_mut().pop();
         }
-        elements.remove(open + 3);
-        elements.remove(open + 1);
         if leading_space {
             elements.remove(index + 1);
         }

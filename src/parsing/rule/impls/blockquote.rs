@@ -2505,10 +2505,14 @@ fn collect_native_blockquote_line<'r, 't>(
                     );
                     elements.extend(separator);
                 }
+                line_end = next_line_break_end(parser);
                 continue;
             }
             if at_break || row_marker_ahead || !quoted_line {
                 return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units, crossed_multiline_inline, false), errors);
+            }
+            if parser.settings().layout.legacy() {
+                line_end = next_line_break_end(parser);
             }
         }
     }

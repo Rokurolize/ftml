@@ -3022,6 +3022,8 @@ where
                 // cross-type list close acceptance; the exact `[[name]]`
                 // spelling above already passed.
                 if parser.wikidot_li_cross_list_close()
+                    && (name.eq_ignore_ascii_case("ul")
+                        || name.eq_ignore_ascii_case("ol"))
                     && matches!(
                         block_rule.kind,
                         BlockKind::ListUnordered | BlockKind::ListOrdered

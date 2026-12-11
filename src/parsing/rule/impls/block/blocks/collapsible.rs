@@ -1875,4 +1875,18 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert!(literal_three.contains(">@@@</a>"), "{literal_three}");
     }
+
+    #[test]
+    fn wikidot_collapsible_preserves_paragraphs_around_and_inside_scored_list() {
+        let (html, _, errors) = render(
+            "[[collapsible]]\ngamma212\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]]\n[[/collapsible]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            html.contains(
+                "<div class=\"collapsible-block-content\"><p>gamma212</p><ol>\n<li>a\n<p>b</p>\n</li>\n</ol></div>"
+            ),
+            "{html}",
+        );
+    }
 }

@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::parsing::ParagraphSplitKind;
 use crate::tree::AttributeMap;
 use crate::tree::PartialElement;
 use std::borrow::Cow;
@@ -468,6 +469,29 @@ fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<
     Elements::Multiple(elements)
 }
 
+fn wikidot_blank_separated_from_explicit_list(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let ends = parser.wikidot_explicit_list_ends_between(0, opener_start);
+    let Some(&last_end) = ends.last() else {
+        return false;
+    };
+    let Some(gap) = source.get(last_end..opener_start) else {
+        return false;
+    };
+    let mut newlines = 0usize;
+    for byte in gap.bytes() {
+        match byte {
+            b'\n' => newlines += 1,
+            b' ' | b'\t' | b'\r' => {}
+            _ => return false,
+        }
+    }
+    newlines >= 2
+}
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -553,6 +577,7 @@ fn parse_fn<'r, 't>(
             );
         }
         parser.enter_wikidot_size_body();
+        let leading_style = size.clone();
         let size_open = Element::Partial(PartialElement::InlineSizeOpen(
             Cow::Owned(size),
             head_source,
@@ -575,6 +600,28 @@ fn parse_fn<'r, 't>(
             };
         if leading_break_separator {
             return ok!(Elements::Multiple(vec![text!(" "), size_open]));
+        }
+        if parser.current().token == Token::ParagraphBreak
+            && wikidot_blank_separated_from_explicit_list(parser, opener_start)
+        {
+            let mut attributes = AttributeMap::new();
+            attributes.insert("style", Cow::Owned(leading_style));
+            let leading_breaks = Element::Container(Container::new(
+                ContainerType::Size,
+                vec![Element::LineBreak, Element::LineBreak],
+                attributes,
+            ));
+            parser.step()?;
+            let mut success = ParseSuccess::new(
+                Elements::Multiple(vec![leading_breaks, size_open]),
+                Vec::new(),
+                true,
+            );
+            success.paragraph_split = Some(vec![
+                (1, true, ParagraphSplitKind::Paragraph),
+                (1, true, ParagraphSplitKind::Paragraph),
+            ]);
+            return Ok(success);
         }
         return ok!(size_open);
     }
@@ -888,5 +935,37 @@ mod tests {
         ] {
             assert_eq!(render_wikidot(source), expected, "{source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_size_after_blank_separated_explicit_list() {
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li_]]a[[/li]]\n[[/ul]]\n\n[[size 120%]][[a_ href=\"#x\"]]b[[/a]][[/size]]",
+            ),
+            "<ul>\n<li style=\"list-style: none\">[[li_]]a[[/li]]</li>\n</ul><span style=\"font-size:120%;\"><a href=\"#x\">b</a></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ol_]]\n[[li_]]a[[/li]]\n[[/ol]]\n\n[[size 120%]][[a_ href=\"#x\"]]b[[/a]][[/size]]",
+            ),
+            "<ol>\n<li style=\"list-style: none\">[[li_]]a[[/li]]</li>\n</ol><span style=\"font-size:120%;\"><a href=\"#x\">b</a></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]][[li]]a[[/li]][[/ul]]\n\n[[size 14px]]\n\nb\n[[/size]]"
+            ),
+            "<ul>\n<li>a</li>\n</ul><br />\n<span style=\"font-size:14px;\"><br />\n<br /></span><p><span style=\"font-size:14px;\">b<br /></span></p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ol]][[li]]a[[/li]][[/ol]]\n\n[[size 14px]]\n\nb\n[[/size]]"
+            ),
+            "<ol>\n<li>a</li>\n</ol><br />\n<span style=\"font-size:14px;\"><br />\n<br /></span><p><span style=\"font-size:14px;\">b<br /></span></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[size 14px]]\n\nb\n[[/size]]"),
+            "<p><span style=\"font-size:14px;\">b<br /></span></p>",
+        );
     }
 }

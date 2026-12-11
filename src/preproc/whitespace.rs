@@ -149,9 +149,14 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
     let mut line_has_content = false;
     let mut paragraph_line = 1;
     let mut document_has_content = false;
-    let mut block_token = 1usize;
+    let mut block_token = raw_escapes
+        .iter()
+        .map(|escape| escape.ordinal)
+        .max()
+        .unwrap_or(0)
+        + 1;
     let mut item_start =
-        wikidot_list_line_marker(&characters, 0).map(|marker| (2, marker));
+        wikidot_list_line_marker(&characters, 0).map(|marker| (block_token + 1, marker));
 
     while index < characters.len() {
         crate::work::record_work(1);
@@ -232,6 +237,25 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
             continue;
         }
         if index - run_start != 1 {
+            continue;
+        }
+
+        let mut digit_end = index;
+        while characters.get(digit_end).is_some_and(char::is_ascii_digit) {
+            crate::work::record_work(1);
+            digit_end += 1;
+        }
+        if digit_end > index
+            && characters.get(digit_end) == Some(&'\u{fffd}')
+            && let Ok(ordinal) =
+                text[byte_offsets[index]..byte_offsets[digit_end]].parse::<usize>()
+            && let Some(escape) =
+                raw_escapes.iter().find(|escape| escape.ordinal == ordinal)
+        {
+            output.push_str(&text[escape.start..escape.end]);
+            index = digit_end + 1;
+            line_has_content = true;
+            document_has_content = true;
             continue;
         }
 
@@ -3500,6 +3524,11 @@ fn exposes_wikidot_replacement_markers_at_input_boundaries() {
         ("@<raw \u{fffd} text>@", "@<raw \u{fffd} text>@"),
         ("``raw \u{fffd} text``", "``raw \u{fffd} text``"),
         ("@@raw \u{fffd} text", "@@raw  text"),
+        (
+            "a  **b**\n\n@@c  d@@\n\n@<e  f>@\n\n\u{fffd}1\u{fffd}",
+            "a  **b**\n\n@@c  d@@\n\n@<e  f>@\n\n@<e  f>@",
+        ),
+        ("@@c  d@@\n\n\u{fffd}999\u{fffd}", "@@c  d@@\n\n9995"),
     ] {
         let mut text = input.to_owned();
         expose_wikidot_replacement_markers(&mut text);

@@ -591,15 +591,58 @@ fn wikidot_nested_div_literal<'t>(
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct DivLiteralRecoveryContext {
     owner_start: usize,
-    arguments_empty: bool,
     body_start: BlockBodyStart,
     flag_score: bool,
     follows_inline_structural_close: bool,
     inline_surplus: bool,
 }
 
+#[inline(never)]
+fn try_parse_wikidot_nested_empty_inline_div<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    arguments: &mut Arguments<'t>,
+    opener_start: usize,
+) -> Option<Element<'t>>
+where
+    'r: 't,
+{
+    if !parser
+        .wikidot_block_pair_at_head_byte(opener_start)
+        .is_some_and(|pair| {
+            !pair.exhibited && pair.closer_byte == parser.current().span.start
+        })
+    {
+        return None;
+    }
+    let mut close = parser.clone();
+    if !close
+        .get_end_block()
+        .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
+    {
+        return None;
+    }
+    let mut after = close.clone();
+    let _ = after.get_optional_space();
+    if !matches!(
+        after.current().token,
+        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+    ) || !wikidot_div_body_end_ahead(&close, &BLOCK_DIV)
+    {
+        return None;
+    }
+    parser.update(&close);
+    let mut attributes = wikidot_div_head_attributes(parser, arguments);
+    arguments.insert_explicit_empty_marker(&mut attributes);
+    Some(Element::Container(Container::new(
+        ContainerType::Div,
+        Vec::new(),
+        attributes,
+    )))
+}
+
 fn try_recover_wikidot_div_literal<'r, 't>(
     parser: &mut Parser<'r, 't>,
+    arguments: &mut Arguments<'t>,
     ctx: DivLiteralRecoveryContext,
 ) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
 where
@@ -607,17 +650,33 @@ where
 {
     let DivLiteralRecoveryContext {
         owner_start,
-        arguments_empty,
         body_start,
         flag_score,
         follows_inline_structural_close,
         inline_surplus,
     } = ctx;
+    let arguments_empty = arguments.is_empty();
     if !parser.settings().layout.legacy() {
         return Ok(None);
     }
     let head_started_physical_line =
         wikidot_div_head_started_physical_line(parser, body_start);
+    if parser.settings().mode != WikitextMode::List
+        && parser.in_wikidot_div_body()
+        && !flag_score
+        && body_start == BlockBodyStart::Inline
+        && head_started_physical_line
+        && !parser.in_native_blockquote_line()
+        && parser.current().token == Token::LeftBlockEnd
+        && let Some(parsed) =
+            try_parse_wikidot_nested_empty_inline_div(parser, arguments, owner_start)
+    {
+        return Ok(Some(ParseSuccess::new(
+            Elements::Single(parsed),
+            Vec::new(),
+            false,
+        )));
+    }
     if parser.head_had_segment() && body_start == BlockBodyStart::Inline {
         return Ok(None);
     }
@@ -2361,9 +2420,9 @@ fn parse_fn<'r, 't>(
     }
     if let Some(recovered) = try_recover_wikidot_div_literal(
         parser,
+        &mut arguments,
         DivLiteralRecoveryContext {
             owner_start: opener_start,
-            arguments_empty: arguments.is_empty(),
             body_start,
             flag_score,
             follows_inline_structural_close,

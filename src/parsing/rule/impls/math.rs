@@ -264,6 +264,7 @@ where
     let mut closed_outer_size = false;
     let mut closed_outer_anchor = false;
     let mut saw_jump = false;
+    let mut swallowed_footnotes: Vec<Parser<'r, 't>> = Vec::new();
 
     loop {
         count_scan_token_visit();
@@ -274,6 +275,7 @@ where
             Token::RightMath => {
                 let end = parser.current().span.start;
                 parser.step()?;
+                register_swallowed_wikidot_footnotes(source, swallowed_footnotes, end);
                 let open_scopes = super::inline_delimiter::OpenInlineScopes {
                     span: span_open,
                     size: size_open,
@@ -359,9 +361,15 @@ where
                 if let Some((visible_close_bytes, current_close_bytes)) =
                     comment_joined_math_close(parser, formula)
                 {
+                    let close_start = parser.current().span.start;
                     formula.truncate(formula.len() - visible_close_bytes);
                     let residual_closer = &parser.current().slice[current_close_bytes..];
                     parser.step()?;
+                    register_swallowed_wikidot_footnotes(
+                        source,
+                        swallowed_footnotes,
+                        close_start,
+                    );
                     let latex_source = if suppress_formula {
                         Cow::Borrowed("")
                     } else {
@@ -403,6 +411,14 @@ where
                 let construct_start = parser.current().span.start;
                 if wikidot_math_suppresses_block(source, construct_start) {
                     suppress_formula = true;
+                }
+                if !parser.in_footnote()
+                    && !parser.discarding_hidden_body()
+                    && parser
+                        .block_head_name_here()
+                        .is_some_and(|name| name == "footnote")
+                {
+                    swallowed_footnotes.push(parser.clone());
                 }
                 let block_open = wikidot_math_block_open(parser);
                 if block_open.image {
@@ -464,6 +480,11 @@ where
             {
                 let end = parser.current().span.start;
                 parser.step()?;
+                register_swallowed_wikidot_footnotes(
+                    source,
+                    swallowed_footnotes,
+                    end - 1,
+                );
                 let latex_source = if suppress_formula {
                     Cow::Borrowed("")
                 } else {
@@ -592,6 +613,31 @@ fn wikidot_math_suppresses_block(source: &str, start: usize) -> bool {
     ["footnote", "eref", "user", "button"]
         .iter()
         .any(|accepted| name.eq_ignore_ascii_case(accepted))
+}
+
+fn register_swallowed_wikidot_footnotes<'r, 't>(
+    source: &str,
+    swallowed_footnotes: Vec<Parser<'r, 't>>,
+    close_start: usize,
+) where
+    'r: 't,
+{
+    let mut last_end = 0;
+    for mut footnote_parser in swallowed_footnotes {
+        let fn_start = footnote_parser.current().span.start;
+        if fn_start < last_end || fn_start >= close_start {
+            continue;
+        }
+        let Some(slice) = source.get(fn_start..close_start) else {
+            continue;
+        };
+        if !slice.contains("[[/footnote]]") {
+            continue;
+        }
+        if RULE_BLOCK.try_consume(&mut footnote_parser).is_ok() {
+            last_end = footnote_parser.current().span.start;
+        }
+    }
 }
 
 fn wikidot_math_inline_block_open<'r, 't>(
@@ -841,5 +887,200 @@ mod tests {
         assert!(!html.contains("[[$ b"), "{html}");
         assert!(!html.contains("[[/iftags]]"), "{html}");
         assert!(html.contains("[[$ c"), "{html}");
+    }
+
+    fn render_preprocessed(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn wave46_issue_2759_math_in_footnote_and_inline_div_eref() {
+        let html =
+            render_preprocessed("Text[[footnote]][[math]]\nx=1\n[[/math]][[/footnote]]");
+        assert_eq!(
+            html,
+            concat!(
+                "<p>Text<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p>",
+                "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",
+                "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. [[math]]<br />\nx=1<br />\n[[/math]]</div></div>",
+            )
+        );
+
+        let html = render_preprocessed(
+            "[[math m1]]\nx=1\n[[/math]]\n\n[[div]][[eref m1]][[/div]]",
+        );
+        assert_eq!(
+            html,
+            concat!(
+                "<span class=\"equation-number\">(1)</span>\n",
+                "<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x=1 \\end{equation}</div>",
+                "<p>[[div]]<a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-1')\">1</a>[[/div]]</p>",
+            )
+        );
+    }
+
+    #[test]
+    fn wave46_issue_2762_bibliography_continuation_title_and_inline_wrappers() {
+        let html = render_preprocessed(
+            "Cite ((bibcite a)).\n\n[[bibliography]]\n: a : line1 _\nline2\n: b : Ref B\n[[/bibliography]]",
+        );
+        assert!(
+            html.contains(
+                "<div class=\"bibitems\"><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. line1 _</div>\nline2\n<div class=\"bibitem\" id=\"bibitem-2\">2. Ref B</div></div>"
+            ),
+            "{html}",
+        );
+
+        let html = render_preprocessed(
+            "[[bibliography title=\"   \"]]\n: a : A\n[[/bibliography]]",
+        );
+        assert_eq!(
+            html,
+            "<div class=\"bibitems\"><div class=\"title\"></div><div class=\"bibitem\" id=\"bibitem-1\">1. A</div></div>",
+        );
+
+        let html = render_preprocessed(
+            "Cite ((bibcite a))\n\n[[div]][[bibliography]]\n: a : Ref A\n[[/bibliography]][[/div]]",
+        );
+        assert!(
+            html.contains(
+                "\n[[div]][[bibliography]]<br />\n<dl>\n<dt>a</dt>\n<dd>Ref A</dd>\n</dl>\n<p>[[/bibliography]][[/div]]</p>"
+            ),
+            "{html}",
+        );
+
+        let html = render_preprocessed(
+            "Cite ((bibcite a))\n\n[[span]][[bibliography]]\n: a : Ref A\n[[/bibliography]][[/span]]",
+        );
+        assert!(
+            html.ends_with("</dl>\n<p><span>[[/bibliography]]</span></p>"),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn wave46_issue_2763_footnoteblock_div_table_whitespace_and_title() {
+        let html = render_preprocessed(
+            "Ref[[footnote]]n[[/footnote]]\n\n[[div]][[footnoteblock]][[/div]]",
+        );
+        assert_eq!(
+            html,
+            concat!(
+                "<p>Ref<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p>",
+                "<div><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",
+                "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n</div></div></div>",
+            )
+        );
+
+        let html = render_preprocessed(
+            "Text[[footnote]]One[[/footnote]].\n\n|| [[footnoteblock]] ||",
+        );
+        assert!(html.ends_with("</div><br />\n||"), "{html}");
+
+        let html = render_preprocessed(
+            "Text[[footnote]]One[[/footnote]]. Before [[footnoteblock title=\"Notes\"]] after.",
+        );
+        assert!(html.ends_with("</div><br />\nafter."), "{html}");
+
+        let html =
+            render_preprocessed("A[[footnote]]1[[/footnote]]\n\n  [[footnoteblock]]");
+        assert!(
+            html.contains("</p><br />\n<div class=\"footnotes-footer\">"),
+            "{html}",
+        );
+
+        let html = render_preprocessed(
+            "A[[footnote]]1[[/footnote]]\n\n[[footnoteblock]]  \nAfter",
+        );
+        assert!(html.ends_with("</div><br />\n<br />\nAfter"), "{html}");
+
+        let html = render_preprocessed(
+            "A[[footnote]]1[[/footnote]]\n\n[[footnoteblock title=\"   \"]]",
+        );
+        assert!(html.contains("<div class=\"title\"></div>"), "{html}");
+    }
+
+    #[test]
+    fn wave46_refcorr134_math_opaque_suppression_and_mathinline_footnotes() {
+        for source in [
+            "[[math]]\nx + [[date 0]]\n[[/math]]",
+            "[[math]]\n[[code]]\nx\n[[/code]]\n[[/math]]",
+            "[[math]]\n[[html]]\n<b>x</b>\n[[/html]]\n[[/math]]",
+            "[[math]]\nx + [[iframe http://example.com width=\"100\"]]\n[[/math]]",
+            "[[math]]\nx + @@raw@@\n[[/math]]",
+            "[[math]]\nx + ``rawold``\n[[/math]]",
+        ] {
+            assert_eq!(
+                render_preprocessed(source),
+                "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\"></div>",
+                "{source}",
+            );
+        }
+
+        let combined = render_preprocessed(
+            "[[math]]\n[[code]]\nx\n[[/code]]\n[[/math]]\n\n[[math]]\n[[html]]\n<b>x</b>\n[[/html]]\n[[/math]]\n\n[[math]]\nx + [[iframe http://example.com width=\"100\"]]\n[[/math]]",
+        );
+        assert_eq!(
+            combined,
+            concat!(
+                "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\"></div>\n",
+                "<span class=\"equation-number\">(2)</span>\n<div class=\"math-equation\" id=\"equation-2\"></div>\n",
+                "<span class=\"equation-number\">(3)</span>\n<div class=\"math-equation\" id=\"equation-3\"></div>",
+            ),
+        );
+
+        assert_eq!(
+            render_preprocessed("[[$ [[footnote]]only fn[[/footnote]] $]]"),
+            concat!(
+                "<p><span class=\"math-inline\">$$</span></p>",
+                "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",
+                "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. only fn</div></div>",
+            ),
+        );
+
+        assert_eq!(
+            render_preprocessed(
+                "Real[[footnote]]a[[/footnote]] [[$ [[footnote]]b[[/footnote]] $]]"
+            ),
+            concat!(
+                "<p>Real<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup> <span class=\"math-inline\">$$</span></p>",
+                "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",
+                "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. a</div>",
+                "<div class=\"footnote-footer\" id=\"footnote-2\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-2')\">2</a>. b</div></div>",
+            ),
+        );
+
+        assert_eq!(
+            render_preprocessed(
+                "[[$ [[span]] [[footnote]]span only[[/footnote]] [[/span]] $]]"
+            ),
+            concat!(
+                "<p><span class=\"math-inline\">$$</span></p>",
+                "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",
+                "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. span only</div></div>",
+            ),
+        );
+
+        assert_eq!(
+            render_preprocessed(
+                "[[$ [http://example.com text [[footnote]]url only[[/footnote]]] $]]"
+            ),
+            concat!(
+                "<p><span class=\"math-inline\">$$</span></p>",
+                "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",
+                "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. url only</div></div>",
+            ),
+        );
+
+        assert_eq!(
+            render_preprocessed("[[$ [[span]]x[[/span]] $]]"),
+            "<p><span class=\"math-inline\">$$</span></p>",
+        );
     }
 }

@@ -24,7 +24,8 @@ use super::{
     is_ascii_separator,
 };
 use crate::parsing::inline_scope::{
-    WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE,
+    WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE, WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+    WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE,
 };
 use crate::parsing::strip_newlines;
 use crate::tree::{AnchorTarget, PartialElement};
@@ -38,6 +39,29 @@ pub const BLOCK_ANCHOR: BlockRule = BlockRule {
     accepts_newlines_outside_body: false,
     parse_fn,
 };
+
+fn wikidot_immediately_after_explicit_list(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let ends = parser.wikidot_explicit_list_ends_between(0, opener_start);
+    let Some(&last_end) = ends.last() else {
+        return false;
+    };
+    let Some(gap) = source.get(last_end..opener_start) else {
+        return false;
+    };
+    let mut newlines = 0usize;
+    for byte in gap.bytes() {
+        match byte {
+            b'\n' => newlines += 1,
+            b' ' | b'\t' | b'\r' => {}
+            _ => return false,
+        }
+    }
+    newlines <= 1
+}
 
 fn anchor_closers_eaten_by_code_token(parser: &Parser<'_, '_>, from: usize) -> bool {
     let source = parser.full_text().inner();
@@ -153,8 +177,13 @@ fn parse_fn<'r, 't>(
 
     if legacy && name.eq_ignore_ascii_case("a") {
         let mut attributes = attributes;
+        let after_explicit_list =
+            flag_score && wikidot_immediately_after_explicit_list(parser, opener_start);
         if flag_score {
             attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, cow!(""));
+            if after_explicit_list {
+                attributes.insert(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE, cow!(""));
+            }
             let starts_next_physical_line = matches!(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak
@@ -196,6 +225,24 @@ fn parse_fn<'r, 't>(
                 });
             if leading_separator {
                 return ok!(Elements::Multiple(vec![text!(" "), anchor]));
+            }
+        }
+        if after_explicit_list {
+            let starts_with_blank_line = parser.current().token == Token::ParagraphBreak
+                || (parser.current().token == Token::Whitespace
+                    && parser
+                        .look_ahead(0)
+                        .is_some_and(|token| token.token == Token::ParagraphBreak));
+            if starts_with_blank_line {
+                if parser.current().token == Token::Whitespace {
+                    parser.step()?;
+                }
+                while matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    parser.step()?;
+                }
             }
         }
         return ok!(anchor);

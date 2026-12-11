@@ -608,6 +608,7 @@ impl<'t> ParagraphStack<'t> {
                 Some(Element::Container(container))
                     if container.ctype() == ContainerType::Paragraph
                         && !paragraph_is_only_quote_residue(container)
+                        && !paragraph_is_only_inline_scope_open(container)
             )
             && let Some(Element::Container(container)) = self.finished.pop()
         {
@@ -3469,6 +3470,25 @@ impl<'t> ParagraphStack<'t> {
 
         self.finished
     }
+}
+
+fn paragraph_is_only_inline_scope_open(paragraph: &Container<'_>) -> bool {
+    let mut saw_open = false;
+    for element in paragraph.elements() {
+        match element {
+            Element::Partial(
+                PartialElement::InlineSizeOpen(..)
+                | PartialElement::InlineSpanOpen(..)
+                | PartialElement::InlineAnchorOpen(..),
+            ) => {
+                saw_open = true;
+            }
+            Element::Text(text) if text.trim().is_empty() => {}
+            Element::LineBreak | Element::LineBreaks(_) => {}
+            _ => return false,
+        }
+    }
+    saw_open
 }
 
 fn paragraph_is_only_quote_residue(paragraph: &Container<'_>) -> bool {

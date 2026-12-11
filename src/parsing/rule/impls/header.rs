@@ -1101,7 +1101,7 @@ mod tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         for (source, expected) in [
-            ("+* \u{a0}", "<h1><span>&#160;</span></h1>"),
+            ("+* \u{a0}", "<h1><span>&nbsp;</span></h1>"),
             ("+* \u{2003}", "<h1><span>\u{2003}</span></h1>"),
             (
                 "+* \u{2003}\u{2003}",

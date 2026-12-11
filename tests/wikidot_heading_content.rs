@@ -449,7 +449,7 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-h1-notoc-nbsp",
             "+* \u{a0}",
-            "<h1><span>&#160;</span></h1>",
+            "<h1><span>&nbsp;</span></h1>",
         ),
         (
             "scout-heading-focus-h1-notoc-em-space",
@@ -464,7 +464,7 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-h2-notoc-nbsp",
             "++* \u{a0}",
-            "<h2><span>&#160;</span></h2>",
+            "<h2><span>&nbsp;</span></h2>",
         ),
         (
             "scout-heading-focus-h2-notoc-span-id",

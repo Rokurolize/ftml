@@ -19,7 +19,9 @@
  */
 
 use crate::preproc::typography::{
-    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+    WIKIDOT_RIGHT_GUILLEMET_SENTINEL, WIKIDOT_STRIPPED_FFFD_SENTINEL,
+    WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
 };
 
 pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
@@ -49,8 +51,17 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
     if start < s.len() {
         buffer.push_str(&s[start..]);
     }
-    if buffer[buffer_start..].contains('\u{a0}') {
-        let escaped = buffer[buffer_start..].replace('\u{a0}', "&nbsp;");
+    if buffer[buffer_start..].contains([
+        '\u{a0}',
+        WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+        WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+        WIKIDOT_STRIPPED_FFFD_SENTINEL,
+    ]) {
+        let escaped = buffer[buffer_start..]
+            .replace('\u{a0}', "&nbsp;")
+            .replace(WIKIDOT_LITERAL_EM_DASH_SENTINEL, "\u{2014}")
+            .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
+            .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
         buffer.truncate(buffer_start);
         buffer.push_str(&escaped);
     }
@@ -81,8 +92,17 @@ pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
     if start < s.len() {
         buffer.push_str(&s[start..]);
     }
-    if buffer[buffer_start..].contains('\u{a0}') {
-        let escaped = buffer[buffer_start..].replace('\u{a0}', "&nbsp;");
+    if buffer[buffer_start..].contains([
+        '\u{a0}',
+        WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+        WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+        WIKIDOT_STRIPPED_FFFD_SENTINEL,
+    ]) {
+        let escaped = buffer[buffer_start..]
+            .replace('\u{a0}', "&nbsp;")
+            .replace(WIKIDOT_LITERAL_EM_DASH_SENTINEL, "\u{2014}")
+            .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
+            .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
         buffer.truncate(buffer_start);
         buffer.push_str(&escaped);
     }
@@ -156,7 +176,10 @@ fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: 
             '\0' if !preserve_nul => " ",
             WIKIDOT_LEFT_GUILLEMET_SENTINEL => "&#171;",
             WIKIDOT_RIGHT_GUILLEMET_SENTINEL => "&#187;",
-            '\u{a0}' => "&#160;",
+            WIKIDOT_LITERAL_EM_DASH_SENTINEL => "\u{2014}",
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => "&#160;",
+            WIKIDOT_STRIPPED_FFFD_SENTINEL => "",
+            '\u{a0}' => "&nbsp;",
             '\u{2014}' => "&#8212;",
             '\u{2018}' => "&#8216;",
             '\u{2019}' => "&#8217;",
@@ -181,7 +204,20 @@ fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: 
 }
 
 pub fn escape_wikidot_attribute(buffer: &mut String, s: &str) {
+    let buffer_start = buffer.len();
     escape_with_apostrophe(buffer, s, "'");
+    if buffer[buffer_start..].contains([
+        WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+        WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+        WIKIDOT_STRIPPED_FFFD_SENTINEL,
+    ]) {
+        let escaped = buffer[buffer_start..]
+            .replace(WIKIDOT_LITERAL_EM_DASH_SENTINEL, "\u{2014}")
+            .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
+            .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
+        buffer.truncate(buffer_start);
+        buffer.push_str(&escaped);
+    }
 }
 
 pub fn escape_wikidot_iframe_attribute(buffer: &mut String, s: &str) {
@@ -219,7 +255,10 @@ fn escape_wikidot_text_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
             '\0' if !preserve_nul => " ",
             WIKIDOT_LEFT_GUILLEMET_SENTINEL => "&#171;",
             WIKIDOT_RIGHT_GUILLEMET_SENTINEL => "&#187;",
-            '\u{a0}' => "&#160;",
+            WIKIDOT_LITERAL_EM_DASH_SENTINEL => "\u{2014}",
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => "&#160;",
+            WIKIDOT_STRIPPED_FFFD_SENTINEL => "",
+            '\u{a0}' => "&nbsp;",
             '\u{2014}' => "&#8212;",
             '\u{2018}' => "&#8216;",
             '\u{2019}' => "&#8217;",
@@ -291,8 +330,10 @@ fn test() {
 
     test_wikidot_text!("", "");
     test_wikidot_text!("a", "a");
-    test_wikidot_text!("\u{a0}", "&#160;");
+    test_wikidot_text!("\u{a0}", "&nbsp;");
+    test_wikidot_text!("\u{fdd3}", "&#160;");
     test_wikidot_text!("\u{2014}", "&#8212;");
+    test_wikidot_text!("\u{fdd2}", "\u{2014}");
     test_wikidot_text!("\u{2018}", "&#8216;");
     test_wikidot_text!("\u{2019}", "&#8217;");
     test_wikidot_text!("\u{201c}", "&#8220;");

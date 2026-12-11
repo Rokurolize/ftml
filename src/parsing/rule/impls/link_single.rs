@@ -1409,33 +1409,11 @@ where
 }
 
 fn discard_wikidot_link_target_controls<'a>(value: Cow<'a, str>) -> Cow<'a, str> {
-    if !value
-        .chars()
-        .any(|ch| is_discarded_control(ch) && ch != '\u{b}')
-    {
-        return value;
-    }
-    Cow::Owned(
-        value
-            .chars()
-            .filter(|&ch| !is_discarded_control(ch) || ch == '\u{b}')
-            .collect(),
-    )
+    discard_wikidot_controls(value)
 }
 
 fn discard_wikidot_link_label_controls<'a>(value: Cow<'a, str>) -> Cow<'a, str> {
-    if !value
-        .chars()
-        .any(|ch| is_discarded_control(ch) && ch != '\u{b}' && ch != '\u{c}')
-    {
-        return value;
-    }
-    Cow::Owned(
-        value
-            .chars()
-            .filter(|&ch| !is_discarded_control(ch) || ch == '\u{b}' || ch == '\u{c}')
-            .collect(),
-    )
+    discard_wikidot_controls(value)
 }
 
 fn wikidot_interwiki_url(parser: &Parser<'_, '_>, url: &str) -> Option<String> {

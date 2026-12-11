@@ -77,7 +77,7 @@ const ORPHAN_LIST_ITEM_CASES: &[Case] = &[
     Case {
         name: "li-whitespace-control",
         source: "[[li]]\nalpha\tbeta gamma\n[[/li]]",
-        html: "<p>[[li]]<br />\nalpha beta&#160;gamma<br />\n[[/li]]</p>",
+        html: "<p>[[li]]<br />\nalpha beta&nbsp;gamma<br />\n[[/li]]</p>",
         text: "[[li]]\nalpha beta gamma\n[[/li]]",
         expect_errors: true,
     },
@@ -229,7 +229,7 @@ const LIST_CASES: &[Case] = &[
     Case {
         name: "whitespace-control",
         source: "[[%t%]]\nalpha\tbeta gamma\n[[/%t%]]",
-        html: "<%t%>\n<li style=\"list-style: none\">alpha beta&#160;gamma</li>\n</%t%><br />\n",
+        html: "<%t%>\n<li style=\"list-style: none\">alpha beta&nbsp;gamma</li>\n</%t%><br />\n",
         text: "alpha beta gamma",
         expect_errors: false,
     },

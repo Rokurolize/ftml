@@ -448,7 +448,7 @@ mod tests {
             (
                 "nonbreaking spaces stay inside",
                 "x [[a]]\u{a0}two\u{a0}[[/a]]y",
-                "<p>x <a href=\"\">&#160;two&#160;</a>y</p>",
+                "<p>x <a href=\"\">&nbsp;two&nbsp;</a>y</p>",
             ),
             (
                 "tab",

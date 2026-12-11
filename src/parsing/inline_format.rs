@@ -1245,7 +1245,9 @@ fn substitute_number_unit_spaces<'t>(elements: &mut [Element<'t>]) {
                     for position in local {
                         debug_assert_eq!(text.as_bytes()[position], b' ');
                         substituted.push_str(&text[last..position]);
-                        substituted.push('\u{a0}');
+                        substituted.push(
+                            crate::preproc::typography::WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+                        );
                         last = position + 1;
                     }
                     substituted.push_str(&text[last..]);

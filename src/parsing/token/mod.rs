@@ -305,6 +305,7 @@ impl Token {
             | Rule::url_pair_inner_byte
             | Rule::url_pair_post_byte
             | Rule::url_trailing_format_pair
+            | Rule::url_trailing_del
             | Rule::leading_at_span
             | Rule::url_dash_body
             | Rule::leading_host_char

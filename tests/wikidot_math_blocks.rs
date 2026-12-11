@@ -58,7 +58,7 @@ fn complete_v7_math_family_matches_live_dom_and_recovery() {
             concat!(
                 "<span class=\"equation-number\">(1)</span>\n",
                 "<div class=\"math-equation\" id=\"equation-1\">",
-                "\\begin{equation} alpha beta&#160;gamma \\end{equation}</div>",
+                "\\begin{equation} alpha beta&nbsp;gamma \\end{equation}</div>",
             ),
         ),
         (

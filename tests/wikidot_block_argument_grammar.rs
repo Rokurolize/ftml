@@ -104,7 +104,7 @@ fn wikidot_missing_user_suffix_remains_inside_the_error_span() {
         render_wikidot_with_missing_user("[[user v7ws=\"alpha\tbeta\u{00a0}gamma\"]]",),
         concat!(
             r#"<p><span class="error-inline"><em>v7ws=&quot;alpha beta"#,
-            "&#160;",
+            "&nbsp;",
             r#"gamma&quot;</em>"#,
             " does not match any existing user name</span></p>",
         ),

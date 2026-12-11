@@ -268,14 +268,31 @@ pub fn normalize_href<'a>(url: &'a str, extra: Option<&'a str>) -> Cow<'a, str> 
 }
 
 pub(crate) fn percent_encode_non_ascii(value: &str) -> Cow<'_, str> {
-    if value.is_ascii() {
+    use crate::preproc::typography::{
+        WIKIDOT_LITERAL_EM_DASH_SENTINEL, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+    };
+
+    if value.bytes().all(|byte| byte < 0x7f) {
         return Cow::Borrowed(value);
     }
 
+    let normalized: Cow<'_, str> = if value.contains([
+        WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+        WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+    ]) {
+        Cow::Owned(
+            value
+                .replace(WIKIDOT_LITERAL_EM_DASH_SENTINEL, "\u{2014}")
+                .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "\u{a0}"),
+        )
+    } else {
+        Cow::Borrowed(value)
+    };
+
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii() {
+    let mut encoded = String::with_capacity(normalized.len());
+    for byte in normalized.bytes() {
+        if byte < 0x7f {
             encoded.push(char::from(byte));
         } else {
             encoded.push('%');

@@ -878,7 +878,7 @@ pub(crate) fn wikidot_dash_split_bold_pair_end(
         }
         let byte = bytes[cursor];
         if byte.is_ascii_whitespace()
-            || matches!(byte, b'"' | b'\'' | b'|' | b'[' | b']' | 0x1b | 0x7f)
+            || matches!(byte, b'"' | b'\'' | b'|' | b'[' | b']' | 0x1b)
             || has(bytes, cursor, b">@")
             || has(bytes, cursor, b"@@")
             || is_discarded_control(byte)
@@ -913,6 +913,38 @@ pub(crate) fn wikidot_dash_split_bold_pair_end(
 
 pub(crate) fn wikidot_trailing_format_pair(bytes: &[u8], start: usize) -> bool {
     wikidot_trailing_format_pair_end(bytes, start).is_some()
+}
+
+fn wikidot_trailing_del(bytes: &[u8], start: usize) -> bool {
+    if bytes.get(start) != Some(&0x7f) {
+        return false;
+    }
+    let mut probe = start + 1;
+    while let Some(byte) = bytes.get(probe).copied() {
+        if is_wikidot_url_terminal_byte(byte) {
+            return false;
+        }
+        if matches!(
+            byte,
+            b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'' | b'|' | b'[' | b']' | 0x1b
+        ) || has(bytes, probe, b"@@")
+            || has(bytes, probe, b">@")
+        {
+            return true;
+        }
+        if !byte.is_ascii() {
+            let Some(ch) = char_at(bytes, probe) else {
+                return true;
+            };
+            if ch.is_whitespace() {
+                return true;
+            }
+            probe += ch.len_utf8();
+        } else {
+            probe += 1;
+        }
+    }
+    true
 }
 
 pub(crate) fn wikidot_trailing_format_pair_end(
@@ -1015,6 +1047,7 @@ fn scan_url_body_impl(
         }
         if wikidot_dash_split_bold_pair_end(bytes, end).is_some()
             || wikidot_trailing_format_pair(bytes, end)
+            || wikidot_trailing_del(bytes, end)
         {
             break;
         }
@@ -1027,7 +1060,7 @@ fn scan_url_body_impl(
         if delimiter
             || character.is_whitespace()
             || is_discarded_control(bytes[end])
-            || matches!(bytes[end], 0x1b | 0x7f)
+            || bytes[end] == 0x1b
             || is_url_terminal_backslash(bytes, end)
             || has(bytes, end, b">@")
             || has(bytes, end, b"@@")

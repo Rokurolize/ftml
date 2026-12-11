@@ -2668,6 +2668,7 @@ fn build_blockquote_element(
     };
 
     let tail_fused_list = quote_tail_is_fused_explicit_list(&list);
+    let tail_bare_explicit_list = quote_tail_is_bare_explicit_list(&list);
     let mut keep_trailing_break = false;
     let mut residual_chunk = false;
     let mut open_quote_anchor = false;
@@ -2799,6 +2800,8 @@ fn build_blockquote_element(
         elements = wrap_wikidot_orphan_quote_list_items(elements);
         if tail_fused_list {
             elements = unwrap_all_quote_paragraphs(elements);
+        } else if tail_bare_explicit_list {
+            elements = unwrap_lead_paragraph_before_tail_explicit_list(elements);
         }
         if residual_chunk {
             elements = unwrap_residual_run_paragraphs(elements);
@@ -2913,6 +2916,61 @@ fn unwrap_all_quote_paragraphs(elements: Vec<Element<'_>>) -> Vec<Element<'_>> {
         }
     }
     output
+}
+
+fn quote_tail_is_bare_explicit_list(list: &[DepthItem<(), NativeQuoteRow<'_>>]) -> bool {
+    let Some(DepthItem::Item(last_row)) = list.last() else {
+        return false;
+    };
+    if !last_row.tail.keep_trailing_break
+        || !matches!(
+            last_row.elements.first(),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        )
+    {
+        return false;
+    }
+    matches!(
+        list.get(list.len().saturating_sub(2)),
+        Some(DepthItem::Item(prev)) if !prev.kind.is_empty_spaced()
+    )
+}
+
+fn unwrap_lead_paragraph_before_tail_explicit_list(
+    mut elements: Vec<Element<'_>>,
+) -> Vec<Element<'_>> {
+    let Some(list_idx) = elements.iter().rposition(|element| {
+        matches!(
+            element,
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            }
+        )
+    }) else {
+        return elements;
+    };
+    if list_idx == 0 {
+        return elements;
+    }
+    let is_lead_paragraph = matches!(
+        &elements[list_idx - 1],
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph
+                && matches!(container.elements().last(), Some(Element::LineBreak))
+    );
+    if !is_lead_paragraph {
+        return elements;
+    }
+    if let Element::Container(mut container) = elements.remove(list_idx - 1) {
+        let mut inner = Vec::new();
+        std::mem::swap(&mut inner, container.elements_mut());
+        elements.splice(list_idx - 1..list_idx - 1, inner);
+    }
+    elements
 }
 
 fn row_has_residual_div(row: &NativeQuoteRow<'_>) -> bool {
@@ -3846,7 +3904,9 @@ fn push_native_quote_row<'t>(
     // only continues the inline run keeps the break instead: a plain text row,
     // a format continuation (`> __x`), or a fused/wrapped inline scope. An
     // explicit `[[ul]]`/`[[ol]]` row keeps it as well even though it is a
-    // block: live renders `> a` + `> [[ul]]` as `<p>a<br></p><ul>…</ul>`.
+    // block: live renders `> a` + `> [[ul]]` + `> c` as `<p>a<br></p><ul>…</ul>c`,
+    // while a quote-ending explicit list unwraps its leading `<p>lead<br /></p>`
+    // in `build_blockquote_element`.
     let block_row = wikidot && quote_row_opens_block(&row.elements);
     let explicit_list_row = wikidot
         && row.elements.iter().any(|element| {
@@ -4847,6 +4907,43 @@ mod tests {
         assert_eq!(
             render(">> [[div]]\n>> hello\n> unrelated"),
             "<blockquote><blockquote><p>[[div]]<br />\nhello</p></blockquote><p>unrelated</p></blockquote>",
+        );
+    }
+
+    #[test]
+    fn wikidot_blockquote_lead_before_tail_explicit_list_renders_bare() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("> lead\n> [[ul]]\n> [[li]]a[[/li]]\n> [[/ul]]\n\npara"),
+            "<blockquote>lead<br />\n<ul>\n<li>a</li>\n</ul><br /></blockquote><p>para</p>",
+        );
+        assert_eq!(
+            render("> lead\n> [[ol]]\n> [[li]]a[[/li]]\n> [[/ol]]\n\npara"),
+            "<blockquote>lead<br />\n<ol>\n<li>a</li>\n</ol><br /></blockquote><p>para</p>",
+        );
+        assert_eq!(
+            render("> lead\n> [[ul]]\n> [[li]]a[[/li]]\n> [[/ul]]"),
+            "<blockquote>lead<br />\n<ul>\n<li>a</li>\n</ul><br /></blockquote>",
+        );
+        assert_eq!(
+            render("> lead\n> [[ul]]\n> [[li]]a[[/li]]\n> [[/ul]]\n> after"),
+            "<blockquote><p>lead<br /></p><ul>\n<li>a</li>\n</ul>\nafter</blockquote>",
         );
     }
 }

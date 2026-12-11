@@ -1559,48 +1559,11 @@ fn try_consume_wikidot_div_scored_alias_head<'r, 't>(
 where
     'r: 't,
 {
-    let mut scan = parser.clone();
-    loop {
-        let skip = match scan.current().token {
-            Token::Whitespace => true,
-            Token::LineBreak | Token::ParagraphBreak
-                if body_start != BlockBodyStart::Inline =>
-            {
-                true
-            }
-            _ => false,
-        };
-        if !skip {
-            break;
-        }
-        if scan.step().is_err() {
-            return Ok(None);
-        }
-    }
-    if scan.current().token != Token::LeftBlock {
-        return Ok(None);
-    }
-    let gap_end = scan.clone();
-    let Ok(crate::parsing::rule::impls::block::BlockHeadName { name, in_head, .. }) =
-        scan.get_block_name(false)
+    let Some((gap_end, mut scan, block)) =
+        scan_wikidot_div_paired_scored_alias_head(parser, body_start)
     else {
         return Ok(None);
     };
-    let Some(base) = name.strip_suffix('_') else {
-        return Ok(None);
-    };
-    let block = if base.eq_ignore_ascii_case("span") {
-        &BLOCK_SPAN
-    } else if base.eq_ignore_ascii_case("a") {
-        &BLOCK_ANCHOR
-    } else {
-        return Ok(None);
-    };
-    if scan.get_head_map_wikidot(block, in_head).is_err()
-        || !scan.has_body_end_block(block)
-    {
-        return Ok(None);
-    }
     // When the outer `[[div ...]]` carries whitespace/attributes after `div`,
     // live Wikidot's `/\[\[div(_?)(\s.*?)?\]\] *\n/msi` rule scans across the
     // scored alias and the `[[/div]][[div ...]]\n` boundary into the sibling
@@ -1676,6 +1639,11 @@ where
                     sibling_body_start = next_start;
                 }
                 if sibling_body_start == BlockBodyStart::NextPhysicalLine
+                    && scan_wikidot_div_paired_scored_alias_head(
+                        &after_alias,
+                        sibling_body_start,
+                    )
+                    .is_none()
                     && wikidot_div_body_end_ahead(&after_alias, &BLOCK_DIV)
                 {
                     parser.update(&after_alias);
@@ -1698,6 +1666,56 @@ where
     }
     parser.update(&gap_end);
     Ok(Some(ScoredAliasDivHead::LiteralHead(literal)))
+}
+
+fn scan_wikidot_div_paired_scored_alias_head<'r, 't>(
+    parser: &Parser<'r, 't>,
+    body_start: BlockBodyStart,
+) -> Option<(Parser<'r, 't>, Parser<'r, 't>, &'static BlockRule)>
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    loop {
+        let skip = match scan.current().token {
+            Token::Whitespace => true,
+            Token::LineBreak | Token::ParagraphBreak
+                if body_start != BlockBodyStart::Inline =>
+            {
+                true
+            }
+            _ => false,
+        };
+        if !skip {
+            break;
+        }
+        if scan.step().is_err() {
+            return None;
+        }
+    }
+    if scan.current().token != Token::LeftBlock {
+        return None;
+    }
+    let gap_end = scan.clone();
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName { name, in_head, .. }) =
+        scan.get_block_name(false)
+    else {
+        return None;
+    };
+    let base = name.strip_suffix('_')?;
+    let block = if base.eq_ignore_ascii_case("span") {
+        &BLOCK_SPAN
+    } else if base.eq_ignore_ascii_case("a") {
+        &BLOCK_ANCHOR
+    } else {
+        return None;
+    };
+    if scan.get_head_map_wikidot(block, in_head).is_err()
+        || !scan.has_body_end_block(block)
+    {
+        return None;
+    }
+    Some((gap_end, scan, block))
 }
 
 fn wikidot_div_body_end_ahead<'r, 't>(
@@ -2987,19 +3005,6 @@ pub(crate) fn wikidot_div_head_attributes<'r, 't>(
     let mut attributes = arguments.take_wikidot_block_attribute_map(parser.settings());
     if parser.settings().layout.legacy() {
         super::super::arguments::retain_wikidot_html_attributes(&mut attributes);
-        let empty_unauthored_data: Vec<_> = attributes
-            .get()
-            .iter()
-            .filter(|(key, value)| {
-                key.starts_with("data-")
-                    && value.is_empty()
-                    && !arguments.has_authored_non_empty_data_value(key)
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in empty_unauthored_data {
-            attributes.remove(&key);
-        }
         if !attributes.get().contains_key("class")
             && let Some(class) = arguments.take_normalized_wikidot_class()
         {
@@ -3954,28 +3959,28 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_div_strips_explicitly_empty_data_attributes() {
+    fn wikidot_div_preserves_explicitly_empty_data_attributes() {
         assert_eq!(
             render("[[div data-x=\"\"]]\nhi\n[[/div]]", Layout::Wikidot),
-            "<div><p>hi</p></div>",
+            "<div data-x=\"\"><p>hi</p></div>",
         );
         assert_eq!(
             render("[[div_ data-x=\"\"]]\nhi\n[[/div]]", Layout::Wikidot),
-            "<div>hi</div>",
+            "<div data-x=\"\">hi</div>",
         );
         assert_eq!(
             render(
                 "[[div data-X=\"\" data-x=\"\"]]\nhi\n[[/div]]",
                 Layout::Wikidot,
             ),
-            "<div><p>hi</p></div>",
+            "<div data-x=\"\"><p>hi</p></div>",
         );
         assert_eq!(
             render(
                 "[[div data-x=\"\" data-y=\"1\"]]\nhi\n[[/div]]",
                 Layout::Wikidot,
             ),
-            "<div data-y=\"1\"><p>hi</p></div>",
+            "<div data-x=\"\" data-y=\"1\"><p>hi</p></div>",
         );
         assert_eq!(
             render("[[div data-x=\"   \"]]\nhi\n[[/div]]", Layout::Wikidot),
@@ -4044,5 +4049,125 @@ mod tests {
             html,
             "<div class=\"a\"><p>hello<br />\n[[/div_]]<br />\n[[div_ class=&quot;b&quot;]]<br />\nworld</p></div>",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr137_div_anchor_and_dotall_pairs() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let cases = [
+            (
+                "i243-w42-s7-25-anchor-before-close-div",
+                "[[div class=\"d1\"]]\n[[a_ href=\"/foo\"]]link1[[/a]]\n[[/div]]\n\n[[div_ class=\"d2\"]]\n[[a_ href=\"/bar\"]]link2[[/a]]\n[[/div]]",
+                "<p>[[div class=&quot;d1&quot;]]<a href=\"/foo\">link1</a>[<a href=\"/div]][[div_\">class=&quot;d2&quot;</a>]<a href=\"/bar\">link2</a>[[/div]]</p>",
+            ),
+            (
+                "i243-single-div-anchor-close",
+                "[[div class=\"d1\"]]\n[[a_ href=\"/foo\"]]link1[[/a]]\n[[/div]]",
+                "<p>[[div class=&quot;d1&quot;]]<a href=\"/foo\">link1</a>[[/div]]</p>",
+            ),
+            (
+                "i244-div-dotall-same-line-text",
+                "[[div_ class=\"a\"]]\n[[div class=\"b\"]]inline text\n[[/div]]\n[[/div]]",
+                "<div class=\"a\">[[div class=&quot;b&quot;]]inline text</div><br />\n[[/div]]",
+            ),
+            (
+                "ctrl-i243-anchor-before-open-div",
+                "[[a_ href=\"/foo\"]]link1[[/a]]\n[[div_ class=\"d2\"]]\nbody\n[[/div]]",
+                "<a href=\"/foo\">link1</a><div class=\"d2\">body</div>",
+            ),
+            (
+                "ctrl-i243-anchor-before-heading",
+                "[[a_ href=\"/foo\"]]link1[[/a]]\n+ Heading",
+                "<a href=\"/foo\">link1</a><h1 id=\"toc0\"><span>Heading</span></h1>",
+            ),
+            (
+                "ctrl-i243-refcorr99-scored-nested-in-div",
+                "[[div class=\"case-p06\"]]\n[[a_ href=\"/1\"]]a [[a href=\"/2\"]]b[[/a]] c[[/a]]\n[[/div]]",
+                "<p>[[div class=&quot;case-p06&quot;]]<a href=\"/1\">a</a> <a href=\"/2\">b</a> c<br />\n[[/div]]</p>",
+            ),
+            (
+                "ctrl-i244-refcorr123-adjacent-close-div",
+                "[[div class=\"a\"]]\n[[div class=\"b\"]][[/div]]\n[[/div]]",
+                "<div class=\"a\"><div class=\"b\"></div></div>",
+            ),
+            (
+                "ctrl-i244-normal-nested-divs",
+                "[[div_ class=\"a\"]]\n[[div class=\"b\"]]\nhi\n[[/div]]\n[[/div]]",
+                "<div class=\"a\"><div class=\"b\"><p>hi</p></div></div>",
+            ),
+        ];
+        for (id, raw_source, expected) in cases {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{id}");
+        }
+
+        // Verify block_pairs rejects inner [[div]] heads followed by a paired
+        // scored [[span_]]/[[a_]] so the enclosing [[div_]] pairs with the
+        // first [[/div]] rather than letting the inner div consume it (#244).
+        for (id, raw_source, first_closer_byte) in [
+            (
+                "i244-w42-s7-30-div-dotall-span-anchor",
+                "[[div_ class=\"a\"]]\n[[div class=\"b\"]]\n[[span_ class=\"s\"]]x[[/span]]\n[[a_ href=\"/y\"]]y[[/a]]\n[[/div]]\n[[/div]]",
+                91,
+            ),
+            (
+                "i244-div-dotall-span-only",
+                "[[div_ class=\"a\"]]\n[[div class=\"b\"]]\n[[span_ class=\"s\"]]x[[/span]]\n[[/div]]\n[[/div]]",
+                67,
+            ),
+        ] {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let pairs = crate::parsing::parser::block_pairs::compute_wikidot_block_pairs(
+                tokenization.tokens(),
+                &source,
+                &page_info,
+            );
+            assert_eq!(pairs.pairs().len(), 1, "{id}");
+            assert_eq!(pairs.pairs()[0].head_byte, 0, "{id}");
+            assert_eq!(pairs.pairs()[0].closer_byte, first_closer_byte, "{id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr127_div_empty_data_attributes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let cases = [
+            (
+                "i212-div-empty-data-attrs",
+                "[[div data-ok=\"\"]]\ntext1\n[[/div]]\n\n[[div data-ok=\"\"]]\n[[/div]]\n\n[[div class=\"\" id=\"\" style=\"\" role=\"\" type=\"\"]]\ntext2\n[[/div]]\n\n[[div class=\"\"]]\n[[/div]]\n\n[[div data-a=\"\" data-b=\"1\"]]\ntext3\n[[/div]]",
+                "<div data-ok=\"\"><p>text1</p></div>\n\n<div data-ok=\"\"></div>\n\n<div><p>text2</p></div>\n<div data-a=\"\" data-b=\"1\"><p>text3</p></div>",
+            ),
+            (
+                "i212-div-scored-empty-data",
+                "[[div_ data-ok=\"\"]]\n[[/div]]",
+                "<div data-ok=\"\"></div>",
+            ),
+            (
+                "i212-div-mixed-attrs-empty-data",
+                "[[div id=\"my id\" class=\"c1\" style=\"margin:0\" role=\"note\" type=\"t\" title=\"hi\" lang=\"en\" dir=\"rtl\" tabindex=\"0\" aria-label=\"lbl\" data-=\"empty\" data-ok=\"\"]]\ntext\n[[/div]]",
+                "<div id=\"u-my id\" class=\"c1\" style=\"margin:0\" role=\"note\" type=\"t\" data-=\"empty\" data-ok=\"\"><p>text</p></div>",
+            ),
+            (
+                "i212-ctrl-empty-standard-div-vanishes",
+                "[[div class=\"\" id=\"\" style=\"\" role=\"\" type=\"\"]]\n[[/div]]",
+                "",
+            ),
+        ];
+        for (id, raw_source, expected) in cases {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{id}");
+        }
     }
 }

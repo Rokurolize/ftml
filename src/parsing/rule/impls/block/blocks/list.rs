@@ -150,6 +150,33 @@ fn parse_list_block<'r, 't>(
     result
 }
 
+thread_local! {
+    static WIKIDOT_EXPLICIT_LIST_SCORED_STACK: std::cell::RefCell<Vec<bool>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct WikidotExplicitListScoredGuard;
+
+impl WikidotExplicitListScoredGuard {
+    fn push(scored: bool) -> Self {
+        WIKIDOT_EXPLICIT_LIST_SCORED_STACK.with(|stack| stack.borrow_mut().push(scored));
+        Self
+    }
+}
+
+impl Drop for WikidotExplicitListScoredGuard {
+    fn drop(&mut self) {
+        WIKIDOT_EXPLICIT_LIST_SCORED_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+fn wikidot_current_explicit_list_is_scored() -> bool {
+    WIKIDOT_EXPLICIT_LIST_SCORED_STACK
+        .with(|stack| stack.borrow().last().copied().unwrap_or(false))
+}
+
 fn parse_list_block_impl<'r, 't>(
     (block_rule, list_type): (&BlockRule, ListType),
     parser: &mut Parser<'r, 't>,
@@ -301,6 +328,8 @@ fn parse_list_block_impl<'r, 't>(
                 || (is_list_container
                     && parser.has_li_close_before_list_close(depth).is_some())
         });
+    let _scored_list_guard =
+        wikidot.then(|| WikidotExplicitListScoredGuard::push(flag_score));
     let prev_never_close_cross =
         never_close.then(|| parser.set_wikidot_li_cross_list_close(true));
     let body = if quote_context_body {
@@ -729,6 +758,12 @@ fn parse_list_block_impl<'r, 't>(
     {
         item_elements.push(Element::LineBreak);
     }
+    if wikidot && matches!(items.last(), Some(ListItem::Elements { .. })) {
+        strip_wikidot_blank_after_literal_li_close(
+            &mut literal_elements,
+            &parser.full_text().inner()[opener_start..list_end],
+        );
+    }
     push_literal_list_item(&mut items, &mut literal_elements, literal_item_options);
 
     if wikidot && !flag_score && !cross_keep_empty {
@@ -908,12 +943,22 @@ fn parse_list_block_impl<'r, 't>(
         && flag_score
         && !parser.body_end_boundary_accepts("note")
         && !parser.body_end_boundary_accepts("collapsible")
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_size_body()
     {
         for &idx in &partial_item_indices {
             if let Some(ListItem::Elements { elements, .. }) = items.get_mut(idx) {
                 unwrap_wikidot_scored_li_paragraphs(elements);
             }
         }
+    }
+
+    if wikidot && flag_score {
+        restore_wikidot_pipe_table_swallowed_literal_li_tail(
+            &mut items,
+            &parser.full_text().inner()[opener_start..list_end],
+            content_follows,
+        );
     }
 
     let mut element = Element::List {
@@ -2792,16 +2837,136 @@ fn strip_first_literal_li_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     false
 }
 
-fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
-    elements: &mut [Element<'t>],
-    source: &str,
-    closed_by_li: bool,
+fn strip_wikidot_blank_after_literal_li_close(
+    elements: &mut Vec<Element<'_>>,
+    list_source: &str,
 ) {
-    let scored_flags = wikidot_top_level_nested_list_scored_flags(source);
-    if !scored_flags.iter().any(|&scored| scored) {
+    let lower = list_source.to_ascii_lowercase();
+    let has_blank_after_li_close = lower.match_indices("[[/li]]").any(|(pos, _)| {
+        let rest = &list_source[pos + "[[/li]]".len()..];
+        let Some(after_nl) = rest.strip_prefix('\n') else {
+            return false;
+        };
+        after_nl
+            .trim_start_matches([' ', '\t', '\r'])
+            .starts_with('\n')
+    });
+    if !has_blank_after_li_close {
         return;
     }
-    let mut list_index = 0usize;
+    let mut index = 0usize;
+    while index < elements.len() {
+        if !matches!(elements[index], Element::Text(_)) {
+            index += 1;
+            continue;
+        }
+        let mut run_end = index;
+        let mut combined = String::new();
+        while run_end < elements.len() {
+            if let Element::Text(text) = &elements[run_end] {
+                combined.push_str(text);
+                run_end += 1;
+            } else {
+                break;
+            }
+        }
+        if combined.to_ascii_lowercase().ends_with("[[/li]]")
+            && run_end < elements.len()
+            && matches!(
+                elements[run_end],
+                Element::LineBreak | Element::LineBreaks(_)
+            )
+            && elements[run_end + 1..]
+                .iter()
+                .any(|element| !element.is_whitespace())
+        {
+            elements.remove(run_end);
+        }
+        index = run_end;
+    }
+}
+
+fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
+    items: &mut [ListItem<'t>],
+    list_source: &str,
+    content_follows: bool,
+) {
+    let Some(ListItem::Elements {
+        elements: item_elements,
+        ..
+    }) = items.last_mut()
+    else {
+        return;
+    };
+    if !matches!(
+        item_elements.last(),
+        Some(Element::Table(table)) if table.table_type == TableType::Simple
+    ) {
+        return;
+    }
+    let lower = list_source.to_ascii_lowercase();
+    let Some(close_pos) = lower.rfind("[[/li]]") else {
+        return;
+    };
+    let before_close = list_source[..close_pos].trim_end_matches([' ', '\t', '\r', '\n']);
+    let last_line_before = before_close.rsplit('\n').next().unwrap_or("").trim();
+    if !(last_line_before.len() >= 4
+        && last_line_before.starts_with("||")
+        && last_line_before.ends_with("||"))
+    {
+        return;
+    }
+    let mut tail =
+        list_source[close_pos + "[[/li]]".len()..].trim_matches([' ', '\t', '\r', '\n']);
+    let tail_lower_trim = tail.to_ascii_lowercase();
+    if tail_lower_trim.ends_with("[[/ol]]") || tail_lower_trim.ends_with("[[/ul]]") {
+        tail = tail[..tail.len() - 7].trim_end_matches([' ', '\t', '\r', '\n']);
+    }
+    if tail.is_empty() {
+        return;
+    }
+    let tail_lower = tail.to_ascii_lowercase();
+    let Some(after_li) = tail_lower.strip_prefix("[[li") else {
+        return;
+    };
+    let Some(&next_byte) = after_li.as_bytes().first() else {
+        return;
+    };
+    if !matches!(next_byte, b']' | b'_' | b' ' | b'\t') {
+        return;
+    }
+    let is_scored_li = next_byte == b'_';
+    if !is_scored_li && tail_lower.contains("[[/li]]") {
+        return;
+    }
+    let mut tail_elements = Vec::new();
+    for (line_idx, line) in tail.split('\n').enumerate() {
+        if line_idx > 0 {
+            tail_elements.push(Element::LineBreak);
+        }
+        let cleaned = line.trim_end_matches([' ', '\t', '\r']);
+        if !cleaned.is_empty() {
+            tail_elements.push(Element::Text(Cow::Owned(cleaned.to_owned())));
+        }
+    }
+    if tail_elements.is_empty() {
+        return;
+    }
+    if content_follows {
+        item_elements.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            tail_elements,
+            AttributeMap::new(),
+        )));
+    } else {
+        item_elements.extend(tail_elements);
+    }
+}
+
+fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
+    elements: &mut Vec<Element<'t>>,
+    closed_by_li: bool,
+) {
     let mut stripped = false;
     for element in elements.iter_mut() {
         if let Element::List {
@@ -2810,9 +2975,7 @@ fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
             ..
         } = element
         {
-            let is_scored = scored_flags.get(list_index).copied().unwrap_or(false);
-            list_index += 1;
-            if !is_scored || items.len() != 1 {
+            if items.len() != 1 {
                 continue;
             }
             if let Some(ListItem::Elements {
@@ -2829,14 +2992,16 @@ fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
             }
         }
     }
-    if stripped
-        && closed_by_li
-        && let Some(Element::Container(container)) = elements.last_mut()
-        && container.ctype() == ContainerType::Blockquote
-    {
-        container
-            .elements_mut()
-            .push(Element::Text(Cow::Borrowed("[[/li]]")));
+    if stripped && closed_by_li {
+        if let Some(Element::Container(container)) = elements.last_mut()
+            && container.ctype() == ContainerType::Blockquote
+        {
+            container
+                .elements_mut()
+                .push(Element::Text(Cow::Borrowed("[[/li]]")));
+        } else {
+            elements.push(Element::Text(Cow::Borrowed("[[/li]]")));
+        }
     }
 }
 
@@ -3179,6 +3344,9 @@ fn parse_list_item<'r, 't>(
                 quoted_li_close_hoisted: parser
                     .peek_wikidot_quote_boundary_quoted_li_close(),
                 leading_space_break,
+                in_scored_list: wikidot_current_explicit_list_is_scored(),
+                in_span: parser.in_wikidot_span_body(),
+                in_size: parser.in_wikidot_size_body(),
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -3188,7 +3356,6 @@ fn parse_list_item<'r, 't>(
         strip_wikidot_break_before_scored_nested_list(&mut elements, source);
         reconcile_wikidot_nested_scored_literal_li_close(
             &mut elements,
-            source,
             !terminated_at_cross_close,
         );
         // NL81 (E, all-linebreaks-body): no content survived inside the
@@ -4543,6 +4710,9 @@ struct LiSegmentFlags {
     suppress_trail: bool,
     quoted_li_close_hoisted: bool,
     leading_space_break: bool,
+    in_scored_list: bool,
+    in_span: bool,
+    in_size: bool,
 }
 
 fn wikidot_li_source_has_leading_space_break(source: &str) -> bool {
@@ -4693,7 +4863,10 @@ fn assemble_wikidot_li_segments<'t>(
         if index > 0 && index < last_index && wikidot_li_segment_is_blank(&segment) {
             continue;
         }
-        if segment_is_inline_content(&segment)
+        if !flags.in_span
+            && !flags.in_size
+            && !flags.in_scored_list
+            && segment_is_inline_content(&segment)
             && segment_starts_with_literal_li(&segment)
             && let Some(prev) = kept.last_mut()
             && segment_is_inline_content(prev)
@@ -4760,6 +4933,16 @@ fn assemble_wikidot_li_segments<'t>(
             elements.push(Element::Text(std::borrow::Cow::Borrowed("")));
         }
         if wrapped {
+            if flags.in_size
+                && !flags.in_span
+                && !matches!(
+                    elements.as_slice(),
+                    [.., Element::LineBreak, Element::LineBreak]
+                )
+            {
+                elements.push(Element::LineBreak);
+                elements.push(Element::LineBreak);
+            }
             elements.push(Element::Container(Container::new(
                 ContainerType::Paragraph,
                 segment,
@@ -5369,6 +5552,9 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                 quoted_li_close_hoisted: parser
                     .peek_wikidot_quote_boundary_quoted_li_close(),
                 leading_space_break: false,
+                in_scored_list: wikidot_current_explicit_list_is_scored(),
+                in_span: parser.in_wikidot_span_body(),
+                in_size: parser.in_wikidot_size_body(),
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -6579,6 +6765,115 @@ Alpha
                 "[[table]]\n[[row]][[cell]]\nlead\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
             ),
             "<table>\n<tr>\n<td>lead<br />\n<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr157_pipe_table_literal_li_nested_close_and_blank_parity() {
+        // #305: literal unclosed `[[li]]`/`[[li_]]` after pipe-table `[[/li]]`
+        // inside scored `[[ol_]]`/`[[ul_]]` stays bare at EOF and wraps in `<p>`
+        // when prose follows the list.
+        assert_eq!(
+            render_wikidot("[[ol_]]\n[[li]]a\n||b||c||\n[[/li]]\n\n[[li]] \nd\n[[/ol]]"),
+            "<ol>\n<li>a<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n<td>c</td>\n</tr>\n</table>[[li]]<br />\nd</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[ol_]]\n[[li]]a\n||b||c||\n[[/li]]\n[[li]] \nd\n[[/ol]]"),
+            "<ol>\n<li>a<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n<td>c</td>\n</tr>\n</table>[[li]]<br />\nd</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]]a\n||b||c||\n[[/li]]\n[[li_]] x\n[[/ul]]\ntail"
+            ),
+            "<ul>\n<li>a<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n<td>c</td>\n</tr>\n</table>\n<p>[[li_]] x</p>\n</li>\n</ul>\ntail",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]]a\n||b||c||\n[[/li]]\n\n[[li_]] x\n[[/ul]]\ntail"
+            ),
+            "<ul>\n<li>a<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n<td>c</td>\n</tr>\n</table>\n<p>[[li_]] x</p>\n</li>\n</ul>\ntail",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\n[[li]]a\n||b||c||\n[[/li]]\n[[li_]] x\n[[/ul]]"),
+            "<ul>\n<li>a<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n<td>c</td>\n</tr>\n</table>[[li_]] x</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a\n||b||c||\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>a<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n<td>c</td>\n</tr>\n</table></li>\n</ul><br />\n",
+        );
+
+        // #310: nested unscored `[[ul]]` with literal `[[li_]]b[[/li]]` closes
+        // the enclosing `[[li]]`, leaving the outer `[[/li]]` literal after `</ul>`.
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n[[ul]]\n[[li_]]b[[/li]]\n[[/ul]][[/li]]\n[[/ul]]"
+            ),
+            "<ul>\n<li>\n<ul>\n<li style=\"list-style: none\">[[li_]]b</li>\n</ul>\n[[/li]]</li>\n</ul><br />\n",
+        );
+
+        // #312: blank line after literal `[[/li]]` before unclosed `[[li]]` is consumed
+        // without emitting a spurious `<br />`.
+        assert_eq!(
+            render_wikidot(
+                "[[ol]]\n[[li]]a[[/li]]\n\n[[li_]]b[[/li]]\n\n[[li]] \nx\n[[/ol]]"
+            ),
+            "<ol>\n<li>a[[li_]]b[[/li]][[li]]<br />\nx</li>\n</ol><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ol]]\n[[li]]a[[/li]]\n\n[[li_]]b[[/li]]\n\n[[li]]c[[/li]]\n[[/ol]]"
+            ),
+            "<ol>\n<li>a[[li_]]b[[/li]]</li>\n<li>c</li>\n</ol><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr159_scored_inline_lead_and_size_span_nested_li_parity() {
+        // #303: scored root `[[ol_]]` joins preceding inline Size/Span/Anchor bare.
+        assert_eq!(
+            render_wikidot(
+                "@@ @<lead>@ @@  \n\n[[size 1.2em]]b[[/size]]  \n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]"
+            ),
+            "<span style=\"font-size:1.2em;\">b</span><ol>\n<li>a</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[span]]b[[/span]]\n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]"),
+            "<span>b</span><ol>\n<li>a</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"#x\"]]b[[/a]]\n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]"
+            ),
+            "<a href=\"#x\">b</a><ol>\n<li>a</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[size 1.2em]]b[[/size]]\n[[ol]]\n[[li]]a[[/li]]\n[[/ol]]"),
+            "<span style=\"font-size:1.2em;\">b</span><br />\n<ol>\n<li>a</li>\n</ol><br />\n",
+        );
+
+        // #311: `[[size]]`/`[[span]]` wrapping `[[ol]]` with `[[li]] \ny\n\n[[li]]a[[/li]]`
+        // keeps `<br /><br />` before `<p>`, while plain scored `[[ol_]]` glues `y[[li]]a`.
+        assert_eq!(
+            render_wikidot(
+                "[[size 120%]]\n\n[[ol]]\n[[li]] \ny\n\n[[li]]a[[/li]]\n[[/ol]] [[/size]]"
+            ),
+            "<ol>\n<li><span style=\"font-size:120%;\"><br />\ny<br />\n<br /></span>\n<p><span style=\"font-size:120%;\">[[li]]a</span></p>\n</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[span]]\n\n[[ol]]\n[[li]] \ny\n\n[[li]]a[[/li]]\n[[/ol]] [[/span]]"
+            ),
+            "<ol>\n<li><span><br />\ny<br />\n<br /></span>\n<p><span>[[li]]a</span></p>\n</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[size 120%]]\n\n[[ol]]\n[[li]] \ny\n\na[[/li]]\n[[/ol]] [[/size]]"
+            ),
+            "<ol>\n<li><span style=\"font-size:120%;\"><br />\ny<br />\n<br /></span>\n<p><span style=\"font-size:120%;\">a</span></p>\n</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[ol_]]\n[[li]] \ny\n\n[[li]]a[[/li]]\n[[/ol]]"),
+            "<ol>\n<li><br />\ny[[li]]a</li>\n</ol>",
         );
     }
 }

@@ -171,7 +171,7 @@ fn full_v7_collapsible_family_matches_saved_page_preview() {
     let whitespace = "[[collapsible]]\nalpha\tbeta gamma\n[[/collapsible]]";
     let (html, text, errors) = render(whitespace, Layout::Wikidot);
     assert!(errors.is_empty(), "{errors:#?}");
-    assert_eq!(html, default_collapsible("<p>alpha beta&#160;gamma</p>"));
+    assert_eq!(html, default_collapsible("<p>alpha beta&nbsp;gamma</p>"));
     assert_eq!(text, "alpha beta gamma");
 
     let boundary = concat!(

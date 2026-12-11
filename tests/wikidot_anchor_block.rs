@@ -43,7 +43,7 @@ fn wikidot_anchor_block_family_matches_live_boundaries() {
         (
             "anchor-whitespace-control",
             "[[anchor]]alpha\tbeta\u{a0}gamma[[/anchor]]",
-            "<p>[[anchor]]alpha beta&#160;gamma[[/anchor]]</p>",
+            "<p>[[anchor]]alpha beta&nbsp;gamma[[/anchor]]</p>",
         ),
         (
             "anchor-boundary",
@@ -142,7 +142,7 @@ fn wikidot_a_block_family_matches_live_grammar_with_safe_urls() {
         (
             "a-whitespace-control",
             "[[a]]alpha\tbeta\u{a0}gamma[[/a]]",
-            "<p><a href=\"\">alpha beta&#160;gamma</a></p>",
+            "<p><a href=\"\">alpha beta&nbsp;gamma</a></p>",
         ),
         (
             "a-boundary",

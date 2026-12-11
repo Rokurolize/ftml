@@ -85,7 +85,7 @@ fn wikidot_empty_heading_boundaries_and_negative_controls() {
         (
             "nbsp-kept",
             "+ \u{a0}\n",
-            "<h1 id=\"toc0\"><span>&#160;</span></h1>",
+            "<h1 id=\"toc0\"><span>&nbsp;</span></h1>",
         ),
     ] {
         assert_eq!(render_wikidot(source), expected, "{case_id}: {source:?}");

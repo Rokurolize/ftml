@@ -273,3 +273,6 @@ mod wikidot_aligned_image_inline;
 
 #[path = "wikidot_wave35_inlines_spans_tables.rs"]
 mod wikidot_wave35_inlines_spans_tables;
+
+#[path = "wikidot_unicode_entity_parity.rs"]
+mod wikidot_unicode_entity_parity;

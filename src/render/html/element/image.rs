@@ -218,16 +218,16 @@ fn render_image_element_wikidot(ctx: &mut HtmlContext, args: ImageRenderArgs<'_,
         let mut image = ctx.html().img();
         image.attr(attr!("src" => image_src.as_ref()));
         if let Some(title) = title {
-            image.attr_quoted("title", title);
+            image.attr_wikidot_attribute("title", title);
         }
         if let Some(style) = style {
-            image.attr_quoted("style", style);
+            image.attr_wikidot_attribute("style", style);
         }
         if let Some(authored_class) = get("class") {
             image.attr_quoted("class", authored_class);
         }
         if let Some(authored_alt) = get("alt") {
-            image.attr_quoted("alt", authored_alt);
+            image.attr_wikidot_attribute("alt", authored_alt);
         }
         if let Some(height) = height {
             image.attr_quoted("height", height);

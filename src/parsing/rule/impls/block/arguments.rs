@@ -142,7 +142,7 @@ fn normalize_wikidot_text_attribute_value<'t>(value: &Cow<'t, str>) -> Cow<'t, s
                 pending_space = true;
                 changed = true;
             }
-            '\0'..='\u{001F}' | '\u{007F}' => {
+            '\0'..='\u{001F}' => {
                 changed = true;
             }
             _ => {

@@ -760,7 +760,7 @@ mod tests {
                 crate::render::html::HtmlRender
                     .render(&tree, &page_info, &settings)
                     .body,
-                format!("<p>{}</p>", source.replace('\u{a0}', "&#160;")),
+                format!("<p>{}</p>", source.replace('\u{a0}', "&nbsp;")),
                 "{source:?}",
             );
         }

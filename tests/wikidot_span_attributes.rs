@@ -46,7 +46,7 @@ fn wikidot_scored_span_residual_opener_owns_the_root_paragraph() {
 #[test]
 fn batch1988_non_ascii_whitespace_only_attribute_values_are_preserved() {
     for (attribute, whitespace, rendered) in [
-        ("class", "\u{a0}", "&#160;"),
+        ("class", "\u{a0}", "&nbsp;"),
         ("data-x", "\u{3000}", "\u{3000}"),
     ] {
         let source = format!("[[span {attribute}=\"{whitespace}\"]]x[[/span]]");

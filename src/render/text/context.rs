@@ -247,10 +247,33 @@ where
     }
 
     pub fn push_str(&mut self, s: &str) {
+        use crate::preproc::typography::{
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+            WIKIDOT_RIGHT_GUILLEMET_SENTINEL, WIKIDOT_STRIPPED_FFFD_SENTINEL,
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+        };
+
         if self.invisible() {
             let chars = s.chars().count();
             for _ in 0..chars {
                 self.output.push(' ');
+            }
+        } else if s.contains([
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL,
+            WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+            WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+            WIKIDOT_STRIPPED_FFFD_SENTINEL,
+        ]) {
+            for ch in s.chars() {
+                match ch {
+                    WIKIDOT_LEFT_GUILLEMET_SENTINEL => self.output.push('«'),
+                    WIKIDOT_RIGHT_GUILLEMET_SENTINEL => self.output.push('»'),
+                    WIKIDOT_LITERAL_EM_DASH_SENTINEL => self.output.push('—'),
+                    WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => self.output.push('\u{a0}'),
+                    WIKIDOT_STRIPPED_FFFD_SENTINEL => {}
+                    _ => self.output.push(ch),
+                }
             }
         } else {
             self.output.push_str(s);

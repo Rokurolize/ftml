@@ -73,6 +73,9 @@ static NATIVE_LOW_DOUBLE_QUOTES: LazyLock<Replacer> =
 
 pub(crate) const WIKIDOT_LEFT_GUILLEMET_SENTINEL: char = '\u{fdd0}';
 pub(crate) const WIKIDOT_RIGHT_GUILLEMET_SENTINEL: char = '\u{fdd1}';
+pub(crate) const WIKIDOT_LITERAL_EM_DASH_SENTINEL: char = '\u{fdd2}';
+pub(crate) const WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL: char = '\u{fdd3}';
+pub(crate) const WIKIDOT_STRIPPED_FFFD_SENTINEL: char = '\u{fdd4}';
 pub(crate) const WIKIDOT_LEFT_GUILLEMET_SENTINEL_STR: &str = "\u{fdd0}";
 pub(crate) const WIKIDOT_RIGHT_GUILLEMET_SENTINEL_STR: &str = "\u{fdd1}";
 
@@ -1000,6 +1003,7 @@ fn replace_number_spaces(
     text: &mut String,
     protected: &[Range<usize>],
     digit_spaces: &[usize],
+    nbsp: char,
 ) -> bool {
     let mut spaces = Vec::new();
     for &space_index in digit_spaces {
@@ -1025,7 +1029,7 @@ fn replace_number_spaces(
     for space_index in spaces {
         crate::work::record_work(1);
         buffer.push_str(&text[last_copied..space_index]);
-        buffer.push('\u{a0}');
+        buffer.push(nbsp);
         last_copied = space_index + 1;
     }
     buffer.push_str(&text[last_copied..]);
@@ -1033,7 +1037,7 @@ fn replace_number_spaces(
     true
 }
 
-fn replace_unit_spaces(text: &mut String, protected: &[Range<usize>]) {
+fn replace_unit_spaces(text: &mut String, protected: &[Range<usize>], nbsp: char) {
     let mut buffer = String::with_capacity(text.len());
     let mut last_copied = 0;
 
@@ -1045,7 +1049,7 @@ fn replace_unit_spaces(text: &mut String, protected: &[Range<usize>]) {
             continue;
         }
         buffer.push_str(&text[last_copied..number.end()]);
-        buffer.push('\u{a0}');
+        buffer.push(nbsp);
         buffer.push_str(unit.as_str());
         last_copied = unit.end();
     }
@@ -1249,12 +1253,17 @@ fn substitute_wikidot_impl(text: &mut String, defer_conditionals: bool) {
         let mut protected_ranges = typography_protected_ranges(text, true);
         protected_ranges.extend(wikidot_url_boundary_space_ranges(text));
         protected_ranges = super::merge_sorted_ranges(protected_ranges);
-        if replace_number_spaces(text, &protected_ranges, &digit_spaces) {
+        if replace_number_spaces(
+            text,
+            &protected_ranges,
+            &digit_spaces,
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+        ) {
             protected_ranges = typography_protected_ranges(text, true);
             protected_ranges.extend(wikidot_url_boundary_space_ranges(text));
             protected_ranges = super::merge_sorted_ranges(protected_ranges);
         }
-        replace_unit_spaces(text, &protected_ranges);
+        replace_unit_spaces(text, &protected_ranges, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL);
     }
 
     if text.contains('.') {
@@ -2106,10 +2115,10 @@ const TEST_CASES: [(&str, &str); 39] = [
     ("... . . . ...", "… … …"),
     ("x... ...y. . . z", "x… …y… z"),
     ("<<French quotes>>", "\u{fdd0}French quotes\u{fdd1}"),
-    ("1 234 567", "1\u{a0}234\u{a0}567"),
-    ("12 kg", "12\u{a0}kg"),
-    ("12 m", "12\u{a0}m"),
-    ("12 Mpx", "12\u{a0}Mpx"),
+    ("1 234 567", "1\u{fdd3}234\u{fdd3}567"),
+    ("12 kg", "12\u{fdd3}kg"),
+    ("12 m", "12\u{fdd3}m"),
+    ("12 Mpx", "12\u{fdd3}Mpx"),
     ("12 foo", "12 foo"),
     ("12 kgx", "12 kgx"),
 ];
@@ -2192,6 +2201,7 @@ fn wikidot_typography_preserves_invalid_multiline_math_literal_bytes() {
 
     assert!(text.contains("mc^2 $]]"), "{text}");
     assert!(!text.contains("mc^2\u{00a0}$]]"), "{text}");
+    assert!(!text.contains("mc^2\u{fdd3}$]]"), "{text}");
 }
 
 #[test]
@@ -2206,7 +2216,7 @@ fn wikidot_unit_typography_skips_quoted_block_attributes() {
 
     crate::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
 
-    assert!(text.contains("NUMBER: 1\u{00a0}2"), "{text}");
+    assert!(text.contains("NUMBER: 1\u{fdd3}2"), "{text}");
     assert!(
         text.contains(r#"style ="padding: 0 2px; width: 75%;""#),
         "{text}",
@@ -2215,7 +2225,7 @@ fn wikidot_unit_typography_skips_quoted_block_attributes() {
         text.contains("style=\"padding: 0\u{00a0}2px; width: 75%;\""),
         "{text}",
     );
-    assert!(text.contains("PROSE: 0\u{00a0}2px"), "{text}");
+    assert!(text.contains("PROSE: 0\u{fdd3}2px"), "{text}");
 }
 
 #[test]
@@ -2231,7 +2241,7 @@ fn wikidot_unit_typography_keeps_local_link_label_separators() {
 
     assert!(text.contains("[/scp-536-fr/offset/0 V]"), "{text}");
     assert!(text.contains("[/other/12 M]"), "{text}");
-    assert!(text.contains("PROSE: 0\u{00a0}V"), "{text}");
+    assert!(text.contains("PROSE: 0\u{fdd3}V"), "{text}");
 }
 
 #[test]
@@ -2252,8 +2262,8 @@ fn wikidot_typography_skips_nested_quotes_in_block_attributes() {
         ),
         "{text}",
     );
-    assert!(text.contains("body 0\u{00a0}1px"), "{text}");
-    assert!(text.contains("hi 0\u{00a0}2px"), "{text}");
+    assert!(text.contains("body 0\u{fdd3}1px"), "{text}");
+    assert!(text.contains("hi 0\u{fdd3}2px"), "{text}");
 }
 
 #[test]
@@ -2276,7 +2286,7 @@ fn wikidot_typography_skips_starred_local_and_anchor_links() {
     );
     assert!(text.contains("[*/page-1 2 3 10 kg]"), "{text}");
     assert!(text.contains("[*#sec-1 2 b]"), "{text}");
-    assert!(text.contains("[*not-a-link-1\u{00a0}2\u{00a0}b]"), "{text}");
+    assert!(text.contains("[*not-a-link-1\u{fdd3}2\u{fdd3}b]"), "{text}");
 
     let render_wikidot = |input: &str| {
         use crate::prelude::PageInfo;
@@ -2383,7 +2393,7 @@ fn deferring_conditionals_holds_back_only_left_edge_runs() {
         ),
         (
             "[[iftags +a]]1 234[[/iftags]]",
-            "[[iftags +a]]1\u{a0}234[[/iftags]]",
+            "[[iftags +a]]1\u{fdd3}234[[/iftags]]",
         ),
     ];
     test_substitution(
@@ -2544,7 +2554,7 @@ fn typography_trigger_guards_keep_their_substitutions() {
         (",,low''", "„low”"),
         ("`single'", "‘single’"),
         ("wait...", "wait…"),
-        ("5 g", "5 g"),
+        ("5 g", "5\u{fdd3}g"),
     ] {
         let mut text = input.to_owned();
         substitute_wikidot(&mut text);
@@ -2564,7 +2574,7 @@ fn wikidot_head_value_ranges_keep_their_exact_ranges() {
 fn anchor_head_text_stays_out_of_typography() {
     let mut plain = "1 2".to_owned();
     crate::preproc::preprocess_for_layout(&mut plain, crate::layout::Layout::Wikidot);
-    assert_eq!(plain, "1 2");
+    assert_eq!(plain, "1\u{fdd3}2");
 
     let mut text = "[# page 1 2]".to_owned();
     crate::preproc::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);

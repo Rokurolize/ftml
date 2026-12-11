@@ -240,7 +240,7 @@ fn complete_v7_footnote_family_matches_live_controls() {
         (
             "footnote-whitespace-control",
             "[[footnote]]alpha\tbeta\u{00a0}gamma[[/footnote]]",
-            single_footnote("alpha beta&#160;gamma"),
+            single_footnote("alpha beta&nbsp;gamma"),
         ),
         (
             "footnote-serialization-source-preservation",

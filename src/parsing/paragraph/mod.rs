@@ -2664,7 +2664,7 @@ mod tests {
     fn wikidot_nbsp_only_line_stays_in_its_surrounding_paragraph() {
         assert_eq!(
             render_wikidot("Alpha\n\u{00a0}\nBeta"),
-            "<p>Alpha<br />\n&#160;<br />\nBeta</p>",
+            "<p>Alpha<br />\n&nbsp;<br />\nBeta</p>",
         );
     }
 

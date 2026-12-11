@@ -20,6 +20,7 @@
 
 use super::prelude::*;
 use crate::id_prefix::isolate_ids;
+use crate::parsing::discard_wikidot_controls;
 use crate::tree::{LinkLabel, LinkLocation, LinkType};
 use std::borrow::Cow;
 
@@ -137,10 +138,11 @@ where
         if has_leading {
             elements.push(text!(" "));
         }
+        let label = discard_wikidot_controls(Cow::Borrowed(label));
         elements.push(Element::Link {
             ltype: LinkType::Anchor,
             link: LinkLocation::Url(Cow::Borrowed("javascript:;")),
-            label: LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(label))),
+            label: LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(&label))),
             target: None,
         });
         if has_trailing {

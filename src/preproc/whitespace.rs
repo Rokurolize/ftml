@@ -137,7 +137,10 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
     let code_ranges = crate::wikidot_code::active_body_ranges(text);
     let mut raw_escapes = crate::wikidot_raw_escape::numbered_escapes(text);
     raw_escapes.sort_by_key(|escape| escape.start);
-    let shielded_ranges = wikidot_replacement_shielded_ranges(&code_ranges, &raw_escapes);
+    let mut shielded_ranges =
+        wikidot_replacement_shielded_ranges(text, &code_ranges, &raw_escapes);
+    shielded_ranges.extend(wikidot_replacement_bib_ranges(text));
+    let shielded_ranges = super::merge_sorted_ranges(shielded_ranges);
     let mut code_index = 0usize;
     let mut shielded_index = 0usize;
     let mut swallowed_raw_end = None;
@@ -364,12 +367,168 @@ fn wikidot_heading_line_before(characters: &[char], end: usize) -> bool {
 }
 
 fn wikidot_replacement_shielded_ranges(
+    text: &str,
     code_ranges: &[Range<usize>],
     raw_escapes: &[crate::wikidot_raw_escape::NumberedEscape],
 ) -> Vec<Range<usize>> {
     let mut ranges = Vec::with_capacity(code_ranges.len() + raw_escapes.len());
     ranges.extend(code_ranges.iter().cloned());
     ranges.extend(raw_escapes.iter().map(|escape| escape.start..escape.end));
+    wikidot_replacement_construct_shielded_ranges(text, &mut ranges);
+    super::merge_sorted_ranges(ranges)
+}
+
+fn wikidot_replacement_construct_shielded_ranges(
+    text: &str,
+    ranges: &mut Vec<Range<usize>>,
+) {
+    for token in crate::tokenize(text).tokens() {
+        if matches!(
+            token.token,
+            crate::parsing::Token::Url | crate::parsing::Token::UrlStar
+        ) {
+            ranges.push(token.span.start..token.span.end);
+        }
+    }
+
+    let bytes = text.as_bytes();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        if bytes[pos] != b'[' {
+            pos += 1;
+            continue;
+        }
+        let line_end = text[pos..]
+            .find(['\n', '\r'])
+            .map_or(bytes.len(), |rel| pos + rel);
+        let line = &text[pos..line_end];
+        if let Some(after) = line.strip_prefix("[[[") {
+            if let Some(rel_close) = after.find("]]]") {
+                let end = pos + 3 + rel_close + 3;
+                ranges.push(pos..end);
+                pos = end;
+                continue;
+            }
+        } else if line.starts_with("[[#")
+            && line
+                .as_bytes()
+                .get(3)
+                .is_some_and(|b| matches!(b, b' ' | b'\t'))
+        {
+            if let Some(rel_close) = line[3..].find("]]") {
+                let end = pos + 3 + rel_close + 2;
+                ranges.push(pos..end);
+                pos = end;
+                continue;
+            }
+        } else if let Some(after) = line.strip_prefix("[[") {
+            let is_image_or_anchor = after
+                .get(..5)
+                .is_some_and(|p| p.eq_ignore_ascii_case("image"))
+                || after.get(..6).is_some_and(|p| {
+                    matches!(p.as_bytes()[0], b'=' | b'<' | b'>')
+                        && p[1..].eq_ignore_ascii_case("image")
+                })
+                || after.get(..7).is_some_and(|p| {
+                    p.as_bytes()[0].eq_ignore_ascii_case(&b'f')
+                        && matches!(p.as_bytes()[1], b'<' | b'>' | b'=')
+                        && p[2..].eq_ignore_ascii_case("image")
+                })
+                || (after
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| b.eq_ignore_ascii_case(&b'a'))
+                    && matches!(after.as_bytes().get(1), Some(b' ' | b'\t' | b'_')));
+            if is_image_or_anchor && let Some(rel_close) = after.find("]]") {
+                let end = pos + 2 + rel_close + 2;
+                ranges.push(pos..end);
+                pos = end;
+                continue;
+            }
+        } else if !line.starts_with("[[") {
+            let rest = line[1..].strip_prefix('*').unwrap_or(&line[1..]);
+            let looks_like_url = rest.starts_with('/')
+                || rest
+                    .get(..7)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+                || rest
+                    .get(..8)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+                || rest
+                    .get(..6)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("ftp://"))
+                || rest
+                    .get(..7)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("mailto:"));
+            if looks_like_url && let Some(rel_close) = line[1..].find(']') {
+                let end = pos + 1 + rel_close + 1;
+                ranges.push(pos..end);
+                pos = end;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+}
+
+fn wikidot_replacement_bib_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let bytes = text.as_bytes();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        if bytes[pos] == b'('
+            && text[pos..]
+                .get(..9)
+                .is_some_and(|p| p.eq_ignore_ascii_case("((bibcite"))
+            && bytes
+                .get(pos + 9)
+                .is_some_and(|b| matches!(b, b' ' | b'\t'))
+        {
+            let line_end = text[pos..]
+                .find(['\n', '\r'])
+                .map_or(bytes.len(), |rel| pos + rel);
+            if let Some(rel_close) = text[pos + 9..line_end].find("))") {
+                let end = pos + 9 + rel_close + 2;
+                ranges.push(pos..end);
+                pos = end;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+
+    let lower = text.to_ascii_lowercase();
+    let mut search = 0usize;
+    while let Some(rel_open) = lower[search..].find("[[bibliography") {
+        let open_start = search + rel_open;
+        let Some(rel_head_end) = lower[open_start..].find("]]") else {
+            break;
+        };
+        let body_start = open_start + rel_head_end + 2;
+        let Some(rel_close) = lower[body_start..].find("[[/bibliography]]") else {
+            break;
+        };
+        let body_end = body_start + rel_close;
+        let mut line_start = body_start;
+        while line_start < body_end {
+            let line_end = text[line_start..body_end]
+                .find(['\n', '\r'])
+                .map_or(body_end, |rel| line_start + rel);
+            let line = &text[line_start..line_end];
+            let trimmed = line.trim_start_matches([' ', '\t']);
+            if let Some(after_colon) = trimmed.strip_prefix(':') {
+                let lead = line.len() - trimmed.len();
+                if let Some(second_colon) = after_colon.find(':') {
+                    ranges.push(
+                        line_start + lead..line_start + lead + 1 + second_colon + 1,
+                    );
+                }
+            }
+            line_start = line_end + 1;
+        }
+        search = body_end + "[[/bibliography]]".len();
+    }
+
     super::merge_sorted_ranges(ranges)
 }
 
@@ -971,6 +1130,12 @@ pub(super) fn normalize_line_endings(text: &mut String) {
 }
 
 pub(super) fn substitute_wikidot(text: &mut String) {
+    if text.contains('\u{2014}') {
+        *text = text.replace(
+            '\u{2014}',
+            &crate::preproc::typography::WIKIDOT_LITERAL_EM_DASH_SENTINEL.to_string(),
+        );
+    }
     substitute_for_layout(text, true);
 }
 
@@ -2157,12 +2322,14 @@ pub(super) fn filter_characters(text: &mut String, preserve_terminal_marker: boo
         let code_ranges = crate::wikidot_code::active_body_ranges(text);
         let raw_escapes = crate::wikidot_raw_escape::numbered_escapes(text);
         let shielded_ranges =
-            wikidot_replacement_shielded_ranges(&code_ranges, &raw_escapes);
-        if shielded_ranges.is_empty() {
+            wikidot_replacement_shielded_ranges(text, &code_ranges, &raw_escapes);
+        let bib_ranges = wikidot_replacement_bib_ranges(text);
+        if shielded_ranges.is_empty() && bib_ranges.is_empty() {
             text.retain(|character| character != '\u{fffd}');
         } else {
             let mut filtered = String::with_capacity(text.len());
             let mut shielded_index = 0usize;
+            let mut bib_index = 0usize;
             for (offset, character) in text.char_indices() {
                 crate::work::record_work(1);
                 if character == '\u{fffd}'
@@ -2172,6 +2339,11 @@ pub(super) fn filter_characters(text: &mut String, preserve_terminal_marker: boo
                         offset,
                     )
                 {
+                    if replacement_marker_in_ranges(&bib_ranges, &mut bib_index, offset) {
+                        filtered.push(
+                            crate::preproc::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                        );
+                    }
                     continue;
                 }
                 filtered.push(character);

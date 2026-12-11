@@ -266,7 +266,7 @@ fn strict_url_token_continues(
         ) || character.is_whitespace()
             || matches!(
                 byte,
-                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f
+                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f
             )
             || source[pos..].starts_with(">@")
             || source[pos..].starts_with("@@")
@@ -970,6 +970,7 @@ fn strip_wikidot_url_punctuation(url: &mut Cow<'_, str>, trailing: &mut Vec<char
                 | '`'
                 | '|'
                 | '#'
+                | '\u{7f}'
         ) && (last.is_ascii() || last.is_whitespace())
         {
             break;
@@ -1170,7 +1171,7 @@ fn wikidot_automatic_url_end(
         if matches!(bytes[end], b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'')
             || matches!(
                 bytes[end],
-                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f
+                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f
             )
             || crate::parsing::token::is_url_terminal_backslash(bytes, end)
             || (in_simple_table_cell && source[end..].starts_with("||"))
@@ -1811,7 +1812,7 @@ mod tests {
             ),
             (
                 "||http://example.com/a\u{00a0}||b||",
-                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a>&#160;</td>\n<td>b</td>\n</tr>\n</table>",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"http://example.com/a\">http://example.com/a</a>&nbsp;</td>\n<td>b</td>\n</tr>\n</table>",
             ),
             (
                 "||**http://example.com/a**||b||",

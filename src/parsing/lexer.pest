@@ -158,16 +158,17 @@ empty_host_without_continuation = _{
 url_format_pair = _{ "**" ~ (!("--" | "..." | "**") ~ ANY)* ~ ("--" | "...") ~ (!"**" ~ ANY)* ~ "**" }
 
 url_bold_pair_body_byte = _{
-    !("--" | "..." | "**" | NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | WHITE_SPACE | "\u{001b}" | "\u{007f}" | discarded_control) ~ ANY
+    !("--" | "..." | "**" | NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | WHITE_SPACE | "\u{001b}" | discarded_control) ~ ANY
 }
 url_dash_split_tail = _{ "**" ~ (!("--" | "..." | "**" | NEWLINE | "\r") ~ ANY)* ~ ("--" | "...") ~ (!("**" | NEWLINE | "\r") ~ ANY)* ~ "**" }
 url_dash_split_bold_pair = _{ "**" ~ url_bold_pair_body_byte+ ~ url_dash_split_tail }
 
 url_terminal_byte = _{ ASCII_ALPHANUMERIC | "%" | "/" | "?" | "=" | "&" | "~" | "_" }
-url_scan_delimiter = _{ NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | WHITE_SPACE | "\u{001b}" | "\u{007f}" }
+url_scan_delimiter = _{ NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | WHITE_SPACE | "\u{001b}" }
 url_pair_delimiter = _{ "**" | "^^" | ",," | "{{" | "}}" }
 url_pair_inner_byte = _{ !url_terminal_byte ~ !url_scan_delimiter ~ !url_pair_delimiter ~ ANY }
 url_pair_post_byte = _{ !url_terminal_byte ~ !url_scan_delimiter ~ ANY }
+url_trailing_del = _{ "\u{007f}" ~ &(url_pair_post_byte* ~ (url_scan_delimiter | EOI)) }
 url_trailing_format_pair = _{
     ("**" ~ &(url_pair_inner_byte* ~ "**" ~ url_pair_post_byte* ~ (url_scan_delimiter | EOI))) |
     ("^^" ~ &(url_pair_inner_byte* ~ "^^" ~ url_pair_post_byte* ~ (url_scan_delimiter | EOI))) |
@@ -188,7 +189,7 @@ url = @{
 leading_at_span = _{ (ASCII_ALPHANUMERIC+ ~ "@@") | (("}}" | "**" | "//" | "__" | "--" | "^^" | ",,") ~ (!(NEWLINE | " " | "\t" | WHITE_SPACE | "@@") ~ ANY)* ~ "@@") }
 
 url_body_char = _{
-    !(NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | url_format_pair | url_dash_split_bold_pair | url_trailing_format_pair | ("@" ~ "<" ~ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@") | discarded_control | WHITE_SPACE | "\u{001b}" | "\u{007f}" | ("\\" ~ EOI)) ~ ANY
+    !(NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | url_format_pair | url_dash_split_bold_pair | url_trailing_format_pair | url_trailing_del | ("@" ~ "<" ~ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@") | discarded_control | WHITE_SPACE | "\u{001b}" | ("\\" ~ EOI)) ~ ANY
 }
 
 url_star = @{ "*" ~ url }
@@ -223,7 +224,7 @@ comment_close = _{
 }
 dash_single = @{ "-" }
 url_char = _{
-    !(NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | url_format_pair | url_dash_split_bold_pair | url_trailing_format_pair | ("@" ~ "<" ~ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@") | discarded_control | WHITE_SPACE | "\u{001b}" | "\u{007f}") ~ ANY
+    !(NEWLINE | " " | "\t" | "\"" | "'" | "|" | "[" | "]" | ">@" | "@@" | url_format_pair | url_dash_split_bold_pair | url_trailing_format_pair | url_trailing_del | ("@" ~ "<" ~ (!(">" ~ "@") ~ !NEWLINE ~ ANY)* ~ ">" ~ "@") | discarded_control | WHITE_SPACE | "\u{001b}") ~ ANY
 }
 url_dash_body = _{ (!("--" ~ "]") ~ url_char)* ~ "--" }
 url_dash_close = @{ ((("http" ~ "s"?) | "ftp") ~ "://" | "mailto:") ~ url_dash_body }

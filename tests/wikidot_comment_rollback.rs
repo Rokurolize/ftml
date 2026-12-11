@@ -123,7 +123,7 @@ fn malformed_and_unicode_controls_remain_ordinary_text() {
             "<p>A<br />\n[!&#8212;hidden<br />\nB</p>",
         ),
         ("A[!-hidden--]B", "<p>A[!-hidden&#8212;]B</p>"),
-        ("A[!—hidden--]B", "<p>A[!&#8212;hidden&#8212;]B</p>"),
+        ("A[!—hidden--]B", "<p>A[!—hidden&#8212;]B</p>"),
         ("A[!–-hidden--]B", "<p>A[!–-hidden&#8212;]B</p>"),
         ("A［！－－x－－］B", "<p>A［！－－x－－］B</p>"),
     ] {

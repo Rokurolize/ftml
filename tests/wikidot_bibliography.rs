@@ -63,7 +63,7 @@ fn complete_v7_bibliography_family_matches_live_page_preview() {
         (
             "bibliography-whitespace-control",
             "[[bibliography]]\nalpha\tbeta\u{00a0}gamma\n[[/bibliography]]",
-            "<div class=\"bibitems\"><div class=\"title\">Bibliography</div>\nalpha beta&#160;gamma</div>",
+            "<div class=\"bibitems\"><div class=\"title\">Bibliography</div>\nalpha beta&nbsp;gamma</div>",
             1,
         ),
         (

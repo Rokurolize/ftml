@@ -101,6 +101,28 @@ fn wikidot_crossed_note_no_li_list(
     Some((list_name, scored))
 }
 
+fn wikidot_crossed_note_scored_list_name(
+    source: &str,
+    body_start_byte: usize,
+    body_end_byte: usize,
+) -> Option<&'static str> {
+    let body = source.get(body_start_byte..body_end_byte)?;
+    let trimmed = body.trim_start_matches([' ', '\t', '\r', '\n']);
+    let (list_name, after_head) = [("[[ul_]]", "ul"), ("[[ol_]]", "ol")]
+        .into_iter()
+        .find_map(|(prefix, name)| {
+            trimmed
+                .get(..prefix.len())
+                .filter(|s| s.eq_ignore_ascii_case(prefix))
+                .map(|_| (name, &trimmed[prefix.len()..]))
+        })?;
+    let close_tag = format!("[[/{list_name}]]");
+    if after_head.to_ascii_lowercase().contains(&close_tag) {
+        return None;
+    }
+    Some(list_name)
+}
+
 fn parse_note_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -310,6 +332,26 @@ fn parse_note_block<'r, 't>(
         return ok!(false; output, errors);
     }
 
+    if legacy
+        && row_suffix.is_empty()
+        && ejected.is_empty()
+        && parser.current().token == Token::LineBreak
+        && let Some(list_name) = wikidot_crossed_note_scored_list_name(
+            parser.full_text().inner(),
+            body_start_byte,
+            body_end_byte,
+        )
+    {
+        let mut probe = parser.clone();
+        if probe.step().is_ok()
+            && probe
+                .get_end_block()
+                .is_ok_and(|end| end.eq_ignore_ascii_case(list_name))
+        {
+            parser.step()?;
+        }
+    }
+
     // In the Wikidot layout the note stays paragraph-unsafe: text following
     // the closer is a bare continuation with no fresh paragraph, exactly like
     // the generic div block.
@@ -459,6 +501,36 @@ mod tests {
         assert_eq!(
             html,
             "<div class=\"wiki-note\"><p>[[&lt;]]</p><ol>\n<li>a\n<p>b</p>\n</li>\n</ol>\n[[/&lt;]]</div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_note_crossed_scored_explicit_list_omits_spurious_post_close_break() {
+        let (html, _) = render(
+            "[[note]]\n[[ul_]]\n[[li_]]y[[/li]]\n[[/note]]\n[[/ul]]\n@@alpha@@",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]y[[/li]]</li>\n</ul></div>\n<span style=\"white-space: pre-wrap;\">alpha</span>",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]y[[/li]]\n[[/note]]\n[[/ol]]\n@@alpha@@",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]y[[/li]]</li>\n</ol></div>\n<ul>\n<li style=\"list-style: none\"><span style=\"white-space: pre-wrap;\">alpha</span>\n",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ul_]]\n[[li_]]y[[/li]]\n[[/note]]\n[[/ul]]\nalpha",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]y[[/li]]</li>\n</ul></div>\nalpha",
         );
     }
 }

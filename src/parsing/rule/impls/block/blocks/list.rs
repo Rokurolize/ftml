@@ -3110,6 +3110,14 @@ fn parse_list_item<'r, 't>(
             parser.record_wikidot_cell_div_li_opener(opener_start);
         }
         let source = &parser.full_text().inner()[body_start..source_end];
+        let leading_space_break = parser.full_text().inner()[opener_start..source_end]
+            .find("]]")
+            .is_some_and(|close_offset| {
+                wikidot_li_source_has_leading_space_break(
+                    &parser.full_text().inner()
+                        [opener_start + close_offset + 2..source_end],
+                )
+            });
         if wikidot && wikidot_li_body_has_inner_blank_line(source) {
             attributes.insert(WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, cow!(""));
         }
@@ -3170,6 +3178,7 @@ fn parse_list_item<'r, 't>(
                     ),
                 quoted_li_close_hoisted: parser
                     .peek_wikidot_quote_boundary_quoted_li_close(),
+                leading_space_break,
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -4533,6 +4542,46 @@ struct LiSegmentFlags {
     shadowed_div_region: bool,
     suppress_trail: bool,
     quoted_li_close_hoisted: bool,
+    leading_space_break: bool,
+}
+
+fn wikidot_li_source_has_leading_space_break(source: &str) -> bool {
+    let trimmed = source.trim_start_matches([' ', '\t']);
+    trimmed.len() < source.len()
+        && (trimmed.starts_with('\n') || trimmed.starts_with("\r\n"))
+}
+
+fn wikidot_li_ends_with_line_anchored_literal_pipe_row(elements: &[Element<'_>]) -> bool {
+    let line_start = elements
+        .iter()
+        .rposition(|element| {
+            matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        })
+        .map_or(0, |index| index + 1);
+    if line_start >= 2
+        && matches!(
+            elements.get(line_start - 2),
+            Some(
+                Element::Partial(PartialElement::InlineAnchorClose(_))
+                    | Element::Anchor { .. }
+            )
+        )
+    {
+        return false;
+    }
+    let tail = &elements[line_start..];
+    if tail.is_empty() {
+        return false;
+    }
+    let mut text = String::new();
+    for element in tail {
+        let Element::Text(chunk) = element else {
+            return false;
+        };
+        text.push_str(chunk);
+    }
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    trimmed.len() >= 4 && trimmed.starts_with("||") && trimmed.ends_with("||")
 }
 
 fn assemble_wikidot_li_segments<'t>(
@@ -4624,8 +4673,13 @@ fn assemble_wikidot_li_segments<'t>(
         );
     }
     if let Some(first) = segments.first_mut() {
+        let keep_leading_space_break = !had_leading_empty && flags.leading_space_break;
         while matches!(first.first(), Some(Element::LineBreak)) {
             first.remove(0);
+        }
+        if keep_leading_space_break && first.first().is_some_and(Element::paragraph_safe)
+        {
+            first.insert(0, Element::LineBreak);
         }
     }
     let mut kept: Vec<Vec<Element<'t>>> = Vec::with_capacity(segments.len());
@@ -4829,6 +4883,8 @@ fn assemble_wikidot_li_segments<'t>(
                             .is_some_and(deep_marker_head)
             )
         });
+        let trailing_line_anchored_literal_pipe_row = !flags.in_cell
+            && wikidot_li_ends_with_line_anchored_literal_pipe_row(&elements);
         if (body.ends_with('\n')
             || quote_prefix_saves_item
             || quote_block_tail_saves_item)
@@ -4843,6 +4899,7 @@ fn assemble_wikidot_li_segments<'t>(
             && !trailing_wikidot_bibliography(&elements)
             && !deep_trailing_paragraph
             && !empty_marker_takes_break
+            && !trailing_line_anchored_literal_pipe_row
         {
             if let Some(Element::Container(container)) = elements.last_mut()
                 && container.ctype() == ContainerType::Paragraph
@@ -5311,6 +5368,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     ),
                 quoted_li_close_hoisted: parser
                     .peek_wikidot_quote_boundary_quoted_li_close(),
+                leading_space_break: false,
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -6465,6 +6523,62 @@ Alpha
                 "[[ol]][[li]]\n[[ol_]][[li_]]a[[/li]]\n[[li_]]b[[/li]][[/ol]]\n> q[[/li]][[/ol]]",
             ),
             "<ol>\n<li>\n<ol>\n<li style=\"list-style: none\">[[li_]]a[[li_]]b[[/li]]</li>\n</ol>\n<blockquote>q[[/li]]</blockquote></li>\n</ol><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_li_leading_space_break_and_pipe_row_parity() {
+        // #292: `[[li]] \n` preserves leading `<br />` inside `<li>`; direct `\n` and
+        // leading blank lines still strip it.
+        assert_eq!(
+            render_wikidot("[[ol_]]\n[[li]] \n//x//[[/li]]\n[[/ol]]"),
+            "<ol>\n<li><br />\n<em>x</em></li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]] \n//x//[[/li]]\n[[/ul]]"),
+            "<ul>\n<li><br />\n<em>x</em></li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ol_]]\n[[li]]\n//x//[[/li]]\n[[/ol]]"),
+            "<ol>\n<li><em>x</em></li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[div]]\n[[ul]]\n[[li]]\n\nx[[/li]]\n[[/ul]]\n[[/div]]"),
+            "<div><ul>\n<li>x</li>\n</ul></div>",
+        );
+
+        // #294: literal `||a||b||` glued after scored `[[a_]]` stays literal and keeps
+        // its trailing `<br />`; line-anchored `||a||b||` in a root `[[li]]` drops it.
+        assert_eq!(
+            render_wikidot(
+                "[[ol]]\n[[li]]\n[[a_ href=\"#x\"]]\t\ntheta[[/a]]\n||a||b||\n[[/li]][[/ol]]",
+            ),
+            "<ol>\n<li><a href=\"#x\">theta</a>||a||b||<br /></li>\n</ol><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n[[a_ href=\"#x\"]]\t\ntheta[[/a]]\n||a||b||\n[[/li]][[/ul]]",
+            ),
+            "<ul>\n<li><a href=\"#x\">theta</a>||a||b||<br /></li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ol]]\n[[li]]\n||a||b||\n[[/li]][[/ol]]"),
+            "<ol>\n<li>||a||b||</li>\n</ol><br />\n",
+        );
+
+        // #295 controls: unscored `[[ul]]` keeps `<p>` around rejected `[[table]]`;
+        // valid table cell with scored `[[ul_]]` keeps `<br />` after `lead`.
+        assert_eq!(
+            render_wikidot(
+                "[[table]]\n[[row]][[cell]]lead[[/row]]\n[[/table]]  \n\n[[ul]]\n[[li]]x[[/li]]\n[[/ul]]",
+            ),
+            "<p>[[table]]<br />\n[[row]][[cell]]lead[[/row]]<br />\n[[/table]]</p><ul>\n<li>x</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[table]]\n[[row]][[cell]]\nlead\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+            ),
+            "<table>\n<tr>\n<td>lead<br />\n<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
         );
     }
 }

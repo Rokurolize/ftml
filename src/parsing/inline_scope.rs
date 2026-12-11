@@ -32,6 +32,8 @@ pub(super) const WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE: &str =
 const WIKIDOT_RETAIN_EMPTY_SPAN_MARKER: &str = "data-ftml-retain-empty-span";
 const WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER: &str = "data-ftml-preserve-trailing-space";
 pub(super) const WIKIDOT_SCORE_ANCHOR_ATTRIBUTE: &str = "data-ftml-score-anchor";
+pub(super) const WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE: &str =
+    "data-ftml-score-anchor-after-list";
 pub(super) const WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE: &str =
     "data-ftml-score-anchor-own-line";
 
@@ -258,6 +260,7 @@ struct ActiveScopes<'t> {
     preserved_trailing_space_in_inline: bool,
     nested_scored_anchor_closers: usize,
     nested_scored_anchor_crossed_block: bool,
+    scored_anchor_after_list_position: Option<usize>,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -4999,6 +5002,19 @@ fn lower_root_sequence<'t>(
                 };
                 if dying.iter().any(|entry| !active.scope_materialized(*entry)) {
                     output.append(&mut active.copies_from(position));
+                } else if active.scored_anchor_after_list_position == Some(position)
+                    && matches!(
+                        container.elements().first(),
+                        Some(Element::Partial(PartialElement::InlineAnchorOpen(..)))
+                    )
+                    && let Some(Element::Anchor { elements, .. }) = output.last_mut()
+                    && !elements.is_empty()
+                {
+                    elements.push(Element::LineBreak);
+                    elements.push(Element::LineBreak);
+                }
+                if active.scored_anchor_after_list_position == Some(position) {
+                    active.scored_anchor_after_list_position = None;
                 }
                 active.kill_from(position);
             }
@@ -7099,6 +7115,9 @@ fn lower_sequence<'t>(
         {
             let at_start = output.is_empty() && run.is_empty();
             let scored = attributes.remove(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE).is_some();
+            let scored_after_list = attributes
+                .remove(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE)
+                .is_some();
             let _ = attributes
                 .remove(WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE)
                 .is_some();
@@ -7155,6 +7174,10 @@ fn lower_sequence<'t>(
                     scored,
                 );
                 if scored {
+                    if scored_after_list {
+                        active.scored_anchor_after_list_position =
+                            active.anchor_position();
+                    }
                     effects.scored_span_opened_at_start |= at_start;
                     *trim_next_break = true;
                 }
@@ -7204,6 +7227,9 @@ fn lower_sequence<'t>(
             }
             let scored =
                 resolved.is_some_and(|position| active.scope_is_scored(position));
+            let outer_scored_anchor_close = resolved.is_none()
+                && valid.contains(ordinal)
+                && active.nested_scored_anchor_closers > 0;
             let closed_at_start = output.is_empty() && run.is_empty();
             let empty = !resolved
                 .is_some_and(|position| active.scope_has_content(position))
@@ -7212,8 +7238,9 @@ fn lower_sequence<'t>(
                 });
             let trailing_space =
                 !scored && matches!(run.last(), Some(Element::Text(text)) if text == " ");
-            let trailing_break =
-                !scored && matches!(run.last(), Some(Element::LineBreak));
+            let trailing_break = !scored
+                && !outer_scored_anchor_close
+                && matches!(run.last(), Some(Element::LineBreak));
             let next_starts_with_space = matches!(
                 source.peek(),
                 Some(Element::Text(text)) if text.starts_with(' ')
@@ -7221,7 +7248,7 @@ fn lower_sequence<'t>(
             if trailing_space && resolved.is_none() && valid.contains(ordinal) {
                 run.pop();
             }
-            if scored {
+            if scored || outer_scored_anchor_close {
                 while matches!(
                     run.last(),
                     Some(Element::LineBreak | Element::LineBreaks(_))
@@ -7278,6 +7305,9 @@ fn lower_sequence<'t>(
                             active,
                             &mut last_run_outer_scope,
                         );
+                    }
+                    if active.scored_anchor_after_list_position == Some(position) {
+                        active.scored_anchor_after_list_position = None;
                     }
                     active.commit_close_no_reopen(position);
                     active.pop_istack_through_anchor();
@@ -14008,6 +14038,34 @@ mod tests {
         assert_eq!(
             render_wikidot("[[a_ href=\"/1\"]]a [[a href=\"/2\"]]b[[/a]] c[[/a]]"),
             "<p><a href=\"/1\">a</a> <a href=\"/2\">b</a> c</p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_anchor_after_explicit_list_blank_line_and_nested_anchor() {
+        assert_eq!(
+            render_wikidot(
+                "[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n[[a_ href=\"#k\"]]\n\ngamma\n\n[[a href=\"#y\"]]eta[[/a]]  \n\n[[/a]]"
+            ),
+            "<ol>\n<li>a</li>\n</ol><a href=\"#k\">gamma<br />\n<br /></a><p><a href=\"#y\">eta</a></p>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[a_ href=\"#k\"]]\n\ngamma\n\n[[a href=\"#y\"]]eta[[/a]]  \n\n[[/a]]"
+            ),
+            "<ul>\n<li>a</li>\n</ul><a href=\"#k\">gamma<br />\n<br /></a><p><a href=\"#y\">eta</a></p>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n[[a_ href=\"#k\"]]\ngamma\n[[a href=\"#y\"]]eta[[/a]]\n[[/a]]"
+            ),
+            "<ol>\n<li>a</li>\n</ol><a href=\"#k\">gamma<br /></a> <a href=\"#y\">eta</a>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a_ href=\"/start\"]]\n[[a_ href=\"/start\"]][[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]\n[[/a]] y[[/a]]"
+            ),
+            "<p><a href=\"/start\"></a><a href=\"/start\"></a></p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>\ny"
         );
     }
 }

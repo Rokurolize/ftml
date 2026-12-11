@@ -27,8 +27,93 @@ fn wikidot_user_info<'a>(
     ctx: &HtmlContext,
     name: &str,
 ) -> Option<crate::data::UserInfo<'a>> {
-    ctx.user_info(name)
-        .filter(|_| !wikidot_user_slug(name).is_empty())
+    let lookup_name = wikidot_user_lookup_name(name);
+    ctx.user_info(lookup_name.as_ref())
+        .filter(|_| !wikidot_user_slug(lookup_name.as_ref()).is_empty())
+}
+
+fn wikidot_user_lookup_name(name: &str) -> Cow<'_, str> {
+    if name.is_ascii() {
+        return Cow::Borrowed(name);
+    }
+
+    let mut out = String::with_capacity(name.len());
+    let mut changed = false;
+    for ch in name.chars() {
+        if ch == '\u{2019}' {
+            changed = true;
+        } else if let Some(mapped) = wikidot_user_transliterate_char(ch) {
+            out.push_str(mapped);
+            changed = true;
+        } else {
+            out.push(ch);
+        }
+    }
+
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
+fn wikidot_user_transliterate_char(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        'À' | 'Á' | 'Â' | 'Ã' | 'Å' | 'Ā' | 'Ą' | 'Ă' => "A",
+        'Ä' => "Ae",
+        'Æ' => "AE",
+        'Ç' | 'Ć' | 'Č' | 'Ĉ' | 'Ċ' => "C",
+        'Ď' | 'Đ' | 'Ð' => "D",
+        'È' | 'É' | 'Ê' | 'Ë' | 'Ē' | 'Ę' | 'Ě' | 'Ĕ' | 'Ė' => "E",
+        'Ƒ' => "F",
+        'Ĝ' | 'Ğ' | 'Ġ' | 'Ģ' => "G",
+        'Ĥ' | 'Ħ' => "H",
+        'Ì' | 'Í' | 'Î' | 'Ï' | 'Ī' | 'Ĩ' | 'Ĭ' | 'Į' | 'İ' => "I",
+        'Ĳ' => "IJ",
+        'Ĵ' => "J",
+        'Ķ' => "K",
+        'Ł' | 'Ľ' | 'Ĺ' | 'Ļ' | 'Ŀ' => "L",
+        'Ñ' | 'Ń' | 'Ň' | 'Ņ' | 'Ŋ' => "N",
+        'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ø' | 'Ō' | 'Ő' | 'Ŏ' => "O",
+        'Ö' => "Oe",
+        'Œ' => "OE",
+        'Ŕ' | 'Ř' | 'Ŗ' => "R",
+        'Ś' | 'Š' | 'Ş' | 'Ŝ' | 'Ș' => "S",
+        'Ť' | 'Ţ' | 'Ŧ' | 'Ț' | 'Þ' => "T",
+        'Ù' | 'Ú' | 'Û' | 'Ū' | 'Ů' | 'Ű' | 'Ŭ' | 'Ũ' | 'Ų' => "U",
+        'Ü' => "Ue",
+        'Ŵ' => "W",
+        'Ý' | 'Ŷ' | 'Ÿ' => "Y",
+        'Ź' | 'Ž' | 'Ż' => "Z",
+        'à' | 'á' | 'â' | 'ã' | 'å' | 'ā' | 'ą' | 'ă' => "a",
+        'ä' => "ae",
+        'æ' => "ae",
+        'ç' | 'ć' | 'č' | 'ĉ' | 'ċ' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' | 'ĕ' | 'ė' => "e",
+        'ƒ' => "f",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ĩ' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĳ' => "ij",
+        'ĵ' => "j",
+        'ķ' | 'ĸ' => "k",
+        'ł' | 'ľ' | 'ĺ' | 'ļ' | 'ŀ' => "l",
+        'ñ' | 'ń' | 'ň' | 'ņ' | 'ŉ' | 'ŋ' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ø' | 'ō' | 'ő' | 'ŏ' => "o",
+        'ö' => "oe",
+        'œ' => "oe",
+        'ŕ' | 'ř' | 'ŗ' => "r",
+        'ś' | 'š' | 'ş' | 'ŝ' | 'ș' => "s",
+        'ť' | 'ţ' | 'ŧ' | 'ț' | 'þ' => "t",
+        'ù' | 'ú' | 'û' | 'ū' | 'ů' | 'ű' | 'ŭ' | 'ũ' | 'ų' => "u",
+        'ü' => "ue",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ž' | 'ż' | 'ź' => "z",
+        'ß' | 'ſ' => "ss",
+        _ => return None,
+    })
 }
 
 pub fn render_user(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
@@ -98,8 +183,12 @@ fn render_user_wikidot(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
                 .span()
                 .attr(attr!("class" => "error-inline"))
                 .inner(|ctx| {
-                    ctx.html().em().contents(name);
-                    ctx.push_escaped_text(message_post);
+                    if name.trim().is_empty() {
+                        ctx.push_escaped_text(message_post.trim_start());
+                    } else {
+                        ctx.html().em().contents(name);
+                        ctx.push_escaped_text(message_post);
+                    }
                 });
         }
     }
@@ -330,5 +419,51 @@ mod tests {
             None,
         );
         assert_eq!(wikidot_avatar_base("https:///avatar.php?userid=1"), None);
+    }
+
+    #[test]
+    fn wikidot_user_transliterates_extended_latin_names() {
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+
+        for (source, expected_slug) in [
+            ("[[user Ľubomír]]", "lubomir"),
+            ("[[user Ĺubomír]]", "lubomir"),
+            ("[[user Ļubomír]]", "lubomir"),
+            ("[[user Ŀubomír]]", "lubomir"),
+            ("[[user şahin]]", "sahin"),
+            ("[[user ŝahin]]", "sahin"),
+            ("[[user șahin]]", "sahin"),
+            ("[[user ţest]]", "test"),
+            ("[[user ťest]]", "test"),
+            ("[[user ŧest]]", "test"),
+            ("[[user țest]]", "test"),
+            ("[[user Ƒoo]]", "foo"),
+            ("[[user Łukasz]]", "lukasz"),
+            ("[[user Şahin]]", "sahin"),
+            ("[[user ƒoo]]", "foo"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body;
+            assert!(
+                html.contains(&format!(r#"href="/user:info/{expected_slug}""#)),
+                "{source:?}: {html}"
+            );
+            assert!(
+                html.contains(&format!(">{expected_slug}</a>")),
+                "{source:?}: {html}"
+            );
+        }
     }
 }

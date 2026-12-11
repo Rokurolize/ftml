@@ -703,7 +703,31 @@ fn split_image_link_target(value: Cow<'_, str>) -> (Cow<'_, str>, Option<AnchorT
     }
 }
 
+fn collapse_wikidot_image_link_horizontal_spaces<'t>(
+    value: Cow<'t, str>,
+) -> Cow<'t, str> {
+    if !value.bytes().any(|byte| matches!(byte, b' ' | b'\t')) {
+        return value;
+    }
+
+    let mut collapsed = String::with_capacity(value.len());
+    let mut in_space = false;
+    for character in value.chars() {
+        if matches!(character, ' ' | '\t') {
+            if !in_space {
+                collapsed.push(' ');
+                in_space = true;
+            }
+        } else {
+            in_space = false;
+            collapsed.push(character);
+        }
+    }
+    Cow::Owned(collapsed)
+}
+
 fn parse_wikidot_image_link_target<'t>(target: Cow<'t, str>) -> Option<LinkLocation<'t>> {
+    let target = collapse_wikidot_image_link_horizontal_spaces(target);
     if target == "#" {
         return Some(LinkLocation::Url(Cow::Borrowed("javascript:;")));
     }
@@ -2167,5 +2191,43 @@ mod tests {
             html,
             r#"<img src="https://example.com/a.pngwidth=&quot;100px&quot;alt=&quot;multi&quot;" alt="a.png width=&quot;100px&quot; alt=&quot;multi&quot;" class="image">"#,
         );
+    }
+
+    #[test]
+    fn wikidot_image_link_collapses_horizontal_whitespace() {
+        for (source, expected) in [
+            (
+                r#"[[image https://example.com/a.png link="  foo"]]"#,
+                r#"<a href="/%20foo"><img src="https://example.com/a.png" alt="a.png" class="image"></a>"#,
+            ),
+            (
+                r#"[[image https://example.com/a.png link="foo  bar"]]"#,
+                r#"<a href="/foo%20bar"><img src="https://example.com/a.png" alt="a.png" class="image"></a>"#,
+            ),
+            (
+                r#"[[image https://example.com/a.png link="https://example.com/a  b"]]"#,
+                r#"<a href="https://example.com/a%20b"><img src="https://example.com/a.png" alt="a.png" class="image"></a>"#,
+            ),
+            (
+                r##"[[image https://example.com/a.png link="#a  b"]]"##,
+                r##"<a href="#a%20b"><img src="https://example.com/a.png" alt="a.png" class="image"></a>"##,
+            ),
+            (
+                "[[image https://example.com/a.png link=\"foo\tbar\"]]",
+                r#"<a href="/foo%20bar"><img src="https://example.com/a.png" alt="a.png" class="image"></a>"#,
+            ),
+            (
+                r#"[[image https://example.com/a.png link="foo bar"]]"#,
+                r#"<a href="/foo%20bar"><img src="https://example.com/a.png" alt="a.png" class="image"></a>"#,
+            ),
+            (
+                "[[image https://example.com/a.png link=\"foo\nbar\"]]",
+                r#"<a href="/foobar"><img src="https://example.com/a.png" alt="a.png" class="image"></a>"#,
+            ),
+        ] {
+            let (html, errors) = render_wikidot_preview(source);
+            assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+            assert_eq!(html, expected, "{source:?}");
+        }
     }
 }

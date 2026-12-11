@@ -87,13 +87,21 @@ fn double_dash_crosses_block(parser: &Parser<'_, '_>) -> bool {
         if current.token == Token::DoubleDash {
             return false;
         }
-        if matches!(current.token, Token::LeftBlock | Token::LeftBlockEnd)
-            && matches!(
-                block_name_at(tokens, index).to_ascii_lowercase().as_str(),
-                "div" | "math"
-            )
-        {
-            return seen_content;
+        if matches!(current.token, Token::LeftBlock | Token::LeftBlockEnd) {
+            let name = block_name_at(tokens, index);
+            let is_real_div = name.eq_ignore_ascii_case("div")
+                && match current.token {
+                    Token::LeftBlock => parser
+                        .wikidot_block_pair_at_head_byte(current.span.start)
+                        .is_some(),
+                    Token::LeftBlockEnd => parser
+                        .wikidot_block_pair_at_closer_byte(current.span.start)
+                        .is_some(),
+                    _ => false,
+                };
+            if is_real_div || name.eq_ignore_ascii_case("math") {
+                return seen_content;
+            }
         }
         if current.token == Token::InputEnd {
             return false;

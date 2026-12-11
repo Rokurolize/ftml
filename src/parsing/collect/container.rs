@@ -51,7 +51,13 @@ pub fn collect_container<'r, 't>(
     let format_body = parser.settings().layout.legacy()
         && matches!(
             container_type,
-            ContainerType::Bold | ContainerType::Italics | ContainerType::Underline
+            ContainerType::Bold
+                | ContainerType::Italics
+                | ContainerType::Underline
+                | ContainerType::Strikethrough
+                | ContainerType::Superscript
+                | ContainerType::Subscript
+                | ContainerType::Monospace
         );
     let previous_format_body = if format_body {
         parser.set_wikidot_format_collection_body(true)

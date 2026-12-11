@@ -241,7 +241,10 @@ where
         {
             return Ok(false);
         }
-        if parser.wikidot_format_collection_body()
+        if (parser.wikidot_format_collection_body() || parser.in_wikidot_anchor_body())
+            && parser
+                .wikidot_block_pair_at_head_byte(parser.current().span.start)
+                .is_none()
             && parser.current().token == Token::LeftBlock
             && parser
                 .block_head_name_here()

@@ -275,6 +275,15 @@ pub(crate) fn restore_wikidot_literal_div_line_breaks<'t>(
             container.elements(),
             [.., Element::LineBreak, Element::Text(text), Element::LineBreak]
                 if text.as_ref() == "[[div]][[/div]]"
+        ) || matches!(
+            container.elements(),
+            [
+                ..,
+                Element::LineBreak,
+                Element::Text(open),
+                Element::Text(close),
+                Element::LineBreak
+            ] if open.as_ref() == "[[div]]" && close.as_ref() == "[[/div]]"
         );
         if literal_div_tail {
             container.attributes_mut().insert(

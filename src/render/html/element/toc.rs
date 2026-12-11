@@ -19,7 +19,13 @@
  */
 
 use super::prelude::*;
-use crate::tree::{Alignment, AttributeMap, FloatAlignment};
+use crate::tree::{
+    Alignment, AttributeMap, FloatAlignment, LinkLabel, LinkLocation, LinkType,
+    WIKIDOT_TOC_COLLAPSIBLE_NBSP_MARKER,
+};
+
+const WIKIDOT_TOC_RAW_SPACE_MARKER: char = '\u{E011}';
+const WIKIDOT_TOC_TYPOGRAPHY_NBSP_MARKER: char = '\u{E012}';
 
 pub fn render_table_of_contents(
     ctx: &mut HtmlContext,
@@ -182,7 +188,7 @@ fn render_wikidot_toc_entries(ctx: &mut HtmlContext, elements: &[Element], depth
                     ctx.html()
                         .div()
                         .attr(attr!("style" => &style))
-                        .inner(|ctx| render_elements(ctx, elements));
+                        .inner(|ctx| render_wikidot_toc_item_elements(ctx, elements));
                 }
                 crate::tree::ListItem::SubList { element } => {
                     render_wikidot_toc_entries(
@@ -192,6 +198,56 @@ fn render_wikidot_toc_entries(ctx: &mut HtmlContext, elements: &[Element], depth
                     );
                 }
             }
+        }
+    }
+}
+
+fn render_wikidot_toc_item_elements(ctx: &mut HtmlContext, elements: &[Element]) {
+    for element in elements {
+        if let Element::Link {
+            ltype: LinkType::TableOfContents,
+            link: LinkLocation::Url(url),
+            label: LinkLabel::Text(text),
+            target: None,
+        } = element
+        {
+            ctx.html()
+                .a()
+                .attr_wikidot(attr!("href" => url.as_ref()))
+                .inner(|ctx| render_wikidot_toc_entry_label(ctx, text));
+        } else {
+            render_element(ctx, element);
+        }
+    }
+}
+
+fn render_wikidot_toc_entry_label(ctx: &mut HtmlContext, text: &str) {
+    for (index, part) in text.split(WIKIDOT_TOC_COLLAPSIBLE_NBSP_MARKER).enumerate() {
+        if index > 0 {
+            ctx.push_raw_str("&nbsp;");
+        }
+        if part.contains([
+            WIKIDOT_TOC_RAW_SPACE_MARKER,
+            WIKIDOT_TOC_TYPOGRAPHY_NBSP_MARKER,
+        ]) {
+            let mut start = 0;
+            for (offset, ch) in part.char_indices() {
+                let entity = match ch {
+                    WIKIDOT_TOC_RAW_SPACE_MARKER => "&#32;",
+                    WIKIDOT_TOC_TYPOGRAPHY_NBSP_MARKER => "&#160;",
+                    _ => continue,
+                };
+                if start < offset {
+                    ctx.push_escaped_text(&part[start..offset]);
+                }
+                ctx.push_raw_str(entity);
+                start = offset + ch.len_utf8();
+            }
+            if start < part.len() {
+                ctx.push_escaped_text(&part[start..]);
+            }
+        } else {
+            ctx.push_escaped_text(part);
         }
     }
 }
@@ -426,5 +482,121 @@ mod tests {
 
         assert_eq!(toc_lists.len(), 3);
         assert!(toc_lists.iter().all(|toc_list| *toc_list == toc_lists[0]));
+    }
+
+    fn render_wikidot(source: &str) -> String {
+        use crate::data::ScoreValue;
+        use crate::render::{Render, html::HtmlRender};
+        use std::borrow::Cow;
+
+        let page_info = PageInfo {
+            page: Cow::Borrowed("wave46-toc"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn issue_2764_case1_raw_space_heading_emits_numeric_space_entity_in_toc() {
+        let html = render_wikidot("[[toc]]\n\n+ @@ @@\n\n+ Normal");
+        assert!(
+            html.contains(
+                "<div style=\"margin-left: 1em;\"><a href=\"#toc0\">&#32;</a></div>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<div style=\"margin-left: 1em;\"><a href=\"#toc1\">Normal</a></div>"
+            ),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn issue_2764_case2_tabview_heading_typography_nbsp_emits_numeric_160_in_toc() {
+        let html = render_wikidot(
+            "[[tabview]]\n[[tab T1]]\n[[toc]]\n[[/tab]]\n[[tab T2]]\n+ Tab2 H\n[[/tab]]\n[[/tabview]]",
+        );
+        assert!(
+            html.contains(
+                "<div style=\"margin-left: 1em;\"><a href=\"#toc0\">Tab2&#160;H</a></div>"
+            ),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn refcorr128_i207_empty_numbered_headings_allocate_toc_ids_and_entries() {
+        let html = render_wikidot(
+            "[[toc title=\"\"]]\n\n[[f>toc title=\"Right & 'TOC'\"]]\n\n[[f<toc]]\n\n+ H1\n+* Unnumbered\n+ \n++ H2\n++++++ H6",
+        );
+        assert!(
+            html.contains(
+                "<div style=\"margin-left: 1em;\"><a href=\"#toc0\">H1</a></div>\
+                 <div style=\"margin-left: 1em;\"><a href=\"#toc1\"></a></div>\
+                 <div style=\"margin-left: 2em;\"><a href=\"#toc2\">H2</a></div>\
+                 <div style=\"margin-left: 6em;\"><a href=\"#toc3\">H6</a></div>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("<h1 id=\"toc0\"><span>H1</span></h1>"),
+            "{html}"
+        );
+        assert!(html.contains("<h1><span>Unnumbered</span></h1>"), "{html}");
+        assert!(!html.contains("id=\"toc1\""), "{html}");
+        assert!(
+            html.contains("<h2 id=\"toc2\"><span>H2</span></h2>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<h6 id=\"toc3\"><span>H6</span></h6>"),
+            "{html}"
+        );
+
+        let h2_shift = render_wikidot("[[toc]]\n\n++ \n+++ H3");
+        assert!(
+            h2_shift.contains(
+                "<div style=\"margin-left: 2em;\"><a href=\"#toc0\"></a></div>\
+                 <div style=\"margin-left: 3em;\"><a href=\"#toc1\">H3</a></div>"
+            ),
+            "{h2_shift}"
+        );
+        assert!(
+            h2_shift.contains("<h3 id=\"toc1\"><span>H3</span></h3>"),
+            "{h2_shift}"
+        );
+        assert!(!h2_shift.contains("<h2"), "{h2_shift}");
+
+        assert_eq!(render_wikidot("++ "), "");
+
+        let notoc_ctrl = render_wikidot("[[toc]]\n\n+ H1\n+* \n++ H2");
+        assert!(
+            notoc_ctrl.contains(
+                "<div style=\"margin-left: 1em;\"><a href=\"#toc0\">H1</a></div>\
+                 <div style=\"margin-left: 2em;\"><a href=\"#toc1\">H2</a></div>"
+            ),
+            "{notoc_ctrl}"
+        );
+        assert!(
+            notoc_ctrl.contains("<h1 id=\"toc0\"><span>H1</span></h1>"),
+            "{notoc_ctrl}"
+        );
+        assert!(
+            notoc_ctrl.contains("<h2 id=\"toc1\"><span>H2</span></h2>"),
+            "{notoc_ctrl}"
+        );
     }
 }

@@ -1241,8 +1241,7 @@ where
                 stack.mark_next_unwrapped_after_block();
             }
             if colon_line_vanished && parser.settings().layout.legacy() {
-                stack.mark_current_unwrapped();
-                stack.end_paragraph();
+                stack.end_wikidot_colon_line_vanished();
             }
             if list_has_same_line_residual || hoisted_list_same_line_residual {
                 stack.mark_next_unwrapped_after_block();

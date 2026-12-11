@@ -248,6 +248,17 @@ fn consume_header_once<'r, 't>(
             content_start,
         )
     {
+        if heading.has_toc {
+            parser.push_table_of_contents_entry(heading.level, &[]);
+            let mut attributes = AttributeMap::new();
+            attributes.insert(
+                crate::parsing::heading::WIKIDOT_EMPTY_TOC_HEADING_MARKER,
+                cow!(""),
+            );
+            let placeholder =
+                Element::Container(Container::new(ctype, Vec::new(), attributes));
+            return ok!(false; Elements::Single(placeholder), all_errors);
+        }
         parser.mark_wikidot_empty_list_marker_boundary();
         return ok!(true; Elements::None, all_errors);
     }

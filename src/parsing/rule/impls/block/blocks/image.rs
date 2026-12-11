@@ -2133,7 +2133,7 @@ mod tests {
         // #2727: Unicode whitespace in image URL is percent-encoded instead of truncating src.
         for (ws, encoded, alt_expected) in [
             ('\u{0085}', "%C2%85", "alt\u{0085}x"),
-            ('\u{00a0}', "%C2%A0", "alt&#160;x"),
+            ('\u{00a0}', "%C2%A0", "alt\u{00a0}x"),
             ('\u{3000}', "%E3%80%80", "alt\u{3000}x"),
         ] {
             let input =

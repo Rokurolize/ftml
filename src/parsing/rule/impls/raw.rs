@@ -1647,6 +1647,47 @@ mod tests {
                 "@<a&#9;b>@ @<a&#10;b>@ @<a&#13;b>@ @<&#9;&#32;>@",
                 r#"<p><span style="white-space: pre-wrap;">a b</span> <span style="white-space: pre-wrap;">a b</span> <span style="white-space: pre-wrap;">a b</span> <span style="white-space: pre-wrap;">&#32;</span></p>"#,
             ),
+            (
+                "**@<&#9;>@** **@<&#10;>@** **@<&#13;>@** **a@<&#9;>@b**",
+                "<p><strong>a b</strong></p>",
+            ),
+            (
+                "@<&#9;>@\n\n@<&#10;>@\n\n@<&#13;>@\n\na@<&#9;>@b a@<&#10;>@b a@<&#13;>@b\n\n**@<&#9;>@** **@<&#10;>@** **@<&#13;>@** **a@<&#9;>@b**\n\n|| @<&#10;>@ || @<&#13;>@ || @<&#9;>@ ||\n\n@<a&#9;b>@ @<a&#10;b>@ @<a&#13;b>@ @<&#9;&#32;>@",
+                concat!(
+                    "<p>a b a b a b</p>",
+                    "<p><strong>a b</strong></p>",
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n<td></td>\n<td></td>\n<td></td>\n</tr>\n",
+                    "</table>",
+                    r#"<p><span style="white-space: pre-wrap;">a b</span> <span style="white-space: pre-wrap;">a b</span> <span style="white-space: pre-wrap;">a b</span> <span style="white-space: pre-wrap;">&#32;</span></p>"#,
+                ),
+            ),
+            ("@<&#9;>@ @<&#10;>@ @<&#13;>@", "<p></p>"),
+            (
+                "//@<&#9;>@// //@<&#10;>@// //a@<&#9;>@b//",
+                "<p><em>a b</em></p>",
+            ),
+            (
+                "__@<&#9;>@__ __@<&#10;>@__ __a@<&#9;>@b__",
+                r#"<p><span style="text-decoration: underline;">a b</span></p>"#,
+            ),
+            (
+                "{{@<&#9;>@}} {{@<&#10;>@}} {{a@<&#9;>@b}}",
+                "<p><tt>a b</tt></p>",
+            ),
+            ("@<&#9;>@ @<&#10;>@ **a b**", "<p><strong>a b</strong></p>"),
+            (
+                "@@&#9;@@ @@&#10;@@ @@&#13;@@",
+                r#"<p><span style="white-space: pre-wrap;">&amp;#9;</span> <span style="white-space: pre-wrap;">&amp;#10;</span> <span style="white-space: pre-wrap;">&amp;#13;</span></p>"#,
+            ),
+            (
+                "@<&#32;>@ @<&#160;>@ @<&nbsp;>@",
+                r#"<p><span style="white-space: pre-wrap;">&#32;</span> <span style="white-space: pre-wrap;">&nbsp;</span> <span style="white-space: pre-wrap;">&nbsp;</span></p>"#,
+            ),
+            (
+                "@<>@ @<&#1;>@ @<&#0;>@",
+                r#"<p><span style="white-space: pre-wrap;">&amp;#1;</span> <span style="white-space: pre-wrap;">&amp;#0;</span></p>"#,
+            ),
         ] {
             assert_eq!(render(source), expected, "{source:?}");
         }

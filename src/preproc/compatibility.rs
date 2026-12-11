@@ -505,7 +505,7 @@ fn crossed_center_close_insertion_line(
     let mut index = collapsible_close + 1;
     while index < lines.len() {
         crate::work::record_work(1);
-        if literal_lines[index] {
+        if literal_lines.get(index).copied().unwrap_or(false) {
             return None;
         }
         let (body, _) = split_line(&lines[index]);
@@ -611,12 +611,133 @@ pub(super) fn substitute_wikidot(text: &mut String) {
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let literal_lines = literal_line_mask(&lines);
+    strip_leading_vanished_control_ws_raw_spans(&mut lines, &literal_lines);
     close_unclosed_div_after_literal_iftags(&mut lines, &literal_lines);
     canonicalize_extra_block_head_closers(&mut lines, &literal_lines);
     *text = lines.concat();
     preserve_wikidot_div_label_close_link_boundary(text);
     protect_wikidot_interrupted_quoted_div_open(text);
     join_wikidot_div_prefilter(text);
+}
+
+fn is_control_ws_angle_raw_body(mut body: &str) -> bool {
+    if body.is_empty() {
+        return false;
+    }
+    while !body.is_empty() {
+        if let Some(rest) = body.strip_prefix(['\t', '\n', '\r']) {
+            body = rest;
+            continue;
+        }
+        if let Some(rest) = body
+            .strip_prefix("&Tab;")
+            .or_else(|| body.strip_prefix("&NewLine;"))
+        {
+            body = rest;
+            continue;
+        }
+        let Some(after_hash) = body.strip_prefix("&#") else {
+            return false;
+        };
+        let Some(semi) = after_hash.find(';') else {
+            return false;
+        };
+        let digits = &after_hash[..semi];
+        let code = if let Some(hex) = digits.strip_prefix(['x', 'X']) {
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return false;
+            }
+            u32::from_str_radix(hex, 16).ok()
+        } else {
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            digits.parse::<u32>().ok()
+        };
+        if !matches!(code, Some(9 | 10 | 13)) {
+            return false;
+        }
+        body = &after_hash[semi + 1..];
+    }
+    true
+}
+
+fn consume_control_ws_angle_raw_span(input: &str) -> Option<&str> {
+    let after_open = input.strip_prefix("@<")?;
+    let close_rel = after_open.find(">@")?;
+    let body = &after_open[..close_rel];
+    if is_control_ws_angle_raw_body(body) {
+        Some(&after_open[close_rel + 2..])
+    } else {
+        None
+    }
+}
+
+fn consume_vanished_control_ws_raw_token(input: &str) -> Option<&str> {
+    for (open, close) in [
+        ("**", "**"),
+        ("//", "//"),
+        ("__", "__"),
+        ("--", "--"),
+        ("^^", "^^"),
+        (",,", ",,"),
+        ("{{", "}}"),
+    ] {
+        if let Some(after_open) = input.strip_prefix(open)
+            && let Some(after_raw) = consume_control_ws_angle_raw_span(after_open)
+            && let Some(after_close) = after_raw.strip_prefix(close)
+        {
+            return Some(after_close);
+        }
+    }
+    consume_control_ws_angle_raw_span(input)
+}
+
+fn starts_with_wikidot_line_block_syntax(tail: &str) -> bool {
+    tail.starts_with("[[")
+        || tail.starts_with("||")
+        || tail.starts_with("----")
+        || tail.starts_with("~~~~")
+        || tail.starts_with(['+', '>', ':', ';', '='])
+        || tail
+            .strip_prefix(['*', '#'])
+            .is_some_and(|rest| rest.starts_with([' ', '\t']))
+}
+
+fn strip_leading_vanished_control_ws_raw_spans(
+    lines: &mut [String],
+    literal_lines: &[bool],
+) {
+    for (index, line) in lines.iter_mut().enumerate() {
+        if literal_lines[index] {
+            continue;
+        }
+        let (body, ending) = split_line(line);
+        if !body.contains("@<") {
+            continue;
+        }
+        let mut rest = body;
+        let mut consumed = 0usize;
+        while let Some(after_token) = consume_vanished_control_ws_raw_token(rest) {
+            let trimmed = after_token.trim_start_matches([' ', '\t']);
+            let had_ws = trimmed.len() < after_token.len();
+            if trimmed.is_empty() {
+                consumed = 0;
+                break;
+            }
+            if !had_ws {
+                break;
+            }
+            consumed += 1;
+            rest = trimmed;
+        }
+        if consumed > 0
+            && !rest.is_empty()
+            && !starts_with_wikidot_line_block_syntax(rest)
+        {
+            *line = format!("{rest}{ending}");
+        }
+    }
 }
 
 /// Live Wikidot's footnoteblock rule (position 21) replaces the first

@@ -1000,3 +1000,14 @@ fn wikidot_simple_table_unterminated_row_note_body_keeps_embed() {
         "expected embed inside hoisted note body: {html}",
     );
 }
+
+#[test]
+fn wikidot_embed_hex_entity_javascript_src_is_suppressed_to_empty() {
+    // Live-backed REFCORR107 (S02, superseding refcorr93 var-2401-embed-hex-entity-js):
+    // a blocked hex-entity `javascript:` iframe inside a standalone `[[embed]]`
+    // renders to empty output rather than Stage 1 `<p></p>`.
+    let html = render_wikidot_html(
+        r#"[[embed]]<iframe src="&#x6a;avascript:alert(1)"></iframe>[[/embed]]"#,
+    );
+    assert_eq!(html, "");
+}

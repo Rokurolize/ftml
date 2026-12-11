@@ -1143,4 +1143,18 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn rparen_followed_by_constant_reports_too_many_values() {
+        // Live-backed REFCORR102 (wikidot-php-reference#130, superseding refcorr91
+        // var-2342-expr-rparen-const): `)` followed by a constant like `PI` does not
+        // insert implicit multiplication and fails with a stack error.
+        let options = WikidotParserFunctionOptions::default();
+        let err = evaluate("(2)PI", options).unwrap_err();
+        assert_eq!(err, ExpressionError::TooManyValues);
+        assert_eq!(
+            err.runtime_message().as_deref(),
+            Some("run-time error: too many values in the stack"),
+        );
+    }
 }

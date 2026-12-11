@@ -1200,4 +1200,51 @@ mod tests {
             assert_eq!(render(source), expected, "{name}");
         }
     }
+
+    #[test]
+    fn wikidot_historical_refcorr85_refcorr94_refcorr119_live_anchor_parity() {
+        let cases = [
+            // refcorr85 (superseded by refcorr87 / refcorr96 live captures)
+            (
+                "1897-strikethrough-span-end-after-opener",
+                "[[span]]a --[[/span]]b--\n",
+                "<p><span>a b</span></p>",
+            ),
+            (
+                "1951-anchor-scored-two-openers-two-closers",
+                "[[a_ href=\"/1\"]]a [[a href=\"/2\"]]b[[/a]] c[[/a]]",
+                "<p><a href=\"/1\">a</a> <a href=\"/2\">b</a> c</p>",
+            ),
+            // refcorr94 (superseded by refcorr96 standalone live captures)
+            (
+                "i2458-anchor-one-close",
+                "[[a href=\"/A\"]]x[[a href=\"/B\"]]y[[/a]]",
+                "<p><a href=\"/A\">x[[a href=&quot;/B&quot;]]y</a></p>",
+            ),
+            (
+                "i2458-anchor-space-one-close",
+                "[[a href=\"/A\"]]x [[a href=\"/B\"]]y[[/a]]",
+                "<p><a href=\"/A\">x [[a href=&quot;/B&quot;]]y</a></p>",
+            ),
+            // refcorr119 (live reopens anchor across blockquote blank line; no digit leak)
+            (
+                "leak-minimal",
+                "> [[a]]\n> \n> [[ul]]\n> [[/ul]]\n> [[/a]]",
+                "<blockquote><p><a href=\"\"></a></p><p><a href=\"\"></a></p></blockquote>",
+            ),
+            (
+                "corpus-quote-row-anchor",
+                "> [[a href=\"#x\"]]\n> \n> [[ul]]\n> [[li]]x[[/li]]\n> [[/ul]]\n> [[/a]]",
+                "<blockquote><p><a href=\"#x\"></a></p><p><a href=\"#x\"></a></p><ul>\n<li>x</li>\n</ul></blockquote>",
+            ),
+            (
+                "ak002-shape",
+                "> [[a href=\"#x\"]]\n> [[ul]]\n> [[li]]i[[/li]]\n> [[/ul]]\n> [[/a]]",
+                "<blockquote><p><a href=\"#x\"><br /></a></p><ul>\n<li>i</li>\n</ul></blockquote>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
 }

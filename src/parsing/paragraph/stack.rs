@@ -20,8 +20,8 @@
 
 use crate::parsing::prelude::*;
 use crate::tree::{
-    AttributeMap, Container, ContainerType, ListItem, PartialElement, TableType,
-    WikidotBlockCloseKind, WikidotBlockShell,
+    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
+    TableType, WikidotBlockCloseKind, WikidotBlockShell,
 };
 use std::borrow::Cow;
 use std::mem;
@@ -949,7 +949,8 @@ impl<'t> ParagraphStack<'t> {
                             .iter()
                             .any(|el| matches!(el, Element::Text(t) if !t.trim().is_empty()))
             );
-            if let Element::List { items, .. } = list
+            if let Element::List { ltype, items, .. } = list
+                && *ltype == ListType::Bullet
                 && is_plain_text_lead
                 && !items.is_empty()
                 && items.iter().all(|item| match item {
@@ -4044,5 +4045,41 @@ mod tests {
         };
         run.reset();
         assert_eq!(run, CurrentRunLifecycle::default());
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn wikidot_refcorr168_midline_ol_dissolves_plain_lead_while_ul_stays_wrapped() {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("x [[ol]]\n[[li]]a[[/li]]\n[[/ol]]"),
+            "x<ol>\n<li>a</li>\n</ol><br />\n",
+            "i354-variation-midline-ol-simple",
+        );
+        assert_eq!(
+            render("x [[ol]] y\n[[ol]]\n[[li]]a[[/li]]\n[[/ol]]"),
+            "x<ol>\n<li style=\"list-style: none\">y<br />\n[[ol]]</li>\n<li>a</li>\n</ol><br />\n",
+            "i354-live-witness-midline-ol-before-ol",
+        );
+        assert_eq!(
+            render("before [[ul]][[li]]a[[/li]][[/ul]]"),
+            "<p>before</p><ul>\n<li>a</li>\n</ul>",
+            "ctrl-i354-midline-ul-prose-eof",
+        );
     }
 }

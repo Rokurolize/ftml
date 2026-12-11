@@ -210,6 +210,20 @@ fn wikidot_glued_angle_raw_at_double_at(bytes: &[u8], start: usize) -> Option<us
     None
 }
 
+fn wikidot_complete_angle_raw_at(bytes: &[u8], at: usize) -> Option<usize> {
+    if bytes.get(at) != Some(&b'@') || bytes.get(at + 1) != Some(&b'<') {
+        return None;
+    }
+    let mut close = at + 2;
+    while close + 1 < bytes.len() && !matches!(bytes[close], b'\r' | b'\n') {
+        if bytes[close] == b'>' && bytes[close + 1] == b'@' {
+            return Some(close + 2);
+        }
+        close += 1;
+    }
+    None
+}
+
 fn wikidot_discarded_raw_in_pipe_cell(
     bytes: &[u8],
     opener_start: usize,
@@ -884,8 +898,65 @@ fn try_consume_fn<'r, 't>(
                             success
                         });
                     }
-                    let bytes = parser.full_text().inner().as_bytes();
+                    let source = parser.full_text().inner();
+                    let bytes = source.as_bytes();
                     let close_end = parser.current().span.start;
+                    let mut run_end = close_end;
+                    if parser.current_generated().is_none() {
+                        while bytes.get(run_end) == Some(&b'@') {
+                            run_end += 1;
+                        }
+                    }
+                    if run_end > close_end {
+                        if let Some(after_angle) =
+                            wikidot_complete_angle_raw_at(bytes, run_end - 1)
+                        {
+                            let literal_len = (run_end - 1) - close_end;
+                            if literal_len == 0
+                                && parser.current().token == Token::LeftRaw
+                                && parser.current().span.start == run_end - 1
+                            {
+                                return ok!(Elements::None);
+                            }
+                            let mut last_end = close_end;
+                            while parser.current().span.start < after_angle
+                                && parser.current().token != Token::InputEnd
+                            {
+                                last_end = parser.current().span.end;
+                                parser.step()?;
+                            }
+                            let mut elements = Vec::with_capacity(3);
+                            if literal_len > 0 {
+                                elements.push(Element::Text(Cow::Owned(
+                                    "@".repeat(literal_len),
+                                )));
+                            }
+                            let body_slice = &source[run_end + 1..after_angle - 2];
+                            if !body_slice.is_empty() {
+                                let body =
+                                    decode_wikidot_angle_raw_entities(parser, body_slice);
+                                elements.push(angle_raw_element(
+                                    parser,
+                                    Cow::Owned(body.into_owned()),
+                                ));
+                            }
+                            let trailing_at = last_end.saturating_sub(after_angle);
+                            if trailing_at > 0 {
+                                elements.push(Element::Text(Cow::Owned(
+                                    "@".repeat(trailing_at),
+                                )));
+                            }
+                            return ok!(Elements::Multiple(elements));
+                        }
+                        let mut last_end = close_end;
+                        while parser.current().span.start < run_end
+                            && parser.current().token != Token::InputEnd
+                        {
+                            last_end = parser.current().span.end;
+                            parser.step()?;
+                        }
+                        return ok!(wikidot_literal_text(&source[close_end..last_end]));
+                    }
                     if wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, close_end)
                     {
                         return ok!(Element::Partial(
@@ -1709,5 +1780,46 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
             render("@@@@<<>>@@"),
             r#"<p>@@@<span style="white-space: pre-wrap;">&lt;&gt;</span>@</p>"#,
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr160_raw_angle_quad_at_parity() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        for (id, source, expected) in [
+            (
+                "i319-w51-s2-min-04-raw-angle-quad-at",
+                "@@ @<lead>@ @@@@a & b < c@@@@unclosed",
+                "<p>@@a &amp; b &lt; cunclosed</p>",
+            ),
+            (
+                "i319-w51-s2-min-05-raw-angle-triple-at-angle",
+                "@@ @<lead>@ @@@<  spaced  >@",
+                "<p><span style=\"white-space: pre-wrap;\">&#32;&#32;spaced&#32;&#32;</span></p>",
+            ),
+            (
+                "ctrl-i319-raw-angle-plain-close",
+                "@@ @<lead>@ @@after",
+                "<p>after</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{id}: {source:?}");
+        }
     }
 }

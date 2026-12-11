@@ -302,17 +302,20 @@ fn flatten_trailing_tail_text(elements: &[Element<'_>], out: &mut String) {
     }
 }
 
-fn find_invalid_row_opener(text: &str, mut from: usize) -> Option<(usize, usize)> {
+fn find_trailing_row_opener(text: &str, mut from: usize) -> Option<(usize, usize, bool)> {
     while let Some(rel) = find_ignore_ascii_case(&text[from..], "[[row") {
         let start = from + rel;
         let after_row = &text[start + 5..];
+        if after_row.starts_with("]]") {
+            return Some((start, start + 7, false));
+        }
         if let Some(&first) = after_row.as_bytes().first()
-            && !first.is_ascii_whitespace()
             && first != b']'
             && let Some(close_pos) = after_row.find(']')
             && after_row[close_pos..].starts_with("]]")
         {
-            return Some((start, start + 5 + close_pos + 2));
+            let is_scored = !first.is_ascii_whitespace();
+            return Some((start, start + 5 + close_pos + 2, is_scored));
         }
         from = start + 5;
     }
@@ -400,20 +403,35 @@ fn is_valid_trailing_row_body(body: &str) -> bool {
         .is_empty()
 }
 
+fn trailing_row_body_ends_with_cell_closer(body: &str) -> bool {
+    let trimmed = body.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let len = trimmed.len();
+    (len >= 9 && trimmed[len - 9..].eq_ignore_ascii_case("[[/cell]]"))
+        || (len >= 10 && trimmed[len - 10..].eq_ignore_ascii_case("[[/hcell]]"))
+}
+
 fn is_trailing_invalid_row_tail(tail: &[Element<'_>]) -> bool {
     let mut text = String::new();
     flatten_trailing_tail_text(tail, &mut text);
     let mut cursor = 0usize;
     let mut matched_any = false;
-    while let Some((open_start, body_start)) = find_invalid_row_opener(&text, cursor) {
+    while let Some((open_start, body_start, is_scored)) =
+        find_trailing_row_opener(&text, cursor)
+    {
         let Some(close_rel) = find_ignore_ascii_case(&text[body_start..], "[[/row]]")
         else {
             break;
         };
+        let body = &text[body_start..body_start + close_rel];
+        let body_ok = if is_scored {
+            is_valid_trailing_row_body(body)
+        } else {
+            trailing_row_body_ends_with_cell_closer(body)
+        };
         if !text[cursor..open_start]
             .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
             .is_empty()
-            || !is_valid_trailing_row_body(&text[body_start..body_start + close_rel])
+            || !body_ok
         {
             return false;
         }
@@ -576,6 +594,14 @@ fn extract_table_rows<'r, 't>(
                     if !straddle_tail.is_empty()
                         && is_trailing_invalid_row_tail(&straddle_tail)
                     {
+                        if !residuals.is_empty() {
+                            for (index, residual) in residuals.drain(..).enumerate() {
+                                if index > 0 {
+                                    foster.push(Element::LineBreak);
+                                }
+                                foster.push(Element::Text(residual));
+                            }
+                        }
                         foster.append(&mut straddle_tail);
                         foster_has_inter_row = true;
                     } else {
@@ -4540,7 +4566,7 @@ mod tests {
             ),
         );
 
-        // ctrl-invalid-trailing-row-stays-literal
+        // i320-w52-s2-ctrl-03-attributed-table-trailing-row-scored-cell
         assert_eq!(
             render(concat!(
                 "[[table style=\"width:100%\"]]\n",
@@ -4553,14 +4579,14 @@ mod tests {
                 "[[/table]]",
             )),
             concat!(
-                "<p>[[table style=&quot;width:100%&quot;]]<br />\n",
-                "[[row]]<br />\n",
-                "[[cell]]y[[/cell]]<br />\n",
-                "[[/row]]<br />\n",
                 "[[row]]<br />\n",
                 "[[cell_ class=&quot;r1&quot;]]x[[/cell]]<br />\n",
-                "[[/row]]<br />\n",
-                "[[/table]]</p>",
+                "[[/row]]\n",
+                "<table style=\"width:100%\">\n",
+                "<tr>\n",
+                "<td>y</td>\n",
+                "</tr>\n",
+                "</table>",
             ),
         );
 
@@ -4700,7 +4726,7 @@ mod tests {
             ),
         );
 
-        // ctrl-i289-trailing-valid-row-with-scored-cell-stays-literal
+        // i320-w52-s2-ctrl-01-trailing-row-scored-cell
         assert_eq!(
             render(concat!(
                 "[[table]]\n",
@@ -4713,14 +4739,14 @@ mod tests {
                 "[[/table]]",
             )),
             concat!(
-                "<p>[[table]]<br />\n",
-                "[[row]]<br />\n",
-                "[[cell]]a[[/cell]]<br />\n",
-                "[[/row]]<br />\n",
                 "[[row]]<br />\n",
                 "[[cell_]]c[[/cell]]<br />\n",
-                "[[/row]]<br />\n",
-                "[[/table]]</p>",
+                "[[/row]]\n",
+                "<table>\n",
+                "<tr>\n",
+                "<td>a</td>\n",
+                "</tr>\n",
+                "</table>",
             ),
         );
     }
@@ -5039,6 +5065,193 @@ mod tests {
                     "[[/row]]<br />\n",
                     "[[row]]<br />\n",
                     "[[cell]]a[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[/table]]</p>",
+                ),
+            ),
+        ];
+
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr160_tableadv_trailing_scored_cell_and_row_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |raw_source: &str| {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        let cases = [
+            (
+                "i320-w51-s2-min-07-tableadv-trailing-invalid-row",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a\n\n",
+                    "b\n",
+                    "[[/cell]]  [[/row]]\n",
+                    "[[row]]\n",
+                    "[[hcell_]]c[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[row]]<br />\n",
+                    "[[hcell_]]c[[/hcell]]<br />\n",
+                    "[[/row]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td><p>a</p><p>b</p></td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i326-w51-s2-min-14-tableadv-trailing-scored-cell-and-row",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[cell_]]b[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[hcell_]]c[[/hcell]]\n",
+                    "[[hcell]]d[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[cell_]]b[[/cell]][[row]]<br />\n",
+                    "[[hcell_]]c[[/hcell]]<br />\n",
+                    "[[hcell]]d[[/hcell]]<br />\n",
+                    "[[/row]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i320-w52-s2-ctrl-01-trailing-row-scored-cell",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[cell_]]c[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[row]]<br />\n",
+                    "[[cell_]]c[[/cell]]<br />\n",
+                    "[[/row]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i326-w52-s2-ctrl-02-single-row-trailing-scored-cell",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[cell_]]b[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[cell_]]b[[/cell]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i320-w52-s2-ctrl-03-attributed-table-trailing-row-scored-cell",
+                concat!(
+                    "[[table style=\"width:100%\"]]\n",
+                    "[[row]]\n",
+                    "[[cell]]y[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[cell_ class=\"r1\"]]x[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[row]]<br />\n",
+                    "[[cell_ class=&quot;r1&quot;]]x[[/cell]]<br />\n",
+                    "[[/row]]\n",
+                    "<table style=\"width:100%\">\n",
+                    "<tr>\n",
+                    "<td>y</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "ctrl-i326-normal-two-row-table",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[hcell]]d[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "<tr>\n",
+                    "<th>d</th>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "ctrl-i326-trailing-row-unclosed-cell-stays-literal",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[hcell_]]c\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<p>[[table]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[cell]]a[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[hcell_]]c<br />\n",
                     "[[/row]]<br />\n",
                     "[[/table]]</p>",
                 ),

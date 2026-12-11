@@ -2511,4 +2511,72 @@ mod tests {
             "{eof_spaces}",
         );
     }
+
+    #[test]
+    fn wikidot_refcorr171_duplicate_footnoteblock_and_scored_anchor_boundaries() {
+        let (dup_tab_blank, errors) = render_wikidot(
+            "x[[footnote]]f[[/footnote]]\n[[footnoteblock]]\t\n\nAfter\n[[footnoteblock]]",
+        );
+        assert!(!errors.is_empty());
+        assert!(
+            dup_tab_blank
+                .ends_with("</div></div><br />\n<p>After<br />\n[[footnoteblock]]</p>"),
+            "{dup_tab_blank}",
+        );
+
+        let (dup_spaces_eof_tab, errors) = render_wikidot(
+            "x[[footnote]]f[[/footnote]]\n[[footnoteblock]]   \n\nAfter\n[[footnoteblock]]\t",
+        );
+        assert!(!errors.is_empty());
+        assert!(
+            dup_spaces_eof_tab
+                .ends_with("</div></div><br />\n<p>After<br />\n[[footnoteblock]]</p>"),
+            "{dup_spaces_eof_tab}",
+        );
+
+        let (eof_tab_ctrl, errors) =
+            render_wikidot("x[[footnote]]f[[/footnote]]\n[[footnoteblock]]\t");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            eof_tab_ctrl.ends_with("1</a>. f</div></div>"),
+            "{eof_tab_ctrl}",
+        );
+
+        let (tab_blank_scored_anchor, errors) = render_wikidot(
+            "x[[footnote]]f[[/footnote]]\n[[footnoteblock]]\t\n\n[[a_ href=\"#top\"]]top[[/a]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            tab_blank_scored_anchor.ends_with("</div></div><a href=\"#top\">top</a>"),
+            "{tab_blank_scored_anchor}",
+        );
+
+        let (tab_singlenl_scored_anchor, errors) = render_wikidot(
+            "x[[footnote]]f[[/footnote]]\n[[footnoteblock]]\t\n[[a_ href=\"#top\"]]top[[/a]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            tab_singlenl_scored_anchor.ends_with("</div></div><a href=\"#top\">top</a>"),
+            "{tab_singlenl_scored_anchor}",
+        );
+
+        let (tab_blank_unscored_anchor, errors) = render_wikidot(
+            "x[[footnote]]f[[/footnote]]\n[[footnoteblock]]\t\n\n[[a href=\"#top\"]]top[[/a]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            tab_blank_unscored_anchor
+                .ends_with("</div></div><br />\n<p><a href=\"#top\">top</a></p>"),
+            "{tab_blank_unscored_anchor}",
+        );
+
+        let (notab_blank_scored_anchor, errors) = render_wikidot(
+            "x[[footnote]]f[[/footnote]]\n[[footnoteblock]]\n\n[[a_ href=\"#top\"]]top[[/a]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            notab_blank_scored_anchor.ends_with("</div></div><a href=\"#top\">top</a>"),
+            "{notab_blank_scored_anchor}",
+        );
+    }
 }

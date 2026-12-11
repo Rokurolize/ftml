@@ -552,22 +552,26 @@ fn parse_list_block_impl<'r, 't>(
             parser.full_text().inner(),
             opener_start,
         );
+    let (nested_explicit_scored_flags, has_crossed_collapsible) = if wikidot {
+        let body_slice = &parser.full_text().inner()[opener_start..list_end];
+        let inner_body = body_slice
+            .find("]]")
+            .map(|offset| &body_slice[offset + 2..])
+            .unwrap_or("");
+        (
+            wikidot_top_level_nested_list_scored_flags(inner_body),
+            wikidot_list_body_has_unclosed_collapsible(inner_body),
+        )
+    } else {
+        (Vec::new(), false)
+    };
     let literal_item_options = LiteralListItemOptions {
         append_to_last: wikidot,
         outer_list_is_scored: flag_score,
         content_follows,
         f7_enclosing: li_wrap_enclosing,
         deeper_blank_before_content,
-    };
-    let nested_explicit_scored_flags = if wikidot {
-        let body_slice = &parser.full_text().inner()[opener_start..list_end];
-        let inner_body = body_slice
-            .find("]]")
-            .map(|offset| &body_slice[offset + 2..])
-            .unwrap_or("");
-        wikidot_top_level_nested_list_scored_flags(inner_body)
-    } else {
-        Vec::new()
+        has_crossed_collapsible,
     };
     let mut nested_explicit_list_idx = 0usize;
 
@@ -1915,6 +1919,38 @@ struct LiteralListItemOptions {
     content_follows: bool,
     f7_enclosing: bool,
     deeper_blank_before_content: bool,
+    has_crossed_collapsible: bool,
+}
+
+fn wikidot_list_body_has_unclosed_collapsible(inner_body: &str) -> bool {
+    let lower = inner_body.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut depth = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("[[") {
+        let start = pos + rel;
+        let rest = &lower[start + 2..];
+        if let Some(after) = rest.strip_prefix("collapsible")
+            && after
+                .as_bytes()
+                .first()
+                .is_none_or(|b| *b == b']' || b.is_ascii_whitespace())
+        {
+            depth += 1;
+            pos = start + 2 + "collapsible".len();
+        } else if let Some(after) = rest.strip_prefix("/collapsible")
+            && after
+                .as_bytes()
+                .first()
+                .is_none_or(|b| *b == b']' || b.is_ascii_whitespace())
+        {
+            depth = depth.saturating_sub(1);
+            pos = start + 2 + "/collapsible".len();
+        } else {
+            pos = (start + 2).min(bytes.len());
+        }
+    }
+    depth > 0
 }
 
 fn wikidot_assemble_blank_runs(
@@ -2015,6 +2051,7 @@ fn push_literal_list_item<'t>(
         content_follows,
         f7_enclosing,
         deeper_blank_before_content,
+        has_crossed_collapsible,
     } = options;
     while elements.last().is_some_and(Element::is_whitespace) {
         elements.pop();
@@ -2073,6 +2110,8 @@ fn push_literal_list_item<'t>(
         // live but leaves no element, so the first-element test cannot see
         // it; the head-time region scan (`deeper_blank_before_content`,
         // saved-page probes muse-probe-cb91-*) carries that sighting here.
+        let starts_with_crossed_collapsible = has_crossed_collapsible
+            && matches!(elements.first(), Some(Element::Collapsible { .. }));
         let style = if append_to_last
             && (elements.first().is_some_and(|element| {
                 matches!(
@@ -2090,7 +2129,8 @@ fn push_literal_list_item<'t>(
                                 | crate::tree::WikidotBlockShell::Align { .. }
                         ))
                 )
-            }) || deeper_blank_before_content)
+            }) || starts_with_crossed_collapsible
+                || deeper_blank_before_content)
         {
             "list-style: none; display: inline"
         } else {
@@ -7686,6 +7726,75 @@ Alpha
         assert_eq!(
             render_wikidot("[[ul]]\n[[li]]\na\n\nb\n[[/li]]\n[[/ul]]"),
             "<ul>\n<li>a\n<p>b<br /></p>\n</li>\n</ul><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
+        // refcorr123 #178: a crossed [[collapsible]] opening inside [[ul]]/[[ol]]
+        // without closing before [[/ul]]/[[/ol]] uses `list-style: none; display: inline`,
+        // while an uncrossed [[collapsible]] closed inside the list keeps `list-style: none`.
+        let crossed_ul =
+            render_wikidot("[[ul]][[collapsible]][[li]]a[[/ul]][[/li]][[/collapsible]]");
+        assert!(
+            crossed_ul.starts_with(
+                "<ul>\n<li style=\"list-style: none; display: inline\"><div class=\"collapsible-block\">"
+            ),
+            "unexpected crossed ul+collapsible HTML: {crossed_ul:?}",
+        );
+        assert!(
+            crossed_ul.contains("<p>[[li]]a</p>")
+                && crossed_ul.ends_with("</ul>\n[[/li]]"),
+            "unexpected crossed ul+collapsible tail: {crossed_ul:?}",
+        );
+
+        let crossed_ol =
+            render_wikidot("[[ol]][[collapsible]][[li]]a[[/ol]][[/li]][[/collapsible]]");
+        assert!(
+            crossed_ol.starts_with(
+                "<ol>\n<li style=\"list-style: none; display: inline\"><div class=\"collapsible-block\">"
+            ),
+            "unexpected crossed ol+collapsible HTML: {crossed_ol:?}",
+        );
+
+        let crossed_no_li =
+            render_wikidot("[[ul]][[collapsible]]a[[/ul]][[/collapsible]]");
+        assert!(
+            crossed_no_li.starts_with(
+                "<ul>\n<li style=\"list-style: none; display: inline\"><div class=\"collapsible-block\">"
+            ),
+            "unexpected crossed ul+collapsible without li HTML: {crossed_no_li:?}",
+        );
+
+        let uncrossed_ul =
+            render_wikidot("[[ul]][[collapsible]]a[[/collapsible]][[/ul]]");
+        assert!(
+            uncrossed_ul.starts_with(
+                "<ul>\n<li style=\"list-style: none\"><div class=\"collapsible-block\">"
+            ),
+            "unexpected uncrossed ul+collapsible HTML: {uncrossed_ul:?}",
+        );
+
+        // refcorr86 (superseded by refcorr87/refcorr100) live-verified controls:
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\ntail\n[[/ul]]"),
+            "<ul>\n<li>atail</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\nfirst\n\nsecond\n[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none\">firstsecond</li>\n</ul><br />\n",
+        );
+
+        // refcorr94/refcorr95 live-verified controls:
+        assert_eq!(
+            render_wikidot("before [[ul]][[li]]a[[/li]][[/ul]]"),
+            "<p>before</p><ul>\n<li>a</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "before [[ul]]\n[[li]]\n[[code]]\nx\n[[/code]]\n[[/li]]\n[[/ul]] after"
+            ),
+            "before<ul>\n<li><div class=\"code\">\n<pre><code>x</code></pre></div><br /></li>\n</ul>\nafter",
         );
     }
 }

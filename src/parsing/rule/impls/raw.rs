@@ -2047,4 +2047,52 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
             assert_eq!(render(source), expected, "{id}: {source:?}");
         }
     }
+
+    #[test]
+    fn wikidot_historical_raw_superseded_live_controls() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        // refcorr81 controls superseded by refcorr85 and refcorr140, plus refcorr96
+        // control superseded by refcorr136.
+        for (id, source, expected) in [
+            (
+                "refcorr81-control-doubleat-outside",
+                "@@foo @<x>@ bar@@",
+                "",
+            ),
+            (
+                "refcorr81-control-valid-run2-overlap",
+                "@@<<>>@@",
+                r#"<p>@<span style="white-space: pre-wrap;">&lt;&gt;</span>@</p>"#,
+            ),
+            (
+                "refcorr81-control-valid-run3-overlap",
+                "@@@<<>>@@",
+                r#"<p>@@<span style="white-space: pre-wrap;">&lt;&gt;</span>@</p>"#,
+            ),
+            (
+                "refcorr96-i2595-raw-ht-lf-cr",
+                "@<&#9;>@ @<&#10;>@ @<&#13;>@",
+                "<p></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{id}: {source:?}");
+        }
+    }
 }

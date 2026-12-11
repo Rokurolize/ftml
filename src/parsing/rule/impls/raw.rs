@@ -163,25 +163,21 @@ fn find_wikidot_same_line_double_at_close(bytes: &[u8], from: usize) -> Option<u
         if matches!(bytes[index], b'\r' | b'\n') {
             return None;
         }
+        if let Some(after_angle) = wikidot_complete_angle_raw_at(bytes, index) {
+            index = after_angle;
+            continue;
+        }
         if bytes[index] == b'@' && bytes[index + 1] == b'@' {
             let mut run_end = index;
             while bytes.get(run_end) == Some(&b'@') {
                 run_end += 1;
             }
-            if run_end - index == 2 && bytes.get(run_end) == Some(&b'<') {
-                let mut close = run_end + 1;
-                let mut angle_close = None;
-                while close + 1 < bytes.len() && !matches!(bytes[close], b'\r' | b'\n') {
-                    if bytes[close] == b'>' && bytes[close + 1] == b'@' {
-                        angle_close = Some(close + 2);
-                        break;
-                    }
-                    close += 1;
-                }
-                if let Some(after_angle) = angle_close {
-                    index = after_angle;
-                    continue;
-                }
+            if run_end - index == 2
+                && let Some(after_angle) =
+                    wikidot_complete_angle_raw_at(bytes, run_end - 1)
+            {
+                index = after_angle;
+                continue;
             }
             return Some(index);
         }
@@ -238,6 +234,89 @@ fn wikidot_discarded_raw_in_pipe_cell(
     preceded_by_pipes || followed_by_pipes
 }
 
+fn finish_wikidot_discarded_double_at_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    opener_start: usize,
+    close_end: usize,
+    check_after_line: bool,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let bytes = source.as_bytes();
+    let mut run_end = close_end;
+    if parser.current_generated().is_none() {
+        while bytes.get(run_end) == Some(&b'@') {
+            run_end += 1;
+        }
+    }
+    let after_line = check_after_line
+        && opener_start >= 2
+        && bytes[opener_start - 1] == b'\n'
+        && bytes[opener_start - 2] != b'\n';
+    let preserve_owner =
+        after_line || wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, close_end);
+
+    if run_end > close_end {
+        if let Some(after_angle) = wikidot_complete_angle_raw_at(bytes, run_end - 1) {
+            let literal_len = (run_end - 1) - close_end;
+            if literal_len == 0
+                && parser.current().token == Token::LeftRaw
+                && parser.current().span.start == run_end - 1
+            {
+                return ok!(Elements::None);
+            }
+            let mut last_end = close_end;
+            while parser.current().span.start < after_angle
+                && parser.current().token != Token::InputEnd
+            {
+                last_end = parser.current().span.end;
+                parser.step()?;
+            }
+            let mut elements = Vec::with_capacity(3);
+            if literal_len > 0 {
+                elements.push(Element::Text(Cow::Owned("@".repeat(literal_len))));
+            }
+            let body_slice = &source[run_end + 1..after_angle - 2];
+            if !body_slice.is_empty() {
+                let body = decode_wikidot_angle_raw_entities(parser, body_slice);
+                elements.push(angle_raw_element(parser, Cow::Owned(body.into_owned())));
+            }
+            let trailing_at = last_end.saturating_sub(after_angle);
+            if trailing_at > 0 {
+                elements.push(Element::Text(Cow::Owned("@".repeat(trailing_at))));
+            }
+            if elements.is_empty() {
+                return if preserve_owner {
+                    ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner))
+                } else {
+                    ok!(Elements::None)
+                };
+            }
+            return ok!(Elements::Multiple(elements));
+        }
+        let mut last_end = close_end;
+        while parser.current().span.start < run_end
+            && parser.current().token != Token::InputEnd
+        {
+            last_end = parser.current().span.end;
+            parser.step()?;
+        }
+        return ok!(wikidot_literal_text(&source[close_end..last_end]));
+    }
+
+    while parser.current().span.start < close_end
+        && parser.current().token != Token::InputEnd
+    {
+        parser.step()?;
+    }
+    if preserve_owner {
+        return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
+    }
+    ok!(Elements::None)
+}
+
 fn wikidot_raw_has_preceding_content(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -272,16 +351,12 @@ fn wikidot_raw_closes_on_opener_line(
     parser: &Parser<'_, '_>,
     opener_start: usize,
 ) -> bool {
-    let source = parser.full_text().inner();
-    let bytes = source.as_bytes();
+    let bytes = parser.full_text().inner().as_bytes();
     let mut run_end = opener_start;
     while bytes.get(run_end) == Some(&b'@') {
         run_end += 1;
     }
-    let Some(relative_close) = source[run_end..].find("@@") else {
-        return false;
-    };
-    !source[run_end..run_end + relative_close].contains(['\r', '\n'])
+    find_wikidot_same_line_double_at_close(bytes, run_end).is_some()
 }
 
 fn wikidot_linebreak_raw_folds_dash_pair(
@@ -413,26 +488,12 @@ fn try_consume_fn<'r, 't>(
                         && let Some(after_close) =
                             find_wikidot_same_line_double_at_close(bytes, after_angle)
                     {
-                        let mut k = after_close;
-                        while bytes.get(k) == Some(&b'@') {
-                            k += 1;
-                        }
-                        while parser.current().span.start < k
-                            && parser.current().token != Token::InputEnd
-                        {
-                            parser.step()?;
-                        }
-                        let after_line = opener_start >= 2
-                            && bytes[opener_start - 1] == b'\n'
-                            && bytes[opener_start - 2] != b'\n';
-                        if after_line
-                            || wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, k)
-                        {
-                            return ok!(Element::Partial(
-                                PartialElement::WikidotEmptyInlineOwner
-                            ));
-                        }
-                        return ok!(Elements::None);
+                        return finish_wikidot_discarded_double_at_close(
+                            parser,
+                            opener_start,
+                            after_close + 2,
+                            true,
+                        );
                     }
                     let mut last_end = opener_start;
                     while parser.current().span.start < after_angle
@@ -898,72 +959,13 @@ fn try_consume_fn<'r, 't>(
                             success
                         });
                     }
-                    let source = parser.full_text().inner();
-                    let bytes = source.as_bytes();
                     let close_end = parser.current().span.start;
-                    let mut run_end = close_end;
-                    if parser.current_generated().is_none() {
-                        while bytes.get(run_end) == Some(&b'@') {
-                            run_end += 1;
-                        }
-                    }
-                    if run_end > close_end {
-                        if let Some(after_angle) =
-                            wikidot_complete_angle_raw_at(bytes, run_end - 1)
-                        {
-                            let literal_len = (run_end - 1) - close_end;
-                            if literal_len == 0
-                                && parser.current().token == Token::LeftRaw
-                                && parser.current().span.start == run_end - 1
-                            {
-                                return ok!(Elements::None);
-                            }
-                            let mut last_end = close_end;
-                            while parser.current().span.start < after_angle
-                                && parser.current().token != Token::InputEnd
-                            {
-                                last_end = parser.current().span.end;
-                                parser.step()?;
-                            }
-                            let mut elements = Vec::with_capacity(3);
-                            if literal_len > 0 {
-                                elements.push(Element::Text(Cow::Owned(
-                                    "@".repeat(literal_len),
-                                )));
-                            }
-                            let body_slice = &source[run_end + 1..after_angle - 2];
-                            if !body_slice.is_empty() {
-                                let body =
-                                    decode_wikidot_angle_raw_entities(parser, body_slice);
-                                elements.push(angle_raw_element(
-                                    parser,
-                                    Cow::Owned(body.into_owned()),
-                                ));
-                            }
-                            let trailing_at = last_end.saturating_sub(after_angle);
-                            if trailing_at > 0 {
-                                elements.push(Element::Text(Cow::Owned(
-                                    "@".repeat(trailing_at),
-                                )));
-                            }
-                            return ok!(Elements::Multiple(elements));
-                        }
-                        let mut last_end = close_end;
-                        while parser.current().span.start < run_end
-                            && parser.current().token != Token::InputEnd
-                        {
-                            last_end = parser.current().span.end;
-                            parser.step()?;
-                        }
-                        return ok!(wikidot_literal_text(&source[close_end..last_end]));
-                    }
-                    if wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, close_end)
-                    {
-                        return ok!(Element::Partial(
-                            PartialElement::WikidotEmptyInlineOwner
-                        ));
-                    }
-                    return ok!(Elements::None);
+                    return finish_wikidot_discarded_double_at_close(
+                        parser,
+                        opener_start,
+                        close_end,
+                        false,
+                    );
                 }
 
                 if parser.settings().layout.legacy()
@@ -1048,6 +1050,38 @@ fn try_consume_fn<'r, 't>(
                 saw_left_raw = false;
             }
         } else if token == Token::LeftRaw && ending_token == Token::Raw {
+            if parser.settings().layout.legacy()
+                && parser.current_generated().is_none()
+                && let Some(after_angle) = wikidot_complete_angle_raw_at(
+                    parser.full_text().inner().as_bytes(),
+                    parser.current().span.start,
+                )
+            {
+                saw_nested_raw_pair = true;
+                while parser.current().span.start < after_angle
+                    && parser.current().token != Token::InputEnd
+                {
+                    if parser.current().span.end > after_angle {
+                        break;
+                    }
+                    end = parser.step()?;
+                }
+                if parser.current().span.start < after_angle
+                    && parser.current().span.end > after_angle
+                {
+                    let bytes = parser.full_text().inner().as_bytes();
+                    if bytes.get(after_angle..after_angle + 2) == Some(b"@@".as_slice()) {
+                        return finish_wikidot_discarded_double_at_close(
+                            parser,
+                            opener_start,
+                            after_angle + 2,
+                            false,
+                        );
+                    }
+                    end = parser.step()?;
+                }
+                continue;
+            }
             saw_left_raw = true;
         } else if token == Token::ParagraphBreak {
             trace!("Reached paragraph break, aborting");
@@ -1372,10 +1406,7 @@ mod tests {
             assert_eq!(result.unwrap(), Elements::Single(raw!("a @< b")));
         });
         with_raw_elements("@@a @<x>@@@", |result| {
-            assert_eq!(
-                result.unwrap(),
-                Elements::Multiple(vec![raw!("a @<x>"), text!("@")]),
-            );
+            assert_eq!(result.unwrap(), Elements::None);
         });
         with_raw_elements("@@@<x>@b@@", |result| {
             assert_eq!(result.unwrap(), Elements::None);
@@ -1817,6 +1848,89 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
                 "ctrl-i319-raw-angle-plain-close",
                 "@@ @<lead>@ @@after",
                 "<p>after</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{id}: {source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr164_raw_precedence_and_glued_closer_parity() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        for (id, source, expected) in [
+            (
+                "i335-live-witness-angle-precedence-over-earlier-double-at",
+                "@@a @<x@@>@",
+                "<p>@@a <span style=\"white-space: pre-wrap;\">x@@</span></p>",
+            ),
+            (
+                "i335-live-witness-angle-precedence-with-footnote",
+                "@@[[footnote]]nf[[/footnote]] @<x@@>@",
+                concat!(
+                    "<p>@@<sup class=\"footnoteref\"><a id=\"footnoteref-1\" ",
+                    "href=\"javascript:;\" class=\"footnoteref\" ",
+                    "onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup> ",
+                    "<span style=\"white-space: pre-wrap;\">x@@</span></p>",
+                    "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",
+                    "<div class=\"footnote-footer\" id=\"footnote-1\">",
+                    "<a href=\"javascript:;\" ",
+                    "onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. nf",
+                    "</div></div>",
+                ),
+            ),
+            (
+                "i335-variation-angle-with-inner-double-at-and-later-closer",
+                "@@a @<x@@>@ b@@",
+                "",
+            ),
+            (
+                "i335-control-double-at-with-unclosed-angle-still-closes",
+                "@@a @<x@@",
+                "<p><span style=\"white-space: pre-wrap;\">a&#32;@&lt;x</span></p>",
+            ),
+            (
+                "i335-control-double-at-closed-before-glued-triple-at-angle",
+                "@@a @@@<x>@",
+                "<p><span style=\"white-space: pre-wrap;\">a&#32;</span><span style=\"white-space: pre-wrap;\">x</span></p>",
+            ),
+            (
+                "i336-live-witness-glued-3-4-at-angle-discard-trailing-run",
+                "@@@<angle>@@@@@z@@\n\n||||@@@@<angle>@@@@ ||",
+                concat!(
+                    "<p>@@z@@</p>",
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n",
+                    "<td colspan=\"2\">@</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i336-variation-glued-3-at-angle-discard-trailing-glued-angle",
+                "@@@<a>@@@@<b >@",
+                "<p><span style=\"white-space: pre-wrap;\">b&#32;</span></p>",
+            ),
+            (
+                "i336-control-glued-3-at-angle-exact-2-at-closer",
+                "@@@<a>@@@",
+                "",
             ),
         ] {
             assert_eq!(render(source), expected, "{id}: {source:?}");

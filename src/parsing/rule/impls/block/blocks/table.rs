@@ -5256,6 +5256,31 @@ mod tests {
                     "[[/table]]</p>",
                 ),
             ),
+            (
+                "i320-control-table-cell-spaces-row",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a\n",
+                    "\n",
+                    "b\n",
+                    "[[/cell]]  [[/row]]\n",
+                    "[[row]]\n",
+                    "[[hcell_]]c[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[row]]<br />\n",
+                    "[[hcell_]]c[[/hcell]]<br />\n",
+                    "[[/row]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td><p>a</p><p>b</p></td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
         ];
 
         for (id, source, expected) in cases {

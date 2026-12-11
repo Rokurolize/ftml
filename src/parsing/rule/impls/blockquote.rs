@@ -1685,12 +1685,28 @@ fn try_consume_fn<'r, 't>(
         let _ = parser.take_wikidot_quote_boundary_quoted_li_close();
         let text_hoist = parser.take_wikidot_quote_boundary_unquoted_close_text();
         let li_closed = parser.take_wikidot_quote_boundary_li_closed();
+        let unquoted_list_close_line =
+            quote_end_list_row && parser.current().token == Token::InputEnd && {
+                let text = parser.full_text().inner();
+                let mut pos = parser.current().span.start.min(text.len());
+                if pos > 0 && text.as_bytes()[pos - 1] == b'\n' {
+                    pos -= 1;
+                }
+                let line_start = text[..pos].rfind('\n').map_or(0, |index| index + 1);
+                let line_end = text[line_start..]
+                    .find('\n')
+                    .map_or(text.len(), |index| line_start + index);
+                crate::preproc::quote_depth_and_body(&text[line_start..line_end]).0 == 0
+            };
         // A hoisted shallow text line carries its own break; the unquoted
         // closer of a DEGRADED item absorbs its row's break (live renders
         // none). The paired (LI closed) family keeps it (BRIEF-UQ57d).
         absorb_unquoted_close_break |= text_hoist && !li_closed;
-        let quote_end_list_break =
-            quote_end_list_row && !boundary_list_close && !li_auto_close && !text_hoist;
+        let quote_end_list_break = quote_end_list_row
+            && !boundary_list_close
+            && !unquoted_list_close_line
+            && !li_auto_close
+            && !text_hoist;
         let shallower_list_close_break_depth = if quote_end_list_break {
             shallower_list_close_depth
         } else {
@@ -1698,7 +1714,12 @@ fn try_consume_fn<'r, 't>(
         };
         let quote_end_list_break =
             quote_end_list_break && shallower_list_close_break_depth.is_none();
-        if quote_end_list_row && boundary_list_close {
+        if quote_end_list_row && (boundary_list_close || unquoted_list_close_line) {
+            if unquoted_list_close_line
+                && matches!(elements.last(), Some(Element::LineBreak))
+            {
+                elements.pop();
+            }
             append_unquoted_close_break = true;
             append_from_list_boundary = true;
             append_from_ordered_list_boundary = quote_end_ordered_list_row;
@@ -2775,6 +2796,7 @@ fn build_blockquote_element(
     let mut elements = stack.into_elements();
     if wikidot {
         elements = unwrap_scored_alias_quote_paragraphs(elements);
+        elements = wrap_wikidot_orphan_quote_list_items(elements);
         if tail_fused_list {
             elements = unwrap_all_quote_paragraphs(elements);
         }
@@ -2809,6 +2831,56 @@ fn build_blockquote_element(
 /// anchor opens it or closes it: `> [[span_]]x[[/span]] tail` renders bare
 /// inside the blockquote, as does `> y [[span_]]z[[/span]]`.
 fn unwrap_scored_alias_quote_paragraphs(elements: Vec<Element<'_>>) -> Vec<Element<'_>> {
+    unwrap_scored_alias_quote_paragraphs_inner(elements)
+}
+
+fn wrap_wikidot_orphan_quote_list_items<'t>(
+    elements: Vec<Element<'t>>,
+) -> Vec<Element<'t>> {
+    if !elements
+        .iter()
+        .any(|element| matches!(element, Element::Partial(PartialElement::ListItem(_))))
+    {
+        return elements;
+    }
+    let mut output = Vec::with_capacity(elements.len());
+    let mut pending_items = Vec::new();
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::ListItem(item)) => {
+                pending_items.push(item);
+            }
+            other => {
+                if !pending_items.is_empty() {
+                    output.push(Element::List {
+                        ltype: ListType::Bullet,
+                        items: std::mem::take(&mut pending_items),
+                        attributes: AttributeMap::new(),
+                        wikidot_explicit_block: true,
+                        wikidot_unclosed: false,
+                        wikidot_marker_head_spawn: false,
+                    });
+                }
+                output.push(other);
+            }
+        }
+    }
+    if !pending_items.is_empty() {
+        output.push(Element::List {
+            ltype: ListType::Bullet,
+            items: pending_items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        });
+    }
+    output
+}
+
+fn unwrap_scored_alias_quote_paragraphs_inner(
+    elements: Vec<Element<'_>>,
+) -> Vec<Element<'_>> {
     let mut output = Vec::with_capacity(elements.len());
     for element in elements {
         match element {

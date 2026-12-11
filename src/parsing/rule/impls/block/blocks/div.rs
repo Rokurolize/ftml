@@ -630,9 +630,24 @@ where
     );
     let source = parser.full_text().inner();
 
+    let crossed_enclosing_list_close = parser.wikidot_li_pairing_depth() > 0 && {
+        let rest_of_line = source[owner_start..]
+            .split('\n')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let div_close = rest_of_line.find("[[/div]]");
+        let list_close = rest_of_line
+            .find("[[/ul]]")
+            .into_iter()
+            .chain(rest_of_line.find("[[/ol]]"))
+            .min();
+        matches!((list_close, div_close), (Some(lc), Some(dc)) if lc < dc)
+    };
     if parser.settings().mode != WikitextMode::List
         && !parser.in_wikidot_div_body()
         && !parser.in_native_blockquote_line()
+        && !crossed_enclosing_list_close
         && body_start == BlockBodyStart::Inline
         && parser.has_body_end_block_on_line(&BLOCK_DIV)
         && (!flag_score || inline_scored_line_literal)

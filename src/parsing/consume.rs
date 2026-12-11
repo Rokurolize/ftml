@@ -3008,6 +3008,23 @@ fn try_consume_wikidot_li_cross_implicit_list<'r, 't>(
     if !parser.wikidot_li_cross_implicit_li_at(parser.current().span.start) {
         return None;
     }
+    if parser.in_wikidot_collapsible() {
+        let rest = parser
+            .full_text()
+            .inner()
+            .get(parser.current().span.start..)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let list_close = rest
+            .find("[[/ul]]")
+            .into_iter()
+            .chain(rest.find("[[/ol]]"))
+            .min();
+        let li_close = rest.find("[[/li]]");
+        if matches!((list_close, li_close), (Some(lc), Some(lic)) if lc < lic) {
+            return None;
+        }
+    }
     let mut probe = parser.clone();
     let output = super::rule::impls::parse_wikidot_implicit_list_block(&mut probe);
     let output = output.ok()?;
@@ -3196,6 +3213,18 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
         && parser.current().token == Token::InputEnd
     {
         if !parser.wikidot_li_cross_tail_has_content() {
+            let line_before = parser.full_text().inner()[..position]
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if line_before.contains("[[/collapsible]]") {
+                return Some(Ok(crate::parsing::ParseSuccess::new(
+                    Element::LineBreak.into(),
+                    Vec::new(),
+                    true,
+                )));
+            }
             return Some(Ok(crate::parsing::ParseSuccess::new(
                 Elements::None,
                 Vec::new(),

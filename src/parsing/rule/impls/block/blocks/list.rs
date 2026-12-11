@@ -223,17 +223,8 @@ fn parse_list_block_impl<'r, 't>(
         parser.compute_wikidot_li_pairing();
         parser.compute_wikidot_li_cross_scan();
     }
-    // Live forms an unclosed list from a raw-case opener (`[[OL]]`) even with
-    // no list closer at all, as long as its body holds an item marker: the
-    // residual source becomes the list body to end of input.
-    let raw_case_unclosed_list = wikidot
-        && name != block_rule.accepts_names[0]
-        && block_rule.is_list_container()
-        && wikidot_has_list_item_head(&parser.full_text().inner()[opener_start..]);
-    if parser.settings().layout.legacy()
-        && !parser.has_body_end_block(block_rule)
-        && !raw_case_unclosed_list
-    {
+    let raw_case_unclosed_list = false;
+    if parser.settings().layout.legacy() && !parser.has_body_end_block(block_rule) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     // Live leaves the opener literal when a bare-scheme [[iframe]] head on the
@@ -264,9 +255,9 @@ fn parse_list_block_impl<'r, 't>(
     }
     if wikidot
         && parser.wikidot_li_pairing_depth() > 1
-        && name == block_rule.accepts_names[0]
+        && !parser.wikidot_li_collect_inside_item()
         && same_kind_closers_ahead(parser, block_rule.accepts_names[0]) < 2
-        && enclosing_same_kind_list_has_no_li_close(
+        && enclosing_same_kind_list_open(
             parser.full_text().inner(),
             opener_start,
             block_rule.accepts_names[0],
@@ -361,6 +352,13 @@ fn parse_list_block_impl<'r, 't>(
     let mut fused_close = fused_close;
     let mut closer_line_marker = closer_line_marker;
     if never_close {
+        if parser.wikidot_li_collect_inside_item() {
+            strip_newlines(&mut elements);
+            if fused_close {
+                elements.push(text!("]"));
+            }
+            return ok!(false; elements, errors);
+        }
         let has_items = elements.iter().any(|element| {
             matches!(element, Element::Partial(PartialElement::ListItem(_)))
         });
@@ -1422,23 +1420,6 @@ fn wikidot_blank_after_position(source: &str, from: usize) -> bool {
     after_first_nl
         .trim_start_matches([' ', '\t'])
         .starts_with(['\n', '\r'])
-}
-
-fn wikidot_has_list_item_head(source: &str) -> bool {
-    let lowered = source.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(rel) = lowered[from..].find("[[li") {
-        let after = from + rel + 4;
-        if lowered
-            .as_bytes()
-            .get(after)
-            .is_some_and(|byte| matches!(byte, b']' | b' ' | b'\t' | b'_'))
-        {
-            return true;
-        }
-        from = after;
-    }
-    false
 }
 
 fn record_wikidot_explicit_list_end(parser: &Parser) {
@@ -2545,58 +2526,25 @@ where
     same_kind_closers_ahead(parser, kind) < 2
 }
 
-fn enclosing_same_kind_list_has_no_li_close(
-    source: &str,
-    opener_start: usize,
-    kind: &str,
-) -> bool {
+fn enclosing_same_kind_list_open(source: &str, opener_start: usize, kind: &str) -> bool {
     let end = opener_start.min(source.len());
     let before = &source[..end];
     let mut depth = 0i32;
-    let mut outer_start = None;
     let mut index = 0usize;
     while let Some(found) = before[index..].find("[[") {
         let start = index + found;
         match list_marker_at(before, start, kind) {
             Some(true) => {
-                if depth == 0 {
-                    let raw_name = before.get(start + 2..start + 2 + kind.len());
-                    outer_start = (raw_name == Some(kind)).then_some(start);
-                }
                 depth += 1;
             }
             Some(false) => {
-                depth -= 1;
-                if depth <= 0 {
-                    depth = 0;
-                    outer_start = None;
-                }
+                depth = (depth - 1).max(0);
             }
             None => {}
         }
         index = start + 2;
     }
-    let Some(outer_start) = outer_start else {
-        return false;
-    };
-    if depth <= 0 {
-        return false;
-    }
-    let mut scan = (opener_start + 2).min(source.len());
-    let mut first_close = None;
-    while let Some(found) = source[scan..].find("[[/") {
-        let pos = scan + found;
-        if list_marker_at(source, pos, kind) == Some(false) {
-            first_close = Some(pos);
-            break;
-        }
-        scan = pos + 3;
-    }
-    let Some(first_close) = first_close else {
-        return false;
-    };
-    let span = &source[outer_start..first_close];
-    !span.to_ascii_lowercase().contains("[[/li]]")
+    depth > 0
 }
 
 fn same_kind_list_depth_before(source: &str, opener_start: usize, kind: &str) -> i32 {
@@ -2962,6 +2910,41 @@ fn parse_list_item<'r, 't>(
         if post_yield_scope {
             let element = Element::Partial(PartialElement::WikidotFoster(elements));
             return success_elements_with_paragraph_safety(false, element, errors);
+        }
+        if elements.iter().any(|element| {
+            matches!(element, Element::Partial(PartialElement::ListItem(_)))
+        }) {
+            let mut result = Vec::new();
+            let mut current = Vec::new();
+            let mut first_attrs = Some(attributes);
+            for element in elements {
+                if matches!(element, Element::Partial(PartialElement::ListItem(_))) {
+                    if !current.is_empty() || first_attrs.is_some() {
+                        result.push(Element::Partial(PartialElement::ListItem(
+                            ListItem::Elements {
+                                elements: std::mem::take(&mut current),
+                                attributes: first_attrs.take().unwrap_or_default(),
+                            },
+                        )));
+                    }
+                    result.push(element);
+                } else {
+                    current.push(element);
+                }
+            }
+            if !current.is_empty() {
+                result.push(Element::Partial(PartialElement::ListItem(
+                    ListItem::Elements {
+                        elements: current,
+                        attributes: first_attrs.take().unwrap_or_default(),
+                    },
+                )));
+            }
+            return success_elements_with_paragraph_safety(
+                false,
+                Elements::Multiple(result),
+                errors,
+            );
         }
         // Item 65(c): an unowned lost-owner list formation dissolved its
         // content into this explicit li. Unwrap the dissolved run list so
@@ -4666,6 +4649,7 @@ fn wrap_post_heading_segments<'t>(
     let mut after_blank_boundary = false;
     let mut after_ref_block = false;
     let mut after_blockquote = false;
+    let mut after_rule_or_inner_list = false;
     let mut latched = false;
     let flush = |chunk: &mut Vec<Element<'t>>,
                  out: &mut Vec<Element<'t>>,
@@ -4673,6 +4657,7 @@ fn wrap_post_heading_segments<'t>(
                  after_ref_block: bool,
                  after_blank_boundary: bool,
                  after_blockquote: bool,
+                 after_rule_or_inner_list: bool,
                  latched: bool,
                  enclosing_block: bool,
                  kind: Flush| {
@@ -4719,6 +4704,10 @@ fn wrap_post_heading_segments<'t>(
                     })
                     || (after_blank_boundary && matches!(kind, Flush::Soft))
                     || (after_blockquote && !suppress_trail && !chunk_has_partial)
+                    || (after_rule_or_inner_list
+                        && !suppress_trail
+                        && !chunk_has_partial
+                        && !matches!(chunk.last(), Some(Element::LineBreak)))
                     || (after_ref_block
                         && !suppress_trail
                         && !chunk_has_partial
@@ -4773,6 +4762,7 @@ fn wrap_post_heading_segments<'t>(
                 after_ref_block,
                 after_blank_boundary,
                 after_blockquote,
+                after_rule_or_inner_list,
                 latched,
                 enclosing_block,
                 Flush::SegmentGap,
@@ -4789,6 +4779,7 @@ fn wrap_post_heading_segments<'t>(
                 after_ref_block,
                 after_blank_boundary,
                 after_blockquote,
+                after_rule_or_inner_list,
                 latched,
                 enclosing_block,
                 Flush::Soft,
@@ -4806,6 +4797,7 @@ fn wrap_post_heading_segments<'t>(
                 after_ref_block,
                 after_blank_boundary,
                 after_blockquote,
+                after_rule_or_inner_list,
                 latched,
                 enclosing_block,
                 Flush::BeforeTable,
@@ -4823,6 +4815,7 @@ fn wrap_post_heading_segments<'t>(
                 after_ref_block,
                 after_blank_boundary,
                 after_blockquote,
+                after_rule_or_inner_list,
                 latched,
                 enclosing_block,
                 Flush::CodeOrAlign,
@@ -4830,6 +4823,7 @@ fn wrap_post_heading_segments<'t>(
             out.push(element);
             latched = true;
             after_blockquote = false;
+            after_rule_or_inner_list = false;
             continue;
         }
         if !element.paragraph_safe() {
@@ -4839,6 +4833,14 @@ fn wrap_post_heading_segments<'t>(
                 Element::Container(container)
                     if container.ctype() == ContainerType::Blockquote
             );
+            let is_horizontal_rule = matches!(element, Element::HorizontalRule);
+            let is_native_list = matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: false,
+                    ..
+                }
+            );
             flush(
                 &mut chunk,
                 &mut out,
@@ -4846,6 +4848,7 @@ fn wrap_post_heading_segments<'t>(
                 after_ref_block,
                 after_blank_boundary,
                 after_blockquote,
+                after_rule_or_inner_list,
                 latched,
                 enclosing_block,
                 if is_math {
@@ -4854,11 +4857,14 @@ fn wrap_post_heading_segments<'t>(
                     Flush::Soft
                 },
             );
+            let had_prior_out = !out.is_empty();
             out.push(element);
             if is_math {
                 after_ref_block = true;
             }
             after_blockquote = is_blockquote;
+            after_rule_or_inner_list =
+                is_horizontal_rule || (is_native_list && had_prior_out);
             continue;
         }
         chunk.push(element);
@@ -4870,6 +4876,7 @@ fn wrap_post_heading_segments<'t>(
         after_ref_block,
         after_blank_boundary,
         after_blockquote,
+        after_rule_or_inner_list,
         latched,
         enclosing_block,
         Flush::End,
@@ -5631,15 +5638,15 @@ Alpha
     fn raw_case_list_without_closer_or_with_cross_type_closer_forms_unclosed_list() {
         assert_eq!(
             render_wikidot("[[UL]]\n[[li]]x[[/li]]"),
-            "<ul>\n<li>x<br />\n"
+            "<p>[[UL]]<br />\n[[li]]x[[/li]]</p>"
         );
         assert_eq!(
             render_wikidot("[[OL]]\n[[li]]x[[/li]]"),
-            "<ul>\n<li>x<br />\n"
+            "<p>[[OL]]<br />\n[[li]]x[[/li]]</p>"
         );
         assert_eq!(
             render_wikidot("[[Ul]]\n[[li]]x[[/li]]"),
-            "<ul>\n<li>x<br />\n"
+            "<p>[[Ul]]<br />\n[[li]]x[[/li]]</p>"
         );
         assert_eq!(
             render_wikidot("[[UL]]\n[[li]]x[[/li]]\n[[/ol]]"),
@@ -5651,7 +5658,7 @@ Alpha
         );
         assert_eq!(
             render_wikidot("[[UL]]\n[[li]]x[[/li]]\nAFTER"),
-            "<ul>\n<li>xAFTER\n"
+            "<p>[[UL]]<br />\n[[li]]x[[/li]]<br />\nAFTER</p>"
         );
     }
 
@@ -5671,7 +5678,7 @@ Alpha
         );
         assert_eq!(
             render_wikidot("[[UL]]\n[[li]]a[[/li]]\n[[li]]b[[/li]]"),
-            "<ul>\n<li>a</li>\n<li>b<br />\n"
+            "<p>[[UL]]<br />\n[[li]]a[[/li]]<br />\n[[li]]b[[/li]]</p>"
         );
     }
 

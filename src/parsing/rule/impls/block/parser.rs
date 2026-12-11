@@ -3314,11 +3314,7 @@ where
                     && name.eq_ignore_ascii_case("ol"))
                     || (block_rule.kind == BlockKind::ListOrdered
                         && name.eq_ignore_ascii_case("ul"));
-                if !name.ends_with('_')
-                    && is_cross_list_close
-                    && (parser.wikidot_li_pairing_depth() <= 1
-                        || name.chars().any(|character| character.is_ascii_uppercase()))
-                {
+                if !name.ends_with('_') && is_cross_list_close {
                     return Ok(true);
                 }
             }
@@ -3756,7 +3752,15 @@ where
                 }
                 Token::LeftBlockEnd => {
                     let mut probe = scan.clone();
-                    match probe.get_end_block() {
+                    let end_name = if let Ok((name, _)) =
+                        probe.get_wikidot_end_block_with_residual()
+                    {
+                        Ok(Cow::Borrowed(name))
+                    } else {
+                        probe = scan.clone();
+                        probe.get_end_block()
+                    };
+                    match end_name {
                         Ok(name) => {
                             let name = name.strip_suffix('_').unwrap_or(&name);
                             if name.eq_ignore_ascii_case("ul")

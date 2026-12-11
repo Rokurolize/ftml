@@ -25,6 +25,7 @@ use super::inline_delimiter::{
     validate_reachable_close,
 };
 use super::prelude::*;
+use crate::parsing::collect::is_table_column_token;
 
 pub const RULE_SUBSCRIPT: Rule = Rule {
     name: "subscript",
@@ -32,10 +33,67 @@ pub const RULE_SUBSCRIPT: Rule = Rule {
     try_consume_fn,
 };
 
+fn simple_table_has_following_triple_comma(parser: &Parser<'_, '_>) -> bool {
+    let tokens = parser.remaining();
+    let mut edge_pending = false;
+    let mut edge_space = false;
+    for (index, tok) in tokens.iter().enumerate() {
+        if matches!(tok.token, Token::ParagraphBreak | Token::InputEnd) {
+            return false;
+        }
+        if tok.token == Token::LineBreak {
+            if !tokens
+                .get(index + 1)
+                .is_some_and(|next| is_table_column_token(next.token))
+            {
+                return false;
+            }
+            continue;
+        }
+        if is_table_column_token(tok.token) {
+            edge_pending = true;
+            edge_space = false;
+            continue;
+        }
+        if tok.token == Token::Other
+            && tok.slice.len() >= 3
+            && tok.slice.bytes().all(|byte| byte == b',')
+        {
+            return true;
+        }
+        if edge_pending {
+            if tok.token == Token::Whitespace {
+                edge_space = true;
+                continue;
+            }
+            if edge_space && tok.token == Token::Subscript {
+                return false;
+            }
+            edge_pending = false;
+            edge_space = false;
+        }
+        if tok.token == Token::Subscript {
+            return false;
+        }
+    }
+    false
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create subscript container");
+    if parser.settings().layout.legacy()
+        && parser.in_wikidot_simple_table_cell()
+        && parser
+            .look_ahead(0)
+            .is_some_and(|next| is_table_column_token(next.token))
+        && simple_table_has_following_triple_comma(parser)
+    {
+        assert_step(parser, Token::Subscript)?;
+        parser.mark_wikidot_simple_table_crossed_closer(Token::Subscript);
+        return ok!(Elements::None);
+    }
     let opener_end = parser.current().span.end;
     let in_anchor_body = parser.in_wikidot_anchor_body();
     let triple = triple_run_close(parser, Token::Subscript, b',');

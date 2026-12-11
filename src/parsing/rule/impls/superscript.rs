@@ -25,6 +25,7 @@ use super::inline_delimiter::{
     validate_reachable_close,
 };
 use super::prelude::*;
+use crate::parsing::collect::is_table_column_token;
 
 pub const RULE_SUPERSCRIPT: Rule = Rule {
     name: "superscript",
@@ -32,12 +33,61 @@ pub const RULE_SUPERSCRIPT: Rule = Rule {
     try_consume_fn,
 };
 
+fn simple_table_first_closer_is_edge_lead(parser: &Parser<'_, '_>) -> bool {
+    if !parser.settings().layout.legacy() || !parser.in_wikidot_simple_table_cell() {
+        return false;
+    }
+    let mut crossed_column = false;
+    let mut edge_pending = false;
+    let mut edge_space = false;
+    let tokens = parser.remaining();
+    for (index, tok) in tokens.iter().enumerate() {
+        if matches!(tok.token, Token::ParagraphBreak | Token::InputEnd) {
+            return false;
+        }
+        if tok.token == Token::LineBreak {
+            if !tokens
+                .get(index + 1)
+                .is_some_and(|next| is_table_column_token(next.token))
+            {
+                return false;
+            }
+            continue;
+        }
+        if is_table_column_token(tok.token) {
+            crossed_column = true;
+            edge_pending = true;
+            edge_space = false;
+            continue;
+        }
+        if edge_pending {
+            if tok.token == Token::Whitespace {
+                edge_space = true;
+                continue;
+            }
+            if edge_space && tok.token == Token::Superscript {
+                return true;
+            }
+            edge_pending = false;
+            edge_space = false;
+        }
+        if tok.token == Token::Superscript {
+            return false;
+        }
+    }
+    let _ = crossed_column;
+    false
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create superscript container");
     let opener_end = parser.current().span.end;
     let in_anchor_body = parser.in_wikidot_anchor_body();
+    if simple_table_first_closer_is_edge_lead(parser) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let triple = triple_run_close(parser, Token::Superscript, b'^');
     validate_reachable_close(
         parser,

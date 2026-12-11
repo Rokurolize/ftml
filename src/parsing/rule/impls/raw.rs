@@ -234,6 +234,43 @@ fn wikidot_discarded_raw_in_pipe_cell(
     preceded_by_pipes || followed_by_pipes
 }
 
+fn push_wikidot_angle_trailing_at<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    elements: &mut Vec<Element<'t>>,
+    after_angle: usize,
+    last_end: usize,
+) -> Result<(), ParseError>
+where
+    'r: 't,
+{
+    let trailing_at = last_end.saturating_sub(after_angle);
+    if trailing_at == 0 {
+        return Ok(());
+    }
+    if trailing_at == 1
+        && parser.current_generated().is_none()
+        && parser.current().token == Token::Raw
+        && parser.current().span.start == last_end
+        && parser.look_ahead(0).is_some_and(|next| {
+            next.token == Token::LineBreak && parser.generated_for(next).is_none()
+        })
+        && parser.look_ahead(1).is_some_and(|next| {
+            next.token == Token::Raw && parser.generated_for(next).is_none()
+        })
+    {
+        parser.step_n(3)?;
+        let raw_result = finish_double_at_raw(parser, Element::Raw(Cow::Borrowed("@")))?;
+        match wikidot_fold_crossed_break_at_residue(raw_result.item) {
+            Elements::None => {}
+            Elements::Single(el) => elements.push(el),
+            Elements::Multiple(els) => elements.extend(els),
+        }
+        return Ok(());
+    }
+    elements.push(Element::Text(Cow::Owned("@".repeat(trailing_at))));
+    Ok(())
+}
+
 fn finish_wikidot_discarded_double_at_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
@@ -255,8 +292,12 @@ where
         && opener_start >= 2
         && bytes[opener_start - 1] == b'\n'
         && bytes[opener_start - 2] != b'\n';
-    let preserve_owner =
-        after_line || wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, close_end);
+    let before_line = close_end + 1 < bytes.len()
+        && bytes[close_end] == b'\n'
+        && bytes[close_end + 1] != b'\n';
+    let preserve_owner = after_line
+        || before_line
+        || wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, close_end);
 
     if run_end > close_end {
         if let Some(after_angle) = wikidot_complete_angle_raw_at(bytes, run_end - 1) {
@@ -283,10 +324,7 @@ where
                 let body = decode_wikidot_angle_raw_entities(parser, body_slice);
                 elements.push(angle_raw_element(parser, Cow::Owned(body.into_owned())));
             }
-            let trailing_at = last_end.saturating_sub(after_angle);
-            if trailing_at > 0 {
-                elements.push(Element::Text(Cow::Owned("@".repeat(trailing_at))));
-            }
+            push_wikidot_angle_trailing_at(parser, &mut elements, after_angle, last_end)?;
             if elements.is_empty() {
                 return if preserve_owner {
                     ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner))
@@ -545,10 +583,12 @@ fn try_consume_fn<'r, 't>(
                             Cow::Owned(body.into_owned()),
                         ));
                     }
-                    let trailing_at = last_end.saturating_sub(after_angle);
-                    if trailing_at > 0 {
-                        elements.push(Element::Text(Cow::Owned("@".repeat(trailing_at))));
-                    }
+                    push_wikidot_angle_trailing_at(
+                        parser,
+                        &mut elements,
+                        after_angle,
+                        last_end,
+                    )?;
                     return ok!(Elements::Multiple(elements));
                 }
             }
@@ -1233,10 +1273,12 @@ where
                             Cow::Owned(body.into_owned()),
                         ));
                     }
-                    let trailing_at = last_end.saturating_sub(close + 2);
-                    if trailing_at > 0 {
-                        elements.push(Element::Text(Cow::Owned("@".repeat(trailing_at))));
-                    }
+                    push_wikidot_angle_trailing_at(
+                        parser,
+                        &mut elements,
+                        close + 2,
+                        last_end,
+                    )?;
                     return ok!(Elements::Multiple(elements));
                 }
                 close += 1;
@@ -1932,6 +1974,75 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
                 "@@@<a>@@@",
                 "",
             ),
+        ] {
+            assert_eq!(render(source), expected, "{id}: {source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr167_raw_quad_closer_and_discarded_pre_line_parity() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        for (id, source, expected) in [
+            (
+                "i347-live-witness-quad-closer-trailing-at-raw",
+                "@@@<b@@@>@ @@@@<c>@@@@\n@@open x@@",
+                "<p>@<span style=\"white-space: pre-wrap;\">c</span><span style=\"white-space: pre-wrap;\">@</span> open x@@</p>",
+            ),
+            (
+                "i347-variation-standalone-triple-at-crossline-empty",
+                "@@@\n@@tail",
+                "<p><span style=\"white-space: pre-wrap;\">@</span> tail</p>",
+            ),
+            (
+                "i347-control-double-at-crossline-empty",
+                "@@\n@@tail",
+                "<p>tail</p>",
+            ),
+            (
+                "i352-live-witness-discarded-raw-after-blockquote-blank-line",
+                concat!(
+                    "> q\n",
+                    "\n",
+                    "@@a @<b>@ c@@\n",
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell_]]x[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<blockquote><p>q</p></blockquote>",
+                    "<p><br />\n",
+                    "[[table]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[cell_]]x[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[/table]]</p>",
+                ),
+            ),
+            (
+                "i352-variation-discarded-raw-at-start-before-line",
+                "@@a @<b>@ c@@\nnext line",
+                "<p><br />\nnext line</p>",
+            ),
+            ("i352-control-standalone-discarded-raw", "@@a @<b>@ c@@", ""),
         ] {
             assert_eq!(render(source), expected, "{id}: {source:?}");
         }

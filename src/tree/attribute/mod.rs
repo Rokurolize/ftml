@@ -88,6 +88,12 @@ impl<'t> AttributeMap<'t> {
         };
 
         let key = attribute.to_ascii_lowercase();
+        if self.wikidot_ordered
+            && matches!(key.as_str(), "class" | "style" | "role" | "type" | "target")
+            && value.as_ref() == "0"
+        {
+            return false;
+        }
         self.insert_key(Cow::Owned(key), value);
         true
     }
@@ -186,20 +192,44 @@ impl<'t> AttributeMap<'t> {
     }
 
     /// Whether the map carries no effective attribute: it is empty, or
-    /// every entry is an authored attribute whose value is empty or
+    /// every entry is a non-`data-*` authored attribute whose value is empty or
     /// whitespace-only (live treats such a head as attributeless, e.g.
-    /// an empty `[[div class=""]]` pair vanishes like a bare one).
-    /// Internal `data-ftml-` marker entries always count as effective,
+    /// an empty `[[div class=""]]` pair vanishes like a bare one, whereas
+    /// `data-*=""` is preserved and keeps the element alive).
+    /// Internal `data-ftml-` marker entries also count as effective,
     /// since another mechanism stamped them.
     #[inline]
     pub(crate) fn is_effectively_empty(&self) -> bool {
         self.inner.iter().all(|(key, value)| {
             key.as_ref() == crate::tree::WIKIDOT_SCORED_DIV_MARKER
-                || (!key.starts_with("data-ftml-") && value.trim().is_empty())
+                || (!key.starts_with("data-") && value.trim().is_empty())
         })
     }
 
+    fn drop_wikidot_falsy_zero_attributes(&mut self, settings: &WikitextSettings) {
+        for key in ["class", "style", "role", "type", "target"] {
+            if self
+                .inner
+                .get(key)
+                .is_some_and(|value| value.as_ref() == "0")
+            {
+                self.inner.remove(key);
+                self.order.retain(|existing| existing.as_ref() != key);
+            }
+        }
+        if self.inner.get("id").is_some_and(|value| {
+            value.as_ref() == "0"
+                || (settings.isolate_user_ids && value.as_ref() == "u-0")
+        }) {
+            self.inner.remove("id");
+            self.order.retain(|existing| existing.as_ref() != "id");
+        }
+    }
+
     pub fn isolate_id(&mut self, settings: &WikitextSettings) {
+        if settings.layout.legacy() {
+            self.drop_wikidot_falsy_zero_attributes(settings);
+        }
         if settings.isolate_user_ids
             && let Some(value) = self.inner.get_mut("id")
         {
@@ -268,6 +298,10 @@ fn normalize_attribute_value<'t>(
         } else {
             return None;
         }
+    }
+
+    if attribute == UniCase::ascii("target") && value.as_ref() == "0" {
+        return None;
     }
 
     if attribute == UniCase::ascii("usemap") {
@@ -461,5 +495,81 @@ mod tests {
         assert_eq!(map.get().get("data-a.b").map(Cow::as_ref), Some("2"));
         assert_eq!(map.get().get("data-a:b").map(Cow::as_ref), Some("3"));
         assert!(!map.get().contains_key("data-x onclick"));
+    }
+
+    #[test]
+    fn wikidot_empty_data_attribute_is_not_effectively_empty() {
+        let mut standard_empty = AttributeMap::new();
+        for key in ["class", "id", "style", "role", "type"] {
+            standard_empty.insert(key, cow!(""));
+        }
+        assert!(standard_empty.is_effectively_empty());
+
+        let mut data_empty = AttributeMap::new();
+        data_empty.insert("data-ok", cow!(""));
+        assert!(!data_empty.is_effectively_empty());
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn wikidot_zero_standard_attributes_drop_while_data_and_href_survive() {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+        use crate::settings::WikitextMode;
+
+        let render_wikidot = |input: &str| {
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokens = crate::tokenize(&text);
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let page_info = PageInfo::dummy();
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render_wikidot(
+                "[[div id=\"0\" class=\"0\" style=\"0\" role=\"0\" type=\"0\" data-x=\"0\"]]\nd0\n[[/div]]"
+            ),
+            "<div data-x=\"0\"><p>d0</p></div>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[span id=\"0\" class=\"0\" style=\"0\" role=\"0\" type=\"0\" data-x=\"0\"]]s0[[/span]]"
+            ),
+            "<p><span data-x=\"0\">s0</span></p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"0\" id=\"0\" class=\"0\" style=\"0\" role=\"0\" type=\"0\" target=\"0\" data-x=\"0\"]]a0[[/a]]"
+            ),
+            "<p><a data-x=\"0\" href=\"0\">a0</a></p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul id=\"0\" class=\"0\" style=\"0\" role=\"0\" type=\"0\" data-x=\"0\"]]\n[[li id=\"0\" class=\"0\" style=\"0\" role=\"0\" type=\"0\" data-x=\"0\"]]l0[[/li]]\n[[/ul]]"
+            ),
+            "<ul data-x=\"0\">\n<li data-x=\"0\">l0</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[table id=\"0\" class=\"0\" style=\"0\" role=\"0\" type=\"0\" data-x=\"0\"]]\n[[row id=\"0\" class=\"0\" style=\"0\" data-x=\"0\"]]\n[[cell id=\"0\" class=\"0\" style=\"0\" data-x=\"0\"]]c0[[/cell]]\n[[/row]]\n[[/table]]"
+            ),
+            "<table data-x=\"0\">\n<tr data-x=\"0\">\n<td data-x=\"0\">c0</td>\n</tr>\n</table>",
+        );
+        assert_eq!(render_wikidot("[[div id=\"0\"]]\n[[/div]]"), "");
+        assert_eq!(
+            render_wikidot("[[a href=\"*https://example.com\" target=\"0\"]]x[[/a]]"),
+            "<p><a href=\"https://example.com\" target=\"_blank\">x</a></p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[div id=\"00\" class=\"1\" style=\"color:red\" role=\"note\" type=\"a\" data-x=\"0\"]]\nok\n[[/div]]"
+            ),
+            "<div id=\"u-00\" class=\"1\" style=\"color:red\" role=\"note\" type=\"a\" data-x=\"0\"><p>ok</p></div>",
+        );
     }
 }

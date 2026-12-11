@@ -594,9 +594,27 @@ impl<'t> ParagraphStack<'t> {
     }
 
     pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
-        if self.wikidot && !self.paragraph_break_since_element && !self.current.is_empty()
-        {
+        if !self.wikidot {
+            return;
+        }
+        if !self.paragraph_break_since_element && !self.current.is_empty() {
             self.current_run.unwrapped = true;
+            return;
+        }
+        if self.paragraph_break_since_element
+            && self.current.is_empty()
+            && matches!(
+                self.finished.last(),
+                Some(Element::Container(container))
+                    if container.ctype() == ContainerType::Paragraph
+                        && !paragraph_is_only_quote_residue(container)
+            )
+            && let Some(Element::Container(container)) = self.finished.pop()
+        {
+            let paragraph_index = self.finished.len();
+            self.shift_wikidot_div_literal_run_before(paragraph_index);
+            let elements: Vec<Element<'t>> = container.into();
+            self.finished.extend(elements);
         }
     }
 

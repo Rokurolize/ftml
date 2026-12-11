@@ -2995,11 +2995,39 @@ mod tests {
         );
         assert_eq!(
             render_wikidot("lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
-            "<p>lead</p><ul>\n<li>a</li>\n</ul>",
+            "lead<ul>\n<li>a</li>\n</ul>",
         );
         assert_eq!(
             render_wikidot("lead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]"),
             "<p>lead<br /></p><ul>\n<li>a</li>\n</ul><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_explicit_list_unwraps_rejected_table_blank_line_lead() {
+        assert_eq!(
+            render_wikidot_allowing_errors(
+                "[[table]]\n[[row]][[cell]]lead[[/row]]\n[[/table]]  \n\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]",
+            ),
+            "[[table]]<br />\n[[row]][[cell]]lead[[/row]]<br />\n[[/table]]<ul>\n<li>x</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot_allowing_errors(
+                "[[table]]\n[[row]][[cell]]lead[[/row]]\n[[/table]]  \n\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]",
+            ),
+            "[[table]]<br />\n[[row]][[cell]]lead[[/row]]<br />\n[[/table]]<ol>\n<li>x</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot_allowing_errors(
+                "[[table]]\n[[row]][[cell]]lead[[/row]]\n[[/table]]  \n\n[[ul]]\n[[li]]x[[/li]]\n[[/ul]]",
+            ),
+            "<p>[[table]]<br />\n[[row]][[cell]]lead[[/row]]<br />\n[[/table]]</p><ul>\n<li>x</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[table]]\n[[row]][[cell]]\nlead\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+            ),
+            "<table>\n<tr>\n<td>lead<br />\n<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
         );
     }
 }

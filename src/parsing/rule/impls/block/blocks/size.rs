@@ -363,6 +363,30 @@ impl WikidotSizeScan {
     }
 }
 
+fn wikidot_size_closer_in_table_row_suffix(
+    source: &str,
+    closer_start: usize,
+    closer_end: usize,
+) -> Option<usize> {
+    let line_start = source[..closer_start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let line_end = source[closer_end..]
+        .find('\n')
+        .map_or(source.len(), |offset| closer_end + offset);
+    let before = &source[line_start..closer_start];
+    let after = &source[closer_end..line_end];
+    let trimmed = before.trim_start_matches([' ', '\t']);
+    if trimmed.starts_with("||")
+        && trimmed.matches("||").count() >= 2
+        && !after.contains("||")
+    {
+        Some(line_start)
+    } else {
+        None
+    }
+}
+
 fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
     if head.contains('@') {
@@ -382,14 +406,31 @@ fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
     ranges.sort_unstable_by_key(|range| range.start);
     let mut elements = Vec::new();
     let mut cursor = 0;
+    fn collapse_horizontal_spaces(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut in_space = false;
+        for ch in text.chars() {
+            if matches!(ch, ' ' | '\t') {
+                if !in_space {
+                    out.push(' ');
+                    in_space = true;
+                }
+            } else {
+                out.push(ch);
+                in_space = false;
+            }
+        }
+        out
+    }
+
     for range in ranges {
         if range.start < cursor {
             continue;
         }
         if range.start > cursor {
-            elements.push(Element::Text(Cow::Owned(
-                head[cursor..range.start].to_owned(),
-            )));
+            elements.push(Element::Text(Cow::Owned(collapse_horizontal_spaces(
+                &head[cursor..range.start],
+            ))));
         }
         let body = &head[range.start + 2..range.end - 2];
         if head[range.start..].starts_with("@<") {
@@ -403,10 +444,12 @@ fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
         cursor = range.end;
     }
     if cursor < head.len() {
-        elements.push(Element::Text(Cow::Owned(head[cursor..].to_owned())));
+        elements.push(Element::Text(Cow::Owned(collapse_horizontal_spaces(
+            &head[cursor..],
+        ))));
     }
     if elements.is_empty() {
-        elements.push(Element::Text(Cow::Owned(head.to_owned())));
+        elements.push(Element::Text(Cow::Owned(collapse_horizontal_spaces(head))));
     }
     elements
 }
@@ -486,6 +529,28 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy() {
         if !parser.has_body_end_block(&BLOCK_SIZE) {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        if let Some(block_end) = parser.wikidot_size_opener_scan(opener_start).block_end()
+            && let Some(closer_start) = block_end.checked_sub(9)
+            && let Some(table_line_start) = wikidot_size_closer_in_table_row_suffix(
+                parser.full_text().inner(),
+                closer_start,
+                block_end,
+            )
+            && parser.current().token == Token::LineBreak
+            && parser.current().span.end == table_line_start
+        {
+            parser.step()?;
+            let mut attributes = AttributeMap::new();
+            attributes.insert("style", Cow::Owned(size));
+            return ok!(
+                false;
+                Element::Container(Container::new(
+                    ContainerType::Size,
+                    vec![Element::LineBreak],
+                    attributes,
+                ))
+            );
         }
         parser.enter_wikidot_size_body();
         let size_open = Element::Partial(PartialElement::InlineSizeOpen(
@@ -810,6 +875,15 @@ mod tests {
             (
                 "[[size 120%]]x[[/size_]]]",
                 "<p>[[size 120%]]x[[/size_]]]</p>",
+            ),
+            ("[[size    ]]text[[/size]]", "<p>[[size ]]text[[/size]]</p>"),
+            (
+                "[[size 20px]]\n|| a || b ||[[/size]]",
+                "<span style=\"font-size:20px;\"><br /></span><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "[[size 20px]]\n|| a || b ||\n[[/size]]",
+                "<span style=\"font-size:20px;\"><br /></span><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
             ),
         ] {
             assert_eq!(render_wikidot(source), expected, "{source:?}");

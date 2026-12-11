@@ -440,7 +440,7 @@ fn issue_2050_iftags_closer_inside_angle_and_raw_spans_is_shielded() {
         ),
         (
             "[[iftags zz]]a@@@@<x[[/iftags]]y>@b@@c",
-            "<p>[[iftags zz]]a@@@<span style=\"white-space: pre-wrap;\">x[[/iftags]]y</span>b@@c</p>",
+            "<p>[[iftags zz]]ac</p>",
         ),
         (
             "[[iftags zz]]a@<>@@<x[[/iftags]]y>@b",

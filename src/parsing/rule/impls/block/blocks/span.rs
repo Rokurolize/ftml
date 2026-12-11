@@ -292,7 +292,11 @@ fn parse_fn<'r, 't>(
             head_source,
             leading_separator,
         ));
-        if flag_score && in_head && parser.current().token == Token::Whitespace {
+        if flag_score
+            && in_head
+            && parser.current().token == Token::Whitespace
+            && !wikidot_scored_span_preserves_leading_space(parser)
+        {
             parser.step()?;
         }
         if !post_footnoteblock_close {
@@ -536,6 +540,27 @@ fn wikidot_body_leading_separator(parser: &Parser<'_, '_>, opener_start: usize) 
             source[body_start..].starts_with(is_ascii_separator)
                 && !follows_separator_or_line_start(&source[..opener_start])
         })
+}
+
+fn wikidot_scored_span_preserves_leading_space(parser: &Parser<'_, '_>) -> bool {
+    if parser.current().token != Token::Whitespace {
+        return false;
+    }
+    if parser.look_ahead(0).is_some_and(|token| {
+        matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+    }) {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let after_ws = parser.current().span.end;
+    let Some(rest) = source.get(after_ws..) else {
+        return false;
+    };
+    let Some(close) = find_ascii_case_insensitive(rest, b"[[/span]]") else {
+        return false;
+    };
+    let body_after_ws = &rest[..close];
+    body_after_ws.trim_matches([' ', '\t']).is_empty() || body_after_ws.contains('\n')
 }
 
 fn wikidot_separator_hits_segment_edge(parser: &Parser<'_, '_>) -> bool {
@@ -933,6 +958,33 @@ mod tests {
         assert_eq!(
             render("[[span class=\"a\"]]hi [[span class=\"b\"]]yo[[/span]]"),
             "<p><span class=\"a\">hi [[span class=&quot;b&quot;]]yo</span></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_span_leading_space_and_whitespace_only_body() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("x[[span_ class=\"sp\"]] a\nb\n[[/span]]"),
+            "x <span class=\"sp\">a<br />\nb</span>",
+        );
+        assert_eq!(render("a[[span_ class=\"sp\"]]   [[/span]]b"), "<p>a b</p>",);
+        assert_eq!(
+            render("[[span_ class=\"sp\"]] \na\nb\n[[/span]]"),
+            "<span class=\"sp\">a<br />\nb</span>",
+        );
+        assert_eq!(
+            render("foo \n[[span_ class=\"sc\"]]bar[[/span]]"),
+            "foo <span class=\"sc\">bar</span>",
         );
     }
 }

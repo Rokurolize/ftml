@@ -34,6 +34,10 @@ const WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER: &str = "data-ftml-preserve-trailin
 pub(super) const WIKIDOT_SCORE_ANCHOR_ATTRIBUTE: &str = "data-ftml-score-anchor";
 pub(super) const WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE: &str =
     "data-ftml-score-anchor-after-list";
+pub(super) const WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE: &str =
+    "data-ftml-score-anchor-after-anchor-break";
+pub(super) const WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE: &str =
+    "data-ftml-score-anchor-after-anchor-blank";
 pub(super) const WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE: &str =
     "data-ftml-score-anchor-own-line";
 
@@ -4713,6 +4717,7 @@ fn container_flattens(element: &Element<'_>) -> bool {
 #[derive(Default)]
 struct SequenceEffects {
     scored_span_opened_at_start: bool,
+    scored_anchor_opened_at_start: bool,
     scored_span_closed: bool,
     scored_span_closed_at_start: bool,
     scored_span_closed_anywhere: bool,
@@ -4848,6 +4853,79 @@ fn split_lists_out_of_paragraphs(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+fn split_scored_anchor_after_blank_anchor<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut index = 0;
+    while index < elements.len() {
+        let split_points = match &elements[index] {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                let mut points = Vec::new();
+                let mut anchor_scored_stack: Vec<bool> = Vec::new();
+                let mut prev_unscored_anchor_close = false;
+                for (pos, item) in container.elements().iter().enumerate() {
+                    match item {
+                        Element::Partial(PartialElement::InlineAnchorOpen(
+                            attributes,
+                            _,
+                        )) => {
+                            let scored = attributes
+                                .get()
+                                .contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE);
+                            let after_blank = attributes.get().contains_key(
+                                WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
+                            );
+                            if scored && after_blank && prev_unscored_anchor_close {
+                                points.push(pos);
+                            }
+                            anchor_scored_stack.push(scored);
+                            prev_unscored_anchor_close = false;
+                        }
+                        Element::Partial(PartialElement::InlineAnchorClose(_)) => {
+                            let closed_scored =
+                                anchor_scored_stack.pop().unwrap_or(false);
+                            prev_unscored_anchor_close = !closed_scored;
+                        }
+                        Element::Text(text) if text.trim().is_empty() => {}
+                        _ => {
+                            prev_unscored_anchor_close = false;
+                        }
+                    }
+                }
+                points
+            }
+            _ => Vec::new(),
+        };
+        if split_points.is_empty() {
+            index += 1;
+            continue;
+        }
+        let Element::Container(mut container) = elements.remove(index) else {
+            unreachable!();
+        };
+        let attributes = container.attributes().clone();
+        let mut remaining = mem::take(container.elements_mut());
+        let mut chunks = Vec::with_capacity(split_points.len() + 1);
+        for point in split_points.into_iter().rev() {
+            let tail = remaining.split_off(point);
+            chunks.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                tail,
+                attributes.clone(),
+            )));
+        }
+        chunks.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            remaining,
+            attributes,
+        )));
+        chunks.reverse();
+        let width = chunks.len();
+        elements.splice(index..index, chunks);
+        index += width;
+    }
+}
+
 fn lower_root_sequence<'t>(
     elements: &mut Vec<Element<'t>>,
     valid: &BTreeSet<usize>,
@@ -4857,6 +4935,7 @@ fn lower_root_sequence<'t>(
     bib: &mut Option<BibliographyLowering<'_, 't>>,
 ) {
     split_code_children_of_format_containers(elements);
+    split_scored_anchor_after_blank_anchor(elements);
     let mut output = Vec::with_capacity(elements.len());
     let mut paragraph_group: Option<ParagraphGroup<'t>> = None;
     let mut previous_scored_close = false;
@@ -5291,7 +5370,13 @@ fn lower_root_sequence<'t>(
                 active.kill_from(position);
                 trim_break_after_scored_anchor_div = true;
             }
+            let scored_anchor_after_anchor = effects.scored_anchor_opened_at_start
+                && !previous_scored_close
+                && paragraph_group.as_ref().is_some_and(|group| {
+                    matches!(group.elements.last(), Some(Element::Anchor { .. }))
+                });
             let joins_previous = !is_centered_paragraph
+                && !scored_anchor_after_anchor
                 && (previous_scored_close
                     || effects.scored_span_opened_at_start
                     || effects.scored_span_closed_at_start);
@@ -7118,10 +7203,22 @@ fn lower_sequence<'t>(
             let scored_after_list = attributes
                 .remove(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE)
                 .is_some();
+            let scored_after_anchor_break = attributes
+                .remove(WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE)
+                .is_some();
+            let _ = attributes
+                .remove(WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE)
+                .is_some();
             let _ = attributes
                 .remove(WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE)
                 .is_some();
-            if scored {
+            let follows_anchor_break =
+                matches!(output.last(), Some(Element::Anchor { .. }))
+                    && !run.is_empty()
+                    && run.iter().all(|item| {
+                        matches!(item, Element::LineBreak | Element::LineBreaks(_))
+                    });
+            if scored && !follows_anchor_break {
                 while matches!(
                     run.last(),
                     Some(Element::LineBreak | Element::LineBreaks(_))
@@ -7132,6 +7229,17 @@ fn lower_sequence<'t>(
             let current = *ordinal;
             *ordinal += 1;
             if valid.contains(&current) {
+                if scored
+                    && scored_after_anchor_break
+                    && !effects.scored_span_closed
+                    && matches!(output.last(), Some(Element::Anchor { .. }))
+                    && !run.is_empty()
+                    && run.iter().all(|item| {
+                        matches!(item, Element::Text(text) if text.trim().is_empty())
+                    })
+                {
+                    run.clear();
+                }
                 let closed_scored_anchor = active
                     .anchor_position()
                     .is_some_and(|position| active.scope_is_scored(position));
@@ -7145,6 +7253,13 @@ fn lower_sequence<'t>(
                     flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
                 } else if closed_scored_anchor {
                     active.nested_scored_anchor_closers += 1;
+                }
+                if scored
+                    && scored_after_anchor_break
+                    && !effects.scored_span_closed
+                    && matches!(output.last(), Some(Element::Anchor { .. }))
+                {
+                    output.push(Element::LineBreak);
                 }
                 let leading_space =
                     matches!(source.peek(), Some(Element::Text(text)) if text == " ");
@@ -7179,6 +7294,7 @@ fn lower_sequence<'t>(
                             active.anchor_position();
                     }
                     effects.scored_span_opened_at_start |= at_start;
+                    effects.scored_anchor_opened_at_start |= at_start;
                     *trim_next_break = true;
                 }
             } else {
@@ -9549,8 +9665,9 @@ fn wikidot_close_anchor_scope<'t>(
     let trailing_break =
         matches!(run.last(), Some(Element::LineBreak)) || flushed_copy_break;
     let trailing_space = trim_run_trailing_space(run) || trailing_break;
-    let empty =
-        !active.scope_has_content(position) && run.iter().all(element_is_whitespace_only);
+    let empty = (!active.scope_has_content(position)
+        || !active.scope_materialized(position))
+        && run.iter().all(element_is_whitespace_only);
     if empty {
         // Retract the anchor stack entry BEFORE the scope kill (spcont
         // #1335 rule): `kill_from` drops the killed anchor's own istack

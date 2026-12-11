@@ -587,6 +587,19 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    pub(crate) fn mark_wikidot_bare_after_explicit_list(&mut self) {
+        if self.wikidot {
+            self.wikidot_bare_after_explicit_list = true;
+        }
+    }
+
+    pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
+        if self.wikidot && !self.paragraph_break_since_element && !self.current.is_empty()
+        {
+            self.current_run.unwrapped = true;
+        }
+    }
+
     /// Whether the trailing break of the collected body is the break an
     /// all-empty explicit list dissolved to. Quote bodies must not pop
     /// that break away: the live dissolve keeps it as body content.
@@ -658,30 +671,12 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    fn wikidot_is_unscored_div(element: &Element<'_>, is_scored_div: bool) -> bool {
-        if is_scored_div {
-            return false;
-        }
-        match element {
-            Element::Container(container) if container.ctype() == ContainerType::Div => {
-                true
-            }
-            Element::Partial(PartialElement::WikidotBlockOpen(
-                WikidotBlockShell::Div { scored: false, .. },
-            )) => true,
-            _ => false,
-        }
-    }
-
     fn wikidot_post_list_break_absorber(element: &Element<'_>) -> bool {
         match element {
             // HMFOL: live drops the attached post-list break before math and
             // align (saved-page probes `muse-probe-hmfol-ul/ol-adj-math` and
             // `-adj-align`); every other `[[`-block follower keeps it.
-            Element::List { .. }
-            | Element::Code(_)
-            | Element::TabView(_)
-            | Element::Math { .. } => true,
+            Element::List { .. } | Element::Code(_) | Element::Math { .. } => true,
             Element::Table(table) => table.table_type != TableType::Simple,
             Element::Container(container)
                 if matches!(container.ctype(), ContainerType::Align(_)) =>
@@ -692,13 +687,7 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    fn wikidot_post_list_blank_swallower(
-        element: &Element<'_>,
-        is_scored_div: bool,
-    ) -> bool {
-        if is_scored_div {
-            return true;
-        }
+    fn wikidot_post_list_blank_swallower(element: &Element<'_>) -> bool {
         match element {
             Element::List {
                 wikidot_explicit_block: false,
@@ -712,7 +701,6 @@ impl<'t> ParagraphStack<'t> {
             | Element::Collapsible { .. }
             | Element::HorizontalRule
             | Element::BibliographyBlock { .. }
-            | Element::DefinitionList(_)
             | Element::Gallery(_)
             | Element::Math { .. }
             | Element::Embed(_)
@@ -724,13 +712,14 @@ impl<'t> ParagraphStack<'t> {
             | Element::ClearFloat(_)
             | Element::Image {
                 alignment: Some(_), ..
-            } => true,
-            // HMFOL: align no longer swallows here — live keeps the
-            // blank-separated post-list break before align (saved-page probes
-            // `muse-probe-hmfol-ul/ol-blank-align`), routing it like prose.
+            }
+            | Element::Partial(PartialElement::WikidotBlockOpen(
+                WikidotBlockShell::Div { .. },
+            )) => true,
             Element::Container(container) => matches!(
                 container.ctype(),
-                ContainerType::Note
+                ContainerType::Div
+                    | ContainerType::Note
                     | ContainerType::Blockquote
                     | ContainerType::Header(_)
             ),
@@ -1252,21 +1241,17 @@ impl<'t> ParagraphStack<'t> {
         element: &mut Element<'_>,
         attached: bool,
     ) {
-        let is_scored_div = Self::take_wikidot_scored_div_marker(element);
+        let _ = Self::take_wikidot_scored_div_marker(element);
         if !self.wikidot
             || (!self.wikidot_bare_after_explicit_list && !self.explicit_pre.candidate)
         {
             return;
         }
-        if self.wikidot_poppable_post_list_break() {
-            if attached && Self::wikidot_post_list_break_absorber(element)
-                || !attached
-                    && Self::wikidot_post_list_blank_swallower(element, is_scored_div)
-            {
-                self.wikidot_pop_post_list_break();
-            } else if !attached && Self::wikidot_is_unscored_div(element, is_scored_div) {
-                self.finished.push(Element::LineBreak);
-            }
+        if self.wikidot_poppable_post_list_break()
+            && (attached && Self::wikidot_post_list_break_absorber(element)
+                || !attached && Self::wikidot_post_list_blank_swallower(element))
+        {
+            self.wikidot_pop_post_list_break();
         }
         if self.explicit_pre.candidate
             && Self::wikidot_explicit_pre_dissolver(element, attached)

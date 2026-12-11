@@ -587,7 +587,13 @@ where
         let empty_quote_control =
             parser.current().token == Token::Quote && parser.start_of_line();
         let is_left_block = parser.current().token == Token::LeftBlock;
-        let explicit_list_opener = is_left_block && wikidot_explicit_list_opener(parser);
+        let explicit_list_score = if is_left_block {
+            wikidot_explicit_list_score(parser)
+        } else {
+            None
+        };
+        let explicit_list_opener = explicit_list_score.is_some();
+        let scored_explicit_list_opener = explicit_list_score == Some(true);
         let div_score = if is_left_block {
             wikidot_div_score(parser)
         } else {
@@ -1129,6 +1135,13 @@ where
                 {
                     stack.mark_wikidot_empty_list_break();
                 }
+                if scored_explicit_list_opener
+                    && !paragraph_safe
+                    && ends_with_explicit_list
+                    && close_condition_fn.is_none()
+                {
+                    stack.mark_wikidot_scored_explicit_list_lead();
+                }
                 if let Some(counts) = split_batch {
                     let elements = match elements {
                         Elements::Multiple(elements) => elements,
@@ -1261,6 +1274,14 @@ where
                 && !stack.wikidot_anchor_capture_armed()
             {
                 stack.mark_next_unwrapped_after_block();
+            }
+            if scored_explicit_list_opener
+                && !paragraph_safe
+                && ends_with_explicit_list
+                && list_follower_wrap.is_none()
+                && !stack.wikidot_anchor_capture_armed()
+            {
+                stack.mark_wikidot_bare_after_explicit_list();
             }
             if div_has_same_line_residual {
                 if vanished_empty_div || (div_in_span_source && inline_div_opener) {
@@ -1640,28 +1661,32 @@ where
     Some(line_start + lead + line.len())
 }
 
-fn wikidot_explicit_list_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool
+fn wikidot_explicit_list_score<'r, 't>(parser: &Parser<'r, 't>) -> Option<bool>
 where
     'r: 't,
 {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
-        return false;
+        return None;
     }
 
     let mut probe = parser.clone();
-    probe.get_block_name(false).is_ok_and(
+    probe.get_block_name(false).ok().and_then(
         |crate::parsing::rule::impls::block::BlockHeadName {
              name,
              had_segment: segment,
              ..
          }| {
-            let view = name.strip_suffix('_').unwrap_or(&name);
-            (view.eq_ignore_ascii_case("ol") || view.eq_ignore_ascii_case("ul"))
+            let (view, scored) = match name.strip_suffix('_') {
+                Some(stripped) => (stripped, true),
+                None => (name.as_ref(), false),
+            };
+            ((view.eq_ignore_ascii_case("ol") || view.eq_ignore_ascii_case("ul"))
                 && probe.head_word_view_is_actionable(
                     matches!(name, Cow::Borrowed(_)),
                     segment,
                     view,
-                )
+                ))
+            .then_some(scored)
         },
     )
 }
@@ -2859,5 +2884,122 @@ mod tests {
         assert!(wikidot.contains("</div><br />\nafter"), "{wikidot}");
         assert!(!wikidot.contains("<p>after</p>"), "{wikidot}");
         assert!(wikijump.contains("</div><p>after</p>"), "{wikijump}");
+    }
+
+    #[test]
+    fn wikidot_explicit_list_single_newline_before_tabview_keeps_break() {
+        let single_nl = render_wikidot(
+            "[[ul]][[li]]x[[/li]][[/ul]]\n[[tabview]][[tab A]]hi[[/tab]][[/tabview]]",
+        );
+        assert!(
+            single_nl
+                .starts_with("<ul>\n<li>x</li>\n</ul><br />\n<div id=\"wiki-tabview-"),
+            "{single_nl}",
+        );
+
+        let blank_nl = render_wikidot(
+            "[[ul]][[li]]x[[/li]][[/ul]]\n\n[[tabview]][[tab A]]hi[[/tab]][[/tabview]]",
+        );
+        assert!(
+            blank_nl
+                .starts_with("<ul>\n<li>x</li>\n</ul><br />\n<div id=\"wiki-tabview-"),
+            "{blank_nl}",
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_list_blank_line_before_div_omits_break() {
+        assert_eq!(
+            render_wikidot(
+                "[[ul]][[li]]x[[/li]][[/ul]]\n\n[[div class=\"d\"]]\nhi\n[[/div]]",
+            ),
+            "<ul>\n<li>x</li>\n</ul><div class=\"d\"><p>hi</p></div>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ol]][[li]]x[[/li]][[/ol]]\n\n[[div class=\"d\"]]\nhi\n[[/div]]",
+            ),
+            "<ol>\n<li>x</li>\n</ol><div class=\"d\"><p>hi</p></div>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]][[li]]x[[/li]][[/ul]]\n[[div class=\"d\"]]\nhi\n[[/div]]",
+            ),
+            "<ul>\n<li>x</li>\n</ul><br />\n<div class=\"d\"><p>hi</p></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_list_blank_line_before_definition_list_keeps_break() {
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]b[[/li]]\n[[/ul]]\n\n: term : def"),
+            "<ul>\n<li>b</li>\n</ul><br />\n<dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]b[[/li]]\n[[/ul]]\n\n: term : def\n\n[[ul]]\n[[li]]c[[/li]]\n[[/ul]]\n\n|| cell ||",
+            ),
+            concat!(
+                "<ul>\n<li>b</li>\n</ul><br />\n",
+                "<dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n",
+                "<ul>\n<li>c</li>\n</ul><br />\n",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>cell</td>\n</tr>\n</table>",
+            ),
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ol]]\n[[li]]b[[/li]]\n[[/ol]]\n\n: term : def\n\n[[ol]]\n[[li]]c[[/li]]\n[[/ol]]\n\n|| cell ||",
+            ),
+            concat!(
+                "<ol>\n<li>b</li>\n</ol><br />\n",
+                "<dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n",
+                "<ol>\n<li>c</li>\n</ol><br />\n",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>cell</td>\n</tr>\n</table>",
+            ),
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]b[[/li]]\n[[/ul]]\n: term : def"),
+            "<ul>\n<li>b</li>\n</ul>\n: term : def",
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_explicit_list_keeps_blank_line_prose_bare() {
+        assert_eq!(
+            render_wikidot("[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\nafter-ul"),
+            "<ul>\n<li>a</li>\n</ul>\nafter-ul",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\nafter-ul\n\n[[ol_]]\n[[li]]1[[/li]]\n[[/ol]]\n\n[[ol_]]\n[[li]]2[[/li]]\n[[/ol]]",
+            ),
+            "<ul>\n<li>a</li>\n</ul>\nafter-ul<ol>\n<li>1</li>\n</ol><ol>\n<li>2</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\nafter-ul"),
+            "<ul>\n<li>a</li>\n</ul><br />\nafter-ul",
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_explicit_list_leaves_single_newline_root_lead_bare() {
+        assert_eq!(
+            render_wikidot("lead\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]"),
+            "lead<ol>\n<li>a</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "lead\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div]]\n[[ul_]]\n[[li]]b[[/li]]\n[[/ul]]\n[[/div]]",
+            ),
+            "lead<ul>\n<li>a</li>\n</ul><div><ul>\n<li>b</li>\n</ul></div>",
+        );
+        assert_eq!(
+            render_wikidot("lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
+            "<p>lead</p><ul>\n<li>a</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("lead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]"),
+            "<p>lead<br /></p><ul>\n<li>a</li>\n</ul><br />\n",
+        );
     }
 }

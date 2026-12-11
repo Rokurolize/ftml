@@ -440,6 +440,8 @@ fn try_consume_fn<'r, 't>(
         hoisted_footnote_blocks.push(block);
     }
 
+    let single_top_level_depth =
+        parser.wikidot_li_pairing_depth() == 0 && depths.len() == 1;
     let last_depth_entry = depths.last().map(|(depth, ltype, _)| (*depth, *ltype));
     let depths = retain_active_nested_list_types(depths);
     let depth_lists = process_depths(ListType::Generic, depths);
@@ -449,6 +451,8 @@ fn try_consume_fn<'r, 't>(
         .collect();
     let list_count = elements.len();
     let footnote_block_count = hoisted_footnote_blocks.len();
+    let preserve_top_level_explicit =
+        single_top_level_depth && escaped_elements.is_empty() && run_leaf_body.is_none();
     elements.extend(hoisted_footnote_blocks);
     elements.extend(escaped_elements);
     if parser.settings().layout.legacy() {
@@ -464,38 +468,65 @@ fn try_consume_fn<'r, 't>(
             let at = list_count + footnote_block_count;
             elements.splice(at..at, body);
         }
-        elements = elements
-            .into_iter()
-            .flat_map(|element| {
-                let element = collapse_wikidot_run_element(element);
+        if preserve_top_level_explicit {
+            for element in &mut elements {
                 if let Element::List {
                     items,
                     wikidot_explicit_block: false,
                     ..
-                } = &element
+                } = element
                     && items.len() == 1
                     && let ListItem::Elements {
-                        elements: body_elements,
+                        elements: item_elements,
                         ..
-                    } = &items[0]
-                    && body_elements
-                        .iter()
-                        .filter(|inner| !matches!(inner, Element::LineBreak))
-                        .count()
-                        >= 2
-                    && body_elements.iter().all(|inner| {
-                        matches!(inner, Element::List { .. } | Element::LineBreak)
-                    })
+                    } = &mut items[0]
+                    && item_elements.len() == 2
+                    && matches!(
+                        item_elements[0],
+                        Element::List {
+                            wikidot_explicit_block: true,
+                            ..
+                        }
+                    )
+                    && matches!(item_elements[1], Element::LineBreak)
                 {
-                    return body_elements
-                        .iter()
-                        .filter(|inner| !matches!(inner, Element::LineBreak))
-                        .cloned()
-                        .collect();
+                    item_elements.pop();
                 }
-                vec![element]
-            })
-            .collect();
+            }
+        } else {
+            elements = elements
+                .into_iter()
+                .flat_map(|element| {
+                    let element = collapse_wikidot_run_element(element);
+                    if let Element::List {
+                        items,
+                        wikidot_explicit_block: false,
+                        ..
+                    } = &element
+                        && items.len() == 1
+                        && let ListItem::Elements {
+                            elements: body_elements,
+                            ..
+                        } = &items[0]
+                        && body_elements
+                            .iter()
+                            .filter(|inner| !matches!(inner, Element::LineBreak))
+                            .count()
+                            >= 2
+                        && body_elements.iter().all(|inner| {
+                            matches!(inner, Element::List { .. } | Element::LineBreak)
+                        })
+                    {
+                        return body_elements
+                            .iter()
+                            .filter(|inner| !matches!(inner, Element::LineBreak))
+                            .cloned()
+                            .collect();
+                    }
+                    vec![element]
+                })
+                .collect();
+        }
     }
     if parser.settings().layout.legacy() {
         split_wikidot_list_aligned_images(&mut elements);

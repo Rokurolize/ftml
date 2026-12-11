@@ -276,3 +276,6 @@ mod wikidot_wave35_inlines_spans_tables;
 
 #[path = "wikidot_unicode_entity_parity.rs"]
 mod wikidot_unicode_entity_parity;
+
+#[path = "wikidot_explicit_list_parity_regressions.rs"]
+mod wikidot_explicit_list_parity_regressions;

@@ -66,7 +66,12 @@ fn skip_newline<'r, 't>(
     {
         let mut next_line = parser.clone();
         next_line.step()?;
-        if has_definition_separator(&next_line) {
+        if has_definition_separator(&next_line)
+            && !wikidot_explicit_li_first_line_suppresses_at(
+                &next_line,
+                next_line.current().span.start,
+            )
+        {
             return ok!(Elements::None);
         }
     }
@@ -563,18 +568,68 @@ fn wikidot_explicit_li_first_line_suppresses_at(
     parser: &Parser<'_, '_>,
     position: usize,
 ) -> bool {
-    if !parser.settings().layout.legacy() {
+    if !parser.settings().layout.legacy() || parser.in_wikidot_bibliography_body() {
         return false;
     }
-    let Some(head) = parser.wikidot_li_collect_head() else {
-        return false;
-    };
     let source = parser.full_text().inner();
-    let Some(relative_close) = source[head..].find("]]") else {
+    if let Some(head) = parser.wikidot_li_collect_head()
+        && let Some(relative_close) = source[head..].find("]]")
+    {
+        let head_end = head + relative_close + 2;
+        if matches!(source.get(head_end..position), Some("\n") | Some("\r\n")) {
+            return true;
+        }
+    }
+    let Some(before_nl) = source
+        .get(..position)
+        .and_then(|prefix| prefix.strip_suffix('\n'))
+    else {
         return false;
     };
-    let head_end = head + relative_close + 2;
-    matches!(source.get(head_end..position), Some("\n") | Some("\r\n"))
+    let before_nl = before_nl.strip_suffix('\r').unwrap_or(before_nl);
+    let trimmed = before_nl.trim_end_matches([' ', '\t']);
+    let Some(before_close) = trimmed.strip_suffix("]]") else {
+        return false;
+    };
+    let Some(open_idx) = before_close.rfind("[[") else {
+        return false;
+    };
+    let tag_inner = &before_close[open_idx + 2..];
+    if tag_inner.contains('\n') || tag_inner.contains("]]") {
+        return false;
+    }
+    let tag_lower = tag_inner.trim().to_ascii_lowercase();
+    if let Some(closed_name) = tag_lower.strip_prefix('/') {
+        let closed_name = closed_name.trim_end_matches('_');
+        match closed_name {
+            "li" => return parser.wikidot_li_pairing_depth() > 0,
+            "ul" | "ol" => {
+                if parser.wikidot_li_pairing_depth() > 0 {
+                    return true;
+                }
+                let prefix_lower = source[..open_idx].to_ascii_lowercase();
+                if prefix_lower.contains("[[bibliography")
+                    && source[position..]
+                        .to_ascii_lowercase()
+                        .contains("[[/bibliography]]")
+                {
+                    return false;
+                }
+                return prefix_lower.contains("[[ul") || prefix_lower.contains("[[ol");
+            }
+            _ => return false,
+        }
+    }
+    if parser.wikidot_li_pairing_depth() > 0 {
+        let name = tag_lower
+            .split(|c: char| c.is_ascii_whitespace() || c == '_')
+            .next()
+            .unwrap_or("");
+        if matches!(name, "ul" | "ol" | "li") {
+            return true;
+        }
+    }
+    false
 }
 
 fn starts_wikidot_bibliography_item(parser: &Parser<'_, '_>) -> bool {

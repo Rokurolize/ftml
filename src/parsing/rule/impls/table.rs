@@ -581,6 +581,23 @@ struct WikidotMidListSwallow {
 thread_local! {
     static WIKIDOT_MID_LIST_SWALLOW: std::cell::Cell<Option<WikidotMidListSwallow>> =
         const { std::cell::Cell::new(None) };
+    static WIKIDOT_EXPLICIT_LIST_SCORED_STACK: std::cell::RefCell<Vec<bool>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn push_wikidot_explicit_list_scored(scored: bool) {
+    WIKIDOT_EXPLICIT_LIST_SCORED_STACK.with(|stack| stack.borrow_mut().push(scored));
+}
+
+pub(crate) fn pop_wikidot_explicit_list_scored() {
+    WIKIDOT_EXPLICIT_LIST_SCORED_STACK.with(|stack| {
+        stack.borrow_mut().pop();
+    });
+}
+
+pub(crate) fn wikidot_current_explicit_list_is_scored() -> bool {
+    WIKIDOT_EXPLICIT_LIST_SCORED_STACK
+        .with(|stack| stack.borrow().last().copied().unwrap_or(false))
 }
 
 fn guard_wikidot_cell_trailing_inline_delimiter<'t>(elements: &mut [Element<'t>]) {
@@ -617,6 +634,7 @@ fn guard_wikidot_cell_trailing_inline_delimiter<'t>(elements: &mut [Element<'t>]
 fn wikidot_mid_list_table_swallow_target(
     source: &str,
     start: usize,
+    allow_missing_li_close: bool,
 ) -> Option<(usize, usize, usize)> {
     let bytes = source.as_bytes();
     let skip_ws = |mut idx: usize| {
@@ -626,12 +644,13 @@ fn wikidot_mid_list_table_swallow_target(
         idx
     };
     let mut pos = skip_ws(start);
-    let (inner, after_li_close) = bracket_inner(source, pos)?;
-    let word = tag_word(inner);
-    if !word.eq_ignore_ascii_case("/li") {
+    if let Some((inner, after_li_close)) = bracket_inner(source, pos)
+        && tag_word(inner).eq_ignore_ascii_case("/li")
+    {
+        pos = skip_ws(after_li_close);
+    } else if !allow_missing_li_close {
         return None;
     }
-    pos = skip_ws(after_li_close);
     let mut enclosing_lists_closed = 0usize;
     while let Some((inner, end)) = bracket_inner(source, pos) {
         let word = tag_word(inner);
@@ -686,8 +705,9 @@ fn swallow_wikidot_mid_list_table_tail(
     }
     let start = parser.current().span.start;
     let source = parser.full_text().inner();
+    let allow_missing_li_close = parser.wikidot_li_collect_head().is_none();
     let Some((close_byte, close_end, enclosing_lists_closed)) =
-        wikidot_mid_list_table_swallow_target(source, start)
+        wikidot_mid_list_table_swallow_target(source, start, allow_missing_li_close)
     else {
         return Ok(());
     };
@@ -1082,6 +1102,12 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
     if !line.starts_with("||") {
         return false;
     }
+    if parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
+        && parser.wikidot_li_collect_head().is_none()
+        && wikidot_current_explicit_list_is_scored()
+    {
+        return true;
+    }
     let mut cursor = line_start;
     while cursor > 0 {
         let prev_nl = cursor - 1;
@@ -1093,13 +1119,11 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
             .map(|index| index + 1)
             .unwrap_or(0);
         let prev_raw = &text[prev_line_start..prev_nl];
-        let (prev_quote_depth, prev_line) = split_wikidot_quote_prefix(
-            prev_raw
-                .trim_start()
-                .strip_suffix('\r')
-                .unwrap_or(prev_raw)
-                .trim_end(),
-        );
+        let prev_no_cr = prev_raw.strip_suffix('\r').unwrap_or(prev_raw);
+        let prev_has_trailing_ws =
+            prev_no_cr.ends_with(' ') || prev_no_cr.ends_with('\t');
+        let (prev_quote_depth, prev_line) =
+            split_wikidot_quote_prefix(prev_no_cr.trim_start().trim_end());
         if prev_line.is_empty() {
             cursor = prev_line_start;
             continue;
@@ -1108,7 +1132,8 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
             return false;
         }
         let lower = prev_line.to_ascii_lowercase();
-        let explicit_marker = is_wikidot_explicit_list_opener_line(&lower)
+        let explicit_marker = (!prev_has_trailing_ws
+            && is_wikidot_explicit_list_opener_line(&lower))
             || wikidot_prev_line_closes_scored_anchor(text, prev_nl, prev_line);
         return explicit_marker
             && parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem;
@@ -1144,9 +1169,13 @@ fn wikidot_prev_line_closes_scored_anchor(
 }
 
 fn is_wikidot_explicit_list_opener_line(lower: &str) -> bool {
-    for tag in ["[[li", "[[ul", "[[ol"] {
+    for (tag, allow_score) in [("[[li", false), ("[[ul", true), ("[[ol", true)] {
         if let Some(rest) = lower.strip_prefix(tag) {
-            let rest = rest.strip_prefix('_').unwrap_or(rest);
+            let rest = if allow_score {
+                rest.strip_prefix('_').unwrap_or(rest)
+            } else {
+                rest
+            };
             if rest == "]]" || rest.starts_with([' ', '\t']) {
                 return true;
             }
@@ -1836,18 +1865,19 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let preserve_break = wikidot_simple_table_preserves_break(parser);
-    let success = try_consume_inner(parser);
-    if !preserve_break {
-        return success;
+    let success = try_consume_inner(parser)?;
+    if matches!(success.item, Elements::Single(Element::Table(_))) {
+        swallow_wikidot_mid_list_table_tail(parser)?;
     }
-    success.map(|success| {
-        success.map(|elements| match elements {
-            Elements::Single(table @ Element::Table(_)) => {
-                Elements::Multiple(vec![Element::LineBreak, table])
-            }
-            elements => elements,
-        })
-    })
+    if !preserve_break {
+        return Ok(success);
+    }
+    Ok(success.map(|elements| match elements {
+        Elements::Single(table @ Element::Table(_)) => {
+            Elements::Multiple(vec![Element::LineBreak, table])
+        }
+        elements => elements,
+    }))
 }
 
 fn try_consume_inner<'r, 't>(
@@ -1868,7 +1898,11 @@ fn try_consume_inner<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && parser.wikidot_line_follows_explicit_list(parser.current().span.start)
+        && (parser.wikidot_line_follows_explicit_list(parser.current().span.start)
+            || wikidot_simple_table_markers_literal_on_line_after_explicit_li(
+                parser,
+                parser.current().span.start,
+            ))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -2060,6 +2094,7 @@ fn try_consume_inner<'r, 't>(
                         let boundary = cell_boundary(p, &mut state, cell_start, next)?;
                         let (finish_row, finish_cell) = match boundary {
                             CellBoundary::FinishTable => {
+                                swallow_wikidot_mid_list_table_tail(parser)?;
                                 return finish_simple_table(rows, errors);
                             }
                             CellBoundary::FinishRow => (true, false),
@@ -3688,6 +3723,27 @@ mod tests {
                 "i221-ctrl-p13-end-li",
                 "[[div class=\"case-p13\"]]\n[[ul]]\n[[li]]\n|| A || B ||\n|| C || D ||\n[[/li]]\n[[/ul]]\n[[/div]]",
                 "<div class=\"case-p13\"><ul>\n<li>|| A || B ||<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>C</td>\n<td>D</td>\n</tr>\n</table></li>\n</ul></div>",
+            ),
+            // refcorr161 #321, #324, #325
+            (
+                "i321-live-witness-ul-li_-pipe-table-li",
+                "[[ul]]\n[[li_]]\n||a||b||\n[[li]]c[[/li]]\n[[/ul]]",
+                "<ul>\n<li style=\"list-style: none\">[[li_]]<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n",
+            ),
+            (
+                "i324-live-witness-ul_-li_-multiline-pipe-closeli",
+                "[[ul_]]\n[[li]]\na\n[[/li]]\n\n[[li_]] ||x||y||\n||a||b||\n||c|| [[/li]]\n\n[[li]] d[[/li]]\n[[/ul]]",
+                "<ul>\n<li>a<br />\n[[li_]] ||x||y||<br />\n||a||b||<br />\n||c|| [[/li]]</li>\n<li>d</li>\n</ul>",
+            ),
+            (
+                "ctrl-i324-live-unscored-ul-li_-multiline-pipe",
+                "[[ul]]\n[[li]]\na\n[[/li]]\n\n[[li_]] ||x||y||\n||a||b||\n||c|| [[/li]]\n\n[[li]] d[[/li]]\n[[/ul]]",
+                "<ul>\n<li>a<br />\n[[li_]] ||x||y||<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n<tr>\n<td>c</td>\n</tr>\n</table>\n",
+            ),
+            (
+                "i325-live-var-ol-li-plain-pipe-table-tail",
+                "[[ol]]\n[[li]] \n||a||b||\ny\n[[/li]]\n[[/ol]]",
+                "<ol>\n<li><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>y<br /></li>\n</ol><br />\n",
             ),
         ];
 

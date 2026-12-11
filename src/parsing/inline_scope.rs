@@ -40,6 +40,8 @@ pub(super) const WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE: &str =
     "data-ftml-score-anchor-after-anchor-blank";
 pub(super) const WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE: &str =
     "data-ftml-score-anchor-own-line";
+pub(super) const WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE: &str =
+    "data-ftml-literal-nested-anchor";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeKind {
@@ -7198,6 +7200,16 @@ fn lower_sequence<'t>(
             target,
         )) = element
         {
+            if let Some(literal_source) =
+                attributes.remove(WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE)
+            {
+                *ordinal += 1;
+                if !literal_source.is_empty() {
+                    run.push(Element::Text(literal_source));
+                    run_has_content = true;
+                }
+                continue;
+            }
             let at_start = output.is_empty() && run.is_empty();
             let scored = attributes.remove(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE).is_some();
             let scored_after_list = attributes

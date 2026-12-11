@@ -24,13 +24,15 @@ use super::{
     is_ascii_separator,
 };
 use crate::parsing::inline_scope::{
+    WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE,
     WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
     WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE,
     WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE, WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
     WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE,
 };
 use crate::parsing::strip_newlines;
-use crate::tree::{AnchorTarget, PartialElement};
+use crate::tree::{AnchorTarget, AttributeMap, PartialElement};
+use std::borrow::Cow;
 
 pub const BLOCK_ANCHOR: BlockRule = BlockRule {
     kind: BlockKind::Anchor,
@@ -105,6 +107,217 @@ fn anchor_closers_eaten_by_code_token(parser: &Parser<'_, '_>, from: usize) -> b
         pos = end;
     }
     saw_closer
+}
+
+fn wikidot_anchor_opener_end(source: &str, pos: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    if bytes.get(pos..pos + 2) != Some(b"[[".as_slice()) {
+        return None;
+    }
+    if !bytes
+        .get(pos + 2)
+        .is_some_and(|b| b.eq_ignore_ascii_case(&b'a'))
+    {
+        return None;
+    }
+    let mut cursor = pos + 3;
+    if bytes.get(cursor) == Some(&b'_') {
+        cursor += 1;
+    }
+    if bytes.get(cursor..cursor + 2) == Some(b"]]".as_slice()) {
+        return Some(cursor + 2);
+    }
+    if !bytes
+        .get(cursor)
+        .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        return None;
+    }
+    while bytes
+        .get(cursor)
+        .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        cursor += 1;
+    }
+    if bytes.get(cursor) == Some(&b']') {
+        return None;
+    }
+    let rel_close = source.get(cursor..)?.find(']')?;
+    let close_pos = cursor + rel_close;
+    (bytes.get(close_pos..close_pos + 2) == Some(b"]]".as_slice()))
+        .then_some(close_pos + 2)
+}
+
+fn wikidot_anchor_closer_end(source: &str, pos: usize) -> Option<usize> {
+    source
+        .as_bytes()
+        .get(pos..pos + 6)
+        .is_some_and(|slice| slice.eq_ignore_ascii_case(b"[[/a]]"))
+        .then_some(pos + 6)
+}
+
+fn wikidot_anchor_at_block_start(prefix: &str) -> bool {
+    if prefix.trim_matches('\n').is_empty() || prefix.ends_with("\n\n") {
+        return true;
+    }
+    let Some(before_nl) = prefix.strip_suffix('\n') else {
+        return false;
+    };
+    let line_start = before_nl.rfind('\n').map_or(0, |idx| idx + 1);
+    let line = before_nl[line_start..].trim_end_matches([' ', '\t']);
+    let Some(without_close) = line.strip_suffix("]]") else {
+        return false;
+    };
+    let Some(open_rel) = without_close.rfind("[[") else {
+        return false;
+    };
+    let before_open = &without_close[..open_rel];
+    if !before_open.is_empty() {
+        let Some(prev_close) = before_open.strip_suffix("]]") else {
+            return false;
+        };
+        let Some(prev_open) = prev_close.rfind("[[/") else {
+            return false;
+        };
+        let prev_name = &prev_close[prev_open + 3..];
+        if prev_name.is_empty()
+            || !prev_name
+                .bytes()
+                .all(|b| b.is_ascii_alphabetic() || b == b'_')
+        {
+            return false;
+        }
+    }
+    let inner = &without_close[open_rel + 2..];
+    if inner.contains(']') {
+        return false;
+    }
+    let tag_end = inner
+        .find(|c: char| c.is_ascii_whitespace())
+        .unwrap_or(inner.len());
+    let tag = &inner[..tag_end];
+    [
+        "div",
+        "div_",
+        "li",
+        "cell",
+        "hcell",
+        "note",
+        "collapsible",
+        "tab",
+        "quote",
+    ]
+    .iter()
+    .any(|name| tag.eq_ignore_ascii_case(name))
+}
+
+fn wikidot_nested_anchor_stays_literal(source: &str, opener_start: usize) -> bool {
+    let Some(prefix) = source.get(..opener_start) else {
+        return false;
+    };
+    let para_start = prefix.rfind("\n\n").map_or(0, |idx| idx + 2);
+    let bytes = source.as_bytes();
+    let mut pos = para_start;
+    let mut depth = 0usize;
+    let mut outer_start = None;
+    let mut outer_body_start = 0usize;
+    while pos < opener_start {
+        if bytes[pos] == b'[' {
+            if let Some(end) = wikidot_anchor_opener_end(source, pos)
+                && end <= opener_start
+            {
+                if depth == 0 {
+                    outer_start = Some(pos);
+                    outer_body_start = end;
+                }
+                depth += 1;
+                pos = end;
+                continue;
+            }
+            if let Some(end) = wikidot_anchor_closer_end(source, pos)
+                && end <= opener_start
+            {
+                if depth > 0 {
+                    depth -= 1;
+                    if depth == 0 {
+                        outer_start = None;
+                    }
+                }
+                pos = end;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    let Some(outer_start) = outer_start else {
+        return false;
+    };
+    if depth == 0 || wikidot_anchor_at_block_start(&source[..outer_start]) {
+        return false;
+    }
+    let mut first_close_start = None;
+    let mut scan = outer_body_start;
+    while scan + 6 <= source.len() {
+        if bytes[scan] == b'[' && wikidot_anchor_closer_end(source, scan).is_some() {
+            first_close_start = Some(scan);
+            break;
+        }
+        scan += 1;
+    }
+    let Some(first_close_start) = first_close_start else {
+        return false;
+    };
+    if opener_start >= first_close_start {
+        return false;
+    }
+    let body = &source[outer_body_start..first_close_start];
+    if body.contains("\n\n") {
+        return false;
+    }
+    let mut num_inner = 0usize;
+    let mut body_pos = outer_body_start;
+    while body_pos < first_close_start {
+        if bytes[body_pos] == b'['
+            && let Some(end) = wikidot_anchor_opener_end(source, body_pos)
+            && end <= first_close_start
+        {
+            num_inner += 1;
+            body_pos = end;
+            continue;
+        }
+        body_pos += 1;
+    }
+    if num_inner <= 1 {
+        return false;
+    }
+    let mut close_count = 0usize;
+    let mut has_consumed_text = false;
+    let mut tail_pos = first_close_start + 6;
+    while close_count < num_inner && tail_pos + 6 <= source.len() {
+        let mut next_close = None;
+        let mut probe = tail_pos;
+        while probe < source.len() {
+            if bytes[probe] == b'[' {
+                if wikidot_anchor_opener_end(source, probe).is_some() {
+                    break;
+                }
+                if wikidot_anchor_closer_end(source, probe).is_some() {
+                    next_close = Some(probe);
+                    break;
+                }
+            }
+            probe += 1;
+        }
+        let Some(close_pos) = next_close else {
+            break;
+        };
+        if close_pos > tail_pos {
+            has_consumed_text = true;
+        }
+        close_count += 1;
+        tail_pos = close_pos + 6;
+    }
+    close_count > 0 && !(close_count == num_inner && !has_consumed_text)
 }
 
 fn parse_fn<'r, 't>(
@@ -195,6 +408,20 @@ fn parse_fn<'r, 't>(
         .map(|close| close + 2);
 
     if legacy && name.eq_ignore_ascii_case("a") {
+        if wikidot_nested_anchor_stays_literal(source, opener_start)
+            && let Some(head_source) = source.get(opener_start..body_source_start)
+        {
+            let mut literal_attributes = AttributeMap::new();
+            literal_attributes.insert(
+                WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE,
+                Cow::Borrowed(head_source),
+            );
+            parser.enter_wikidot_anchor_body();
+            return ok!(Element::Partial(PartialElement::InlineAnchorOpen(
+                literal_attributes,
+                None,
+            )));
+        }
         let mut attributes = attributes;
         let after_explicit_list =
             flag_score && wikidot_immediately_after_explicit_list(parser, opener_start);
@@ -835,6 +1062,45 @@ mod tests {
         ];
         for (name, source, expected) in cases {
             assert_eq!(render(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr125_anchor_leftovers() {
+        let render_preprocessed = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        let cases = [
+            (
+                "i195-scored-anchor-after-blank-split",
+                "[[a href=\"https://example.com\"]][[/a]]\n\n[[a href=\"https://example.com\"]]   [[/a]]\n\n[[a href=\"https://example.com\"]]\n\n[[/a]]\n\n[[a_ href=\"https://example.com\"]][[/a]]",
+                "<p><a href=\"https://example.com\"></a></p><p><a href=\"https://example.com\"></a></p><p><a href=\"https://example.com\"></a></p><p><a href=\"https://example.com\"></a></p><a href=\"https://example.com\"></a>",
+            ),
+            (
+                "i198-three-deep-midline-nested-anchor",
+                "[[a href=\"https://example.com\" data-Foo=\"  bar  \" id=\"my id\"]]link[[/a]]\n\nmid [[a href=\"#1\"]]a [[a href=\"#2\"]]b [[a href=\"#3\"]]c[[/a]][[/a]][[/a]] end\n\n[[a_ href=\"#1\"]]a[[/a]]\n[[a_ href=\"#2\"]]b[[/a]]",
+                "<p><a id=\"u-my id\" data-foo=\"bar\" href=\"https://example.com\">link</a></p>\nmid <a href=\"#1\">a</a> <a href=\"#2\">b</a> <a href=\"#3\">c</a> end<a href=\"#1\">a</a><a href=\"#2\">b</a>",
+            ),
+            (
+                "i195-ctrl-scored-anchor-after-text",
+                "hello\n\n[[a_ href=\"https://example.com\"]]x[[/a]]",
+                "hello<a href=\"https://example.com\">x</a>",
+            ),
+            (
+                "i198-ctrl-three-deep-midline-text-between-closers",
+                "x [[a href=\"/1\"]]a [[a href=\"/2\"]]b [[a href=\"/3\"]]c[[/a]] d[[/a]] e[[/a]]",
+                "<p>x <a href=\"/1\">a [[a href=&quot;/2&quot;]]b [[a href=&quot;/3&quot;]]c</a> d e</p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render_preprocessed(source), expected, "{name}");
         }
     }
 }

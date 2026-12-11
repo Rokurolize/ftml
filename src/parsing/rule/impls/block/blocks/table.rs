@@ -99,7 +99,7 @@ enum AdvancedTableElement {
 
 impl AdvancedTableElement {
     fn accepts_attribute(self, key: &str, authored_value: &str) -> bool {
-        if authored_value.is_empty()
+        if (authored_value.is_empty() && !key.starts_with("data-"))
             || key == "title"
             || key.eq_ignore_ascii_case("align")
             || key

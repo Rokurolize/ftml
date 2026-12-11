@@ -1477,6 +1477,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     let mut ordinal = 0;
     let mut active = ActiveScopes {
         close_pairs,
+        drop_empty_inline_owner_paragraph: true,
         ..Default::default()
     };
     let mut trim_next_break = false;
@@ -5280,9 +5281,10 @@ fn lower_root_sequence<'t>(
             {
                 group.elements = wrap_scope_elements(&id_spans, Vec::new());
             }
-            if (effects.saw_empty_inline_owner || (is_centered_paragraph && had_elements))
+            if ((effects.saw_empty_inline_owner
+                && !active.drop_empty_inline_owner_paragraph)
+                || (is_centered_paragraph && had_elements))
                 && group.elements.is_empty()
-                && !active.drop_empty_inline_owner_paragraph
             {
                 group
                     .attributes
@@ -6676,6 +6678,7 @@ fn lower_sequence<'t>(
                 && run.is_empty();
             let trailing_space =
                 matches!(run.last(), Some(Element::Text(text)) if text == " ");
+            let trailing_break = matches!(run.last(), Some(Element::LineBreak));
             let next_starts_with_space = matches!(
                 source.peek(),
                 Some(Element::Text(text)) if text.starts_with(' ')
@@ -6739,6 +6742,15 @@ fn lower_sequence<'t>(
                     } else if active.hoist_trailing_space_at_end {
                         active.hoisted_trailing_space_out = true;
                     }
+                }
+                if trailing_break
+                    && !next_starts_with_space
+                    && !next_is_break
+                    && !empty
+                    && source.peek().is_some()
+                    && (!saw_block || saw_table_block)
+                {
+                    output.push(text!(" "));
                 }
             } else {
                 if !close_source.trim().is_empty() {
@@ -6880,7 +6892,7 @@ fn lower_sequence<'t>(
                             attributes,
                         } if scope.origin == position
                             && !scope.content.had_leading_space
-                            && !attributes.is_effectively_empty() =>
+                            && attributes.get().contains_key("id") =>
                         {
                             let mut attributes = attributes.clone();
                             attributes.insert(
@@ -6949,10 +6961,19 @@ fn lower_sequence<'t>(
                     None | Some(Element::LineBreak | Element::LineBreaks(_))
                 )
                 && !rest_ends_with_space;
-            if empty && !scored && !preserve_empty_owner_space && !keep_empty_space {
+            let retain_empty_span = empty_id_attributes.is_some();
+            if empty
+                && !scored
+                && !preserve_empty_owner_space
+                && !keep_empty_space
+                && !retain_empty_span
+            {
                 trim_trailing_space(&mut output);
             }
-            if !(preserve_empty_owner_space || empty && scored) && !keep_empty_space {
+            if !(preserve_empty_owner_space || empty && scored)
+                && !keep_empty_space
+                && !retain_empty_span
+            {
                 trim_trailing_space(&mut output);
             }
             if resolved.is_some() || active.has_active_scope() {
@@ -6995,11 +7016,12 @@ fn lower_sequence<'t>(
             }
             preserve_space_before_footnote |= preserve_empty_owner_space;
             if let Some(attributes) = empty_id_attributes {
-                output.push(Element::Container(Container::new(
+                run.push(Element::Container(Container::new(
                     ContainerType::Span,
                     Vec::new(),
                     attributes,
                 )));
+                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             }
             continue;
         }
@@ -7111,6 +7133,8 @@ fn lower_sequence<'t>(
                 });
             let trailing_space =
                 !scored && matches!(run.last(), Some(Element::Text(text)) if text == " ");
+            let trailing_break =
+                !scored && matches!(run.last(), Some(Element::LineBreak));
             let next_starts_with_space = matches!(
                 source.peek(),
                 Some(Element::Text(text)) if text.starts_with(' ')
@@ -7174,7 +7198,7 @@ fn lower_sequence<'t>(
                     active.commit_close_no_reopen(position);
                     active.pop_istack_through_anchor();
                 }
-                if trailing_space
+                if (trailing_space || trailing_break)
                     && !next_starts_with_space
                     && !matches!(
                         source.peek(),
@@ -7183,6 +7207,7 @@ fn lower_sequence<'t>(
                     && !empty
                     && !scored
                     && source.peek().is_some()
+                    && (!trailing_break || !saw_block || saw_table_block)
                 {
                     output.push(text!(" "));
                 }
@@ -7226,6 +7251,7 @@ fn lower_sequence<'t>(
             let current = *ordinal;
             *ordinal += 1;
             if valid.contains(&current) {
+                let had_trailing_break = matches!(run.last(), Some(Element::LineBreak));
                 close_flattened_scope(
                     &mut output,
                     &mut run,
@@ -7239,6 +7265,17 @@ fn lower_sequence<'t>(
                         next: source.peek(),
                     },
                 );
+                if had_trailing_break
+                    && matches!(run.last(), Some(Element::LineBreak))
+                    && matches!(source.peek(), Some(Element::Text(text)) if text.starts_with(' '))
+                    && let Some(Element::Text(text)) = source.next()
+                {
+                    let trimmed = text.trim_start_matches(' ');
+                    if !trimmed.is_empty() {
+                        run.push(Element::Text(Cow::Owned(trimmed.to_owned())));
+                        run_has_content = true;
+                    }
+                }
             } else {
                 run.push(Element::Text(Cow::Borrowed(kind.close_marker())));
                 run_has_content = true;
@@ -8449,7 +8486,11 @@ fn suppress_wikidot_colon_definition_empty_span_retains(elements: &mut Vec<Eleme
     }
     let mut index = 0;
     while index < elements.len() {
-        if !wikidot_class_style_only_retain_span(&elements[index]) {
+        let trailing_break_after_shell =
+            matches!(elements[index], Element::LineBreak) && index + 1 == elements.len();
+        if !wikidot_class_style_only_retain_span(&elements[index])
+            && !trailing_break_after_shell
+        {
             index += 1;
             continue;
         }
@@ -9813,7 +9854,14 @@ fn trim_trailing_space(elements: &mut Vec<Element<'_>>) {
                 .get()
                 .contains_key(WIKIDOT_WS_MONO_VANISH_MARKER);
         trim_trailing_space(container.elements_mut());
-        if container.elements().is_empty() {
+        if container.elements().is_empty()
+            && !(container.ctype() == ContainerType::Span
+                && (container.attributes().get().contains_key("id")
+                    || container
+                        .attributes()
+                        .get()
+                        .contains_key(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER)))
+        {
             elements.pop();
             if was_empty_mono && let Some(previous) = elements.last_mut() {
                 strip_vanish_run_tail(previous);
@@ -13533,13 +13581,9 @@ mod tests {
     #[test]
     fn wikidot_empty_construct_retention_shapes() {
         let cases = [
-            ("1_raw", "@@@@", "<p></p>"),
+            ("1_raw", "@@@@", ""),
             ("2_space_backslash", " \\", "<br />\n"),
-            (
-                "3_empty_span",
-                "[[span class=\"foo\"]][[/span]]",
-                "<p><span class=\"foo\"></span></p>",
-            ),
+            ("3_empty_span", "[[span class=\"foo\"]][[/span]]", ""),
             ("4_space_comment", " [!-- --]", "<p></p>"),
             (
                 "5_quote_commas",

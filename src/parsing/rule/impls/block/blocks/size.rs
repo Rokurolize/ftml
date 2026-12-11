@@ -488,10 +488,30 @@ fn parse_fn<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         parser.enter_wikidot_size_body();
-        return ok!(Element::Partial(PartialElement::InlineSizeOpen(
+        let size_open = Element::Partial(PartialElement::InlineSizeOpen(
             Cow::Owned(size),
             head_source,
-        )));
+        ));
+        let leading_break_separator = parser.current().token == Token::Whitespace
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::LineBreak)
+            && {
+                let source = parser.full_text().inner();
+                source[..parser.current().span.start]
+                    .rfind("]]")
+                    .map(|close| close + 2)
+                    .is_some_and(|body_start| {
+                        source[body_start..].starts_with(super::is_ascii_separator)
+                            && !super::follows_separator_or_line_start(
+                                &source[..opener_start],
+                            )
+                    })
+            };
+        if leading_break_separator {
+            return ok!(Elements::Multiple(vec![text!(" "), size_open]));
+        }
+        return ok!(size_open);
     }
 
     let body = parser.get_body_element_segments(&BLOCK_SIZE)?;

@@ -2255,7 +2255,7 @@ fn wikidot_trailing_space_after_scored_alias_close(parser: &Parser<'_, '_>) -> b
         return false;
     };
     let name = inner[open + 3..].trim_matches([' ', '\t']);
-    name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("a")
+    name.eq_ignore_ascii_case("span")
 }
 
 fn try_consume_line_break<'r, 't>(

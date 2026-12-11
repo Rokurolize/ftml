@@ -861,6 +861,7 @@ where
                         stack.wikidot_line_break_follows_block(),
                     );
                     parser.take_wikidot_bare_div_literal();
+                    parser.take_wikidot_rawold_empty_owner();
                     if parser.settings().layout.legacy()
                         && parser.current().token == Token::LineBreak
                         && stack.wikidot_line_break_follows_math()
@@ -1226,6 +1227,9 @@ where
             }
             if parser.take_wikidot_bare_div_literal() {
                 stack.mark_next_unwrapped();
+            }
+            if parser.take_wikidot_rawold_empty_owner() {
+                stack.mark_wikidot_empty_raw_pair_paragraph();
             }
             // BRIEF-RMRES u2r-ol: the crossed ol tail's open anchor list keeps
             // the remaining tail as a bare run inside its open item, so mark

@@ -276,9 +276,17 @@ fn parse_fn<'r, 't>(
                 attributes.insert(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE, cow!(""));
             }
         }
-        let leading_separator = !in_head
+        let leading_break_separator = in_head
             && !flag_score
+            && parser.current().token == Token::Whitespace
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::LineBreak)
             && wikidot_body_leading_separator(parser, opener_start);
+        let leading_separator = (!in_head
+            && !flag_score
+            && wikidot_body_leading_separator(parser, opener_start))
+            || leading_break_separator;
         let span = Element::Partial(PartialElement::InlineSpanOpen(
             attributes,
             head_source,

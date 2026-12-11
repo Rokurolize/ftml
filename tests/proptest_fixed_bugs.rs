@@ -1004,14 +1004,14 @@ proptest! {
         let (source, expected): (String, String) = match shape {
             0 => {
                 let shells = vec!["@@@@"; variation + 1].join("\n\n");
-                (shells, "<p></p>".repeat(variation + 1))
+                (shells, String::new())
             },
             1 => (format!("{}\\", " ".repeat(variation + 1)), "<br />".to_owned()),
             2 => {
                 let value = ["x", "yy", "z-z"][variation];
                 (
                     format!("[[span class=\"{value}\"]][[/span]]"),
-                    format!("<span class=\"{value}\"></span>"),
+                    String::new(),
                 )
             }
             3 => (
@@ -1031,10 +1031,22 @@ proptest! {
             _ => ("> * ".to_owned(), "<blockquote></blockquote>".to_owned()),
         };
         let (_, html, _) = render_parts(&source, Layout::Wikidot);
-        prop_assert!(
-            html.contains(&expected),
-            "owning shell missing for {:?}: html={:?} expected={:?}", source, html, expected,
-        );
+        if expected.is_empty() {
+            prop_assert_eq!(
+                html,
+                "",
+                "empty construct should prune for {:?}",
+                source,
+            );
+        } else {
+            prop_assert!(
+                html.contains(&expected),
+                "owning shell missing for {:?}: html={:?} expected={:?}",
+                source,
+                html,
+                expected,
+            );
+        }
     }
 }
 

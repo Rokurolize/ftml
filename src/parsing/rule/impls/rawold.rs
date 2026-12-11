@@ -254,6 +254,7 @@ fn try_consume_fn<'r, 't>(
         return ok!(Elements::None);
     }
     if !crate::wikidot_raw_escape::raw_escapes(body).is_empty() {
+        parser.mark_wikidot_rawold_empty_owner();
         return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
     }
     let normalized = normalize_wikidot_rawold_newlines(body);

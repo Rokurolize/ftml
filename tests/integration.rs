@@ -270,3 +270,6 @@ mod wikidot_residuals_heading_list;
 
 #[path = "wikidot_aligned_image_inline.rs"]
 mod wikidot_aligned_image_inline;
+
+#[path = "wikidot_wave35_inlines_spans_tables.rs"]
+mod wikidot_wave35_inlines_spans_tables;

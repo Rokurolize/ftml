@@ -1057,9 +1057,37 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
             return false;
         }
         let lower = prev_line.to_ascii_lowercase();
-        let explicit_marker = is_wikidot_explicit_list_opener_line(&lower);
+        let explicit_marker = is_wikidot_explicit_list_opener_line(&lower)
+            || wikidot_prev_line_closes_scored_anchor(text, prev_nl, prev_line);
         return explicit_marker
             && parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem;
+    }
+    false
+}
+
+fn wikidot_prev_line_closes_scored_anchor(
+    text: &str,
+    prev_nl: usize,
+    prev_line: &str,
+) -> bool {
+    if !prev_line.to_ascii_lowercase().ends_with("[[/a]]") {
+        return false;
+    }
+    let before_lower = text[..prev_nl].to_ascii_lowercase();
+    let search_start = before_lower.rfind("[[li").unwrap_or(0);
+    let window = &before_lower[search_start..];
+    let mut pos = window.len();
+    while let Some(idx) = window[..pos].rfind("[[a") {
+        match window.as_bytes().get(idx + 3) {
+            Some(b'_') => {
+                return matches!(
+                    window.as_bytes().get(idx + 4),
+                    Some(b']' | b' ' | b'\t' | b'\r' | b'\n')
+                );
+            }
+            Some(b']' | b' ' | b'\t' | b'\r' | b'\n') => return false,
+            _ => pos = idx,
+        }
     }
     false
 }

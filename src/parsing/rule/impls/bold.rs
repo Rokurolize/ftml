@@ -499,16 +499,78 @@ fn try_consume_split_delimiter<'r, 't>(
     )
 }
 
+fn is_wikidot_embed_error_block(container: &Container<'_>) -> bool {
+    container.ctype() == ContainerType::Div
+        && container
+            .attributes()
+            .get()
+            .get("class")
+            .is_some_and(|class| class.as_ref() == "error-block")
+}
+
+#[inline(never)]
+fn hoist_wikidot_embed_error_blocks<'t>(elements: Elements<'t>) -> (Elements<'t>, bool) {
+    let Elements::Single(Element::Container(container)) = elements else {
+        return (elements, false);
+    };
+    if container.ctype() != ContainerType::Bold
+        || !container.elements().iter().any(|element| {
+            matches!(element, Element::Container(inner) if is_wikidot_embed_error_block(inner))
+        })
+    {
+        return (Elements::Single(Element::Container(container)), false);
+    }
+    let ctype = container.ctype();
+    let outer_attrs = container.attributes().clone();
+    let children: Vec<Element<'t>> = container.into();
+    let mut out: Vec<Element<'t>> = Vec::new();
+    let mut run: Vec<Element<'t>> = Vec::new();
+    for child in children {
+        if let Element::Container(inner) = child {
+            if is_wikidot_embed_error_block(&inner) {
+                if !run.is_empty() {
+                    out.push(Element::Container(Container::new(
+                        ctype,
+                        std::mem::take(&mut run),
+                        outer_attrs.clone(),
+                    )));
+                }
+                let inner_attrs = inner.attributes().clone();
+                let inner_children: Vec<Element<'t>> = inner.into();
+                let wrapped = Element::Container(Container::new(
+                    ctype,
+                    inner_children,
+                    outer_attrs.clone(),
+                ));
+                out.push(Element::Container(Container::new(
+                    ContainerType::Div,
+                    vec![wrapped],
+                    inner_attrs,
+                )));
+                continue;
+            }
+            run.push(Element::Container(inner));
+        } else {
+            run.push(child);
+        }
+    }
+    if !run.is_empty() {
+        out.push(Element::Container(Container::new(ctype, run, outer_attrs)));
+    }
+    (Elements::from(out), true)
+}
+
 pub(super) fn bold_body_crosses_flow_block(elements: &Elements<'_>) -> bool {
     let Elements::Single(Element::Container(container)) = elements else {
         return false;
     };
     container.elements().iter().any(|element| match element {
         Element::Container(inner) => {
-            matches!(
-                inner.ctype(),
-                ContainerType::Div | ContainerType::Note | ContainerType::Align(_)
-            )
+            !is_wikidot_embed_error_block(inner)
+                && matches!(
+                    inner.ctype(),
+                    ContainerType::Div | ContainerType::Note | ContainerType::Align(_)
+                )
         }
         Element::Table(_)
         | Element::Math { .. }
@@ -564,6 +626,12 @@ fn finish_collected<'r, 't>(
     let elements =
         super::bold::mark_format_stop_at_list(parser, in_anchor_body, elements);
     let elements = mark_span_list_close_tail(parser, in_anchor_body, elements);
+    let (elements, hoisted_error_block) = if parser.settings().layout.legacy() {
+        hoist_wikidot_embed_error_blocks(elements)
+    } else {
+        (elements, false)
+    };
+    let paragraph_safe = paragraph_safe && !hoisted_error_block;
     ok!(paragraph_safe; elements, errors)
 }
 

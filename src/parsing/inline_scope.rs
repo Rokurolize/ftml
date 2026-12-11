@@ -256,6 +256,8 @@ struct ActiveScopes<'t> {
     hoist_trailing_space_at_end: bool,
     hoisted_trailing_space_out: bool,
     preserved_trailing_space_in_inline: bool,
+    nested_scored_anchor_closers: usize,
+    nested_scored_anchor_crossed_block: bool,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -1554,6 +1556,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
             segment: false,
             bare_root: false,
             after_collapsible: false,
+            after_table: false,
         },
     );
     eject_segment_trailing_space(elements);
@@ -1598,6 +1601,7 @@ pub(crate) fn lower_wikidot_bibliography_scopes<'t>(bibliography: &mut Bibliogra
                 segment: false,
                 bare_root: false,
                 after_collapsible: false,
+                after_table: false,
             },
         );
         eject_segment_trailing_space(elements);
@@ -5241,6 +5245,7 @@ fn lower_root_sequence<'t>(
                         output.last(),
                         Some(Element::Collapsible { .. })
                     ),
+                    after_table: matches!(output.last(), Some(Element::Table(_))),
                 },
             );
             active.pend_all();
@@ -5409,6 +5414,7 @@ fn lower_root_sequence<'t>(
                     output.last(),
                     Some(Element::Collapsible { .. })
                 ),
+                after_table: matches!(output.last(), Some(Element::Table(_))),
             },
         );
         active.heading.next_is_reopen_collapsible = previous_next_reopen;
@@ -5823,6 +5829,7 @@ fn flush_root_pending<'t>(
             segment: true,
             bare_root: !table_foster_precedes,
             after_collapsible: matches!(output.last(), Some(Element::Collapsible { .. })),
+            after_table: matches!(output.last(), Some(Element::Table(_))),
         },
     );
     let keep_space_before_collapsible = matches!(next, Some(Element::Collapsible { .. }))
@@ -6549,6 +6556,7 @@ struct LowerSeqFlags {
     segment: bool,
     bare_root: bool,
     after_collapsible: bool,
+    after_table: bool,
 }
 
 fn lower_sequence<'t>(
@@ -6565,6 +6573,7 @@ fn lower_sequence<'t>(
         segment,
         bare_root,
         after_collapsible,
+        after_table,
     } = flags;
     split_code_children_of_format_containers(elements);
     let mut output = Vec::with_capacity(elements.len());
@@ -6578,7 +6587,6 @@ fn lower_sequence<'t>(
     let mut saw_table_block = false;
     let mut stopped_anchor_commit = false;
     let mut saw_block = bare_root;
-    let mut scored_anchor_opened = false;
     let mut effects = SequenceEffects::default();
     let mut last_run_outer_scope = RunMergeState::default();
     let mut preserve_space_before_footnote = false;
@@ -7105,6 +7113,9 @@ fn lower_sequence<'t>(
             let current = *ordinal;
             *ordinal += 1;
             if valid.contains(&current) {
+                let closed_scored_anchor = active
+                    .anchor_position()
+                    .is_some_and(|position| active.scope_is_scored(position));
                 if !wikidot_close_anchor_scope(
                     &mut output,
                     &mut run,
@@ -7113,13 +7124,22 @@ fn lower_sequence<'t>(
                     true,
                 ) {
                     flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+                } else if closed_scored_anchor {
+                    active.nested_scored_anchor_closers += 1;
                 }
                 let leading_space =
                     matches!(source.peek(), Some(Element::Text(text)) if text == " ");
                 if leading_space {
                     source.next();
                     let at_start = output.is_empty() && run.is_empty();
-                    if span_leading_space_hoists(at_start, active, &output) {
+                    let empty_scored_anchor_body = scored
+                        && matches!(
+                            source.peek(),
+                            Some(Element::Partial(PartialElement::InlineAnchorClose(_)))
+                        );
+                    if !empty_scored_anchor_body
+                        && span_leading_space_hoists(at_start, active, &output)
+                    {
                         run.push(text!(" "));
                         flush_run(
                             &mut output,
@@ -7136,7 +7156,6 @@ fn lower_sequence<'t>(
                 );
                 if scored {
                     effects.scored_span_opened_at_start |= at_start;
-                    scored_anchor_opened = true;
                     *trim_next_break = true;
                 }
             } else {
@@ -7243,7 +7262,10 @@ fn lower_sequence<'t>(
                                 output.last(),
                                 Some(Element::Collapsible { .. })
                             ));
+                    let crossed_table_scored_empty_close =
+                        scored && active.scope_is_pending(position) && after_table;
                     if !crossed_collapsible_empty_close
+                        && !crossed_table_scored_empty_close
                         && (!active.scope_has_content(position)
                             || !active.scope_materialized(position))
                     {
@@ -7259,6 +7281,22 @@ fn lower_sequence<'t>(
                     }
                     active.commit_close_no_reopen(position);
                     active.pop_istack_through_anchor();
+                    if crossed_table_scored_empty_close {
+                        if active.nested_scored_anchor_closers > 0 {
+                            active.nested_scored_anchor_crossed_block = true;
+                        }
+                        if output.is_empty()
+                            && run.is_empty()
+                            && let Some(Element::Text(text)) = source.peek_mut()
+                        {
+                            let trimmed = text.trim_start_matches([' ', '\t']);
+                            if trimmed.is_empty() {
+                                source.next();
+                            } else if trimmed.len() != text.len() {
+                                *text = Cow::Owned(trimmed.to_owned());
+                            }
+                        }
+                    }
                 }
                 if (trailing_space || hoisted_trailing_space || trailing_break)
                     && !next_starts_with_space
@@ -7276,11 +7314,19 @@ fn lower_sequence<'t>(
                         active.hoisted_trailing_space_out = true;
                     }
                 }
-                if scored {
-                    effects.scored_span_closed = true;
-                    if scored_anchor_opened {
-                        effects.scored_span_closed_anywhere = true;
+                let mut outer_scored_block_close = false;
+                if resolved.is_none() && active.nested_scored_anchor_closers > 0 {
+                    active.nested_scored_anchor_closers -= 1;
+                    if active.nested_scored_anchor_crossed_block {
+                        outer_scored_block_close = true;
+                        if active.nested_scored_anchor_closers == 0 {
+                            active.nested_scored_anchor_crossed_block = false;
+                        }
                     }
+                }
+                if scored || outer_scored_block_close {
+                    effects.scored_span_closed = true;
+                    effects.scored_span_closed_anywhere = true;
                     effects.scored_span_closed_at_start |= closed_at_start;
                     effects.scored_span_content_after = false;
                     *trim_next_break = true;
@@ -8161,6 +8207,7 @@ fn lower_bibliography_block<'t>(
                 segment: false,
                 bare_root: false,
                 after_collapsible: false,
+                after_table: false,
             },
         );
         eject_segment_trailing_space(elements);
@@ -10325,6 +10372,7 @@ fn lower_cell_like_inner<'t>(
             segment: false,
             bare_root: false,
             after_collapsible: false,
+            after_table: false,
         },
     );
     if preserve_foster_residual_newline {
@@ -10413,6 +10461,7 @@ fn lower_wikidot_heading_barrier<'t>(
             segment,
             bare_root: false,
             after_collapsible: false,
+            after_table: false,
         },
     );
     let next_is_reopen_collapsible = active.heading.next_is_reopen_collapsible;
@@ -10448,6 +10497,7 @@ fn lower_wikidot_heading_barrier<'t>(
             segment,
             bare_root: false,
             after_collapsible: false,
+            after_table: false,
         },
     );
     active.wrap_suppression = outer_wrap_suppression;
@@ -10686,6 +10736,7 @@ fn lower_children<'t>(
                     segment,
                     bare_root: false,
                     after_collapsible: false,
+                    after_table: false,
                 },
             );
             active.wrap_suppression = outer_wrap_suppression;
@@ -10731,6 +10782,7 @@ fn lower_children<'t>(
                 segment,
                 bare_root: false,
                 after_collapsible: false,
+                after_table: false,
             },
         );
         if segment {
@@ -10874,6 +10926,7 @@ fn lower_children<'t>(
                     segment,
                     bare_root: false,
                     after_collapsible: false,
+                    after_table: false,
                 },
             );
             saw_empty_inline_owner = effects.saw_empty_inline_owner;
@@ -13883,6 +13936,78 @@ mod tests {
         assert_eq!(
             render_wikidot("[[span_]]foo[[/span]] \n\n+ Heading"),
             "<p><span>foo</span></p><h1 id=\"toc0\"><span>Heading</span></h1>"
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_anchor_whitespace_only_body_after_break_stays_unspaced() {
+        assert_eq!(
+            render_wikidot("foo\n\n[[a_ href=\"#x\"]] [[/a]]"),
+            "foo<a href=\"#x\"></a>"
+        );
+        assert_eq!(
+            render_wikidot("foo\n\n[[a_ href=\"#x\"]] \t [[/a]]"),
+            "foo<a href=\"#x\"></a>"
+        );
+        assert_eq!(
+            render_wikidot("foo\n[[a_ href=\"#x\"]] [[/a]]"),
+            "foo<a href=\"#x\"></a>"
+        );
+        assert_eq!(
+            render_wikidot("foo\n\n[[a_ href=\"#x\"]] bar[[/a]]"),
+            "foo <a href=\"#x\">bar</a>"
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_anchor_multipara_closing_segment_stays_bare() {
+        assert_eq!(
+            render_wikidot("[[a_ href=\"#top\"]]\na\n\nb\n[[/a]]"),
+            "<p><a href=\"#top\">a</a></p><a href=\"#top\">b</a>"
+        );
+        assert_eq!(
+            render_wikidot("[[a_ href=\"#top\"]]\na\n\nb\n\nc\n[[/a]]"),
+            "<p><a href=\"#top\">a</a></p><p><a href=\"#top\">b</a></p><a href=\"#top\">c</a>"
+        );
+        assert_eq!(
+            render_wikidot("[[a_ href=\"#top\"]] \na\n\nb\n[[/a]]"),
+            "<p><a href=\"#top\">a</a></p><a href=\"#top\">b</a>"
+        );
+        assert_eq!(
+            render_wikidot("[[a_ href=\"#sp\"]]trail-sp[[/a]] \n\nafter"),
+            "<p><a href=\"#sp\">trail-sp</a></p><p>after</p>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[collapsible show=\"s\" hide=\"h\"]]\n[[a_ href=\"#c\"]]\na\n\nb\n[[/a]]\n[[/collapsible]]"
+            ),
+            "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">s</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">h</a></div><div class=\"collapsible-block-content\"><p><a href=\"#c\">a</a></p><p><a href=\"#c\">b</a></p></div></div></div>"
+        );
+    }
+
+    #[test]
+    fn wikidot_nested_scored_anchor_around_table_keeps_trailing_text_bare() {
+        assert_eq!(
+            render_wikidot(
+                "[[a_ href=\"/start\"]]\n[[a_ href=\"/start\"]][[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]\n[[/a]] y[[/a]]"
+            ),
+            "<p><a href=\"/start\"></a><a href=\"/start\"></a></p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>\ny"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a_ href=\"/start\"]]  \n[[a_ href=\"/start\"]][[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]\n[[/a]] z[[/a]]"
+            ),
+            "<p><a href=\"/start\"></a><a href=\"/start\"></a></p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>\nz"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"/start\"]]\n[[a href=\"/start\"]][[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]\n[[/a]] y[[/a]]"
+            ),
+            "<p><a href=\"/start\"><br /></a> <a href=\"/start\"></a></p><table>\n<tr>\n<td>x</td>\n</tr>\n</table><p><a href=\"/start\"></a> y</p>"
+        );
+        assert_eq!(
+            render_wikidot("[[a_ href=\"/1\"]]a [[a href=\"/2\"]]b[[/a]] c[[/a]]"),
+            "<p><a href=\"/1\">a</a> <a href=\"/2\">b</a> c</p>"
         );
     }
 }

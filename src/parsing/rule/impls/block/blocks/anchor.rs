@@ -605,7 +605,7 @@ mod tests {
     fn wikidot_score_anchor_multiline_blank_line_and_div_body() {
         assert_eq!(
             render("[[a_ href=\"/my-page\"]]\nLine 1\n\nLine 2\n[[/a]]"),
-            "<p><a href=\"/my-page\">Line 1</a></p><p><a href=\"/my-page\">Line 2</a></p>",
+            "<p><a href=\"/my-page\">Line 1</a></p><a href=\"/my-page\">Line 2</a>",
         );
         assert_eq!(
             render("[[a_ href=\"/x\"]]\n[[div]]\nhi\n[[/div]]\n[[/a]]"),

@@ -1341,7 +1341,13 @@ fn normalize_wikidot_div_elements(
                     previous_unwrapped_paragraph = true;
                 }
                 element => {
-                    if index > 0 {
+                    if index > 0
+                        && !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                        && !matches!(
+                            unwrapped.last(),
+                            Some(Element::LineBreak | Element::LineBreaks(_))
+                        )
+                    {
                         unwrapped.push(text!("\n"));
                     }
                     unwrapped.push(element);
@@ -2783,13 +2789,93 @@ fn parse_fn<'r, 't>(
             parser.step()?;
         }
     }
+    finalize_wikidot_div_output(
+        parser,
+        opener_start,
+        body_start_byte,
+        closer_byte,
+        flag_score,
+        attributes,
+        elements,
+        hoisted,
+        row_suffix,
+        errors,
+    )
+}
+
+fn wikidot_scored_div_ends_with_pipe_row(
+    source: &str,
+    body_start_byte: usize,
+    closer_byte: usize,
+    elements: &[Element<'_>],
+) -> bool {
+    if !matches!(elements.last(), Some(Element::Table(_))) {
+        return false;
+    }
+    let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
+        return false;
+    };
+    let Some(without_lf) = raw_body.strip_suffix('\n') else {
+        return false;
+    };
+    let without_eol = without_lf.strip_suffix('\r').unwrap_or(without_lf);
+    let last_line = without_eol
+        .rsplit_once('\n')
+        .map_or(without_eol, |(_, line)| line);
+    last_line.starts_with("||")
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn finalize_wikidot_div_output<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    opener_start: usize,
+    body_start_byte: usize,
+    closer_byte: usize,
+    flag_score: bool,
+    mut attributes: AttributeMap<'t>,
+    elements: Vec<Element<'t>>,
+    hoisted: Option<Vec<Element<'t>>>,
+    row_suffix: Vec<Element<'t>>,
+    errors: Vec<ParseError>,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_DIV);
+    if parser.settings().layout.legacy()
+        && flag_score
+        && !parser.in_wikidot_simple_table_cell()
+        && wikidot_scored_div_ends_with_pipe_row(
+            parser.full_text().inner(),
+            body_start_byte,
+            closer_byte,
+            &elements,
+        )
+    {
+        let shell = WikidotBlockShell::Div {
+            head: opener_start,
+            attributes,
+            scored: false,
+            outer_close_eof: false,
+        };
+        let mut output = Vec::with_capacity(elements.len() + 4);
+        output.push(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
+        output.extend(elements);
+        if let Some(rest) = hoisted {
+            output.extend(rest);
+        }
+        if fused_close {
+            output.push(text!("]"));
+        }
+        output.extend(row_suffix);
+        return ok!(false; output, errors);
+    }
     if parser.settings().layout.legacy() && flag_score {
         attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
     }
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
-    let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_DIV);
-
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {
         let mut output = vec![element];
         if let Some(rest) = hoisted {
@@ -2810,10 +2896,6 @@ fn parse_fn<'r, 't>(
         if fused_close {
             output.push(text!("]"));
         }
-        // BRIEF-RM83 shape 2: the preprocessor keeps this sentinel only
-        // when live keeps the crossed frame's post-close break (EOF, blank,
-        // heading, `----`, or a block follower; probes
-        // muse-probe-rm83-u2* / muse-probe-rm83r2-*).
         output.push(Element::LineBreak);
         output.extend(row_suffix);
         ok!(false; output, errors)
@@ -4299,6 +4381,109 @@ mod tests {
                 .map(|pair| (pair.head_byte, pair.closer_byte))
                 .collect();
             assert_eq!(actual, expected_pairs, "{id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr156_scored_div_pipe_table_end_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let cases = [
+            (
+                "i308-live-witness-scored-div-pipe-table-tab-spaces",
+                "[[div_]]\nx\n||a||b||\n[[/div]]\t  \n\ntail",
+                concat!(
+                    "<div>x<br />\n",
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "<td>b</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                    "<p>tail</p>",
+                ),
+            ),
+            (
+                "i308-scored-div-pipe-table-plain-closer",
+                "[[div_]]\nx\n||a||b||\n[[/div]]\n\ntail",
+                concat!(
+                    "<div>x<br />\n",
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "<td>b</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                    "<p>tail</p>",
+                ),
+            ),
+            (
+                "i308-scored-div-pipe-table-spaces-closer",
+                "[[div_]]\nx\n||a||b||\n[[/div]]  \n\ntail",
+                concat!(
+                    "<div>x<br />\n",
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "<td>b</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                    "<p>tail</p>",
+                ),
+            ),
+            (
+                "i308-scored-div-pipe-table-eof-attributed",
+                "[[div_ class=\"d1\"]]\n||A||\n||B||\n[[/div]]",
+                concat!(
+                    "<div class=\"d1\">||A||<br />\n",
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n",
+                    "<td>B</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i308-scored-div-pipe-table-eof-bare",
+                "[[div_]]\nx\n||a||b||\n[[/div]]",
+                concat!(
+                    "<div>x<br />\n",
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "<td>b</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "ctrl-i308-unscored-div-pipe-table-tab-spaces-closes",
+                "[[div]]\nx\n||a||b||\n[[/div]]\t  \n\ntail",
+                concat!(
+                    "<div>x<br />\n",
+                    "<table class=\"wiki-content-table\">\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "<td>b</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                    "</div>",
+                    "<p>tail</p>",
+                ),
+            ),
+            (
+                "ctrl-i308-scored-div-plain-text-tab-spaces-closes",
+                "[[div_]]\nx\n[[/div]]\t  \n\ntail",
+                "<div>x</div><p>tail</p>",
+            ),
+        ];
+        for (id, raw_source, expected) in cases {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{id}");
         }
     }
 }

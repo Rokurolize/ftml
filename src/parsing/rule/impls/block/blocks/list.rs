@@ -3398,6 +3398,22 @@ fn parse_list_item<'r, 't>(
                 in_scored_list: wikidot_current_explicit_list_is_scored(),
                 in_span: parser.in_wikidot_span_body(),
                 in_size: parser.in_wikidot_size_body(),
+                wrap_last_inline_segment: parser.full_text().inner()
+                    [opener_start..source_end]
+                    .find("]]")
+                    .is_some_and(|close_offset| {
+                        wikidot_li_source_has_leading_newline(
+                            &parser.full_text().inner()
+                                [opener_start + close_offset + 2..source_end],
+                        )
+                    })
+                    || parser.body_end_boundary_accepts("div")
+                    || parser.wikidot_flat_pair_open_at(body_start)
+                    || parser.body_end_boundary_accepts("note")
+                    || parser.body_end_boundary_accepts("collapsible")
+                    || parser.in_wikidot_span_body()
+                    || parser.in_wikidot_size_body()
+                    || wikidot_li_has_trailing_blank_line_content(remainder),
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -4934,6 +4950,53 @@ struct LiSegmentFlags {
     in_scored_list: bool,
     in_span: bool,
     in_size: bool,
+    wrap_last_inline_segment: bool,
+}
+
+fn wikidot_li_source_has_leading_newline(source: &str) -> bool {
+    source.starts_with('\n') || source.starts_with("\r\n")
+}
+
+fn wikidot_has_blank_line_then_content(s: &str) -> bool {
+    let rest = s.trim_start_matches([' ', '\t']);
+    let Some(mut rest) = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let mut saw_blank = false;
+    loop {
+        let trimmed = rest.trim_start_matches([' ', '\t']);
+        if let Some(after) = trimmed
+            .strip_prefix("\r\n")
+            .or_else(|| trimmed.strip_prefix('\n'))
+        {
+            saw_blank = true;
+            rest = after;
+        } else {
+            return saw_blank && !trimmed.is_empty();
+        }
+    }
+}
+
+fn wikidot_li_has_trailing_blank_line_content(remainder: &str) -> bool {
+    if wikidot_has_blank_line_then_content(remainder) {
+        return true;
+    }
+    let mut probe = remainder.trim_start_matches([' ', '\t']);
+    if let Some(after_nl) = probe
+        .strip_prefix("\r\n")
+        .or_else(|| probe.strip_prefix('\n'))
+    {
+        probe = after_nl;
+    }
+    if probe.get(..7).is_some_and(|prefix| {
+        prefix.eq_ignore_ascii_case("[[/ul]]") || prefix.eq_ignore_ascii_case("[[/ol]]")
+    }) {
+        return wikidot_has_blank_line_then_content(&probe[7..]);
+    }
+    false
 }
 
 fn wikidot_li_source_has_leading_space_break(source: &str) -> bool {
@@ -5132,11 +5195,27 @@ fn assemble_wikidot_li_segments<'t>(
                 })
                 .is_some_and(|element| matches!(element, Element::List { .. }))
         });
+    // REFCORR165 (#338): collapse the final blank-separated inline segment
+    // inside a same-line root `[[li]]` when no enclosing container or
+    // following content/blank-line block terminates it. Preserve literal
+    // block-marker tails and legacy no-trailing-newline plain-text pins.
+    let first_has_inline_formatting = kept.first().is_some_and(|first| {
+        first.iter().any(|element| {
+            !matches!(
+                element,
+                Element::Text(_) | Element::LineBreak | Element::LineBreaks(_)
+            )
+        })
+    });
+    let collapse_root_last_inline = !flags.wrap_last_inline_segment
+        && doc_final.literal
+        && (body_before_close.ends_with('\n') || first_has_inline_formatting);
     let last_plain_run_is_paragraph = matches!(
         kept.as_slice(),
         [.., penultimate, last]
             if segment_is_inline_content(last)
                 && segment_is_inline_content(penultimate)
+                && (!collapse_root_last_inline || segment_has_block_marker(last))
     );
     let mut elements: Vec<Element<'t>> = Vec::new();
     let kept_last = kept.len().saturating_sub(1);
@@ -5779,6 +5858,22 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                 in_scored_list: wikidot_current_explicit_list_is_scored(),
                 in_span: parser.in_wikidot_span_body(),
                 in_size: parser.in_wikidot_size_body(),
+                wrap_last_inline_segment: parser.full_text().inner()
+                    [head_pos..source_end]
+                    .find("]]")
+                    .is_some_and(|close_offset| {
+                        wikidot_li_source_has_leading_newline(
+                            &parser.full_text().inner()
+                                [head_pos + close_offset + 2..source_end],
+                        )
+                    })
+                    || parser.body_end_boundary_accepts("div")
+                    || parser.wikidot_flat_pair_open_at(body_start)
+                    || parser.body_end_boundary_accepts("note")
+                    || parser.body_end_boundary_accepts("collapsible")
+                    || parser.in_wikidot_span_body()
+                    || parser.in_wikidot_size_body()
+                    || wikidot_li_has_trailing_blank_line_content(remainder),
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -7192,6 +7287,108 @@ Alpha
                 "[[ol]]\n[[li_ class=\"i\"]]a\n[[/li]]  \n\n[[li_ class=\"i\"]]b\n[[/li]]\n[[/ol]]"
             ),
             "<ol>\n<li style=\"list-style: none\">[[li_ class=&quot;i&quot;]]a<br />\n[[/li]][[li_ class=&quot;i&quot;]]b<br />\n[[/li]]</li>\n</ol><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr165_explicit_list_parity() {
+        // refcorr165 #337: blank line after explicit `[[/ul]]`/`[[/ol]]` before
+        // early-tokenized inline constructs (`@<raw>@`, `@@raw@@`, `[[span]]`, `[[a]]`)
+        // emits `<br />` for unscored lists and stays bare for scored lists without `<p>`.
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n@<raw>@"),
+            "<ul>\n<li>a</li>\n</ul><br />\n<span style=\"white-space: pre-wrap;\">raw</span>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n@@raw@@"),
+            "<ul>\n<li>a</li>\n</ul><br />\n<span style=\"white-space: pre-wrap;\">raw</span>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n@<raw>@"),
+            "<ul>\n<li>a</li>\n</ul><span style=\"white-space: pre-wrap;\">raw</span>",
+        );
+        assert_eq!(
+            render_wikidot("[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n\n@<raw>@"),
+            "<ol>\n<li>a</li>\n</ol><br />\n<span style=\"white-space: pre-wrap;\">raw</span>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[span]]s[[/span]]"),
+            "<ul>\n<li>a</li>\n</ul><br />\n<span>s</span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[a href=\"#x\"]]lnk[[/a]]"
+            ),
+            "<ul>\n<li>a</li>\n</ul><br />\n<a href=\"#x\">lnk</a>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n@<raw>@"),
+            "<ul>\n<li>a</li>\n</ul><span style=\"white-space: pre-wrap;\">raw</span>",
+        );
+
+        // refcorr165 #338: blank line inside same-line root `[[li]]` collapses the
+        // final inline segment when no enclosing container or trailing blank line +
+        // content follows, while keeping middle segments wrapped in `<p>...</p>`.
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li><strong>b</strong>beta<br /></li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a\n\nbeta\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>abeta<br /></li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a\n\nbeta\n\ngamma\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>a\n<p>beta</p>\ngamma<br /></li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]**b**\n\nbeta[[/li]]\n[[/ul]]"),
+            "<ul>\n<li><strong>b</strong>beta</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[div]]\n[[ul]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]\n[[/div]]"
+            ),
+            "<div><ul>\n<li><strong>b</strong>\n<p>beta<br /></p>\n</li>\n</ul></div>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li><strong>b</strong>beta<br /></li>\n</ul>",
+        );
+        // Controls: enclosing containers (`[[note]]`, `[[collapsible]]`, `[[span]]`,
+        // `[[size]]`), leading newline after `[[li]]`, and trailing blank line + content
+        // keep the final segment wrapped in `<p>...</p>`.
+        assert!(
+            render_wikidot(
+                "[[note]]\n[[ul]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]\n[[/note]]"
+            )
+            .contains("<li><strong>b</strong>\n<p>beta<br /></p>\n</li>")
+        );
+        assert!(
+            render_wikidot(
+                "[[collapsible]]\n[[ul]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]\n[[/collapsible]]"
+            )
+            .contains("<li><strong>b</strong>\n<p>beta<br /></p>\n</li>")
+        );
+        assert!(
+            render_wikidot(
+                "[[span]]\n[[ul]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]\n[[/span]]"
+            )
+            .contains("<p><span>beta<br /></span></p>")
+        );
+        assert!(
+            render_wikidot(
+                "[[size 120%]]\n[[ul]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]\n[[/size]]"
+            )
+            .contains("<p><span style=\"font-size:120%;\">beta<br /></span></p>")
+        );
+        assert!(
+            render_wikidot("[[ul]]\n[[li]]\n**b**\n\nbeta\n[[/li]]\n[[/ul]]")
+                .contains("<li><strong>b</strong>\n<p>beta<br /></p>\n</li>")
+        );
+        assert!(
+            render_wikidot("[[ul]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]\n\nafter")
+                .contains("<li><strong>b</strong>\n<p>beta<br /></p>\n</li>")
         );
     }
 }

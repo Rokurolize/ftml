@@ -1059,6 +1059,24 @@ impl Parser<'_, '_> {
             .replace(false)
     }
 
+    pub(crate) fn mark_wikidot_rawold_empty_owner(&mut self) {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .gather_signals
+            .rawold_empty_owner
+            .set(true);
+    }
+
+    pub(crate) fn take_wikidot_rawold_empty_owner(&mut self) -> bool {
+        self.shared_parse_store
+            .cursor
+            .borrow()
+            .gather_signals
+            .rawold_empty_owner
+            .replace(false)
+    }
+
     pub(crate) fn mark_wikidot_vanished_pair_line(&mut self) {
         self.shared_parse_store
             .cursor

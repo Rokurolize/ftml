@@ -531,6 +531,7 @@ struct GatherBoundarySignals {
     line_follows_block: Cell<bool>,
     math_closer_line_br_prefix: Cell<bool>,
     bare_div_literal: Cell<bool>,
+    rawold_empty_owner: Cell<bool>,
     vanished_pair_line: Cell<bool>,
     comma_run_body: Cell<bool>,
     crossed_ol_anchor_bare: Cell<bool>,

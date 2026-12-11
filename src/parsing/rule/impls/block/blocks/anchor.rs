@@ -179,7 +179,13 @@ fn parse_fn<'r, 't>(
         if fused_surplus {
             return ok!(Elements::Multiple(vec![anchor, text!("]")]));
         }
-        if !in_head {
+        let leading_break_separator = in_head
+            && !flag_score
+            && parser.current().token == Token::Whitespace
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::LineBreak);
+        if !in_head || leading_break_separator {
             let source = parser.full_text().inner();
             let leading_separator = source[..parser.current().span.start]
                 .rfind("]]")

@@ -44,6 +44,46 @@ use std::borrow::Cow;
 
 const WIKIJUMP_DIV_FAILURE_CACHE: &str = "wikijump-div-parse-failure";
 
+fn wikidot_div_heading_closer_in_nested_anchor_list(
+    source: &str,
+    opener_start: usize,
+    closer_byte: usize,
+) -> bool {
+    let Some(between) = source.get(opener_start..closer_byte) else {
+        return false;
+    };
+    let Some(after) = source.get(closer_byte..) else {
+        return false;
+    };
+    let has_list_open = (find_ascii_case_insensitive(between, "[[ul").is_some()
+        || find_ascii_case_insensitive(between, "[[ol").is_some())
+        && find_ascii_case_insensitive(between, "[[li").is_some();
+    if !has_list_open {
+        return false;
+    }
+    let Some(first_anchor) = find_ascii_case_insensitive(between, "[[a") else {
+        return false;
+    };
+    let after_first_anchor = &between[first_anchor + 3..];
+    let Some(blank_pos) = after_first_anchor.find("\n\n") else {
+        return false;
+    };
+    if find_ascii_case_insensitive(&after_first_anchor[blank_pos + 2..], "[[a").is_none()
+    {
+        return false;
+    }
+    let Some(li_close) = find_ascii_case_insensitive(after, "[[/li]]") else {
+        return false;
+    };
+    let after_li = &after[li_close + 7..];
+    let Some(list_close) = find_ascii_case_insensitive(after_li, "[[/ul]]")
+        .or_else(|| find_ascii_case_insensitive(after_li, "[[/ol]]"))
+    else {
+        return false;
+    };
+    find_ascii_case_insensitive(&after_li[list_close + 7..], "[[/div]]").is_some()
+}
+
 fn wikidot_attributed_inner_div_spends_outer_close(
     source: &str,
     head_end: usize,
@@ -2359,7 +2399,12 @@ fn parse_fn<'r, 't>(
             head: opener_start,
             attributes,
             scored: flag_score,
-            outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
+            outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair)
+                && !wikidot_div_heading_closer_in_nested_anchor_list(
+                    source,
+                    opener_start,
+                    pair.closer_byte,
+                ),
         };
         let open = Element::Partial(PartialElement::WikidotBlockOpen(shell));
         if let Some(marker) = list_line_marker {

@@ -675,6 +675,106 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    fn wikidot_has_unclosed_outer_div_frame(&self) -> bool {
+        let mut depth = 0usize;
+        for element in &self.finished {
+            match element {
+                Element::Partial(PartialElement::WikidotBlockOpen(
+                    WikidotBlockShell::Div {
+                        outer_close_eof: false,
+                        ..
+                    },
+                )) => depth += 1,
+                Element::Partial(PartialElement::WikidotBlockClose(
+                    WikidotBlockCloseKind::Div { .. },
+                )) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        depth > 0
+    }
+
+    fn wikidot_normalize_nested_anchor_heading_list(element: &mut Element<'t>) {
+        let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = element
+        else {
+            return;
+        };
+        for item in items {
+            let ListItem::Elements { elements, .. } = item else {
+                continue;
+            };
+            let has_barrier_heading = elements.iter().any(|el| {
+                matches!(
+                    el,
+                    Element::Container(container)
+                        if matches!(container.ctype(), ContainerType::Header(_))
+                            && container
+                                .attributes()
+                                .get()
+                                .contains_key(crate::tree::WIKIDOT_HEADING_BARRIER_MARKER)
+                )
+            });
+            if !has_barrier_heading {
+                continue;
+            }
+            let mut i = 0;
+            let mut stripped_anchor_breaks = false;
+            while i + 3 < elements.len() {
+                let matches_pattern = matches!(
+                    &elements[i],
+                    Element::Partial(PartialElement::InlineAnchorOpen(..))
+                ) && elements[i + 1] == Element::LineBreak
+                    && elements[i + 2] == Element::LineBreak
+                    && matches!(
+                        &elements[i + 3],
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Paragraph
+                                && matches!(
+                                    container.elements(),
+                                    [Element::Partial(PartialElement::InlineAnchorOpen(..))]
+                                )
+                    );
+                if matches_pattern {
+                    elements.drain(i + 1..i + 3);
+                    stripped_anchor_breaks = true;
+                } else {
+                    i += 1;
+                }
+            }
+            if stripped_anchor_breaks
+                && let Some(Element::Container(container)) = elements.last_mut()
+                && container.ctype() == ContainerType::Paragraph
+            {
+                let close_count = container
+                    .elements()
+                    .iter()
+                    .filter(|el| {
+                        matches!(
+                            el,
+                            Element::Partial(PartialElement::InlineAnchorClose(_))
+                        )
+                    })
+                    .count();
+                let only_closes_and_breaks = container.elements().iter().all(|el| {
+                    matches!(
+                        el,
+                        Element::Partial(PartialElement::InlineAnchorClose(_))
+                            | Element::LineBreak
+                    )
+                });
+                if close_count >= 2 && only_closes_and_breaks {
+                    container
+                        .elements_mut()
+                        .retain(|el| !matches!(el, Element::LineBreak));
+                }
+            }
+        }
+    }
+
     fn take_wikidot_scored_div_marker(element: &mut Element<'_>) -> bool {
         match element {
             Element::Container(container) if container.ctype() == ContainerType::Div => {
@@ -2268,6 +2368,8 @@ impl<'t> ParagraphStack<'t> {
                 && !self.wikidot_current_has_run_content()
                 && !Self::wikidot_post_list_keep_block(&element)
                 && !keep_prose_absorb
+                && !(self.wikidot_has_unclosed_outer_div_frame()
+                    && matches!(&element, Element::Text(text) if text.starts_with("[[/")))
             {
                 self.wikidot_run_started_at_line_start = self.next_element_started_line;
                 self.wikidot_absorb_post_list_break_for_prose(!paragraph_break_separated);
@@ -2536,6 +2638,13 @@ impl<'t> ParagraphStack<'t> {
                 }
             } else if is_explicit_list {
                 self.wikidot_note_explicit_pre_candidate(!paragraph_break_separated);
+            }
+            if is_explicit_list
+                && self.wikidot
+                && self.wikidot_has_unclosed_outer_div_frame()
+                && let Some(list_elem) = self.finished.last_mut()
+            {
+                Self::wikidot_normalize_nested_anchor_heading_list(list_elem);
             }
             if wikidot_collapsible {
                 self.current_run.unwrapped_after_block_line = true;

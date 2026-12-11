@@ -243,6 +243,17 @@ fn straddle_opens_cell(tail: &[Element<'_>]) -> bool {
         || find_ignore_ascii_case(&text, "[[hcell").is_some()
 }
 
+fn straddle_opens_scored_cell(tail: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    for element in tail {
+        if let Some(piece) = straddle_tail_text(element) {
+            text.push_str(&piece);
+        }
+    }
+    find_ignore_ascii_case(&text, "[[cell_").is_some()
+        || find_ignore_ascii_case(&text, "[[hcell_").is_some()
+}
+
 fn trim_inter_row_gap(tail: &mut Vec<Element<'_>>) {
     loop {
         match tail.first_mut() {
@@ -285,6 +296,175 @@ fn trim_inter_row_gap(tail: &mut Vec<Element<'_>>) {
     if tail.iter().all(Element::is_whitespace) {
         tail.clear();
     }
+}
+
+type TableSpanFrameStack = std::cell::RefCell<Vec<Vec<(usize, usize)>>>;
+
+thread_local! {
+    static ACTIVE_ROW_SPANS: TableSpanFrameStack =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static ACTIVE_CELL_SPANS: TableSpanFrameStack =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct TableSpanFrameGuard {
+    stack: &'static std::thread::LocalKey<TableSpanFrameStack>,
+    finished: bool,
+}
+
+impl TableSpanFrameGuard {
+    fn push(stack: &'static std::thread::LocalKey<TableSpanFrameStack>) -> Self {
+        stack.with(|frames| frames.borrow_mut().push(Vec::new()));
+        Self {
+            stack,
+            finished: false,
+        }
+    }
+
+    fn finish(mut self) -> Vec<(usize, usize)> {
+        self.finished = true;
+        self.stack
+            .with(|frames| frames.borrow_mut().pop().unwrap_or_default())
+    }
+}
+
+impl Drop for TableSpanFrameGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.stack.with(|frames| {
+                frames.borrow_mut().pop();
+            });
+        }
+    }
+}
+
+fn record_active_span(
+    stack: &'static std::thread::LocalKey<TableSpanFrameStack>,
+    span: (usize, usize),
+) {
+    stack.with(|frames| {
+        if let Some(top) = frames.borrow_mut().last_mut() {
+            top.push(span);
+        }
+    });
+}
+
+fn strip_trailing_block_closer<'a>(slice: &'a str, closer: &str) -> &'a str {
+    let trimmed = slice.trim_end_matches([' ', '\t', '\n', '\r']);
+    if trimmed.len() >= closer.len()
+        && trimmed[trimmed.len() - closer.len()..].eq_ignore_ascii_case(closer)
+    {
+        &trimmed[..trimmed.len() - closer.len()]
+    } else {
+        trimmed
+    }
+}
+
+fn wikidot_gap_break_kinds(gap_source: &str) -> Vec<bool> {
+    let trimmed = gap_source.trim_matches([' ', '\t', '\n', '\r']);
+    let bytes = trimmed.as_bytes();
+    let mut kinds = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            i += 1;
+            let mut is_blank = false;
+            loop {
+                let mut j = i;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\r') {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'\n' {
+                    is_blank = true;
+                    i = j + 1;
+                } else {
+                    break;
+                }
+            }
+            kinds.push(is_blank);
+        } else {
+            i += 1;
+        }
+    }
+    kinds
+}
+
+/// REFCORR166 (#339): In Wikidot's `Tableadv` + `Paragraph` pipeline, a hoisted
+/// or inter-row/inter-cell fragment bounded by `Tableadv` structural tokens keeps
+/// its leading and trailing blank-line-separated segments bare (not wrapped in
+/// `<p>`) so `Tighten` collapses the outer blank line when only two segments are
+/// present, while middle segments (in 3+ segment fragments) stay wrapped in `<p>`.
+fn collapse_wikidot_tableadv_blank_lines<'t>(
+    elements: &mut Vec<Element<'t>>,
+    gap_source: Option<&str>,
+) {
+    let Some(gap_source) = gap_source else {
+        return;
+    };
+    let break_kinds = wikidot_gap_break_kinds(gap_source);
+    if !break_kinds.iter().any(|&is_blank| is_blank) {
+        return;
+    }
+    let lb_count = elements
+        .iter()
+        .filter(|el| matches!(el, Element::LineBreak))
+        .count();
+    if lb_count != break_kinds.len() {
+        return;
+    }
+
+    let mut segments: Vec<Vec<Element<'t>>> = Vec::new();
+    let mut current: Vec<Element<'t>> = Vec::new();
+    let mut lb_index = 0usize;
+    for element in std::mem::take(elements) {
+        if matches!(element, Element::LineBreak) {
+            let is_blank = break_kinds[lb_index];
+            lb_index += 1;
+            if is_blank {
+                trim_inter_row_gap(&mut current);
+                segments.push(std::mem::take(&mut current));
+            } else {
+                current.push(element);
+            }
+        } else {
+            current.push(element);
+        }
+    }
+    trim_inter_row_gap(&mut current);
+    segments.push(current);
+
+    let len = segments.len();
+    if len < 2 {
+        if let Some(only) = segments.into_iter().next() {
+            *elements = only;
+        }
+        return;
+    }
+
+    let mut out = Vec::new();
+    let mut iter = segments.into_iter();
+    if let Some(first) = iter.next() {
+        out.extend(first);
+    }
+    if len == 2 {
+        if let Some(last) = iter.next() {
+            out.extend(last);
+        }
+    } else {
+        out.push(Element::Text(Cow::Borrowed("\n")));
+        let mut remaining: Vec<Vec<Element<'t>>> = iter.collect();
+        let last = remaining.pop().unwrap_or_default();
+        for middle in remaining {
+            out.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                middle,
+                AttributeMap::new(),
+            )));
+            out.push(Element::Text(Cow::Borrowed("\n")));
+        }
+        out.extend(last);
+    }
+    *elements = out;
 }
 
 const WIKIDOT_ROW_TRIM_CHARS: &[char] = &[' ', '\t', '\n', '\r', '\0', '\x0B'];
@@ -493,6 +673,8 @@ type ExtractedTableCells<'t> = (Vec<TableCell<'t>>, Vec<Cow<'t, str>>, Vec<Eleme
 fn extract_table_rows<'r, 't>(
     parser: &Parser<'r, 't>,
     elements: Vec<Element<'t>>,
+    row_spans: &[(usize, usize)],
+    table_source_end: Option<usize>,
 ) -> Result<ExtractedTableRows<'t>, ParseError> {
     let legacy = parser.settings().layout.legacy();
     let mut rows = Vec::new();
@@ -514,6 +696,17 @@ fn extract_table_rows<'r, 't>(
                     }
                     trim_inter_row_gap(&mut straddle_tail);
                     if !straddle_tail.is_empty() {
+                        let gap_source = if rows.len() < row_spans.len() {
+                            let start = row_spans[rows.len() - 1].1;
+                            let end = row_spans[rows.len()].0;
+                            parser.full_text().inner().get(start..end)
+                        } else {
+                            None
+                        };
+                        collapse_wikidot_tableadv_blank_lines(
+                            &mut straddle_tail,
+                            gap_source,
+                        );
                         foster.append(&mut straddle_tail);
                         foster_has_inter_row = true;
                     }
@@ -602,6 +795,16 @@ fn extract_table_rows<'r, 't>(
                                 foster.push(Element::Text(residual));
                             }
                         }
+                        let gap_source = table_source_end.and_then(|end| {
+                            let start = row_spans.get(rows.len() - 1)?.1;
+                            parser.full_text().inner().get(start..end).map(|slice| {
+                                strip_trailing_block_closer(slice, "[[/table]]")
+                            })
+                        });
+                        collapse_wikidot_tableadv_blank_lines(
+                            &mut straddle_tail,
+                            gap_source,
+                        );
                         foster.append(&mut straddle_tail);
                         foster_has_inter_row = true;
                     } else {
@@ -723,6 +926,7 @@ fn list_carries_splice_tokens(element: &Element<'_>) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_table_cells<'r, 't>(
     parser: &Parser<'r, 't>,
     elements: Vec<Element<'t>>,
@@ -731,6 +935,8 @@ fn extract_table_cells<'r, 't>(
     li_yield_tail: bool,
     cross_li_eject: Vec<Element<'t>>,
     mut cross_li_outer: Option<Element<'t>>,
+    cell_spans: &[(usize, usize)],
+    row_source_end: usize,
 ) -> Result<ExtractedTableCells<'t>, ParseError> {
     let legacy = parser.settings().layout.legacy();
     let mut cells = Vec::new();
@@ -771,7 +977,15 @@ fn extract_table_cells<'r, 't>(
                     }
                     trim_inter_row_gap(&mut straddle_tail);
                     if !straddle_tail.is_empty() {
+                        let gap_source = if cells.len() < cell_spans.len() {
+                            let start = cell_spans[cells.len() - 1].1;
+                            let end = cell_spans[cells.len()].0;
+                            parser.full_text().inner().get(start..end)
+                        } else {
+                            None
+                        };
                         let mut fostered = std::mem::take(&mut straddle_tail);
+                        collapse_wikidot_tableadv_blank_lines(&mut fostered, gap_source);
                         fostered.push(Element::Text(Cow::Borrowed("\n")));
                         foster.push(Element::Partial(PartialElement::WikidotFoster(
                             fostered,
@@ -998,6 +1212,27 @@ fn extract_table_cells<'r, 't>(
                     }
                     residuals
                         .push(std::borrow::Cow::Owned(format!("{}{}", prefix, text)));
+                } else if legacy
+                    && !splice_active
+                    && straddle_opens_scored_cell(&straddle_tail)
+                {
+                    let mut hoisted = std::mem::take(&mut straddle_tail);
+                    hoisted.push(Element::Text(text));
+                    trim_inter_row_gap(&mut hoisted);
+                    let gap_source = if cells.len() < cell_spans.len() {
+                        let start = cell_spans[cells.len() - 1].1;
+                        let end = cell_spans[cells.len()].0;
+                        parser.full_text().inner().get(start..end)
+                    } else {
+                        cell_spans.get(cells.len() - 1).and_then(|&(_, start)| {
+                            parser.full_text().inner().get(start..row_source_end).map(
+                                |slice| strip_trailing_block_closer(slice, "[[/row]]"),
+                            )
+                        })
+                    };
+                    collapse_wikidot_tableadv_blank_lines(&mut hoisted, gap_source);
+                    hoisted.push(Element::Text(Cow::Borrowed("\n")));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(hoisted)));
                 } else {
                     residuals.push(text);
                 }
@@ -1878,6 +2113,7 @@ fn parse_table_inner<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    let row_spans_guard = legacy.then(|| TableSpanFrameGuard::push(&ACTIVE_ROW_SPANS));
     let parsed = match parse_block(
         parser,
         name,
@@ -1928,8 +2164,11 @@ fn parse_table_inner<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    let row_spans = row_spans_guard
+        .map(TableSpanFrameGuard::finish)
+        .unwrap_or_default();
     let (attributes, mut rows, residuals, foster, mut errors) =
-        match extract_table_rows(parser, parsed.elements) {
+        match extract_table_rows(parser, parsed.elements, &row_spans, Some(source_end)) {
             Ok((rows, residuals, foster)) => {
                 (parsed.attributes, rows, residuals, foster, parsed.errors)
             }
@@ -2299,7 +2538,7 @@ where
                             {
                                 let (elements, errors, _) = body.into();
                                 if let Ok((rows, residuals, foster)) =
-                                    extract_table_rows(&candidate, elements)
+                                    extract_table_rows(&candidate, elements, &[], None)
                                     && !rows.is_empty()
                                 {
                                     let folded_head =
@@ -2762,6 +3001,7 @@ fn parse_row<'r, 't>(
         parser.clear_wikidot_cross_li_eject();
         parser.clear_wikidot_cell_list_count();
     }
+    let cell_spans_guard = legacy.then(|| TableSpanFrameGuard::push(&ACTIVE_CELL_SPANS));
     let parsed = match parse_block(
         parser,
         name,
@@ -2807,6 +3047,9 @@ fn parse_row<'r, 't>(
     } else {
         None
     };
+    let cell_spans = cell_spans_guard
+        .map(TableSpanFrameGuard::finish)
+        .unwrap_or_default();
     let (cells, residuals, foster) = extract_table_cells(
         parser,
         parsed.elements,
@@ -2815,6 +3058,8 @@ fn parse_row<'r, 't>(
         li_yield_tail,
         cross_li_eject,
         cross_li_outer,
+        &cell_spans,
+        source_end,
     )?;
     if cells.is_empty() && parser.settings().layout.legacy() {
         return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
@@ -2822,6 +3067,9 @@ fn parse_row<'r, 't>(
     let attributes = parsed.attributes;
     let errors = parsed.errors;
 
+    if legacy {
+        record_active_span(&ACTIVE_ROW_SPANS, (opener_start, source_end));
+    }
     let row = TableRow { cells, attributes };
     let element = Element::Partial(PartialElement::TableRow(row));
     if residuals.is_empty() && foster.is_empty() {
@@ -3036,6 +3284,9 @@ fn parse_cell_regular<'r, 't>(
     }
     let preserve_single_paragraph = legacy && (source.contains("\n\n") || had_foster);
     let header = legacy && cell_closer_is_header(&probe, source_end);
+    if legacy {
+        record_active_span(&ACTIVE_CELL_SPANS, (opener_start, source_end));
+    }
 
     parse_cell(
         cell_elements,
@@ -3143,6 +3394,9 @@ fn parse_cell_header<'r, 't>(
     }
     let preserve_single_paragraph = legacy && (source.contains("\n\n") || had_foster);
     let header = cell_closer_is_header(&probe, source_end);
+    if legacy {
+        record_active_span(&ACTIVE_CELL_SPANS, (opener_start, source_end));
+    }
 
     parse_cell(
         cell_elements,
@@ -5277,6 +5531,341 @@ mod tests {
                     "<table>\n",
                     "<tr>\n",
                     "<td><p>a</p><p>b</p></td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+        ];
+
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr166_tableadv_hoisted_blank_line_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |raw_source: &str| {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        let cases = [
+            (
+                "i339-live-witness-hcell-hoist-blank",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[hcell]]a[[/hcell]]\n",
+                    "[[hcell_]]x\n",
+                    "\n",
+                    "y[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[hcell_]]xy[[/hcell]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<th>a</th>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-variation-hcell-hoist-three-segments",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[hcell]]a[[/hcell]]\n",
+                    "[[hcell_]]x\n",
+                    "\n",
+                    "y\n",
+                    "\n",
+                    "z[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[hcell_]]x\n",
+                    "<p>y</p>\n",
+                    "z[[/hcell]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<th>a</th>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-variation-cell-hoist-blank",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[cell_]]x\n",
+                    "\n",
+                    "y[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[cell_]]xy[[/cell]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-variation-cell-hoist-three-segments",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[cell_]]x\n",
+                    "\n",
+                    "y\n",
+                    "\n",
+                    "z[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[cell_]]x\n",
+                    "<p>y</p>\n",
+                    "z[[/cell]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-variation-mid-cell-hoist-blank",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[cell_]]x\n",
+                    "\n",
+                    "y[[/cell]]\n",
+                    "[[cell]]b[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[cell_]]xy[[/cell]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "<td>b</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-variation-inter-row-blank",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "x\n",
+                    "\n",
+                    "y\n",
+                    "[[row]]\n",
+                    "[[cell]]b[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "xy\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "<tr>\n",
+                    "<td>b</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-variation-trailing-invalid-row-blank",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[hcell_]]x\n",
+                    "\n",
+                    "y[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[row]]<br />\n",
+                    "[[hcell_]]xy[[/hcell]]<br />\n",
+                    "[[/row]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-variation-hcell-hoist-trailing-para",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[hcell]]a[[/hcell]]\n",
+                    "[[hcell_]]x\n",
+                    "\n",
+                    "y[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]\n",
+                    "\n",
+                    "after",
+                ),
+                concat!(
+                    "[[hcell_]]xy[[/hcell]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<th>a</th>\n",
+                    "</tr>\n",
+                    "</table><p>after</p>",
+                ),
+            ),
+            (
+                "i339-control-normal-cell-blank-line",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]\n",
+                    "x\n",
+                    "\n",
+                    "y\n",
+                    "[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td><p>x</p><p>y</p></td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-control-normal-cell-inline-blank",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]x\n",
+                    "\n",
+                    "y[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td><p>x</p><p>y</p></td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-control-hcell-hoist-single-line",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[hcell]]a[[/hcell]]\n",
+                    "[[hcell_]]x[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[hcell_]]x[[/hcell]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<th>a</th>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-extra-inter-row-three-segments",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "x\n",
+                    "\n",
+                    "y\n",
+                    "\n",
+                    "z\n",
+                    "[[row]]\n",
+                    "[[cell]]b[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "x\n",
+                    "<p>y</p>\n",
+                    "z\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "<tr>\n",
+                    "<td>b</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i339-extra-trailing-invalid-row-three-segments",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[hcell_]]x\n",
+                    "\n",
+                    "y\n",
+                    "\n",
+                    "z[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[row]]<br />\n",
+                    "[[hcell_]]x\n",
+                    "<p>y</p>\n",
+                    "z[[/hcell]]<br />\n",
+                    "[[/row]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
                     "</tr>\n",
                     "</table>",
                 ),

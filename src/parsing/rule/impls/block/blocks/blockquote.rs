@@ -55,3 +55,46 @@ fn parse_fn<'r, 't>(
 
     ok!(element, errors)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render_wikidot(source: &str) -> String {
+        let mut text = source.to_string();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        crate::preprocess(&mut text);
+        let tokenization = crate::tokenize(&text);
+        let info = PageInfo::dummy();
+        let (tree, _) = crate::parse(&tokenization, &info, &settings).into();
+        HtmlRender.render(&tree, &info, &settings).body
+    }
+
+    #[test]
+    fn wikidot_refcorr169_nested_blockquote_ul_stepdown() {
+        let cases = [
+            (
+                "i344-w55-s3-min-02-nested-bq-ul-blank-stepdown",
+                ">> [[ul]]\n>> [[li]]a[[/li]]\n>> [[/ul]]\n>\n> b",
+                "<blockquote><blockquote><ul>\n<li>a</li>\n</ul></blockquote><p>b</p></blockquote>",
+            ),
+            (
+                "i344-w56-s4-var-nested-bq-ul-direct-stepdown",
+                ">> [[ul]]\n>> [[li]]a[[/li]]\n>> [[/ul]]\n> b",
+                "<blockquote><blockquote><ul>\n<li>a</li>\n</ul></blockquote><p>b</p></blockquote>",
+            ),
+            (
+                "ctrl-i344-nested-bq-ul-eof",
+                ">> [[ul]]\n>> [[li]]a[[/li]]\n>> [[/ul]]",
+                "<blockquote><blockquote><ul>\n<li>a</li>\n</ul><br /></blockquote></blockquote>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render_wikidot(source), expected, "{name}");
+        }
+    }
+}

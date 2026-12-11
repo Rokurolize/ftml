@@ -1973,7 +1973,9 @@ fn wikidot_footnote_block_has_trailing_ws_before_newline(
     } else {
         return false;
     };
-    !after_nl.is_empty() && !after_nl.starts_with(['\n', '\r'])
+    !after_nl
+        .trim_start_matches([' ', '\t', '\r', '\n'])
+        .is_empty()
 }
 
 #[derive(Debug)]
@@ -2469,6 +2471,44 @@ mod tests {
         assert!(
             html.contains(r#"<div class="title">Line1 Line2</div>"#),
             "{html}",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr169_footnoteblock_trailing_ws_before_blank_line() {
+        let (tab_tabview, errors) = render_wikidot(
+            "x[[footnote]]f[[/footnote]]\n[[footnoteblock]]\t\n\n[[tabview]]\n[[tab T]]a[[/tab]]\n[[/tabview]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            tab_tabview.contains("</div></div><br />\n<div id=\"wiki-tabview-"),
+            "{tab_tabview}",
+        );
+
+        let (spaces_para, errors) =
+            render_wikidot("x[[footnote]]f[[/footnote]]\n[[footnoteblock]]  \n\npara");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            spaces_para.ends_with("</div></div><br />\n<p>para</p>"),
+            "{spaces_para}",
+        );
+
+        let (notab_tabview, errors) = render_wikidot(
+            "x[[footnote]]f[[/footnote]]\n[[footnoteblock]]\n\n[[tabview]]\n[[tab T]]a[[/tab]]\n[[/tabview]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            notab_tabview.contains("</div></div><div id=\"wiki-tabview-"),
+            "{notab_tabview}",
+        );
+
+        let (eof_spaces, errors) = render_wikidot(
+            "a[[footnote]]fn[[/footnote]]\n\n[[footnoteblock title=\"Notes\"]]  ",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            eof_spaces.ends_with("1</a>. fn</div></div>"),
+            "{eof_spaces}",
         );
     }
 }

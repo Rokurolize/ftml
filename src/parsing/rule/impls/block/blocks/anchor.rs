@@ -1161,4 +1161,43 @@ mod tests {
             ),
         );
     }
+
+    #[test]
+    fn wikidot_refcorr169_nested_scored_anchor_and_footnoteblock_anchor() {
+        let cases = [
+            (
+                "i348-w55-s3-min-06-table-nested-scored-anchor",
+                "[[table]][[row]][[cell]]c1[[/cell]][[/row]][[/table]]\n[[a href=\"#1\"]]a1[[a_ href=\"#2\"]]a2[[/a]][[/a]]",
+                "<table>\n<tr>\n<td>c1</td>\n</tr>\n</table><a href=\"#1\">a1</a><a href=\"#2\">a2</a>",
+            ),
+            (
+                "i348-w56-s4-var-standalone-nested-scored-anchor",
+                "[[a href=\"#1\"]]a1[[a_ href=\"#2\"]]a2[[/a]][[/a]]",
+                "<a href=\"#1\">a1</a><a href=\"#2\">a2</a>",
+            ),
+            (
+                "ctrl-i348-nested-a-scored-inner-with-tail",
+                "[[a]]one[[a_]]two[[/a]]\n[[/a]]\nthree",
+                "<p><a href=\"\">one</a><a href=\"\">two</a>three</p>",
+            ),
+            (
+                "i351-w55-s3-min-09-footnoteblock-blank-scored-anchor",
+                "[[footnoteblock]]\n\n[[a_ href=\"#r1\"]]a[[/a]]\n\nx[[footnote]]f[[/footnote]]",
+                "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div><a href=\"#r1\">a</a>x<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>",
+            ),
+            (
+                "ctrl-i351-footnoteblock-singlenl-scored-anchor",
+                "[[footnoteblock]]\n[[a_ href=\"#r1\"]]a[[/a]]\n\nx[[footnote]]f[[/footnote]]",
+                "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div><a href=\"#r1\">a</a>x<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>",
+            ),
+            (
+                "empty-footnoteblock-blank-scored-anchor-keeps-paragraph",
+                "[[footnoteblock]]\n\n[[a_ href=\"#r1\"]]a[[/a]]\n\nx",
+                "<p><a href=\"#r1\">a</a>x</p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
 }

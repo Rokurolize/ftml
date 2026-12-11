@@ -24,6 +24,7 @@ use super::inline_delimiter::{
     validate_and_clean_inline_format, validate_reachable_close,
 };
 use super::prelude::*;
+use crate::parsing::collect::is_table_column_token;
 
 pub const RULE_STRIKETHROUGH_DASH: Rule = Rule {
     name: "strikethrough-dash",
@@ -189,12 +190,69 @@ fn vertical_control_dash_run_close(parser: &Parser<'_, '_>) -> Option<VtffDashRu
     })
 }
 
+fn simple_table_has_following_edge_triple_dash(parser: &Parser<'_, '_>) -> bool {
+    let tokens = parser.remaining();
+    let mut edge_pending = false;
+    let mut edge_space = false;
+    for (index, tok) in tokens.iter().enumerate() {
+        if matches!(tok.token, Token::ParagraphBreak | Token::InputEnd) {
+            return false;
+        }
+        if tok.token == Token::LineBreak {
+            if !tokens
+                .get(index + 1)
+                .is_some_and(|next| is_table_column_token(next.token))
+            {
+                return false;
+            }
+            continue;
+        }
+        if is_table_column_token(tok.token) {
+            edge_pending = true;
+            edge_space = false;
+            continue;
+        }
+        if tok.token == Token::TripleDash && tok.slice.len() >= 3 {
+            return true;
+        }
+        if edge_pending {
+            if tok.token == Token::Whitespace {
+                edge_space = true;
+                continue;
+            }
+            if edge_space && tok.token == Token::DoubleDash {
+                return tokens.get(index + 1).is_some_and(|next| {
+                    next.span.start == tok.span.end && next.slice.starts_with('-')
+                });
+            }
+            edge_pending = false;
+            edge_space = false;
+        }
+        if tok.token == Token::DoubleDash {
+            return false;
+        }
+    }
+    false
+}
+
 fn try_consume_strikethrough<'r, 't>(
     parser: &mut Parser<'r, 't>,
     rule: Rule,
     token: Token,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create a strikethrough (token {})", token.name());
+    if token == Token::DoubleDash
+        && parser.settings().layout.legacy()
+        && parser.in_wikidot_simple_table_cell()
+        && parser
+            .look_ahead(0)
+            .is_some_and(|next| is_table_column_token(next.token))
+        && simple_table_has_following_edge_triple_dash(parser)
+    {
+        assert_step(parser, Token::DoubleDash)?;
+        parser.mark_wikidot_simple_table_crossed_closer(Token::DoubleDash);
+        return ok!(Elements::None);
+    }
     let opener_end = parser.current().span.end;
     if token == Token::DoubleDash
         && parser.settings().layout.legacy()

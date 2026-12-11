@@ -570,6 +570,134 @@ fn finish_simple_table<'r, 't>(
     ok!(false; table, errors)
 }
 
+thread_local! {
+    static WIKIDOT_MID_LIST_SWALLOW_END: std::cell::Cell<Option<(usize, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn guard_wikidot_cell_trailing_inline_delimiter<'t>(elements: &mut [Element<'t>]) {
+    let preceded_by_non_ws = elements.len() >= 2
+        && match &elements[elements.len() - 2] {
+            Element::Text(prev) => !prev.ends_with(char::is_whitespace),
+            Element::LineBreak => false,
+            _ => true,
+        };
+    if preceded_by_non_ws {
+        return;
+    }
+    let Some(Element::Text(text)) = elements.last_mut() else {
+        return;
+    };
+    match text.as_ref() {
+        "**" => *text = Cow::Borrowed("**\u{1}"),
+        "//" => *text = Cow::Borrowed("//\u{1}"),
+        "__" => *text = Cow::Borrowed("__\u{1}"),
+        "^^" => *text = Cow::Borrowed("^^\u{1}"),
+        ",," => *text = Cow::Borrowed(",,\u{1}"),
+        "--" => *text = Cow::Borrowed("\u{2014}"),
+        s if s.len() >= 3 && s.bytes().all(|byte| byte == b'-') => {
+            let mut converted = "\u{2014}".repeat(s.len() / 2);
+            if s.len() % 2 == 1 {
+                converted.push('-');
+            }
+            *text = Cow::Owned(converted);
+        }
+        _ => {}
+    }
+}
+
+fn wikidot_mid_list_table_swallow_target(
+    source: &str,
+    start: usize,
+) -> Option<(usize, usize, usize)> {
+    let bytes = source.as_bytes();
+    let skip_ws = |mut idx: usize| {
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        idx
+    };
+    let mut pos = skip_ws(start);
+    let (inner, after_li_close) = bracket_inner(source, pos)?;
+    let word = tag_word(inner);
+    if !word.eq_ignore_ascii_case("/li") {
+        return None;
+    }
+    pos = skip_ws(after_li_close);
+    let mut enclosing_lists_closed = 0usize;
+    while let Some((inner, end)) = bracket_inner(source, pos) {
+        let word = tag_word(inner);
+        if word.eq_ignore_ascii_case("/ul") || word.eq_ignore_ascii_case("/ol") {
+            enclosing_lists_closed += 1;
+            pos = skip_ws(end);
+        } else if word.eq_ignore_ascii_case("/li") {
+            pos = skip_ws(end);
+        } else {
+            break;
+        }
+    }
+    let (inner, after_next_li) = bracket_inner(source, pos)?;
+    let next_word = tag_word(inner).trim_end_matches('_');
+    if !next_word.eq_ignore_ascii_case("li") {
+        return None;
+    }
+    // Scan balanced [[ul]]/[[ol]] ... [[/ul]]/[[/ol]] to find the closing
+    // tag of the list that owns this sibling [[li]].
+    let mut depth = 1usize;
+    let mut scan = after_next_li;
+    while scan < bytes.len() {
+        if let Some((inner, end)) = bracket_inner(source, scan) {
+            let word = tag_word(inner);
+            let closing = word.starts_with('/');
+            let base = word.trim_start_matches('/').trim_end_matches('_');
+            if base.eq_ignore_ascii_case("ul") || base.eq_ignore_ascii_case("ol") {
+                if closing {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((scan, end, enclosing_lists_closed));
+                    }
+                } else {
+                    depth += 1;
+                }
+            }
+            scan = end;
+            continue;
+        }
+        scan += utf8_len(bytes[scan]);
+    }
+    None
+}
+
+fn swallow_wikidot_mid_list_table_tail(
+    parser: &mut Parser<'_, '_>,
+) -> Result<(), ParseError> {
+    if !parser.settings().layout.legacy()
+        || parser.accepts_partial() != crate::tree::AcceptsPartial::ListItem
+    {
+        return Ok(());
+    }
+    let start = parser.current().span.start;
+    let source = parser.full_text().inner();
+    let Some((close_byte, close_end, enclosing_lists_closed)) =
+        wikidot_mid_list_table_swallow_target(source, start)
+    else {
+        return Ok(());
+    };
+    if enclosing_lists_closed > 0 {
+        return Ok(());
+    }
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < close_byte
+    {
+        parser.step()?;
+    }
+    let source_len = parser.full_text().inner().len();
+    WIKIDOT_MID_LIST_SWALLOW_END.with(|cell| {
+        cell.set(Some((source_len, close_end)));
+    });
+    Ok(())
+}
+
 fn finish_simple_table_then<'r, 't>(
     rows: Vec<TableRow<'t>>,
     interior: Vec<Element<'t>>,
@@ -758,12 +886,13 @@ fn block_opens_on_simple_row(source: &str, opener_byte: usize, end_byte: usize) 
 }
 
 fn finish_table_or_fail<'r, 't>(
-    parser: &Parser<'r, 't>,
+    parser: &mut Parser<'r, 't>,
     rows: Vec<TableRow<'t>>,
     errors: Vec<ParseError>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let has_rows = !rows.is_empty();
     if has_rows {
+        swallow_wikidot_mid_list_table_tail(parser)?;
         finish_simple_table(rows, errors)
     } else {
         Err(parser.make_err(ParseErrorKind::RuleFailed))
@@ -1722,6 +1851,48 @@ fn try_consume_inner<'r, 't>(
             }
 
             'cell: loop {
+                if parser.settings().layout.legacy()
+                    && parser.current().token == Token::TripleDash
+                    && pending_inline_closers
+                        & Parser::wikidot_simple_table_closer_bit(Token::DoubleDash)
+                        != 0
+                {
+                    let (spans, sizes, anchors) =
+                        close_wikidot_inline_scopes(&mut elements);
+                    early_closed_spans += spans;
+                    early_closed_sizes += sizes;
+                    early_closed_anchors += anchors;
+                    let run_len = parser.current().slice.len();
+                    if run_len > 2 {
+                        elements.push(Element::Text(Cow::Owned("-".repeat(run_len - 2))));
+                    }
+                    parser.step()?;
+                    pending_inline_closers &=
+                        !Parser::wikidot_simple_table_closer_bit(Token::DoubleDash);
+                    continue;
+                }
+
+                if parser.settings().layout.legacy()
+                    && parser.current().token == Token::Other
+                    && parser.current().slice.len() >= 3
+                    && parser.current().slice.bytes().all(|byte| byte == b',')
+                    && pending_inline_closers
+                        & Parser::wikidot_simple_table_closer_bit(Token::Subscript)
+                        != 0
+                {
+                    let (spans, sizes, anchors) =
+                        close_wikidot_inline_scopes(&mut elements);
+                    early_closed_spans += spans;
+                    early_closed_sizes += sizes;
+                    early_closed_anchors += anchors;
+                    let run_len = parser.current().slice.len();
+                    elements.push(Element::Text(Cow::Owned(",".repeat(run_len - 2))));
+                    parser.step()?;
+                    pending_inline_closers &=
+                        !Parser::wikidot_simple_table_closer_bit(Token::Subscript);
+                    continue;
+                }
+
                 let current_closer =
                     Parser::wikidot_simple_table_closer_bit(parser.current().token);
                 if pending_inline_closers & current_closer != 0 {
@@ -1797,6 +1968,7 @@ fn try_consume_inner<'r, 't>(
                         );
                     }
                     push_row(&mut rows, &mut cells);
+                    swallow_wikidot_mid_list_table_tail(parser)?;
                     return finish_simple_table(rows, errors);
                 }
 
@@ -1872,7 +2044,16 @@ fn try_consume_inner<'r, 't>(
                         if elements.is_empty()
                             && !wikidot_underscore_break_follows(parser) =>
                     {
-                        if matches!(next, Token::DoubleDash | Token::Subscript) {
+                        if matches!(next, Token::DoubleDash | Token::Subscript)
+                            || (parser.settings().layout.legacy()
+                                && matches!(
+                                    next,
+                                    Token::Bold
+                                        | Token::Italics
+                                        | Token::Underline
+                                        | Token::Superscript
+                                ))
+                        {
                             pending_inline_scopes.edge_lead = true;
                         }
                         parser.step()?;
@@ -1886,6 +2067,9 @@ fn try_consume_inner<'r, 't>(
                     }
 
                     (Token::Whitespace, Some(next)) if is_table_column_token(next) => {
+                        if parser.settings().layout.legacy() {
+                            guard_wikidot_cell_trailing_inline_delimiter(&mut elements);
+                        }
                         parser.step()?;
                     }
 
@@ -2388,6 +2572,25 @@ pub(crate) fn wikidot_spill_closer_drops_post_list_break(
 ) -> bool {
     if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
         return false;
+    }
+    let source = parser.full_text().inner();
+    let source_len = source.len();
+    let current_start = parser.current().span.start;
+    if WIKIDOT_MID_LIST_SWALLOW_END.with(|cell| {
+        if let Some((len, close_end)) = cell.get()
+            && len == source_len
+            && current_start >= close_end
+            && source[close_end..current_start]
+                .bytes()
+                .all(|b| b == b' ' || b == b'\t' || b == b'\r')
+        {
+            cell.set(None);
+            true
+        } else {
+            false
+        }
+    }) {
+        return true;
     }
     if parser.current().token != Token::LineBreak {
         return false;
@@ -3286,5 +3489,132 @@ mod tests {
             let html = HtmlRender.render(&tree, &page_info, &settings).body;
             assert_eq!(html, expected, "{source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_simple_table_edge_lead_and_trail_inline_delimiters() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            // refcorr125 #197
+            (
+                "i197-table-edge-lead-inline-delims",
+                "|| **a || **b ||\n|| //a || //b ||\n|| __a || __b ||\n|| ^^a || ^^b ||\n|| --a || --b ||\n|| ,,a || ,,b ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>**a</td>\n<td>**b</td>\n</tr>\n<tr>\n<td>//a</td>\n<td>//b</td>\n</tr>\n<tr>\n<td>__a</td>\n<td>__b</td>\n</tr>\n<tr>\n<td>^^a</td>\n<td>^^b</td>\n</tr>\n<tr>\n<td>&#8212;a</td>\n<td>&#8212;b</td>\n</tr>\n<tr>\n<td>,,a</td>\n<td>,,b</td>\n</tr>\n</table>",
+            ),
+            (
+                "i197-ctrl-table-closed-inline-per-cell",
+                "|| **a** || **b** ||\n|| //a// || //b// ||\n|| __a__ || __b__ ||\n|| ^^a^^ || ^^b^^ ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><strong>a</strong></td>\n<td><strong>b</strong></td>\n</tr>\n<tr>\n<td><em>a</em></td>\n<td><em>b</em></td>\n</tr>\n<tr>\n<td><span style=\"text-decoration: underline;\">a</span></td>\n<td><span style=\"text-decoration: underline;\">b</span></td>\n</tr>\n<tr>\n<td><sup>a</sup></td>\n<td><sup>b</sup></td>\n</tr>\n</table>",
+            ),
+            // refcorr131 #220
+            (
+                "i220-dash-3",
+                "|| -- || --- ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>&#8212;</td>\n<td>&#8212;-</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-dash-4",
+                "|| -- || ---- ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>&#8212;</td>\n<td>&#8212;&#8212;</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-sub-3",
+                "|| ,, || ,,, ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>,,</td>\n<td>,,,</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-sub-4",
+                "|| ,, || ,,,, ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>,,</td>\n<td></td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-dash-a",
+                "|| -- || a-- ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>&#8212;</td>\n<td>a&#8212;</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-sub-a",
+                "|| ,, || a,, ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>,,</td>\n<td>a,,</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-strong-a",
+                "|| ** || a** ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>**</td>\n<td>a**</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-em-a",
+                "|| // || a// ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>//</td>\n<td>a//</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-ul-a",
+                "|| __ || a__ ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>__</td>\n<td>a__</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-sup-a",
+                "|| ^^ || a^^ ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>^^</td>\n<td>a^^</td>\n</tr>\n</table>",
+            ),
+            // refcorr131 #220 controls
+            (
+                "i220-ctrl-notrail-dash-3",
+                "|| --|| --- ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n<td>-</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-ctrl-notrail-dash-a",
+                "|| --|| a-- ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n<td>a</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-ctrl-notrail-sub-3",
+                "|| ,,|| ,,, ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n<td>,</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-ctrl-notrail-sub-a",
+                "|| ,,|| a,, ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n<td>a</td>\n</tr>\n</table>",
+            ),
+            (
+                "i220-ctrl-local-strike",
+                "|| --a-- || b ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><span style=\"text-decoration: line-through;\">a</span></td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            // refcorr131 #221 & refcorr144 #221 controls
+            (
+                "i221-table-mid-li",
+                "[[ul]]\n[[li]]|| a || b ||[[/li]]\n[[li]]lead\n|| c || d ||[[/li]]\n[[li]]after[[/li]]\n[[/ul]]",
+                "<ul>\n<li>|| a || b ||</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table></li>\n</ul>",
+            ),
+            (
+                "i221-ctrl-p13-end-li",
+                "[[div class=\"case-p13\"]]\n[[ul]]\n[[li]]\n|| A || B ||\n|| C || D ||\n[[/li]]\n[[/ul]]\n[[/div]]",
+                "<div class=\"case-p13\"><ul>\n<li>|| A || B ||<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>C</td>\n<td>D</td>\n</tr>\n</table></li>\n</ul></div>",
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (name, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "CASE {name}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 }

@@ -1142,4 +1142,23 @@ mod tests {
             assert_eq!(render(source), expected, "{name}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr158_list_heading_anchor_cross() {
+        let source = "[[div]]\n[[ul]]\n[[li]]\nx\n[[a href=\"http://example.org\"]]\n\n[[a href=\"http://example.org\"]]\n+ h[[/div]]\n[[/a]]\n[[/a]]\n[[/li]]\n[[/ul]]\n[[/div]]\n";
+        assert_eq!(
+            render(source),
+            concat!(
+                "<div><ul>\n",
+                "<li>x<br />\n",
+                "<a href=\"http://example.org\"></a>\n",
+                "<p><a href=\"http://example.org\"></a></p>\n",
+                "<h1 id=\"toc0\"><a href=\"http://example.org\"><span>h</span></a></h1>\n",
+                "<p><a href=\"http://example.org\"></a></p>\n",
+                "</li>\n",
+                "</ul><br />\n",
+                "[[/div]]",
+            ),
+        );
+    }
 }

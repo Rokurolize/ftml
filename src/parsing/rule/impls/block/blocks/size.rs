@@ -988,4 +988,82 @@ mod tests {
             "<p>[[size 2<br />\nem]]outer [[size 120%]]inner[[/size]]</p>",
         );
     }
+
+    #[test]
+    fn wikidot_refcorr172_anchor_size_tabview_stays_bare_while_controls_stay_wrapped() {
+        fn normalize_tabview_id(html: String) -> String {
+            if let Some(start) = html.find("id=\"wiki-tabview-")
+                && let Some(end_rel) = html[start + 4..].find('"')
+            {
+                let end = start + 4 + end_rel;
+                return format!(
+                    "{}id=\"wiki-tabview-0\"{}",
+                    &html[..start],
+                    &html[end + 1..]
+                );
+            }
+            html
+        }
+
+        // i365-anchor-size-tabview
+        assert_eq!(
+            normalize_tabview_id(render_wikidot(
+                "[[# mark1]]\n[[size 120%]]\n[[tabview]]\n[[tab A]]\none\n[[/tab]]\n[[/tabview]]\n[[/size]]",
+            )),
+            concat!(
+                "<a name=\"mark1\"></a><br />\n",
+                "<span style=\"font-size:120%;\"><br /></span>",
+                "<div id=\"wiki-tabview-0\" class=\"yui-navset\">",
+                "<ul class=\"yui-nav\"><li class=\"selected\"><span style=\"font-size:120%;\"><a href=\"javascript:;\"><em>A</em></a></span></li></ul>",
+                "<div class=\"yui-content\"><div id=\"wiki-tab-0-0\"><p><span style=\"font-size:120%;\">one</span></p></div></div>",
+                "</div><span style=\"font-size:120%;\"><br /></span>",
+            ),
+        );
+
+        // i365-anchor-tabview
+        assert_eq!(
+            normalize_tabview_id(render_wikidot(
+                "[[# mark1]]\n[[tabview]]\n[[tab A]]\none\n[[/tab]]\n[[/tabview]]",
+            )),
+            concat!(
+                "<a name=\"mark1\"></a><br />\n",
+                "<div id=\"wiki-tabview-0\" class=\"yui-navset\">",
+                "<ul class=\"yui-nav\"><li class=\"selected\"><a href=\"javascript:;\"><em>A</em></a></li></ul>",
+                "<div class=\"yui-content\"><div id=\"wiki-tab-0-0\"><p>one</p></div></div>",
+                "</div>",
+            ),
+        );
+
+        // ctrl-anchor-size-div
+        assert_eq!(
+            render_wikidot(
+                "[[# mark1]]\n[[size 120%]]\n[[div]]\none\n[[/div]]\n[[/size]]",
+            ),
+            "<p><a name=\"mark1\"></a><br /></p><div><p><span style=\"font-size:120%;\">one</span></p></div><span style=\"font-size:120%;\"><br /></span>",
+        );
+
+        // ctrl-anchor-size-ul
+        assert_eq!(
+            render_wikidot(
+                "[[# mark1]]\n[[size 120%]]\n[[ul]]\n[[li]]one[[/li]]\n[[/ul]]\n[[/size]]",
+            ),
+            "<p><a name=\"mark1\"></a><br />\n<span style=\"font-size:120%;\"><br /></span></p><ul>\n<li><span style=\"font-size:120%;\">one</span></li>\n</ul>",
+        );
+
+        // ctrl-anchor-size-collapsible
+        assert_eq!(
+            render_wikidot(
+                "[[# mark1]]\n[[size 120%]]\n[[collapsible show=\"o\" hide=\"c\"]]\none\n[[/collapsible]]\n[[/size]]",
+            ),
+            concat!(
+                "<p><a name=\"mark1\"></a><br /></p>",
+                "<div class=\"collapsible-block\">",
+                "<div class=\"collapsible-block-folded\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">o</a></span></div>",
+                "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+                "<div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">c</a></span></div>",
+                "<div class=\"collapsible-block-content\"><p><span style=\"font-size:120%;\">one</span></p></div>",
+                "</div></div><span style=\"font-size:120%;\"><br /></span>",
+            ),
+        );
+    }
 }

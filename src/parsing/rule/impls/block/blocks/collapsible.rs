@@ -423,11 +423,11 @@ fn parse_fn<'r, 't>(
     let wikidot_head_break_at =
         (parser.current().token == Token::LineBreak).then(|| parser.current().span.start);
     let before_head_break = parser.clone();
-    let (head, body_start) = parse_collapsible_head(parser, name, in_head)?;
+    let (head, mut body_start) = parse_collapsible_head(parser, name, in_head)?;
     // L85: detect trailing spaces after the head from source: the head-end
     // line break directly preceded by spaces means live emits a break inside
     // the opening paragraph (z-head-trail-space-c).
-    let wikidot_trailing_space_break = parser.settings().layout.legacy()
+    let mut wikidot_trailing_space_break = parser.settings().layout.legacy()
         && body_start == BlockBodyStart::NextPhysicalLine
         && wikidot_head_break_at.is_some_and(|break_at| {
             let source = parser.full_text().inner().as_bytes();
@@ -700,6 +700,26 @@ fn parse_fn<'r, 't>(
     let previous_collapsible_context = parser.in_wikidot_collapsible();
     if parser.settings().layout.legacy() {
         parser.set_in_wikidot_collapsible(true);
+    }
+    // REFCORR172 (#367): when `in_head` is true, `parse_collapsible_head`
+    // stops right after `]]`, leaving trailing horizontal whitespace and the
+    // head-end line break unconsumed. Consume them so the body starts on the
+    // next physical line and retains the leading `<br />` inside the opening
+    // paragraph (including inside an enclosing `[[size]]` span).
+    if parser.settings().layout.legacy()
+        && body_start == BlockBodyStart::Inline
+        && parser.current().token == Token::Whitespace
+    {
+        let mut probe = parser.clone();
+        while probe.current().token == Token::Whitespace {
+            probe.step()?;
+        }
+        if probe.current().token == Token::LineBreak {
+            probe.step()?;
+            parser.update(&probe);
+            body_start = BlockBodyStart::NextPhysicalLine;
+            wikidot_trailing_space_break = true;
+        }
     }
     // A collapsible that is the whole quoted list item does not take the
     // following items as its body. Live leaves the shell empty and consumes
@@ -1887,6 +1907,65 @@ mod tests {
                 "<div class=\"collapsible-block-content\"><p>gamma212</p><ol>\n<li>a\n<p>b</p>\n</li>\n</ol></div>"
             ),
             "{html}",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr172_size_collapsible_trailing_whitespace_preserves_leading_break() {
+        let expected_with_trailing_span = concat!(
+            "<div class=\"collapsible-block\">",
+            "<div class=\"collapsible-block-folded\"><span style=\"font-size:90%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">o</a></span></div>",
+            "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+            "<div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:90%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">c</a></span></div>",
+            "<div class=\"collapsible-block-content\"><p><span style=\"font-size:90%;\"><br />\ninside</span></p></div>",
+            "</div></div><span style=\"font-size:90%;\"><br /></span>",
+        );
+        // i367-size-collapsible-tab
+        let (tab_html, _, errors) = render(
+            "[[size 90%]]\n[[collapsible show=\"o\" hide=\"c\"]]\t\ninside\n[[/collapsible]]\n[[/size]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(tab_html, expected_with_trailing_span);
+
+        // i367-size-collapsible-space
+        let (space_html, _, errors) = render(
+            "[[size 90%]]\n[[collapsible show=\"o\" hide=\"c\"]] \ninside\n[[/collapsible]]\n[[/size]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(space_html, expected_with_trailing_span);
+
+        // i367-size-collapsible-tab-inner-close
+        let (inner_close_html, _, errors) = render(
+            "[[size 90%]]\n[[collapsible show=\"o\" hide=\"c\"]]\t\ninside[[/size]]\n[[/collapsible]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            inner_close_html,
+            concat!(
+                "<div class=\"collapsible-block\">",
+                "<div class=\"collapsible-block-folded\"><span style=\"font-size:90%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">o</a></span></div>",
+                "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+                "<div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:90%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">c</a></span></div>",
+                "<div class=\"collapsible-block-content\"><p><span style=\"font-size:90%;\"><br />\ninside</span></p></div>",
+                "</div></div>",
+            ),
+        );
+
+        // ctrl-size-collapsible-plain
+        let (plain_html, _, errors) = render(
+            "[[size 90%]]\n[[collapsible show=\"o\" hide=\"c\"]]\ninside\n[[/collapsible]]\n[[/size]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            plain_html,
+            concat!(
+                "<div class=\"collapsible-block\">",
+                "<div class=\"collapsible-block-folded\"><span style=\"font-size:90%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">o</a></span></div>",
+                "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+                "<div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:90%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">c</a></span></div>",
+                "<div class=\"collapsible-block-content\"><p><span style=\"font-size:90%;\">inside</span></p></div>",
+                "</div></div><span style=\"font-size:90%;\"><br /></span>",
+            ),
         );
     }
 }

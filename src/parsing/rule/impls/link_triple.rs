@@ -1098,7 +1098,7 @@ fn collapse_whitespace_runs(text: &str) -> String {
     let mut collapsed = String::with_capacity(text.len());
     let mut in_whitespace = false;
     for character in text.chars() {
-        if matches!(character, ' ' | '\t') {
+        if matches!(character, ' ' | '\t' | '\n' | '\r') {
             if !in_whitespace {
                 collapsed.push(' ');
                 in_whitespace = true;
@@ -1743,5 +1743,35 @@ mod wikidot_tests {
         for error in triple_errors {
             assert_eq!(error.span(), source.len()..source.len(), "{error:#?}");
         }
+    }
+
+    #[test]
+    fn wikidot_freelink_live_parity_for_fragment_backslash_and_embedded_newlines() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // #2721: backslashes in freelink fragments normalize to forward slashes.
+        assert_eq!(
+            render(r#"[[[page#a\b]]]"#),
+            r#"<p><a href="/page#a/b">page</a></p>"#,
+        );
+
+        // #2724: embedded newlines in freelink page name and custom label collapse to spaces.
+        assert_eq!(
+            render("[[[page\nname]]]"),
+            r#"<p><a href="/page-name">page name</a></p>"#,
+        );
+        assert_eq!(
+            render("[[[page | line1\nline2]]]"),
+            r#"<p><a href="/page">line1 line2</a></p>"#,
+        );
     }
 }

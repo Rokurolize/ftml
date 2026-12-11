@@ -248,7 +248,8 @@ fn consume_header_once<'r, 't>(
             content_start,
         )
     {
-        return ok!(false; Elements::None, all_errors);
+        parser.mark_wikidot_empty_list_marker_boundary();
+        return ok!(true; Elements::None, all_errors);
     }
 
     if heading.has_toc {
@@ -1176,5 +1177,26 @@ mod tests {
             render("+ [[image a.jpg]]"),
             "<h1 id=\"toc0\"><span><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></span></h1>",
         );
+    }
+
+    #[test]
+    fn wikidot_empty_headings_preserve_surrounding_paragraph_wrappers() {
+        use crate::render::{Render, html::HtmlRender};
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{source:?}: {errors:?}");
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // #2726: empty heading lines between paragraphs keep surrounding <p> wrappers.
+        assert_eq!(render("+*\n++* \nx"), "<p>+*</p><p>x</p>");
+        assert_eq!(render("+\n++\n+++ \nx"), "<p>+<br />\n++</p><p>x</p>");
     }
 }

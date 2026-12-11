@@ -288,11 +288,13 @@ pub fn render_link(
         (_, LinkType::Freelink, LinkLocation::Url(url)) => percent_encode_non_ascii(url),
         _ => normalize_link(link, ctx.handle()),
     };
-    let url = match (label, link) {
-        (LinkLabel::Url, LinkLocation::Url(_)) if normalized_url.contains('\\') => {
-            Cow::Owned(normalized_url.replace('\\', "/"))
-        }
-        _ => normalized_url,
+    let url = if (layout == Layout::Wikidot
+        || matches!((label, link), (LinkLabel::Url, LinkLocation::Url(_))))
+        && normalized_url.contains('\\')
+    {
+        Cow::Owned(normalized_url.replace('\\', "/"))
+    } else {
+        normalized_url
     };
 
     let target_value = match target {

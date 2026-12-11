@@ -284,7 +284,7 @@ fn bracket_runs_and_multiline_labels_keep_their_existing_boundaries() {
             "A[[[start|Label]]]]]B",
             r#"<p>A<a href="/start">Label</a>]]B</p>"#,
         ),
-        ("[[[start|A\nB]]]", "<p><a href=\"/start\">A\nB</a></p>"),
+        ("[[[start|A\nB]]]", "<p><a href=\"/start\">A B</a></p>"),
     ] {
         assert_eq!(render(source), expected, "{source:?}");
     }

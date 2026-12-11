@@ -797,6 +797,15 @@ where
     }
     if at_sentence_boundary {
         strip_wikidot_url_punctuation(&mut url, &mut trailing);
+    } else if quote_follows {
+        let mut candidate_url = url.clone();
+        let mut candidate_trailing = trailing.clone();
+        strip_wikidot_url_punctuation(&mut candidate_url, &mut candidate_trailing);
+        let stripped = &candidate_trailing[trailing.len()..];
+        if !(stripped == [')'] && candidate_url.contains('(')) {
+            url = candidate_url;
+            trailing = candidate_trailing;
+        }
     }
     if stopped_before_rawold && !wikidot_url_has_host(&url) {
         let literal = if starred {
@@ -1877,5 +1886,26 @@ mod tests {
         ] {
             assert_eq!(render_case(input), expected, "{input:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_autolink_inside_quoted_css_url_stops_before_closing_paren_and_semicolon() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source =
+            r#"[[div style="background-image: url(https://example.com/a.png);"]]x[[/div]]"#
+                .to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        use crate::render::Render;
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+
+        assert_eq!(
+            html,
+            r#"<p>[[div style=&quot;background-image: url(<a href="https://example.com/a.png">https://example.com/a.png</a>);&quot;]]x[[/div]]</p>"#,
+        );
     }
 }

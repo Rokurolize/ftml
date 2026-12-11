@@ -849,8 +849,16 @@ fn parse_list_block_impl<'r, 't>(
     {
         literal_elements.insert(0, Element::LineBreak);
     }
+    let scored_trailing_space_blank = wikidot
+        && flag_score
+        && !nested
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_size_body()
+        && wikidot_after_scored_close_has_space_blank_content(
+            parser.full_text().inner().get(list_end..).unwrap_or(""),
+        );
     if wikidot
-        && !flag_score
+        && (!flag_score || scored_trailing_space_blank)
         && !nested
         && partial_count > 0
         && literal_elements.iter().any(|el| !el.is_whitespace())
@@ -864,6 +872,90 @@ fn parse_list_block_impl<'r, 't>(
                 if container.ctype() == ContainerType::Paragraph
         )
     {
+        if scored_trailing_space_blank {
+            let blank_segments = wikidot_split_blank_runs(
+                parser.full_text().inner(),
+                literal_elements.clone(),
+            );
+            if matches!(
+                blank_segments.first(),
+                Some(WikidotBlankSegment::Run { .. })
+            ) {
+                let mut seg_iter = blank_segments.into_iter();
+                if let Some(WikidotBlankSegment::Run {
+                    elements: first_run,
+                    ..
+                }) = seg_iter.next()
+                    && let Some(Element::Container(container)) = item_elements.last_mut()
+                {
+                    container.elements_mut().extend(first_run);
+                    let mut rebuilt = Vec::new();
+                    for seg in seg_iter {
+                        match seg {
+                            WikidotBlankSegment::Run { elements: run, .. } => {
+                                rebuilt.extend(run);
+                            }
+                            WikidotBlankSegment::Other(other) => rebuilt.push(*other),
+                        }
+                    }
+                    literal_elements = rebuilt;
+                }
+            }
+        } else {
+            let blank_segments = wikidot_split_blank_runs(
+                parser.full_text().inner(),
+                literal_elements.clone(),
+            );
+            if blank_segments.len() >= 2
+                && matches!(
+                    (&blank_segments[0], &blank_segments[1]),
+                    (
+                        WikidotBlankSegment::Run { .. },
+                        WikidotBlankSegment::Run {
+                            blank_before: true,
+                            ..
+                        }
+                    )
+                )
+            {
+                let mut seg_iter = blank_segments.into_iter();
+                if let Some(WikidotBlankSegment::Run {
+                    elements: first_run,
+                    ..
+                }) = seg_iter.next()
+                    && let Some(Element::Container(container)) = item_elements.last_mut()
+                {
+                    container.elements_mut().extend(first_run);
+                    let mut rebuilt = Vec::new();
+                    for seg in seg_iter {
+                        match seg {
+                            WikidotBlankSegment::Run { elements: run, .. } => {
+                                rebuilt.extend(run);
+                            }
+                            WikidotBlankSegment::Other(other) => rebuilt.push(*other),
+                        }
+                    }
+                    literal_elements = rebuilt;
+                }
+            }
+        }
+    } else if wikidot
+        && !flag_score
+        && !nested
+        && partial_count > 0
+        && literal_elements.iter().any(|el| !el.is_whitespace())
+        && let Some(ListItem::Elements {
+            elements: item_elements,
+            ..
+        }) = items.last_mut()
+        && matches!(
+            item_elements.last(),
+            Some(Element::List {
+                wikidot_explicit_block: false,
+                ..
+            })
+        )
+    {
         let blank_segments = wikidot_split_blank_runs(
             parser.full_text().inner(),
             literal_elements.clone(),
@@ -873,22 +965,22 @@ fn parse_list_block_impl<'r, 't>(
                 (&blank_segments[0], &blank_segments[1]),
                 (
                     WikidotBlankSegment::Run { .. },
-                    WikidotBlankSegment::Run {
-                        blank_before: true,
-                        ..
-                    }
+                    WikidotBlankSegment::Other(_)
+                        | WikidotBlankSegment::Run {
+                            blank_before: true,
+                            ..
+                        }
                 )
             )
         {
             let mut seg_iter = blank_segments.into_iter();
+            let mut rebuilt = Vec::new();
             if let Some(WikidotBlankSegment::Run {
-                elements: first_run,
+                elements: mut first_run,
                 ..
             }) = seg_iter.next()
-                && let Some(Element::Container(container)) = item_elements.last_mut()
             {
-                container.elements_mut().extend(first_run);
-                let mut rebuilt = Vec::new();
+                push_wikidot_mid_list_paragraph(&mut rebuilt, &mut first_run);
                 for seg in seg_iter {
                     match seg {
                         WikidotBlankSegment::Run { elements: run, .. } => {
@@ -1078,6 +1170,7 @@ fn parse_list_block_impl<'r, 't>(
 
     if wikidot
         && flag_score
+        && !scored_trailing_space_blank
         && !parser.body_end_boundary_accepts("note")
         && !parser.body_end_boundary_accepts("collapsible")
         && !parser.in_wikidot_span_body()
@@ -1370,7 +1463,7 @@ fn parse_list_block_impl<'r, 't>(
             _ => {}
         }
     }
-    if wikidot && !nested && follower_wrap {
+    if wikidot && !nested && (follower_wrap || scored_trailing_space_blank) {
         parser.record_wikidot_post_list_follower_wrap(stash_formed);
     }
     if parser.settings().layout.legacy()
@@ -1504,6 +1597,11 @@ fn parse_list_block_impl<'r, 't>(
         {
             parser.step()?;
             return ok!(false; vec![element, Element::LineBreak], errors);
+        }
+        if scored_trailing_space_blank {
+            while parser.current().token == Token::Whitespace {
+                parser.step()?;
+            }
         }
         maybe_stamp_post_list_blank_gap(parser, &mut element, list_end);
         success_elements_with_paragraph_safety(false, element, errors)
@@ -1661,8 +1759,16 @@ fn post_list_blank_gap(parser: &Parser<'_, '_>, list_end: usize) -> bool {
     {
         return false;
     }
+    let mut cur = parser.current().token;
     let mut rest = parser.remaining();
-    if parser.current().token == Token::LineBreak {
+    while cur == Token::Whitespace {
+        let Some((first, tail)) = rest.split_first() else {
+            return false;
+        };
+        cur = first.token;
+        rest = tail;
+    }
+    if cur == Token::LineBreak {
         while matches!(
             rest.first().map(|token| token.token),
             Some(Token::Whitespace)
@@ -1676,7 +1782,7 @@ fn post_list_blank_gap(parser: &Parser<'_, '_>, list_end: usize) -> bool {
             return false;
         }
         rest = &rest[1..];
-    } else if parser.current().token != Token::ParagraphBreak {
+    } else if cur != Token::ParagraphBreak {
         return false;
     }
     while matches!(
@@ -3024,6 +3130,29 @@ fn strip_wikidot_break_before_scored_nested_list(
     }
 }
 
+fn has_literal_li_close_text(elements: &[Element<'_>]) -> bool {
+    let mut run_start = 0usize;
+    while run_start < elements.len() {
+        if !matches!(elements[run_start], Element::Text(_)) {
+            run_start += 1;
+            continue;
+        }
+        let mut combined = String::new();
+        while run_start < elements.len() {
+            if let Element::Text(text) = &elements[run_start] {
+                combined.push_str(text);
+                run_start += 1;
+            } else {
+                break;
+            }
+        }
+        if combined.to_ascii_lowercase().contains("[[/li]]") {
+            return true;
+        }
+    }
+    false
+}
+
 fn strip_first_literal_li_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let mut run_start = 0usize;
     while run_start < elements.len() {
@@ -3200,9 +3329,59 @@ fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
     true
 }
 
+fn trim_wikidot_trailing_spaces_before_nested_explicit_list(
+    elements: &mut Vec<Element<'_>>,
+) {
+    let mut index = 0usize;
+    while index < elements.len() {
+        if matches!(
+            elements[index],
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            }
+        ) {
+            let mut probe = index;
+            let mut precedes_quote_marker = false;
+            while probe > 0 {
+                let Some(Element::Text(text)) = elements.get(probe - 1) else {
+                    break;
+                };
+                let trimmed = text.trim_end_matches([' ', '\t']);
+                if trimmed.is_empty() {
+                    probe -= 1;
+                } else {
+                    precedes_quote_marker = trimmed.ends_with('>');
+                    break;
+                }
+            }
+            if !precedes_quote_marker {
+                while index > 0 {
+                    let Some(Element::Text(text)) = elements.get_mut(index - 1) else {
+                        break;
+                    };
+                    let trimmed = text.trim_end_matches([' ', '\t']);
+                    if trimmed.is_empty() {
+                        elements.remove(index - 1);
+                        index -= 1;
+                    } else {
+                        if trimmed.len() != text.len() {
+                            *text = Cow::Owned(trimmed.to_string());
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+}
+
 fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
     elements: &mut Vec<Element<'t>>,
     closed_by_li: bool,
+    source: &str,
+    enclosing_scored: bool,
 ) {
     let mut stripped = false;
     for element in elements.iter_mut() {
@@ -3212,20 +3391,26 @@ fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
             ..
         } = element
         {
-            if items.len() != 1 {
-                continue;
-            }
-            if let Some(ListItem::Elements {
-                elements: item_elements,
-                attributes,
-            }) = items.first_mut()
-                && attributes
-                    .get()
-                    .get("style")
-                    .is_some_and(|style| style.starts_with("list-style: none"))
-                && strip_first_literal_li_close(item_elements)
-            {
-                stripped = true;
+            for item in items.iter_mut() {
+                if let ListItem::Elements {
+                    elements: item_elements,
+                    ..
+                } = item
+                {
+                    let has_literal_li_close = has_literal_li_close_text(item_elements);
+                    if has_literal_li_close {
+                        if enclosing_scored {
+                            strip_wikidot_blank_breaks_in_literal_li_prefix(
+                                source,
+                                item_elements,
+                            );
+                        }
+                        if strip_first_literal_li_close(item_elements) {
+                            stripped = true;
+                            break;
+                        }
+                    }
+                }
             }
         }
     }
@@ -3601,7 +3786,12 @@ fn parse_list_item<'r, 't>(
                     || parser.body_end_boundary_accepts("collapsible")
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
-                    || wikidot_li_has_trailing_blank_line_content(remainder),
+                    || wikidot_li_has_trailing_blank_line_content(remainder)
+                    || (wikidot_current_explicit_list_is_scored()
+                        && !parser.in_wikidot_span_body()
+                        && wikidot_scored_li_has_trailing_space_blank_after_list_close(
+                            remainder,
+                        )),
                 wrap_last_strict: parser.body_end_boundary_accepts("div")
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
@@ -3616,9 +3806,12 @@ fn parse_list_item<'r, 't>(
             },
         );
         strip_wikidot_break_before_scored_nested_list(&mut elements, source);
+        trim_wikidot_trailing_spaces_before_nested_explicit_list(&mut elements);
         reconcile_wikidot_nested_scored_literal_li_close(
             &mut elements,
             !terminated_at_cross_close,
+            source,
+            wikidot_current_explicit_list_is_scored(),
         );
         // NL81 (E, all-linebreaks-body): no content survived inside the
         // shadowed region — the region-end break goes before any content
@@ -5221,6 +5414,52 @@ fn wikidot_li_has_trailing_blank_line_content(remainder: &str) -> bool {
     false
 }
 
+fn wikidot_after_scored_close_has_space_blank_content(after_close: &str) -> bool {
+    let trimmed_ws = after_close.trim_start_matches([' ', '\t']);
+    if trimmed_ws.len() == after_close.len() {
+        return false;
+    }
+    let Some(rest) = trimmed_ws
+        .strip_prefix("\r\n")
+        .or_else(|| trimmed_ws.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let mut saw_blank = false;
+    for line in rest.split('\n') {
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        if trimmed.is_empty() {
+            saw_blank = true;
+        } else {
+            return saw_blank;
+        }
+    }
+    false
+}
+
+fn wikidot_scored_li_has_trailing_space_blank_after_list_close(remainder: &str) -> bool {
+    let lower = remainder.to_ascii_lowercase();
+    let ul_close = lower.find("[[/ul]]");
+    let ol_close = lower.find("[[/ol]]");
+    let close_pos = match (ul_close, ol_close) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => return false,
+    };
+    let before_close = &lower[..close_pos];
+    if before_close.contains("[[ul") || before_close.contains("[[ol") {
+        return false;
+    }
+    for (pos, _) in before_close.match_indices("[[li") {
+        let next = before_close.as_bytes().get(pos + 4).copied();
+        if !matches!(next, Some(b'_') | Some(b'a'..=b'z') | Some(b'0'..=b'9')) {
+            return false;
+        }
+    }
+    let after_close = &remainder[close_pos + 7..];
+    wikidot_after_scored_close_has_space_blank_content(after_close)
+}
+
 fn wikidot_li_source_has_leading_space_break(source: &str) -> bool {
     let trimmed = source.trim_start_matches([' ', '\t']);
     trimmed.len() < source.len()
@@ -6102,7 +6341,12 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     || parser.body_end_boundary_accepts("collapsible")
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
-                    || wikidot_li_has_trailing_blank_line_content(remainder),
+                    || wikidot_li_has_trailing_blank_line_content(remainder)
+                    || (wikidot_current_explicit_list_is_scored()
+                        && !parser.in_wikidot_span_body()
+                        && wikidot_scored_li_has_trailing_space_blank_after_list_close(
+                            remainder,
+                        )),
                 wrap_last_strict: parser.body_end_boundary_accepts("div")
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
@@ -7712,7 +7956,7 @@ Alpha
             render_wikidot(
                 "[[ul]]\n[[li]]\nx [[ol]] y\n[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n[[/li]]\n[[/ul]]"
             ),
-            "<ul>\n<li>x \n<ol>\n<li style=\"list-style: none\">y<br />\n[[ol]]</li>\n<li>a</li>\n</ol>\n</li>\n</ul><br />\n",
+            "<ul>\n<li>x\n<ol>\n<li style=\"list-style: none\">y<br />\n[[ol]]</li>\n<li>a</li>\n</ol>\n</li>\n</ul><br />\n",
         );
 
         // refcorr168 #356: trailing same-line text after blockquote inside [[li]] stays bare
@@ -7795,6 +8039,109 @@ Alpha
                 "before [[ul]]\n[[li]]\n[[code]]\nx\n[[/code]]\n[[/li]]\n[[/ul]] after"
             ),
             "before<ul>\n<li><div class=\"code\">\n<pre><code>x</code></pre></div><br /></li>\n</ul>\nafter",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr170_explicit_list_parity() {
+        // refcorr170 #360: mid-line prose before scored [[ul_]] at EOF stays bare;
+        // unscored [[ul]] control wraps in <p>.
+        assert_eq!(
+            render_wikidot("pre [[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
+            "pre<ul>\n<li>a</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("before [[ul]][[li]]a[[/li]][[/ul]]"),
+            "<p>before</p><ul>\n<li>a</li>\n</ul>",
+        );
+
+        // refcorr170 #361: blockquote pipe table inside scored [[ul_]] omits spurious <br />.
+        assert_eq!(
+            render_wikidot("[[ul_]]\n[[li_]]a\n> || x || y ||\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li style=\"list-style: none\">[[li_]]a<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>x</td>\n<td>y</td>\n</tr>\n</table></blockquote>[[/li]]</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("> || x || y ||"),
+            "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>x</td>\n<td>y</td>\n</tr>\n</table></blockquote>",
+        );
+
+        // refcorr170 #362: [[/li]] inside a nested explicit list after a prior closed [[li]]
+        // closes the enclosing [[li]], collapses blank breaks under scored outer [[ul_]],
+        // trims trailing space before nested <ol>, and leaves the outer [[/li]] literal.
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]]a [[ol]][[li]]sub1[[/li]][[li_]]sub2\n\nafter[[/li]][[/ol]][[/li]]\n[[/ul]]"
+            ),
+            "<ul>\n<li>a\n<ol>\n<li>sub1[[li_]]sub2after</li>\n</ol>\n[[/li]]</li>\n</ul>",
+        );
+
+        // refcorr170 #366: valid [[table]]...[[/table]] before [[ul]] and [[span]] after [[/ul]],
+        // plus rejected-table blank-line control before [[ul_]].
+        assert_eq!(
+            render_wikidot(
+                "[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\n[[ul]][[li]]b[[/li]][[/ul]]\n[[span]]c[[/span]]"
+            ),
+            "<table>\n<tr>\n<td>a</td>\n</tr>\n</table><ul>\n<li>b</li>\n</ul><span>c</span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[table]]\n[[row]][[cell]]lead[[/row]]\n[[/table]]   \n\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]"
+            ),
+            "[[table]]<br />\n[[row]][[cell]]lead[[/row]]<br />\n[[/table]]<ul>\n<li>x</li>\n</ul>",
+        );
+
+        // refcorr170 #368: [[li]] ending in a native list followed by a loose tail before
+        // [[collapsible]] wraps the loose lead in <p>.
+        let i368 = render_wikidot(
+            "[[ul]]\n[[li]]\n* a\n[[/li]]\n[[li_]]second\n[[collapsible show=\"x\" hide=\"y\"]]col[[/collapsible]]\n[[/li]]\n[[/ul]]",
+        );
+        assert!(
+            i368.starts_with(
+                "<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n\n<p>[[li_]]second</p>\n<div class=\"collapsible-block\">"
+            ),
+            "unexpected #368 HTML head: {i368:?}",
+        );
+        assert!(
+            i368.ends_with("</div><br />\n[[/li]]</li>\n</ul><br />\n"),
+            "unexpected #368 HTML tail: {i368:?}",
+        );
+
+        // refcorr170 #371: scored [[ul_]] followed by trailing horizontal whitespace + blank line
+        // preserves the final blank-separated paragraph inside [[li]] and wraps trailing prose in <p>.
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]][[li]]**b**\n\n//i//[[/li]][[li_]]l2[[/li]][[/ul]]\t\n\nx"
+            ),
+            "<ul>\n<li><strong>b</strong>\n<p><em>i</em>[[li_]]l2[[/li]]</p>\n</li>\n</ul><p>x</p>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\n[[li]]\np1\n\np2\n[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>p1p2<br /></li>\n</ul>",
+        );
+
+        // refcorr170 #372: unmatched block closers after [[/ul]]/[[/ol]] join without spurious <br />,
+        // while matched [[cell]]...[[/cell]] control stays intact.
+        assert_eq!(
+            render_wikidot("[[ul_]]\nitem\n[[/ul]]\n[[/cell]]"),
+            "<ul>\n<li style=\"list-style: none\">item</li>\n</ul>\n[[/cell]]",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]item[[/li]]\n[[/ul]]\n[[/cell]]"),
+            "<ul>\n<li>item</li>\n</ul>\n[[/cell]]",
+        );
+        assert_eq!(
+            render_wikidot("[[ul_]]\nitem\n[[/ul]]\n[[/div]]"),
+            "<ul>\n<li style=\"list-style: none\">item</li>\n</ul>\n[[/div]]",
+        );
+        assert_eq!(
+            render_wikidot("[[ol_]]\nitem\n[[/ol]]\n[[/table]]"),
+            "<ol>\n<li style=\"list-style: none\">item</li>\n</ol>\n[[/table]]",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[table]][[row]][[cell]]\n[[ul]][[li]]item[[/li]][[/ul]]\n[[/cell]][[/row]][[/table]]"
+            ),
+            "<table>\n<tr>\n<td>\n<ul>\n<li>item</li>\n</ul>\n</td>\n</tr>\n</table>",
         );
     }
 }

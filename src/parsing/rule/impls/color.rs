@@ -379,21 +379,24 @@ fn wikidot_flow_block_element(element: &Element<'_>) -> bool {
     match element {
         Element::Container(container) => matches!(
             container.ctype(),
-            // A blockquote or heading line inside a color body is consumed by
-            // an early rule on live, so the color pair cannot form across it
-            // (the Container formats' collect rejects the same shapes).
+            // A blockquote, alignment block, or heading line inside a color
+            // body is consumed by an early rule on live, so the color pair
+            // cannot form across it (the Container formats' collect rejects
+            // the same shapes).
             ContainerType::Div
                 | ContainerType::Note
                 | ContainerType::Blockquote
+                | ContainerType::Align(_)
                 | ContainerType::Header(_)
         ),
-        Element::Table(_) | Element::Collapsible { .. } => true,
+        Element::Table(_) | Element::Collapsible { .. } | Element::Code { .. } => true,
         Element::Partial(partial) => matches!(
             partial,
             PartialElement::WikidotBlockOpen(
                 WikidotBlockShell::Div { .. }
                     | WikidotBlockShell::Note { .. }
                     | WikidotBlockShell::Collapsible { .. }
+                    | WikidotBlockShell::Align { .. }
             )
         ),
         _ => false,
@@ -1054,5 +1057,22 @@ mod tests {
             html.contains(r#"<span style="color: blue">ok</span>"#),
             "{html}"
         );
+    }
+
+    #[test]
+    fn wikidot_color_aborts_before_align_and_code_blocks_issue_2760() {
+        for (source, expected) in [
+            (
+                "##red|\n[[=]]\nc\n[[/=]]\n##",
+                "<p>##red|<br /></p><div style=\"text-align: center;\"><p>c</p></div><br />\n##",
+            ),
+            (
+                "##red|\n[[code]]\nx\n[[/code]]\n##",
+                "<p>##red|</p><div class=\"code\">\n<pre><code>x</code></pre></div><br />\n##",
+            ),
+        ] {
+            let (html, _errors) = render_wikidot(source);
+            assert_eq!(html, expected, "{source:?}");
+        }
     }
 }

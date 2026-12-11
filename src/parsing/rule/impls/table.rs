@@ -1105,6 +1105,7 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
     if parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
         && parser.wikidot_li_collect_head().is_none()
         && wikidot_current_explicit_list_is_scored()
+        && wikidot_is_trailing_scored_loose_pipe_run(text, line_start)
     {
         return true;
     }
@@ -1139,6 +1140,66 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
             && parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem;
     }
     false
+}
+
+fn wikidot_is_trailing_scored_loose_pipe_run(text: &str, line_start: usize) -> bool {
+    let mut cursor = line_start;
+    let mut saw_pipe_row = false;
+    while cursor < text.len() {
+        let line_end = text[cursor..]
+            .find('\n')
+            .map(|offset| cursor + offset)
+            .unwrap_or(text.len());
+        let raw = text[cursor..line_end]
+            .strip_suffix('\r')
+            .unwrap_or(&text[cursor..line_end]);
+        let (_, stripped) = split_wikidot_quote_prefix(raw.trim_start());
+        if stripped.starts_with("||") {
+            saw_pipe_row = true;
+            cursor = if line_end < text.len() {
+                line_end + 1
+            } else {
+                text.len()
+            };
+            continue;
+        }
+        break;
+    }
+    if !saw_pipe_row {
+        return false;
+    }
+    while cursor < text.len() {
+        let line_end = text[cursor..]
+            .find('\n')
+            .map(|offset| cursor + offset)
+            .unwrap_or(text.len());
+        let raw = text[cursor..line_end]
+            .strip_suffix('\r')
+            .unwrap_or(&text[cursor..line_end]);
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            cursor = if line_end < text.len() {
+                line_end + 1
+            } else {
+                text.len()
+            };
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        return lower.starts_with("[[/ul]]")
+            || lower.starts_with("[[/ol]]")
+            || lower.starts_with("[[ul]]")
+            || lower.starts_with("[[ul_]]")
+            || lower.starts_with("[[ul ")
+            || lower.starts_with("[[ul_ ")
+            || lower.starts_with("[[ol]]")
+            || lower.starts_with("[[ol_]]")
+            || lower.starts_with("[[ol ")
+            || lower.starts_with("[[ol_ ")
+            || lower.starts_with("[[li]]")
+            || lower.starts_with("[[li ");
+    }
+    true
 }
 
 fn wikidot_prev_line_closes_scored_anchor(

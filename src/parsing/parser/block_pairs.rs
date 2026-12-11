@@ -2010,6 +2010,62 @@ impl<'a, 't> Scanner<'a, 't> {
         )
     }
 
+    fn scored_alias_literal_div_head(&self, head: &HeadRead) -> bool {
+        let mut idx = head.head_end;
+        let mut saw_break = false;
+        while let Some(token) = self.tokens.get(idx) {
+            match token.token {
+                Token::Whitespace => idx += 1,
+                Token::LineBreak | Token::ParagraphBreak => {
+                    saw_break = true;
+                    idx += 1;
+                }
+                _ => break,
+            }
+        }
+        if !saw_break {
+            return false;
+        }
+        let Some(alias_head) = self.read_head(idx, false) else {
+            return false;
+        };
+        if !alias_head.flag_score {
+            return false;
+        }
+        let close_names: &[&str] = if alias_head.name.eq_ignore_ascii_case("span") {
+            &["span"]
+        } else if alias_head.name.eq_ignore_ascii_case("a") {
+            &["a", "anchor"]
+        } else {
+            return false;
+        };
+        let Some(alias_end_byte) = alias_head
+            .head_end
+            .checked_sub(1)
+            .and_then(|end| self.tokens.get(end))
+            .map(|token| token.span.end)
+        else {
+            return false;
+        };
+        let rest = &self.source[alias_end_byte..];
+        let mut pos = 0;
+        while let Some(rel) = rest[pos..].find("[[/") {
+            let start = pos + rel + 3;
+            let Some(close_rel) = rest[start..].find("]]") else {
+                break;
+            };
+            let closer = rest[start..start + close_rel].trim();
+            if close_names
+                .iter()
+                .any(|expected| closer.eq_ignore_ascii_case(expected))
+            {
+                return true;
+            }
+            pos = start + close_rel + 2;
+        }
+        false
+    }
+
     fn head_valid(
         &self,
         kind: WikidotBlockKind,
@@ -2023,7 +2079,8 @@ impl<'a, 't> Scanner<'a, 't> {
             WikidotBlockKind::Div | WikidotBlockKind::Note => {
                 !self.on_heading_line(head_index)
                     && !(kind == WikidotBlockKind::Div
-                        && self.footnote_literal_div_head(head))
+                        && (self.footnote_literal_div_head(head)
+                            || self.scored_alias_literal_div_head(head)))
                     && !(kind == WikidotBlockKind::Note
                         && self.bare_note_head_trailing_break(head_index))
                     && (self.followed_by_break(head.head_end)

@@ -972,6 +972,10 @@ where
                 && !in_inline_container
                 && !(parser.current().token == Token::ParagraphBreak
                     && (paragraph_safe || !wikidot_div_block_follows_break(parser)))
+                && !(parser.current().token == Token::LineBreak
+                    && !parser.in_footnote()
+                    && !bare_after_block
+                    && !wikidot_div_block_follows_break(parser))
             {
                 elements.push(text!("\n"));
             }
@@ -4579,6 +4583,22 @@ mod refcorr137_i244_html_tests {
         assert_eq!(
             html,
             "<div class=\"a\">[[div class=&quot;b&quot;]]<span class=\"s\">x</span></div><br />\n[[/div]]"
+        );
+    }
+
+    #[test]
+    fn wikidot_literal_div_between_text_lines_omits_extra_newline_before_break() {
+        assert_eq!(
+            render_wikidot("x\n[[div]][[/div]]\ny"),
+            "<p>x<br />\n[[div]][[/div]]<br />\ny</p>"
+        );
+        assert_eq!(
+            render_wikidot("[[div]][[/div]]\ny"),
+            "<p>[[div]][[/div]]<br />\ny</p>"
+        );
+        assert_eq!(
+            render_wikidot("x\n[[div]]a[[/div]]\ny"),
+            "<p>x<br />\n[[div]]a[[/div]]<br />\ny</p>"
         );
     }
 }

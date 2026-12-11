@@ -265,6 +265,7 @@ struct ActiveScopes<'t> {
     hoisted_trailing_space_out: bool,
     preserved_trailing_space_in_inline: bool,
     nested_scored_anchor_closers: usize,
+    nested_scored_inner_anchor_closers: usize,
     nested_scored_anchor_crossed_block: bool,
     scored_anchor_after_list_position: Option<usize>,
 }
@@ -4725,6 +4726,9 @@ struct SequenceEffects {
     scored_span_closed_anywhere: bool,
     scored_span_content_after: bool,
     scored_span_at_end: bool,
+    scored_inner_anchor_closed: bool,
+    scored_inner_anchor_content_after: bool,
+    scored_inner_anchor_join_at_end: bool,
     saw_empty_inline_owner: bool,
 }
 
@@ -5432,7 +5436,8 @@ fn lower_root_sequence<'t>(
                     .insert(WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, Cow::Borrowed(""));
             }
             group.ends_with_scored_span = effects.scored_span_at_end;
-            previous_scored_close = effects.scored_span_at_end;
+            previous_scored_close =
+                effects.scored_span_at_end || effects.scored_inner_anchor_join_at_end;
             previous_heading_collapsible_tail = collapsible_heading_tail
                 || collapsible_heading_tail_paragraph
                 || heading_line_ended;
@@ -6719,6 +6724,17 @@ fn lower_sequence<'t>(
         {
             effects.scored_span_content_after = true;
         }
+        if effects.scored_inner_anchor_closed
+            && !matches!(
+                element,
+                Element::LineBreak
+                    | Element::LineBreaks(_)
+                    | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    | Element::Partial(PartialElement::InlineSpanClose(_))
+            )
+        {
+            effects.scored_inner_anchor_content_after = true;
+        }
         if mem::take(&mut active.leading_space_moves_out) {
             let floor = active.innermost_scope_keeping_leading_space();
             let starts_with_space = matches!(
@@ -7263,8 +7279,15 @@ fn lower_sequence<'t>(
                     true,
                 ) {
                     flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-                } else if closed_scored_anchor {
-                    active.nested_scored_anchor_closers += 1;
+                } else {
+                    if closed_scored_anchor {
+                        active.nested_scored_anchor_closers += 1;
+                    }
+                    if scored {
+                        active.nested_scored_inner_anchor_closers += 1;
+                    } else {
+                        active.nested_scored_inner_anchor_closers = 0;
+                    }
                 }
                 if scored
                     && scored_after_anchor_break
@@ -7355,9 +7378,13 @@ fn lower_sequence<'t>(
             }
             let scored =
                 resolved.is_some_and(|position| active.scope_is_scored(position));
+            let outer_scored_inner_close = resolved.is_none()
+                && valid.contains(ordinal)
+                && active.nested_scored_inner_anchor_closers > 0;
             let outer_scored_anchor_close = resolved.is_none()
                 && valid.contains(ordinal)
-                && active.nested_scored_anchor_closers > 0;
+                && (active.nested_scored_anchor_closers > 0
+                    || active.nested_scored_inner_anchor_closers > 0);
             let closed_at_start = output.is_empty() && run.is_empty();
             let empty = !resolved
                 .is_some_and(|position| active.scope_has_content(position))
@@ -7377,11 +7404,27 @@ fn lower_sequence<'t>(
                 run.pop();
             }
             if scored || outer_scored_anchor_close {
+                let mut popped_break = false;
                 while matches!(
                     run.last(),
                     Some(Element::LineBreak | Element::LineBreaks(_))
                 ) {
                     run.pop();
+                    popped_break = true;
+                }
+                if popped_break && outer_scored_inner_close {
+                    while let Some(Element::Text(text)) = run.last_mut() {
+                        let trimmed = text.trim_end_matches([' ', '\t']);
+                        if trimmed.is_empty() {
+                            run.pop();
+                        } else {
+                            if trimmed.len() != text.len() {
+                                let new_len = trimmed.len();
+                                text.to_mut().truncate(new_len);
+                            }
+                            break;
+                        }
+                    }
                 }
             } else if trailing_space && next_starts_with_space {
                 run.pop();
@@ -7464,6 +7507,7 @@ fn lower_sequence<'t>(
                     )
                     && !empty
                     && !scored
+                    && !outer_scored_inner_close
                     && (!trailing_break || !saw_block || saw_table_block)
                 {
                     if source.peek().is_some() {
@@ -7480,6 +7524,15 @@ fn lower_sequence<'t>(
                         if active.nested_scored_anchor_closers == 0 {
                             active.nested_scored_anchor_crossed_block = false;
                         }
+                    }
+                }
+                if resolved.is_none() && active.nested_scored_inner_anchor_closers > 0 {
+                    active.nested_scored_inner_anchor_closers -= 1;
+                    if !outer_scored_block_close {
+                        effects.scored_inner_anchor_closed = true;
+                        effects.scored_inner_anchor_content_after = false;
+                        effects.scored_span_closed_at_start |= closed_at_start;
+                        *trim_next_break = true;
                     }
                 }
                 if scored || outer_scored_block_close {
@@ -8320,6 +8373,8 @@ fn lower_sequence<'t>(
     }
     effects.scored_span_at_end =
         effects.scored_span_closed_anywhere && !effects.scored_span_content_after;
+    effects.scored_inner_anchor_join_at_end =
+        effects.scored_inner_anchor_closed && !effects.scored_inner_anchor_content_after;
     flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
     active.kill_definition_term_nested_span_scopes();
     if segment && active.any_live_unmaterialized() {

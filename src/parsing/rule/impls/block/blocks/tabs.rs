@@ -736,6 +736,15 @@ fn parse_tabview<'r, 't>(
                 items.push(TabViewItem::Tab(tab));
             }
 
+            Element::LineBreaks(count)
+                if legacy
+                    && count.get() == 1
+                    && run.is_empty()
+                    && matches!(items.last(), Some(TabViewItem::Tab(_))) =>
+            {
+                run.push(Element::LineBreak);
+            }
+
             element if element.is_whitespace() && run.is_empty() => (),
 
             Element::Delayed(delayed) if delayed.is_suppression_seam() => (),
@@ -2554,6 +2563,7 @@ fn parse_tab<'r, 't>(
             .contains("[[footnoteblock")
     };
 
+    let mut leading_size_tab_break = false;
     let (label, leftover, saw_title_unit) = if in_head {
         let checkpoint = parser.clone();
         let records_before = parser.degraded_title_record_count();
@@ -2563,8 +2573,20 @@ fn parse_tab<'r, 't>(
                 leftover,
                 saw_unit,
             }) => {
-                if leftover.is_none() && parser.current().token == Token::LineBreak {
-                    parser.step()?;
+                if leftover.is_none() {
+                    if parser.current().token == Token::LineBreak {
+                        parser.step()?;
+                    } else if legacy
+                        && parser.in_wikidot_size_body()
+                        && parser.current().token == Token::Whitespace
+                        && parser
+                            .look_ahead(0)
+                            .is_some_and(|token| token.token == Token::LineBreak)
+                    {
+                        leading_size_tab_break = true;
+                        parser.step()?;
+                        parser.step()?;
+                    }
                 }
                 (Some(label), leftover, saw_unit)
             }
@@ -2707,6 +2729,14 @@ fn parse_tab<'r, 't>(
                 elements.insert(0, text);
             }
         }
+    } else if leading_size_tab_break {
+        if let Some(Element::Container(paragraph)) = elements.first_mut()
+            && paragraph.ctype() == ContainerType::Paragraph
+        {
+            paragraph.elements_mut().insert(0, Element::LineBreak);
+        } else if !elements.is_empty() {
+            elements.insert(0, Element::LineBreak);
+        }
     }
     if legacy && parser.wikidot_tab_quote_ejection() {
         trim_wikidot_quote_tab_body_break(&mut elements);
@@ -2814,10 +2844,25 @@ fn parse_tab<'r, 't>(
         wikidot_row_cut: tab_row_cut,
     }));
 
-    if row_suffix.is_empty() {
+    let trailing_size_tab_break = legacy
+        && row_suffix.is_empty()
+        && parser.in_wikidot_size_body()
+        && parser.current().token == Token::Whitespace
+        && parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::LineBreak);
+    if trailing_size_tab_break {
+        parser.step()?;
+        parser.step()?;
+    }
+
+    if row_suffix.is_empty() && !trailing_size_tab_break {
         success_elements_with_paragraph_safety(false, element, errors)
     } else {
         let mut output = vec![element];
+        if trailing_size_tab_break {
+            output.push(Element::LineBreaks(std::num::NonZeroU32::MIN));
+        }
         output.extend(row_suffix);
         ok!(false; output, errors)
     }
@@ -3012,5 +3057,38 @@ mod tests {
             assert!(html.contains("yui-navset"), "{source:?}: {html}");
             assert!(!html.contains("[[/tabview]]"), "{source:?}: {html}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr162_size_spanning_tab_trailing_whitespace() {
+        let (html, _) = render_wikidot(
+            "[[tabview]]\n[[tab A]]\n[[size 80%]]\na\n[[/tab]] \t\n[[tab B]] \t\n[[size 1.2em]]b[[/size]]\n[[/tab]]\n[[/tabview]]",
+        );
+        assert!(
+            html.contains(
+                "<div id=\"wiki-tab-0-0\"><p><span style=\"font-size:80%;\"><br />\na</span></p></div><span style=\"font-size:80%;\"><br /></span><div id=\"wiki-tab-0-1\" style=\"display:none\"><p><span style=\"font-size:80%;\"><br />\n[[size 1.2em]]b</span></p></div>"
+            ),
+            "i329-live-witness-size-spanning-tab-closers-ws: {html}",
+        );
+
+        let (html, _) = render_wikidot(
+            "[[size 120%]]\n[[tabview]]\n[[tab T1]]  \n[[size smaller]]sm[[/size]]\n[[/tab]]\n[[/tabview]]\n[[/size]]",
+        );
+        assert!(
+            html.contains(
+                "<div id=\"wiki-tab-0-0\"><p><span style=\"font-size:120%;\"><br />\n<span style=\"font-size:smaller;\">sm</span></span></p></div>"
+            ),
+            "i329-live-witness-size-wrapping-tabview-tab-ws: {html}",
+        );
+
+        let (html, _) = render_wikidot(
+            "[[tabview]]\n[[tab A]]\n[[size 80%]]\na\n[[/tab]]\n[[tab B]]\n[[size 1.2em]]b[[/size]]\n[[/tab]]\n[[/tabview]]",
+        );
+        assert!(
+            html.contains(
+                "<div id=\"wiki-tab-0-0\"><p><span style=\"font-size:80%;\"><br />\na</span></p></div><div id=\"wiki-tab-0-1\" style=\"display:none\"><p><span style=\"font-size:80%;\">[[size 1.2em]]b</span></p></div>"
+            ),
+            "ctrl-i329-size-spanning-tab-closers-no-ws: {html}",
+        );
     }
 }

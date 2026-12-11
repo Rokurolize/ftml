@@ -1103,4 +1103,43 @@ mod tests {
             assert_eq!(render_preprocessed(source), expected, "{name}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr162_nested_scored_inner_anchor() {
+        let cases = [
+            (
+                "i327-live-witness-nested-a-scored-inner",
+                "[[a]]one[[a_]]two[[/a]]\n[[/a]]\nthree",
+                "<p><a href=\"\">one</a><a href=\"\">two</a>three</p>",
+            ),
+            (
+                "i327-live-witness-nested-a-scored-inner-trail-ws",
+                "[[a]]one[[a_]]two[[/a]]\t \n[[/a]]\nthree",
+                "<p><a href=\"\">one</a><a href=\"\">two</a>three</p>",
+            ),
+            (
+                "i327-probe-nested-a-scored-inner-blank-before-close",
+                "[[a]]one[[a_]]two[[/a]]\n\n[[/a]]\nthree",
+                "<p><a href=\"\">one</a><a href=\"\">two</a>three</p>",
+            ),
+            (
+                "i327-probe-nested-a-scored-inner-blank-after-close",
+                "[[a]]one[[a_]]two[[/a]]\n[[/a]]\n\nthree",
+                "<p><a href=\"\">one</a><a href=\"\">two</a>three</p>",
+            ),
+            (
+                "i327-probe-nested-a-scored-inner-mid-text",
+                "[[a]]one[[a_]]two[[/a]]mid\n[[/a]]\nthree",
+                "<p><a href=\"\">one</a><a href=\"\">two</a>midthree</p>",
+            ),
+            (
+                "ctrl-i327-nested-a-both-unscored",
+                "[[a]]one[[a]]two[[/a]]\n[[/a]]\nthree",
+                "<p><a href=\"\">one</a><a href=\"\">two</a><br />\n<br />\nthree</p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
 }

@@ -2066,6 +2066,157 @@ impl<'a, 't> Scanner<'a, 't> {
         false
     }
 
+    /// When an attributed `[[div ...]]` / `[[div_ ...]]` opener is followed by
+    /// a paired scored `[[span_]]` or `[[a_]]` and an early `[[/div]]` (or
+    /// same-line `[[/div]][[/div]]`) ending in ` *\n`, check whether enough
+    /// downstream `[[/div]]` closers remain (`>= open_depth + 1`) to close both
+    /// any enclosing open divs and this opener. Returns the token index right
+    /// after the swallowed closer line's break when accepted.
+    fn scored_alias_swallowed_close_end(
+        &self,
+        head: &HeadRead,
+        end: usize,
+        events: &[Event],
+    ) -> Option<usize> {
+        if self.bare_head(head) {
+            return None;
+        }
+        let mut idx = head.head_end;
+        let mut saw_break = false;
+        while idx < end {
+            match self.tokens[idx].token {
+                Token::Whitespace => idx += 1,
+                Token::LineBreak | Token::ParagraphBreak => {
+                    saw_break = true;
+                    idx += 1;
+                }
+                _ => break,
+            }
+        }
+        if !saw_break {
+            return None;
+        }
+        let alias_head = self.read_head(idx, false)?;
+        if !alias_head.flag_score {
+            return None;
+        }
+        let close_names: &[&str] = if alias_head.name.eq_ignore_ascii_case("span") {
+            &["span"]
+        } else if alias_head.name.eq_ignore_ascii_case("a") {
+            &["a", "anchor"]
+        } else {
+            return None;
+        };
+        let mut pos = alias_head.head_end;
+        let mut closed_alias = false;
+        while pos < end {
+            if self.tokens[pos].token == Token::LeftBlockEnd
+                && let Some(end_head) = self.read_head(pos, true)
+                && close_names
+                    .iter()
+                    .any(|expected| end_head.name.eq_ignore_ascii_case(expected))
+            {
+                pos = end_head.head_end;
+                closed_alias = true;
+                break;
+            }
+            pos += 1;
+        }
+        if !closed_alias {
+            return None;
+        }
+        let mut after_first_close = None;
+        while pos < end {
+            match self.tokens[pos].token {
+                Token::LeftBlockEnd => {
+                    if let Some(close_head) =
+                        self.read_kind_closer(pos, WikidotBlockKind::Div)
+                    {
+                        after_first_close = Some(close_head.head_end);
+                        break;
+                    }
+                    pos += 1;
+                }
+                Token::LeftBlock => {
+                    if let Some(nested) = self.read_head(pos, false)
+                        && nested.name.eq_ignore_ascii_case("div")
+                    {
+                        return None;
+                    }
+                    pos += 1;
+                }
+                _ => pos += 1,
+            }
+        }
+        let after_first_close = after_first_close?;
+        let mut sibling_probe = after_first_close;
+        while sibling_probe < end
+            && matches!(
+                self.tokens[sibling_probe].token,
+                Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+            )
+        {
+            sibling_probe += 1;
+        }
+        if sibling_probe < end
+            && self.tokens[sibling_probe].token == Token::LeftBlock
+            && let Some(sibling) = self.read_head(sibling_probe, false)
+            && sibling.name.eq_ignore_ascii_case("div")
+        {
+            return None;
+        }
+        let mut close_tail = after_first_close;
+        let mut ended_at_newline = false;
+        while close_tail < end {
+            match self.tokens[close_tail].token {
+                Token::Whitespace => close_tail += 1,
+                Token::LineBreak | Token::ParagraphBreak => {
+                    close_tail += 1;
+                    ended_at_newline = true;
+                    break;
+                }
+                Token::LeftBlockEnd => {
+                    if let Some(extra_close) =
+                        self.read_kind_closer(close_tail, WikidotBlockKind::Div)
+                    {
+                        close_tail = extra_close.head_end;
+                        continue;
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if !ended_at_newline || close_tail >= end {
+            return None;
+        }
+        let open_depth = events
+            .iter()
+            .filter(|ev| ev.kind == WikidotBlockKind::Div)
+            .fold(0usize, |depth, ev| {
+                if ev.is_close {
+                    depth.saturating_sub(1)
+                } else {
+                    depth + 1
+                }
+            });
+        let needed_closers = open_depth + 1;
+        let mut found_closers = 0usize;
+        let mut scan = close_tail;
+        while scan < end && found_closers < needed_closers {
+            if self.tokens[scan].token == Token::LeftBlockEnd
+                && let Some(close_head) =
+                    self.read_kind_closer(scan, WikidotBlockKind::Div)
+            {
+                found_closers += 1;
+                scan = close_head.head_end;
+                continue;
+            }
+            scan += 1;
+        }
+        (found_closers >= needed_closers).then_some(close_tail)
+    }
+
     fn head_valid(
         &self,
         kind: WikidotBlockKind,
@@ -3398,6 +3549,25 @@ impl<'a, 't> Scanner<'a, 't> {
                         exhibited: false,
                         body_start_byte: 0,
                     });
+                } else if kind == WikidotBlockKind::Div
+                    && !self.on_heading_line(i)
+                    && !self.in_bibliography_body(i)
+                    && !self.footnote_literal_div_head(&head)
+                    && let Some(body_start_idx) =
+                        self.scored_alias_swallowed_close_end(&head, end, events)
+                {
+                    events.push(Event {
+                        kind,
+                        scored: head.flag_score,
+                        head: i,
+                        head_end: body_start_idx,
+                        closer: 0,
+                        closer_end: 0,
+                        is_close: false,
+                        exhibited: false,
+                        body_start_byte: self.tokens[body_start_idx].span.start,
+                    });
+                    return body_start_idx;
                 } else {
                     self.output
                         .head_event_bytes

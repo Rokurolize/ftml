@@ -968,4 +968,24 @@ mod tests {
             "<p><span style=\"font-size:14px;\">b<br /></span></p>",
         );
     }
+
+    #[test]
+    fn wikidot_size_opener_leading_and_trailing_newlines_are_accepted() {
+        // Live-backed REFCORR94 (#2448, superseding refcorr93 i2395-size-leading-nl /
+        // i2395-size-trailing-nl): leading/trailing newlines around a valid size
+        // argument are accepted, while an internal newline remains invalid and shadows
+        // a following valid size opener.
+        assert_eq!(
+            render_wikidot("[[size \n2em]]x[[/size]]"),
+            "<p><span style=\"font-size:2em;\">x</span></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[size 2em\n]]x[[/size]]"),
+            "<p><span style=\"font-size:2em;\">x</span></p>",
+        );
+        assert_eq!(
+            render_wikidot("[[size 2\nem]]outer [[size 120%]]inner[[/size]]"),
+            "<p>[[size 2<br />\nem]]outer [[size 120%]]inner[[/size]]</p>",
+        );
+    }
 }

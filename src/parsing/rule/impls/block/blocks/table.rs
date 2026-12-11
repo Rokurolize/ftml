@@ -1749,26 +1749,45 @@ fn parse_table_inner<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let (mut rows, residuals, foster) = match extract_table_rows(parser, parsed.elements)
-    {
-        Ok(value) => value,
-        Err(error) => {
-            if legacy && parser.native_blockquote_depth().is_some() {
-                let mut fallback = probe.clone();
-                if let Some(result) =
-                    try_parse_quoted_table_unprefixed_close(&mut fallback, in_head)
+    let (attributes, mut rows, residuals, foster, mut errors) =
+        match extract_table_rows(parser, parsed.elements) {
+            Ok((rows, residuals, foster)) => {
+                (parsed.attributes, rows, residuals, foster, parsed.errors)
+            }
+            Err(error) => {
+                if legacy
+                    && let Some(recovered) =
+                        try_recover_legacy_table_via_head_backtracking(
+                            parser,
+                            &probe,
+                            opener_start,
+                            name.len(),
+                            in_head,
+                            source_end,
+                        )
                 {
-                    parser.update(&fallback);
-                    return result;
+                    recovered
+                } else {
+                    if legacy && parser.native_blockquote_depth().is_some() {
+                        let mut fallback = probe.clone();
+                        if let Some(result) = try_parse_quoted_table_unprefixed_close(
+                            &mut fallback,
+                            in_head,
+                        ) {
+                            parser.update(&fallback);
+                            return result;
+                        }
+                    }
+                    if let Some(owner_start) = owner_start {
+                        parser.cache_underclosed_block_failure(
+                            BLOCK_TABLE.name,
+                            owner_start,
+                        );
+                    }
+                    return Err(error);
                 }
             }
-            if let Some(owner_start) = owner_start {
-                parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
-            }
-            return Err(error);
-        }
-    };
-    let mut errors = parsed.errors;
+        };
     if rows.is_empty()
         && parsed.has_arguments
         && parser.settings().layout.legacy()
@@ -1795,7 +1814,6 @@ fn parse_table_inner<'r, 't>(
             &mut post_table_ejected,
         );
     }
-    let attributes = parsed.attributes;
 
     let table_type = TableType::Advanced;
     let table = Table {
@@ -1841,6 +1859,200 @@ fn parse_table_inner<'r, 't>(
         elements.extend(post_table_ejected);
         ok!(false; Elements::Multiple(elements), errors)
     }
+}
+
+fn stripslashes<'t>(value: &'t str) -> Cow<'t, str> {
+    if !value.contains('\\') {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('0') => out.push('\0'),
+                Some(next) => out.push(next),
+                None => {}
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn parse_wikidot_backtracked_head_attributes<'t>(
+    head: &'t str,
+    settings: &WikitextSettings,
+) -> AttributeMap<'t> {
+    const TRIM_CHARS: &[char] = &[' ', '\t', '\n', '\r', '\0', '\x0B'];
+    let trimmed = head.trim_matches(TRIM_CHARS);
+    let mut parts = trimmed.split("=\"");
+    let mut arguments = Arguments::new_case_sensitive();
+    if !trimmed.is_empty() {
+        arguments.mark_source_present();
+    }
+    let Some(first) = parts.next() else {
+        return AttributeMap::new();
+    };
+    let mut key = first.trim_matches(TRIM_CHARS);
+    for segment in parts {
+        let (value, next_key) = match segment.rfind('"') {
+            Some(quote) => (
+                &segment[..quote],
+                segment[quote + 1..].trim_matches(TRIM_CHARS),
+            ),
+            None => {
+                let next_start =
+                    segment.chars().next().map_or(segment.len(), char::len_utf8);
+                ("", segment[next_start..].trim_matches(TRIM_CHARS))
+            }
+        };
+        if !key.is_empty() {
+            arguments.insert(key, stripslashes(value));
+        }
+        key = next_key;
+    }
+    arguments.to_attribute_map_without_bare_where(settings, |key, value| {
+        AdvancedTableElement::Table.accepts_attribute(key, value)
+    })
+}
+
+type RecoveredTable<'t> = (
+    AttributeMap<'t>,
+    Vec<TableRow<'t>>,
+    Vec<Cow<'t, str>>,
+    Vec<Element<'t>>,
+    Vec<ParseError>,
+);
+
+/// In legacy Wikidot (`Text_Wiki_Parse_Tableadv`), an opener carrying leading
+/// ASCII whitespace (`[[table ...]]`) can backtrack its closing `]]` across
+/// one or more invalid leading `[[row]]` blocks up to the `]]` immediately
+/// preceding a later valid `[[row]]`, folding the skipped prefix into the table
+/// head (and hoisting any valid attributes parsed from it) while dropping the
+/// skipped rows. Attributeless `[[table]]` and tables whose trailing row is
+/// invalid cannot backtrack and remain literal.
+fn try_recover_legacy_table_via_head_backtracking<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    probe: &Parser<'r, 't>,
+    opener_start: usize,
+    name_len: usize,
+    in_head: bool,
+    table_source_end: usize,
+) -> Option<RecoveredTable<'t>>
+where
+    'r: 't,
+{
+    let full_source = parser.full_text().inner();
+    let head_start = opener_start + 2 + name_len;
+    if !full_source
+        .as_bytes()
+        .get(head_start)
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        return None;
+    }
+
+    let mut scan = probe.clone();
+    scan.get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let body_start_byte = scan.current().span.start;
+
+    let mut nested_table_depth = 0usize;
+    let mut saw_first_row = false;
+
+    while scan.current().span.start < table_source_end
+        && scan.current().token != Token::InputEnd
+    {
+        if scan.current().token == Token::LeftBlock {
+            let mut head = scan.clone();
+            if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                name,
+                had_segment,
+                ..
+            }) = head.get_block_name(false)
+                && head.head_word_is_actionable(
+                    &name,
+                    matches!(name, Cow::Borrowed(_)),
+                    had_segment,
+                )
+            {
+                if name.eq_ignore_ascii_case("table") {
+                    nested_table_depth += 1;
+                } else if nested_table_depth == 0 && name.eq_ignore_ascii_case("row") {
+                    let row_start = scan.current().span.start;
+                    if !saw_first_row {
+                        if !full_source[body_start_byte..row_start].trim().is_empty() {
+                            return None;
+                        }
+                        saw_first_row = true;
+                    } else {
+                        let skipped_trimmed = full_source[body_start_byte..row_start]
+                            .trim_end_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
+                        if skipped_trimmed.ends_with("]]") {
+                            let skipped_end = body_start_byte + skipped_trimmed.len();
+                            let gap_has_newline = full_source[skipped_end..row_start]
+                                .contains(['\n', '\r']);
+                            let body_start = if gap_has_newline {
+                                crate::parsing::rule::impls::block::BlockBodyStart::NextPhysicalLine
+                            } else {
+                                crate::parsing::rule::impls::block::BlockBodyStart::Inline
+                            };
+                            let mut candidate = scan.clone();
+                            let body_result = {
+                                let mut wrapped = ParserWrap::new(
+                                    &mut candidate,
+                                    AcceptsPartial::TableRow,
+                                );
+                                wrapped.get_body_elements_with_context(
+                                    &BLOCK_TABLE,
+                                    false,
+                                    body_start,
+                                    None,
+                                )
+                            };
+                            if let Ok(body) = body_result
+                                && candidate.current().span.start == table_source_end
+                            {
+                                let (elements, errors, _) = body.into();
+                                if let Ok((rows, residuals, foster)) =
+                                    extract_table_rows(&candidate, elements)
+                                    && !rows.is_empty()
+                                {
+                                    let folded_head =
+                                        &full_source[head_start..skipped_end - 2];
+                                    let attributes =
+                                        parse_wikidot_backtracked_head_attributes(
+                                            folded_head,
+                                            parser.settings(),
+                                        );
+                                    parser.update(&candidate);
+                                    return Some((
+                                        attributes, rows, residuals, foster, errors,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if scan.current().token == Token::LeftBlockEnd && nested_table_depth > 0 {
+            let mut end = scan.clone();
+            if end
+                .get_end_block()
+                .is_ok_and(|name| name.eq_ignore_ascii_case("table"))
+            {
+                nested_table_depth -= 1;
+            }
+        }
+
+        if scan.step().is_err() {
+            break;
+        }
+    }
+
+    None
 }
 
 fn table_body_opens_with_footnote(elements: &[Element<'_>]) -> bool {
@@ -3871,6 +4083,187 @@ mod tests {
         assert_eq!(
             render("[[table]]\n[[row]][[cell]]a[[/cell]]trail-cell[[/row]]\n[[/table]]"),
             "<p>[[table]]<br />\n[[row]][[cell]]a[[/cell]]trail-cell[[/row]]<br />\n[[/table]]</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_table_recovers_invalid_leading_row_and_hoists_attributes() {
+        // i271-min-05-scored-cell
+        assert_eq!(
+            render(concat!(
+                "[[table style=\"width:100%\"]]\n",
+                "[[row]]\n",
+                "[[cell_ class=\"r1\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            "<table style=\"width:100%\">\n<tr>\n<td>y</td>\n</tr>\n</table>",
+        );
+
+        // i271-w44-s6-19-hoist-class
+        assert_eq!(
+            render(concat!(
+                "[[table style=\"width:100%\"]]\n",
+                "[[row]]\n",
+                "[[cell_ rowspan=\"1\" class=\"r1\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            "<table class=\"r1\" style=\"width:100%\">\n<tr>\n<td>y</td>\n</tr>\n</table>",
+        );
+
+        // i271-var-two-invalid-leading-rows
+        assert_eq!(
+            render(concat!(
+                "[[table style=\"width:100%\"]]\n",
+                "[[row]]\n",
+                "[[cell_ class=\"r1\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell_ id=\"r2\" class=\"r2\"]]z[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            "<table class=\"r2\" style=\"width:100%\">\n<tr>\n<td>y</td>\n</tr>\n</table>",
+        );
+
+        // i271-var-space-only-table-head
+        assert_eq!(
+            render(concat!(
+                "[[table ]]\n",
+                "[[row]]\n",
+                "[[cell_ rowspan=\"1\" class=\"r1\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            "<table class=\"r1\">\n<tr>\n<td>y</td>\n</tr>\n</table>",
+        );
+
+        // i271-var-valid-then-invalid-then-valid
+        assert_eq!(
+            render(concat!(
+                "[[table style=\"width:100%\"]]\n",
+                "[[row]]\n",
+                "[[cell]]a[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell_ class=\"r2\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            "<table style=\"width:100%\">\n<tr>\n<td>y</td>\n</tr>\n</table>",
+        );
+
+        // i271-var-leading-junk-in-first-row
+        assert_eq!(
+            render(concat!(
+                "[[table style=\"width:100%\"]]\n",
+                "[[row]]\n",
+                "stray\n",
+                "[[cell]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            "<table style=\"width:100%\">\n<tr>\n<td>y</td>\n</tr>\n</table>",
+        );
+
+        // ctrl-attributeless-table-stays-literal
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]]\n",
+                "[[cell_ class=\"r1\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<p>[[table]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell_ class=&quot;r1&quot;]]x[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell]]y[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[/table]]</p>",
+            ),
+        );
+
+        // ctrl-only-invalid-row-stays-literal
+        assert_eq!(
+            render(concat!(
+                "[[table style=\"width:100%\"]]\n",
+                "[[row]]\n",
+                "[[cell_ class=\"r1\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<p>[[table style=&quot;width:100%&quot;]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell_ class=&quot;r1&quot;]]x[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[/table]]</p>",
+            ),
+        );
+
+        // ctrl-invalid-trailing-row-stays-literal
+        assert_eq!(
+            render(concat!(
+                "[[table style=\"width:100%\"]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell_ class=\"r1\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<p>[[table style=&quot;width:100%&quot;]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell]]y[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell_ class=&quot;r1&quot;]]x[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[/table]]</p>",
+            ),
+        );
+
+        // ctrl-valid-two-row-table
+        assert_eq!(
+            render(concat!(
+                "[[table style=\"width:100%\"]]\n",
+                "[[row]]\n",
+                "[[cell class=\"r1\"]]x[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]y[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            "<table style=\"width:100%\">\n<tr>\n<td class=\"r1\">x</td>\n</tr>\n<tr>\n<td>y</td>\n</tr>\n</table>",
         );
     }
 }

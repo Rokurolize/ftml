@@ -2281,7 +2281,7 @@ fn wikidot_trailing_space_after_scored_alias_close(parser: &Parser<'_, '_>) -> b
         return false;
     };
     let name = inner[open + 3..].trim_matches([' ', '\t']);
-    name.eq_ignore_ascii_case("span")
+    name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("a")
 }
 
 fn try_consume_line_break<'r, 't>(
@@ -2348,6 +2348,14 @@ where
     if starts_definition
         || (starts_block && !upcoming_block_ends_with_single_bracket(parser))
     {
+        if parser.settings().layout.legacy()
+            && parser.current().slice != "\\"
+            && matches!(next.1, Some(Token::LeftBlock))
+            && wikidot_upcoming_scored_explicit_list(parser)
+        {
+            parser.step()?;
+            return Ok(Some(ParseSuccess::new(Elements::None, Vec::new(), true)));
+        }
         let keep_for_explicit_list = parser.settings().layout.legacy()
             && matches!(next.1, Some(Token::LeftBlock))
             && wikidot_upcoming_explicit_list(parser);
@@ -2586,6 +2594,40 @@ fn wikidot_upcoming_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
                 )
         },
     )
+}
+
+fn wikidot_upcoming_scored_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+    let mut probe = parser.clone();
+    if probe.step().is_err() {
+        return false;
+    }
+    if probe.current().token != Token::LeftBlock {
+        return false;
+    }
+    let head_start = probe.current().span.start;
+    let is_scored_list = probe.get_block_name(false).is_ok_and(
+        |crate::parsing::rule::impls::block::BlockHeadName {
+             name,
+             had_segment: segment,
+             ..
+         }| {
+            let Some(view) = name.strip_suffix('_') else {
+                return false;
+            };
+            (view.eq_ignore_ascii_case("ol") || view.eq_ignore_ascii_case("ul"))
+                && probe.head_word_view_is_actionable(
+                    matches!(name, Cow::Borrowed(_)),
+                    segment,
+                    view,
+                )
+        },
+    );
+    if !is_scored_list {
+        return false;
+    }
+    let lowered = probe.full_text_lowered();
+    let rest = lowered.get(head_start..).unwrap_or("");
+    rest.contains("[[/ul]]") || rest.contains("[[/ol]]")
 }
 
 fn upcoming_block_ends_with_single_bracket(parser: &Parser<'_, '_>) -> bool {
@@ -4371,5 +4413,49 @@ mod tests {
             html.contains("[[div]] literal [<a href=\"/span]]\">[[/div</a>]"),
             "{html}",
         );
+    }
+
+    #[test]
+    fn wikidot_scored_anchor_preserves_trailing_space_and_tab() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expected) in [
+            (
+                "[[a_ href=\"https://example.com\"]]x[[/a]] y",
+                "<p><a href=\"https://example.com\">x</a> y</p>",
+            ),
+            (
+                "[[a_ href=\"https://example.com\"]]x[[/a]]\ty",
+                "<p><a href=\"https://example.com\">x</a> y</p>",
+            ),
+            (
+                "[[a href=\"https://example.com\"]]x[[/a]] y",
+                "<p><a href=\"https://example.com\">x</a> y</p>",
+            ),
+        ] {
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_scored_explicit_list_skips_preceding_line_break() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = String::from("lead\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]");
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokens = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(!html.contains("<br />"), "{html}");
+        assert!(html.contains("<ul>\n<li>a</li>\n</ul>"), "{html}");
     }
 }

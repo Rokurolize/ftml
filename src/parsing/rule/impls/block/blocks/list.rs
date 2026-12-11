@@ -904,6 +904,18 @@ fn parse_list_block_impl<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::ListEmpty));
     }
 
+    if wikidot
+        && flag_score
+        && !parser.body_end_boundary_accepts("note")
+        && !parser.body_end_boundary_accepts("collapsible")
+    {
+        for &idx in &partial_item_indices {
+            if let Some(ListItem::Elements { elements, .. }) = items.get_mut(idx) {
+                unwrap_wikidot_scored_li_paragraphs(elements);
+            }
+        }
+    }
+
     let mut element = Element::List {
         ltype: list_type,
         items,
@@ -1241,7 +1253,13 @@ fn parse_list_block_impl<'r, 't>(
                 && !closer_anchor
                 && !never_close
                 && !wikidot_explicit_list_ends_with_simple_table(&output[0])
+                && !wikidot_closer_on_native_list_item_line(
+                    parser.full_text().inner(),
+                    list_end,
+                    &output[0],
+                )
                 && !parser.wikidot_next_skipping_blanks_is_center_line()
+                && !wikidot_blank_separated_from_explicit_table_or_div(parser)
             {
                 output.push(Element::LineBreak);
             }
@@ -2661,6 +2679,207 @@ fn wikidot_explicit_list_ends_with_simple_table(element: &Element<'_>) -> bool {
     )
 }
 
+fn unwrap_wikidot_scored_li_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
+    if !elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+        )
+    }) {
+        return;
+    }
+    let mut flattened = Vec::with_capacity(elements.len());
+    for element in elements.drain(..) {
+        match element {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                flattened.extend(Vec::from(container));
+            }
+            other => flattened.push(other),
+        }
+    }
+    *elements = flattened;
+}
+
+fn strip_wikidot_break_before_scored_nested_list(
+    elements: &mut Vec<Element<'_>>,
+    source: &str,
+) {
+    if !elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            }
+        )
+    }) {
+        return;
+    }
+    let scored_flags = wikidot_top_level_nested_list_scored_flags(source);
+    if !scored_flags.iter().any(|&scored| scored) {
+        return;
+    }
+    let mut list_index = 0usize;
+    let mut index = 0usize;
+    while index < elements.len() {
+        if matches!(
+            elements[index],
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            }
+        ) {
+            let is_scored = scored_flags.get(list_index).copied().unwrap_or(false);
+            list_index += 1;
+            if is_scored && index > 0 && elements[index - 1] == Element::LineBreak {
+                elements.remove(index - 1);
+                continue;
+            }
+        }
+        index += 1;
+    }
+}
+
+fn wikidot_top_level_nested_list_scored_flags(source: &str) -> Vec<bool> {
+    let bytes = source.as_bytes();
+    let mut flags = Vec::new();
+    let mut depth = 0usize;
+    let mut pos = 0usize;
+    while pos + 4 < bytes.len() {
+        if bytes[pos] == b'[' && bytes[pos + 1] == b'[' {
+            let mut cursor = pos + 2;
+            let is_close = bytes.get(cursor) == Some(&b'/');
+            if is_close {
+                cursor += 1;
+            }
+            let name_start = cursor;
+            while bytes
+                .get(cursor)
+                .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+            {
+                cursor += 1;
+            }
+            let raw_name = &source[name_start..cursor];
+            let (base, scored) = match raw_name.strip_suffix('_') {
+                Some(stripped) => (stripped, true),
+                None => (raw_name, false),
+            };
+            let boundary_ok = bytes
+                .get(cursor)
+                .is_some_and(|byte| matches!(byte, b']' | b' ' | b'\t' | b'\n' | b'\r'));
+            if boundary_ok
+                && (base.eq_ignore_ascii_case("ul") || base.eq_ignore_ascii_case("ol"))
+            {
+                if is_close {
+                    depth = depth.saturating_sub(1);
+                } else {
+                    if depth == 0 {
+                        flags.push(scored);
+                    }
+                    depth += 1;
+                }
+                pos = cursor;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    flags
+}
+
+fn wikidot_closer_on_native_list_item_line(
+    source: &str,
+    list_end: usize,
+    element: &Element<'_>,
+) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let ends_with_native_sublist = match items.last() {
+        Some(ListItem::Elements { elements, .. }) => matches!(
+            elements.last(),
+            Some(Element::List {
+                wikidot_explicit_block: false,
+                ..
+            })
+        ),
+        _ => false,
+    };
+    if !ends_with_native_sublist {
+        return false;
+    }
+    let to = list_end.min(source.len());
+    let line_start = source[..to].rfind('\n').map_or(0, |index| index + 1);
+    let trimmed = source[line_start..to].trim_start_matches([' ', '\t', '>', '\r']);
+    matches!(trimmed.as_bytes().first(), Some(b'*' | b'#'))
+        && matches!(trimmed.as_bytes().get(1), Some(b' ' | b'\t'))
+}
+
+fn wikidot_blank_separated_from_explicit_table_or_div<'r: 't, 't>(
+    parser: &Parser<'r, 't>,
+) -> bool {
+    let mut saw_blank = false;
+    let mut probe = parser.clone();
+    loop {
+        match probe.current().token {
+            Token::Whitespace | Token::LineBreak => {
+                if probe.step().is_err() {
+                    return false;
+                }
+            }
+            Token::ParagraphBreak => {
+                saw_blank = true;
+                if probe.step().is_err() {
+                    return false;
+                }
+            }
+            _ => break,
+        }
+    }
+    if !saw_blank || probe.current().token != Token::LeftBlock {
+        return false;
+    }
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName { name, in_head, .. }) =
+        probe.get_block_name(false)
+    else {
+        return false;
+    };
+    if in_head {
+        while probe.current().token != Token::RightBlock {
+            if probe.current().token == Token::InputEnd || probe.step().is_err() {
+                return false;
+            }
+        }
+        if probe.step().is_err() {
+            return false;
+        }
+    }
+    while probe.current().token == Token::Whitespace {
+        if probe.step().is_err() {
+            return false;
+        }
+    }
+    if !matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) {
+        return false;
+    }
+    let head_start = probe.current().span.start;
+    let lowered = probe.full_text_lowered();
+    let rest = lowered.get(head_start..).unwrap_or("");
+    if name.eq_ignore_ascii_case("table") {
+        rest.contains("[[/table]]")
+    } else if name.eq_ignore_ascii_case("div") {
+        rest.contains("[[/div]]")
+    } else {
+        false
+    }
+}
+
 fn wikidot_next_list_close(
     source: &str,
     start: usize,
@@ -2860,6 +3079,7 @@ fn parse_list_item<'r, 't>(
                 plain: plain_run_is_doc_final,
             },
         );
+        strip_wikidot_break_before_scored_nested_list(&mut elements, source);
         // NL81 (E, all-linebreaks-body): no content survived inside the
         // shadowed region — the region-end break goes before any content
         // that followed the region (or keeps the item alive when empty).
@@ -5979,34 +6199,31 @@ Alpha
 
     #[test]
     fn wikidot_explicit_list_blank_line_followers_match_php_reference() {
-        // Blank-line-separated unscored `[[div]]` after explicit `[[ul]]`/`[[ol]]`
-        // materializes two `<br />` elements (matching PHP snapshot-133), while
-        // scored `[[div_]]` drops them and explicit `[[table]]` keeps one.
         assert_eq!(
             render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div]]\nx\n[[/div]]"),
-            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n<div><p>x</p></div>",
+            "<ul>\n<li>a</li>\n</ul><div><p>x</p></div>",
         );
         assert_eq!(
             render_wikidot("[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n\n[[div]]\nx\n[[/div]]"),
-            "<ol>\n<li>a</li>\n</ol><br />\n<br />\n<div><p>x</p></div>",
+            "<ol>\n<li>a</li>\n</ol><div><p>x</p></div>",
         );
         assert_eq!(
             render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n\n[[div]]\nx\n[[/div]]"),
-            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n<div><p>x</p></div>",
+            "<ul>\n<li>a</li>\n</ul><div><p>x</p></div>",
         );
         assert_eq!(
             render_wikidot(
                 "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div class=\"x\"]]\nx\n[[/div]]",
             ),
-            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n<div class=\"x\"><p>x</p></div>",
+            "<ul>\n<li>a</li>\n</ul><div class=\"x\"><p>x</p></div>",
         );
         assert_eq!(
             render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div]]\n+ h\n[[/div]]"),
-            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n<div><h1 id=\"toc0\"><span>h</span></h1></div>",
+            "<ul>\n<li>a</li>\n</ul><div><h1 id=\"toc0\"><span>h</span></h1></div>",
         );
         assert_eq!(
             render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div]]\n[[/div]]"),
-            "<ul>\n<li>a</li>\n</ul><br />\n<br />\n",
+            "<ul>\n<li>a</li>\n</ul>",
         );
         assert_eq!(
             render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[div_]]\nx\n[[/div]]"),
@@ -6020,7 +6237,7 @@ Alpha
             render_wikidot(
                 "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]",
             ),
-            "<ul>\n<li>a</li>\n</ul><br />\n<table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+            "<ul>\n<li>a</li>\n</ul><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
         );
         assert_eq!(
             render_wikidot(
@@ -6091,6 +6308,44 @@ Alpha
         assert_eq!(
             render_wikidot("[[ul]]\n[[LI]]x[[/LI]]\n[[/ul]]"),
             "<ul>\n<li>x</li>\n</ul><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_list_closer_on_native_item_line_omits_post_break() {
+        assert_eq!(
+            render_wikidot("[[ul]][[li]]//a\n* b//[[/li]][[/ul]]"),
+            "<ul>\n<li>//a\n<ul>\n<li>b//</li>\n</ul>\n</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]][[li]]//a//[[/li]][[/ul]]"),
+            "<ul>\n<li><em>a</em></li>\n</ul><br />\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_explicit_list_li_blankline_and_nested_scored_list() {
+        assert_eq!(
+            render_wikidot("[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>ab</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]"),
+            "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]]\nouter\n[[ol_]]\n[[li]]inner[[/li]]\n[[/ol]]\n[[/li]]\n[[/ul]]",
+            ),
+            "<ul>\n<li>outer\n<ol>\n<li>inner</li>\n</ol>\n</li>\n</ul>",
+        );
+        let unscored = render_wikidot(
+            "[[ul]]\n[[li]]\nouter\n[[ol]]\n[[li]]inner[[/li]]\n[[/ol]]\n[[/li]]\n[[/ul]]",
+        );
+        assert!(unscored.contains("outer<br />"), "{unscored}");
+        assert!(
+            unscored.contains("<ol>\n<li>inner</li>\n</ol>"),
+            "{unscored}"
         );
     }
 }

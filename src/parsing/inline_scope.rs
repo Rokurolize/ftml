@@ -2911,6 +2911,21 @@ fn wrap_explicit_list_items(list: &mut Element<'_>, ctype: ContainerType) {
     }
 }
 
+fn subtree_contains_footnote(element: &Element<'_>) -> bool {
+    if matches!(element, Element::Footnote(_)) {
+        return true;
+    }
+    let mut found = false;
+    visit_children(element, &mut |children| {
+        for child in children {
+            if !found && subtree_contains_footnote(child) {
+                found = true;
+            }
+        }
+    });
+    found
+}
+
 pub(crate) fn subtree_contains_native_list(element: &Element<'_>) -> bool {
     if matches!(
         element,
@@ -4942,6 +4957,10 @@ fn lower_root_sequence<'t>(
 ) {
     split_code_children_of_format_containers(elements);
     split_scored_anchor_after_blank_anchor(elements);
+    let has_footnotes = elements
+        .iter()
+        .any(|element| matches!(element, Element::FootnoteBlock { .. }))
+        && elements.iter().any(subtree_contains_footnote);
     let mut output = Vec::with_capacity(elements.len());
     let mut paragraph_group: Option<ParagraphGroup<'t>> = None;
     let mut previous_scored_close = false;
@@ -5393,10 +5412,22 @@ fn lower_root_sequence<'t>(
             let scored_span_follows_horizontal_rule = effects.scored_span_opened_at_start
                 && paragraph_group.is_none()
                 && matches!(output.last(), Some(Element::HorizontalRule));
+            let scored_anchor_follows_footnote_block = effects
+                .scored_anchor_opened_at_start
+                && paragraph_group.is_none()
+                && has_footnotes
+                && matches!(
+                    output.last(),
+                    Some(Element::FootnoteBlock {
+                        wikidot_inline_suffix: false,
+                        ..
+                    })
+                );
             let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
                 wrapped: is_centered_paragraph
                     || (!scored_anchor_empty_before_div
                         && !scored_span_follows_horizontal_rule
+                        && !scored_anchor_follows_footnote_block
                         && !empty_footnote_tail_bare
                         && !collapsible_heading_tail
                         && !tail_break
@@ -6721,6 +6752,11 @@ fn lower_sequence<'t>(
                     | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
                     | Element::Partial(PartialElement::InlineSpanClose(_))
             )
+            && !(matches!(
+                element,
+                Element::Partial(PartialElement::InlineAnchorClose(_))
+            ) && active.nested_scored_inner_anchor_closers > 0
+                && valid.contains(ordinal))
         {
             effects.scored_span_content_after = true;
         }

@@ -287,6 +287,56 @@ fn trim_inter_row_gap(tail: &mut Vec<Element<'_>>) {
     }
 }
 
+fn is_trailing_invalid_row_tail(tail: &[Element<'_>]) -> bool {
+    let mut lead = String::new();
+    let mut lead_end = 0;
+    for element in tail {
+        if let Element::Text(piece) = element {
+            lead.push_str(piece);
+            lead_end += 1;
+        } else {
+            break;
+        }
+    }
+    let lead_trimmed = lead.trim_start_matches([' ', '\t', '\n', '\r']);
+    if lead_trimmed.len() < 8 || !lead_trimmed[..5].eq_ignore_ascii_case("[[row") {
+        return false;
+    }
+    let after_row = &lead_trimmed[5..];
+    let first = after_row.as_bytes()[0];
+    if first.is_ascii_whitespace() || first == b']' {
+        return false;
+    }
+    let Some(close_pos) = after_row.find(']') else {
+        return false;
+    };
+    if !after_row[close_pos..].starts_with("]]") {
+        return false;
+    }
+    let after_opener_end = close_pos + 2;
+
+    if lead_end == tail.len() {
+        let rest =
+            after_row[after_opener_end..].trim_end_matches([' ', '\t', '\n', '\r']);
+        return rest.len() >= 8
+            && rest[rest.len() - 8..].eq_ignore_ascii_case("[[/row]]");
+    }
+
+    let mut end_start = tail.len();
+    while end_start > lead_end && matches!(tail[end_start - 1], Element::Text(_)) {
+        end_start -= 1;
+    }
+    let mut end = String::new();
+    for element in &tail[end_start..] {
+        if let Element::Text(piece) = element {
+            end.push_str(piece);
+        }
+    }
+    let end_trimmed = end.trim_end_matches([' ', '\t', '\n', '\r']);
+    end_trimmed.len() >= 8
+        && end_trimmed[end_trimmed.len() - 8..].eq_ignore_ascii_case("[[/row]]")
+}
+
 fn rescue_straddle_tail<'t>(
     tail: Vec<Element<'t>>,
 ) -> Result<Vec<Element<'t>>, Vec<Element<'t>>> {
@@ -431,7 +481,21 @@ fn extract_table_rows<'r, 't>(
     if !straddle_tail.is_empty() {
         match rescue_straddle_tail(straddle_tail) {
             Ok(fostered) => foster.extend(fostered),
-            Err(_) => return Err(parser.make_err(ParseErrorKind::TableContainsNonRow)),
+            Err(mut straddle_tail) => {
+                if legacy && !rows.is_empty() {
+                    trim_inter_row_gap(&mut straddle_tail);
+                    if !straddle_tail.is_empty()
+                        && is_trailing_invalid_row_tail(&straddle_tail)
+                    {
+                        foster.append(&mut straddle_tail);
+                        foster_has_inter_row = true;
+                    } else {
+                        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                    }
+                } else {
+                    return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                }
+            }
         }
     }
     if foster_has_inter_row
@@ -2989,6 +3053,39 @@ fn text_contains_wikidot_row_closer(text: &str) -> bool {
     find_ignore_ascii_case(text, "[[/row]]").is_some()
 }
 
+fn starts_with_wikidot_row_opener(text: &str) -> bool {
+    let trimmed = text.trim_start_matches([' ', '\t', '\n', '\r']);
+    if trimmed.len() < 7 || !trimmed[..5].eq_ignore_ascii_case("[[row") {
+        return false;
+    }
+    let after_row = &trimmed[5..];
+    if after_row.starts_with("]]") {
+        return true;
+    }
+    if !after_row
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        return false;
+    }
+    after_row
+        .find(']')
+        .is_some_and(|close_pos| after_row[close_pos..].starts_with("]]"))
+}
+
+fn text_has_unmerged_wikidot_row_closer(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(pos) = find_ignore_ascii_case(rest, "[[/row]]") {
+        let after = &rest[pos + "[[/row]]".len()..];
+        if !starts_with_wikidot_row_opener(after) {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 fn cell_body_has_wikidot_row_closer(source: &str, elements: &[Element<'_>]) -> bool {
     if !text_contains_wikidot_row_closer(source) {
         return false;
@@ -2998,19 +3095,43 @@ fn cell_body_has_wikidot_row_closer(source: &str, elements: &[Element<'_>]) -> b
 
 fn elements_contain_wikidot_row_closer(elements: &[Element<'_>]) -> bool {
     let mut text_run = String::new();
+    elements_contain_wikidot_row_closer_in_run(elements, &mut text_run)
+        || text_has_unmerged_wikidot_row_closer(&text_run)
+}
+
+fn elements_contain_wikidot_row_closer_in_run(
+    elements: &[Element<'_>],
+    text_run: &mut String,
+) -> bool {
     for element in elements {
         match element {
             Element::Text(text) => {
                 text_run.push_str(text);
-                if text_contains_wikidot_row_closer(&text_run) {
+            }
+            Element::LineBreak => {
+                text_run.push('\n');
+            }
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                if !text_run.is_empty() {
+                    text_run.push('\n');
+                }
+                if elements_contain_wikidot_row_closer_in_run(
+                    container.elements(),
+                    text_run,
+                ) {
                     return true;
                 }
             }
             other => {
+                if text_has_unmerged_wikidot_row_closer(text_run) {
+                    return true;
+                }
                 text_run.clear();
                 let found = match other {
                     Element::MathInline { latex_source } => {
-                        text_contains_wikidot_row_closer(latex_source)
+                        text_has_unmerged_wikidot_row_closer(latex_source)
                     }
                     Element::Container(container) => {
                         elements_contain_wikidot_row_closer(container.elements())
@@ -3044,7 +3165,7 @@ fn elements_contain_wikidot_row_closer(elements: &[Element<'_>]) -> bool {
                             crate::tree::LinkLabel::Text(text)
                             | crate::tree::LinkLabel::TextPreservingNul(text),
                         ..
-                    } => text_contains_wikidot_row_closer(text),
+                    } => text_has_unmerged_wikidot_row_closer(text),
                     _ => false,
                 };
                 if found {
@@ -4264,6 +4385,294 @@ mod tests {
                 "[[/table]]",
             )),
             "<table style=\"width:100%\">\n<tr>\n<td class=\"r1\">x</td>\n</tr>\n<tr>\n<td>y</td>\n</tr>\n</table>",
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_table_fosters_trailing_scored_row() {
+        // i289-live-witness-trailing-scored-row
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]]\n",
+                "[[cell]]a[[/cell]]\n",
+                "[[hcell]]b[[/hcell]]\n",
+                "[[/row]]\n",
+                "[[row_]]\n",
+                "[[cell]]c[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "[[row_]]<br />\n",
+                "[[cell]]c[[/cell]]<br />\n",
+                "[[/row]]\n",
+                "<table>\n",
+                "<tr>\n",
+                "<td>a</td>\n",
+                "<th>b</th>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+
+        // i289-trailing-scored-row-with-attrs
+        assert_eq!(
+            render(concat!(
+                "[[table class=\"t1\"]]\n",
+                "[[row]]\n",
+                "[[cell]]a[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row_ class=\"bad\"]]\n",
+                "[[cell]]c[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "[[row_ class=&quot;bad&quot;]]<br />\n",
+                "[[cell]]c[[/cell]]<br />\n",
+                "[[/row]]\n",
+                "<table class=\"t1\">\n",
+                "<tr>\n",
+                "<td>a</td>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+
+        // i289-two-trailing-scored-rows
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]]\n",
+                "[[cell]]a[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row_]]\n",
+                "[[cell]]c[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row_]]\n",
+                "[[cell]]d[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "[[row_]]<br />\n",
+                "[[cell]]c[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[row_]]<br />\n",
+                "[[cell]]d[[/cell]]<br />\n",
+                "[[/row]]\n",
+                "<table>\n",
+                "<tr>\n",
+                "<td>a</td>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+
+        // ctrl-i289-only-scored-row-stays-literal
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row_]]\n",
+                "[[cell]]c[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<p>[[table]]<br />\n",
+                "[[row_]]<br />\n",
+                "[[cell]]c[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[/table]]</p>",
+            ),
+        );
+
+        // ctrl-i289-trailing-plain-text-stays-literal
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]]\n",
+                "[[cell]]a[[/cell]]\n",
+                "[[/row]]\n",
+                "tail\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<p>[[table]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell]]a[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "tail<br />\n",
+                "[[/table]]</p>",
+            ),
+        );
+
+        // ctrl-i289-trailing-valid-row-with-scored-cell-stays-literal
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]]\n",
+                "[[cell]]a[[/cell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell_]]c[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<p>[[table]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell]]a[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell_]]c[[/cell]]<br />\n",
+                "[[/row]]<br />\n",
+                "[[/table]]</p>",
+            ),
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_table_merges_cross_row_unclosed_cell() {
+        // i290-live-witness-cross-row-hcell-pairing
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]][[cell]]z[[/row]]\n",
+                "[[row]]\n",
+                "[[hcell_]]eps[[/hcell]]\n",
+                "[[hcell]]theta[[/hcell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<table>\n",
+                "<tr>\n",
+                "<th>z[[/row]]<br />\n",
+                "[[row]]<br />\n",
+                "[[hcell_]]eps</th>\n",
+                "<th>theta</th>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+
+        // i290-cross-row-cell-closer-td
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]][[cell]]z[[/row]]\n",
+                "[[row]]\n",
+                "[[cell_]]eps[[/cell]]\n",
+                "[[cell]]theta[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<table>\n",
+                "<tr>\n",
+                "<td>z[[/row]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell_]]eps</td>\n",
+                "<td>theta</td>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+
+        // i290-cross-row-followed-by-valid-row
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]][[cell]]z[[/row]]\n",
+                "[[row]]\n",
+                "[[hcell_]]eps[[/hcell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]after[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<table>\n",
+                "<tr>\n",
+                "<th>z[[/row]]<br />\n",
+                "[[row]]<br />\n",
+                "[[hcell_]]eps</th>\n",
+                "</tr>\n",
+                "<tr>\n",
+                "<td>after</td>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+
+        // i289-i290-combined
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]][[cell]]z[[/row]]\n",
+                "[[row]]\n",
+                "[[hcell_]]eps[[/hcell]]\n",
+                "[[/row]]\n",
+                "[[row_]]\n",
+                "[[cell]]c[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "[[row_]]<br />\n",
+                "[[cell]]c[[/cell]]<br />\n",
+                "[[/row]]\n",
+                "<table>\n",
+                "<tr>\n",
+                "<th>z[[/row]]<br />\n",
+                "[[row]]<br />\n",
+                "[[hcell_]]eps</th>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+
+        // ctrl-i290-unclosed-cell-no-closer-stays-literal
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]][[cell]]z[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<p>[[table]]<br />\n",
+                "[[row]][[cell]]z[[/row]]<br />\n",
+                "[[/table]]</p>",
+            ),
+        );
+
+        // ctrl-i290-normal-two-row-table
+        assert_eq!(
+            render(concat!(
+                "[[table]]\n",
+                "[[row]]\n",
+                "[[cell]]a[[/cell]]\n",
+                "[[hcell]]b[[/hcell]]\n",
+                "[[/row]]\n",
+                "[[row]]\n",
+                "[[cell]]c[[/cell]]\n",
+                "[[/row]]\n",
+                "[[/table]]",
+            )),
+            concat!(
+                "<table>\n",
+                "<tr>\n",
+                "<td>a</td>\n",
+                "<th>b</th>\n",
+                "</tr>\n",
+                "<tr>\n",
+                "<td>c</td>\n",
+                "</tr>\n",
+                "</table>",
+            ),
         );
     }
 }

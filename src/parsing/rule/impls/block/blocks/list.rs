@@ -2743,6 +2743,103 @@ fn strip_wikidot_break_before_scored_nested_list(
     }
 }
 
+fn strip_first_literal_li_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    let mut run_start = 0usize;
+    while run_start < elements.len() {
+        if !matches!(elements[run_start], Element::Text(_)) {
+            run_start += 1;
+            continue;
+        }
+        let mut run_end = run_start;
+        let mut combined = String::new();
+        while run_end < elements.len() {
+            if let Element::Text(text) = &elements[run_end] {
+                combined.push_str(text);
+                run_end += 1;
+            } else {
+                break;
+            }
+        }
+        let lower = combined.to_ascii_lowercase();
+        if let Some(pos) = lower.find("[[/li]]") {
+            let after_pos = pos + "[[/li]]".len();
+            let at_run_end = after_pos == combined.len();
+            let mut replaced = String::with_capacity(combined.len() - "[[/li]]".len());
+            replaced.push_str(&combined[..pos]);
+            replaced.push_str(&combined[after_pos..]);
+            if replaced.is_empty() {
+                elements.drain(run_start..run_end);
+                if at_run_end
+                    && matches!(elements.get(run_start), Some(Element::LineBreak))
+                {
+                    elements.remove(run_start);
+                }
+            } else {
+                elements.splice(
+                    run_start..run_end,
+                    std::iter::once(Element::Text(Cow::Owned(replaced))),
+                );
+                if at_run_end
+                    && matches!(elements.get(run_start + 1), Some(Element::LineBreak))
+                {
+                    elements.remove(run_start + 1);
+                }
+            }
+            return true;
+        }
+        run_start = run_end;
+    }
+    false
+}
+
+fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
+    elements: &mut [Element<'t>],
+    source: &str,
+    closed_by_li: bool,
+) {
+    let scored_flags = wikidot_top_level_nested_list_scored_flags(source);
+    if !scored_flags.iter().any(|&scored| scored) {
+        return;
+    }
+    let mut list_index = 0usize;
+    let mut stripped = false;
+    for element in elements.iter_mut() {
+        if let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = element
+        {
+            let is_scored = scored_flags.get(list_index).copied().unwrap_or(false);
+            list_index += 1;
+            if !is_scored || items.len() != 1 {
+                continue;
+            }
+            if let Some(ListItem::Elements {
+                elements: item_elements,
+                attributes,
+            }) = items.first_mut()
+                && attributes
+                    .get()
+                    .get("style")
+                    .is_some_and(|style| style.starts_with("list-style: none"))
+                && strip_first_literal_li_close(item_elements)
+            {
+                stripped = true;
+            }
+        }
+    }
+    if stripped
+        && closed_by_li
+        && let Some(Element::Container(container)) = elements.last_mut()
+        && container.ctype() == ContainerType::Blockquote
+    {
+        container
+            .elements_mut()
+            .push(Element::Text(Cow::Borrowed("[[/li]]")));
+    }
+}
+
 fn wikidot_top_level_nested_list_scored_flags(source: &str) -> Vec<bool> {
     let bytes = source.as_bytes();
     let mut flags = Vec::new();
@@ -3080,6 +3177,11 @@ fn parse_list_item<'r, 't>(
             },
         );
         strip_wikidot_break_before_scored_nested_list(&mut elements, source);
+        reconcile_wikidot_nested_scored_literal_li_close(
+            &mut elements,
+            source,
+            !terminated_at_cross_close,
+        );
         // NL81 (E, all-linebreaks-body): no content survived inside the
         // shadowed region — the region-end break goes before any content
         // that followed the region (or keeps the item alive when empty).
@@ -6346,6 +6448,23 @@ Alpha
         assert!(
             unscored.contains("<ol>\n<li>inner</li>\n</ol>"),
             "{unscored}"
+        );
+    }
+
+    #[test]
+    fn wikidot_nested_scored_list_with_literal_li_closes_enclosing_li_before_blockquote()
+    {
+        assert_eq!(
+            render_wikidot(
+                "[[ul]][[li]]\n[[ul_]][[li_]]a[[/li]]\n[[li_]]b[[/li]][[/ul]]\n> q[[/li]][[/ul]]",
+            ),
+            "<ul>\n<li>\n<ul>\n<li style=\"list-style: none\">[[li_]]a[[li_]]b[[/li]]</li>\n</ul>\n<blockquote>q[[/li]]</blockquote></li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ol]][[li]]\n[[ol_]][[li_]]a[[/li]]\n[[li_]]b[[/li]][[/ol]]\n> q[[/li]][[/ol]]",
+            ),
+            "<ol>\n<li>\n<ol>\n<li style=\"list-style: none\">[[li_]]a[[li_]]b[[/li]]</li>\n</ol>\n<blockquote>q[[/li]]</blockquote></li>\n</ol><br />\n",
         );
     }
 }

@@ -60,6 +60,47 @@ fn wikidot_bare_note_head_trailing_break(
     trailing > 0 && matches!(after_head.as_bytes().get(trailing), Some(b'\n' | b'\r'))
 }
 
+fn wikidot_crossed_note_no_li_list(
+    source: &str,
+    body_start_byte: usize,
+    body_end_byte: usize,
+) -> Option<(&'static str, bool)> {
+    let body = source.get(body_start_byte..body_end_byte)?;
+    let trimmed_body = body.trim_start_matches([' ', '\t', '\r', '\n']);
+    let (list_name, scored, after_head) = [
+        ("[[ul_]]", "ul", true),
+        ("[[ol_]]", "ol", true),
+        ("[[ul]]", "ul", false),
+        ("[[ol]]", "ol", false),
+    ]
+    .into_iter()
+    .find_map(|(prefix, name, scored)| {
+        trimmed_body
+            .get(..prefix.len())
+            .filter(|s| s.eq_ignore_ascii_case(prefix))
+            .map(|_| (name, scored, &trimmed_body[prefix.len()..]))
+    })?;
+    let lower_body = after_head.to_ascii_lowercase();
+    if lower_body.contains("[[li]]")
+        || lower_body.contains("[[li ")
+        || lower_body.contains(&format!("[[/{list_name}]]"))
+    {
+        return None;
+    }
+    let after_closer = source.get(body_end_byte..)?;
+    let after_li_line = after_closer.trim_start_matches([' ', '\t', '\r', '\n']);
+    let rest = after_li_line
+        .get(..7)
+        .filter(|s| s.eq_ignore_ascii_case("[[/li]]"))
+        .map(|_| &after_li_line[7..])?;
+    let after_list_line = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    let expected_close = format!("[[/{list_name}]]");
+    after_list_line
+        .get(..expected_close.len())
+        .filter(|s| s.eq_ignore_ascii_case(&expected_close))?;
+    Some((list_name, scored))
+}
+
 fn parse_note_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -167,6 +208,15 @@ fn parse_note_block<'r, 't>(
     parser.set_note_flag(false);
     let (mut elements, errors, paragraph_safe) = body?.into();
     let body_end_byte = parser.current().span.start;
+    let crossed_no_li_list = if legacy {
+        wikidot_crossed_note_no_li_list(
+            parser.full_text().inner(),
+            body_start_byte,
+            body_end_byte,
+        )
+    } else {
+        None
+    };
     let mut ejected = Vec::new();
     if legacy {
         restore_crossed_li_terminated_body_break(parser, body_start_byte, &mut elements);
@@ -198,6 +248,53 @@ fn parse_note_block<'r, 't>(
         elements,
         arguments.to_attribute_map(parser.settings()),
     ));
+
+    if legacy && let Some((list_name, scored)) = crossed_no_li_list {
+        parser.wikidot_li_cross_clear();
+        parser.set_pending_note_list_closer(false);
+        if parser.current().token == Token::LineBreak {
+            let _ = parser.step();
+        }
+        let mut output = vec![element, Element::LineBreak];
+        let mut errors = errors;
+        let mut li_probe = parser.clone();
+        if li_probe
+            .get_end_block()
+            .is_ok_and(|end| end.eq_ignore_ascii_case("li"))
+        {
+            parser.update(&li_probe);
+            output.push(text!("[[/li]]"));
+            if parser.current().token == Token::LineBreak {
+                let _ = parser.step();
+            }
+            let mut list_probe = parser.clone();
+            if list_probe
+                .get_end_block()
+                .is_ok_and(|end| end.eq_ignore_ascii_case(list_name))
+            {
+                parser.update(&list_probe);
+                if parser.current().token == Token::LineBreak {
+                    let _ = parser.step();
+                    if !scored && parser.current().token != Token::InputEnd {
+                        output.push(text!(" "));
+                    }
+                }
+                while !matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                ) {
+                    let before = parser.current().span.start;
+                    let consumed = crate::parsing::consume::consume(parser)?;
+                    errors.extend(consumed.errors);
+                    output.extend(consumed.item);
+                    if parser.current().span.start == before {
+                        break;
+                    }
+                }
+            }
+        }
+        return ok!(false; output, errors);
+    }
 
     // BRIEF-RM83 shape 3 (u2note): a crossed outer note closer plus the
     // inner list's closer canonicalize onto one line (preproc); the note
@@ -311,6 +408,57 @@ mod tests {
         assert_eq!(
             html,
             "<div class=\"wiki-note\"><p>x</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+        );
+    }
+
+    #[test]
+    fn wikidot_note_crossed_explicit_list_with_literal_li_keeps_li_closer() {
+        let (html, _) = render(
+            "[[note]]\n[[ul_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ul]]\n[[/note]]",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]][[/note]]",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]][[/note]]",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ul_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ul]]\ntail",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]]tail",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ul]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ul]]\n[[/note]]",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]] [[/note]]",
+        );
+    }
+
+    #[test]
+    fn wikidot_note_preserves_paragraphs_around_and_inside_scored_list() {
+        let (html, _) = render(
+            "[[note]]\n\n[[<]]\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]][[/<]][[/note]]",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><p>[[&lt;]]</p><ol>\n<li>a\n<p>b</p>\n</li>\n</ol>\n[[/&lt;]]</div>",
         );
     }
 }

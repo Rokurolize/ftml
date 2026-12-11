@@ -163,24 +163,17 @@ fn render_image_element_wikidot(ctx: &mut HtmlContext, args: ImageRenderArgs<'_,
         && (image_url.contains("http://") || image_url.contains("https://"));
     let safety_url = image_url
         .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
+        .map(|value| value.strip_suffix('"').unwrap_or(value))
         .or_else(|| {
             image_url
                 .strip_prefix('\'')
-                .and_then(|value| value.strip_suffix('\''))
+                .map(|value| value.strip_suffix('\'').unwrap_or(value))
         })
         .unwrap_or(image_url);
     let scheme_probe = safety_url.strip_prefix('*').unwrap_or(safety_url);
-    let invalid_url = dangerous_scheme(scheme_probe) && !encoded_wikidot_prefix;
-    if invalid_url && alignment.is_none() && wikidot_quoted_attribute_source(image_url) {
-        let alt = image_url.rsplit('/').next().unwrap_or(image_url);
-        // The source is not a URL. Live writes it through as the src attribute,
-        // and the quote inside the value ends that attribute early.
-        ctx.push_raw_str(&format!(
-            "<img src=\"{image_url}\" alt=\"{alt}\" class=\"image\">",
-        ));
-        return;
-    }
+    let invalid_url = dangerous_scheme(scheme_probe)
+        && !encoded_wikidot_prefix
+        && !wikidot_quoted_attribute_source(image_url);
     let image_url = if invalid_url {
         "#invalid-url"
     } else {
@@ -352,7 +345,7 @@ fn wikidot_quoted_attribute_source(source: &str) -> bool {
 }
 
 fn normalize_wikidot_image_default_alt(value: &str) -> Cow<'_, str> {
-    if !value.contains(' ') || !value.contains(['\r', '\n']) {
+    if !value.contains(['\r', '\n']) {
         return Cow::Borrowed(value);
     }
     let mut out = String::with_capacity(value.len());
@@ -372,12 +365,13 @@ fn normalize_wikidot_image_default_alt(value: &str) -> Cow<'_, str> {
 }
 
 fn normalize_wikidot_image_uri(value: &str, trim_outer_spaces: bool) -> Cow<'_, str> {
-    if !value.contains(' ') {
+    if !value.contains([' ', '\r', '\n', '\\']) {
         return crate::url::percent_encode_non_ascii(value);
     }
     let stripped: String = value
         .chars()
         .filter(|ch| !matches!(ch, '\r' | '\n'))
+        .map(|ch| if ch == '\\' { '/' } else { ch })
         .collect();
     let trimmed = if trim_outer_spaces {
         stripped.trim_matches(' ')

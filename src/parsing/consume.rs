@@ -1755,22 +1755,48 @@ where
                 _ => offset += 1,
             }
         };
-        let label =
-            crate::parsing::trim_wikidot_ascii(&source[label_start..right_block_start]);
+        let raw_label = &source[label_start..right_block_start];
+        let had_trailing_ws = raw_label
+            .as_bytes()
+            .last()
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'));
+        let label = crate::parsing::trim_wikidot_ascii(raw_label);
         if label.is_empty() {
             return Ok(None);
         }
+        let label: Cow<'_, str> = if label.contains("  ") || label.contains('\t') {
+            let mut collapsed = String::with_capacity(label.len());
+            let mut prev_space = false;
+            for ch in label.chars() {
+                if matches!(ch, ' ' | '\t') {
+                    if !prev_space {
+                        collapsed.push(' ');
+                        prev_space = true;
+                    }
+                } else {
+                    collapsed.push(ch);
+                    prev_space = false;
+                }
+            }
+            Cow::Owned(collapsed)
+        } else {
+            Cow::Borrowed(label)
+        };
         parser.step_n(offset + 2)?;
-        return Ok(Some(Elements::Multiple(vec![
+        let mut elements = vec![
             text!("["),
             Element::Link {
                 ltype: LinkType::Direct,
                 link: LinkLocation::Url(cow!("/")),
-                label: LinkLabel::TextPreservingNul(cow!(label)),
+                label: LinkLabel::TextPreservingNul(label),
                 target: None,
             },
-            text!("]"),
-        ])));
+        ];
+        if had_trailing_ws {
+            elements.push(text!(" "));
+        }
+        elements.push(text!("]"));
+        return Ok(Some(Elements::Multiple(elements)));
     }
 
     let first_start = parser.current().span.start;

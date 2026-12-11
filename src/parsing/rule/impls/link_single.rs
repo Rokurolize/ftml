@@ -1351,7 +1351,7 @@ where
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let label = discard_wikidot_link_label_controls(label);
-    let had_trailing_ws = link_memo
+    let had_trailing_ws = (link_memo || !residual_closer.is_empty())
         && label
             .as_bytes()
             .last()
@@ -1360,6 +1360,11 @@ where
         trim_wikidot_ascii_end_cow(label)
     } else {
         trim_wikidot_ascii_cow(label)
+    };
+    let label = if disposition == WikidotLinkDisposition::Link {
+        collapse_wikidot_described_label_whitespace(label)
+    } else {
+        label
     };
     let emit_trailing_space = had_trailing_ws && !label.is_empty();
 
@@ -1406,6 +1411,26 @@ where
         elements.push(text!(residual_closer));
     }
     success_elements(elements)
+}
+
+fn collapse_wikidot_described_label_whitespace<'a>(value: Cow<'a, str>) -> Cow<'a, str> {
+    if !value.contains("  ") && !value.contains('\t') {
+        return value;
+    }
+    let mut collapsed = String::with_capacity(value.len());
+    let mut prev_space = false;
+    for ch in value.chars() {
+        if matches!(ch, ' ' | '\t') {
+            if !prev_space {
+                collapsed.push(' ');
+                prev_space = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_space = false;
+        }
+    }
+    Cow::Owned(collapsed)
 }
 
 fn discard_wikidot_link_target_controls<'a>(value: Cow<'a, str>) -> Cow<'a, str> {
@@ -1996,6 +2021,20 @@ where
             }
             Token::LeftRaw => alternate_raw_open = true,
             Token::RightRaw if alternate_raw_open => {
+                if use_cache {
+                    parser.cache_single_link_label_owner_scan_outcomes(&traversed, true);
+                }
+                return true;
+            }
+            Token::Quote | Token::TableColumnRight | Token::ClearFloatRight
+                if alternate_raw_open
+                    && scan.current().slice.ends_with('>')
+                    && scan.look_ahead(0).is_some_and(|trailing| {
+                        ((trailing.token == Token::Other && trailing.slice == "@")
+                            || (trailing.token == Token::Raw && trailing.slice == "@@"))
+                            && scan.generated_for(trailing).is_none()
+                    }) =>
+            {
                 if use_cache {
                     parser.cache_single_link_label_owner_scan_outcomes(&traversed, true);
                 }
@@ -3170,7 +3209,7 @@ mod tests {
             ),
             (
                 "[/a [[footnote ]]x[[/footnote]]",
-                "<p><a href=\"/a\">[[footnote</a>]x[[/footnote]]</p>",
+                "<p><a href=\"/a\">[[footnote</a> ]x[[/footnote]]</p>",
             ),
             (
                 "[/a [[FOOTNOTE]]x[[/FOOTNOTE]]]",
@@ -3352,6 +3391,56 @@ mod tests {
         assert_eq!(
             render("[https://example.com/[[span]]x label]"),
             "<p><a href=\"https://example.com/[[span]]x\">label</a></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_single_link_live_parity_for_backslashes_spaces_raw_and_trailing_space() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // #2721: backslashes normalize to forward slashes in described, star, and relative URLs.
+        assert_eq!(
+            render(r#"[https://example.com/a\b\c Backslash]"#),
+            r#"<p><a href="https://example.com/a/b/c">Backslash</a></p>"#,
+        );
+        assert_eq!(
+            render(r#"[*https://example.com/a\b StarBS]"#),
+            r#"<p><a href="https://example.com/a/b" target="_blank">StarBS</a></p>"#,
+        );
+        assert_eq!(
+            render(r#"[/a\b RelBS]"#),
+            r#"<p><a href="/a/b">RelBS</a></p>"#,
+        );
+
+        // #2722: multiple spaces and tabs in described URL labels collapse to a single space.
+        assert_eq!(
+            render("[https://example.com   Example  Text ]"),
+            r#"<p><a href="https://example.com">Example Text</a></p>"#,
+        );
+        assert_eq!(
+            render("[https://example.com a\tb]"),
+            r#"<p><a href="https://example.com">a b</a></p>"#,
+        );
+
+        // #2723: @<...>@ angle-raw runs before described URL parsing.
+        assert_eq!(
+            render("[https://example.com @<<b>raw</b>>@]"),
+            r#"<p>[<a href="https://example.com">https://example.com</a> <span style="white-space: pre-wrap;">&lt;b&gt;raw&lt;/b&gt;</span>]</p>"#,
+        );
+
+        // #2747: single-bracket link with trailing space inside [[/ code ]] preserves space before ].
+        assert_eq!(
+            render("[[ code ]]\nhello\n[[/ code ]]"),
+            "<p>[[ code ]]<br />\nhello<br />\n[<a href=\"/\">code</a> ]</p>",
         );
     }
 }

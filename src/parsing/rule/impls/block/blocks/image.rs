@@ -426,7 +426,7 @@ fn parse_raw_image_attributes<'t>(text: &'t str, arguments: &mut Arguments<'t>) 
 /// gate seam keeps that whitespace inside the collected field, so split it
 /// here as well.
 fn split_wikidot_image_head_field<'t>(source: Cow<'t, str>) -> Cow<'t, str> {
-    match source.find(char::is_whitespace) {
+    match source.find(|ch: char| ch.is_ascii_whitespace()) {
         Some(index) if index > 0 => Cow::Owned(source[..index].to_owned()),
         _ => source,
     }
@@ -995,17 +995,15 @@ mod tests {
             row_count += 1;
             let (html, errors) = render_wikidot_preview(&percent_encoded);
             assert!(errors.is_empty(), "{percent_encoded:?}: {errors:#?}");
+            let img = concat!(
+                r#"<img src="srcset=&quot;https://example.test/%6a%61vascript%3aalert(1)&quot;" "#,
+                r#"alt="%6a%61vascript%3aalert(1)&quot;" class="image">"#,
+            )
+            .to_owned();
             let expected = if name == "image" {
-                concat!(
-                    r#"<img src="srcset="https://example.test/%6a%61vascript%3aalert(1)"" "#,
-                    r#"alt="%6a%61vascript%3aalert(1)"" class="image">"#,
-                )
-                .to_owned()
+                img
             } else {
-                wrap_v7_image(
-                    name,
-                    r##"<img src="#invalid-url" alt="" class="image">"##.to_owned(),
-                )
+                wrap_v7_image(name, img)
             };
             assert_eq!(html, expected, "{percent_encoded:?}");
             assert!(!html.contains("<a "), "{percent_encoded:?}: {html}");
@@ -2109,6 +2107,65 @@ mod tests {
         assert_eq!(
             render("[[[page|[[=image https://a.com/img.png]]]]]"),
             "<p>[[[page|</p><div class=\"image-container aligncenter\"><img src=\"https://a.com/img.png\" alt=\"img.png\" class=\"image\"></div><p>]]]</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_image_live_parity_for_srcset_backslash_unicode_ws_quoted_and_multiline() {
+        // #2734: srcset attribute quotes are escaped instead of breaking out of src/alt.
+        let (html, errors) =
+            render_wikidot_preview(r#"[[image srcset="https://example.test/a.png"]]"#);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            r#"<img src="srcset=&quot;https://example.test/a.png&quot;" alt="a.png&quot;" class="image">"#,
+        );
+
+        // #2721: backslashes normalize to forward slashes in src while default alt stays raw.
+        let (html, errors) =
+            render_wikidot_preview(r#"[[image https://example.com/a\b.png]]"#);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            r#"<img src="https://example.com/a/b.png" alt="a\b.png" class="image">"#,
+        );
+
+        // #2727: Unicode whitespace in image URL is percent-encoded instead of truncating src.
+        for (ws, encoded, alt_expected) in [
+            ('\u{0085}', "%C2%85", "alt\u{0085}x"),
+            ('\u{00a0}', "%C2%A0", "alt&#160;x"),
+            ('\u{3000}', "%E3%80%80", "alt\u{3000}x"),
+        ] {
+            let input =
+                format!("[[image https://example.com/a{ws}b.png alt=\"alt{ws}x\"]]");
+            let (html, errors) = render_wikidot_preview(&input);
+            assert!(errors.is_empty(), "{input:?}: {errors:#?}");
+            assert_eq!(
+                html,
+                format!(
+                    r#"<img src="https://example.com/a{encoded}b.png" alt="{alt_expected}" class="image">"#
+                ),
+                "{input:?}",
+            );
+        }
+
+        // #2728: quoted URL with space keeps escaped leading quote and splits on ASCII space.
+        let (html, errors) =
+            render_wikidot_preview(r#"[[image "https://example.com/a b.png"]]"#);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            r#"<img src="&quot;https://example.com/a" alt="a" class="image">"#,
+        );
+
+        // #2728: multiline image strips newlines in src and collapses newlines to spaces in alt.
+        let (html, errors) = render_wikidot_preview(
+            "[[image https://example.com/a.png\nwidth=\"100px\"\nalt=\"multi\"]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html,
+            r#"<img src="https://example.com/a.pngwidth=&quot;100px&quot;alt=&quot;multi&quot;" alt="a.png width=&quot;100px&quot; alt=&quot;multi&quot;" class="image">"#,
         );
     }
 }

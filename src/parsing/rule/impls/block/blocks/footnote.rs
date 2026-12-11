@@ -1777,6 +1777,21 @@ fn parse_footnote_block<'r, 't>(
     let title = arguments.get("title").map(|title| {
         if title_explicit_empty {
             Cow::Borrowed(crate::tree::WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER)
+        } else if parser.settings().layout.legacy() && title.contains(['\r', '\n']) {
+            let mut collapsed = String::with_capacity(title.len());
+            let mut prev_newline = false;
+            for ch in title.chars() {
+                if matches!(ch, '\r' | '\n') {
+                    if !prev_newline {
+                        collapsed.push(' ');
+                        prev_newline = true;
+                    }
+                } else {
+                    collapsed.push(ch);
+                    prev_newline = false;
+                }
+            }
+            Cow::Owned(collapsed)
         } else {
             title
         }
@@ -2391,6 +2406,18 @@ mod tests {
                 "<span style=\"white-space: pre-wrap;\">[[/footnote]]&#32;[[footnote]]</span>"
             ),
             "{unpaired_cross}",
+        );
+    }
+
+    #[test]
+    fn wikidot_footnoteblock_multiline_title_collapses_newline_to_space() {
+        let (html, errors) = render_wikidot(
+            "A[[footnote]]1[[/footnote]]\n\n[[footnoteblock title=\"Line1\nLine2\"]]",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            html.contains(r#"<div class="title">Line1 Line2</div>"#),
+            "{html}",
         );
     }
 }

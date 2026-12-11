@@ -665,7 +665,7 @@ mod tests {
             ),
             (
                 "[[ SIZE ]]spaced opener[[/ SIZE ]]",
-                "<p>[[ SIZE ]]spaced opener[<a href=\"/\">SIZE</a>]</p>",
+                "<p>[[ SIZE ]]spaced opener[<a href=\"/\">SIZE</a> ]</p>",
             ),
             (
                 "[[SIZE_]]scored variant[[/SIZE_]]",

@@ -5412,17 +5412,37 @@ fn lower_root_sequence<'t>(
             let scored_span_follows_horizontal_rule = effects.scored_span_opened_at_start
                 && paragraph_group.is_none()
                 && matches!(output.last(), Some(Element::HorizontalRule));
-            let scored_anchor_follows_footnote_block = effects
+            let scored_anchor_follows_footnote_block_ws_break = effects
                 .scored_anchor_opened_at_start
                 && paragraph_group.is_none()
                 && has_footnotes
                 && matches!(
-                    output.last(),
-                    Some(Element::FootnoteBlock {
-                        wikidot_inline_suffix: false,
-                        ..
-                    })
+                    output.as_slice(),
+                    [
+                        ..,
+                        Element::FootnoteBlock {
+                            wikidot_inline_suffix: true,
+                            wikidot_tail_attached: false,
+                            ..
+                        },
+                        Element::LineBreak,
+                    ]
                 );
+            if scored_anchor_follows_footnote_block_ws_break {
+                output.pop();
+            }
+            let scored_anchor_follows_footnote_block =
+                scored_anchor_follows_footnote_block_ws_break
+                    || (effects.scored_anchor_opened_at_start
+                        && paragraph_group.is_none()
+                        && has_footnotes
+                        && matches!(
+                            output.last(),
+                            Some(Element::FootnoteBlock {
+                                wikidot_inline_suffix: false,
+                                ..
+                            })
+                        ));
             let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
                 wrapped: is_centered_paragraph
                     || (!scored_anchor_empty_before_div

@@ -5876,4 +5876,123 @@ mod tests {
             assert_eq!(render(source), expected, "{id}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr167_nested_invalid_inner_table_closes_outer_parity() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        for (id, source, expected) in [
+            (
+                "i350-live-witness-nested-invalid-inner-table-closes-outer",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]\n",
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell_]]a[[/cell]]\n",
+                    "[[hcell]]b[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]\n",
+                    "[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>[[table]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[cell_]]a</td>\n",
+                    "<th>b</th>\n",
+                    "</tr>\n",
+                    "</table>",
+                    "<p>[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[/table]]</p>",
+                ),
+            ),
+            (
+                "i350-variation-nested-invalid-inner-table-trailing-line",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]\n",
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell_]]a[[/cell]]\n",
+                    "[[hcell]]b[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]\n",
+                    "[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]\n",
+                    "after",
+                ),
+                concat!(
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>[[table]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[cell_]]a</td>\n",
+                    "<th>b</th>\n",
+                    "</tr>\n",
+                    "</table>",
+                    "<p>[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[/table]]<br />\n",
+                    "after</p>",
+                ),
+            ),
+            (
+                "i350-control-valid-nested-table-still-nests",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]\n",
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[hcell]]b[[/hcell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]\n",
+                    "[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "<th>b</th>\n",
+                    "</tr>\n",
+                    "</table>\n",
+                    "</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{id}");
+        }
+    }
 }

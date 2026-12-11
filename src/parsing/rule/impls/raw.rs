@@ -166,6 +166,20 @@ fn wikidot_glued_angle_raw_at_double_at(bytes: &[u8], start: usize) -> Option<us
     None
 }
 
+fn wikidot_discarded_raw_in_pipe_cell(
+    bytes: &[u8],
+    opener_start: usize,
+    close_end: usize,
+) -> bool {
+    let preceded_by_pipes = opener_start >= 2
+        && bytes[opener_start - 1] == b'|'
+        && bytes[opener_start - 2] == b'|';
+    let followed_by_pipes = close_end + 1 < bytes.len()
+        && bytes[close_end] == b'|'
+        && bytes[close_end + 1] == b'|';
+    preceded_by_pipes || followed_by_pipes
+}
+
 fn wikidot_raw_has_preceding_content(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -326,7 +340,9 @@ fn try_consume_fn<'r, 't>(
                         let after_line = opener_start >= 2
                             && bytes[opener_start - 1] == b'\n'
                             && bytes[opener_start - 2] != b'\n';
-                        if after_line {
+                        if after_line
+                            || wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, k)
+                        {
                             return ok!(Element::Partial(
                                 PartialElement::WikidotEmptyInlineOwner
                             ));
@@ -763,6 +779,25 @@ fn try_consume_fn<'r, 't>(
                     && (saw_nested_raw_pair
                         || wikidot_double_at_body_contains_angle_raw(slice))
                 {
+                    if crossed_break {
+                        return finish_double_at_raw(
+                            parser,
+                            Element::Partial(PartialElement::WikidotEmptyInlineOwner),
+                        )
+                        .map(|mut success| {
+                            success.item =
+                                wikidot_fold_crossed_break_at_residue(success.item);
+                            success
+                        });
+                    }
+                    let bytes = parser.full_text().inner().as_bytes();
+                    let close_end = parser.current().span.start;
+                    if wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, close_end)
+                    {
+                        return ok!(Element::Partial(
+                            PartialElement::WikidotEmptyInlineOwner
+                        ));
+                    }
                     return ok!(Elements::None);
                 }
 
@@ -1437,6 +1472,92 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
             ),
         ] {
             assert_eq!(render(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr152_glued_angle_raw_and_pipe_cell_parity() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        for (id, source, expected) in [
+            (
+                "i287-live-witness-table-raw-angle-cell",
+                "||h1||h2||\n||theta||@@ @<delta>@ @@||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>h1</td>\n<td>h2</td>\n</tr>\n<tr>\n<td>theta</td>\n<td></td>\n</tr>\n</table>",
+            ),
+            (
+                "i287-table-middle-cell-raw-angle",
+                "||a||@@ @<x>@ @@||c||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td></td>\n<td>c</td>\n</tr>\n</table>",
+            ),
+            (
+                "i287-table-run3-glued-angle-cell",
+                "||h1||h2||\n||theta||@@@<delta>@@@||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>h1</td>\n<td>h2</td>\n</tr>\n<tr>\n<td>theta</td>\n<td></td>\n</tr>\n</table>",
+            ),
+            (
+                "i287-table-colspan-into-raw-angle-cell",
+                "||h1||h2||h3||\n||theta||||@@ @<delta>@ @@||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>h1</td>\n<td>h2</td>\n<td>h3</td>\n</tr>\n<tr>\n<td>theta</td>\n<td colspan=\"2\"></td>\n</tr>\n</table>",
+            ),
+            (
+                "i288-live-witness-glued-angle-crossline-raw",
+                "lead@@ @@<span>lead</span>@@ p3 \n@@ @@x@@ @@\n@@@@y@@@@",
+                "<p>lead <span style=\"white-space: pre-wrap;\">x</span> @@y</p>",
+            ),
+            (
+                "i288-glued-angle-crossline-next-line-text",
+                "lead@@ @@<span>a</span>@@ tail\n@@after",
+                "<p>lead after</p>",
+            ),
+            (
+                "ctrl-i287-empty-pipe-colspan",
+                "||h1||h2||\n||theta||||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>h1</td>\n<td>h2</td>\n</tr>\n<tr>\n<td>theta</td>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-i287-table-empty-at4-cell",
+                "||h1||h2||\n||theta||@@@@||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>h1</td>\n<td>h2</td>\n</tr>\n<tr>\n<td>theta</td>\n<td></td>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-i287-standalone-doubleat-angle",
+                "@@foo @<x>@ bar@@",
+                "",
+            ),
+            (
+                "ctrl-i288-same-line-glued-angle-no-closer",
+                "a@@ @@<span>x</span>@@",
+                "<p>a@@ @<span style=\"white-space: pre-wrap;\">span&gt;x&lt;/span</span>@</p>",
+            ),
+            (
+                "ctrl-i288-crossline-plain-raw",
+                "lead@@ body\n@@ next",
+                "<p>lead<span style=\"white-space: pre-wrap;\">&#32;body</span> next</p>",
+            ),
+            (
+                "ctrl-i288-between-lines-discard",
+                "@@>@@@\n@@foo @< >@ bar@@\n@@a >@ b@@",
+                "<p><span style=\"white-space: pre-wrap;\">&gt;</span>@<br />\n<br />\n<span style=\"white-space: pre-wrap;\">a&#32;&gt;@&#32;b</span></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{id}: {source:?}");
         }
     }
 }

@@ -1613,6 +1613,7 @@ where
             }
         }
         if found_div_close {
+            let after_first_close = after_alias.clone();
             while matches!(
                 after_alias.current().token,
                 Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
@@ -1621,6 +1622,7 @@ where
                     break;
                 }
             }
+            let mut saw_sibling_div = false;
             if after_alias.current().token == Token::LeftBlock
                 && let Ok(crate::parsing::rule::impls::block::BlockHeadName {
                     name: sibling_name,
@@ -1629,24 +1631,71 @@ where
                 }) = after_alias.get_block_name(false)
                 && (sibling_name.eq_ignore_ascii_case("div")
                     || sibling_name.eq_ignore_ascii_case("div_"))
-                && let Ok((_, mut sibling_body_start)) = after_alias
-                    .get_head_map_with_body_start_wikidot(&BLOCK_DIV, sibling_in_head)
             {
-                if sibling_body_start == BlockBodyStart::Inline
-                    && let Ok(next_start) =
-                        skip_trailing_head_space(&mut after_alias, sibling_body_start)
+                saw_sibling_div = true;
+                if let Ok((_, mut sibling_body_start)) = after_alias
+                    .get_head_map_with_body_start_wikidot(&BLOCK_DIV, sibling_in_head)
                 {
-                    sibling_body_start = next_start;
+                    if sibling_body_start == BlockBodyStart::Inline
+                        && let Ok(next_start) =
+                            skip_trailing_head_space(&mut after_alias, sibling_body_start)
+                    {
+                        sibling_body_start = next_start;
+                    }
+                    if sibling_body_start == BlockBodyStart::NextPhysicalLine
+                        && scan_wikidot_div_paired_scored_alias_head(
+                            &after_alias,
+                            sibling_body_start,
+                        )
+                        .is_none()
+                        && wikidot_div_body_end_ahead(&after_alias, &BLOCK_DIV)
+                    {
+                        parser.update(&after_alias);
+                        return Ok(Some(ScoredAliasDivHead::AbsorbSiblingDiv));
+                    }
                 }
-                if sibling_body_start == BlockBodyStart::NextPhysicalLine
-                    && scan_wikidot_div_paired_scored_alias_head(
-                        &after_alias,
-                        sibling_body_start,
-                    )
-                    .is_none()
-                    && wikidot_div_body_end_ahead(&after_alias, &BLOCK_DIV)
+            }
+            if !saw_sibling_div {
+                let mut close_tail = after_first_close;
+                let mut ended_at_newline = false;
+                loop {
+                    match close_tail.current().token {
+                        Token::Whitespace => {
+                            if close_tail.step().is_err() {
+                                break;
+                            }
+                        }
+                        Token::LineBreak | Token::ParagraphBreak => {
+                            if close_tail.step().is_ok() {
+                                ended_at_newline = true;
+                            }
+                            break;
+                        }
+                        Token::LeftBlockEnd => {
+                            let mut probe = close_tail.clone();
+                            if probe.get_end_block().is_ok_and(|end_name| {
+                                end_name.eq_ignore_ascii_case("div")
+                            }) {
+                                close_tail.update(&probe);
+                                continue;
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+                let has_closer_budget = if parser.in_wikidot_div_body() {
+                    parser
+                        .wikidot_block_pair_at_head_byte(opener_start)
+                        .is_some()
+                } else {
+                    true
+                };
+                if ended_at_newline
+                    && has_closer_budget
+                    && wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV)
                 {
-                    parser.update(&after_alias);
+                    parser.update(&close_tail);
                     return Ok(Some(ScoredAliasDivHead::AbsorbSiblingDiv));
                 }
             }
@@ -4168,6 +4217,88 @@ mod tests {
             let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
             let html = HtmlRender.render(&tree, &page_info, &settings).body;
             assert_eq!(html, expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr150_div_closer_budget_and_double_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let cases = [
+            (
+                "i280-live-witness-scored-div-anchor-double-close",
+                "[[div_ id=\"u-x1\"]]\n\n[[a_ href=\"http://example.com\"]]c\n[[/a]]\n[[/div]][[/div]]\nd\n[[/div]]",
+                "<div id=\"u-x1\">d</div>",
+            ),
+            (
+                "i280-scored-div-anchor-single-close-before-body",
+                "[[div_ class=\"box\"]]\n[[a_ href=\"http://example.com\"]]c[[/a]]\n[[/div]]\nbody\n[[/div]]",
+                "<div class=\"box\">body</div>",
+            ),
+            (
+                "ctrl-i280-refcorr123-nested-empty-div",
+                "[[div class=\"a\"]]\n[[div class=\"b\"]][[/div]]\n[[/div]]",
+                "<div class=\"a\"><div class=\"b\"></div></div>",
+            ),
+            (
+                "ctrl-i280-no-trailing-close-div",
+                "[[div_ id=\"u-x1\"]]\n\n[[a_ href=\"http://example.com\"]]c\n[[/a]]\n[[/div]][[/div]]\nd",
+                "<p>[[div_ id=&quot;u-x1&quot;]]<a href=\"http://example.com\">c</a>[[/div]][[/div]]<br />\nd</p>",
+            ),
+            (
+                "ctrl-i280-nested-scored-div-sufficient-closer-budget",
+                "[[div class=\"outer\"]]\n[[div_ id=\"u-x1\"]]\n[[a_ href=\"http://example.com\"]]c[[/a]]\n[[/div]]\nd\n[[/div]]\n[[/div]]",
+                "<div class=\"outer\"><div id=\"u-x1\">d</div></div>",
+            ),
+        ];
+        for (id, raw_source, expected) in cases {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{id}");
+        }
+
+        // Verify block_pairs accepts top-level #280 cases and pairs them with
+        // the downstream [[/div]], while rejecting the control with no trailing
+        // closer and preserving #244 nested-div protection.
+        for (id, raw_source, expected_pairs) in [
+            (
+                "i280-live-witness-scored-div-anchor-double-close",
+                "[[div_ id=\"u-x1\"]]\n\n[[a_ href=\"http://example.com\"]]c\n[[/a]]\n[[/div]][[/div]]\nd\n[[/div]]",
+                vec![(0usize, 80usize)],
+            ),
+            (
+                "i280-scored-div-anchor-single-close-before-body",
+                "[[div_ class=\"box\"]]\n[[a_ href=\"http://example.com\"]]c[[/a]]\n[[/div]]\nbody\n[[/div]]",
+                vec![(0usize, 75usize)],
+            ),
+            (
+                "ctrl-i280-no-trailing-close-div",
+                "[[div_ id=\"u-x1\"]]\n\n[[a_ href=\"http://example.com\"]]c\n[[/a]]\n[[/div]][[/div]]\nd",
+                vec![],
+            ),
+            (
+                "ctrl-i280-refcorr137-nested-div-dotall-span-anchor",
+                "[[div_ class=\"a\"]]\n[[div class=\"b\"]]\n[[span_ class=\"s\"]]x[[/span]]\n[[a_ href=\"/y\"]]y[[/a]]\n[[/div]]\n[[/div]]",
+                vec![(0usize, 91usize)],
+            ),
+        ] {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let pairs = crate::parsing::parser::block_pairs::compute_wikidot_block_pairs(
+                tokenization.tokens(),
+                &source,
+                &page_info,
+            );
+            let actual: Vec<(usize, usize)> = pairs
+                .pairs()
+                .iter()
+                .map(|pair| (pair.head_byte, pair.closer_byte))
+                .collect();
+            assert_eq!(actual, expected_pairs, "{id}");
         }
     }
 }

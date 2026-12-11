@@ -36,6 +36,7 @@ pub(crate) fn repair_wikidot_collapsible_placement<'t>(
     }
     if has_collapsible && source_has_nonempty_heading_collapsible(source) {
         visit_elements_mut(elements, flatten_nested_heading_label);
+        visit_elements_mut(elements, unwrap_heading_collapsible_list_follower_spans);
     }
     if has_collapsible {
         repair_footnote_shapes(elements, footnotes, has_footnote_block);
@@ -331,6 +332,59 @@ fn flatten_nested_heading_label<'t>(elements: &mut Vec<Element<'t>>) {
         };
         if let Some(replacement) = replacement {
             header.elements_mut()[0] = replacement;
+        }
+    }
+}
+
+#[allow(clippy::ptr_arg)]
+fn unwrap_heading_collapsible_list_follower_spans<'t>(elements: &mut Vec<Element<'t>>) {
+    for index in 3..elements.len() {
+        let preceded_by_heading_collapsible_body = matches!(
+            &elements[index - 3],
+            Element::Container(header) if matches!(header.ctype(), ContainerType::Header(_))
+        ) && matches!(
+            &elements[index - 2],
+            Element::WikidotBlockFrame { attributes, .. }
+                if attributes
+                    .get()
+                    .get("class")
+                    .is_some_and(|class| class.as_ref() == "collapsible-block")
+        ) && matches!(
+            &elements[index - 1],
+            Element::Container(paragraph)
+                if paragraph.ctype() == ContainerType::Paragraph
+                    && matches!(
+                        paragraph.elements(),
+                        [Element::Container(span)]
+                            if span.ctype() == ContainerType::Span
+                                && span.attributes().is_effectively_empty()
+                    )
+        );
+        if preceded_by_heading_collapsible_body
+            && let Element::List { items, .. } = &mut elements[index]
+        {
+            unwrap_leaked_heading_span_in_list_items(items);
+        }
+    }
+}
+
+fn unwrap_leaked_heading_span_in_list_items<'t>(items: &mut [ListItem<'t>]) {
+    for item in items {
+        match item {
+            ListItem::Elements { elements, .. } => {
+                if let [Element::Container(span)] = elements.as_mut_slice()
+                    && span.ctype() == ContainerType::Span
+                    && span.attributes().is_effectively_empty()
+                {
+                    let inner = std::mem::take(span.elements_mut());
+                    *elements = inner;
+                }
+            }
+            ListItem::SubList { element } => {
+                if let Element::List { items, .. } = element.as_mut() {
+                    unwrap_leaked_heading_span_in_list_items(items);
+                }
+            }
         }
     }
 }
@@ -1148,5 +1202,52 @@ fn push_into_empty_collapsible_content<'t>(
             false
         }
         _ => false,
+    }
+}
+
+#[cfg(all(test, feature = "html"))]
+mod tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render_wikidot(raw_source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = raw_source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn heading_collapsible_list_followers_do_not_leak_heading_span() {
+        let bullet = render_wikidot("+ [[collapsible]]x[[/collapsible]]\n* i");
+        assert!(
+            bullet.ends_with("<p><span>x</span></p><ul>\n<li>i</li>\n</ul>"),
+            "{bullet}"
+        );
+
+        let ordered = render_wikidot("+ [[collapsible]]x[[/collapsible]]\n# i");
+        assert!(
+            ordered.ends_with("<p><span>x</span></p><ol>\n<li>i</li>\n</ol>"),
+            "{ordered}"
+        );
+
+        let multi = render_wikidot("+ [[collapsible]]x[[/collapsible]]\n* i\n* j");
+        assert!(
+            multi.ends_with("<p><span>x</span></p><ul>\n<li>i</li>\n<li>j</li>\n</ul>"),
+            "{multi}"
+        );
+
+        let explicit_span =
+            render_wikidot("+ [[collapsible]]x[[/collapsible]]\n* [[span]]i[[/span]]");
+        assert!(
+            explicit_span
+                .ends_with("<p><span>x</span></p><ul>\n<li><span>i</span></li>\n</ul>"),
+            "{explicit_span}"
+        );
     }
 }

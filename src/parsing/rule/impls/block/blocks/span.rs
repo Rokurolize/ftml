@@ -299,6 +299,35 @@ fn parse_fn<'r, 't>(
         {
             parser.step()?;
         }
+        if flag_score {
+            let starts_with_blank_line = parser.current().token == Token::ParagraphBreak
+                || (parser.current().token == Token::Whitespace
+                    && parser
+                        .look_ahead(0)
+                        .is_some_and(|token| token.token == Token::ParagraphBreak));
+            if starts_with_blank_line {
+                loop {
+                    if parser.current().token == Token::Whitespace
+                        && parser.look_ahead(0).is_some_and(|token| {
+                            matches!(
+                                token.token,
+                                Token::LineBreak | Token::ParagraphBreak
+                            )
+                        })
+                    {
+                        parser.step()?;
+                    }
+                    if matches!(
+                        parser.current().token,
+                        Token::LineBreak | Token::ParagraphBreak
+                    ) {
+                        parser.step()?;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
         if !post_footnoteblock_close {
             parser.enter_wikidot_span_body(flag_score);
         }
@@ -986,5 +1015,39 @@ mod tests {
             render("foo \n[[span_ class=\"sc\"]]bar[[/span]]"),
             "foo <span class=\"sc\">bar</span>",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr159_score_span_inside_size() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i303-live-witness-raw-size-span-scored-ol",
+                "@@ @<lead>@ @@  \n\n[[size 1.2em]] \n[[span_]]\n\nb\n[[/span]]\n[[/size]]  \n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]",
+                "<span style=\"font-size:1.2em;\"><span>b</span></span><ol>\n<li>a</li>\n</ol>",
+            ),
+            (
+                "i303-probe-size-span-scored-ol-no-lead",
+                "[[size 1.2em]] \n[[span_]]\n\nb\n[[/span]]\n[[/size]]  \n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]",
+                "<span style=\"font-size:1.2em;\"><span>b</span></span><ol>\n<li>a</li>\n</ol>",
+            ),
+            (
+                "ctrl-i303-probe-raw-size-span-no-list",
+                "@@ @<lead>@ @@  \n\n[[size 1.2em]] \n[[span_]]\n\nb\n[[/span]]\n[[/size]]",
+                "<p><span style=\"font-size:1.2em;\"><span>b</span></span></p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
     }
 }

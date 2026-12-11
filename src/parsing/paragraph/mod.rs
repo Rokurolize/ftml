@@ -3030,4 +3030,21 @@ mod tests {
             "<table>\n<tr>\n<td>lead<br />\n<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
         );
     }
+
+    #[test]
+    fn wikidot_scored_explicit_list_after_blank_size_opener_does_not_emit_leading_paragraph()
+     {
+        assert_eq!(
+            render_wikidot_allowing_errors(
+                "[[size 120%]]\n\n[[ol_]]\n[[li]] \ny\n\n[[li]]a[[/li]]\n[[/ol]] [[/size]]",
+            ),
+            "<ol>\n<li><span style=\"font-size:120%;\"><br />\ny<br />\n<br /></span>\n<p><span style=\"font-size:120%;\">[[li]]a</span></p>\n</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[size 120%]]\n\n[[ol_]]\n[[li]] \ny\n\na[[/li]]\n[[/ol]] [[/size]]",
+            ),
+            "<ol>\n<li><span style=\"font-size:120%;\"><br />\ny<br />\n<br /></span>\n<p><span style=\"font-size:120%;\">a</span></p>\n</li>\n</ol>",
+        );
+    }
 }

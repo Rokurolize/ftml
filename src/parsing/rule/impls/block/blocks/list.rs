@@ -953,13 +953,22 @@ fn parse_list_block_impl<'r, 't>(
         }
     }
 
-    if wikidot && flag_score {
+    let restored_literal_li_tail = if wikidot && flag_score {
         restore_wikidot_pipe_table_swallowed_literal_li_tail(
             &mut items,
             &parser.full_text().inner()[opener_start..list_end],
             content_follows,
-        );
-    }
+        )
+    } else {
+        false
+    };
+    let mid_list_table_unclosed = if wikidot {
+        crate::parsing::rule::impls::table::wikidot_mid_list_swallow_on_list_close(
+            parser, list_end,
+        )? && !restored_literal_li_tail
+    } else {
+        false
+    };
 
     let mut element = Element::List {
         ltype: list_type,
@@ -967,7 +976,7 @@ fn parse_list_block_impl<'r, 't>(
         attributes,
         wikidot_explicit_block: parser.settings().layout.legacy(),
         wikidot_marker_head_spawn: false,
-        wikidot_unclosed: false,
+        wikidot_unclosed: mid_list_table_unclosed,
     };
     if never_close_unclosed
         && let Element::List {
@@ -2890,23 +2899,23 @@ fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
     items: &mut [ListItem<'t>],
     list_source: &str,
     content_follows: bool,
-) {
+) -> bool {
     let Some(ListItem::Elements {
         elements: item_elements,
         ..
     }) = items.last_mut()
     else {
-        return;
+        return false;
     };
     if !matches!(
         item_elements.last(),
         Some(Element::Table(table)) if table.table_type == TableType::Simple
     ) {
-        return;
+        return false;
     }
     let lower = list_source.to_ascii_lowercase();
     let Some(close_pos) = lower.rfind("[[/li]]") else {
-        return;
+        return false;
     };
     let before_close = list_source[..close_pos].trim_end_matches([' ', '\t', '\r', '\n']);
     let last_line_before = before_close.rsplit('\n').next().unwrap_or("").trim();
@@ -2914,7 +2923,7 @@ fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
         && last_line_before.starts_with("||")
         && last_line_before.ends_with("||"))
     {
-        return;
+        return false;
     }
     let mut tail =
         list_source[close_pos + "[[/li]]".len()..].trim_matches([' ', '\t', '\r', '\n']);
@@ -2923,21 +2932,21 @@ fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
         tail = tail[..tail.len() - 7].trim_end_matches([' ', '\t', '\r', '\n']);
     }
     if tail.is_empty() {
-        return;
+        return false;
     }
     let tail_lower = tail.to_ascii_lowercase();
     let Some(after_li) = tail_lower.strip_prefix("[[li") else {
-        return;
+        return false;
     };
     let Some(&next_byte) = after_li.as_bytes().first() else {
-        return;
+        return false;
     };
     if !matches!(next_byte, b']' | b'_' | b' ' | b'\t') {
-        return;
+        return false;
     }
     let is_scored_li = next_byte == b'_';
     if !is_scored_li && tail_lower.contains("[[/li]]") {
-        return;
+        return false;
     }
     let mut tail_elements = Vec::new();
     for (line_idx, line) in tail.split('\n').enumerate() {
@@ -2950,7 +2959,7 @@ fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
         }
     }
     if tail_elements.is_empty() {
-        return;
+        return false;
     }
     if content_follows {
         item_elements.push(Element::Container(Container::new(
@@ -2961,6 +2970,7 @@ fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
     } else {
         item_elements.extend(tail_elements);
     }
+    true
 }
 
 fn reconcile_wikidot_nested_scored_literal_li_close<'t>(

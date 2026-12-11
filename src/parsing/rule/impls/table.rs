@@ -570,8 +570,16 @@ fn finish_simple_table<'r, 't>(
     ok!(false; table, errors)
 }
 
+#[derive(Clone, Copy)]
+struct WikidotMidListSwallow {
+    source_len: usize,
+    close_byte: usize,
+    close_end: usize,
+    remaining_enclosing: usize,
+}
+
 thread_local! {
-    static WIKIDOT_MID_LIST_SWALLOW_END: std::cell::Cell<Option<(usize, usize)>> =
+    static WIKIDOT_MID_LIST_SWALLOW: std::cell::Cell<Option<WikidotMidListSwallow>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -683,19 +691,62 @@ fn swallow_wikidot_mid_list_table_tail(
     else {
         return Ok(());
     };
-    if enclosing_lists_closed > 0 {
-        return Ok(());
-    }
-    while parser.current().token != Token::InputEnd
-        && parser.current().span.start < close_byte
-    {
-        parser.step()?;
+    if enclosing_lists_closed == 0 {
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < close_byte
+        {
+            parser.step()?;
+        }
     }
     let source_len = parser.full_text().inner().len();
-    WIKIDOT_MID_LIST_SWALLOW_END.with(|cell| {
-        cell.set(Some((source_len, close_end)));
+    WIKIDOT_MID_LIST_SWALLOW.with(|cell| {
+        cell.set(Some(WikidotMidListSwallow {
+            source_len,
+            close_byte,
+            close_end,
+            remaining_enclosing: enclosing_lists_closed,
+        }));
     });
     Ok(())
+}
+
+pub(crate) fn wikidot_mid_list_swallow_on_list_close(
+    parser: &mut Parser<'_, '_>,
+    list_end: usize,
+) -> Result<bool, ParseError> {
+    if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
+        return Ok(false);
+    }
+    let source_len = parser.full_text().inner().len();
+    let Some(mut state) = WIKIDOT_MID_LIST_SWALLOW.with(|cell| cell.get()) else {
+        return Ok(false);
+    };
+    if state.source_len != source_len {
+        return Ok(false);
+    }
+    if state.remaining_enclosing > 0 {
+        if list_end > state.close_byte || parser.current().span.start > state.close_byte {
+            return Ok(false);
+        }
+        state.remaining_enclosing -= 1;
+        WIKIDOT_MID_LIST_SWALLOW.with(|cell| {
+            cell.set(Some(state));
+        });
+        if state.remaining_enclosing == 0 {
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < state.close_byte
+            {
+                parser.step()?;
+            }
+        }
+        return Ok(true);
+    }
+    let source = parser.full_text().inner();
+    let matches_close = list_end >= state.close_end
+        && source[state.close_end..list_end]
+            .bytes()
+            .all(|b| b == b' ' || b == b'\t' || b == b'\r');
+    Ok(matches_close)
 }
 
 fn finish_simple_table_then<'r, 't>(
@@ -2604,11 +2655,12 @@ pub(crate) fn wikidot_spill_closer_drops_post_list_break(
     let source = parser.full_text().inner();
     let source_len = source.len();
     let current_start = parser.current().span.start;
-    if WIKIDOT_MID_LIST_SWALLOW_END.with(|cell| {
-        if let Some((len, close_end)) = cell.get()
-            && len == source_len
-            && current_start >= close_end
-            && source[close_end..current_start]
+    if WIKIDOT_MID_LIST_SWALLOW.with(|cell| {
+        if let Some(state) = cell.get()
+            && state.source_len == source_len
+            && state.remaining_enclosing == 0
+            && current_start >= state.close_end
+            && source[state.close_end..current_start]
                 .bytes()
                 .all(|b| b == b' ' || b == b'\t' || b == b'\r')
         {
@@ -3625,7 +3677,12 @@ mod tests {
             (
                 "i221-table-mid-li",
                 "[[ul]]\n[[li]]|| a || b ||[[/li]]\n[[li]]lead\n|| c || d ||[[/li]]\n[[li]]after[[/li]]\n[[/ul]]",
-                "<ul>\n<li>|| a || b ||</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table></li>\n</ul>",
+                "<ul>\n<li>|| a || b ||</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>\n",
+            ),
+            (
+                "ctrl-nested-outer-mid-li",
+                "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| 1 || 2 ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]",
+                "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</table>\n\n\n",
             ),
             (
                 "i221-ctrl-p13-end-li",

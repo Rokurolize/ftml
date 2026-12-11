@@ -287,54 +287,143 @@ fn trim_inter_row_gap(tail: &mut Vec<Element<'_>>) {
     }
 }
 
-fn is_trailing_invalid_row_tail(tail: &[Element<'_>]) -> bool {
-    let mut lead = String::new();
-    let mut lead_end = 0;
-    for element in tail {
-        if let Element::Text(piece) = element {
-            lead.push_str(piece);
-            lead_end += 1;
-        } else {
-            break;
+const WIKIDOT_ROW_TRIM_CHARS: &[char] = &[' ', '\t', '\n', '\r', '\0', '\x0B'];
+
+fn flatten_trailing_tail_text(elements: &[Element<'_>], out: &mut String) {
+    for element in elements {
+        match element {
+            Element::Text(piece) => out.push_str(piece),
+            Element::LineBreak => out.push('\n'),
+            Element::Container(container) => {
+                flatten_trailing_tail_text(container.elements(), out);
+            }
+            _ => out.push('x'),
         }
     }
-    let lead_trimmed = lead.trim_start_matches([' ', '\t', '\n', '\r']);
-    if lead_trimmed.len() < 8 || !lead_trimmed[..5].eq_ignore_ascii_case("[[row") {
-        return false;
+}
+
+fn find_invalid_row_opener(text: &str, mut from: usize) -> Option<(usize, usize)> {
+    while let Some(rel) = find_ignore_ascii_case(&text[from..], "[[row") {
+        let start = from + rel;
+        let after_row = &text[start + 5..];
+        if let Some(&first) = after_row.as_bytes().first()
+            && !first.is_ascii_whitespace()
+            && first != b']'
+            && let Some(close_pos) = after_row.find(']')
+            && after_row[close_pos..].starts_with("]]")
+        {
+            return Some((start, start + 5 + close_pos + 2));
+        }
+        from = start + 5;
     }
-    let after_row = &lead_trimmed[5..];
-    let first = after_row.as_bytes()[0];
-    if first.is_ascii_whitespace() || first == b']' {
-        return false;
+    None
+}
+
+fn find_cell_opener(text: &str, mut from: usize) -> Option<(usize, usize)> {
+    while from < text.len() {
+        let next_cell = find_ignore_ascii_case(&text[from..], "[[cell").map(|r| (r, 6));
+        let next_hcell = find_ignore_ascii_case(&text[from..], "[[hcell").map(|r| (r, 7));
+        let (rel, prefix_len) = match (next_cell, next_hcell) {
+            (Some(a), Some(b)) => {
+                if a.0 <= b.0 {
+                    a
+                } else {
+                    b
+                }
+            }
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => return None,
+        };
+        let start = from + rel;
+        let after_name = &text[start + prefix_len..];
+        if after_name.starts_with("]]") {
+            return Some((start, start + prefix_len + 2));
+        }
+        if after_name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_whitespace)
+            && let Some(close_pos) = after_name.find(']')
+            && after_name[close_pos..].starts_with("]]")
+        {
+            return Some((start, start + prefix_len + close_pos + 2));
+        }
+        from = start + prefix_len;
     }
-    let Some(close_pos) = after_row.find(']') else {
+    None
+}
+
+fn find_cell_closer(text: &str, from: usize) -> Option<(usize, usize)> {
+    let next_cell = find_ignore_ascii_case(&text[from..], "[[/cell]]").map(|r| (r, 9));
+    let next_hcell = find_ignore_ascii_case(&text[from..], "[[/hcell]]").map(|r| (r, 10));
+    let (rel, len) = match (next_cell, next_hcell) {
+        (Some(a), Some(b)) => {
+            if a.0 <= b.0 {
+                a
+            } else {
+                b
+            }
+        }
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    Some((from + rel, from + rel + len))
+}
+
+fn is_valid_trailing_row_body(body: &str) -> bool {
+    let mut cursor = 0usize;
+    let mut first_cell_start: Option<usize> = None;
+    let mut last_cell_end = 0usize;
+    while let Some((open_start, body_start)) = find_cell_opener(body, cursor) {
+        let Some((_, close_end)) = find_cell_closer(body, body_start) else {
+            break;
+        };
+        if first_cell_start.is_none() {
+            first_cell_start = Some(open_start);
+        }
+        last_cell_end = close_end;
+        cursor = close_end;
+    }
+    let Some(first_start) = first_cell_start else {
         return false;
     };
-    if !after_row[close_pos..].starts_with("]]") {
+    if !body[..first_start]
+        .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+        .is_empty()
+    {
         return false;
     }
-    let after_opener_end = close_pos + 2;
+    body[last_cell_end..]
+        .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+        .is_empty()
+}
 
-    if lead_end == tail.len() {
-        let rest =
-            after_row[after_opener_end..].trim_end_matches([' ', '\t', '\n', '\r']);
-        return rest.len() >= 8
-            && rest[rest.len() - 8..].eq_ignore_ascii_case("[[/row]]");
-    }
-
-    let mut end_start = tail.len();
-    while end_start > lead_end && matches!(tail[end_start - 1], Element::Text(_)) {
-        end_start -= 1;
-    }
-    let mut end = String::new();
-    for element in &tail[end_start..] {
-        if let Element::Text(piece) = element {
-            end.push_str(piece);
+fn is_trailing_invalid_row_tail(tail: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    flatten_trailing_tail_text(tail, &mut text);
+    let mut cursor = 0usize;
+    let mut matched_any = false;
+    while let Some((open_start, body_start)) = find_invalid_row_opener(&text, cursor) {
+        let Some(close_rel) = find_ignore_ascii_case(&text[body_start..], "[[/row]]")
+        else {
+            break;
+        };
+        if !text[cursor..open_start]
+            .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+            .is_empty()
+            || !is_valid_trailing_row_body(&text[body_start..body_start + close_rel])
+        {
+            return false;
         }
+        matched_any = true;
+        cursor = body_start + close_rel + 8;
     }
-    let end_trimmed = end.trim_end_matches([' ', '\t', '\n', '\r']);
-    end_trimmed.len() >= 8
-        && end_trimmed[end_trimmed.len() - 8..].eq_ignore_ascii_case("[[/row]]")
+    matched_any
+        && text[cursor..]
+            .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+            .is_empty()
 }
 
 fn rescue_straddle_tail<'t>(
@@ -1887,6 +1976,30 @@ fn parse_table_inner<'r, 't>(
     };
     let element = Element::Table(table);
     let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_TABLE);
+    if legacy
+        && !fused_close
+        && post_table_ejected.is_empty()
+        && !parser.in_wikidot_single_line_content()
+        && !parser.in_wikidot_simple_table_cell()
+        && parser.native_blockquote_depth().is_none()
+        && !parser.in_wikidot_div_body()
+        && parser.body_end_boundary_depth() == 0
+        && parser.current().token == Token::Whitespace
+        && parser
+            .look_ahead(0)
+            .is_some_and(|next| next.token == Token::LineBreak)
+        && parser.look_ahead(1).is_some_and(|next| {
+            !matches!(
+                next.token,
+                Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
+            )
+        })
+        && let Some((paragraph, mut tail_errors)) =
+            consume_wikidot_post_table_spaced_paragraph(parser)
+    {
+        post_table_ejected.push(paragraph);
+        errors.append(&mut tail_errors);
+    }
     if residuals.is_empty() && foster.is_empty() && post_table_ejected.is_empty() {
         if fused_close {
             ok!(false; vec![element, text!("]")], errors)
@@ -1923,6 +2036,77 @@ fn parse_table_inner<'r, 't>(
         elements.extend(post_table_ejected);
         ok!(false; Elements::Multiple(elements), errors)
     }
+}
+
+#[inline(never)]
+fn consume_wikidot_post_table_spaced_paragraph<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<(Element<'t>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    thread_local! {
+        static IN_SPACED_TAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if IN_SPACED_TAIL.with(std::cell::Cell::get) {
+        return None;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            IN_SPACED_TAIL.with(|flag| flag.set(false));
+        }
+    }
+    IN_SPACED_TAIL.with(|flag| flag.set(true));
+    let _guard = Guard;
+
+    let mut tail_probe = parser.clone();
+    tail_probe.step().ok()?;
+    tail_probe.step().ok()?;
+
+    let mut tail_wrap = ParserWrap::new(&mut tail_probe, AcceptsPartial::None);
+    let mut elements = vec![Element::LineBreak];
+    let mut errors = Vec::new();
+    let mut saw_content = false;
+    while !matches!(
+        tail_wrap.current().token,
+        Token::ParagraphBreak | Token::InputEnd
+    ) {
+        if tail_wrap.current().token == Token::LineBreak {
+            elements.push(Element::LineBreak);
+            if tail_wrap.step().is_err() {
+                break;
+            }
+            continue;
+        }
+        let before = tail_wrap.current().span.start;
+        let Ok(parsed) = crate::parsing::consume::consume(&mut tail_wrap) else {
+            return None;
+        };
+        let (items, mut item_errors, paragraph_safe) = parsed.into();
+        if !paragraph_safe {
+            return None;
+        }
+        if tail_wrap.current().span.start == before {
+            return None;
+        }
+        errors.append(&mut item_errors);
+        elements.extend(items);
+        saw_content = true;
+    }
+    if !saw_content {
+        return None;
+    }
+    drop(tail_wrap);
+    parser.update(&tail_probe);
+    Some((
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        )),
+        errors,
+    ))
 }
 
 fn stripslashes<'t>(value: &'t str) -> Cow<'t, str> {
@@ -2046,14 +2230,22 @@ where
                     nested_table_depth += 1;
                 } else if nested_table_depth == 0 && name.eq_ignore_ascii_case("row") {
                     let row_start = scan.current().span.start;
-                    if !saw_first_row {
-                        if !full_source[body_start_byte..row_start].trim().is_empty() {
-                            return None;
-                        }
+                    let leading_is_empty =
+                        full_source[body_start_byte..row_start].trim().is_empty();
+                    if !saw_first_row && leading_is_empty {
                         saw_first_row = true;
                     } else {
                         let skipped_trimmed = full_source[body_start_byte..row_start]
-                            .trim_end_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
+                            .trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+                        if !saw_first_row
+                            && (!skipped_trimmed
+                                .trim_start_matches(WIKIDOT_ROW_TRIM_CHARS)
+                                .starts_with("[[")
+                                || !skipped_trimmed.ends_with("]]"))
+                        {
+                            return None;
+                        }
+                        saw_first_row = true;
                         if skipped_trimmed.ends_with("]]") {
                             let skipped_end = body_start_byte + skipped_trimmed.len();
                             let gap_has_newline = full_source[skipped_end..row_start]
@@ -4674,5 +4866,187 @@ mod tests {
                 "</table>",
             ),
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr156_trailing_and_leading_scored_row_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |raw_source: &str| {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i301-live-witness-trailing-scored-row-unclosed-cell",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row_]]\n",
+                    "[[cell]]b\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<p>[[table]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[cell]]a[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[row_]]<br />\n",
+                    "[[cell]]b<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[/table]]</p>",
+                ),
+            ),
+            (
+                "i301-trailing-scored-row-plain-text",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row_]]\n",
+                    "plain\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<p>[[table]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[cell]]a[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[row_]]<br />\n",
+                    "plain<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[/table]]</p>",
+                ),
+            ),
+            (
+                "i301-trailing-scored-row-closed-then-unclosed-cell",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row_]]\n",
+                    "[[cell]]b[[/cell]]\n",
+                    "[[cell]]c\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<p>[[table]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[cell]]a[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[row_]]<br />\n",
+                    "[[cell]]b[[/cell]]<br />\n",
+                    "[[cell]]c<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[/table]]</p>",
+                ),
+            ),
+            (
+                "ctrl-i301-valid-trailing-scored-row-still-hoists",
+                concat!(
+                    "[[table]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[row_]]\n",
+                    "[[cell]]b[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "[[row_]]<br />\n",
+                    "[[cell]]b[[/cell]]<br />\n",
+                    "[[/row]]\n",
+                    "<table>\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "i302-live-witness-leading-scored-row-table-spaces",
+                concat!(
+                    "[[table class=\"t\"]]\n",
+                    "[[row_]]\n",
+                    "lead\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]   \n",
+                    "[[table_]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<table class=\"t\">\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                    "<p><br />\n",
+                    "[[table_]]<br />\n",
+                    "[[/table]]</p>",
+                ),
+            ),
+            (
+                "i302-leading-scored-row-attributed-table-standalone",
+                concat!(
+                    "[[table class=\"t\"]]\n",
+                    "[[row_]]\n",
+                    "lead\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<table class=\"t\">\n",
+                    "<tr>\n",
+                    "<td>a</td>\n",
+                    "</tr>\n",
+                    "</table>",
+                ),
+            ),
+            (
+                "ctrl-i302-attributeless-table-leading-scored-row-stays-literal",
+                concat!(
+                    "[[table]]\n",
+                    "[[row_]]\n",
+                    "lead\n",
+                    "[[/row]]\n",
+                    "[[row]]\n",
+                    "[[cell]]a[[/cell]]\n",
+                    "[[/row]]\n",
+                    "[[/table]]",
+                ),
+                concat!(
+                    "<p>[[table]]<br />\n",
+                    "[[row_]]<br />\n",
+                    "lead<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[row]]<br />\n",
+                    "[[cell]]a[[/cell]]<br />\n",
+                    "[[/row]]<br />\n",
+                    "[[/table]]</p>",
+                ),
+            ),
+        ];
+
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), expected, "{id}");
+        }
     }
 }

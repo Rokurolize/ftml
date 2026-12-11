@@ -30,6 +30,7 @@ const MAX_ACTIVE_INLINE_SCOPES: usize = 101;
 pub(super) const WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE: &str =
     "data-ftml-score-span-own-line";
 const WIKIDOT_RETAIN_EMPTY_SPAN_MARKER: &str = "data-ftml-retain-empty-span";
+const WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER: &str = "data-ftml-preserve-trailing-space";
 pub(super) const WIKIDOT_SCORE_ANCHOR_ATTRIBUTE: &str = "data-ftml-score-anchor";
 pub(super) const WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE: &str =
     "data-ftml-score-anchor-own-line";
@@ -254,6 +255,7 @@ struct ActiveScopes<'t> {
     drop_empty_inline_owner_paragraph: bool,
     hoist_trailing_space_at_end: bool,
     hoisted_trailing_space_out: bool,
+    preserved_trailing_space_in_inline: bool,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -5276,9 +5278,13 @@ fn lower_root_sequence<'t>(
             if !joins_previous {
                 flush_paragraph_group(&mut output, &mut paragraph_group, false);
             }
+            let scored_span_follows_horizontal_rule = effects.scored_span_opened_at_start
+                && paragraph_group.is_none()
+                && matches!(output.last(), Some(Element::HorizontalRule));
             let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
                 wrapped: is_centered_paragraph
                     || (!scored_anchor_empty_before_div
+                        && !scored_span_follows_horizontal_rule
                         && !empty_footnote_tail_bare
                         && !collapsible_heading_tail
                         && !tail_break
@@ -6741,20 +6747,32 @@ fn lower_sequence<'t>(
                 );
                 let hoisted_trailing_space =
                     matches!(output.last(), Some(Element::Text(text)) if text == " ");
-                let (last_is_space, rest_ends_with_space) = match output.split_last() {
-                    Some((Element::Text(text), rest)) if text == " " => {
-                        (true, elements_end_with_space(rest))
-                    }
-                    _ => (false, false),
-                };
+                let (last_is_space, rest_ends_with_space, rest_has_content) =
+                    match output.split_last() {
+                        Some((Element::Text(text), rest)) if text == " " => (
+                            true,
+                            elements_end_with_space(rest),
+                            rest.iter().any(element_has_real_content),
+                        ),
+                        _ => (false, false, false),
+                    };
+                let keep_empty_space_in_inline = source.peek().is_none()
+                    && rest_has_content
+                    && active
+                        .istack
+                        .iter()
+                        .any(|entry| matches!(entry, IstEntry::Inline { .. }));
                 let keep_empty_space = empty
                     && last_is_space
                     && !next_starts_with_space
-                    && !matches!(
+                    && !rest_ends_with_space
+                    && (!matches!(
                         source.peek(),
                         None | Some(Element::LineBreak | Element::LineBreaks(_))
-                    )
-                    && !rest_ends_with_space;
+                    ) || keep_empty_space_in_inline);
+                if keep_empty_space && keep_empty_space_in_inline {
+                    active.preserved_trailing_space_in_inline = true;
+                }
                 if !keep_empty_space {
                     trim_trailing_space(&mut output);
                 }
@@ -6975,21 +6993,33 @@ fn lower_sequence<'t>(
                 && sequence_ends_with_space(&output, &run);
             let hoisted_trailing_space =
                 matches!(output.last(), Some(Element::Text(text)) if text == " ");
-            let (last_is_space, rest_ends_with_space) = match output.split_last() {
-                Some((Element::Text(text), rest)) if text == " " => {
-                    (true, elements_end_with_space(rest))
-                }
-                _ => (false, false),
-            };
+            let (last_is_space, rest_ends_with_space, rest_has_content) =
+                match output.split_last() {
+                    Some((Element::Text(text), rest)) if text == " " => (
+                        true,
+                        elements_end_with_space(rest),
+                        rest.iter().any(element_has_real_content),
+                    ),
+                    _ => (false, false, false),
+                };
+            let keep_empty_space_in_inline = source.peek().is_none()
+                && rest_has_content
+                && active
+                    .istack
+                    .iter()
+                    .any(|entry| matches!(entry, IstEntry::Inline { .. }));
             let keep_empty_space = empty
                 && !scored
                 && last_is_space
                 && !next_starts_with_space
-                && !matches!(
+                && !rest_ends_with_space
+                && (!matches!(
                     source.peek(),
                     None | Some(Element::LineBreak | Element::LineBreaks(_))
-                )
-                && !rest_ends_with_space;
+                ) || keep_empty_space_in_inline);
+            if keep_empty_space && keep_empty_space_in_inline {
+                active.preserved_trailing_space_in_inline = true;
+            }
             let retain_empty_span = empty_id_attributes.is_some();
             if empty
                 && !scored
@@ -7194,6 +7224,8 @@ fn lower_sequence<'t>(
                 && matches!(source.peek(), Some(Element::Footnote(_)))
                 && sequence_starts_with_repeated_list_marker(&output, &run)
                 && sequence_ends_with_space(&output, &run);
+            let hoisted_trailing_space =
+                matches!(output.last(), Some(Element::Text(text)) if text == " ");
             let scope_materialized =
                 resolved.is_some_and(|position| active.scope_has_content(position));
             let current = *ordinal;
@@ -7228,7 +7260,7 @@ fn lower_sequence<'t>(
                     active.commit_close_no_reopen(position);
                     active.pop_istack_through_anchor();
                 }
-                if (trailing_space || trailing_break)
+                if (trailing_space || hoisted_trailing_space || trailing_break)
                     && !next_starts_with_space
                     && !matches!(
                         source.peek(),
@@ -7236,10 +7268,13 @@ fn lower_sequence<'t>(
                     )
                     && !empty
                     && !scored
-                    && source.peek().is_some()
                     && (!trailing_break || !saw_block || saw_table_block)
                 {
-                    output.push(text!(" "));
+                    if source.peek().is_some() {
+                        output.push(text!(" "));
+                    } else if !trailing_break && active.hoist_trailing_space_at_end {
+                        active.hoisted_trailing_space_out = true;
+                    }
                 }
                 if scored {
                     effects.scored_span_closed = true;
@@ -7504,6 +7539,9 @@ fn lower_sequence<'t>(
                         }
                         continue;
                     }
+                }
+                if nested_active.preserved_trailing_space_in_inline {
+                    mark_preserve_trailing_space(&mut element);
                 }
                 run.push(element);
                 run_has_content = true;
@@ -7877,6 +7915,8 @@ fn lower_sequence<'t>(
                 }
                 let prev_hoist_at_end = active.hoist_trailing_space_at_end;
                 let prev_hoisted_out = active.hoisted_trailing_space_out;
+                let prev_preserved_trailing_space =
+                    active.preserved_trailing_space_in_inline;
                 if root_parts.is_some() {
                     let outer_next_is_break = matches!(
                         source.peek(),
@@ -7894,6 +7934,7 @@ fn lower_sequence<'t>(
                     active.hoist_trailing_space_at_end = false;
                 }
                 active.hoisted_trailing_space_out = false;
+                active.preserved_trailing_space_in_inline = false;
                 let previous_next_reopen = active.heading.next_is_reopen_collapsible;
                 active.heading.next_is_reopen_collapsible = previous_next_reopen
                     || (is_wikidot_heading(&element)
@@ -7911,8 +7952,12 @@ fn lower_sequence<'t>(
                 );
                 child_hoisted_trailing_space =
                     root_parts.is_some() && active.hoisted_trailing_space_out;
+                if root_parts.is_some() && active.preserved_trailing_space_in_inline {
+                    mark_preserve_trailing_space(&mut element);
+                }
                 active.hoist_trailing_space_at_end = prev_hoist_at_end;
                 active.hoisted_trailing_space_out = prev_hoisted_out;
+                active.preserved_trailing_space_in_inline = prev_preserved_trailing_space;
                 if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
                     && let Some(id_spans) = active_id_span_wrappers(active)
                     && let Element::Container(c) = &mut element
@@ -8783,7 +8828,12 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
                 .remove(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER);
             container
                 .attributes_mut()
+                .remove(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER);
+            container
+                .attributes_mut()
                 .remove("data-ftml-retain-control-format");
+        } else if let Element::Color { attributes, .. } = element {
+            attributes.remove(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER);
         }
     }
 }
@@ -8895,12 +8945,45 @@ fn merge_space_across_vanished(elements: &mut Vec<Element>, index: usize) {
     }
 }
 
+fn mark_preserve_trailing_space(element: &mut Element<'_>) {
+    match element {
+        Element::Container(container) => {
+            container
+                .attributes_mut()
+                .insert(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER, Cow::Borrowed(""));
+        }
+        Element::Color { attributes, .. } => {
+            attributes.insert(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER, Cow::Borrowed(""));
+        }
+        _ => {}
+    }
+}
+
 fn strip_scope_trailing_space(element: &mut Element<'_>) -> bool {
     match element {
         Element::Container(container) if is_inline_scope_ctype(container.ctype()) => {
+            if container
+                .attributes()
+                .get()
+                .contains_key(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER)
+            {
+                return false;
+            }
             strip_trailing_space_from_vec(container.elements_mut())
         }
-        Element::Color { elements, .. } => strip_trailing_space_from_vec(elements),
+        Element::Color {
+            elements,
+            attributes,
+            ..
+        } => {
+            if attributes
+                .get()
+                .contains_key(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER)
+            {
+                return false;
+            }
+            strip_trailing_space_from_vec(elements)
+        }
         Element::Anchor { elements, .. } => strip_trailing_space_from_vec(elements),
         _ => false,
     }
@@ -13707,5 +13790,99 @@ mod tests {
         assert!(!is_break_only_span(&span(vec![span(vec![
             Element::LineBreak
         ])])));
+    }
+
+    #[test]
+    fn wikidot_trailing_space_before_pruned_ws_span_preserved_in_inline_wrapper() {
+        assert_eq!(
+            render_wikidot("**a [[span]] [[/span]]**"),
+            "<p><strong>a </strong></p>"
+        );
+        assert_eq!(
+            render_wikidot("**a [[span class=\"x\"]] [[/span]]**"),
+            "<p><strong>a </strong></p>"
+        );
+        assert_eq!(render_wikidot("**[[span]] [[/span]]**"), "");
+        assert_eq!(render_wikidot("a **[[span]] [[/span]]** b"), "<p>a b</p>");
+        assert_eq!(
+            render_wikidot("**[[span]] [[/span]] a**"),
+            "<p><strong>a</strong></p>"
+        );
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("**a [[span]] [[/span]]**");
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let json = serde_json::to_string(&tree).expect("tree should serialize");
+        assert!(
+            !json.contains(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER),
+            "{json}",
+        );
+    }
+
+    #[test]
+    fn wikidot_anchor_trailing_space_hoists_past_enclosing_inline_delimiters() {
+        assert_eq!(
+            render_wikidot("**[[a]]x [[/a]]**b"),
+            "<p><strong><a href=\"\">x</a></strong> b</p>"
+        );
+        assert_eq!(
+            render_wikidot("//[[a]]x [[/a]]//b"),
+            "<p><em><a href=\"\">x</a></em> b</p>"
+        );
+        assert_eq!(
+            render_wikidot("**[[a href=\"http://example.com\"]]x [[/a]]**b"),
+            "<p><strong><a href=\"http://example.com\">x</a></strong> b</p>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "__[[a]]x [[/a]]__b --[[a]]x [[/a]]--b ^^[[a]]x [[/a]]^^b ,,[[a]]x [[/a]],,b"
+            ),
+            "<p><span style=\"text-decoration: underline;\"><a href=\"\">x</a></span> b <span style=\"text-decoration: line-through;\"><a href=\"\">x</a></span> b <sup><a href=\"\">x</a></sup> b <sub><a href=\"\">x</a></sub> b</p>"
+        );
+        assert_eq!(
+            render_wikidot("**[[a]]x [[/a]]**, //[[a]]x [[/a]]//."),
+            "<p><strong><a href=\"\">x</a></strong> , <em><a href=\"\">x</a></em> .</p>"
+        );
+        assert_eq!(
+            render_wikidot("a{{[[a]]x [[/a]]}}b"),
+            "<p>a<tt><a href=\"\">x</a></tt> b</p>"
+        );
+        assert_eq!(
+            render_wikidot("a##red|[[a]]x [[/a]]##b"),
+            "<p>a<span style=\"color: red\"><a href=\"\">x</a></span> b</p>"
+        );
+        assert_eq!(
+            render_wikidot("**[[a]]x [[/a]]**"),
+            "<p><strong><a href=\"\">x</a></strong></p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_span_after_horizontal_rule_stays_unwrapped() {
+        use crate::render::{Render, html::HtmlRender};
+
+        assert_eq!(
+            render_wikidot("----\n\n[[span_]]before-ul[[/span]]\n\n* item"),
+            "<hr><span>before-ul</span>* item"
+        );
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut witness = "[[span_]]before-h[[/span]]\n\n+ Heading\n\n[[span_]]before-hr[[/span]]\n\n----\n\n[[span_]]before-ul[[/span]]\n\n* item\n\n[[span_]]before-tbl[[/span]]\n\n|| a || b ||".to_owned();
+        crate::preprocess_for_layout(&mut witness, settings.layout);
+        let tokenization = crate::tokenize(&witness);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert_eq!(
+            HtmlRender.render(&tree, &page_info, &settings).body,
+            "<span>before-h</span><h1 id=\"toc0\"><span>Heading</span></h1><span>before-hr</span><hr><span>before-ul</span>* item<span>before-tbl</span>|| a || b ||"
+        );
+        assert_eq!(
+            render_wikidot("[[span_]]before-hr[[/span]]\n\n----\n\npara"),
+            "<span>before-hr</span><hr><p>para</p>"
+        );
+        assert_eq!(
+            render_wikidot("[[span_]]foo[[/span]] \n\n+ Heading"),
+            "<p><span>foo</span></p><h1 id=\"toc0\"><span>Heading</span></h1>"
+        );
     }
 }

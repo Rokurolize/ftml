@@ -31,7 +31,7 @@ use crate::parsing::{
     discard_wikidot_controls, is_discarded_control, trim_cow, trim_wikidot_ascii_cow,
 };
 use crate::tree::{AnchorTarget, LinkLabel, LinkLocation, LinkType};
-use crate::url::{is_case_folded_opaque_freelink_scheme, is_freelink_url, is_url};
+use crate::url::{is_freelink_url, is_url};
 use std::borrow::Cow;
 use wikidot_normalize::normalize;
 
@@ -325,8 +325,8 @@ fn build_same<'r, 't>(
     };
     let label = if parser.settings().layout.legacy()
         && target.is_some()
-        && !is_url(&url)
-        && !url.starts_with('/')
+        && !is_freelink_url(&url)
+        && (leading_space || !url.starts_with('/'))
         && !freelink
     {
         match strip_category(&url) {
@@ -1220,7 +1220,7 @@ fn parse_link_location<'r, 't>(
         ));
     }
 
-    if leading_space && is_url(&url) && authored.is_url {
+    if leading_space && is_freelink_url(&url) && authored.is_freelink {
         if let Some((page, extra)) = url.split_once("/#/") {
             let mut page_ref = triple_page_ref(&replace_page_slashes(page));
             page_ref.extra = Some(format!(
@@ -1236,8 +1236,8 @@ fn parse_link_location<'r, 't>(
 
     if !url.is_ascii() {
         let trimmed = url.trim_start();
-        if !is_url(trimmed)
-            && !trimmed.starts_with('/')
+        if !is_freelink_url(trimmed)
+            && (leading_space || !trimmed.starts_with('/'))
             && !is_freelink_target(&url, leading_space, authored)
         {
             let (page_part, anchor_part) = match url.split_once('#') {
@@ -1276,36 +1276,27 @@ fn parse_link_location<'r, 't>(
         return Some((LinkLocation::Url(url), LinkType::Freelink));
     }
 
-    let local_ltype =
-        if !leading_space && !starred && is_case_folded_opaque_freelink_scheme(&url) {
-            LinkType::Freelink
-        } else {
-            LinkType::Page
-        };
+    let _ = starred;
 
     if let Some((page, extra)) = url.split_once("/#/")
-        && !page.starts_with('/')
+        && (leading_space || !page.starts_with('/'))
     {
         let mut page_ref = triple_page_ref(page);
         page_ref.extra = Some(format!("#/{extra}"));
-        return Some((LinkLocation::Page(page_ref), local_ltype));
+        return Some((LinkLocation::Page(page_ref), LinkType::Page));
     }
 
-    if url.starts_with("svn://") {
+    if url.contains('/')
+        && (leading_space || !url.starts_with('/'))
+        && (!is_freelink_url(&url) || !authored.is_freelink)
+    {
         return Some((
             LinkLocation::Page(triple_page_ref(&replace_page_slashes(&url))),
             LinkType::Page,
         ));
     }
 
-    if url.contains('/') && !url.starts_with('/') && (!is_url(&url) || !authored.is_url) {
-        return Some((
-            LinkLocation::Page(triple_page_ref(&replace_page_slashes(&url))),
-            local_ltype,
-        ));
-    }
-
-    if is_url(&url) && !authored.is_url {
+    if is_freelink_url(&url) && !authored.is_freelink {
         return Some((LinkLocation::Page(PageRef::page_only(&url)), LinkType::Page));
     }
 
@@ -1315,7 +1306,7 @@ fn parse_link_location<'r, 't>(
         return Some((LinkLocation::Page(page_ref), LinkType::Page));
     }
 
-    if url.starts_with('/') || is_url(&url) {
+    if (!leading_space && url.starts_with('/')) || is_freelink_url(&url) {
         if url.bytes().any(|byte| matches!(byte, b' ' | b'\t')) {
             url = Cow::Owned(collapse_whitespace_runs(&url).replace(' ', "%20"));
         }
@@ -1324,12 +1315,12 @@ fn parse_link_location<'r, 't>(
 
     Some((
         LinkLocation::Page(triple_page_ref(url.as_ref())),
-        local_ltype,
+        LinkType::Page,
     ))
 }
 
 fn strip_category(url: &str) -> Option<&str> {
-    if is_url(url) && !url.starts_with("svn://") {
+    if is_freelink_url(url) {
         return None;
     }
     let page = strip_fragment(url);
@@ -1658,31 +1649,31 @@ mod wikidot_tests {
     }
 
     #[test]
-    fn wikidot_uppercase_opaque_scheme_triple_links_omit_newpage_when_unstarred() {
+    fn wikidot_uppercase_opaque_scheme_triple_links_carry_newpage() {
         for (source, expected) in [
             (
                 "[[[MAILTO:a@b.com]]]",
-                r#"<p><a href="/mailto:a-b-com">a@b.com</a></p>"#,
+                r#"<p><a class="newpage" href="/mailto:a-b-com">a@b.com</a></p>"#,
             ),
             (
                 "[[[MAILTO:Boss@Example.com]]]",
-                r#"<p><a href="/mailto:boss-example-com">Boss@Example.com</a></p>"#,
+                r#"<p><a class="newpage" href="/mailto:boss-example-com">Boss@Example.com</a></p>"#,
             ),
             (
                 "[[[MAILTO:a@b.com|Email Us]]]",
-                r#"<p><a href="/mailto:a-b-com">Email Us</a></p>"#,
+                r#"<p><a class="newpage" href="/mailto:a-b-com">Email Us</a></p>"#,
             ),
             (
                 "[[[Tel:12345]]]",
-                r#"<p><a href="/tel:12345">12345</a></p>"#,
+                r#"<p><a class="newpage" href="/tel:12345">12345</a></p>"#,
             ),
             (
                 "[[[NEWS:comp.lang.rust]]]",
-                r#"<p><a href="/news:comp-lang-rust">comp.lang.rust</a></p>"#,
+                r#"<p><a class="newpage" href="/news:comp-lang-rust">comp.lang.rust</a></p>"#,
             ),
             (
                 "[[[SMS:+1234567890]]]",
-                r#"<p><a href="/sms:1234567890">+1234567890</a></p>"#,
+                r#"<p><a class="newpage" href="/sms:1234567890">+1234567890</a></p>"#,
             ),
             (
                 "[[[mailto:a@b.com]]]",
@@ -1773,5 +1764,118 @@ mod wikidot_tests {
             render("[[[page | line1\nline2]]]"),
             r#"<p><a href="/page">line1 line2</a></p>"#,
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr126_and_refcorr133_triple_link_parity() {
+        for (source, expected) in [
+            // REFCORR126 #199: exact 13 lowercase external URL schemes
+            (
+                "[[[HTTP://example.com]]]",
+                r#"<p><a class="newpage" href="/http:example-com">//example.com</a></p>"#,
+            ),
+            (
+                "[[[HTTPS://example.com]]]",
+                r#"<p><a class="newpage" href="/https:example-com">//example.com</a></p>"#,
+            ),
+            (
+                "[[[svn://example.com]]]",
+                r#"<p><a href="svn://example.com">svn://example.com</a></p>"#,
+            ),
+            (
+                "[[[file://foo]]]",
+                r#"<p><a class="newpage" href="/file:foo">//foo</a></p>"#,
+            ),
+            (
+                "[[[irc://example.com]]]",
+                r#"<p><a class="newpage" href="/irc:example-com">//example.com</a></p>"#,
+            ),
+            (
+                "[[[tel:123]]]",
+                r#"<p><a class="newpage" href="/tel:123">123</a></p>"#,
+            ),
+            (
+                "[[[mms:foo]]]",
+                r#"<p><a class="newpage" href="/mms:foo">foo</a></p>"#,
+            ),
+            (
+                "[[[news:comp.test]]]",
+                r#"<p><a class="newpage" href="/news:comp-test">comp.test</a></p>"#,
+            ),
+            (
+                "[[[http://example.com]]]",
+                r#"<p><a href="http://example.com">http://example.com</a></p>"#,
+            ),
+            (
+                "[[[mailto:a@b.com]]]",
+                r#"<p><a href="mailto:a@b.com">mailto:a@b.com</a></p>"#,
+            ),
+            (
+                "[[[mms://example.com]]]",
+                r#"<p><a href="mms://example.com">mms://example.com</a></p>"#,
+            ),
+            (
+                "[[[news://example.com]]]",
+                r#"<p><a href="news://example.com">news://example.com</a></p>"#,
+            ),
+            // REFCORR126 #200: uppercase/mixed opaque schemes carry class="newpage"
+            (
+                "[[[FEED:http://example.com]]]",
+                r#"<p><a class="newpage" href="/feed:http:example-com">http://example.com</a></p>"#,
+            ),
+            // REFCORR133 #231: uppercase Ç transliterates to c
+            (
+                "[[[Çalışma]]]",
+                r#"<p><a class="newpage" href="/calisma">Çalışma</a></p>"#,
+            ),
+            ("[[[Ç]]]", r#"<p><a class="newpage" href="/c">Ç</a></p>"#),
+            (
+                "[[[çalışma]]]",
+                r#"<p><a class="newpage" href="/calisma">çalışma</a></p>"#,
+            ),
+            (
+                "[[[Calisma]]]",
+                r#"<p><a class="newpage" href="/calisma">Calisma</a></p>"#,
+            ),
+            // REFCORR133 #232: leading whitespace before /path normalizes as local page slug
+            (
+                "[[[  /some-path | label]]]",
+                r#"<p><a class="newpage" href="/some-path">label</a></p>"#,
+            ),
+            (
+                "[[[  /Some_Path | label]]]",
+                r#"<p><a class="newpage" href="/some-path">label</a></p>"#,
+            ),
+            (
+                "[[[  /some path | label]]]",
+                r#"<p><a class="newpage" href="/some-path">label</a></p>"#,
+            ),
+            (
+                "[[[\t/some-path | label]]]",
+                r#"<p><a class="newpage" href="/some-path">label</a></p>"#,
+            ),
+            (
+                "[[[  /some-path]]]",
+                r#"<p><a class="newpage" href="/some-path">/some-path</a></p>"#,
+            ),
+            (
+                "[[[ */some-path | label]]]",
+                r#"<p><a class="newpage" href="/some-path">label</a></p>"#,
+            ),
+            (
+                "[[[/Some_Path | label]]]",
+                r#"<p><a href="/Some_Path">label</a></p>"#,
+            ),
+            (
+                "[[[/some path | label]]]",
+                r#"<p><a href="/some%20path">label</a></p>"#,
+            ),
+            (
+                "[[[*/some-path | label]]]",
+                r#"<p><a href="/some-path" target="_blank">label</a></p>"#,
+            ),
+        ] {
+            assert_eq!(render_with_existence(source, false), expected, "{source:?}");
+        }
     }
 }

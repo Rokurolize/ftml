@@ -33,7 +33,7 @@ pub const BLOCK_USER: BlockRule = BlockRule {
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
-    _opener_start: usize,
+    opener_start: usize,
     flag_star: bool,
     flag_score: bool,
     in_head: bool,
@@ -57,6 +57,7 @@ fn parse_fn<'r, 't>(
     }
 
     let block = &BLOCK_USER;
+    let block_name = name;
     let name =
         parser.get_head_value_resolved_multiline(block, in_head, |parser, value| {
             let name = require_trimmed_block_argument_resolved(parser, value)?;
@@ -65,6 +66,16 @@ fn parse_fn<'r, 't>(
             }
             Ok(name)
         })?;
+
+    if parser.settings().layout.legacy() && name.is_empty() {
+        let after_name = opener_start + 2 + usize::from(flag_star) + block_name.len();
+        let head_end = parser.current().span.start;
+        let body_end = head_end.saturating_sub(2);
+        let raw_body = parser.full_text().inner().get(after_name..body_end);
+        if raw_body.is_some_and(|body| body.len() <= 1) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+    }
 
     let element = Element::User {
         name,
@@ -136,5 +147,34 @@ mod tests {
         assert!(html.contains(r#"alt="lt-flops-div""#), "{html}");
         assert!(html.contains(">lt-flops-div</a>"), "{html}");
         assert!(!html.contains("[[/div"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_whitespace_only_user_blocks() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, expected) in [
+            ("[[*user ]]", "<p>[[*user ]]</p>"),
+            ("[[user ]]", "<p>[[user ]]</p>"),
+            (
+                "[[user   ]]",
+                r#"<p><span class="error-inline">does not match any existing user name</span></p>"#,
+            ),
+            (
+                "[[*user   ]]",
+                r#"<p><span class="error-inline">does not match any existing user name</span></p>"#,
+            ),
+            (
+                "[[user  ]]",
+                r#"<p><span class="error-inline">does not match any existing user name</span></p>"#,
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert_eq!(html, expected, "{source:?}");
+        }
     }
 }

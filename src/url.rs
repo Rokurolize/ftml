@@ -48,57 +48,26 @@ const URL_SCHEMES: [&str; 19] = [
     "sftp://",
 ];
 
-const FREELINK_URL_SCHEMES: [&str; 29] = [
-    "blob:",
-    "chrome-extension://",
-    "chrome://",
-    "content://",
+const FREELINK_URL_SCHEMES: [&str; 13] = [
     "cvs://",
-    "dns:",
-    "feed:",
-    "file://",
     "ftp://",
     "git://",
     "gopher://",
     "http://",
     "https://",
-    "irc6://",
-    "irc://",
-    "ircs://",
     "mailto:",
-    "mms:",
-    "news:",
-    "nntp:",
-    "resource://",
-    "rtmp://",
+    "mms://",
+    "news://",
     "sftp://",
-    "skype:",
-    "sms:",
     "ssh://",
-    "tel:",
+    "svn://",
     "telnet://",
-    "xmpp:",
 ];
 
 pub(crate) fn is_freelink_url(url: &str) -> bool {
-    FREELINK_URL_SCHEMES.iter().any(|scheme| {
-        url.get(..scheme.len()).is_some_and(|prefix| {
-            if scheme.ends_with("://") {
-                prefix.eq_ignore_ascii_case(scheme)
-            } else {
-                prefix == *scheme
-            }
-        })
-    })
-}
-
-pub(crate) fn is_case_folded_opaque_freelink_scheme(url: &str) -> bool {
-    FREELINK_URL_SCHEMES.iter().any(|scheme| {
-        !scheme.ends_with("://")
-            && url.get(..scheme.len()).is_some_and(|prefix| {
-                prefix.eq_ignore_ascii_case(scheme) && prefix != *scheme
-            })
-    })
+    FREELINK_URL_SCHEMES
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
 }
 
 pub fn is_url(url: &str) -> bool {
@@ -320,33 +289,27 @@ fn detect_supported_url_schemes() {
 }
 
 #[test]
-fn detect_case_folded_opaque_freelink_schemes() {
-    for input in [
-        "BLOB:x",
-        "DNS:example.com",
-        "Feed:example.com",
-        "MAILTO:a@b.com",
-        "MailTo:a@b.com",
-        "MMS:123",
-        "NEWS:comp.lang.rust",
-        "NNTP:comp.lang.rust",
-        "Skype:user",
-        "SMS:+1234567890",
-        "Tel:12345",
-        "XMPP:user@example.com",
-    ] {
-        assert!(is_case_folded_opaque_freelink_scheme(input), "{input}");
+fn detect_freelink_url_schemes() {
+    for scheme in FREELINK_URL_SCHEMES {
+        let input = format!("{scheme}example.com");
+        assert!(is_freelink_url(&input), "{scheme}");
     }
 
     for input in [
         "",
-        "mailto:a@b.com",
-        "tel:12345",
         "HTTP://example.com",
+        "HTTPS://example.com",
+        "MAILTO:a@b.com",
+        "file://foo",
+        "irc://example.com",
+        "tel:12345",
+        "mms:foo",
+        "news:comp.test",
+        "feed:http://example.com",
         "FOO:bar",
-        " MAILTO:a@b.com",
+        " http://example.com",
     ] {
-        assert!(!is_case_folded_opaque_freelink_scheme(input), "{input}");
+        assert!(!is_freelink_url(input), "{input}");
     }
 }
 

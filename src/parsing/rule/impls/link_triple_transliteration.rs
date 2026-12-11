@@ -35,6 +35,7 @@ pub(crate) fn transliterate_character(character: char) -> Option<&'static str> {
         'Ä' => "ae",
         'Å' => "a",
         'Æ' => "ae",
+        'Ç' => "c",
         'È' => "e",
         'É' => "e",
         'Ê' => "e",

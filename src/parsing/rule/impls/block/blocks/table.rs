@@ -99,20 +99,26 @@ enum AdvancedTableElement {
 
 impl AdvancedTableElement {
     fn accepts_attribute(self, key: &str, authored_value: &str) -> bool {
-        if (authored_value.is_empty() && !key.starts_with("data-"))
-            || key == "title"
-            || key.eq_ignore_ascii_case("align")
-            || key
-                .get(..5)
-                .is_some_and(|head| head.eq_ignore_ascii_case("aria-"))
-        {
+        if authored_value.is_empty() && !key.starts_with("data-") {
             return false;
+        }
+        if key.starts_with("data-") {
+            return true;
         }
 
         match self {
-            AdvancedTableElement::Cell => true,
+            AdvancedTableElement::Cell => matches!(
+                key,
+                "id" | "class"
+                    | "style"
+                    | "role"
+                    | "type"
+                    | "colspan"
+                    | "rowspan"
+                    | "background"
+            ),
             AdvancedTableElement::Table | AdvancedTableElement::Row => {
-                !matches!(key, "colspan" | "rowspan")
+                matches!(key, "id" | "class" | "style" | "role" | "type")
             }
         }
     }
@@ -224,6 +230,17 @@ fn straddle_opens_row(tail: &[Element<'_>]) -> bool {
         }
     }
     find_ignore_ascii_case(&text, "[[row").is_some()
+}
+
+fn straddle_opens_cell(tail: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    for element in tail {
+        if let Some(piece) = straddle_tail_text(element) {
+            text.push_str(&piece);
+        }
+    }
+    find_ignore_ascii_case(&text, "[[cell").is_some()
+        || find_ignore_ascii_case(&text, "[[hcell").is_some()
 }
 
 fn trim_inter_row_gap(tail: &mut Vec<Element<'_>>) {
@@ -536,6 +553,7 @@ fn extract_table_cells<'r, 't>(
     cross_li_eject: Vec<Element<'t>>,
     mut cross_li_outer: Option<Element<'t>>,
 ) -> Result<ExtractedTableCells<'t>, ParseError> {
+    let legacy = parser.settings().layout.legacy();
     let mut cells = Vec::new();
     let mut residuals = Vec::new();
     let mut foster = Vec::new();
@@ -565,6 +583,22 @@ fn extract_table_cells<'r, 't>(
         after_seam = false;
         match element {
             Element::Partial(PartialElement::TableCell(cell)) if residuals.is_empty() => {
+                if !straddle_tail.is_empty() {
+                    if !legacy || cells.is_empty() || straddle_opens_cell(&straddle_tail)
+                    {
+                        return Err(
+                            parser.make_err(ParseErrorKind::TableRowContainsNonCell)
+                        );
+                    }
+                    trim_inter_row_gap(&mut straddle_tail);
+                    if !straddle_tail.is_empty() {
+                        let mut fostered = std::mem::take(&mut straddle_tail);
+                        fostered.push(Element::Text(Cow::Borrowed("\n")));
+                        foster.push(Element::Partial(PartialElement::WikidotFoster(
+                            fostered,
+                        )));
+                    }
+                }
                 cells.push(cell);
                 absorb_item_close_breaks = false;
             }
@@ -826,6 +860,14 @@ fn extract_table_cells<'r, 't>(
                 {
                     straddle_tail.push(element);
                 }
+            }
+
+            element
+                if legacy
+                    && !cells.is_empty()
+                    && !matches!(element, Element::Partial(_)) =>
+            {
+                straddle_tail.push(element);
             }
 
             _element => {
@@ -1133,6 +1175,10 @@ fn legacy_some_cell_closer_reaches_row_uncached(
         }
         path.push(key);
         let closer_end = closer + len;
+        if cell_closer_on_native_table_row_line(parser, closer, from) {
+            search = closer_end;
+            continue;
+        }
         let Some(row) =
             WikidotTableScanIndex::first_at_or_after(&index.row_closers, closer_end)
                 .filter(|row| *row < region_end && *row + "[[/row]]".len() <= region_end)
@@ -1164,6 +1210,27 @@ fn cell_closer_on_line_block(parser: &Parser<'_, '_>, byte: usize, from: usize) 
             && !parser.wikidot_byte_in_quote_run(from))
         || (parser.wikidot_byte_on_heading_line(byte)
             && !parser.wikidot_byte_on_heading_line(from))
+}
+
+fn cell_closer_on_native_table_row_line(
+    parser: &Parser<'_, '_>,
+    byte: usize,
+    from: usize,
+) -> bool {
+    if !parser.wikidot_head_on_table_row_line(byte)
+        || parser.wikidot_head_on_table_row_line(from)
+    {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let line_start = source[..byte].rfind('\n').map_or(0, |index| index + 1);
+    let mut prefix = &source[line_start..byte];
+    while let Some(rest) = prefix.strip_prefix('>') {
+        prefix = rest.trim_start_matches([' ', '\t']);
+    }
+    prefix
+        .strip_prefix("||")
+        .is_some_and(|rest| rest.contains("||"))
 }
 
 fn cell_opener_before_next_closer(
@@ -1626,6 +1693,9 @@ fn parse_table_inner<'r, 't>(
         if let Some(result) = try_parse_quoted_table_unprefixed_close(parser, in_head) {
             return result;
         }
+        if let Some(result) = try_parse_table_with_list_line_close(parser, in_head) {
+            return result;
+        }
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -1803,6 +1873,83 @@ fn consume_exact_quote_prefix<'r, 't>(
     } else {
         false
     }
+}
+
+fn try_parse_table_with_list_line_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    in_head: bool,
+) -> Option<ParseResult<'r, 't, Elements<'t>>>
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    let (table_args, _) = scan
+        .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let table_attrs = table_args
+        .to_attribute_map_without_bare_where(scan.settings(), |key, value| {
+            AdvancedTableElement::Table.accepts_attribute(key, value)
+        });
+
+    let mut rows: Vec<TableRow<'t>> = Vec::new();
+    let mut errors: Vec<ParseError> = Vec::new();
+    let mut last_row_end: Option<usize> = None;
+
+    loop {
+        let _ = scan.get_optional_space();
+        match scan.current().token {
+            Token::LineBreak => {
+                scan.step().ok()?;
+            }
+            Token::LeftBlock => {
+                let mut row_probe = scan.clone();
+                let Ok(success) = RULE_BLOCK.try_consume(&mut row_probe) else {
+                    return None;
+                };
+                match success.item {
+                    Elements::Single(Element::Partial(PartialElement::TableRow(row))) => {
+                        rows.push(row);
+                        errors.extend(success.errors);
+                        last_row_end = Some(row_probe.current().span.start);
+                        scan.update(&row_probe);
+                    }
+                    _ => return None,
+                }
+            }
+            Token::LeftBlockEnd => {
+                let close_start = scan.current().span.start;
+                let row_end = last_row_end?;
+                if !scan.wikidot_byte_on_list_item_line(close_start) {
+                    return None;
+                }
+                let gap = &scan.full_text().inner()[row_end..close_start];
+                if gap.contains(['\n', '\r']) || !gap.chars().all(char::is_whitespace) {
+                    return None;
+                }
+                let mut close = scan.clone();
+                let end_name = close.get_end_block().ok()?;
+                if !end_name.eq_ignore_ascii_case("table") {
+                    return None;
+                }
+                scan.update(&close);
+                break;
+            }
+            _ => return None,
+        }
+    }
+
+    if rows.is_empty() {
+        return None;
+    }
+    clip_wikidot_table_anchor_scopes(&mut rows);
+
+    let table = Element::Table(Table {
+        rows,
+        attributes: table_attrs,
+        table_type: TableType::Advanced,
+    });
+    parser.update(&scan);
+    Some(ok!(false; table, errors))
 }
 
 fn try_parse_quoted_table_unprefixed_close<'r, 't>(
@@ -2349,6 +2496,17 @@ fn parse_cell_regular<'r, 't>(
     ) {
         Ok(parsed) => parsed,
         Err(error) => {
+            if legacy
+                && let Some(recovered) = try_recover_line_block_cell_close(
+                    parser,
+                    &probe,
+                    opener_start,
+                    in_head,
+                    block.0,
+                )
+            {
+                return Ok(recovered);
+            }
             cache_table_end_of_input_error(parser, cache_rule, owner_start, &error);
             return Err(error);
         }
@@ -2356,6 +2514,15 @@ fn parse_cell_regular<'r, 't>(
     let source_end = parser.current().span.start;
     let source = &parser.full_text().inner()[source_start..source_end];
     if legacy && !has_explicit_closer(&probe, source_end, &["cell", "hcell"]) {
+        if let Some(recovered) = try_recover_line_block_cell_close(
+            parser,
+            &probe,
+            opener_start,
+            in_head,
+            block.0,
+        ) {
+            return Ok(recovered);
+        }
         if let Some(owner_start) = owner_start {
             parser
                 .cache_underclosed_block_failure(BLOCK_TABLE_CELL_BODY.name, owner_start);
@@ -2436,6 +2603,17 @@ fn parse_cell_header<'r, 't>(
     ) {
         Ok(parsed) => parsed,
         Err(error) => {
+            if legacy
+                && let Some(recovered) = try_recover_line_block_cell_close(
+                    parser,
+                    &probe,
+                    opener_start,
+                    in_head,
+                    block.0,
+                )
+            {
+                return Ok(recovered);
+            }
             cache_table_end_of_input_error(parser, cache_rule, owner_start, &error);
             return Err(error);
         }
@@ -2443,6 +2621,15 @@ fn parse_cell_header<'r, 't>(
     let source_end = parser.current().span.start;
     let source = &parser.full_text().inner()[source_start..source_end];
     if legacy && !has_explicit_closer(&probe, source_end, &["cell", "hcell"]) {
+        if let Some(recovered) = try_recover_line_block_cell_close(
+            parser,
+            &probe,
+            opener_start,
+            in_head,
+            block.0,
+        ) {
+            return Ok(recovered);
+        }
         if let Some(owner_start) = owner_start {
             parser
                 .cache_underclosed_block_failure(BLOCK_TABLE_CELL_BODY.name, owner_start);
@@ -2479,6 +2666,111 @@ fn parse_cell_header<'r, 't>(
 
 fn cell_closer_is_header<'r: 't, 't>(probe: &Parser<'r, 't>, end: usize) -> bool {
     explicit_closer_name(probe, end).as_deref() == Some("hcell")
+}
+
+fn try_recover_line_block_cell_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    probe: &Parser<'r, 't>,
+    opener_start: usize,
+    in_head: bool,
+    block_rule: &BlockRule,
+) -> Option<ParseSuccess<'r, 't, Elements<'t>>>
+where
+    'r: 't,
+{
+    let mut head_scan = probe.clone();
+    let (arguments, _) = head_scan
+        .get_head_map_with_body_start_wikidot(block_rule, in_head)
+        .ok()?;
+    let body_byte_start = head_scan.current().span.start;
+    let source = probe.full_text().inner();
+    let index = probe.wikidot_table_scan_index();
+    let (closer_byte, closer_len) =
+        index.first_cell_closer_at_or_after(body_byte_start)?;
+    let closer_end = closer_byte + closer_len;
+    let on_list_or_heading = probe.wikidot_byte_on_list_item_line(closer_byte)
+        || (probe.wikidot_byte_on_heading_line(closer_byte)
+            && !probe.wikidot_byte_on_heading_line(opener_start));
+    if !on_list_or_heading
+        || cell_closer_on_native_table_row_line(probe, closer_byte, opener_start)
+    {
+        return None;
+    }
+    let row = WikidotTableScanIndex::first_at_or_after(&index.row_closers, closer_end)?;
+    if source[closer_end..row].contains(['\n', '\r'])
+        || !gap_is_space_or_quote_or_iftags(probe, closer_end, row)
+    {
+        return None;
+    }
+    let raw_body = &source[body_byte_start..closer_byte];
+    if text_contains_wikidot_row_closer(raw_body) {
+        return None;
+    }
+
+    let mut attributes = arguments
+        .to_attribute_map_without_bare_where(probe.settings(), |key, value| {
+            AdvancedTableElement::Cell.accepts_attribute(key, value)
+        });
+    if attributes
+        .get()
+        .get("colspan")
+        .is_some_and(|value| value == "0")
+    {
+        attributes.remove("colspan");
+    }
+    if attributes
+        .get()
+        .get("rowspan")
+        .is_some_and(|value| value == "0")
+    {
+        attributes.remove("rowspan");
+    }
+    let column_span = attributes
+        .get()
+        .get("colspan")
+        .and_then(|value| parse_column_span_semantic(value))
+        .unwrap_or_else(column_span_one);
+
+    let synthetic =
+        format!("[[table]][[row]][[cell]]{raw_body}\n[[/cell]][[/row]][[/table]]");
+    let tokens = crate::tokenize(&synthetic);
+    let (tree, _) = crate::parse(&tokens, probe.page_info(), probe.settings()).into();
+    let mut elements = tree.elements;
+    if elements.len() != 1 {
+        return None;
+    }
+    let Element::Table(table) = elements.remove(0) else {
+        return None;
+    };
+    if table.rows.len() != 1 || table.rows[0].cells.len() != 1 {
+        return None;
+    }
+    let recovered_elements = table.rows[0].cells[0].to_owned().elements;
+    let header = &source[closer_byte..closer_end] == "[[/hcell]]";
+
+    let mut end_scan = head_scan;
+    while end_scan.current().token != Token::InputEnd
+        && end_scan.current().span.start < closer_end
+    {
+        end_scan.step().ok()?;
+    }
+    if end_scan.current().span.start != closer_end {
+        return None;
+    }
+    parser.update(&end_scan);
+
+    let cell = TableCell {
+        header,
+        column_span,
+        align: None,
+        elements: recovered_elements,
+        attributes,
+    };
+    Some(ParseSuccess::new(
+        Elements::Single(Element::Partial(PartialElement::TableCell(cell))),
+        Vec::new(),
+        false,
+    ))
 }
 
 fn text_contains_wikidot_row_closer(text: &str) -> bool {
@@ -3387,6 +3679,198 @@ mod tests {
         assert_eq!(
             render(interior),
             "<p>[[table data-x=&quot;a&quot;&quot;]]b&quot;]][[row]][[cell]]a[[/cell]][[/row]][[/table]]</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_inline_explicit_table_with_native_list_or_heading_parses_table() {
+        assert_eq!(
+            render("[[table]][[row]][[cell]]* a\n* b[[/cell]][[/row]][[/table]]"),
+            "<table>\n<tr>\n<td><p>* a</p><ul>\n<li>b</li>\n</ul></td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("[[table]][[row]][[cell]]# a\n# b[[/cell]][[/row]][[/table]]"),
+            "<table>\n<tr>\n<td><p># a</p><ol>\n<li>b</li>\n</ol></td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("[[table]][[row]][[cell]]a\n+ b[[/cell]][[/row]][[/table]]"),
+            "<table>\n<tr>\n<td><p>a</p><h1 id=\"toc0\"><span>b</span></h1></td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("[[table]][[row]][[hcell]]* a\n* b[[/hcell]][[/row]][[/table]]"),
+            "<table>\n<tr>\n<th><p>* a</p><ul>\n<li>b</li>\n</ul></th>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("[[table]][[row]][[hcell]]# a\n# b[[/hcell]][[/row]][[/table]]"),
+            "<table>\n<tr>\n<th><p># a</p><ol>\n<li>b</li>\n</ol></th>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("[[table]][[row]][[hcell]]a\n+ b[[/hcell]][[/row]][[/table]]"),
+            "<table>\n<tr>\n<th><p>a</p><h1 id=\"toc0\"><span>b</span></h1></th>\n</tr>\n</table>",
+        );
+        // Control: standalone list-item table closer on a later line still stays literal.
+        let separate_list_close =
+            "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n* [[/table]]";
+        assert!(!render(separate_list_close).contains("<table>"));
+    }
+
+    #[test]
+    fn wikidot_explicit_table_cell_ending_with_native_table_row_breaks_outer_table() {
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]]\n[[cell]]a\n|| b ||[[/cell]]\n[[/row]]\n[[/table]]"
+            ),
+            concat!(
+                "[[table]]<br />\n",
+                "[[row]]<br />\n",
+                "[[cell]]a<br />\n",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n</tr>\n</table>",
+                "<p>[[/row]]<br />\n[[/table]]</p>",
+            ),
+        );
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]]\n[[hcell]]a\n|| b ||[[/hcell]]\n[[/row]]\n[[/table]]"
+            ),
+            concat!(
+                "[[table]]<br />\n",
+                "[[row]]<br />\n",
+                "[[hcell]]a<br />\n",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n</tr>\n</table>",
+                "<p>[[/row]]<br />\n[[/table]]</p>",
+            ),
+        );
+        assert_eq!(
+            render("[[table]][[row]][[cell]]a\n|| b ||[[/cell]][[/row]][[/table]]"),
+            concat!(
+                "[[table]][[row]][[cell]]a<br />\n",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n</tr>\n</table>",
+            ),
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_table_inner_multiline_blockquote_breaks_table() {
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]]\n[[cell]]> q1\n> q2[[/cell]]\n[[/row]]\n[[/table]]"
+            ),
+            concat!(
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]&gt; q1</p>",
+                "<blockquote><p>q2[[/cell]]</p></blockquote>",
+                "<p>[[/row]]<br />\n[[/table]]</p>",
+            ),
+        );
+        assert_eq!(
+            render("[[table]]\n[[row]]\n[[cell]]a\n> b[[/cell]]\n[[/row]]\n[[/table]]"),
+            concat!(
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]a</p>",
+                "<blockquote><p>b[[/cell]]</p></blockquote>",
+                "<p>[[/row]]<br />\n[[/table]]</p>",
+            ),
+        );
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]]\n[[hcell]]> q1\n> q2[[/hcell]]\n[[/row]]\n[[/table]]"
+            ),
+            concat!(
+                "<p>[[table]]<br />\n[[row]]<br />\n[[hcell]]&gt; q1</p>",
+                "<blockquote><p>q2[[/hcell]]</p></blockquote>",
+                "<p>[[/row]]<br />\n[[/table]]</p>",
+            ),
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_table_strips_legacy_and_global_html_attributes() {
+        let legacy_attrs = concat!(
+            "[[table id=\"t1\" class=\"c1\" style=\"color:red\" dir=\"ltr\" lang=\"en\" ",
+            "role=\"grid\" tabindex=\"0\" type=\"t\" border=\"1\" bgcolor=\"#eee\" ",
+            "width=\"100%\" height=\"50\" name=\"n1\" data-a=\"1\"]]\n",
+            "[[row id=\"r1\" class=\"c2\" style=\"color:blue\" dir=\"rtl\" lang=\"ja\" ",
+            "role=\"row\" tabindex=\"1\" bgcolor=\"#ddd\" width=\"90%\" height=\"20\" data-b=\"2\"]]\n",
+            "[[hcell id=\"h1\" class=\"c3\" style=\"color:green\" dir=\"ltr\" lang=\"en\" ",
+            "role=\"columnheader\" tabindex=\"2\" colspan=\"2\" rowspan=\"2\" width=\"50%\" ",
+            "height=\"30\" bgcolor=\"#ccc\" span=\"2\" data-c=\"3\"]]H[[/hcell]]\n",
+            "[[cell id=\"d1\" class=\"c4\" style=\"color:black\" dir=\"rtl\" lang=\"fr\" ",
+            "role=\"cell\" tabindex=\"3\" colspan=\"2\" rowspan=\"2\" alt=\"a\" ",
+            "href=\"http://x\" src=\"http://y\" value=\"v\" data-d=\"4\"]]C[[/cell]]\n",
+            "[[/row]]\n",
+            "[[/table]]",
+        );
+        assert_eq!(
+            render(legacy_attrs),
+            concat!(
+                "<table id=\"u-t1\" class=\"c1\" style=\"color:red\" role=\"grid\" type=\"t\" data-a=\"1\">\n",
+                "<tr id=\"u-r1\" class=\"c2\" style=\"color:blue\" role=\"row\" data-b=\"2\">\n",
+                "<th id=\"u-h1\" class=\"c3\" style=\"color:green\" role=\"columnheader\" data-c=\"3\" colspan=\"2\" rowspan=\"2\">H</th>\n",
+                "<td id=\"u-d1\" class=\"c4\" style=\"color:black\" role=\"cell\" data-d=\"4\" colspan=\"2\" rowspan=\"2\">C</td>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+
+        let cellpadding = concat!(
+            "[[table border=\"1\" bgcolor=\"#eee\" width=\"100%\" height=\"30\" ",
+            "cellpadding=\"5\" cellspacing=\"2\" summary=\"s\" title=\"t\" hidden=\"hidden\" ",
+            "style=\"color:red\"]]\n",
+            "[[row valign=\"top\" align=\"center\"]]\n",
+            "[[hcell scope=\"col\" headers=\"h1\" colspan=\"2\" rowspan=\"2\"]]H[[/hcell]]\n",
+            "[[/row]]\n",
+            "[[/table]]",
+        );
+        assert_eq!(
+            render(cellpadding),
+            "<table style=\"color:red\">\n<tr>\n<th colspan=\"2\" rowspan=\"2\">H</th>\n</tr>\n</table>",
+        );
+
+        let ctrl = concat!(
+            "[[table id=\"t\" class=\"c\" style=\"color:red\" role=\"grid\" type=\"x\" ",
+            "data-k=\"v\" colspan=\"2\" rowspan=\"2\"]]\n",
+            "[[row colspan=\"2\" rowspan=\"2\"]]\n",
+            "[[cell colspan=\"2\" rowspan=\"3\"]]A[[/cell]]\n",
+            "[[/row]]\n",
+            "[[/table]]",
+        );
+        assert_eq!(
+            render(ctrl),
+            concat!(
+                "<table id=\"u-t\" class=\"c\" style=\"color:red\" role=\"grid\" type=\"x\" data-k=\"v\">\n",
+                "<tr>\n",
+                "<td colspan=\"2\" rowspan=\"3\">A</td>\n",
+                "</tr>\n",
+                "</table>",
+            ),
+        );
+    }
+
+    #[test]
+    fn wikidot_explicit_table_fosters_inter_cell_content_and_rejects_lead_or_trail() {
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]][[cell]]c1[[/cell]] inter-cell [[cell]]c2[[/cell]][[/row]]\n[[/table]]"
+            ),
+            "inter-cell\n<table>\n<tr>\n<td>c1</td>\n<td>c2</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]][[cell]]a[[/cell]]mid-cell[[cell]]b[[/cell]][[/row]]\n[[/table]]"
+            ),
+            "mid-cell\n<table>\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]][[cell]]a[[/cell]]**bold**[[cell]]b[[/cell]][[/row]]\n[[/table]]"
+            ),
+            "<strong>bold</strong><table>\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("[[table]]\n[[row]]lead-cell[[cell]]a[[/cell]][[/row]]\n[[/table]]"),
+            "<p>[[table]]<br />\n[[row]]lead-cell[[cell]]a[[/cell]][[/row]]<br />\n[[/table]]</p>",
+        );
+        assert_eq!(
+            render("[[table]]\n[[row]][[cell]]a[[/cell]]trail-cell[[/row]]\n[[/table]]"),
+            "<p>[[table]]<br />\n[[row]][[cell]]a[[/cell]]trail-cell[[/row]]<br />\n[[/table]]</p>",
         );
     }
 }

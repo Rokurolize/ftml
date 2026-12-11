@@ -30,9 +30,12 @@ fn render_wikidot(source: &str) -> String {
 
 #[test]
 fn tier1_1900_empty_toc_headings_matches_live_capture() {
+    // REFCORR128 (#207): numbered whitespace-only `+ ` allocates `toc0`
+    // without emitting an `<h1>`, so the following four headings receive
+    // `toc1..toc4`.
     assert_eq!(
         render_wikidot("+ \n+ ****\n+ ////\n+ {{}}\n+ [[span]][[/span]]\n"),
-        "<h1 id=\"toc0\"></h1><h1 id=\"toc1\"></h1><h1 id=\"toc2\"></h1><h1 id=\"toc3\"></h1>",
+        "<h1 id=\"toc1\"></h1><h1 id=\"toc2\"></h1><h1 id=\"toc3\"></h1><h1 id=\"toc4\"></h1>",
     );
 
     let with_toc = render_wikidot(
@@ -44,14 +47,15 @@ fn tier1_1900_empty_toc_headings_matches_live_capture() {
              <div style=\"margin-left: 1em;\"><a href=\"#toc1\"></a></div>\
              <div style=\"margin-left: 1em;\"><a href=\"#toc2\"></a></div>\
              <div style=\"margin-left: 1em;\"><a href=\"#toc3\"></a></div>\
-             <div style=\"margin-left: 1em;\"><a href=\"#toc4\">real</a></div>"
+             <div style=\"margin-left: 1em;\"><a href=\"#toc4\"></a></div>\
+             <div style=\"margin-left: 1em;\"><a href=\"#toc5\">real</a></div>"
         ),
         "{with_toc}",
     );
     assert!(
         with_toc.ends_with(
-            "<h1 id=\"toc0\"></h1><h1 id=\"toc1\"></h1><h1 id=\"toc2\"></h1>\
-             <h1 id=\"toc3\"></h1><h1 id=\"toc4\"><span>real</span></h1>"
+            "<h1 id=\"toc1\"></h1><h1 id=\"toc2\"></h1><h1 id=\"toc3\"></h1>\
+             <h1 id=\"toc4\"></h1><h1 id=\"toc5\"><span>real</span></h1>"
         ),
         "{with_toc}",
     );
@@ -64,12 +68,12 @@ fn wikidot_empty_heading_boundaries_and_negative_controls() {
         (
             "ws-only-h2",
             "++   \n+ a",
-            "<h1 id=\"toc0\"><span>a</span></h1>",
+            "<h1 id=\"toc1\"><span>a</span></h1>",
         ),
         (
             "comment-only",
             "+ [!-- c --]\n+ a",
-            "<h1 id=\"toc0\"><span>a</span></h1>",
+            "<h1 id=\"toc1\"><span>a</span></h1>",
         ),
         ("ws-only-before-p", "+ \nabc", "<p>abc</p>"),
         ("empty-underline", "+ ____\n", "<h1 id=\"toc0\"></h1>"),

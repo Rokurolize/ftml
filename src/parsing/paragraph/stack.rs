@@ -1314,6 +1314,12 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    pub(crate) fn end_wikidot_colon_line_vanished(&mut self) {
+        self.literal_div_run.clear_line();
+        self.mark_current_unwrapped();
+        self.end_paragraph();
+    }
+
     #[inline]
     pub fn mark_wikidot_terminal_backslash(&mut self) {
         if self.wikidot && !self.current.is_empty() && !self.current_run.unwrapped {

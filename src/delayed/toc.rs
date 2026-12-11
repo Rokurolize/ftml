@@ -37,7 +37,13 @@ fn visit_headings<'a, 't>(
         if let Element::Container(container) = element
             && matches!(
                 container.ctype(),
-                ContainerType::Header(heading) if heading.has_toc
+                ContainerType::Header(heading)
+                    if heading.has_toc
+                        || container
+                            .attributes()
+                            .get()
+                            .get("id")
+                            .is_some_and(|id| id.starts_with("toc"))
             )
         {
             visitor(container.elements());

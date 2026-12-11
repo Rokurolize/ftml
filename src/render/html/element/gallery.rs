@@ -20,6 +20,7 @@
 
 use super::prelude::*;
 use crate::tree::{Gallery, GalleryEntry, GalleryEntrySource, GallerySelection};
+use std::borrow::Cow;
 
 pub fn render_gallery(ctx: &mut HtmlContext, gallery: &Gallery<'_>) {
     if ctx.layout() == Layout::Wikidot
@@ -55,13 +56,134 @@ fn gallery_argument<'a>(gallery: &'a Gallery<'_>, name: &str) -> Option<&'a str>
         .map(|argument| argument.value())
 }
 
-fn entry_argument<'a>(entry: &'a GalleryEntry<'_>, name: &str) -> Option<&'a str> {
+fn wikidot_entry_argument<'a>(
+    entry: &'a GalleryEntry<'_>,
+    name: &str,
+) -> Option<Cow<'a, str>> {
+    if let Some(value) = parse_wikidot_entry_argument(entry.source(), name) {
+        return Some(value);
+    }
     entry
         .arguments()
         .iter()
         .rev()
         .find(|argument| argument.name() == name)
-        .map(|argument| argument.value())
+        .map(|argument| Cow::Borrowed(argument.value()))
+}
+
+fn parse_wikidot_entry_argument<'a>(line: &'a str, target: &str) -> Option<Cow<'a, str>> {
+    let tail = line.strip_prefix(": ")?.trim_start_matches([' ', '\t']);
+    let first = *tail.as_bytes().first()?;
+    let rest = if matches!(first, b'\'' | b'"') {
+        let end = tail.as_bytes()[1..]
+            .iter()
+            .position(|byte| *byte == first)?
+            + 2;
+        &tail[end..]
+    } else {
+        let end = tail.find([' ', '\t']).unwrap_or(tail.len());
+        &tail[end..]
+    };
+
+    let bytes = rest.as_bytes();
+    let mut cursor = 0;
+    let mut found = None;
+    while cursor < bytes.len() {
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+        if cursor == bytes.len() {
+            break;
+        }
+        let key_start = cursor;
+        while bytes.get(cursor).is_some_and(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+        }) {
+            cursor += 1;
+        }
+        if cursor == key_start {
+            break;
+        }
+        let key = &rest[key_start..cursor];
+        while bytes
+            .get(cursor)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+        {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'=') {
+            break;
+        }
+        cursor += 1;
+        while bytes
+            .get(cursor)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+        {
+            cursor += 1;
+        }
+        let value = match bytes.get(cursor).copied() {
+            Some(quote @ (b'\'' | b'"')) => {
+                cursor += 1;
+                let content_start = cursor;
+                let mut has_escape = false;
+                while cursor < bytes.len() {
+                    if bytes[cursor] == b'\\' && bytes.get(cursor + 1) == Some(&quote) {
+                        has_escape = true;
+                        cursor += 2;
+                        continue;
+                    }
+                    if bytes[cursor] == quote {
+                        break;
+                    }
+                    cursor += 1;
+                }
+                if bytes.get(cursor) != Some(&quote) {
+                    break;
+                }
+                let raw = &rest[content_start..cursor];
+                cursor += 1;
+                if has_escape {
+                    let needle = if quote == b'"' { "\\\"" } else { "\\'" };
+                    let replacement = if quote == b'"' { "\"" } else { "'" };
+                    Cow::Owned(raw.replace(needle, replacement))
+                } else {
+                    Cow::Borrowed(raw)
+                }
+            }
+            Some(_) => {
+                let content_start = cursor;
+                while bytes
+                    .get(cursor)
+                    .is_some_and(|byte| !byte.is_ascii_whitespace())
+                {
+                    cursor += 1;
+                }
+                Cow::Borrowed(&rest[content_start..cursor])
+            }
+            None => break,
+        };
+        if key == target {
+            found = Some(value);
+        }
+    }
+    found
+}
+
+fn normalize_wikidot_gallery_uri(uri: &str) -> String {
+    let mut collapsed = String::with_capacity(uri.len());
+    let mut in_ws = false;
+    for ch in uri.chars() {
+        if matches!(ch, ' ' | '\t') {
+            if !in_ws {
+                collapsed.push_str("%20");
+                in_ws = true;
+            }
+        } else {
+            in_ws = false;
+            collapsed.push(ch);
+        }
+    }
+    crate::url::percent_encode_non_ascii(&collapsed).into_owned()
 }
 
 fn unquoted_gallery_source(source: &str) -> &str {
@@ -104,16 +226,13 @@ fn resolve_wikidot_entry(
         return None;
     } else {
         let info = ctx.info();
-        let site = info.site.as_ref();
         if body.contains('/') {
             let stripped = body.strip_prefix('/').unwrap_or(body);
-            let full_url = format!("https://{site}.wdfiles.com/local--files/{stripped}");
+            let full_url = format!("/local--files/{stripped}");
             let image_url = if size == "original" {
                 full_url.clone()
             } else {
-                format!(
-                    "https://{site}.wdfiles.com/local--resized-images/{stripped}/{size}.jpg"
-                )
+                format!("/local--resized-images/{stripped}/{size}.jpg")
             };
             (full_url, image_url)
         } else {
@@ -123,14 +242,11 @@ fn resolve_wikidot_entry(
                 }
                 _ => info.page.to_string(),
             };
-            let full_url =
-                format!("https://{site}.wdfiles.com/local--files/{page}/{body}");
+            let full_url = format!("/local--files/{page}/{body}");
             let image_url = if size == "original" {
                 full_url.clone()
             } else {
-                format!(
-                    "https://{site}.wdfiles.com/local--resized-images/{page}/{body}/{size}.jpg"
-                )
+                format!("/local--resized-images/{page}/{body}/{size}.jpg")
             };
             (full_url, image_url)
         }
@@ -139,11 +255,11 @@ fn resolve_wikidot_entry(
     let (href, target_blank) = if external {
         (full_url, star)
     } else {
-        match entry_argument(entry, "link") {
-            Some(link) => {
+        match wikidot_entry_argument(entry, "link") {
+            Some(ref link) => {
                 let (link_star, link_body) = match link.strip_prefix('*') {
                     Some(rest) => (true, rest),
-                    None => (false, link),
+                    None => (false, link.as_ref()),
                 };
                 (link_body.to_owned(), star || link_star)
             }
@@ -158,15 +274,18 @@ fn resolve_wikidot_entry(
         {
             "#".to_owned()
         } else {
-            href
+            normalize_wikidot_gallery_uri(&href)
         }
     };
+    let image_url = normalize_wikidot_gallery_uri(&image_url);
 
     Some(ResolvedGalleryEntry {
         href,
         target_blank,
         image_url,
-        alt: entry_argument(entry, "alt").unwrap_or_default().to_owned(),
+        alt: wikidot_entry_argument(entry, "alt")
+            .map(Cow::into_owned)
+            .unwrap_or_default(),
     })
 }
 
@@ -204,29 +323,193 @@ fn render_wikidot_gallery(
                     .attr(attr!("class" => &item_class))
                     .inner(|ctx| {
                         ctx.push_raw_str("\n<table>\n<tr>\n<td>");
-                        let render_img = |ctx: &mut HtmlContext| {
-                            let mut img = ctx.html().img();
-                            img.attr_quoted("src", &item.image_url);
-                            img.attr_quoted("alt", &item.alt);
-                            img.attr_quoted("class", &image_class);
-                        };
-                        {
-                            let mut anchor = ctx.html().a();
-                            anchor.attr_quoted("href", &item.href);
-                            if item.target_blank {
-                                anchor.attr_quoted("target", "_blank");
-                            } else {
-                                anchor.attr_quoted("class", "with-lb");
-                            }
-                            anchor.inner(render_img);
+                        ctx.push_raw_str("<a href=\"");
+                        ctx.push_escaped_wikidot_attribute(&item.href);
+                        if item.target_blank {
+                            ctx.push_raw_str("\" target=\"_blank\">");
+                        } else {
+                            ctx.push_raw_str("\" class=\"with-lb\">");
                         }
+                        ctx.push_raw_str("<img src=\"");
+                        ctx.push_escaped_wikidot_attribute(&item.image_url);
+                        ctx.push_raw_str("\" alt=\"");
+                        ctx.push_escaped_wikidot_attribute(&item.alt);
+                        ctx.push_raw_str("\" class=\"");
+                        ctx.push_raw_str(&image_class);
+                        ctx.push_raw_str("\" /></a>");
                         ctx.push_raw_str("</td>\n</tr>\n</table>\n");
                     });
             }
             ctx.push_raw_str("\n");
         });
 
-    ctx.push_raw_str("\n<script type=\"text/javascript\" src=\"https://d3g0gp89917ko0.cloudfront.net/v--1e049c54eb7c/common--javascript/lightbox-jquery.js\"></script>\n<script type=\"text/javascript\">\n//<![CDATA[\n\njQuery(function(){\njQuery('#");
-    ctx.push_raw_str(&box_id);
-    ctx.push_raw_str(" a.with-lb').lightBox();    \n});         \n//]]>\n</script>");
+    if gallery_argument(gallery, "viewer") != Some("false") {
+        ctx.push_raw_str(
+            "\n<script type=\"text/javascript\" src=\"https://d3g0gp89917ko0.cloudfront.net/v--1e049c54eb7c/common--javascript/lightbox-jquery.js\"></script>\n<script type=\"text/javascript\">\n//<![CDATA[\n\njQuery(function(){\njQuery('#",
+        );
+        ctx.push_raw_str(&box_id);
+        ctx.push_raw_str(" a.with-lb').lightBox();    \n});         \n//]]>\n</script>");
+    }
+}
+
+#[cfg(test)]
+mod wave46_gallery_tests {
+    use crate::data::{PageInfo, ScoreValue};
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use std::borrow::Cow;
+
+    fn render_wikidot(page: &'static str, source: &str) -> String {
+        let page_info = PageInfo {
+            page: Cow::Borrowed(page),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn issue_2765_case1_unowned_gallery_in_div_keeps_first_line_bare() {
+        let html = render_wikidot(
+            "w38-s8-15",
+            "[[div]][[gallery]]\n: a.jpg\n[[/gallery]][[/div]]",
+        );
+        assert_eq!(
+            html,
+            "[[div]][[gallery]]<br />\n<p>[[/gallery]][[/div]]</p>"
+        );
+    }
+
+    #[test]
+    fn issue_2765_case2_explicit_gallery_uses_relative_local_urls_and_xhtml_img() {
+        let html = render_wikidot("w38-s8-16", "[[gallery]]\n: a.jpg\n[[/gallery]]");
+        assert!(
+            html.contains(
+                "<a href=\"/local--files/w38-s8-16/a.jpg\" class=\"with-lb\"><img src=\"/local--resized-images/w38-s8-16/a.jpg/thumbnail.jpg\" alt=\"\" class=\"gallery-image-size-thumbnail\" /></a>"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("wdfiles.com"), "{html}");
+    }
+
+    #[test]
+    fn refcorr128_i204_viewer_false_omits_scripts_and_keeps_with_lb() {
+        let html = render_wikidot(
+            "i204",
+            "[[gallery viewer=\"false\"]]\n: https://example.com/a.png alt=\"NoViewer\"\n[[/gallery]]",
+        );
+        assert!(
+            html.contains(
+                "<a href=\"https://example.com/a.png\" class=\"with-lb\"><img src=\"https://example.com/a.png\" alt=\"NoViewer\" class=\"gallery-image-size-thumbnail\" /></a>"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("<script"), "{html}");
+
+        for source in [
+            "[[gallery viewer=\"0\"]]\n: https://example.com/a.png alt=\"ZeroViewer\"\n[[/gallery]]",
+            "[[gallery order=\"nameDesc\"]]\n: https://example.com/a.png alt=\"Ordered\"\n[[/gallery]]",
+            "[[gallery size=\"small\"]]\n: https://example.com/a.png alt=\"Alt A\"\n[[/gallery]]",
+        ] {
+            let with_scripts = render_wikidot("i204-ctrl", source);
+            assert!(
+                with_scripts.contains("lightbox-jquery.js"),
+                "{with_scripts}"
+            );
+            assert!(with_scripts.contains(".lightBox();"), "{with_scripts}");
+        }
+    }
+
+    #[test]
+    fn refcorr132_i217_gallery_attribute_escaping_and_uri_normalization() {
+        let html = render_wikidot(
+            "i217-query",
+            "[[gallery]]\n: p/a.png link=\"https://example.com/?a=1&b=2\"\n[[/gallery]]",
+        );
+        assert!(
+            html.contains("href=\"https://example.com/?a=1&amp;b=2\""),
+            "{html}"
+        );
+
+        let html = render_wikidot(
+            "i217-unicode",
+            "[[gallery]]\n: p/a.png link=\"https://example.com/日本語?q=1&r=2\"\n[[/gallery]]",
+        );
+        assert!(
+            html.contains(
+                "href=\"https://example.com/%E6%97%A5%E6%9C%AC%E8%AA%9E?q=1&amp;r=2\""
+            ),
+            "{html}"
+        );
+
+        let html = render_wikidot(
+            "i217-tab-scheme",
+            "[[gallery]]\n: p/a.png link=\"java\tscript:alert(1)\"\n[[/gallery]]",
+        );
+        assert!(html.contains("href=\"java%20script:alert(1)\""), "{html}");
+
+        let html = render_wikidot(
+            "i217-escaped-quotes",
+            "[[gallery]]\n: p/a.png link=\"a&b\\\"c<d>\"\n[[/gallery]]",
+        );
+        assert!(html.contains("href=\"a&amp;b&quot;c&lt;d&gt;\""), "{html}");
+
+        let html = render_wikidot(
+            "i217-local-amp",
+            "[[gallery]]\n: p/g&h.png alt=\"g\"\n[[/gallery]]",
+        );
+        assert!(
+            html.contains("href=\"/local--files/p/g&amp;h.png\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("src=\"/local--resized-images/p/g&amp;h.png/thumbnail.jpg\""),
+            "{html}"
+        );
+
+        let html = render_wikidot(
+            "i217-ext-alt",
+            "[[gallery]]\n: https://example.com/a.png?x=1&y=2 alt=\"A & B \\\"C\\\" 'D' <E>\"\n[[/gallery]]",
+        );
+        assert!(
+            html.contains("href=\"https://example.com/a.png?x=1&amp;y=2\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("src=\"https://example.com/a.png?x=1&amp;y=2\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("alt=\"A &amp; B &quot;C&quot; 'D' &lt;E&gt;\""),
+            "{html}"
+        );
+
+        let html = render_wikidot(
+            "i217-js-ctrl",
+            "[[gallery]]\n: p/a.png link=\"javascript:alert(1)\"\n[[/gallery]]",
+        );
+        assert!(html.contains("href=\"#\""), "{html}");
+        assert!(!html.contains("javascript:"), "{html}");
+
+        let html = render_wikidot(
+            "i217-newtab-ctrl",
+            "[[gallery]]\n: *p/a.png alt=\"NewTab\"\n[[/gallery]]",
+        );
+        assert!(
+            html.contains("href=\"/local--files/p/a.png\" target=\"_blank\""),
+            "{html}"
+        );
+        assert!(!html.contains("class=\"with-lb\""), "{html}");
+    }
 }

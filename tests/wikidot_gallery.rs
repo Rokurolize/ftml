@@ -592,15 +592,15 @@ fn wikidot_explicit_gallery_renders_gallery_box() {
         output.body
     );
     assert!(
-        output.body.contains(
-            "https://scp-wiki.wdfiles.com/local--files/test:gallery-evidence/a.png"
-        ),
+        output
+            .body
+            .contains("href=\"/local--files/test:gallery-evidence/a.png\""),
         "{}",
         output.body
     );
     assert!(
         output.body.contains(
-            "https://scp-wiki.wdfiles.com/local--resized-images/test:gallery-evidence/a.png/thumbnail.jpg"
+            "src=\"/local--resized-images/test:gallery-evidence/a.png/thumbnail.jpg\""
         ),
         "{}",
         output.body
@@ -696,18 +696,14 @@ fn wikidot_explicit_gallery_renders_gallery_box() {
 
     let output = render("[[gallery]]\n: /a.png\n[[/gallery]]");
     assert!(
-        output
-            .body
-            .contains("https://scp-wiki.wdfiles.com/local--files/a.png"),
+        output.body.contains("href=\"/local--files/a.png\""),
         "{}",
         output.body
     );
 
     let output = render("[[gallery]]\n: //a.png\n[[/gallery]]");
     assert!(
-        output
-            .body
-            .contains("https://scp-wiki.wdfiles.com/local--files//a.png"),
+        output.body.contains("href=\"/local--files//a.png\""),
         "{}",
         output.body
     );

@@ -1,5 +1,6 @@
 use crate::data::PageInfo;
 use crate::parsing::inline_scope::visit_children_mut;
+use crate::preproc::typography::WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL;
 use crate::render::UserInfoResolver;
 use crate::render::text::{TextRender, TitleRefs};
 use crate::settings::WikitextSettings;
@@ -9,6 +10,8 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 
 const LABEL_BOUNDARY: char = '\u{ffff}';
+pub(crate) const WIKIDOT_TOC_RAW_SPACE_MARKER: char = '\u{E011}';
+pub(crate) const WIKIDOT_TOC_TYPOGRAPHY_NBSP_MARKER: char = '\u{E012}';
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RawTocEntry<'t> {
@@ -38,6 +41,7 @@ pub(crate) fn derive_labels<'t>(
     for entry in &mut raw {
         if !entry.delayed {
             materialize_stray_scope_closers(&mut entry.elements);
+            preserve_wikidot_toc_entities(&mut entry.elements);
         }
     }
 
@@ -129,4 +133,29 @@ fn materialize_stray_scope_closers<'t>(elements: &mut Vec<Element<'t>>) {
         }
     }
     *elements = output;
+}
+
+fn preserve_wikidot_toc_entities<'t>(elements: &mut Vec<Element<'t>>) {
+    for element in elements.iter_mut() {
+        match element {
+            Element::Raw(text) | Element::AngleRaw(text) => {
+                if text.contains(' ') {
+                    *text = Cow::Owned(
+                        text.replace(' ', &WIKIDOT_TOC_RAW_SPACE_MARKER.to_string()),
+                    );
+                }
+            }
+            Element::Text(text) | Element::LiteralText(text) => {
+                if text.contains(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL) {
+                    *text = Cow::Owned(text.replace(
+                        WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+                        &WIKIDOT_TOC_TYPOGRAPHY_NBSP_MARKER.to_string(),
+                    ));
+                }
+            }
+            _ => {
+                visit_children_mut(element, &mut preserve_wikidot_toc_entities);
+            }
+        }
+    }
 }

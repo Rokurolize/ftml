@@ -444,7 +444,7 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-empty-before-heading",
             "+ \n+ Real",
-            "<h1 id=\"toc0\"><span>Real</span></h1>",
+            "<h1 id=\"toc1\"><span>Real</span></h1>",
         ),
         (
             "scout-heading-focus-h1-notoc-nbsp",

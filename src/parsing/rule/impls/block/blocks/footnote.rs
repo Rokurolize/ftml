@@ -1775,7 +1775,13 @@ fn parse_footnote_block<'r, 't>(
 
     let title_explicit_empty = arguments.is_explicit_empty("title");
     let title = arguments.get("title").map(|title| {
-        if title_explicit_empty {
+        if title_explicit_empty
+            || (parser.settings().layout.legacy()
+                && !title.is_empty()
+                && title
+                    .bytes()
+                    .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n')))
+        {
             Cow::Borrowed(crate::tree::WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER)
         } else if parser.settings().layout.legacy() && title.contains(['\r', '\n']) {
             let mut collapsed = String::with_capacity(title.len());
@@ -1813,6 +1819,12 @@ fn parse_footnote_block<'r, 't>(
         footnote_block_line_prefix(parser, opener_start).is_inline_prose();
     let inline_prose = inline_prefix || inline_suffix;
     let tail_attached = footnote_block_tail_attached(parser);
+    let leading_ws_prefix = parser.settings().layout.legacy()
+        && !inline_prefix
+        && wikidot_footnote_block_has_leading_ws_prefix(parser, opener_start);
+    let trailing_ws_newline = parser.settings().layout.legacy()
+        && !inline_suffix
+        && wikidot_footnote_block_has_trailing_ws_before_newline(parser, opener_start);
 
     parser.set_footnote_block();
 
@@ -1820,8 +1832,8 @@ fn parse_footnote_block<'r, 't>(
         title,
         hide,
         wikidot_wrappers: Vec::new(),
-        wikidot_inline_suffix: inline_suffix,
-        wikidot_inline_prefix: inline_prefix,
+        wikidot_inline_suffix: inline_suffix || trailing_ws_newline,
+        wikidot_inline_prefix: inline_prefix || leading_ws_prefix,
         wikidot_tail_attached: tail_attached,
     };
     let row_tails = parser.footnote_row_tails_flat();
@@ -1923,6 +1935,45 @@ fn wikidot_footnote_block_has_inline_prefix(
     source[line_start..opener_start]
         .chars()
         .any(|character| !matches!(character, ' ' | '\t' | '\0'))
+}
+
+fn wikidot_footnote_block_has_leading_ws_prefix(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let line_start = source[..opener_start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let prefix = &source[line_start..opener_start];
+    !prefix.is_empty() && prefix.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+}
+
+fn wikidot_footnote_block_has_trailing_ws_before_newline(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let Some(rel_end) = source[opener_start..].find("]]") else {
+        return false;
+    };
+    let after = &source[opener_start + rel_end + 2..];
+    let ws_len = after
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    if ws_len == 0 {
+        return false;
+    }
+    let rest = &after[ws_len..];
+    let after_nl = if let Some(rest) = rest.strip_prefix("\r\n") {
+        rest
+    } else if let Some(rest) = rest.strip_prefix('\n') {
+        rest
+    } else {
+        return false;
+    };
+    !after_nl.is_empty() && !after_nl.starts_with(['\n', '\r'])
 }
 
 #[derive(Debug)]

@@ -162,6 +162,33 @@ fn find_bibliography_closer(source: &str, start: usize) -> Option<usize> {
     None
 }
 
+fn wikidot_bib_item_has_underscore_continuation(body_source: &str, label: &str) -> bool {
+    for line in body_source.lines() {
+        let Some(trimmed) = line.strip_prefix(':') else {
+            continue;
+        };
+        let rest = trimmed
+            .strip_prefix(|ch: char| ch.is_ascii_whitespace())
+            .unwrap_or(trimmed);
+        let Some(after_label) = rest.strip_prefix(label) else {
+            continue;
+        };
+        let after_label = after_label
+            .strip_prefix(|ch: char| ch.is_ascii_whitespace())
+            .unwrap_or(after_label);
+        if !after_label.starts_with(':') {
+            continue;
+        }
+        if line
+            .strip_suffix('_')
+            .is_some_and(|before| before.ends_with([' ', '\t']))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn crossing_format(
     marker: &str,
 ) -> Option<(ContainerType, crate::tree::InlineFormatKind)> {
@@ -504,6 +531,10 @@ fn parse_fn<'r, 't>(
     let title = arguments.get("title").map(|title| {
         if wikidot_candidate
             && (title_explicit_empty
+                || (!title.is_empty()
+                    && title
+                        .bytes()
+                        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n')))
                 || crate::parsing::rule::impls::contains_wikidot_code_token(&title))
         {
             Cow::Borrowed(crate::tree::WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER)
@@ -530,6 +561,7 @@ fn parse_fn<'r, 't>(
         parser.leave_wikidot_bibliography_body();
     }
     let body = body?;
+    let body_end = parser.current().span.start;
     let footnote_tail = if !parser.discarding_hidden_body() {
         wikidot_skip_orphan_closers_after_bibliography_body(parser);
         wikidot_consume_collapsible_opened_in_body(parser, body_start);
@@ -573,8 +605,31 @@ fn parse_fn<'r, 't>(
                 if seen_definition && crossed_residual_inserted {
                     crossed_residual_done = true;
                 }
-                for item in items {
-                    bibliography.add(item.key_string, item.value_elements);
+                for mut item in items {
+                    if wikidot_candidate
+                        && let Some(br_pos) = item
+                            .value_elements
+                            .iter()
+                            .position(|el| matches!(el, Element::LineBreak))
+                        && wikidot_bib_item_has_underscore_continuation(
+                            &source[body_start..body_end.min(source.len())],
+                            item.key_string.as_ref(),
+                        )
+                    {
+                        let remainder = item.value_elements.split_off(br_pos + 1);
+                        item.value_elements.pop();
+                        item.value_elements.push(text!(" _"));
+                        bibliography.add(item.key_string, item.value_elements);
+                        for mut residual in remainder {
+                            if matches!(residual, Element::LineBreak) {
+                                residual = text!(" ");
+                            }
+                            fold_bibliography_residual_line_breaks(&mut residual);
+                            bibliography.add_residual(residual);
+                        }
+                    } else {
+                        bibliography.add(item.key_string, item.value_elements);
+                    }
                 }
                 seen_definition = true;
                 in_residual = false;

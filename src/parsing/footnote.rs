@@ -526,6 +526,7 @@ pub(crate) fn repair_wikidot_blank_footnote_spans(elements: &mut Vec<Element<'_>
 
 pub(crate) fn drop_wikidot_quote_tail_footnote_refs(elements: &mut Vec<Element<'_>>) {
     elements.retain(|element| !is_dropped_quote_tail_footnote(element));
+    repair_wikidot_inline_div_eref_and_bib(elements);
 }
 
 fn is_dropped_quote_tail_footnote(element: &Element<'_>) -> bool {
@@ -832,7 +833,22 @@ fn push_after_fragment<'t>(
     }
 
     output.push(Element::LineBreak);
+    trim_leading_inline_ws(fragment);
     output.append(fragment);
+}
+
+fn trim_leading_inline_ws(elements: &mut Vec<Element<'_>>) {
+    while let Some(Element::Text(text)) = elements.first_mut() {
+        let trimmed = text.trim_start_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            elements.remove(0);
+        } else {
+            if trimmed.len() != text.len() {
+                *text = Cow::Owned(trimmed.to_owned());
+            }
+            break;
+        }
+    }
 }
 
 fn subtree_contains_footnote_block(element: &Element<'_>) -> bool {
@@ -993,6 +1009,7 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
         let Element::FootnoteBlock {
             wikidot_inline_prefix,
             wikidot_inline_suffix,
+            wikidot_tail_attached,
             ..
         } = element
         else {
@@ -1002,14 +1019,95 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
         };
 
         if wikidot_inline_prefix
+            && wikidot_inline_suffix
+            && output
+                .last()
+                .is_some_and(is_sole_literal_div_open_paragraph)
+            && iter
+                .peek()
+                .is_some_and(|(next, _)| is_literal_div_close_element(next))
+        {
+            output.pop();
+            output_contains.pop();
+            let _ = iter.next();
+            let mut block = element;
+            if let Element::FootnoteBlock {
+                wikidot_inline_prefix,
+                wikidot_inline_suffix,
+                ..
+            } = &mut block
+            {
+                *wikidot_inline_prefix = false;
+                *wikidot_inline_suffix = false;
+            }
+            output.push(Element::Container(Container::new(
+                ContainerType::Div,
+                vec![block],
+                AttributeMap::new(),
+            )));
+            output_contains.push(true);
+            continue;
+        }
+
+        if wikidot_inline_prefix
             && !output.is_empty()
             && !matches!(output.last(), Some(Element::LineBreak))
         {
             output.push(Element::LineBreak);
             output_contains.push(false);
         }
+        let prev_is_table = matches!(output.last(), Some(Element::Table(_)));
         output.push(element);
         output_contains.push(true);
+        if wikidot_inline_suffix
+            && wikidot_tail_attached
+            && iter.peek().is_some_and(|(next, _)| {
+                matches!(
+                    next,
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Paragraph
+                )
+            })
+        {
+            let Some((Element::Container(container), _)) = iter.next() else {
+                unreachable!();
+            };
+            output.push(Element::LineBreak);
+            output_contains.push(false);
+            output.push(Element::LineBreak);
+            output_contains.push(false);
+            for child in Vec::<Element<'_>>::from(container) {
+                output.push(child);
+                output_contains.push(false);
+            }
+            continue;
+        }
+        if !wikidot_inline_suffix
+            && wikidot_tail_attached
+            && prev_is_table
+            && iter.peek().is_some_and(|(next, _)| {
+                matches!(
+                    next,
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Paragraph
+                            && container
+                                .elements()
+                                .first()
+                                .is_some_and(|el| matches!(el, Element::Text(text) if text.starts_with("||")))
+                )
+            })
+        {
+            let Some((Element::Container(container), _)) = iter.next() else {
+                unreachable!();
+            };
+            output.push(Element::LineBreak);
+            output_contains.push(false);
+            for child in Vec::<Element<'_>>::from(container) {
+                output.push(child);
+                output_contains.push(false);
+            }
+            continue;
+        }
         if wikidot_inline_suffix
             && iter
                 .peek()
@@ -1030,6 +1128,123 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
     }
     *elements = output;
     *contains = output_contains;
+}
+
+fn is_sole_literal_div_open_paragraph(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Paragraph
+        || !container.attributes().get().is_empty()
+    {
+        return false;
+    }
+    let text: String = container
+        .elements()
+        .iter()
+        .filter_map(|el| match el {
+            Element::Text(t) => Some(t.as_ref()),
+            _ => None,
+        })
+        .collect();
+    container
+        .elements()
+        .iter()
+        .all(|el| matches!(el, Element::Text(_)))
+        && text.eq_ignore_ascii_case("[[div]]")
+}
+
+fn is_literal_div_close_element(element: &Element<'_>) -> bool {
+    match element {
+        Element::Text(text) => text.eq_ignore_ascii_case("[[/div]]"),
+        _ => false,
+    }
+}
+
+fn repair_wikidot_inline_div_eref_and_bib<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut index = 0;
+    while index < elements.len() {
+        // #2759 Case 2: [[div]][[eref m1]][[/div]] split across <p>[[div]]</p> + EquationReference + Text("[[/div]]")
+        if is_sole_literal_div_open_paragraph(&elements[index])
+            && matches!(elements.get(index + 1), Some(Element::EquationReference(_)))
+        {
+            let mut take_end = index + 2;
+            while matches!(
+                elements.get(take_end),
+                Some(Element::Text(_) | Element::EquationReference(_))
+            ) {
+                take_end += 1;
+            }
+            let tail: Vec<_> = elements.drain(index + 1..take_end).collect();
+            if let Element::Container(container) = &mut elements[index] {
+                container.elements_mut().extend(tail);
+            }
+            index += 1;
+            continue;
+        }
+
+        // #2762 Case 3a: <p>[[div]][[bibliography]]<br /></p> before <dl>
+        if matches!(elements.get(index + 1), Some(Element::DefinitionList(_)))
+            && let Element::Container(container) = &elements[index]
+            && container.ctype() == ContainerType::Paragraph
+            && matches!(container.elements().last(), Some(Element::LineBreak))
+            && paragraph_contains_literal_bibliography(container.elements())
+        {
+            let Element::Container(container) = elements.remove(index) else {
+                unreachable!();
+            };
+            let children: Vec<_> = container.into();
+            let len = children.len();
+            elements.splice(index..index, children);
+            index += len;
+            continue;
+        }
+
+        // #2762 Case 3b: </dl> followed by <span><br />[[/bibliography]]</span>
+        if matches!(elements.get(index), Some(Element::DefinitionList(_)))
+            && let Some(Element::Container(span)) = elements.get_mut(index + 1)
+            && span.ctype() == ContainerType::Span
+            && matches!(span.elements().first(), Some(Element::LineBreak))
+            && span_starts_with_literal_bibliography_close(&span.elements()[1..])
+        {
+            span.elements_mut().remove(0);
+            let span_el = elements.remove(index + 1);
+            elements.insert(
+                index + 1,
+                Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    vec![span_el],
+                    AttributeMap::new(),
+                )),
+            );
+            index += 2;
+            continue;
+        }
+
+        index += 1;
+    }
+}
+
+fn paragraph_contains_literal_bibliography(elements: &[Element<'_>]) -> bool {
+    let text: String = elements
+        .iter()
+        .filter_map(|el| match el {
+            Element::Text(t) => Some(t.as_ref()),
+            _ => None,
+        })
+        .collect();
+    text.to_ascii_lowercase().contains("[[bibliography")
+}
+
+fn span_starts_with_literal_bibliography_close(elements: &[Element<'_>]) -> bool {
+    let text: String = elements
+        .iter()
+        .filter_map(|el| match el {
+            Element::Text(t) => Some(t.as_ref()),
+            _ => None,
+        })
+        .collect();
+    text.to_ascii_lowercase().starts_with("[[/bibliography")
 }
 
 fn remove_empty_inline_blocks(elements: &mut Vec<Element<'_>>) {

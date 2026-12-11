@@ -50,7 +50,6 @@ fn parse_fn<'r, 't>(
 
     if parser.settings().layout.legacy()
         && parser.in_footnote()
-        && math_opener_starts_line(parser, opener_start)
         && wikidot_math_adjacent_footnote_close(parser, opener_start)
         && !wikidot_math_has_later_own_line_close(parser, opener_start)
     {

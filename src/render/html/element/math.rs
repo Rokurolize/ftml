@@ -182,6 +182,127 @@ fn wikidot_math_body_suppressed_by_raw(latex_source: &str) -> bool {
     !crate::wikidot_raw_escape::raw_escapes(latex_source).is_empty()
         || !crate::wikidot_raw_escape::rawold_escapes(latex_source).is_empty()
         || latex_source.contains("@@@@")
+        || wikidot_math_body_contains_opaque_block(latex_source)
+}
+
+fn wikidot_math_body_contains_opaque_block(source: &str) -> bool {
+    wikidot_math_body_has_line_block(source, "code")
+        || wikidot_math_body_has_line_block(source, "html")
+        || wikidot_math_body_has_iframe(source)
+        || wikidot_math_body_has_date(source)
+}
+
+fn wikidot_math_body_has_line_block(source: &str, name: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let open_prefix = format!("[[{name}");
+    let close_tag = format!("[[/{name}]]");
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find(&open_prefix) {
+        let start = pos + rel;
+        pos = start + open_prefix.len();
+        let at_line_start = start == 0 || lower.as_bytes()[start - 1] == b'\n';
+        if !at_line_start {
+            continue;
+        }
+        let after_name = &lower[pos..];
+        let head_end = if after_name.starts_with("]]") {
+            pos + 2
+        } else if after_name
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| byte.is_ascii_whitespace())
+        {
+            let Some(rel_end) = after_name.find(']') else {
+                continue;
+            };
+            if !after_name[rel_end..].starts_with("]]") {
+                continue;
+            }
+            pos + rel_end + 2
+        } else {
+            continue;
+        };
+        let mut close_pos = head_end;
+        while let Some(close_rel) = lower[close_pos..].find(&close_tag) {
+            let close_end = close_pos + close_rel + close_tag.len();
+            let trailing_ok = lower
+                .as_bytes()
+                .get(close_end)
+                .is_none_or(|byte| byte.is_ascii_whitespace());
+            if trailing_ok {
+                return true;
+            }
+            close_pos = close_end;
+        }
+    }
+    false
+}
+
+fn wikidot_math_body_has_iframe(source: &str) -> bool {
+    const SCHEMES: &[&str] = &[
+        "http://",
+        "https://",
+        "ftp://",
+        "ftps://",
+        "gopher://",
+        "mms://",
+        "mailto:",
+        "news:",
+    ];
+    let lower = source.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("[[iframe") {
+        let start = pos + rel;
+        pos = start + "[[iframe".len();
+        let rest = &lower[pos..];
+        let trimmed = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        if trimmed.len() == rest.len() {
+            continue;
+        }
+        if SCHEMES.iter().any(|scheme| trimmed.starts_with(scheme))
+            && trimmed.contains("]]")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn wikidot_math_body_has_date(source: &str) -> bool {
+    let mut pos = 0;
+    while let Some(rel) = source[pos..].find("[[date") {
+        let start = pos + rel;
+        pos = start + "[[date".len();
+        let rest = &source[pos..];
+        let line = rest.split('\n').next().unwrap_or(rest);
+        let trimmed = line.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        if trimmed.len() == line.len() {
+            continue;
+        }
+        if trimmed.starts_with("]]") {
+            return true;
+        }
+        if line.len() - trimmed.len() >= 2 && trimmed.contains("]]") {
+            return true;
+        }
+        let bytes = trimmed.as_bytes();
+        let mut idx = usize::from(bytes.first() == Some(&b'-'));
+        let digits_start = idx;
+        while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
+            idx += 1;
+        }
+        if idx == digits_start {
+            continue;
+        }
+        let after_number = &trimmed[idx..];
+        if after_number.starts_with("]]")
+            || (after_number.starts_with(|ch: char| ch.is_ascii_whitespace())
+                && after_number.contains("]]"))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 struct WikidotMathBlock<'a, 't> {

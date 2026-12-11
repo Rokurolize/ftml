@@ -24,6 +24,8 @@ use super::{
     is_ascii_separator,
 };
 use crate::parsing::inline_scope::{
+    WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
+    WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE,
     WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE, WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
     WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE,
 };
@@ -61,6 +63,23 @@ fn wikidot_immediately_after_explicit_list(
         }
     }
     newlines <= 1
+}
+
+fn wikidot_newlines_after_anchor_close(
+    source: &str,
+    opener_start: usize,
+) -> Option<usize> {
+    let prefix = source.get(..opener_start)?;
+    let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
+    let gap = &prefix[trimmed.len()..];
+    let newlines = gap.bytes().filter(|&b| b == b'\n').count();
+    if newlines == 0 {
+        return None;
+    }
+    let ends_with_anchor_close = trimmed
+        .get(trimmed.len().saturating_sub(6)..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/a]]"));
+    ends_with_anchor_close.then_some(newlines)
 }
 
 fn anchor_closers_eaten_by_code_token(parser: &Parser<'_, '_>, from: usize) -> bool {
@@ -184,6 +203,21 @@ fn parse_fn<'r, 't>(
             if after_explicit_list {
                 attributes.insert(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE, cow!(""));
             }
+            match wikidot_newlines_after_anchor_close(source, opener_start) {
+                Some(1) => {
+                    attributes.insert(
+                        WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE,
+                        cow!(""),
+                    );
+                }
+                Some(n) if n >= 2 => {
+                    attributes.insert(
+                        WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
+                        cow!(""),
+                    );
+                }
+                _ => {}
+            }
             let starts_next_physical_line = matches!(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak
@@ -208,6 +242,36 @@ fn parse_fn<'r, 't>(
         if fused_surplus {
             return ok!(Elements::Multiple(vec![anchor, text!("]")]));
         }
+        if flag_score {
+            let starts_with_blank_line = parser.current().token == Token::ParagraphBreak
+                || (parser.current().token == Token::Whitespace
+                    && parser
+                        .look_ahead(0)
+                        .is_some_and(|token| token.token == Token::ParagraphBreak));
+            if starts_with_blank_line {
+                loop {
+                    if parser.current().token == Token::Whitespace
+                        && parser.look_ahead(0).is_some_and(|token| {
+                            matches!(
+                                token.token,
+                                Token::LineBreak | Token::ParagraphBreak
+                            )
+                        })
+                    {
+                        parser.step()?;
+                    }
+                    if matches!(
+                        parser.current().token,
+                        Token::LineBreak | Token::ParagraphBreak
+                    ) {
+                        parser.step()?;
+                    } else {
+                        break;
+                    }
+                }
+                return ok!(anchor);
+            }
+        }
         let leading_break_separator = in_head
             && !flag_score
             && parser.current().token == Token::Whitespace
@@ -225,24 +289,6 @@ fn parse_fn<'r, 't>(
                 });
             if leading_separator {
                 return ok!(Elements::Multiple(vec![text!(" "), anchor]));
-            }
-        }
-        if after_explicit_list {
-            let starts_with_blank_line = parser.current().token == Token::ParagraphBreak
-                || (parser.current().token == Token::Whitespace
-                    && parser
-                        .look_ahead(0)
-                        .is_some_and(|token| token.token == Token::ParagraphBreak));
-            if starts_with_blank_line {
-                if parser.current().token == Token::Whitespace {
-                    parser.step()?;
-                }
-                while matches!(
-                    parser.current().token,
-                    Token::LineBreak | Token::ParagraphBreak
-                ) {
-                    parser.step()?;
-                }
             }
         }
         return ok!(anchor);
@@ -711,6 +757,80 @@ mod tests {
                 "crossed span and anchor around literal div",
                 "[[span class=\"x\"]]a [[a href=\"http://example.com\"]]b\n[[div]]c[[/div]]\nd[[/span]] e[[/a]]",
                 "<p><span class=\"x\">a <a href=\"http://example.com\">b<br />\n[[div]]c[[/div]]<br />\nd e</a></span></p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr158_nested_and_scored_anchor_parity() {
+        let cases = [
+            (
+                "i306-live-witness-note-nested-anchor-closer",
+                "[[note]] \n[[a href=\"#a\"]]\n\n[[a href=\"#b\"]]x[[/a]]\n[[/a]]\n[[/note]]",
+                "<p>[[note]]<br />\n<a href=\"#a\"></a></p><p><a href=\"#a\"></a><a href=\"#b\">x</a><br />\n<br />\n[[/note]]</p>",
+            ),
+            (
+                "i307-live-witness-ol-scored-nested-a-blank-size",
+                "[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n[[a_ href=\"#a\"]]\n\n[[a href=\"#b\"]]b[[/a]]\n[[/a]]\n\n[[size 120%]]x[[/size]]",
+                "<ol>\n<li>a</li>\n</ol><a href=\"#a\"></a><a href=\"#b\">b</a><p><span style=\"font-size:120%;\">x</span></p>",
+            ),
+            (
+                "i307-live-witness-ol-scored-nested-a-pipe-table",
+                "[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n[[a_ href=\"#a\"]]\n\n[[a href=\"#b\"]]b[[/a]]\n[[/a]] \n||||||",
+                "<ol>\n<li>a</li>\n</ol><a href=\"#a\"></a><a href=\"#b\">b</a><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>",
+            ),
+            (
+                "i307-probe-scored-nested-a-blank-size-no-ol",
+                "[[a_ href=\"#a\"]]\n\n[[a href=\"#b\"]]b[[/a]]\n[[/a]]\n\n[[size 120%]]x[[/size]]",
+                "<p><a href=\"#a\"></a><a href=\"#b\">b</a></p><p><span style=\"font-size:120%;\">x</span></p>",
+            ),
+            (
+                "ctrl-i307-probe-ol-scored-nested-a-single-nl-size",
+                "[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n[[a_ href=\"#a\"]]\n\n[[a href=\"#b\"]]b[[/a]]\n[[/a]]\n[[size 120%]]x[[/size]]",
+                "<ol>\n<li>a</li>\n</ol><a href=\"#a\"></a><a href=\"#b\">b</a><br />\n<span style=\"font-size:120%;\">x</span>",
+            ),
+            (
+                "i309-live-witness-anchor-raw-scored-anchor-blank",
+                "[[a]]  @@ @<bar>@ @@  [[/a]]\n[[a_]]  \n\ny\n[[/a]]",
+                "<a href=\"\"></a><br />\n<a href=\"\">y</a>",
+            ),
+            (
+                "i309-probe-empty-anchor-scored-anchor-blank",
+                "[[a]]    [[/a]]\n[[a_]]  \n\ny\n[[/a]]",
+                "<a href=\"\"></a><br />\n<a href=\"\">y</a>",
+            ),
+            (
+                "i309-probe-text-anchor-scored-anchor-blank",
+                "[[a]]x[[/a]]\n[[a_]]  \n\ny\n[[/a]]",
+                "<a href=\"\">x</a><br />\n<a href=\"\">y</a>",
+            ),
+            (
+                "i309-probe-standalone-scored-anchor-blank",
+                "[[a_]]  \n\ny\n[[/a]]",
+                "<a href=\"\">y</a>",
+            ),
+            (
+                "i309-probe-text-anchor-scored-anchor-no-blank",
+                "[[a]]x[[/a]]\n[[a_]]y[[/a]]",
+                "<a href=\"\">x</a><br />\n<a href=\"\">y</a>",
+            ),
+            (
+                "i309-probe-prose-scored-anchor-blank",
+                "foo\n[[a_]]  \n\ny\n[[/a]]",
+                "foo<a href=\"\">y</a>",
+            ),
+            (
+                "i309-probe-text-anchor-blank-scored-anchor-blank",
+                "[[a]]x[[/a]]\n\n[[a_]]  \n\ny\n[[/a]]",
+                "<p><a href=\"\">x</a></p><a href=\"\">y</a>",
+            ),
+            (
+                "ctrl-i309-prose-scored-anchor-single-nl",
+                "foo\n[[a_]]y[[/a]]",
+                "foo<a href=\"\">y</a>",
             ),
         ];
         for (name, source, expected) in cases {

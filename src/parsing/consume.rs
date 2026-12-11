@@ -3218,6 +3218,55 @@ where
     Ok((item, errors))
 }
 
+fn wikidot_li_cross_tail_follows_crossed_div_or_collapsible<'r, 't>(
+    parser: &Parser<'r, 't>,
+    position: usize,
+) -> bool
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let Some(mut before) = source.get(..position) else {
+        return false;
+    };
+    before = before.trim_end_matches([' ', '\t', '\r', '\n']);
+    if before.len() >= 7 && before[before.len() - 7..].eq_ignore_ascii_case("[[/li]]") {
+        before = before[..before.len() - 7].trim_end_matches([' ', '\t', '\r', '\n']);
+    }
+    let (breach_pos, opener_prefix) = if before.len() >= 8
+        && before[before.len() - 8..].eq_ignore_ascii_case("[[/div]]")
+    {
+        (before.len() - 8, "[[div")
+    } else if before.len() >= 16
+        && before[before.len() - 16..].eq_ignore_ascii_case("[[/collapsible]]")
+    {
+        (before.len() - 16, "[[collapsible")
+    } else {
+        return false;
+    };
+    if !matches!(
+        parser.wikidot_li_cross_pair_at(breach_pos),
+        Some((
+            crate::parsing::parser::block_pairs::WikidotLiCrossKind::Div
+                | crate::parsing::parser::block_pairs::WikidotLiCrossKind::Collapsible,
+            true,
+        ))
+    ) {
+        return false;
+    }
+    // Only treat the closer as an outer list-breaching div/collapsible when
+    // its opener preceded the list opener (excluding alignment-crossed cases
+    // where an inner [[div]] opens inside [[ul]]/[[ol]]).
+    let prefix_lower = source[..breach_pos].to_ascii_lowercase();
+    let last_list_open = prefix_lower
+        .rfind("[[ol")
+        .into_iter()
+        .chain(prefix_lower.rfind("[[ul"))
+        .max();
+    let last_block_open = prefix_lower.rfind(opener_prefix);
+    matches!((last_block_open, last_list_open), (Some(b), Some(l)) if b < l)
+}
+
 fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Option<ParseResult<'r, 't, Elements<'t>>> {
@@ -3255,12 +3304,23 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
         && parser.current().token == Token::InputEnd
     {
         if !parser.wikidot_li_cross_tail_has_content() {
-            let line_before = parser.full_text().inner()[..position]
-                .rsplit('\n')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if line_before.contains("[[/collapsible]]") {
+            if wikidot_li_cross_tail_follows_crossed_div_or_collapsible(parser, position)
+            {
+                if is_tail_ol {
+                    return Some(Ok(crate::parsing::ParseSuccess::new(
+                        Element::List {
+                            ltype: crate::tree::ListType::Bullet,
+                            items: Vec::new(),
+                            attributes: crate::tree::AttributeMap::new(),
+                            wikidot_explicit_block: false,
+                            wikidot_marker_head_spawn: false,
+                            wikidot_unclosed: true,
+                        }
+                        .into(),
+                        Vec::new(),
+                        false,
+                    )));
+                }
                 return Some(Ok(crate::parsing::ParseSuccess::new(
                     Element::LineBreak.into(),
                     Vec::new(),
@@ -4457,5 +4517,41 @@ mod tests {
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert!(!html.contains("<br />"), "{html}");
         assert!(html.contains("<ul>\n<li>a</li>\n</ul>"), "{html}");
+    }
+}
+
+#[cfg(test)]
+mod refcorr157_i300_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render_wikidot(raw_source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = raw_source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn i300_crossed_div_ol_scored_li_newline_emits_br_and_unclosed_ul() {
+        let html = render_wikidot("[[div]]\n[[ol_]]\n[[li]]x[[/div]]\n[[/li]]\n[[/ol]]");
+        assert_eq!(html, "<div><ol>\n<li>x</li>\n</ol></div><br />\n<ul>\n");
+    }
+
+    #[test]
+    fn i300_crossed_div_ol_scored_li_no_newline_emits_unclosed_ul() {
+        let html = render_wikidot("[[div]]\n[[ol_]]\n[[li]]x[[/div]][[/li]]\n[[/ol]]");
+        assert_eq!(html, "<div><ol>\n<li>x</li>\n</ol></div>\n<ul>\n");
+    }
+
+    #[test]
+    fn i300_crossed_div_unscored_ul_emits_two_breaks() {
+        let html = render_wikidot("[[div]]\n[[ul]]\n[[li]]x[[/div]]\n[[/li]]\n[[/ul]]");
+        assert_eq!(html, "<div><ul>\n<li>x</li>\n</ul></div><br />\n<br />\n");
     }
 }

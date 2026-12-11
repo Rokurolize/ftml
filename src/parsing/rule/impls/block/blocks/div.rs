@@ -2871,6 +2871,18 @@ where
         output.extend(row_suffix);
         return ok!(false; output, errors);
     }
+    let mut elements = elements;
+    if parser.settings().layout.legacy()
+        && flag_score
+        && matches!(
+            elements.last(),
+            Some(Element::Partial(
+                PartialElement::InlineSpanClose(_) | PartialElement::InlineAnchorClose(_)
+            ))
+        )
+    {
+        elements.push(Element::Text(Cow::Borrowed("")));
+    }
     if parser.settings().layout.legacy() && flag_score {
         attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
     }
@@ -4485,5 +4497,43 @@ mod tests {
             let html = HtmlRender.render(&tree, &page_info, &settings).body;
             assert_eq!(html, expected, "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod refcorr137_i244_html_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render_wikidot(raw_source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = raw_source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn i244_and_i280_div_dotall_span_anchor_keeps_trailing_break() {
+        let source = "[[div_ class=\"a\"]]\n[[div class=\"b\"]]\n[[span_ class=\"s\"]]x[[/span]]\n[[a_ href=\"/y\"]]y[[/a]]\n[[/div]]\n[[/div]]";
+        let html = render_wikidot(source);
+        assert_eq!(
+            html,
+            "<div class=\"a\">[[div class=&quot;b&quot;]]<span class=\"s\">x</span><a href=\"/y\">y</a></div><br />\n[[/div]]"
+        );
+    }
+
+    #[test]
+    fn i244_div_dotall_span_only_keeps_trailing_break() {
+        let source = "[[div_ class=\"a\"]]\n[[div class=\"b\"]]\n[[span_ class=\"s\"]]x[[/span]]\n[[/div]]\n[[/div]]";
+        let html = render_wikidot(source);
+        assert_eq!(
+            html,
+            "<div class=\"a\">[[div class=&quot;b&quot;]]<span class=\"s\">x</span></div><br />\n[[/div]]"
+        );
     }
 }

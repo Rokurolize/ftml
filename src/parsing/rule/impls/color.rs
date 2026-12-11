@@ -216,6 +216,12 @@ fn try_consume_after_open<'r, 't>(
     let body_start = parser.current().span.start;
     let quote_cursor =
         (legacy && !table_owned).then(|| QuoteBodyCursorInstallation::install(parser));
+    let format_body = legacy && !table_owned;
+    let previous_format_body = if format_body {
+        parser.set_wikidot_format_collection_body(true)
+    } else {
+        false
+    };
     parser.set_color_flag(legacy && !table_owned);
     let body_result = if table_owned {
         collect_consume_before(parser, RULE_COLOR, close, &invalid, None)
@@ -233,6 +239,9 @@ fn try_consume_after_open<'r, 't>(
     };
     if let Some(cursor) = quote_cursor {
         cursor.uninstall(parser);
+    }
+    if format_body {
+        parser.set_wikidot_format_collection_body(previous_format_body);
     }
     parser.set_color_flag(false);
     let body = body_result?;

@@ -513,6 +513,7 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
         if ![Token::LeftBlock, Token::LeftBlockStar].contains(&parser.current().token) {
             return Ok(false);
         }
+        let head_start = parser.current().span.start;
 
         let crate::parsing::rule::impls::block::BlockHeadName {
             name,
@@ -534,7 +535,11 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
                 // it: R1, l-ul-li-closein); native lists still skip.
                 && !(parser.settings().layout.legacy() && block_rule.is_list_container())
                 && !(parser.settings().layout.legacy()
-                    && parser.wikidot_format_collection_body()
+                    && (parser.wikidot_format_collection_body()
+                        || parser.in_wikidot_anchor_body())
+                    && parser
+                        .wikidot_block_pair_at_head_byte(head_start)
+                        .is_none()
                     && block_rule.kind == BlockKind::Div)
                 // L85 scope-5: live keeps the break before an align block in
                 // item bodies (li-align-contained; family-uniform per ruling

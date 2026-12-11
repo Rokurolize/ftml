@@ -600,4 +600,74 @@ mod tests {
             ),
         );
     }
+
+    #[test]
+    fn wikidot_score_anchor_multiline_blank_line_and_div_body() {
+        assert_eq!(
+            render("[[a_ href=\"/my-page\"]]\nLine 1\n\nLine 2\n[[/a]]"),
+            "<p><a href=\"/my-page\">Line 1</a></p><p><a href=\"/my-page\">Line 2</a></p>",
+        );
+        assert_eq!(
+            render("[[a_ href=\"/x\"]]\n[[div]]\nhi\n[[/div]]\n[[/a]]"),
+            "<a href=\"/x\"></a><div><p>hi</p></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_inline_delimiters_wrapping_literal_div() {
+        let cases = [
+            (
+                "monospace",
+                "{{a\n[[div]]b[[/div]]\nc}}",
+                "<p><tt>a<br />\n[[div]]b[[/div]]<br />\nc</tt></p>",
+            ),
+            (
+                "superscript",
+                "^^a\n[[div]]b[[/div]]\nc^^",
+                "<p><sup>a<br />\n[[div]]b[[/div]]<br />\nc</sup></p>",
+            ),
+            (
+                "subscript",
+                ",,a\n[[div]]b[[/div]]\nc,,",
+                "<p><sub>a<br />\n[[div]]b[[/div]]<br />\nc</sub></p>",
+            ),
+            (
+                "color",
+                "##red|a\n[[div]]b[[/div]]\nc##",
+                "<p><span style=\"color: red\">a<br />\n[[div]]b[[/div]]<br />\nc</span></p>",
+            ),
+            (
+                "strikethrough",
+                "--\n[[div]]b[[/div]]\n--",
+                "<p><span style=\"text-decoration: line-through;\"><br />\n[[div]]b[[/div]]<br /></span></p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_anchor_wrapping_literal_div() {
+        let cases = [
+            (
+                "adjacent divs",
+                "[[a href=\"http://example.com\"]]\n[[div]]one[[/div]]\n[[div]]two[[/div]]\n[[/a]]",
+                "<p><a href=\"http://example.com\"><br />\n[[div]]one[[/div]][[div]]two[[/div]]<br /></a></p>",
+            ),
+            (
+                "nested link inside literal div",
+                "[[a href=\"http://a.com\"]]\n[[div]]pre [http://b.com mid] post[[/div]]\n[[/a]]",
+                "<p><a href=\"http://a.com\"><br />\n[[div]]pre</a> <a href=\"http://b.com\">mid</a> post[[/div]]<br /></p>",
+            ),
+            (
+                "crossed span and anchor around literal div",
+                "[[span class=\"x\"]]a [[a href=\"http://example.com\"]]b\n[[div]]c[[/div]]\nd[[/span]] e[[/a]]",
+                "<p><span class=\"x\">a <a href=\"http://example.com\">b<br />\n[[div]]c[[/div]]<br />\nd e</a></span></p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
 }

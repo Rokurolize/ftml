@@ -4851,6 +4851,7 @@ fn lower_root_sequence<'t>(
     let mut output = Vec::with_capacity(elements.len());
     let mut paragraph_group: Option<ParagraphGroup<'t>> = None;
     let mut previous_scored_close = false;
+    let mut trim_break_after_scored_anchor_div = false;
     let mut previous_heading_collapsible_tail = false;
     let mut previous_was_aligned_image = false;
     let mut pending: Vec<Element<'t>> = Vec::new();
@@ -5242,6 +5243,31 @@ fn lower_root_sequence<'t>(
             );
             active.pend_all();
             let is_centered_paragraph = paragraph_attributes.get().contains_key("style");
+            let scored_anchor_empty_before_div = effects.scored_span_opened_at_start
+                && !effects.scored_span_closed_anywhere
+                && container.elements().len() == 1
+                && matches!(
+                    container.elements().first(),
+                    Some(Element::Anchor { elements, .. })
+                        if elements.iter().all(|item| {
+                            matches!(
+                                item,
+                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                            )
+                        })
+                )
+                && matches!(
+                    iter.peek(),
+                    Some(Element::Container(next)) if next.ctype() == ContainerType::Div
+                );
+            if scored_anchor_empty_before_div
+                && let Some(position) = active.anchor_position()
+                && active.scope_is_scored(position)
+            {
+                active.pop_istack_through_anchor();
+                active.kill_from(position);
+                trim_break_after_scored_anchor_div = true;
+            }
             let joins_previous = !is_centered_paragraph
                 && (previous_scored_close
                     || effects.scored_span_opened_at_start
@@ -5252,7 +5278,8 @@ fn lower_root_sequence<'t>(
             }
             let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
                 wrapped: is_centered_paragraph
-                    || (!empty_footnote_tail_bare
+                    || (!scored_anchor_empty_before_div
+                        && !empty_footnote_tail_bare
                         && !collapsible_heading_tail
                         && !tail_break
                         && !tail_bare
@@ -5387,6 +5414,10 @@ fn lower_root_sequence<'t>(
         let scope_continues =
             scope_before.is_some() && scope_before == active.outer_active_position();
         append_root_sequence(&mut output, &mut sequence, scope_continues);
+        if trim_break_after_scored_anchor_div {
+            trim_break_after_scored_anchor_div = false;
+            *trim_next_break = true;
+        }
         previous_scored_close = false;
         previous_heading_collapsible_tail = false;
         previous_was_aligned_image = current_is_aligned_image;
@@ -6541,6 +6572,7 @@ fn lower_sequence<'t>(
     let mut saw_table_block = false;
     let mut stopped_anchor_commit = false;
     let mut saw_block = bare_root;
+    let mut scored_anchor_opened = false;
     let mut effects = SequenceEffects::default();
     let mut last_run_outer_scope = RunMergeState::default();
     let mut preserve_space_before_footnote = false;
@@ -6915,11 +6947,8 @@ fn lower_sequence<'t>(
                 source.peek(),
                 Some(Element::Text(text)) if text.starts_with(' ')
             );
-            if valid.contains(ordinal)
-                && resolved.is_some_and(|position| active.has_anchor_above(position))
-            {
+            if resolved.is_some_and(|position| active.has_anchor_above(position)) {
                 active.pop_istack_through_anchor();
-                *ordinal += 1;
                 continue;
             }
             if scored {
@@ -7077,6 +7106,7 @@ fn lower_sequence<'t>(
                 );
                 if scored {
                     effects.scored_span_opened_at_start |= at_start;
+                    scored_anchor_opened = true;
                     *trim_next_break = true;
                 }
             } else {
@@ -7213,7 +7243,9 @@ fn lower_sequence<'t>(
                 }
                 if scored {
                     effects.scored_span_closed = true;
-                    effects.scored_span_closed_anywhere = true;
+                    if scored_anchor_opened {
+                        effects.scored_span_closed_anywhere = true;
+                    }
                     effects.scored_span_closed_at_start |= closed_at_start;
                     effects.scored_span_content_after = false;
                     *trim_next_break = true;

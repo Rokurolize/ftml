@@ -643,8 +643,10 @@ where
         let line_start = source[..owner_start]
             .rfind('\n')
             .map_or(0, |offset| offset + 1);
+        let in_inline_container =
+            parser.wikidot_format_collection_body() || parser.in_wikidot_anchor_body();
         let line_started_after_physical_newline = line_start > 0
-            && !parser.wikidot_format_collection_body()
+            && !in_inline_container
             && source[line_start..owner_start]
                 .trim_matches([' ', '\t'])
                 .is_empty();
@@ -835,12 +837,25 @@ where
                     elide_comments_from_literal(&source[closer_start..owner_end]),
                 )));
             }
+            if parser.in_wikidot_anchor_body()
+                && parser.current().span.start == owner_end
+                && wikidot_next_line_opens_div(source, owner_end)
+            {
+                while matches!(
+                    parser.current().token,
+                    Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    if parser.step().is_err() {
+                        break;
+                    }
+                }
+            }
             // L85 scope-5: in item bodies the newline after a literal div
             // is left for the real break token (e25/e18/e32 trail it bare);
             if literal_end > owner_end
                 && parser.current().span.start == owner_end
                 && !parser.wikidot_li_inside_item_body()
-                && !parser.wikidot_format_collection_body()
+                && !in_inline_container
                 && !(parser.current().token == Token::ParagraphBreak
                     && (paragraph_safe || !wikidot_div_block_follows_break(parser)))
             {

@@ -196,6 +196,11 @@ fn wikidot_current_explicit_list_is_upper() -> bool {
         .with(|stack| stack.borrow().last().copied().unwrap_or(false))
 }
 
+fn wikidot_any_enclosing_explicit_list_is_upper() -> bool {
+    WIKIDOT_EXPLICIT_LIST_UPPER_STACK
+        .with(|stack| stack.borrow().iter().any(|&upper| upper))
+}
+
 thread_local! {
     static WIKIDOT_BORROWED_LIST_CLOSERS: std::cell::RefCell<Vec<(usize, bool)>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -331,6 +336,9 @@ fn parse_list_block_impl<'r, 't>(
     if wikidot {
         super::super::arguments::retain_wikidot_html_attributes(&mut attributes);
         normalize_wikidot_explist_id(&mut attributes);
+        if name != block_rule.accepts_names[0] {
+            attributes = AttributeMap::new();
+        }
         if !nested
             && let Some(demoted) =
                 try_consume_wikidot_post_table_unclosed_list_tail(parser, opener_start)
@@ -400,7 +408,8 @@ fn parse_list_block_impl<'r, 't>(
         && nested_enclosing_depth > 0
         && nested_is_lowercase
         && (parser.body_end_boundary_accepts("collapsible")
-            || wikidot_in_borrowed_continuation())
+            || wikidot_in_borrowed_continuation()
+            || wikidot_any_enclosing_explicit_list_is_upper())
         && wikidot_remaining_list_closers_ahead(parser) <= nested_enclosing_depth
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -1999,14 +2008,19 @@ fn parse_list_block_impl<'r, 't>(
             && let Some(ListItem::Elements { elements, .. }) = items
                 .iter_mut()
                 .rfind(|item| matches!(item, ListItem::Elements { .. }))
-            && !matches!(
-                elements.last(),
-                Some(Element::LineBreak | Element::LineBreaks(_))
-            )
         {
             elements.push(Element::LineBreak);
         }
     }
+    let never_close_split_tail = if never_close_unclosed
+        && !nested
+        && !parser.in_footnote()
+        && !parser.in_wikidot_advanced_table_cell_body()
+    {
+        split_wikidot_never_close_nested_list(&mut element)
+    } else {
+        None
+    };
     // Live's inline pairing sees the source whitespace before the first tail
     // content: a marker that opens the post-list tail is padded, which the
     // segment join must know (paragraph gathering trims the space first).
@@ -2303,6 +2317,9 @@ fn parse_list_block_impl<'r, 't>(
     {
         maybe_stamp_post_list_blank_gap(parser, &mut element, list_end);
         let mut output = vec![element];
+        if let Some(split_tail) = never_close_split_tail {
+            output.extend(split_tail);
+        }
         if fused_close {
             // A fused closer's residual `]` occupies the line-end slot: live
             // renders `[[/ul]]]` at EOF as `</ul>]` and a following blank
@@ -2495,8 +2512,63 @@ fn parse_list_block_impl<'r, 't>(
             output.extend(trailing);
             return success_elements_with_paragraph_safety(false, output, errors);
         }
+        if let Some(split_tail) = never_close_split_tail {
+            let mut output = vec![element];
+            output.extend(split_tail);
+            return success_elements_with_paragraph_safety(false, output, errors);
+        }
         success_elements_with_paragraph_safety(false, element, errors)
     }
+}
+
+fn split_wikidot_never_close_nested_list<'t>(
+    element: &mut Element<'t>,
+) -> Option<Vec<Element<'t>>> {
+    let Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    } = element
+    else {
+        return None;
+    };
+    let (item_idx, list_pos) = items.iter().enumerate().find_map(|(idx, item)| {
+        let ListItem::Elements { elements, .. } = item else {
+            return None;
+        };
+        let pos = elements
+            .iter()
+            .position(|child| matches!(child, Element::List { .. }))?;
+        Some((idx, pos))
+    })?;
+    if item_idx + 1 != items.len() {
+        return None;
+    }
+    let ListItem::Elements { elements, .. } = &mut items[item_idx] else {
+        return None;
+    };
+    let mut tail = elements.split_off(list_pos);
+    let mut trailing_breaks = 0u32;
+    while let Some(last) = tail.last() {
+        match last {
+            Element::LineBreak => {
+                trailing_breaks = trailing_breaks.saturating_add(1);
+                tail.pop();
+            }
+            Element::LineBreaks(count) => {
+                trailing_breaks = trailing_breaks.saturating_add(count.get());
+                tail.pop();
+            }
+            _ => break,
+        }
+    }
+    if trailing_breaks == 1 {
+        tail.push(Element::LineBreak);
+    } else if let Some(count) = std::num::NonZeroU32::new(trailing_breaks) {
+        tail.push(Element::LineBreaks(count));
+    }
+    *wikidot_unclosed = false;
+    Some(tail)
 }
 
 fn wikidot_rest_starts_with_blank_explicit_list(source: &str, pos: usize) -> bool {
@@ -12052,5 +12124,89 @@ Alpha
             ),
             "case 591-witness-pipe-ul-bib: {bib:?}"
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr234_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "i607-witness-mixed-ul-attrs",
+                "[[Ul class=\"outer\"]]\n[[Li]]Item 1[[/Li]]\n[[/Ul]]",
+                "<ul>\n<li>Item 1<br />\n",
+            ),
+            (
+                "i607-witness-upper-ul-attrs",
+                "[[UL class=\"outer\"]]\n[[LI]]Item 1[[/LI]]\n[[/UL]]",
+                "<ul>\n<li>Item 1<br />\n",
+            ),
+            (
+                "i607-var-mixed-ol-style-id",
+                "[[Ol style=\"color:red\" id=\"ol1\"]]\n[[Li]]Item A[[/Li]]\n[[/Ol]]",
+                "<ul>\n<li>Item A<br />\n",
+            ),
+            (
+                "i607-var-upper-ol-scored-attrs",
+                "[[OL_ class=\"scored\"]]\n[[LI]]Scored A[[/LI]]\n[[/OL]]",
+                "<ul>\n<li>Scored A\n",
+            ),
+            (
+                "i607-var-upper-ul-scored-sibling-attrs",
+                "[[UL_ class=\"first\"]]\n[[LI]]First[[/LI]]\n[[/UL]]\n\n[[ul class=\"second\"]]\n[[li]]Second[[/li]]\n[[/ul]]",
+                "<ul>\n<li>First</li>\n</ul><ul class=\"second\">\n<li>Second</li>\n</ul><br />\n",
+            ),
+            (
+                "i607-var-mixed-ul-li-attrs",
+                "[[Ul class=\"outer\"]]\n[[Li class=\"inner\"]]Item 1[[/Li]]\n[[/Ul]]",
+                "<ul>\n<li class=\"inner\">Item 1<br />\n",
+            ),
+            (
+                "i607-ctrl-lower-ul-attrs",
+                "[[ul class=\"outer\"]]\n[[li class=\"inner\"]]Item 1[[/li]]\n[[/ul]]",
+                "<ul class=\"outer\">\n<li class=\"inner\">Item 1</li>\n</ul><br />\n",
+            ),
+            (
+                "i608-witness-ul-li-native-bullet",
+                "[[Ul]]\n[[Li]]A\n* Native\n[[LI]]B[[/LI]]\n[[/Li]]\n[[/Ul]]",
+                "<ul>\n<li>A</li>\n</ul><ul>\n<li>Native</li>\n</ul>\n[[LI]]B[[/LI]]<br />\n<br />\n",
+            ),
+            (
+                "i608-witness-ul-li-unclosed-ol-scored",
+                "[[Ul class=\"outer\"]]\n[[Li]]Outer\n[[ol_]]\n[[li_]]Sub[[/li_]]\n[[/ol_]]\n[[/Li]]\n[[/Ul]]",
+                "<ul>\n<li>Outer<br />\n[[ol_]]<br />\n[[li_]]Sub[[/li_]]<br />\n[[/ol_]]<br />\n<br />\n",
+            ),
+            (
+                "i608-witness-full-nested-mixed-native",
+                "[[Ul class=\"outer\"]]\n[[Li]]Outer item 1\n[[ol_ style=\"color:red\"]]\n[[li_]]Scored sub 1\n* Native inside li_\n # Nested native\n[[/li_]]\n[[LI]]Unscored sub 2\n[[ul_]]\n[[li]]Deepest item[[/li]]\n[[/ul_]]\n[[/LI]]\n[[/ol_]]\n[[/Li]]\n[[/Ul]]",
+                "<ul>\n<li>Outer item 1<br />\n[[ol_ style=&quot;color:red&quot;]]<br />\n[[li_]]Scored sub 1</li>\n</ul><ul>\n<li>Native inside li_\n<ol>\n<li>Nested native</li>\n</ol>\n</li>\n</ul>\n[[/li_]]<br />\n[[LI]]Unscored sub 2<br />\n[[ul_]]<br />\n[[li]]Deepest item[[/li]]<br />\n[[/ul_]]<br />\n[[/LI]]<br />\n[[/ol_]]<br />\n<br />\n",
+            ),
+            (
+                "i608-var-ol-li-native-number",
+                "[[Ol]]\n[[Li]]Lead\n# One\n # Two\n[[/Li]]\n[[/Ol]]",
+                "<ul>\n<li>Lead</li>\n</ul><ol>\n<li>One\n<ol>\n<li>Two</li>\n</ol>\n</li>\n</ol><br />\n",
+            ),
+            (
+                "i608-var-upper-ul-scored-native-bullet",
+                "[[UL_]]\n[[LI]]Lead\n* Native\n[[/LI]]\n[[/UL]]",
+                "<ul>\n<li>Lead</li>\n</ul><ul>\n<li>Native</li>\n</ul>",
+            ),
+            (
+                "i608-var-upper-ul-nested-closed-lower-ol",
+                "[[Ul class=\"outer\"]]\n[[Li]]Outer\n[[ol]]\n[[li]]Inner[[/li]]\n[[/ol]]\n[[/Li]]\n[[/Ul]]",
+                "<ul>\n<li>Outer<br /></li>\n</ul><ol>\n<li>Inner</li>\n</ol><br />\n",
+            ),
+            (
+                "i608-ctrl-lower-ul-li-native-bullet",
+                "[[ul]]\n[[li]]Outer\n* Native\n[[li]]Next[[/li]]\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li>Outer\n<ul>\n<li>Native</li>\n</ul>\n[[li]]Next[[/li]]<br /></li>\n</ul><br />\n",
+            ),
+            (
+                "i608-ctrl-lower-ul-unclosed-ol-scored-native",
+                "[[ul class=\"outer\"]]\n[[li]]Outer\n[[ol_ style=\"color:red\"]]\n[[li_]]Sub\n* Native\n[[/li_]]\n[[li]]Next[[/li]]\n[[/ol_]]\n[[/li]]\n[[/ul]]",
+                "<ul class=\"outer\">\n<li>Outer<br />\n[[ol_ style=&quot;color:red&quot;]]<br />\n[[li_]]Sub\n<ul>\n<li>Native</li>\n</ul>\n[[/li_]]<br />\n[[li]]Next[[/li]]<br />\n[[/ol_]]<br /></li>\n</ul><br />\n",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
     }
 }

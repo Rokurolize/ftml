@@ -231,6 +231,7 @@ pub(crate) struct WikidotSizeOpenerScan {
     shadow_status: WikidotSizeShadowStatus,
     demoted: bool,
     valid: bool,
+    has_later_closer: bool,
 }
 
 impl WikidotSizeOpenerScan {
@@ -248,6 +249,10 @@ impl WikidotSizeOpenerScan {
 
     pub(crate) fn valid(self) -> bool {
         self.valid
+    }
+
+    fn has_later_closer(self) -> bool {
+        self.has_later_closer
     }
 }
 
@@ -423,6 +428,9 @@ impl WikidotSizeScan {
             body_scan_end[index] = scan;
         }
 
+        let last_closer_start = tokens.iter().rev().find_map(|token| {
+            matches!(token.kind, TokenKind::Closer).then_some(token.start)
+        });
         let mut openers = HashMap::new();
         let mut active_invalid = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
@@ -451,6 +459,9 @@ impl WikidotSizeScan {
                     shadow_status,
                     demoted: demoted[index],
                     valid,
+                    has_later_closer: target_end
+                        .zip(last_closer_start)
+                        .is_some_and(|(end, last)| end <= last),
                 },
             );
             if !valid && let Some(end) = target_end {
@@ -471,6 +482,7 @@ impl WikidotSizeScan {
                 shadow_status: WikidotSizeShadowStatus::OutsideInvalid,
                 demoted: false,
                 valid: false,
+                has_later_closer: false,
             })
     }
 }
@@ -535,14 +547,25 @@ fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
         out
     }
 
+    fn push_shadow_text<'t>(elements: &mut Vec<Element<'t>>, text: &str) {
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                elements.push(Element::LineBreak);
+            }
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if !line.is_empty() {
+                elements
+                    .push(Element::Text(Cow::Owned(collapse_horizontal_spaces(line))));
+            }
+        }
+    }
+
     for range in ranges {
         if range.start < cursor {
             continue;
         }
         if range.start > cursor {
-            elements.push(Element::Text(Cow::Owned(collapse_horizontal_spaces(
-                &head[cursor..range.start],
-            ))));
+            push_shadow_text(&mut elements, &head[cursor..range.start]);
         }
         let body = &head[range.start + 2..range.end - 2];
         if head[range.start..].starts_with("@<") {
@@ -556,12 +579,10 @@ fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
         cursor = range.end;
     }
     if cursor < head.len() {
-        elements.push(Element::Text(Cow::Owned(collapse_horizontal_spaces(
-            &head[cursor..],
-        ))));
+        push_shadow_text(&mut elements, &head[cursor..]);
     }
     if elements.is_empty() {
-        elements.push(Element::Text(Cow::Owned(collapse_horizontal_spaces(head))));
+        push_shadow_text(&mut elements, head);
     }
     elements
 }
@@ -617,8 +638,9 @@ fn parse_fn<'r, 't>(
     assert!(!flag_score, "Size doesn't allow score flag");
     assert_block_name(&BLOCK_SIZE, name);
 
+    let scan = parser.wikidot_size_opener_scan(opener_start);
     let spanning_breaks = parser.settings().layout.legacy()
-        && parser.wikidot_size_opener_scan(opener_start).valid();
+        && (scan.valid() || (parser.in_wikidot_size_body() && scan.has_later_closer()));
     let size_result = if spanning_breaks {
         parser.get_head_value_resolved_spanning_breaks(
             &BLOCK_SIZE,
@@ -650,7 +672,9 @@ fn parse_fn<'r, 't>(
         let shadowed = match shadow_status {
             WikidotSizeShadowStatus::InsideOperative => true,
             WikidotSizeShadowStatus::InsideDemoted => false,
-            WikidotSizeShadowStatus::OutsideInvalid => malformed,
+            WikidotSizeShadowStatus::OutsideInvalid => {
+                malformed && parser.in_wikidot_size_body()
+            }
         };
         if structurally_closed && shadowed && !head_source.is_empty() {
             if parser.in_wikidot_size_body() {
@@ -1253,6 +1277,22 @@ mod tests {
             ),
         ] {
             assert_eq!(render_wikidot(src), want, "input: {src:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_size_invalid_arg_inline_and_nested_mid_newline_parity() {
+        for (source, expected) in [
+            (
+                "[[size **a**]]x[[/size]]",
+                "<p>[[size <strong>a</strong>]]x[[/size]]</p>",
+            ),
+            (
+                "[[size 120%]]a [[size 2\nem]]b[[/size]] c[[/size]]",
+                "<p><span style=\"font-size:120%;\">a [[size 2<br />\nem]]b[[/size]] c</span></p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{source:?}");
         }
     }
 }

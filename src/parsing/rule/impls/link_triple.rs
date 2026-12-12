@@ -639,6 +639,10 @@ where
                 };
             }
 
+            Token::LineBreak if preserve_source => {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+
             _ if preserve_source => {
                 parser.step()?;
             }
@@ -1876,6 +1880,32 @@ mod wikidot_tests {
             ),
         ] {
             assert_eq!(render_with_existence(source, false), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_triple_link_multiline_block_head_label_falls_back_to_line_breaks() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "[[[page|[[=]]\na\n]]]",
+                "<p>[[[page|[[=]]<br />\na<br />\n]]]</p>",
+            ),
+            (
+                "[[[page|[[=]]\n**a**\n]]]",
+                "<p>[[[page|[[=]]<br />\n<strong>a</strong><br />\n]]]</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
         }
     }
 }

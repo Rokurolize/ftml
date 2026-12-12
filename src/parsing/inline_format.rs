@@ -863,7 +863,46 @@ fn repair_quote_span_boundary_spaces(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+/// Marks a scored explicit list whose items contain no internal blank-line
+/// paragraph break so inline formatting can cross from a preceding native
+/// `* ` / `# ` list into it (REFCORR223 #565). Stripped by `inline_format`.
+pub(crate) const WIKIDOT_LIST_SCORED_NO_BLANK_MARKER: &str =
+    "data-ftml-list-scored-no-blank";
+
+fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Element<'t>>) {
+    for index in 0..elements.len() {
+        let next_is_scored_no_blank = matches!(
+            elements.get(index + 1),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                attributes,
+                ..
+            }) if attributes.get().contains_key(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER)
+        );
+        if next_is_scored_no_blank
+            && matches!(
+                &elements[index],
+                Element::List {
+                    wikidot_explicit_block: false,
+                    ..
+                }
+            )
+        {
+            let (head, tail) = elements.split_at_mut(index + 1);
+            let mut segments = segment_vecs_mut(&mut head[index]);
+            segments.extend(segment_vecs_mut(&mut tail[0]));
+            normalize_segments(&mut segments, 1);
+        }
+    }
+    for element in elements.iter_mut() {
+        if let Element::List { attributes, .. } = element {
+            attributes.remove(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER);
+        }
+    }
+}
+
 fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
+    join_native_list_with_next_scored_explicit_list(elements);
     join_paragraph_tail_with_next_explicit_list(elements);
     join_explicit_list_with_following_run(elements);
     if !elements.iter().any(|element| {

@@ -1991,6 +1991,19 @@ fn parse_list_block_impl<'r, 't>(
     {
         attributes.insert(WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER, Cow::Borrowed(""));
     }
+    if wikidot
+        && flag_score
+        && !nested
+        && let Element::List {
+            items, attributes, ..
+        } = &mut element
+        && !wikidot_list_items_have_blank_line(items)
+    {
+        attributes.insert(
+            crate::parsing::inline_format::WIKIDOT_LIST_SCORED_NO_BLANK_MARKER,
+            Cow::Borrowed(""),
+        );
+    }
     // s7 (65d): run items after a matching closer rejoin the list item
     // set. A `* [[/ul]]` closer on a Bullet list absorbs following `*`
     // run items; a `# [[/ol]]` closer on a Numbered list absorbs `#`
@@ -2486,6 +2499,30 @@ fn wikidot_list_closer_residual_is_blank(parser: &Parser<'_, '_>) -> bool {
     let rest = inner.get(parser.current().span.start..).unwrap_or("");
     let line = rest.split('\n').next().unwrap_or("");
     !line.is_empty() && line.chars().all(|c| c == ' ' || c == '\t')
+}
+
+fn wikidot_list_items_have_blank_line(items: &[ListItem<'_>]) -> bool {
+    items.iter().any(|item| match item {
+        ListItem::Elements {
+            elements,
+            attributes,
+        } => {
+            attributes
+                .get()
+                .contains_key(WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER)
+                || elements.iter().any(|el| {
+                    matches!(
+                        el,
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Paragraph
+                    )
+                })
+        }
+        ListItem::SubList { element } => match &**element {
+            Element::List { items, .. } => wikidot_list_items_have_blank_line(items),
+            _ => false,
+        },
+    })
 }
 
 /// Whether a list's items paragraph-wrap their post-heading trailing chunk
@@ -11591,6 +11628,85 @@ Alpha
                 "i547-ctrl-nested-lower-ul-scored-in-ol-li",
                 "[[ol_]]\n[[li]]o1\n[[ul_]]\n[[li]]u1[[/li]]\n[[/ul]]\n[[/li]]\n[[/ol]]",
                 "<ol>\n<li>o1\n<ul>\n<li>u1</li>\n</ul>\n</li>\n</ol>",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr223_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc223-01",
+                "* **a\n[[ul_]]b**[[/ul]]\n",
+                "<ul>\n<li><strong>a</strong></li>\n</ul><ul>\n<li style=\"list-style: none\"><strong>b</strong></li>\n</ul>",
+            ),
+            (
+                "rc223-02",
+                "* **a\n[[ul_]][[li_]]b**[[/li]][[/ul]]\n",
+                "<ul>\n<li><strong>a</strong></li>\n</ul><ul>\n<li style=\"list-style: none\"><strong>[[li_]]b</strong>[[/li]]</li>\n</ul>",
+            ),
+            (
+                "rc223-03",
+                "* ^^a\n[[ol_]]b^^[[/ol]]\n",
+                "<ul>\n<li><sup>a</sup></li>\n</ul><ol>\n<li style=\"list-style: none\"><sup>b</sup></li>\n</ol>",
+            ),
+            (
+                "rc223-04",
+                "# {{a\n[[ul_]]b}}[[/ul]]\n",
+                "<ol>\n<li><tt>a</tt></li>\n</ol><ul>\n<li style=\"list-style: none\"><tt>b</tt></li>\n</ul>",
+            ),
+            (
+                "rc223-05",
+                "* **a\n[[ul_]]\n[[li]]b**[[/li]]\n[[/ul]]\n",
+                "<ul>\n<li><strong>a</strong></li>\n</ul><ul>\n<li><strong>b</strong></li>\n</ul>",
+            ),
+            (
+                "rc223-06",
+                "* **a\n\n[[ul_]]b**[[/ul]]\n",
+                "<ul>\n<li><strong>a</strong></li>\n</ul><ul>\n<li style=\"list-style: none\"><strong>b</strong></li>\n</ul>",
+            ),
+            (
+                "rc223-07",
+                "* **a\n\n\n[[ul_]]b**[[/ul]]\n",
+                "<ul>\n<li><strong>a</strong></li>\n</ul><ul>\n<li style=\"list-style: none\"><strong>b</strong></li>\n</ul>",
+            ),
+            (
+                "rc223-08",
+                "* //a __b --c ,,d\n[[ul_]]d,, c-- b__ a//[[/ul]]\n",
+                "<ul>\n<li><em>a <span style=\"text-decoration: underline;\">b <span style=\"text-decoration: line-through;\">c <sub>d</sub></span></span></em></li>\n</ul><ul>\n<li style=\"list-style: none\"><em><span style=\"text-decoration: underline;\"><sub>d</sub> c</span> b</em> a</li>\n</ul>",
+            ),
+            (
+                "rc223-09",
+                "# **a\n * //b\n[[ol_]]\n[[li]]c// d**[[/li]]\n[[/ol]]\n",
+                "<ol>\n<li><strong>a</strong>\n<ul>\n<li><strong><em>b</em></strong></li>\n</ul>\n</li>\n</ol><ol>\n<li><strong><em>c</em> d</strong></li>\n</ol>",
+            ),
+            (
+                "rc223-10",
+                "* **a\n[[ul_]]\n[[li]]b\n\nc**[[/li]]\n[[/ul]]\n",
+                "<ul>\n<li>**a</li>\n</ul><ul>\n<li>bc**</li>\n</ul>",
+            ),
+            (
+                "rc223-11",
+                "[[table]][[row]][[cell]]\n* **a\n[[ul_]]b**[[/ul]]\n[[/cell]][[/row]][[/table]]\n",
+                "<table>\n<tr>\n<td><ul>\n<li><strong>a</strong></li>\n</ul><ul>\n<li style=\"list-style: none\"><strong>b</strong></li>\n</ul></td>\n</tr>\n</table>",
+            ),
+            (
+                "rc223-12",
+                "* Top **bold //ital [[footnote]]fn1 __under[[/footnote]]\n # Sub --strike ^^sup ,,sub {{tt\n[[ul_]][[li_]]in li_}} ,,end^^ --end__ //end**[[/li]][[/ul]]\n||~ Th || [[table]][[row]][[cell]]**c1[[footnote]]fn2[[/footnote]]||pipe?[[/cell]][[cell]]c2**[[/cell]][[/row]][[/table]] ||\n[[footnoteblock title=\"All In One\"]]\n",
+                "<ul>\n<li>Top <strong>bold //ital<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></strong>\n<ol>\n<li><strong>Sub &#8212;strike <sup>sup ,,sub <tt>tt</tt></sup></strong></li>\n</ol>\n</li>\n</ul><ul>\n<li style=\"list-style: none\"><strong><sup><tt>[[li_]]in li_</tt> ,,end</sup> &#8212;end__ //end</strong>[[/li]]</li>\n</ul>\n||~ Th ||\n<table>\n<tr>\n<td><strong>c1<sup class=\"footnoteref\"><a id=\"footnoteref-2\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-2')\">2</a></sup>||pipe?</strong></td>\n<td>c2</td>\n</tr>\n</table><p>||</p><div class=\"footnotes-footer\"><div class=\"title\">All In One</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. fn1 __under</div><div class=\"footnote-footer\" id=\"footnote-2\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-2')\">2</a>. fn2</div></div>",
+            ),
+            (
+                "rc223-13",
+                "* **a\n[[ul]]b**[[/ul]]\n",
+                "<ul>\n<li>**a</li>\n</ul><ul>\n<li style=\"list-style: none\">b**</li>\n</ul><br />\n",
+            ),
+            (
+                "rc223-14",
+                "# ^^a\n[[ol]]\n[[li]]b^^[[/li]]\n[[/ol]]\n",
+                "<ol>\n<li>^^a</li>\n</ol><ol>\n<li>b^^</li>\n</ol><br />\n",
             ),
         ];
         for (id, source, expected) in cases {

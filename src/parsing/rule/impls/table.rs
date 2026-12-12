@@ -806,9 +806,12 @@ fn wikidot_mid_list_table_swallow_target(
         idx
     };
     let mut pos = skip_ws(start);
+    let mut had_nl_before_li_close = false;
     if let Some((inner, after_li_close)) = bracket_inner(source, pos)
         && tag_word(inner).eq_ignore_ascii_case("/li")
     {
+        had_nl_before_li_close =
+            source[..start].ends_with('\n') || source[start..pos].contains('\n');
         pos = skip_ws(after_li_close);
     } else if !allow_missing_li_close {
         return None;
@@ -826,8 +829,16 @@ fn wikidot_mid_list_table_swallow_target(
         }
     }
     let (inner, after_next_li) = bracket_inner(source, pos)?;
-    let next_word = tag_word(inner).trim_end_matches('_');
+    let raw_next_word = tag_word(inner);
+    let next_word = raw_next_word.trim_end_matches('_');
     if !next_word.eq_ignore_ascii_case("li") {
+        return None;
+    }
+    if !allow_missing_li_close
+        && had_nl_before_li_close
+        && enclosing_lists_closed == 0
+        && raw_next_word.eq_ignore_ascii_case("li")
+    {
         return None;
     }
     // Scan balanced [[ul]]/[[ol]] ... [[/ul]]/[[/ol]] to find the closing

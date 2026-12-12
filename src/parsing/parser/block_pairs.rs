@@ -2127,6 +2127,7 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut pos = alias_head.head_end;
         let mut closed_alias = false;
         let mut swallowed_div_in_alias: Option<(usize, usize)> = None;
+        let mut in_alias_tag_tail: Option<usize> = None;
         while pos < end {
             match self.tokens[pos].token {
                 Token::LeftBlockEnd => {
@@ -2146,14 +2147,58 @@ impl<'a, 't> Scanner<'a, 't> {
                             pos = end_head.head_end;
                             continue;
                         }
+                        if in_alias_tag_tail.is_none()
+                            && !end_head.name.eq_ignore_ascii_case("a")
+                            && !end_head.name.eq_ignore_ascii_case("anchor")
+                            && !end_head.name.eq_ignore_ascii_case("span")
+                        {
+                            let mut after_rb = end_head.head_end;
+                            while after_rb < end
+                                && self.tokens[after_rb].token == Token::Whitespace
+                            {
+                                after_rb += 1;
+                            }
+                            if after_rb < end
+                                && matches!(
+                                    self.tokens[after_rb].token,
+                                    Token::LineBreak | Token::ParagraphBreak
+                                )
+                            {
+                                in_alias_tag_tail = Some(after_rb + 1);
+                            }
+                        }
+                        pos = end_head.head_end;
+                        continue;
                     }
                     pos += 1;
                 }
                 Token::LeftBlock => {
-                    if let Some(nested) = self.read_head(pos, false)
-                        && nested.name.eq_ignore_ascii_case("div")
-                    {
-                        return None;
+                    if let Some(nested) = self.read_head(pos, false) {
+                        if nested.name.eq_ignore_ascii_case("div") {
+                            return None;
+                        }
+                        if in_alias_tag_tail.is_none()
+                            && !nested.name.eq_ignore_ascii_case("a")
+                            && !nested.name.eq_ignore_ascii_case("anchor")
+                            && !nested.name.eq_ignore_ascii_case("span")
+                        {
+                            let mut after_rb = nested.head_end;
+                            while after_rb < end
+                                && self.tokens[after_rb].token == Token::Whitespace
+                            {
+                                after_rb += 1;
+                            }
+                            if after_rb < end
+                                && matches!(
+                                    self.tokens[after_rb].token,
+                                    Token::LineBreak | Token::ParagraphBreak
+                                )
+                            {
+                                in_alias_tag_tail = Some(after_rb + 1);
+                            }
+                        }
+                        pos = nested.head_end;
+                        continue;
                     }
                     pos += 1;
                 }
@@ -2162,6 +2207,42 @@ impl<'a, 't> Scanner<'a, 't> {
         }
         if !closed_alias {
             return None;
+        }
+        // REFCORR219 (#534): when a `]] *\n`-terminated tag (such as `[[note]]\n`)
+        // sits inside the scored alias body, `Div`'s DOTALL opener swallows the
+        // scored alias start token and everything through that tag's newline,
+        // leaving the alias closer orphaned inside the div body.
+        if swallowed_div_in_alias.is_none()
+            && let Some(close_tail) = in_alias_tag_tail
+            && close_tail < end
+        {
+            let open_depth = events
+                .iter()
+                .filter(|ev| ev.kind == WikidotBlockKind::Div)
+                .fold(0usize, |depth, ev| {
+                    if ev.is_close {
+                        depth.saturating_sub(1)
+                    } else {
+                        depth + 1
+                    }
+                });
+            let needed_closers = open_depth + 1;
+            let mut found_closers = 0usize;
+            let mut scan = close_tail;
+            while scan < end && found_closers < needed_closers {
+                if self.tokens[scan].token == Token::LeftBlockEnd
+                    && let Some(close_head) =
+                        self.read_kind_closer(scan, WikidotBlockKind::Div)
+                {
+                    found_closers += 1;
+                    scan = close_head.head_end;
+                    continue;
+                }
+                scan += 1;
+            }
+            if found_closers >= needed_closers {
+                return Some(ScoredAliasSwallow::Accepted(close_tail));
+            }
         }
         // REFCORR213 (#507): when `[[/div]]` was collapsed inside the scored
         // alias body and a `]] *\n`-terminated tag (e.g. `[[/tab]]\n`) follows

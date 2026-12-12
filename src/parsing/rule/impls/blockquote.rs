@@ -6027,13 +6027,10 @@ mod tests {
                 "> [[ol]]\n> [[li]] item 1 [[/li]]\n[[li]] outside bq [[/li]]\n[[/ol]]",
                 "<blockquote><ol>\n<li>item 1</li>\n</ol></blockquote><ul>\n<li>outside bq</li>\n<li style=\"list-style: none\"><br />\n\n",
             ),
-            // Residual follow-up in list.rs: outer depth-0 [[ul]] closing inside a
-            // nested blockquote leaves the outer <ul> unclosed with <br /> inside
-            // <blockquote> on live Wikidot.
             (
                 "i419-var-02-ul-bq-start",
                 "[[ul]]\n[[li]] before bq [[/li]]\n> [[li]] inside bq [[/li]]\n> [[/ul]]",
-                "<ul>\n<li>before bq<blockquote><ul>\n<li>inside bq</li>\n</ul></blockquote></li>\n</ul><br />\n",
+                "<ul>\n<li>before bq<blockquote><ul>\n<li>inside bq</li>\n</ul><br /></blockquote>\n",
             ),
             (
                 "i419-var-03-nested-bq-step-down",

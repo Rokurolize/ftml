@@ -67,6 +67,8 @@ fn skip_newline<'r, 't>(
         let mut next_line = parser.clone();
         next_line.step()?;
         if has_definition_separator(&next_line)
+            && !(parser.settings().layout.legacy()
+                && parser.wikidot_li_pairing_depth() > 0)
             && !wikidot_explicit_li_first_line_suppresses_at(
                 &next_line,
                 next_line.current().span.start,
@@ -710,11 +712,8 @@ fn wikidot_explicit_li_first_line_suppresses_at(
         }
     }
     if parser.wikidot_li_pairing_depth() > 0 {
-        let name = tag_lower
-            .split(|c: char| c.is_ascii_whitespace() || c == '_')
-            .next()
-            .unwrap_or("");
-        if matches!(name, "ul" | "ol" | "li") {
+        let name = tag_lower.split_ascii_whitespace().next().unwrap_or("");
+        if matches!(name, "ul" | "ul_" | "ol" | "ol_" | "li") {
             return true;
         }
     }

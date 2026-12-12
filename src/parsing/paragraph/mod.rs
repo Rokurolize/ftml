@@ -2991,13 +2991,12 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_explicit_list_single_newline_before_tabview_keeps_break() {
+    fn wikidot_explicit_list_single_newline_before_tabview_omits_break() {
         let single_nl = render_wikidot(
             "[[ul]][[li]]x[[/li]][[/ul]]\n[[tabview]][[tab A]]hi[[/tab]][[/tabview]]",
         );
         assert!(
-            single_nl
-                .starts_with("<ul>\n<li>x</li>\n</ul><br />\n<div id=\"wiki-tabview-"),
+            single_nl.starts_with("<ul>\n<li>x</li>\n</ul><div id=\"wiki-tabview-"),
             "{single_nl}",
         );
 

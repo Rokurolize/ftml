@@ -849,6 +849,7 @@ fn parse_list_block_impl<'r, 't>(
     {
         literal_elements.insert(0, Element::LineBreak);
     }
+    let mut preserved_math_tail_paragraph = false;
     let scored_trailing_space_blank = wikidot
         && flag_score
         && !nested
@@ -940,7 +941,6 @@ fn parse_list_block_impl<'r, 't>(
             }
         }
     } else if wikidot
-        && !flag_score
         && !nested
         && partial_count > 0
         && literal_elements.iter().any(|el| !el.is_whitespace())
@@ -948,13 +948,15 @@ fn parse_list_block_impl<'r, 't>(
             elements: item_elements,
             ..
         }) = items.last_mut()
-        && matches!(
-            item_elements.last(),
-            Some(Element::List {
-                wikidot_explicit_block: false,
-                ..
-            })
-        )
+        && ((!flag_score
+            && matches!(
+                item_elements.last(),
+                Some(Element::List {
+                    wikidot_explicit_block: false,
+                    ..
+                })
+            ))
+            || matches!(item_elements.last(), Some(Element::Math { .. })))
     {
         let blank_segments = wikidot_split_blank_runs(
             parser.full_text().inner(),
@@ -980,18 +982,51 @@ fn parse_list_block_impl<'r, 't>(
                 ..
             }) = seg_iter.next()
             {
+                if matches!(item_elements.last(), Some(Element::Math { .. })) {
+                    preserved_math_tail_paragraph = true;
+                }
                 push_wikidot_mid_list_paragraph(&mut rebuilt, &mut first_run);
+                let mut prev_was_other = false;
                 for seg in seg_iter {
                     match seg {
-                        WikidotBlankSegment::Run { elements: run, .. } => {
-                            rebuilt.extend(run);
+                        WikidotBlankSegment::Run {
+                            elements: mut run,
+                            blank_before,
+                            ..
+                        } => {
+                            if !flag_score
+                                && content_follows
+                                && (blank_before || prev_was_other)
+                            {
+                                push_wikidot_mid_list_paragraph(&mut rebuilt, &mut run);
+                            } else {
+                                rebuilt.extend(run);
+                            }
+                            prev_was_other = false;
                         }
-                        WikidotBlankSegment::Other(other) => rebuilt.push(*other),
+                        WikidotBlankSegment::Other(other) => {
+                            rebuilt.push(*other);
+                            prev_was_other = true;
+                        }
                     }
                 }
                 literal_elements = rebuilt;
             }
         }
+    } else if wikidot
+        && !nested
+        && partial_count > 0
+        && matches!(items.last(), Some(ListItem::Elements { .. }))
+        && segment_starts_with_literal_li(&literal_elements)
+        && literal_elements.iter().all(|el| {
+            el.paragraph_safe()
+                || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+        })
+    {
+        strip_wikidot_blank_breaks_in_literal_li_prefix(
+            parser.full_text().inner(),
+            &mut literal_elements,
+        );
     }
     push_literal_list_item(&mut items, &mut literal_elements, literal_item_options);
 
@@ -1171,6 +1206,7 @@ fn parse_list_block_impl<'r, 't>(
     if wikidot
         && flag_score
         && !scored_trailing_space_blank
+        && !preserved_math_tail_paragraph
         && !parser.body_end_boundary_accepts("note")
         && !parser.body_end_boundary_accepts("collapsible")
         && !parser.in_wikidot_span_body()
@@ -1549,6 +1585,9 @@ fn parse_list_block_impl<'r, 't>(
                     && wikidot_has_midline_prose_lead(
                         parser.full_text().inner(),
                         opener_start,
+                    )
+                    && !wikidot_source_has_blank_line(
+                        &parser.full_text().inner()[opener_start..list_end],
                     )
                     && parser.remaining().iter().all(|tok| {
                         matches!(
@@ -2186,9 +2225,9 @@ fn push_literal_list_item<'t>(
         // lazy-line pin), which is the `f7_enclosing` flag.
         if f7_enclosing
             && matches!(item_elements.last(), Some(Element::List { .. }))
-            && elements
-                .first()
-                .is_some_and(|element| !element.is_whitespace())
+            && elements.first().is_some_and(|element| {
+                !element.is_whitespace() && element.paragraph_safe()
+            })
         {
             item_elements.push(Element::LineBreak);
         }
@@ -4339,6 +4378,17 @@ fn segment_has_block_marker(segment: &[Element]) -> bool {
 /// already inside an open item strips one trailing newline from the preceding
 /// chunk and stays literal, turning a blank-line gap into `<br />\n` rather
 /// than a new `<p>` paragraph.
+fn wikidot_source_has_blank_line(slice: &str) -> bool {
+    let mut saw_nl = false;
+    for line in slice.split('\n') {
+        if saw_nl && line.trim_matches([' ', '\t', '\r']).is_empty() {
+            return true;
+        }
+        saw_nl = true;
+    }
+    false
+}
+
 fn wikidot_has_midline_prose_lead(source: &str, opener_start: usize) -> bool {
     if opener_start == 0 || opener_start > source.len() {
         return false;
@@ -8142,6 +8192,108 @@ Alpha
                 "[[table]][[row]][[cell]]\n[[ul]][[li]]item[[/li]][[/ul]]\n[[/cell]][[/row]][[/table]]"
             ),
             "<table>\n<tr>\n<td>\n<ul>\n<li>item</li>\n</ul>\n</td>\n</tr>\n</table>",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr175_explicit_list_and_paragraph_parity() {
+        // refcorr175 #377: prose before scored [[ul_]]/[[ol_]] with an internal blank line
+        // inside [[li]] or loose [[li_]] wraps in <p>, and blank lines inside loose [[li_]]
+        // text collapse without emitting <br />.
+        assert_eq!(
+            render_wikidot(
+                "After:\n[[ul_]]\n[[li]]a[[/li]]\n[[li_]]b\n\nc[[/li]]\n[[/ul]]\n"
+            ),
+            "<p>After:</p><ul>\n<li>a[[li_]]bc[[/li]]</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "After:\n[[ol_]]\n[[li]]a[[/li]]\n[[li_]]b\n\nc[[/li]]\n[[/ol]]\n"
+            ),
+            "<p>After:</p><ol>\n<li>a[[li_]]bc[[/li]]</li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("After:\n[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n"),
+            "<p>After:</p><ul>\n<li>ab</li>\n</ul>",
+        );
+
+        // refcorr175 #378: [[li]] ending in [[math]] followed by loose [[li_]] + [[code]]
+        // wraps [[li_]] in <p> in both scored [[ul_]] and unscored [[ul]], while [[code]]-ended
+        // [[li]] control stays unwrapped.
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]]\n[[math lm]]\ny + 2\n[[/math]]\n[[/li]]\n[[li_]]\n[[code]]\nb = 2\n[[/code]]\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<ul>\n<li><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} y + 2 \\end{equation}</div>\n<p>[[li_]]</p>\n<div class=\"code\">\n<pre><code>b = 2</code></pre></div><br />\n[[/li]]</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n[[math lm]]\ny + 2\n[[/math]]\n[[/li]]\n[[li_]]\n[[code]]\nb = 2\n[[/code]]\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<ul>\n<li><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} y + 2 \\end{equation}</div>\n<p>[[li_]]</p>\n<div class=\"code\">\n<pre><code>b = 2</code></pre></div><br />\n[[/li]]</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]]\n[[code]]\na = 1\n[[/code]]\n[[/li]]\n[[li_]]\n[[code]]\nb = 2\n[[/code]]\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<ul>\n<li><div class=\"code\">\n<pre><code>a = 1</code></pre></div><br />\n[[li_]]<div class=\"code\">\n<pre><code>b = 2</code></pre></div><br />\n[[/li]]</li>\n</ul>",
+        );
+
+        // refcorr175 #379: pipe table before scored [[ul_]] interacts with the glued list
+        // line (swallowing math-prefixed list prefix or trailing line, or rejecting the
+        // pipe table at EOF), while unscored [[ul]] keeps table and list separate.
+        assert_eq!(
+            render_wikidot(
+                "|| c1 || c2 ||\n\n[[ul_]]\n[[li]]\n[[math lm]]\ny + 2\n[[/math]]\n[[/li]]\n[[li_]]\n[[code]]\nb = 2\n[[/code]]\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>c1</td>\n<td>c2</td>\n</tr>\n</table><p>[[li_]]</p><div class=\"code\">\n<pre><code>b = 2</code></pre></div><br />\n[[/li]]",
+        );
+        assert_eq!(
+            render_wikidot("|| c1 || c2 ||\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n"),
+            "|| c1 || c2 ||<ul>\n<li>a</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "|| c1 || c2 ||\n\n[[ul]]\n[[li]]\n[[math lm]]\ny + 2\n[[/math]]\n[[/li]]\n[[li_]]\n[[code]]\nb = 2\n[[/code]]\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>c1</td>\n<td>c2</td>\n</tr>\n</table><ul>\n<li><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} y + 2 \\end{equation}</div>\n<p>[[li_]]</p>\n<div class=\"code\">\n<pre><code>b = 2</code></pre></div><br />\n[[/li]]</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "|| c1 || c2 ||\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\nafter\n"
+            ),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>c1</td>\n<td>c2</td>\n</tr>\n</table>",
+        );
+
+        // refcorr175 #380: mid-line prose before [[ul]] with an internal blank line inside
+        // loose [[li_]] wraps the prefix in <p> and emits the EOF trailing <br />.
+        assert_eq!(
+            render_wikidot(
+                "prefix [[ul]]\n[[li]]a[[/li]]\n[[li_]]\n> quote\n\nsecond para\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<p>prefix</p><ul>\n<li>a[[li_]]<blockquote><p>quote</p></blockquote>second para<br />\n[[/li]]</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "prefix [[ul]]\n[[li]]a[[/li]]\n[[li_]]b\n\nc[[/li]]\n[[/ul]]\n"
+            ),
+            "<p>prefix</p><ul>\n<li>a[[li_]]bc[[/li]]</li>\n</ul><br />\n",
+        );
+
+        // refcorr175 #381: [[ul]] with native-list [[li]] + loose [[li_]] blockquote keeps
+        // trailing loose text bare at EOF and wraps it in <p> (without spurious <br /> after
+        // the inner native list) when content follows after a blank line.
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n* native 1\n[[/li]]\n[[li_]]\n> quote\n\nsecond para\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<ul>\n<li>\n<ul>\n<li>native 1</li>\n</ul>\n\n<p>[[li_]]</p>\n<blockquote><p>quote</p></blockquote>second para<br />\n[[/li]]</li>\n</ul><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n* native 1\n[[/li]]\n[[li_]]\n> quote\n\nsecond para\n[[/li]]\n[[/ul]]\n\nafter\n",
+            ),
+            "<ul>\n<li>\n<ul>\n<li>native 1</li>\n</ul>\n\n<p>[[li_]]</p>\n<blockquote><p>quote</p></blockquote>\n<p>second para<br />\n[[/li]]</p>\n</li>\n</ul><br />\nafter",
         );
     }
 }

@@ -2945,7 +2945,12 @@ where
         if fused_close {
             output.push(text!("]"));
         }
-        output.push(super::wikidot_crossed_ol_tail_element());
+        let tail = if parser.current().token == Token::InputEnd {
+            super::wikidot_crossed_ol_open_element(true)
+        } else {
+            super::wikidot_crossed_ol_tail_element()
+        };
+        output.push(tail);
         output.extend(row_suffix);
         return ok!(false; output, errors);
     }
@@ -4806,6 +4811,30 @@ W9-COMBO hidden text
         ];
         for (id, input, expected) in cases {
             assert_eq!(render_wikidot(input), *expected, "control case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr108_110_explist_cross_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "refcorr108-ak-101",
+                "[[div]]\n[[ol]]\n[[/div]]\n[[/ol]]",
+                "<ul>\n<li style=\"list-style: none\"><br />\n\n",
+            ),
+            (
+                "refcorr108-ak-105-standalone",
+                "[[ol]]\n# [[ul]]\n[[li]]u[[/li]]\n[[/ol]]\n* b\n[[/ol]]",
+                "<ol>\n<li>u\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ol><br />\n",
+            ),
+            (
+                "refcorr110-ak-105-div-wrapped",
+                "[[div class=\"case-ak-105\"]]\n[[ol]]\n# [[ul]]\n[[li]]u[[/li]]\n[[/ol]]\n* b\n[[/ol]]\n[[/div]]",
+                "<div class=\"case-ak-105\"><ol>\n<li>u\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ol></div>",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render_wikidot(input), *expected, "case {id}");
         }
     }
 }

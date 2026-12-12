@@ -1026,6 +1026,7 @@ fn try_consume_fn<'r, 't>(
             )?
         {
             errors.extend(lost.errors);
+            let had_control = lost.control.is_some();
             if let Some(control) = lost.control {
                 depths.push((
                     depth - 1,
@@ -1039,6 +1040,7 @@ fn try_consume_fn<'r, 't>(
                 consumed_pruned_row = true;
             }
             if lost.hoisted_list
+                && !had_control
                 && let Some((_, _, row)) = depths.last_mut()
             {
                 // A list hoisted out of the quote interrupts the row paragraph:
@@ -1983,7 +1985,29 @@ fn try_consume_fn<'r, 't>(
                 && counts.iter().map(|entry| entry.0).sum::<usize>() == elements.len()
         });
         let cut_boundary = parser.take_wikidot_table_cut_boundary();
+        let at_quote_end = ends_quote_run
+            || parser.current().token == Token::InputEnd
+            || (parser.current().token != Token::Quote
+                && !(parser.current().token == Token::LineBreak
+                    && parser
+                        .look_ahead(0)
+                        .is_some_and(|token| token.token == Token::Quote)));
+        let degraded_upper_list_break = parser.settings().layout.legacy()
+            && at_quote_end
+            && !paragraph_safe
+            && wikidot_row_starts_with_upper_explicit_list(
+                &parser.full_text().inner()[content_start..line_text_end],
+            );
+        if degraded_upper_list_break
+            && !matches!(
+                elements.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+        {
+            elements.push(Element::LineBreak);
+        }
         let keep_trailing_break = quote_end_list_break
+            || degraded_upper_list_break
             || marker_deeper_quote
             || marker_shallower_quote
             || marker_spaced_before_depth_change
@@ -3019,6 +3043,29 @@ fn unwrap_all_quote_paragraphs(elements: Vec<Element<'_>>) -> Vec<Element<'_>> {
 }
 
 fn quote_tail_is_bare_explicit_list(list: &[DepthItem<(), NativeQuoteRow<'_>>]) -> bool {
+    quote_tail_is_bare_explicit_list_inner(list)
+}
+
+fn wikidot_row_starts_with_upper_explicit_list(line: &str) -> bool {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let Some(rest) = trimmed.strip_prefix("[[") else {
+        return false;
+    };
+    let Some(tag) = rest.get(..2) else {
+        return false;
+    };
+    if !((tag.eq_ignore_ascii_case("ol") || tag.eq_ignore_ascii_case("ul"))
+        && tag.bytes().any(|b| b.is_ascii_uppercase()))
+    {
+        return false;
+    }
+    let after = &rest[2..];
+    after.starts_with("]]") || after.starts_with("_]]")
+}
+
+fn quote_tail_is_bare_explicit_list_inner(
+    list: &[DepthItem<(), NativeQuoteRow<'_>>],
+) -> bool {
     let Some(DepthItem::Item(last_row)) = list.last() else {
         return false;
     };
@@ -5466,6 +5513,35 @@ mod tests {
                 "refcorr59-e4-crossline-no-space-inside-quote",
                 "> @@\n@@(05/02/2022)\n> tail E4",
                 "<blockquote><p>(05/02/2022)<br />\ntail E4</p></blockquote>",
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr110_hoisted_loose_and_deg_upper_list() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "refcorr110-hoisted-loose-text",
+                "> [[ol]]x\n[[li]]u[[/li]]\n[[/ol]]\n",
+                "<blockquote><ol>\n<li style=\"list-style: none\">x</li>\n</ol></blockquote><ul>\n<li>u</li>\n<li style=\"list-style: none\"><br />\n\n",
+            ),
+            (
+                "refcorr110-deg-blockquote-ol",
+                ">> [[OL]]AFTER[[/OL]]",
+                "<blockquote><blockquote>AFTER<br /></blockquote></blockquote>",
             ),
         ];
 

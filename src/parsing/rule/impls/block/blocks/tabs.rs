@@ -79,10 +79,6 @@ fn close_content_run<'t>(
         while matches!(run.last(), Some(element) if element.is_whitespace()) {
             run.pop();
         }
-    } else if !run.is_empty()
-        && !matches!(run.last(), Some(element) if element.is_whitespace())
-    {
-        run.push(Element::LineBreak);
     }
     if !run.is_empty() {
         let close_only = !pop_trailing
@@ -729,9 +725,11 @@ fn parse_tabview<'r, 't>(
     let mut runs = 0usize;
 
     let legacy = parser.settings().layout.legacy();
+    let mut after_size_tab_break = false;
     for element in elements {
         match element {
             Element::Partial(PartialElement::Tab(tab)) => {
+                after_size_tab_break = false;
                 close_content_run(&mut run, &mut items, &mut runs, !legacy);
                 items.push(TabViewItem::Tab(tab));
             }
@@ -743,13 +741,21 @@ fn parse_tabview<'r, 't>(
                     && matches!(items.last(), Some(TabViewItem::Tab(_))) =>
             {
                 run.push(Element::LineBreak);
+                after_size_tab_break = true;
+            }
+
+            Element::LineBreak if after_size_tab_break => {
+                after_size_tab_break = false;
             }
 
             element if element.is_whitespace() && run.is_empty() => (),
 
             Element::Delayed(delayed) if delayed.is_suppression_seam() => (),
 
-            element => run.push(element),
+            element => {
+                after_size_tab_break = false;
+                run.push(element);
+            }
         }
     }
     close_content_run(&mut run, &mut items, &mut runs, true);
@@ -2882,10 +2888,19 @@ fn parse_tab<'r, 't>(
         parser.step()?;
     }
 
-    if row_suffix.is_empty() && !trailing_size_tab_break {
+    let leading_line_break = legacy
+        && !parser.in_wikidot_size_body()
+        && opener_start > 0
+        && parser.full_text().inner()[..opener_start].ends_with('\n');
+
+    if row_suffix.is_empty() && !trailing_size_tab_break && !leading_line_break {
         success_elements_with_paragraph_safety(false, element, errors)
     } else {
-        let mut output = vec![element];
+        let mut output = Vec::with_capacity(row_suffix.len() + 3);
+        if leading_line_break {
+            output.push(Element::LineBreak);
+        }
+        output.push(element);
         if trailing_size_tab_break {
             output.push(Element::LineBreaks(std::num::NonZeroU32::MIN));
         }
@@ -3155,6 +3170,30 @@ mod tests {
             assert!(
                 !html.contains("<p><br /></p>"),
                 "{label} control must not emit leading break paragraph: {html}",
+            );
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr108_112_failed_tab_lead_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "refcorr108-ak-038-same-line-failed-tab",
+                "[[tabview]]\n[[tab ]] x [[/tab]][[tab G]] g [[/tab]]\n[[/tabview]]",
+                "<div class=\"yui-content\">[[tab ]] x [[/tab]]<div id=\"wiki-tab-0-0\"><p>g</p></div></div>",
+            ),
+            (
+                "refcorr112-newline-separated-failed-tab-control",
+                "[[tabview]]\n[[tab ]] x [[/tab]]\n[[tab G]] g [[/tab]]\n[[/tabview]]",
+                "<div class=\"yui-content\">[[tab ]] x [[/tab]]<br />\n<div id=\"wiki-tab-0-0\"><p>g</p></div></div>",
+            ),
+        ];
+
+        for (label, source, expected_fragment) in cases {
+            let (html, _) = render_wikidot(source);
+            assert!(
+                html.contains(expected_fragment),
+                "{label}: expected {expected_fragment:?} in {html}",
             );
         }
     }

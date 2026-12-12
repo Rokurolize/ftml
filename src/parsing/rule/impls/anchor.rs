@@ -34,7 +34,6 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create a named anchor");
-    let nested_in_literal_triple_link = parser.in_wikidot_literal_triple_link();
     let source_start = parser.current().span.start;
     assert_step(parser, Token::LeftBlockAnchor)?;
 
@@ -49,18 +48,12 @@ fn try_consume_fn<'r, 't>(
         String::new()
     };
 
-    try_consume_anchor_body(
-        parser,
-        source_start,
-        nested_in_literal_triple_link,
-        &surplus,
-    )
+    try_consume_anchor_body(parser, source_start, &surplus)
 }
 
 fn try_consume_anchor_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     source_start: usize,
-    nested_in_literal_triple_link: bool,
     surplus: &str,
 ) -> ParseResult<'r, 't, Elements<'t>>
 where
@@ -109,17 +102,7 @@ where
     let valid_wikidot_name = name
         .chars()
         .all(|character| character.is_ascii_alphanumeric() || "-_.%".contains(character));
-    let bracketed_run = parser.settings().layout.legacy()
-        && source_start > 0
-        && parser.full_text().inner().as_bytes().get(source_start - 1) == Some(&b'[');
-    if residual_closer
-        && (!parser.settings().layout.legacy()
-            || name.is_empty()
-            || !valid_wikidot_name
-                && !name.trim().is_empty()
-                && !nested_in_literal_triple_link
-                && !bracketed_run)
-    {
+    if residual_closer && (!parser.settings().layout.legacy() || name.is_empty()) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -360,5 +343,63 @@ mod tests {
         assert_eq!(render("[[[#a]]]"), "<p>[[[#a]]]</p>");
         assert_eq!(render("[[[#a|L]]]"), "<p>[[[#a|L]]]</p>");
         assert_eq!(render("[[# valid]]]"), "<p><a name=\"valid\"></a>]</p>");
+    }
+
+    #[test]
+    fn wikidot_refcorr249_665_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (id, source, expected) in [
+            (
+                "rc249-01",
+                "[[# a b]]]",
+                "<p>[<a href=\"javascript:;\">a b</a>]]</p>",
+            ),
+            (
+                "rc249-02",
+                "x[[# a b]]]y",
+                "<p>x[<a href=\"javascript:;\">a b</a>]]y</p>",
+            ),
+            (
+                "rc249-03",
+                "[[[# a b]]]",
+                "<p>[[<a href=\"javascript:;\">a b</a>]]</p>",
+            ),
+            (
+                "rc249-04",
+                "[[#  spaced  ]]]",
+                "<p>[ <a href=\"javascript:;\">spaced</a> ]]</p>",
+            ),
+            (
+                "rc249-05",
+                "[[# valid-name]]]",
+                "<p><a name=\"valid-name\"></a>]</p>",
+            ),
+            (
+                "rc249-06",
+                "[[# a b]]]]",
+                "<p>[<a href=\"javascript:;\">a b</a>]]]</p>",
+            ),
+            (
+                "rc249-07",
+                "[[# !@#]]]",
+                "<p>[<a href=\"javascript:;\">!@#</a>]]</p>",
+            ),
+            (
+                "rc249-08",
+                ": [[# a : b]]] : def",
+                "<dl>\n<dt>[[# a</dt>\n<dd>b]]] : def</dd>\n</dl>\n",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "case {id}");
+        }
     }
 }

@@ -782,7 +782,10 @@ where
     }
     if matches!(owner, LineOwner::Quote { .. } | LineOwner::List { .. })
         && (view.eq_ignore_ascii_case("ul") || view.eq_ignore_ascii_case("ol"))
-        && lost_owner_list_body_is_unowned(&entry_parser)
+        && lost_owner_list_body_is_unowned(
+            &entry_parser,
+            matches!(owner, LineOwner::Quote { .. }),
+        )
     {
         // BRIEF-UE57b: a quoted explicit list head whose first body
         // line is shallower than the required quote depth dissolves in
@@ -1246,17 +1249,23 @@ pub(crate) fn consumed_closer_line_marker(
     closer_head.and_then(|head_byte| list_item_line_marker(source, head_byte))
 }
 
-fn lost_owner_list_body_is_unowned(parser: &Parser<'_, '_>) -> bool {
+fn lost_owner_list_body_is_unowned(
+    parser: &Parser<'_, '_>,
+    skip_blank_lines: bool,
+) -> bool {
     let source = parser.full_text().inner();
     let start = parser.current().span.start.min(source.len());
     let Some(offset) = source[start..].find('\n') else {
         return false;
     };
     let body_start = start + offset + 1;
-    source[body_start..]
-        .lines()
-        .next()
-        .is_some_and(|line| line.trim_start().starts_with("[["))
+    let mut lines = source[body_start..].lines();
+    let first = if skip_blank_lines {
+        lines.find(|line| !line.trim().is_empty())
+    } else {
+        lines.next()
+    };
+    first.is_some_and(|line| line.trim_start().starts_with("[["))
 }
 
 /// The native list type of a sibling-items body: determined by the first
@@ -1692,6 +1701,62 @@ where
         .iter()
         .all(|element| matches!(element, Element::LineBreak));
     if !explicit_list_at_start {
+        if quote_owner
+            && decompose_siblings.is_none()
+            && dissolve_run.is_none()
+            && elements
+                .iter()
+                .all(|element| matches!(element, Element::LineBreak))
+        {
+            if !parser.body_end_boundaries_is_empty() {
+                parser.update(&candidate);
+                return Ok(Some(LostOwnerBlock {
+                    control: None,
+                    body: Vec::new(),
+                    errors,
+                    append_unquoted_close_break: false,
+                    hoisted_list: false,
+                    sibling_hoisted: false,
+                    dissolved_run_items: None,
+                }));
+            }
+            if candidate.current().token == Token::InputEnd {
+                let source = parser.full_text().inner();
+                let head_start = entry.current().span.start.min(source.len());
+                let is_ordered =
+                    source[head_start..].strip_prefix("[[").is_some_and(|rest| {
+                        rest.get(..2)
+                            .is_some_and(|tag| tag.eq_ignore_ascii_case("ol"))
+                    });
+                let body = if is_ordered {
+                    let mut item_attributes = AttributeMap::new();
+                    item_attributes.insert("style", cow!("list-style: none"));
+                    vec![Element::List {
+                        ltype: ListType::Bullet,
+                        items: vec![ListItem::Elements {
+                            elements: vec![Element::LineBreak],
+                            attributes: item_attributes,
+                        }],
+                        attributes: AttributeMap::new(),
+                        wikidot_explicit_block: false,
+                        wikidot_marker_head_spawn: false,
+                        wikidot_unclosed: true,
+                    }]
+                } else {
+                    vec![Element::LineBreak]
+                };
+                parser.update(&candidate);
+                return Ok(Some(LostOwnerBlock {
+                    control: None,
+                    body,
+                    errors,
+                    append_unquoted_close_break: false,
+                    hoisted_list: false,
+                    sibling_hoisted: false,
+                    dissolved_run_items: None,
+                }));
+            }
+        }
         return Ok(None);
     }
     // Item 88: cross-type close (shapes like `# [[ul]]` consumed by

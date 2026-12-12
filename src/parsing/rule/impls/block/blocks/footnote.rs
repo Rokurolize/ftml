@@ -1500,6 +1500,38 @@ fn literal_div_format_opener(
 }
 
 fn merge_wikidot_footnote_literal_div_tail(elements: &mut Vec<Element<'_>>) {
+    let mut index = 0usize;
+    while index + 1 < elements.len() {
+        let trailing_div = match (&elements[index], &elements[index + 1]) {
+            (Element::Container(container), Element::Text(after))
+                if container.ctype() == ContainerType::Paragraph
+                    && container.attributes().get().is_empty()
+                    && !container.elements().is_empty()
+                    && after.starts_with('\n') =>
+            {
+                let trimmed = after.trim_matches('\n');
+                (!trimmed.contains('\n')
+                    && trimmed.starts_with("[[div]]")
+                    && wikidot_footnote_literal_div_pair_tail(trimmed))
+                .then(|| trimmed.to_owned())
+            }
+            _ => None,
+        };
+        if let Some(trimmed) = trailing_div {
+            elements.remove(index + 1);
+            let Element::Container(container) = &mut elements[index] else {
+                unreachable!();
+            };
+            if !matches!(container.elements().last(), Some(Element::LineBreak)) {
+                container.elements_mut().push(Element::LineBreak);
+            }
+            container
+                .elements_mut()
+                .push(Element::Text(Cow::Owned(trimmed)));
+        } else {
+            index += 1;
+        }
+    }
     for index in 0..elements.len().saturating_sub(1) {
         let matches_shape = match (&elements[index], &elements[index + 1]) {
             (Element::Text(before), Element::Container(container)) => {
@@ -2847,5 +2879,58 @@ mod tests {
             nonempty_after.starts_with("<p>A</p><div class=\"footnotes-footer\">"),
             "{nonempty_after}",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr186_footnote_unwrapped_parabreak_pipe_table() {
+        let prefix = "<p>A<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>.</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. ";
+        let cases = [
+            (
+                "i418-min-01-footnote-unwrapped-pipe-table",
+                "A[[footnote]]\nMulti\n\nParagraph\n|| a || b ||\n[[/footnote]].",
+                "MultiParagraph<br />\n\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "i418-min-02-footnote-three-para-pipe-table",
+                "A[[footnote]]\nP1\n\nP2\n|| a || b ||\n\nP3\n[[/footnote]].",
+                "P1P2<br />\n\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>P3</p>",
+            ),
+            (
+                "i418-var-01-footnote-unwrapped-strong-pipe-table",
+                "A[[footnote]]\nP1\n\n**P2**\n|| a || b ||\n[[/footnote]].",
+                "P1<strong>P2</strong><br />\n\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-i418-footnote-two-para-standard",
+                "A[[footnote]]\nP1\n\nP2\n[[/footnote]].",
+                "P1\n<p>P2</p>",
+            ),
+            (
+                "ctrl-i418-footnote-blank-line-before-pipe-table",
+                "A[[footnote]]\nP1\n\nP2\n\n|| a || b ||\n[[/footnote]].",
+                "P1\n<p>P2</p>\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-i418-footnote-direct-pipe-table-after-blank-line",
+                "A[[footnote]]\nP1\n\n|| a || b ||\n[[/footnote]].",
+                "P1\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-i418-footnote-p2-followed-by-div",
+                "A[[footnote]]\nP1\n\nP2\n[[div]]D[[/div]]\n[[/footnote]].",
+                "P1\n<p>P2<br />\n[[div]]D[[/div]]</p>",
+            ),
+            (
+                "ctrl-i418-footnote-p2-followed-by-tableadv",
+                "A[[footnote]]\nP1\n\nP2\n[[table]]\n[[row]]\n[[cell]]c[[/cell]]\n[[/row]]\n[[/table]]\n[[/footnote]].",
+                "P1\n<p>P2</p>\n<table>\n<tr>\n<td>c</td>\n</tr>\n</table>",
+            ),
+        ];
+        for (case_id, input, expected_inner) in cases {
+            let (html, errors) = render_wikidot(input);
+            assert!(errors.is_empty(), "case {case_id}: {errors:#?}");
+            let expected = format!("{prefix}{expected_inner}</div></div>");
+            assert_eq!(html, expected, "case {case_id}");
+        }
     }
 }

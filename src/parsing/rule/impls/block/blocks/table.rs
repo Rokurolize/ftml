@@ -482,105 +482,23 @@ fn flatten_trailing_tail_text(elements: &[Element<'_>], out: &mut String) {
     }
 }
 
-fn find_trailing_row_opener(text: &str, mut from: usize) -> Option<(usize, usize, bool)> {
+fn find_trailing_row_opener(text: &str, mut from: usize) -> Option<(usize, usize)> {
     while let Some(rel) = find_ignore_ascii_case(&text[from..], "[[row") {
         let start = from + rel;
         let after_row = &text[start + 5..];
         if after_row.starts_with("]]") {
-            return Some((start, start + 7, false));
+            return Some((start, start + 7));
         }
         if let Some(&first) = after_row.as_bytes().first()
             && first != b']'
             && let Some(close_pos) = after_row.find(']')
             && after_row[close_pos..].starts_with("]]")
         {
-            let is_scored = !first.is_ascii_whitespace();
-            return Some((start, start + 5 + close_pos + 2, is_scored));
+            return Some((start, start + 5 + close_pos + 2));
         }
         from = start + 5;
     }
     None
-}
-
-fn find_cell_opener(text: &str, mut from: usize) -> Option<(usize, usize)> {
-    while from < text.len() {
-        let next_cell = find_ignore_ascii_case(&text[from..], "[[cell").map(|r| (r, 6));
-        let next_hcell = find_ignore_ascii_case(&text[from..], "[[hcell").map(|r| (r, 7));
-        let (rel, prefix_len) = match (next_cell, next_hcell) {
-            (Some(a), Some(b)) => {
-                if a.0 <= b.0 {
-                    a
-                } else {
-                    b
-                }
-            }
-            (Some(a), None) => a,
-            (None, Some(b)) => b,
-            (None, None) => return None,
-        };
-        let start = from + rel;
-        let after_name = &text[start + prefix_len..];
-        if after_name.starts_with("]]") {
-            return Some((start, start + prefix_len + 2));
-        }
-        if after_name
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_whitespace)
-            && let Some(close_pos) = after_name.find(']')
-            && after_name[close_pos..].starts_with("]]")
-        {
-            return Some((start, start + prefix_len + close_pos + 2));
-        }
-        from = start + prefix_len;
-    }
-    None
-}
-
-fn find_cell_closer(text: &str, from: usize) -> Option<(usize, usize)> {
-    let next_cell = find_ignore_ascii_case(&text[from..], "[[/cell]]").map(|r| (r, 9));
-    let next_hcell = find_ignore_ascii_case(&text[from..], "[[/hcell]]").map(|r| (r, 10));
-    let (rel, len) = match (next_cell, next_hcell) {
-        (Some(a), Some(b)) => {
-            if a.0 <= b.0 {
-                a
-            } else {
-                b
-            }
-        }
-        (Some(a), None) => a,
-        (None, Some(b)) => b,
-        (None, None) => return None,
-    };
-    Some((from + rel, from + rel + len))
-}
-
-fn is_valid_trailing_row_body(body: &str) -> bool {
-    let mut cursor = 0usize;
-    let mut first_cell_start: Option<usize> = None;
-    let mut last_cell_end = 0usize;
-    while let Some((open_start, body_start)) = find_cell_opener(body, cursor) {
-        let Some((_, close_end)) = find_cell_closer(body, body_start) else {
-            break;
-        };
-        if first_cell_start.is_none() {
-            first_cell_start = Some(open_start);
-        }
-        last_cell_end = close_end;
-        cursor = close_end;
-    }
-    let Some(first_start) = first_cell_start else {
-        return false;
-    };
-    if !body[..first_start]
-        .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
-        .is_empty()
-    {
-        return false;
-    }
-    body[last_cell_end..]
-        .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
-        .is_empty()
 }
 
 fn trailing_row_body_ends_with_cell_closer(body: &str) -> bool {
@@ -595,19 +513,13 @@ fn is_trailing_invalid_row_tail(tail: &[Element<'_>]) -> bool {
     flatten_trailing_tail_text(tail, &mut text);
     let mut cursor = 0usize;
     let mut matched_any = false;
-    while let Some((open_start, body_start, is_scored)) =
-        find_trailing_row_opener(&text, cursor)
-    {
+    while let Some((open_start, body_start)) = find_trailing_row_opener(&text, cursor) {
         let Some(close_rel) = find_ignore_ascii_case(&text[body_start..], "[[/row]]")
         else {
             break;
         };
         let body = &text[body_start..body_start + close_rel];
-        let body_ok = if is_scored {
-            is_valid_trailing_row_body(body)
-        } else {
-            trailing_row_body_ends_with_cell_closer(body)
-        };
+        let body_ok = trailing_row_body_ends_with_cell_closer(body);
         if !text[cursor..open_start]
             .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
             .is_empty()
@@ -6299,6 +6211,72 @@ mod tests {
         assert!(
             !ctrl_raw_noblank.contains("<br />"),
             "control single-newline rawspace must not emit <br />: {ctrl_raw_noblank}",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr186_trailing_scored_row_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |raw_source: &str| {
+            let mut source = raw_source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i417-min-01-row-scored-cell",
+                "[[table]]\n[[row]]\n[[hcell]]H[[/hcell]]\n[[/row]]\n[[row_]]\n[[cell_]]C[[/cell]]\n[[/row]]\n[[/table]]",
+                "[[row_]]<br />\n[[cell_]]C[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<th>H</th>\n</tr>\n</table>",
+            ),
+            (
+                "i417-min-02-row-scored-hcell",
+                "[[table]]\n[[row]]\n[[cell]]A[[/cell]]\n[[/row]]\n[[row_]]\n[[hcell_]]B[[/hcell]]\n[[/row]]\n[[/table]]",
+                "[[row_]]<br />\n[[hcell_]]B[[/hcell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>A</td>\n</tr>\n</table>",
+            ),
+            (
+                "i417-min-03-row-scored-cell-attrs-mismatched",
+                "[[table]]\n[[row]]\n[[cell]]A[[/cell]]\n[[/row]]\n[[row_]]\n[[cell_ style=\"color:red\"]]Scored[[/cell]]\n[[cell]]Mismatched[[/hcell]]\n[[/row]]\n[[/table]]",
+                "[[row_]]<br />\n[[cell_ style=&quot;color:red&quot;]]Scored[[/cell]]<br />\n[[cell]]Mismatched[[/hcell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>A</td>\n</tr>\n</table>",
+            ),
+            (
+                "i417-var-01-two-trailing-scored-rows",
+                "[[table]]\n[[row]]\n[[cell]]A[[/cell]]\n[[/row]]\n[[row_]]\n[[cell_]]B[[/cell]]\n[[/row]]\n[[row_]]\n[[hcell_]]C[[/hcell]]\n[[/row]]\n[[/table]]",
+                "[[row_]]<br />\n[[cell_]]B[[/cell]]<br />\n[[/row]]<br />\n[[row_]]<br />\n[[hcell_]]C[[/hcell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>A</td>\n</tr>\n</table>",
+            ),
+            (
+                "i417-var-02-trailing-scored-row-plain-cell-closer",
+                "[[table]]\n[[row]]\n[[cell]]A[[/cell]]\n[[/row]]\n[[row_ class=\"r2\"]]\nplain[[/cell]]\n[[/row]]\n[[/table]]",
+                "[[row_ class=&quot;r2&quot;]]<br />\nplain[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>A</td>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-i417-trailing-scored-row-unclosed-scored-cell",
+                "[[table]]\n[[row]]\n[[cell]]A[[/cell]]\n[[/row]]\n[[row_]]\n[[cell_]]C\n[[/row]]\n[[/table]]",
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]A[[/cell]]<br />\n[[/row]]<br />\n[[row_]]<br />\n[[cell_]]C<br />\n[[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "ctrl-i417-only-scored-row-with-scored-cell",
+                "[[table]]\n[[row_]]\n[[cell_]]C[[/cell]]\n[[/row]]\n[[/table]]",
+                "<p>[[table]]<br />\n[[row_]]<br />\n[[cell_]]C[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>",
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (case_id, input, expected) in cases {
+            let actual = render(input);
+            if actual != expected {
+                failures.push(format!(
+                    "{case_id}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr186 #417 mismatches:\n{}",
+            failures.join("\n")
         );
     }
 }

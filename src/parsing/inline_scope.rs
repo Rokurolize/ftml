@@ -5709,13 +5709,10 @@ fn lower_root_sequence<'t>(
                 ..
             }
         );
-        let is_centered_align_block = matches!(
-            &element,
-            Element::Container(container)
-                if container.ctype() == ContainerType::Align(Alignment::Center)
+        let block_kind = (
+            matches!(&element, Element::Container(c) if c.ctype() == ContainerType::Align(Alignment::Center)),
+            matches!(&element, Element::HorizontalRule),
         );
-        let is_horizontal_rule = matches!(&element, Element::HorizontalRule);
-        let is_nested_block = !is_horizontal_rule;
         // Arm the spanin tail state from a list a span-content format pair
         // closed beyond; any other root element clears it.
         match &mut element {
@@ -5772,30 +5769,7 @@ fn lower_root_sequence<'t>(
         if is_explicit_block_list {
             fold_scope_break_unit(&mut output, &mut sequence);
         }
-        // Update loose-scope state on any still-open span/size/anchor scopes
-        // after crossing a block element.
-        {
-            let mut pos = active.active_tail;
-            while let Some(current) = pos {
-                let scope = &mut active.scopes[current];
-                if !scope.scored
-                    && matches!(
-                        scope.kind,
-                        ScopeKind::Span | ScopeKind::Size | ScopeKind::Anchor
-                    )
-                {
-                    if is_centered_align_block && scope.kind != ScopeKind::Anchor {
-                        scope.loose.post_center_segment = true;
-                        scope.loose.post_center_has_inline_content = false;
-                    } else if is_horizontal_rule {
-                        scope.loose.had_horiz = true;
-                    } else if is_nested_block {
-                        scope.loose.had_nested_block = true;
-                    }
-                }
-                pos = scope.previous_active;
-            }
-        }
+        record_loose_scope_block(active, block_kind.0, block_kind.1);
         let scope_continues =
             scope_before.is_some() && scope_before == active.outer_active_position();
         append_root_sequence(&mut output, &mut sequence, scope_continues);
@@ -6132,17 +6106,182 @@ fn loose_tail_ends_with_whitespace_or_break(elements: &[Element<'_>]) -> bool {
     }
 }
 
-fn wrap_in_active_scopes<'t>(
+fn append_loose_breaks_or_wrap<'t>(
     active: &ActiveScopes<'t>,
-    mut elements: Vec<Element<'t>>,
-) -> Vec<Element<'t>> {
-    let mut pos = active.active_tail;
-    while let Some(current) = pos {
-        let scope = &active.scopes[current];
-        elements = vec![scope.wrapper.wrap(elements)];
-        pos = scope.previous_active;
+    sequence: &mut Vec<Element<'t>>,
+    append_count: usize,
+) {
+    if !append_breaks_to_loose_tail(sequence, append_count) {
+        let mut elements = vec![Element::LineBreak, Element::LineBreak];
+        let mut pos = active.active_tail;
+        while let Some(current) = pos {
+            let scope = &active.scopes[current];
+            elements = vec![scope.wrapper.wrap(elements)];
+            pos = scope.previous_active;
+        }
+        sequence.extend(elements);
     }
-    elements
+}
+
+fn record_loose_scope_block(active: &mut ActiveScopes<'_>, centered: bool, horiz: bool) {
+    let mut pos = active.active_tail;
+    while let Some(cur) = pos {
+        let s = &mut active.scopes[cur];
+        if !s.scored
+            && matches!(
+                s.kind,
+                ScopeKind::Span | ScopeKind::Size | ScopeKind::Anchor
+            )
+        {
+            if centered && s.kind != ScopeKind::Anchor {
+                s.loose.post_center_segment = true;
+                s.loose.post_center_has_inline_content = false;
+            } else if horiz {
+                s.loose.had_horiz = true;
+            } else {
+                s.loose.had_nested_block = true;
+            }
+        }
+        pos = s.previous_active;
+    }
+}
+
+fn apply_loose_scope_pending_rules<'t>(
+    active: &mut ActiveScopes<'t>,
+    sequence: &mut Vec<Element<'t>>,
+    next: Option<&Element<'t>>,
+    loose_lead_for_pending: Option<LooseLeadKind>,
+    raw_size_open_newline_tail: bool,
+) -> bool {
+    let Some(top_pos) = active.active_tail else {
+        return false;
+    };
+    let top_kind = active.scopes[top_pos].kind;
+    if active.scopes[top_pos].scored
+        || !matches!(
+            top_kind,
+            ScopeKind::Span | ScopeKind::Size | ScopeKind::Anchor
+        )
+    {
+        return false;
+    }
+    let seq_has_content = match sequence.last() {
+        Some(Element::Container(c))
+            if matches!(c.ctype(), ContainerType::Span | ContainerType::Size) =>
+        {
+            sequence_has_inline_content(c.elements())
+        }
+        Some(Element::Anchor { elements, .. }) => sequence_has_inline_content(elements),
+        _ => false,
+    };
+    if seq_has_content {
+        active.scopes[top_pos].loose.had_inline_content = true;
+        if active.scopes[top_pos].loose.post_center_segment {
+            active.scopes[top_pos].loose.post_center_has_inline_content = true;
+        }
+    }
+    let l = active.scopes[top_pos].loose;
+    let next_para = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph);
+    let next_coll = matches!(next, Some(Element::Collapsible { .. }));
+    let next_hr = matches!(next, Some(Element::HorizontalRule));
+    let next_center = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Align(Alignment::Center));
+
+    if next_coll
+        && top_kind == ScopeKind::Size
+        && l.lead == Some(LooseLeadKind::Align)
+        && !l.content_breaks_used
+        && !l.had_inline_content
+        && raw_size_open_newline_tail
+    {
+        append_loose_breaks_or_wrap(active, sequence, 1);
+        active.scopes[top_pos].loose.content_breaks_used = true;
+        return false;
+    }
+    if next_para
+        && top_kind != ScopeKind::Anchor
+        && l.lead.is_some()
+        && !l.content_breaks_used
+        && !l.had_inline_content
+        && !l.had_nested_block
+    {
+        append_loose_breaks_or_wrap(active, sequence, 2);
+        active.scopes[top_pos].loose.content_breaks_used = true;
+        return true;
+    }
+    if next_para
+        && ((l.lead == Some(LooseLeadKind::Align)
+            && !l.content_breaks_used
+            && l.had_inline_content
+            && !l.had_horiz
+            && !l.had_nested_block)
+            || (l.post_center_segment && l.post_center_has_inline_content))
+    {
+        append_breaks_to_loose_tail(sequence, 2);
+        active.scopes[top_pos].loose.content_breaks_used = true;
+        active.scopes[top_pos].loose.post_center_segment = false;
+        return true;
+    }
+    if next_para
+        && ((l.lead == Some(LooseLeadKind::OtherBlock)
+            && l.had_inline_content
+            && !l.had_nested_block)
+            || (loose_lead_for_pending.is_some()
+                && seq_has_content
+                && !l.post_center_segment))
+    {
+        return true;
+    }
+    if next_center
+        && top_kind != ScopeKind::Anchor
+        && l.post_center_segment
+        && l.post_center_has_inline_content
+        && !loose_tail_ends_with_whitespace_or_break(sequence)
+    {
+        append_breaks_to_loose_tail(sequence, 2);
+        active.scopes[top_pos].loose.post_center_segment = false;
+    } else if next_hr
+        && top_kind != ScopeKind::Anchor
+        && l.lead == Some(LooseLeadKind::Align)
+        && !l.content_breaks_used
+        && !l.had_horiz
+        && l.had_inline_content
+        && !loose_tail_ends_with_whitespace_or_break(sequence)
+    {
+        append_breaks_to_loose_tail(sequence, 2);
+        active.scopes[top_pos].loose.had_horiz = true;
+    }
+    false
+}
+
+fn emit_align_led_loose_opener_breaks<'t>(
+    output: &[Element<'t>],
+    source: &mut std::iter::Peekable<std::vec::IntoIter<Element<'t>>>,
+    run: &mut Vec<Element<'t>>,
+    active: &mut ActiveScopes<'t>,
+) {
+    if !matches!(
+        output,
+        [.., Element::Container(prev), Element::LineBreak]
+            if matches!(prev.ctype(), ContainerType::Align(_))
+    ) {
+        return;
+    }
+    let has_blank = matches!(source.peek(), Some(Element::Text(t)) if t.as_ref() == "
+");
+    let next_para = matches!(
+        source.peek(),
+        Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
+    );
+    if has_blank {
+        source.next();
+    }
+    if has_blank || next_para {
+        run.push(Element::LineBreak);
+        run.push(Element::LineBreak);
+        if let Some(pos) = active.active_tail {
+            active.scopes[pos].loose.content_breaks_used = true;
+        }
+    }
 }
 
 fn flush_root_pending<'t>(
@@ -6323,133 +6462,13 @@ fn flush_root_pending<'t>(
     {
         strip_crossed_close_tail_leading_space(tail);
     }
-    let mut loose_split_paragraph = false;
-    if let Some(top_pos) = active.active_tail {
-        let top_kind = active.scopes[top_pos].kind;
-        let top_scored = active.scopes[top_pos].scored;
-        if !top_scored
-            && matches!(
-                top_kind,
-                ScopeKind::Span | ScopeKind::Size | ScopeKind::Anchor
-            )
-        {
-            let seq_has_scope_content = match sequence.last() {
-                Some(Element::Container(container))
-                    if matches!(
-                        container.ctype(),
-                        ContainerType::Span | ContainerType::Size
-                    ) =>
-                {
-                    sequence_has_inline_content(container.elements())
-                }
-                Some(Element::Anchor { elements, .. }) => {
-                    sequence_has_inline_content(elements)
-                }
-                _ => false,
-            };
-            if seq_has_scope_content {
-                active.scopes[top_pos].loose.had_inline_content = true;
-                if active.scopes[top_pos].loose.post_center_segment {
-                    active.scopes[top_pos].loose.post_center_has_inline_content = true;
-                }
-            }
-            let loose = active.scopes[top_pos].loose;
-            let next_is_paragraph = matches!(
-                next,
-                Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
-            );
-            let next_is_collapsible = matches!(next, Some(Element::Collapsible { .. }));
-            let next_is_horiz = matches!(next, Some(Element::HorizontalRule));
-            let next_is_centered_align = matches!(
-                next,
-                Some(Element::Container(c))
-                    if c.ctype() == ContainerType::Align(Alignment::Center)
-            );
-            if next_is_collapsible
-                && top_kind == ScopeKind::Size
-                && loose.lead == Some(LooseLeadKind::Align)
-                && !loose.content_breaks_used
-                && !loose.had_inline_content
-                && raw_size_open_newline_tail
-            {
-                // refcorr43: loose Align-led [[size]] directly followed by newline + [[collapsible]].
-                if !append_breaks_to_loose_tail(&mut sequence, 1) {
-                    let wrapped = wrap_in_active_scopes(
-                        active,
-                        vec![Element::LineBreak, Element::LineBreak],
-                    );
-                    sequence.extend(wrapped);
-                }
-                active.scopes[top_pos].loose.content_breaks_used = true;
-            } else if next_is_paragraph
-                && top_kind != ScopeKind::Anchor
-                && loose.lead.is_some()
-                && !loose.content_breaks_used
-                && !loose.had_inline_content
-                && !loose.had_nested_block
-            {
-                // refcorr44: direct loose Span/Size opener followed by blank line / centered line.
-                if !append_breaks_to_loose_tail(&mut sequence, 2) {
-                    let wrapped = wrap_in_active_scopes(
-                        active,
-                        vec![Element::LineBreak, Element::LineBreak],
-                    );
-                    sequence.extend(wrapped);
-                }
-                active.scopes[top_pos].loose.content_breaks_used = true;
-                loose_split_paragraph = true;
-            } else if next_is_paragraph
-                && ((loose.lead == Some(LooseLeadKind::Align)
-                    && !loose.content_breaks_used
-                    && loose.had_inline_content
-                    && !loose.had_horiz
-                    && !loose.had_nested_block)
-                    || (loose.post_center_segment
-                        && loose.post_center_has_inline_content))
-            {
-                // refcorr45/48/55: loose Align-led or post-center inline run before blank-line paragraph.
-                append_breaks_to_loose_tail(&mut sequence, 2);
-                active.scopes[top_pos].loose.content_breaks_used = true;
-                active.scopes[top_pos].loose.post_center_segment = false;
-                loose_split_paragraph = true;
-            } else if next_is_paragraph
-                && loose.lead == Some(LooseLeadKind::OtherBlock)
-                && loose.had_inline_content
-                && !loose.had_nested_block
-            {
-                // refcorr48 L-J: generic Div-led loose scope splits at blank line without extra breaks.
-                loose_split_paragraph = true;
-            } else if next_is_paragraph
-                && loose_lead_for_pending.is_some()
-                && seq_has_scope_content
-                && !loose.post_center_segment
-            {
-                // Non-center block (e.g. [[<]]/[[>]]/[[div]]) followed by bare text + blank line
-                // inside an already-open scope splits into a new paragraph without extra breaks.
-                loose_split_paragraph = true;
-            } else if next_is_centered_align
-                && top_kind != ScopeKind::Anchor
-                && loose.post_center_segment
-                && loose.post_center_has_inline_content
-                && !loose_tail_ends_with_whitespace_or_break(&sequence)
-            {
-                // refcorr55 C4: blank-separated post-center text before reopened centered block.
-                append_breaks_to_loose_tail(&mut sequence, 2);
-                active.scopes[top_pos].loose.post_center_segment = false;
-            } else if next_is_horiz
-                && top_kind != ScopeKind::Anchor
-                && loose.lead == Some(LooseLeadKind::Align)
-                && !loose.content_breaks_used
-                && !loose.had_horiz
-                && loose.had_inline_content
-                && !loose_tail_ends_with_whitespace_or_break(&sequence)
-            {
-                // refcorr44 battleship: first horizontal rule inside loose Align-led Span/Size.
-                append_breaks_to_loose_tail(&mut sequence, 2);
-                active.scopes[top_pos].loose.had_horiz = true;
-            }
-        }
-    }
+    let loose_split_paragraph = apply_loose_scope_pending_rules(
+        active,
+        &mut sequence,
+        next,
+        loose_lead_for_pending,
+        raw_size_open_newline_tail,
+    );
     // Post-list inverse-tail break (item 84(e)): the rejected crossing
     // pair's closer chunk follows an explicit list with a bare leading
     // break (the inter-block newline materialised as an element); live
@@ -7341,31 +7360,12 @@ fn lower_sequence<'t>(
                     false,
                 );
                 active.record_open_instance(current);
-                if matches!(
-                    output.as_slice(),
-                    [.., Element::Container(prev), Element::LineBreak]
-                        if matches!(prev.ctype(), ContainerType::Align(_))
-                ) {
-                    let has_blank_text = matches!(
-                        source.peek(),
-                        Some(Element::Text(text)) if text.as_ref() == "\n"
-                    );
-                    let next_is_para = matches!(
-                        source.peek(),
-                        Some(Element::Container(next_c))
-                            if next_c.ctype() == ContainerType::Paragraph
-                    );
-                    if has_blank_text {
-                        source.next();
-                    }
-                    if has_blank_text || next_is_para {
-                        run.push(Element::LineBreak);
-                        run.push(Element::LineBreak);
-                        if let Some(pos) = active.active_tail {
-                            active.scopes[pos].loose.content_breaks_used = true;
-                        }
-                    }
-                }
+                emit_align_led_loose_opener_breaks(
+                    &output,
+                    &mut source,
+                    &mut run,
+                    active,
+                );
             } else if !head_source.is_empty() {
                 run.push(Element::Text(head_source));
                 run_has_content = true;
@@ -7563,32 +7563,13 @@ fn lower_sequence<'t>(
                     *trim_next_break = true;
                 } else {
                     opened_unscored_in_sequence = true;
-                    if !body_separator
-                        && matches!(
-                            output.as_slice(),
-                            [.., Element::Container(prev), Element::LineBreak]
-                                if matches!(prev.ctype(), ContainerType::Align(_))
-                        )
-                    {
-                        let has_blank_text = matches!(
-                            source.peek(),
-                            Some(Element::Text(text)) if text.as_ref() == "\n"
+                    if !body_separator {
+                        emit_align_led_loose_opener_breaks(
+                            &output,
+                            &mut source,
+                            &mut run,
+                            active,
                         );
-                        let next_is_para = matches!(
-                            source.peek(),
-                            Some(Element::Container(next_c))
-                                if next_c.ctype() == ContainerType::Paragraph
-                        );
-                        if has_blank_text {
-                            source.next();
-                        }
-                        if has_blank_text || next_is_para {
-                            run.push(Element::LineBreak);
-                            run.push(Element::LineBreak);
-                            if let Some(pos) = active.active_tail {
-                                active.scopes[pos].loose.content_breaks_used = true;
-                            }
-                        }
                     }
                 }
             } else if !scored && !head_source.is_empty() {
@@ -15121,187 +15102,178 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_refcorr43_loose_align_size_collapsible_leading_breaks() {
-        let w1alignnopre = render_wikidot(
-            "[[>]]\n[[/>]]\n[[size 85%]]\n[[collapsible show=\"+open\" hide=\"close\"]]\n\n> quote one\n> quote two\n[[/collapsible]]\n[[/size]]",
+    fn wikidot_refcorr43_to_55_loose_scope_framing() {
+        const R: &str = "<div style=\"text-align: right;\">";
+        const C: &str = "<div style=\"text-align: center;\">";
+        const PC: &str = "<p style=\"text-align: center;\">";
+        const S85: &str = "<span style=\"font-size:85%;\">";
+        const S110: &str = "<span style=\"font-size:110%;\">";
+        const S150: &str = "<span style=\"font-size:150%;\">";
+        const F: &str = "<span class=\"frag\">";
+        const N: &str = "<span class=\"noto\">";
+        const P: &str = "<span class=\"probe\">";
+        const RED: &str = "<span style=\"color:red\">";
+        const COLL: &str = "<div class=\"collapsible-block\">";
+        const CO: &str = "[[collapsible show=\"+open\" hide=\"close\"]]";
+        const DIVX: &str = "[[div]]\nx\n[[/div]]";
+        const BR2: &str = "<br />\n<br />";
+        let sp = |a: &str| format!("[[span {a}]]");
+        let (sf, sn, spr) = (
+            sp("class=\"frag\""),
+            sp("class=\"noto\""),
+            sp("class=\"probe\""),
         );
+        let pre = |src: String, want: &str| {
+            let out = render_wikidot(&src);
+            assert!(out.starts_with(want), "unexpected: {out}");
+        };
+        let eq = |src: &str, want: &str| {
+            assert_eq!(render_wikidot(src), want, "input: {src:?}")
+        };
+
+        pre(
+            format!(
+                "[[>]]\n[[/>]]\n[[size 85%]]\n{CO}\n\n> quote one\n> quote two\n[[/collapsible]]\n[[/size]]"
+            ),
+            &format!("{R}</div><br />\n{S85}{BR2}</span>{COLL}"),
+        );
+        pre(
+            format!(
+                "[[>]]\n[[/>]]\nplain closed\n[[size 85%]]\n{CO}\n\n> quote one\n[[/collapsible]]\n[[/size]]"
+            ),
+            &format!("{R}</div><br />\nplain closed<br />\n{S85}{BR2}</span>{COLL}"),
+        );
+        pre(
+            format!("[[>]]\n[[/>]]\n[[size 85%]]{CO}\n> q\n[[/collapsible]]\n[[/size]]"),
+            &format!("{R}</div><br />\n{COLL}"),
+        );
+        pre(
+            format!(
+                "[[>]]\n[[/>]]\n\n[[size 85%]]\n{CO}\n> q\n[[/collapsible]]\n[[/size]]"
+            ),
+            &format!("{R}</div>{COLL}"),
+        );
+        let w1c = render_wikidot(&format!(
+            "[[=]]\n[[/=]]\n[[span style=\"padding: 10%;\"]]\n[[size 85%]]closed[[/size]]\n[[/span]]\n[[size 85%]]\n{CO}\n> quote one\n[[/collapsible]]\n[[/size]]"
+        ));
         assert!(
-            w1alignnopre.starts_with(
-                "<div style=\"text-align: right;\"></div><br />\n<span style=\"font-size:85%;\"><br />\n<br /></span><div class=\"collapsible-block\">"
-            ),
-            "unexpected w1alignnopre: {w1alignnopre}"
+            w1c.contains(&format!("</span><br />\n{S85}{BR2}</span>{COLL}")),
+            "unexpected w1c: {w1c}"
         );
 
-        let w1alignplain = render_wikidot(
-            "[[>]]\n[[/>]]\nplain closed\n[[size 85%]]\n[[collapsible show=\"+open\" hide=\"close\"]]\n\n> quote one\n[[/collapsible]]\n[[/size]]",
-        );
-        assert!(
-            w1alignplain.starts_with(
-                "<div style=\"text-align: right;\"></div><br />\nplain closed<br />\n<span style=\"font-size:85%;\"><br />\n<br /></span><div class=\"collapsible-block\">"
+        eq(
+            &format!("[[=]]\nx\n[[/=]]\n{sf}\n\nTEXT\nMORE[[/span]]"),
+            &format!(
+                "{C}<p>x</p></div><br />\n{F}{BR2}</span><p>{F}TEXT<br />\nMORE</span></p>"
             ),
-            "unexpected w1alignplain: {w1alignplain}"
         );
-
-        let w1centeralignspan = render_wikidot(
-            "[[=]]\n[[/=]]\n[[span style=\"padding: 10%;\"]]\n[[size 85%]]closed[[/size]]\n[[/span]]\n[[size 85%]]\n[[collapsible show=\"+open\" hide=\"close\"]]\n> quote one\n[[/collapsible]]\n[[/size]]",
-        );
-        assert!(
-            w1centeralignspan.contains(
-                "</span><br />\n<span style=\"font-size:85%;\"><br />\n<br /></span><div class=\"collapsible-block\">"
+        eq(
+            &format!("[[=]]\nx\n[[/=]]\n{sf}\n\n**TEXT**\n\nMORE[[/span]]"),
+            &format!(
+                "{C}<p>x</p></div><br />\n{F}{BR2}</span><p>{F}<strong>TEXT</strong></span></p><p>{F}MORE</span></p>"
             ),
-            "unexpected w1centeralignspan: {w1centeralignspan}"
         );
-
-        // Same-line and blank-line negative controls must not materialize the empty two-break span.
-        let sameline = render_wikidot(
-            "[[>]]\n[[/>]]\n[[size 85%]][[collapsible show=\"+open\" hide=\"close\"]]\n> q\n[[/collapsible]]\n[[/size]]",
-        );
-        assert!(
-            sameline.starts_with(
-                "<div style=\"text-align: right;\"></div><br />\n<div class=\"collapsible-block\">"
+        eq(
+            &format!("[[=]]\nx\n[[/=]]\n{sf}\n\n= TEXT\n\n= MORE[[/span]]"),
+            &format!(
+                "{C}<p>x</p></div><br />\n{F}{BR2}</span>{PC}{F}TEXT</span></p>{PC}{F}MORE</span></p>"
             ),
-            "unexpected sameline control: {sameline}"
         );
-        let blank_before = render_wikidot(
-            "[[>]]\n[[/>]]\n\n[[size 85%]]\n[[collapsible show=\"+open\" hide=\"close\"]]\n> q\n[[/collapsible]]\n[[/size]]",
-        );
-        assert!(
-            blank_before.starts_with(
-                "<div style=\"text-align: right;\"></div><div class=\"collapsible-block\">"
+        eq(
+            "[[=]]\n.\n[[/=]]\n[[size 140%]]\n= //ring//\n[[/size]]",
+            &format!(
+                "{C}<p>.</p></div><br />\n<span style=\"font-size:140%;\">{BR2}</span>{PC}<span style=\"font-size:140%;\"><em>ring</em></span></p>"
             ),
-            "unexpected blank_before control: {blank_before}"
         );
-    }
-
-    #[test]
-    fn wikidot_refcorr44_loose_scope_leading_breaks_and_first_hr() {
-        // Direct loose Span/Size openers after alignment block + blank line or centered line.
-        assert_eq!(
-            render_wikidot(
-                "[[=]]\nx\n[[/=]]\n[[span class=\"frag\"]]\n\nTEXT\nMORE[[/span]]"
+        eq(
+            "[[div class=\"box\"]]\n[[=]]\n[[span class=\"title\"]]\nHEAD\n[[/span]]\n[[/=]]\n[[span class=\"body\"]]\n\nfirst\n\nsecond\n[[/span]]\n[[/div]]",
+            &format!(
+                "<div class=\"box\">{C}<p><span class=\"title\"><br />\nHEAD<br /></span></p></div><br />\n<span class=\"body\">{BR2}</span><p><span class=\"body\">first</span></p><p><span class=\"body\">second<br /></span></p></div>"
             ),
-            "<div style=\"text-align: center;\"><p>x</p></div><br />\n<span class=\"frag\"><br />\n<br /></span><p><span class=\"frag\">TEXT<br />\nMORE</span></p>"
         );
-        assert_eq!(
-            render_wikidot(
-                "[[=]]\nx\n[[/=]]\n[[span class=\"frag\"]]\n\n**TEXT**\n\nMORE[[/span]]"
+        eq(
+            &format!(
+                "[[>]]\nx\n[[/>]]\n{sn}\nline1\n----\nline2\n----\nline3\n[[/span]]"
             ),
-            "<div style=\"text-align: center;\"><p>x</p></div><br />\n<span class=\"frag\"><br />\n<br /></span><p><span class=\"frag\"><strong>TEXT</strong></span></p><p><span class=\"frag\">MORE</span></p>"
-        );
-        assert_eq!(
-            render_wikidot(
-                "[[=]]\nx\n[[/=]]\n[[span class=\"frag\"]]\n\n= TEXT\n\n= MORE[[/span]]"
+            &format!(
+                "{R}<p>x</p></div><br />\n{N}<br />\nline1{BR2}</span><hr><p>{N}line2</span></p><hr><p>{N}line3<br /></span></p>"
             ),
-            "<div style=\"text-align: center;\"><p>x</p></div><br />\n<span class=\"frag\"><br />\n<br /></span><p style=\"text-align: center;\"><span class=\"frag\">TEXT</span></p><p style=\"text-align: center;\"><span class=\"frag\">MORE</span></p>"
         );
-        assert_eq!(
-            render_wikidot("[[=]]\n.\n[[/=]]\n[[size 140%]]\n= //ring//\n[[/size]]"),
-            "<div style=\"text-align: center;\"><p>.</p></div><br />\n<span style=\"font-size:140%;\"><br />\n<br /></span><p style=\"text-align: center;\"><span style=\"font-size:140%;\"><em>ring</em></span></p>"
-        );
-        // Div-nested w4itarc shape.
-        assert_eq!(
-            render_wikidot(
-                "[[div class=\"box\"]]\n[[=]]\n[[span class=\"title\"]]\nHEAD\n[[/span]]\n[[/=]]\n[[span class=\"body\"]]\n\nfirst\n\nsecond\n[[/span]]\n[[/div]]"
+        eq(
+            &format!("{DIVX}\n{sn}\nline1\n----\nline2\n[[/span]]"),
+            &format!(
+                "<div><p>x</p></div><br />\n{N}<br />\nline1</span><hr><p>{N}line2<br /></span></p>"
             ),
-            "<div class=\"box\"><div style=\"text-align: center;\"><p><span class=\"title\"><br />\nHEAD<br /></span></p></div><br />\n<span class=\"body\"><br />\n<br /></span><p><span class=\"body\">first</span></p><p><span class=\"body\">second<br /></span></p></div>"
         );
-        // First horizontal rule inside Align-led loose Span (battleship shape) vs later HR.
-        assert_eq!(
-            render_wikidot(
-                "[[>]]\nx\n[[/>]]\n[[span class=\"noto\"]]\nline1\n----\nline2\n----\nline3\n[[/span]]"
+        eq(
+            "[[>]]\nX\n[[/>]]\n[[size 110%]]one\n\ntwo\n\nthree[[/size]]",
+            &format!(
+                "{R}<p>X</p></div><br />\n{S110}one{BR2}</span><p>{S110}two</span></p><p>{S110}three</span></p>"
             ),
-            "<div style=\"text-align: right;\"><p>x</p></div><br />\n<span class=\"noto\"><br />\nline1<br />\n<br /></span><hr><p><span class=\"noto\">line2</span></p><hr><p><span class=\"noto\">line3<br /></span></p>"
         );
-        // Negative controls: generic Div-led HR and plain HR do not emit the two-break fragment.
-        assert_eq!(
-            render_wikidot(
-                "[[div]]\nx\n[[/div]]\n[[span class=\"noto\"]]\nline1\n----\nline2\n[[/span]]"
+        eq(
+            &format!("[[>]]\nX\n[[/>]]\n{sf}one\n\ntwo\n\nthree[[/span]]"),
+            &format!(
+                "{R}<p>X</p></div><br />\n{F}one{BR2}</span><p>{F}two</span></p><p>{F}three</span></p>"
             ),
-            "<div><p>x</p></div><br />\n<span class=\"noto\"><br />\nline1</span><hr><p><span class=\"noto\">line2<br /></span></p>"
         );
-    }
-
-    #[test]
-    fn wikidot_refcorr45_block_led_inline_blank_line_ownership() {
-        assert_eq!(
-            render_wikidot("[[>]]\nX\n[[/>]]\n[[size 110%]]one\n\ntwo\n\nthree[[/size]]"),
-            "<div style=\"text-align: right;\"><p>X</p></div><br />\n<span style=\"font-size:110%;\">one<br />\n<br /></span><p><span style=\"font-size:110%;\">two</span></p><p><span style=\"font-size:110%;\">three</span></p>"
-        );
-        assert_eq!(
-            render_wikidot(
-                "[[>]]\nX\n[[/>]]\n[[span class=\"frag\"]]one\n\ntwo\n\nthree[[/span]]"
+        eq(
+            "[[>]]\nX\n[[/>]]\n[[a name=\"frag\"]]one\n\ntwo\n\nthree[[/a]]",
+            &format!(
+                "{R}<p>X</p></div><br />\n<a href=\"\">one{BR2}</a><p>two</p><p>three</p>"
             ),
-            "<div style=\"text-align: right;\"><p>X</p></div><br />\n<span class=\"frag\">one<br />\n<br /></span><p><span class=\"frag\">two</span></p><p><span class=\"frag\">three</span></p>"
         );
-        assert_eq!(
-            render_wikidot(
-                "[[>]]\nX\n[[/>]]\n[[a name=\"frag\"]]one\n\ntwo\n\nthree[[/a]]"
+        eq(
+            "[[>]]\nX\n[[/>]]\n[[size 110%]]\none\n\ntwo[[/size]]",
+            &format!(
+                "{R}<p>X</p></div><br />\n{S110}<br />\none{BR2}</span><p>{S110}two</span></p>"
             ),
-            "<div style=\"text-align: right;\"><p>X</p></div><br />\n<a href=\"\">one<br />\n<br /></a><p>two</p><p>three</p>"
         );
-        assert_eq!(
-            render_wikidot("[[>]]\nX\n[[/>]]\n[[size 110%]]\none\n\ntwo[[/size]]"),
-            "<div style=\"text-align: right;\"><p>X</p></div><br />\n<span style=\"font-size:110%;\"><br />\none<br />\n<br /></span><p><span style=\"font-size:110%;\">two</span></p>"
-        );
-        // Plain document-root control keeps ordinary paragraphs.
-        assert_eq!(
-            render_wikidot("[[size 110%]]one\n\ntwo\n\nthree[[/size]]"),
-            "<p><span style=\"font-size:110%;\">one</span></p><p><span style=\"font-size:110%;\">two</span></p><p><span style=\"font-size:110%;\">three</span></p>"
-        );
-    }
-
-    #[test]
-    fn wikidot_refcorr48_centered_block_resets_loose_scope_blank_line() {
-        assert_eq!(
-            render_wikidot(
-                "[[>]]\nX\n[[/>]]\n[[size 110%]]b-one\n\nb-two\n[[=]]\nb-center\n[[/=]]\nb-three\n\nb-four[[/size]]"
+        eq(
+            "[[size 110%]]one\n\ntwo\n\nthree[[/size]]",
+            &format!(
+                "<p>{S110}one</span></p><p>{S110}two</span></p><p>{S110}three</span></p>"
             ),
-            "<div style=\"text-align: right;\"><p>X</p></div><br />\n<span style=\"font-size:110%;\">b-one<br />\n<br /></span><p><span style=\"font-size:110%;\">b-two<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:110%;\"><br />\n<br /></span><p><span style=\"font-size:110%;\">b-center</span></p></div><span style=\"font-size:110%;\"><br />\nb-three<br />\n<br /></span><p><span style=\"font-size:110%;\">b-four</span></p>"
         );
-        // Immediate blank after centered block consumes the post-center segment without extra breaks.
-        assert_eq!(
-            render_wikidot(
-                "[[span class=\"probe\"]]\n[[=]]\nf-center\n[[/=]]\n\nf-after\n\nf-next[[/span]]"
+        eq(
+            "[[>]]\nX\n[[/>]]\n[[size 110%]]b-one\n\nb-two\n[[=]]\nb-center\n[[/=]]\nb-three\n\nb-four[[/size]]",
+            &format!(
+                "{R}<p>X</p></div><br />\n{S110}b-one{BR2}</span><p>{S110}b-two<br /></span></p>{C}{S110}{BR2}</span><p>{S110}b-center</span></p></div>{S110}<br />\nb-three{BR2}</span><p>{S110}b-four</span></p>"
             ),
-            "<p><span class=\"probe\"><br /></span></p><div style=\"text-align: center;\"><span class=\"probe\"><br />\n<br /></span><p><span class=\"probe\">f-center</span></p></div><p><span class=\"probe\">f-after</span></p><p><span class=\"probe\">f-next</span></p>"
         );
-        // Generic Div-led loose scope splits at blank line without extra breaks.
-        assert_eq!(
-            render_wikidot(
-                "[[div]]\nx\n[[/div]]\n[[span class=\"probe\"]]j-one\n\nj-two[[/span]]"
+        eq(
+            &format!("{spr}\n[[=]]\nf-center\n[[/=]]\n\nf-after\n\nf-next[[/span]]"),
+            &format!(
+                "<p>{P}<br /></span></p>{C}{P}{BR2}</span><p>{P}f-center</span></p></div><p>{P}f-after</span></p><p>{P}f-next</span></p>"
             ),
-            "<div><p>x</p></div><br />\n<span class=\"probe\">j-one</span><p><span class=\"probe\">j-two</span></p>"
         );
-        // Non-center alignment block does not reset two-break ownership.
-        assert_eq!(
-            render_wikidot(
-                "[[span style=\"color:red\"]]\n[[<]]\nleft\n[[/<]]\nafter\n\nnext[[/span]]"
-            ),
-            "<p><span style=\"color:red\"><br /></span></p><div style=\"text-align: left;\"><span style=\"color:red\"><br />\n<br /></span><p><span style=\"color:red\">left</span></p></div><span style=\"color:red\"><br />\nafter</span><p><span style=\"color:red\">next</span></p>"
+        eq(
+            &format!("{DIVX}\n{spr}j-one\n\nj-two[[/span]]"),
+            &format!("<div><p>x</p></div><br />\n{P}j-one</span><p>{P}j-two</span></p>"),
         );
-    }
-
-    #[test]
-    fn wikidot_refcorr55_loose_scope_bisect_and_reopened_center_lead() {
-        // Closed inline segment and/or empty raw between [[/>]] and [[size]] preserves loose lead.
-        assert_eq!(
-            render_wikidot(
-                "[[>]]\npub\n[[/>]]\n[[size 200%]]head[[/size]]\n[[size 150%]]first\n\nsecond\n[[/size]]"
+        eq(
+            "[[span style=\"color:red\"]]\n[[<]]\nleft\n[[/<]]\nafter\n\nnext[[/span]]",
+            &format!(
+                "<p>{RED}<br /></span></p><div style=\"text-align: left;\">{RED}{BR2}</span><p>{RED}left</span></p></div>{RED}<br />\nafter</span><p>{RED}next</span></p>"
             ),
-            "<div style=\"text-align: right;\"><p>pub</p></div><br />\n<span style=\"font-size:200%;\">head</span><br />\n<span style=\"font-size:150%;\">first<br />\n<br /></span><p><span style=\"font-size:150%;\">second<br /></span></p>"
         );
-        assert_eq!(
-            render_wikidot(
-                "[[>]]\npub\n[[/>]]\n@@@@\n[[size 150%]]first\n\nsecond\n[[/size]]"
+        eq(
+            "[[>]]\npub\n[[/>]]\n[[size 200%]]head[[/size]]\n[[size 150%]]first\n\nsecond\n[[/size]]",
+            &format!(
+                "{R}<p>pub</p></div><br />\n<span style=\"font-size:200%;\">head</span><br />\n{S150}first{BR2}</span><p>{S150}second<br /></span></p>"
             ),
-            "<div style=\"text-align: right;\"><p>pub</p></div><br />\n<br />\n<span style=\"font-size:150%;\">first<br />\n<br /></span><p><span style=\"font-size:150%;\">second<br /></span></p>"
         );
-        // C4: blank-separated post-center text before reopened centered block keeps two breaks.
-        assert_eq!(
-            render_wikidot(
-                "[[>]]\npub\n[[/>]]\n[[size 150%]]before\n[[=]]\nfirst\n[[/=]]\nmiddle\n\n[[=]]\nsecond\n[[/=]]\n[[/size]]"
+        eq(
+            "[[>]]\npub\n[[/>]]\n@@@@\n[[size 150%]]first\n\nsecond\n[[/size]]",
+            &format!(
+                "{R}<p>pub</p></div><br />\n<br />\n{S150}first{BR2}</span><p>{S150}second<br /></span></p>"
             ),
-            "<div style=\"text-align: right;\"><p>pub</p></div><br />\n<span style=\"font-size:150%;\">before<br /></span><div style=\"text-align: center;\"><span style=\"font-size:150%;\"><br />\n<br /></span><p><span style=\"font-size:150%;\">first</span></p></div><span style=\"font-size:150%;\"><br />\nmiddle<br />\n<br /></span><div style=\"text-align: center;\"><span style=\"font-size:150%;\"><br />\n<br /></span><p><span style=\"font-size:150%;\">second</span></p></div><span style=\"font-size:150%;\"><br /></span>"
+        );
+        eq(
+            "[[>]]\npub\n[[/>]]\n[[size 150%]]before\n[[=]]\nfirst\n[[/=]]\nmiddle\n\n[[=]]\nsecond\n[[/=]]\n[[/size]]",
+            &format!(
+                "{R}<p>pub</p></div><br />\n{S150}before<br /></span>{C}{S150}{BR2}</span><p>{S150}first</span></p></div>{S150}<br />\nmiddle{BR2}</span>{C}{S150}{BR2}</span><p>{S150}second</span></p></div>{S150}<br /></span>"
+            ),
         );
     }
 }

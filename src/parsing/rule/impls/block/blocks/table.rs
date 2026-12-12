@@ -624,8 +624,48 @@ fn is_trailing_invalid_row_tail(tail: &[Element<'_>]) -> bool {
             .is_empty()
 }
 
+fn gap_starts_with_blank_line(gap_source: &str) -> bool {
+    let mut newlines = 0usize;
+    for byte in gap_source.bytes() {
+        match byte {
+            b'\n' => {
+                newlines += 1;
+                if newlines >= 2 {
+                    return true;
+                }
+            }
+            b' ' | b'\t' | b'\r' => {}
+            _ => break,
+        }
+    }
+    false
+}
+
+fn has_unclosed_block_opener(source: &str, name: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let open_prefix = format!("[[{name}");
+    let close_tag = format!("[[/{name}]]");
+    let mut opens = 0usize;
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find(&open_prefix) {
+        let pos = cursor + rel;
+        let after = pos + open_prefix.len();
+        if bytes
+            .get(after)
+            .is_some_and(|b| matches!(b, b']' | b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            opens += 1;
+        }
+        cursor = after;
+    }
+    let closes = lower.matches(&close_tag).count();
+    opens > closes
+}
+
 fn rescue_straddle_tail<'t>(
     tail: Vec<Element<'t>>,
+    preceding_source: Option<&str>,
 ) -> Result<Vec<Element<'t>>, Vec<Element<'t>>> {
     let mut text = String::new();
     for element in &tail {
@@ -637,6 +677,9 @@ fn rescue_straddle_tail<'t>(
     let lower = text.to_ascii_lowercase();
     let mut best: Option<(usize, usize)> = None;
     for name in ["div", "collapsible", "note", "=", "==", "<", ">"] {
+        if preceding_source.is_some_and(|src| !has_unclosed_block_opener(src, name)) {
+            continue;
+        }
         let needle = format!("[[/{name}]]");
         if let Some(at) = lower.rfind(&needle)
             && best.is_none_or(|(best_at, _)| at > best_at)
@@ -707,6 +750,9 @@ fn extract_table_rows<'r, 't>(
                             &mut straddle_tail,
                             gap_source,
                         );
+                        if gap_source.is_some_and(gap_starts_with_blank_line) {
+                            straddle_tail.insert(0, Element::LineBreak);
+                        }
                         foster.append(&mut straddle_tail);
                         foster_has_inter_row = true;
                     }
@@ -779,7 +825,16 @@ fn extract_table_rows<'r, 't>(
         }
     }
     if !straddle_tail.is_empty() {
-        match rescue_straddle_tail(straddle_tail) {
+        let preceding_source = if legacy {
+            row_spans
+                .first()
+                .zip(row_spans.last())
+                .and_then(|(first, last)| parser.full_text().inner().get(first.0..last.1))
+                .or(Some(""))
+        } else {
+            None
+        };
+        match rescue_straddle_tail(straddle_tail, preceding_source) {
             Ok(fostered) => foster.extend(fostered),
             Err(mut straddle_tail) => {
                 if legacy && !rows.is_empty() {
@@ -1297,7 +1352,16 @@ fn extract_table_cells<'r, 't>(
         foster.push(Element::Partial(PartialElement::WikidotFoster(unclosed)));
     }
     if !straddle_tail.is_empty() {
-        match rescue_straddle_tail(straddle_tail) {
+        let preceding_source = if legacy {
+            cell_spans
+                .first()
+                .zip(cell_spans.last())
+                .and_then(|(first, last)| parser.full_text().inner().get(first.0..last.1))
+                .or(Some(""))
+        } else {
+            None
+        };
+        match rescue_straddle_tail(straddle_tail, preceding_source) {
             Ok(fostered) => {
                 if !fostered.is_empty() {
                     foster
@@ -3294,6 +3358,7 @@ fn parse_cell_regular<'r, 't>(
             wikidot_paragraphs: legacy,
             preserve_single_paragraph,
             legacy,
+            cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
         },
         foster,
     )
@@ -3401,6 +3466,7 @@ fn parse_cell_header<'r, 't>(
             wikidot_paragraphs: legacy,
             preserve_single_paragraph,
             legacy,
+            cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
         },
         foster,
     )
@@ -3519,18 +3585,19 @@ fn text_contains_wikidot_row_closer(text: &str) -> bool {
     find_ignore_ascii_case(text, "[[/row]]").is_some()
 }
 
-struct CellParseConfig {
+struct CellParseConfig<'t> {
     header: bool,
     wikidot_paragraphs: bool,
     preserve_single_paragraph: bool,
     legacy: bool,
+    cell_body_source: Option<&'t str>,
 }
 
 fn parse_cell<'r, 't>(
     mut elements: Vec<Element<'t>>,
     mut attributes: AttributeMap<'t>,
     errors: Vec<ParseError>,
-    config: CellParseConfig,
+    config: CellParseConfig<'t>,
     foster: Vec<Element<'t>>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let CellParseConfig {
@@ -3538,6 +3605,7 @@ fn parse_cell<'r, 't>(
         wikidot_paragraphs,
         preserve_single_paragraph,
         legacy,
+        cell_body_source,
     } = config;
     let dissolved_pre =
         wikidot_paragraphs && legacy && cell_starts_with_dissolved_pre(&elements);
@@ -3558,6 +3626,9 @@ fn parse_cell<'r, 't>(
         }
         if legacy {
             unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
+            if let Some(body_source) = cell_body_source {
+                restore_nested_table_cell_seams(&mut elements, body_source);
+            }
         }
     }
 
@@ -3643,6 +3714,150 @@ impl<'a> BoundedU32DecimalLexeme<'a> {
 
 fn parse_column_span_semantic(value: &str) -> Option<NonZeroU32> {
     BoundedU32DecimalLexeme::from_value(value)?.parse_non_zero()
+}
+
+fn extract_cell_body_source(source: &str, in_head: bool) -> &str {
+    let body = if in_head {
+        source.find("]]").map_or(source, |idx| &source[idx + 2..])
+    } else {
+        source
+    };
+    let body = strip_trailing_block_closer_exact(body, "[[/hcell]]");
+    strip_trailing_block_closer_exact(body, "[[/cell]]")
+}
+
+fn strip_trailing_block_closer_exact<'a>(slice: &'a str, closer: &str) -> &'a str {
+    let start = slice.len().saturating_sub(closer.len());
+    if slice.len() >= closer.len()
+        && slice.as_bytes()[start..].eq_ignore_ascii_case(closer.as_bytes())
+    {
+        &slice[..start]
+    } else {
+        slice
+    }
+}
+
+fn strip_wikidot_comments(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = source[cursor..].find("[!--") {
+        let start = cursor + rel;
+        out.push_str(&source[cursor..start]);
+        let after_open = start + 4;
+        if let Some(end_rel) = source[after_open..].find("--]") {
+            cursor = after_open + end_rel + 3;
+        } else {
+            out.push_str(&source[start..]);
+            return out;
+        }
+    }
+    out.push_str(&source[cursor..]);
+    out
+}
+
+fn find_table_opener_in_cell(source: &str) -> Option<usize> {
+    let lower = source.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("[[table") {
+        let pos = cursor + rel;
+        let after = pos + 7;
+        if bytes
+            .get(after)
+            .is_some_and(|b| matches!(b, b']' | b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            return Some(pos);
+        }
+        cursor = after;
+    }
+    None
+}
+
+fn is_horizontal_whitespace_seam(slice: &str) -> bool {
+    let Some((before, after)) = slice.split_once('\n') else {
+        return false;
+    };
+    let before = before.strip_suffix('\r').unwrap_or(before);
+    !before.is_empty()
+        && before.bytes().all(|b| matches!(b, b' ' | b'\t'))
+        && !after.is_empty()
+        && after.bytes().all(|b| matches!(b, b' ' | b'\t'))
+}
+
+fn has_leading_nested_table_break_paragraph(body_source: &str) -> bool {
+    let Some(table_pos) = find_table_opener_in_cell(body_source) else {
+        return false;
+    };
+    let prefix = strip_wikidot_comments(&body_source[..table_pos]);
+    // Explicit Wikidot break (` _\n`) immediately before nested `[[table]]`.
+    if let Some(before_break) = prefix
+        .strip_suffix(" _\n")
+        .or_else(|| prefix.strip_suffix(" _\r\n"))
+        && before_break
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        return true;
+    }
+    // Whitespace seam: horizontal whitespace after `[[cell ...]]` (with
+    // optional comments stripped above) + newline + horizontal indentation
+    // before nested `[[table]]`.
+    is_horizontal_whitespace_seam(&prefix)
+}
+
+fn has_trailing_nested_table_break_paragraph(body_source: &str) -> bool {
+    let lower = body_source.to_ascii_lowercase();
+    let Some(close_pos) = lower.rfind("[[/table]]") else {
+        return false;
+    };
+    let mut suffix = &body_source[close_pos + 10..];
+    // Horizontal whitespace must appear immediately after `[[/table]]`,
+    // before any comment or newline.
+    let leading_ws = suffix
+        .bytes()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count();
+    if leading_ws == 0 {
+        return false;
+    }
+    suffix = &suffix[leading_ws..];
+    while let Some(rest) = suffix.strip_prefix("[!--") {
+        let Some(end_rel) = rest.find("--]") else {
+            return false;
+        };
+        suffix = &rest[end_rel + 3..];
+    }
+    let Some(after_nl) = suffix
+        .strip_prefix("\r\n")
+        .or_else(|| suffix.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    !after_nl.is_empty() && after_nl.bytes().all(|b| matches!(b, b' ' | b'\t'))
+}
+
+fn make_break_only_paragraph<'t>() -> Element<'t> {
+    Element::Container(Container::new(
+        ContainerType::Paragraph,
+        vec![Element::LineBreak],
+        AttributeMap::new(),
+    ))
+}
+
+fn restore_nested_table_cell_seams<'t>(
+    elements: &mut Vec<Element<'t>>,
+    body_source: &str,
+) {
+    if matches!(elements.first(), Some(Element::Table(_)))
+        && has_leading_nested_table_break_paragraph(body_source)
+    {
+        elements.insert(0, make_break_only_paragraph());
+    }
+    if matches!(elements.last(), Some(Element::Table(_)))
+        && has_trailing_nested_table_break_paragraph(body_source)
+    {
+        elements.push(make_break_only_paragraph());
+    }
 }
 
 fn strip_cell_paragraph_boundaries(elements: &mut Vec<Element<'_>>) {
@@ -4165,6 +4380,7 @@ mod tests {
                 wikidot_paragraphs: false,
                 preserve_single_paragraph: false,
                 legacy: true,
+                cell_body_source: None,
             },
             Vec::new(),
         )
@@ -5930,5 +6146,159 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn wikidot_refcorr27_37_nested_table_cell_seams() {
+        let render = |source: &str| {
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let page_info = PageInfo::dummy();
+            let tokens = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // refcorr27/tableadv-comment-indented-line & refcorr37/PROBE-TABLECELL-LEADING-SEAM
+        let leading = render(
+            "  [[table]]\n    [[row]]\n      [[cell style=\"border: 2px solid black\"]]  [!-- Begin Page 1--]\n        [[table]]\n          [[row]]\n            [[cell]]x[[/cell]]\n          [[/row]]\n          [!--add image 1 --]\n          [[row]]\n            [[cell]]y[[/cell]]\n          [[/row]]\n        [[/table]]\n      [[/cell]]  [!-- End Page 1--]\n    [[/row]]\n  [[/table]]",
+        );
+        assert_eq!(
+            leading,
+            "<table>\n<tr>\n<td style=\"border: 2px solid black\"><p><br /></p><table>\n<tr>\n<td>x</td>\n</tr>\n<tr>\n<td>y</td>\n</tr>\n</table></td>\n</tr>\n</table>",
+            "refcorr27/tableadv-comment-indented-line",
+        );
+
+        // refcorr37/PROBE-TABLECELL C2 (explicit break lead) + C1/C3/C4 controls
+        let c2 = render(
+            "[[table]]\n[[row]]\n[[cell]]\n _\n[[table]]\n[[row]]\n[[cell]]inner[[/cell]]\n[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+        );
+        assert_eq!(
+            c2,
+            "<table>\n<tr>\n<td><p><br /></p><table>\n<tr>\n<td>inner</td>\n</tr>\n</table></td>\n</tr>\n</table>",
+            "refcorr37/PROBE-TABLECELL C2",
+        );
+        for (label, src) in [
+            (
+                "C1-newline",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]inner[[/cell]]\n[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+            ),
+            (
+                "C3-blank",
+                "[[table]]\n[[row]]\n[[cell]]\n\n[[table]]\n[[row]]\n[[cell]]inner[[/cell]]\n[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+            ),
+            (
+                "C4-sameline",
+                "[[table]]\n[[row]]\n[[cell]][[table]]\n[[row]]\n[[cell]]inner[[/cell]]\n[[/row]]\n[[/table]][[/cell]]\n[[/row]]\n[[/table]]",
+            ),
+        ] {
+            let actual = render(src);
+            assert!(
+                !actual.contains("<p><br /></p>"),
+                "{label} control must not emit break paragraph: {actual}",
+            );
+        }
+
+        // refcorr37/PROBE-TABLECELL-TRAILING-SEAM F1 + F2/F3/F4 controls
+        let f1 = render(
+            "[[table]]\n  [[row]]\n    [[cell]]\n      [[table]]\n      [[row]]\n      [[cell]]inner[[/cell]]\n      [[/row]]\n      [[/table]]  \n    [[/cell]]\n  [[/row]]\n[[/table]]",
+        );
+        assert_eq!(
+            f1,
+            "<table>\n<tr>\n<td><table>\n<tr>\n<td>inner</td>\n</tr>\n</table><p><br /></p></td>\n</tr>\n</table>",
+            "refcorr37/PROBE-TABLECELL-TRAILING-SEAM F1",
+        );
+        for (label, src) in [
+            (
+                "F2-nospaces",
+                "[[table]]\n  [[row]]\n    [[cell]]\n      [[table]]\n      [[row]]\n      [[cell]]inner[[/cell]]\n      [[/row]]\n      [[/table]]\n    [[/cell]]\n  [[/row]]\n[[/table]]",
+            ),
+            (
+                "F3-noindent",
+                "[[table]]\n  [[row]]\n    [[cell]]\n      [[table]]\n      [[row]]\n      [[cell]]inner[[/cell]]\n      [[/row]]\n      [[/table]]  \n[[/cell]]\n  [[/row]]\n[[/table]]",
+            ),
+            (
+                "F4-comment-nospaces",
+                "[[table]]\n  [[row]]\n    [[cell]]\n      [[table]]\n      [[row]]\n      [[cell]]inner[[/cell]]\n      [[/row]]\n      [[/table]][!-- x --]\n    [[/cell]]\n  [[/row]]\n[[/table]]",
+            ),
+        ] {
+            let actual = render(src);
+            assert!(
+                !actual.contains("<p><br /></p>"),
+                "{label} control must not emit trailing break paragraph: {actual}",
+            );
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr36_f1000_cell_rejects_unmatched_trailing_closer() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let page_info = PageInfo::dummy();
+        let source = "[[table]]\n[[row]]\n[[cell style=\"text-align: center;\"]]\n\n[[size smaller]][[collapsible show=\"+ show\" hide=\"- hide\"]][[/size]]\n||a||\n[[/collapsible]]\n\n[[/cell]][[/row]]\n\n[[/collapsible]]\n[[/cell]]\n[[/row]]\n[[/table]]";
+        let tokens = crate::tokenize(source);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            html.starts_with(
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell style=&quot;text-align: center;&quot;]]</p>"
+            ),
+            "refcorr36/F1000_CELL outer table must stay literal: {html}",
+        );
+        assert!(
+            html.contains("<div class=\"collapsible-block-content\"><br />\n<table class=\"wiki-content-table\">"),
+            "refcorr36/F1000_CELL inner collapsible must still render: {html}",
+        );
+        assert!(
+            html.ends_with(
+                "<p>[[/collapsible]]<br />\n[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>"
+            ),
+            "refcorr36/F1000_CELL trailing closers must stay literal: {html}",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr50_54_inter_row_blank_line_foster_break() {
+        let render = |source: &str| {
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let page_info = PageInfo::dummy();
+            let tokens = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // refcorr50/tableadv-t4 (root)
+        let t4 = render(
+            "shape T4 rawspace-root\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n\n@@ @@\n\n[[row]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]",
+        );
+        assert!(
+            t4.contains("<p>shape T4 rawspace-root</p><br />\n<span style=\"white-space: pre-wrap;\">&#32;</span>\n<table>"),
+            "refcorr50/tableadv-t4: {t4}",
+        );
+
+        // refcorr50/tableadv-t5 & refcorr54/exact-springfestival-projection (collapsible + UTF-8 hcell)
+        let t5 = render(
+            "[[collapsible show=\"+T\"]]\n[[table]]\n[[row]]\n[[hcell]]基本信息[[/hcell]]\n[[/row]]\n\n@@ @@\n\n[[row]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]\n[[/collapsible]]",
+        );
+        assert!(
+            t5.contains("<div class=\"collapsible-block-content\"><br />\n<span style=\"white-space: pre-wrap;\">&#32;</span>\n<table>"),
+            "refcorr50/tableadv-t5 + refcorr54 UTF-8 hcell: {t5}",
+        );
+
+        // Controls: single-newline inter-row gap must NOT add a leading <br />
+        let ctrl_zwsp = render(
+            "shape T2\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n\u{200b}[[row]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]",
+        );
+        assert!(
+            !ctrl_zwsp.contains("<br />"),
+            "control single-newline zwsp must not emit <br />: {ctrl_zwsp}",
+        );
+        let ctrl_raw_noblank = render(
+            "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n@@ @@\n[[row]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]",
+        );
+        assert!(
+            !ctrl_raw_noblank.contains("<br />"),
+            "control single-newline rawspace must not emit <br />: {ctrl_raw_noblank}",
+        );
     }
 }

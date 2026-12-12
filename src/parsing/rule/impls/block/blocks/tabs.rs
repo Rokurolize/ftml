@@ -2564,6 +2564,7 @@ fn parse_tab<'r, 't>(
     };
 
     let mut leading_size_tab_break = false;
+    let mut leading_ws_empty_raw_break = false;
     let (label, leftover, saw_title_unit) = if in_head {
         let checkpoint = parser.clone();
         let records_before = parser.degraded_title_record_count();
@@ -2577,15 +2578,25 @@ fn parse_tab<'r, 't>(
                     if parser.current().token == Token::LineBreak {
                         parser.step()?;
                     } else if legacy
-                        && parser.in_wikidot_size_body()
                         && parser.current().token == Token::Whitespace
                         && parser
                             .look_ahead(0)
                             .is_some_and(|token| token.token == Token::LineBreak)
                     {
-                        leading_size_tab_break = true;
-                        parser.step()?;
-                        parser.step()?;
+                        if parser.in_wikidot_size_body() {
+                            leading_size_tab_break = true;
+                            parser.step()?;
+                            parser.step()?;
+                        } else if let Some(next_token) = parser.look_ahead(1) {
+                            let rest =
+                                &parser.full_text().inner()[next_token.span.start..];
+                            if rest.starts_with("@@@@\n") || rest.starts_with("@@@@\r\n")
+                            {
+                                leading_ws_empty_raw_break = true;
+                                parser.step()?;
+                                parser.step()?;
+                            }
+                        }
                     }
                 }
                 (Some(label), leftover, saw_unit)
@@ -2736,6 +2747,21 @@ fn parse_tab<'r, 't>(
             paragraph.elements_mut().insert(0, Element::LineBreak);
         } else if !elements.is_empty() {
             elements.insert(0, Element::LineBreak);
+        }
+    } else if leading_ws_empty_raw_break {
+        if let Some(Element::Container(paragraph)) = elements.first_mut()
+            && paragraph.ctype() == ContainerType::Paragraph
+        {
+            paragraph.elements_mut().insert(0, Element::LineBreak);
+        } else if !elements.is_empty() {
+            elements.insert(
+                0,
+                Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    vec![Element::LineBreak],
+                    AttributeMap::new(),
+                )),
+            );
         }
     }
     if legacy && parser.wikidot_tab_quote_ejection() {
@@ -3090,5 +3116,46 @@ mod tests {
             ),
             "ctrl-i329-size-spanning-tab-closers-no-ws: {html}",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr59_tab_opener_trailing_ws_before_empty_raw() {
+        for (label, source) in [
+            (
+                "T11-tabline-and-heading-trailing",
+                "[[tabview]]\n[[tab T11]] \n@@@@\n+* Heading T11 \n@@@@\n\nbody T11\n[[/tab]]\n[[/tabview]]",
+            ),
+            (
+                "T13-emptyraw-heading-no-trailing",
+                "[[tabview]]\n[[tab T13]] \n@@@@\n+* Heading T13\n@@@@\n\nbody T13\n[[/tab]]\n[[/tabview]]",
+            ),
+        ] {
+            let (html, _) = render_wikidot(source);
+            assert!(
+                html.contains("<div id=\"wiki-tab-0-0\"><p><br /></p><h1><span>"),
+                "{label} must preserve leading break paragraph: {html}",
+            );
+        }
+
+        for (label, source) in [
+            (
+                "T9-no-trailing-no-raw",
+                "[[tabview]]\n[[tab T9]]\n+* Heading T9 \nbody T9\n[[/tab]]\n[[/tabview]]",
+            ),
+            (
+                "T10-no-trailing-with-raw",
+                "[[tabview]]\n[[tab T10]]\n@@@@\n+* Heading T10 \n@@@@\n\nbody T10\n[[/tab]]\n[[/tabview]]",
+            ),
+            (
+                "ctrl-trailing-ws-without-raw",
+                "[[tabview]]\n[[tab T]] \n+* Heading\nbody\n[[/tab]]\n[[/tabview]]",
+            ),
+        ] {
+            let (html, _) = render_wikidot(source);
+            assert!(
+                !html.contains("<p><br /></p>"),
+                "{label} control must not emit leading break paragraph: {html}",
+            );
+        }
     }
 }

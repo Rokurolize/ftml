@@ -538,6 +538,22 @@ where
             }
             let (value_elements, last, value_escape) =
                 collect_value(parser, &mut errors, &mut paragraph_safe)?;
+            if parser.settings().layout.legacy()
+                && !in_wikidot_bibliography_body(parser)
+                && !parser.bibliography_split_tail()
+                && value_escape.is_none()
+                && last.token == Token::InputEnd
+                && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
+                    &value_elements,
+                )
+                && !parser.full_text().inner()[..last.span.start]
+                    .ends_with([' ', '\t'])
+            {
+                if let Some(previous) = restore_line {
+                    parser.set_in_wikidot_definition_list_line(previous);
+                }
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
             if let Some(value_escape) = value_escape {
                 *escape = Some(split_escape_layout(value_escape));
             }
@@ -1624,7 +1640,7 @@ fn wikidot_next_line_is_plain_deflist_prose(parser: &Parser<'_, '_>) -> bool {
     let line = rest.split('\n').next().unwrap_or(rest);
     let trimmed = line.trim_start_matches([' ', '\t']);
     !trimmed.is_empty()
-        && !trimmed.starts_with("[[")
+        && (!trimmed.starts_with("[[") || wikidot_divalign_opener_len(trimmed).is_some())
         && !trimmed.starts_with('>')
         && !trimmed.starts_with('+')
         && !trimmed.starts_with("* ")
@@ -1632,6 +1648,15 @@ fn wikidot_next_line_is_plain_deflist_prose(parser: &Parser<'_, '_>) -> bool {
         && !trimmed.starts_with("||")
         && !trimmed.starts_with("----")
         && !trimmed.starts_with("~~~~")
+}
+
+fn wikidot_divalign_opener_len(trimmed: &str) -> Option<usize> {
+    for opener in ["[[>]]", "[[<]]", "[[=]]", "[[==]]"] {
+        if trimmed.starts_with(opener) {
+            return Some(opener.len());
+        }
+    }
+    None
 }
 
 // REFCORR195 (#446): on a `: term : def` line ending with a scored `[[span_]]`,
@@ -1666,7 +1691,6 @@ where
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::InputEnd),
     ];
-    let mut absorbed_multiline_scored_span = false;
     if last.token == Token::LineBreak && has_unclosed_scored_span_open(value_elements) {
         let rest = &parser.full_text().inner()[parser.current().span.start..];
         if wikidot_scored_span_closes_before_blank_line(rest) {
@@ -1700,20 +1724,36 @@ where
                 last = next_last;
                 span_body_lines += 1;
             }
-            if !has_unclosed_scored_span_open(value_elements) {
-                absorbed_multiline_scored_span = true;
-            }
         }
     }
-    if (last.token == Token::LineBreak
-        || (absorbed_multiline_scored_span && last.token == Token::ParagraphBreak))
+    if matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
         && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
             value_elements,
         )
         && !parser.full_text().inner()[..last.span.start].ends_with([' ', '\t'])
         && (wikidot_next_line_is_plain_deflist_prose(parser)
-            || (absorbed_multiline_scored_span && starts_definition_item(parser)))
+            || starts_definition_item(parser))
     {
+        let trimmed_rest = parser.full_text().inner()[parser.current().span.start..]
+            .trim_start_matches([' ', '\t']);
+        if let Some(opener_len) = wikidot_divalign_opener_len(trimmed_rest) {
+            while parser.current().token == Token::Whitespace {
+                parser.step()?;
+            }
+            let opener_start = parser.current().span.start;
+            let opener_end = opener_start + opener_len;
+            while parser.current().span.start < opener_end
+                && !matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                )
+            {
+                parser.step()?;
+            }
+            value_elements.push(Element::Text(std::borrow::Cow::Borrowed(
+                &parser.full_text().inner()[opener_start..opener_end],
+            )));
+        }
         parser.clear_start_of_line();
         let step =
             collect_consume_keep_split(parser, RULE_DEFINITION_LIST, &close, &[], None)?;

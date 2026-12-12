@@ -136,11 +136,17 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
         match &elements[index] {
             Element::Text(_) => {
                 let legacy = ctx.layout().legacy();
-                let prev_is_block = legacy
-                    && index
-                        .checked_sub(1)
-                        .and_then(|previous| elements.get(previous))
-                        .is_some_and(legacy_bare_text_block);
+                let prev_element = index
+                    .checked_sub(1)
+                    .and_then(|previous| elements.get(previous));
+                let prev_is_block =
+                    legacy && prev_element.is_some_and(legacy_bare_text_block);
+                let prev_is_paragraph = legacy
+                    && matches!(
+                        prev_element,
+                        Some(Element::Container(container))
+                            if container.ctype() == ContainerType::Paragraph
+                    );
                 let mut run_end = index;
                 while matches!(elements.get(run_end + 1), Some(Element::Text(_))) {
                     run_end += 1;
@@ -175,6 +181,8 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     } else {
                         ctx.push_escaped_text(&run);
                     }
+                } else if prev_is_paragraph {
+                    ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
                 } else {
                     ctx.push_escaped_text(&run);
                 }
@@ -311,6 +319,47 @@ fn wikidot_separates_adjacent_horizontal_rules_with_a_text_newline() {
         HtmlRender.render(&tree, &page_info, &settings).body,
         "<hr>\n<hr>",
     );
+}
+
+#[test]
+fn wikidot_list_inline_collapsible_tail_trims_leading_space_after_paragraph() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |source: &str| {
+        let mut source = source.to_owned();
+        crate::preprocess(&mut source);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    let cases = [
+        (
+            "list-div-05-plain-tail",
+            "* lead [[collapsible]]x[[/collapsible]] tail",
+            "</li>
+</ul><p>x</p>
+tail",
+        ),
+        (
+            "list-div-05-bold-tail",
+            "* lead [[collapsible]]x[[/collapsible]] **tail**",
+            "</li>
+</ul><p>x</p>
+<strong>tail</strong>",
+        ),
+    ];
+
+    for (case_id, input, suffix) in cases {
+        let html = render(input);
+        assert!(html.ends_with(suffix), "case {case_id}: {html:?}");
+    }
 }
 
 #[test]

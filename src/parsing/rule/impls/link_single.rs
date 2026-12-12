@@ -1408,7 +1408,9 @@ where
     success_elements(elements)
 }
 
-fn collapse_wikidot_described_label_whitespace<'a>(value: Cow<'a, str>) -> Cow<'a, str> {
+pub(super) fn collapse_wikidot_described_label_whitespace<'a>(
+    value: Cow<'a, str>,
+) -> Cow<'a, str> {
     if !value.contains("  ") && !value.contains('\t') {
         return value;
     }

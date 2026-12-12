@@ -1110,6 +1110,7 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
         return true;
     }
     let mut cursor = line_start;
+    let mut skipped_blank = false;
     while cursor > 0 {
         let prev_nl = cursor - 1;
         if text.as_bytes()[prev_nl] != b'\n' {
@@ -1126,6 +1127,7 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
         let (prev_quote_depth, prev_line) =
             split_wikidot_quote_prefix(prev_no_cr.trim_start().trim_end());
         if prev_line.is_empty() {
+            skipped_blank = true;
             cursor = prev_line_start;
             continue;
         }
@@ -1133,9 +1135,19 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
             return false;
         }
         let lower = prev_line.to_ascii_lowercase();
+        let closes_scored_anchor =
+            wikidot_prev_line_closes_scored_anchor(text, prev_nl, prev_line);
+        if closes_scored_anchor
+            && !skipped_blank
+            && !prev_has_trailing_ws
+            && line_quote_depth > 0
+            && parser.native_blockquote_depth().is_some()
+        {
+            return true;
+        }
         let explicit_marker = (!prev_has_trailing_ws
             && is_wikidot_explicit_list_opener_line(&lower))
-            || wikidot_prev_line_closes_scored_anchor(text, prev_nl, prev_line);
+            || closes_scored_anchor;
         return explicit_marker
             && parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem;
     }

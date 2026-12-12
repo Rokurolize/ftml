@@ -8865,6 +8865,13 @@ fn lower_sequence<'t>(
                             &mut last_run_outer_scope,
                         );
                         active.enter_block();
+                        if matches!(
+                            &element,
+                            Element::Container(c)
+                                if matches!(c.ctype(), ContainerType::Align(_))
+                        ) {
+                            active.sync_chain_to_istack();
+                        }
                         if let Element::Collapsible {
                             wikidot_block_open_elements,
                             ..
@@ -15846,5 +15853,115 @@ mod tests {
         ] {
             assert_eq!(render_wikidot(input), want, "case: {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr227_parity() {
+        const S110: &str = "<span style=\"font-size:110%;\">";
+        const S120: &str = "<span style=\"font-size:120%;\">";
+        const S80: &str = "<span style=\"font-size:80%;\">";
+        const BR2: &str = "<br />\n<br />";
+        const COL_110: &str = "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><span style=\"font-size:110%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a></span></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:110%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">\u{2013}&nbsp;hide&nbsp;block</a></span></div><div class=\"collapsible-block-content\">";
+        const COL_END: &str = "</div></div></div>";
+
+        for (id, input, want) in [
+            (
+                "rc227_01_size_para_divalign",
+                "[[size 120%]]\nPara\n\n[[=]]\nAligned\n[[/=]]\n[[/size]]",
+                format!(
+                    "<p>{S120}<br />\nPara</span></p><div style=\"text-align: center;\">{S120}{BR2}</span><p>{S120}Aligned</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc227_02_size_bq_divalign",
+                "[[size 120%]]\n> Q\n\n[[=]]\nAligned\n[[/=]]\n[[/size]]",
+                format!(
+                    "<blockquote><p>{S120}Q</span></p></blockquote><div style=\"text-align: center;\">{S120}{BR2}</span><p>{S120}Aligned</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc227_03_size_deflist_divalign_right",
+                "[[size 120%]]\n: T : D\n\n[[>]]\nRight\n[[/>]]\n[[/size]]",
+                format!(
+                    "{S120}<br /></span><dl>\n<dt>{S120}T</span></dt>\n<dd>{S120}D</span></dd>\n</dl>\n<div style=\"text-align: right;\">{S120}{BR2}</span><p>{S120}Right</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc227_05_size_para_divalign_after",
+                "[[size 120%]]\nBefore\n\n[[==]]\nJustified\n[[/==]]\n\nAfter\n[[/size]]",
+                format!(
+                    "<p>{S120}<br />\nBefore</span></p><div style=\"text-align: justify;\">{S120}{BR2}</span><p>{S120}Justified</span></p></div><p>{S120}After<br /></span></p>"
+                ),
+            ),
+            (
+                "rc227_06_size_nested_divalign",
+                "[[size 120%]][[size 80%]]\nPara\n\n[[<]]\nLeft\n[[/<]]\n[[/size]][[/size]]",
+                format!(
+                    "<p>{S120}{S80}<br />\nPara</span></span></p><div style=\"text-align: left;\">{S120}{BR2}</span><p>{S120}Left</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc227_07_ctrl_size_first_divalign",
+                "[[size 120%]]\n[[=]]\nFirstOnly\n[[/=]]\n[[/size]]",
+                format!(
+                    "<p>{S120}<br /></span></p><div style=\"text-align: center;\">{S120}{BR2}</span><p>{S120}FirstOnly</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc227_08_size_col_deflist",
+                "[[size 110%]][[collapsible]]\n: Term : Def\n[[/collapsible]][[/size]]",
+                format!(
+                    "{COL_110}<dl>\n<dt>{S110}Term</span></dt>\n<dd>{S110}Def</span></dd>\n</dl>\n{COL_END}"
+                ),
+            ),
+            (
+                "rc227_09_size_col_ul",
+                "[[size 110%]][[collapsible]]\n* bullet\n[[/collapsible]][[/size]]",
+                format!("{COL_110}<ul>\n<li>{S110}bullet</span></li>\n</ul>{COL_END}"),
+            ),
+            (
+                "rc227_10_size_col_ol",
+                "[[size 110%]][[collapsible]]\n# numbered\n[[/collapsible]][[/size]]",
+                format!("{COL_110}<ol>\n<li>{S110}numbered</span></li>\n</ol>{COL_END}"),
+            ),
+            (
+                "rc227_11_size_col_table",
+                "[[size 110%]][[collapsible]]\n|| a || b ||\n[[/collapsible]][[/size]]",
+                format!(
+                    "{COL_110}<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>{COL_END}"
+                ),
+            ),
+            (
+                "rc227_12_size_col_center",
+                "[[size 110%]][[collapsible]]\n= centered\n[[/collapsible]][[/size]]",
+                format!(
+                    "{COL_110}<p style=\"text-align: center;\">{S110}centered</span></p>{COL_END}"
+                ),
+            ),
+            (
+                "rc227_13_size_col_deflist_bq",
+                "> [[size 110%]][[collapsible show=\"+ S\" hide=\"- H\"]]\n> : Term : Val\n> [[/collapsible]][[/size]]",
+                format!(
+                    "<blockquote><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\">{S110}<a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;S</a></span></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\">{S110}<a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;H</a></span></div><div class=\"collapsible-block-content\"><dl>\n<dt>{S110}Term</span></dt>\n<dd>{S110}Val</span></dd>\n</dl>\n{COL_END}</blockquote>"
+                ),
+            ),
+            (
+                "rc227_14_ctrl_size_col_plain",
+                "[[size 110%]][[collapsible]]\nPlain single line\n[[/collapsible]][[/size]]",
+                format!("{COL_110}<p>{S110}Plain single line</span></p>{COL_END}"),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
+
+        let tabview = render_wikidot(
+            "[[size 130%]]\n[[tabview]]\n[[tab A]]\n[[=]]\nInTab\n[[/=]]\n[[/tab]]\n[[/tabview]]\n[[/size]]",
+        );
+        assert!(
+            tabview.contains(
+                "<div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">InTab</span></p></div>"
+            ),
+            "case: rc227_04_size_tabview_divalign: {tabview}"
+        );
     }
 }

@@ -398,14 +398,7 @@ where
     }
 
     let source = parser.full_text().inner();
-    let mut start = parser.current().span.start;
-    if source[start..].starts_with("@@@@") {
-        let run = source[start..]
-            .bytes()
-            .take_while(|byte| *byte == b'@')
-            .count();
-        start += run;
-    }
+    let start = parser.current().span.start;
     let mut copied_until = start;
     let mut output = None::<String>;
     let mut newline_offsets = Vec::new();
@@ -1653,14 +1646,7 @@ where
     }
 
     let source = parser.full_text().inner();
-    let mut start = label_start.unwrap_or_else(|| parser.current().span.start);
-    if source[start..].starts_with("@@@@") {
-        let run = source[start..]
-            .bytes()
-            .take_while(|byte| *byte == b'@')
-            .count();
-        start += run;
-    }
+    let start = label_start.unwrap_or_else(|| parser.current().span.start);
     let mut copied_until = start;
     let mut without_comments = None::<String>;
 
@@ -1973,7 +1959,6 @@ where
     let mut scan = parser.clone();
     let mut traversed = Vec::new();
     let mut raw_open = false;
-    let mut last_raw_end = None;
     let mut alternate_raw_open = false;
     let mut triple_link_open = false;
     let mut span_open = false;
@@ -1984,21 +1969,13 @@ where
     loop {
         traversed.push(scan.current().span.start);
         match scan.current().token {
-            Token::Raw => {
-                if last_raw_end == Some(scan.current().span.start) {
-                    raw_open = false;
-                } else if raw_open {
-                    if use_cache {
-                        parser.cache_single_link_label_owner_scan_outcomes(
-                            &traversed, true,
-                        );
-                    }
-                    return true;
-                } else {
-                    raw_open = true;
+            Token::Raw if raw_open => {
+                if use_cache {
+                    parser.cache_single_link_label_owner_scan_outcomes(&traversed, true);
                 }
-                last_raw_end = Some(scan.current().span.end);
+                return true;
             }
+            Token::Raw => raw_open = true,
             Token::LeftRaw => alternate_raw_open = true,
             Token::RightRaw if alternate_raw_open => {
                 if use_cache {
@@ -2458,23 +2435,6 @@ where
 
             Token::Raw | Token::LeftRaw => {
                 let alternate = probe.current().token == Token::LeftRaw;
-                if !alternate {
-                    let mut cursor = probe.clone();
-                    let mut adjacent = 0;
-                    while cursor.current().token == Token::Raw {
-                        adjacent += 1;
-                        if cursor.step().is_err() {
-                            break;
-                        }
-                    }
-                    if adjacent >= 2 {
-                        for _ in 0..adjacent {
-                            probe.step()?;
-                        }
-                        no_raw_close = true;
-                        continue;
-                    }
-                }
                 let known_unclosed = if alternate {
                     no_alt_raw_close
                 } else {
@@ -3479,5 +3439,61 @@ mod tests {
             render("[http://a \u{007f}]"),
             "<p><a href=\"http://a\">\u{007f}</a></p>",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr75_labeled_link_refused_on_empty_raw_owner() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "1104-labeled-link-refused",
+                "[http://x/ @@@@x@@]",
+                r#"<p>[<a href="http://x/">http://x/</a> x@@]</p>"#,
+            ),
+            (
+                "1104-labeled-link-three-at-closer",
+                "[http://x/ @@@@x@@@]",
+                r#"<p>[<a href="http://x/">http://x/</a> x@@@]</p>"#,
+            ),
+            (
+                "1104-labeled-link-four-at-closer",
+                "[http://x/ @@@@x@@@@]",
+                r#"<p>[<a href="http://x/">http://x/</a> x]</p>"#,
+            ),
+            (
+                "1104-described-email-refused",
+                "[mailto:a@b.com @@@@x@@]",
+                r#"<p>[<a href="mailto:a@b.com">mailto:a@b.com</a> x@@]</p>"#,
+            ),
+            (
+                "control-labeled-link",
+                "[http://x/ x]",
+                r#"<p><a href="http://x/">x</a></p>"#,
+            ),
+            (
+                "control-unclosed-double-at",
+                "[http://x/ @@x]",
+                r#"<p><a href="http://x/">@@x</a></p>"#,
+            ),
+            (
+                "control-unclosed-triple-at",
+                "[http://x/ @@@x]",
+                r#"<p><a href="http://x/">@@@x</a></p>"#,
+            ),
+        ];
+
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
     }
 }

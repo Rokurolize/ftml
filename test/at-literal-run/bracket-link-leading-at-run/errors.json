@@ -1,0 +1,20 @@
+[
+    {
+        "token": "input-end",
+        "rule": "raw",
+        "span": [
+            19,
+            19
+        ],
+        "kind": "end-of-input"
+    },
+    {
+        "token": "raw",
+        "rule": "fallback",
+        "span": [
+            16,
+            18
+        ],
+        "kind": "no-rules-match"
+    }
+]

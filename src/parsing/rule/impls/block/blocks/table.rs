@@ -3271,9 +3271,6 @@ fn parse_cell_regular<'r, 't>(
         }
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    if legacy && cell_body_has_wikidot_row_closer(source, &parsed.elements) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
     let (mut cell_elements, foster, had_foster) =
         split_wikidot_foster(parser, parsed.elements);
     if legacy && parser.native_blockquote_depth().is_some() {
@@ -3379,9 +3376,6 @@ fn parse_cell_header<'r, 't>(
             parser
                 .cache_underclosed_block_failure(BLOCK_TABLE_CELL_BODY.name, owner_start);
         }
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-    if legacy && cell_body_has_wikidot_row_closer(source, &parsed.elements) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let (mut cell_elements, foster, had_foster) =
@@ -3523,130 +3517,6 @@ where
 
 fn text_contains_wikidot_row_closer(text: &str) -> bool {
     find_ignore_ascii_case(text, "[[/row]]").is_some()
-}
-
-fn starts_with_wikidot_row_opener(text: &str) -> bool {
-    let trimmed = text.trim_start_matches([' ', '\t', '\n', '\r']);
-    if trimmed.len() < 7 || !trimmed[..5].eq_ignore_ascii_case("[[row") {
-        return false;
-    }
-    let after_row = &trimmed[5..];
-    if after_row.starts_with("]]") {
-        return true;
-    }
-    if !after_row
-        .as_bytes()
-        .first()
-        .is_some_and(u8::is_ascii_whitespace)
-    {
-        return false;
-    }
-    after_row
-        .find(']')
-        .is_some_and(|close_pos| after_row[close_pos..].starts_with("]]"))
-}
-
-fn text_has_unmerged_wikidot_row_closer(text: &str) -> bool {
-    let mut rest = text;
-    while let Some(pos) = find_ignore_ascii_case(rest, "[[/row]]") {
-        let after = &rest[pos + "[[/row]]".len()..];
-        if !starts_with_wikidot_row_opener(after) {
-            return true;
-        }
-        rest = after;
-    }
-    false
-}
-
-fn cell_body_has_wikidot_row_closer(source: &str, elements: &[Element<'_>]) -> bool {
-    if !text_contains_wikidot_row_closer(source) {
-        return false;
-    }
-    elements_contain_wikidot_row_closer(elements)
-}
-
-fn elements_contain_wikidot_row_closer(elements: &[Element<'_>]) -> bool {
-    let mut text_run = String::new();
-    elements_contain_wikidot_row_closer_in_run(elements, &mut text_run)
-        || text_has_unmerged_wikidot_row_closer(&text_run)
-}
-
-fn elements_contain_wikidot_row_closer_in_run(
-    elements: &[Element<'_>],
-    text_run: &mut String,
-) -> bool {
-    for element in elements {
-        match element {
-            Element::Text(text) => {
-                text_run.push_str(text);
-            }
-            Element::LineBreak => {
-                text_run.push('\n');
-            }
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph =>
-            {
-                if !text_run.is_empty() {
-                    text_run.push('\n');
-                }
-                if elements_contain_wikidot_row_closer_in_run(
-                    container.elements(),
-                    text_run,
-                ) {
-                    return true;
-                }
-            }
-            other => {
-                if text_has_unmerged_wikidot_row_closer(text_run) {
-                    return true;
-                }
-                text_run.clear();
-                let found = match other {
-                    Element::MathInline { latex_source } => {
-                        text_has_unmerged_wikidot_row_closer(latex_source)
-                    }
-                    Element::Container(container) => {
-                        elements_contain_wikidot_row_closer(container.elements())
-                    }
-                    Element::Anchor { elements, .. }
-                    | Element::Color { elements, .. }
-                    | Element::Collapsible { elements, .. }
-                    | Element::Include { elements, .. }
-                    | Element::Partial(PartialElement::WikidotFoster(elements)) => {
-                        elements_contain_wikidot_row_closer(elements)
-                    }
-                    Element::WikidotBlockFrame { children, .. } => {
-                        elements_contain_wikidot_row_closer(children)
-                    }
-                    Element::List { items, .. } => items.iter().any(|item| match item {
-                        crate::tree::ListItem::Elements { elements, .. } => {
-                            elements_contain_wikidot_row_closer(elements)
-                        }
-                        crate::tree::ListItem::SubList { element } => {
-                            elements_contain_wikidot_row_closer(std::slice::from_ref(
-                                element.as_ref(),
-                            ))
-                        }
-                    }),
-                    Element::DefinitionList(items) => items.iter().any(|item| {
-                        elements_contain_wikidot_row_closer(&item.key_elements)
-                            || elements_contain_wikidot_row_closer(&item.value_elements)
-                    }),
-                    Element::Link {
-                        label:
-                            crate::tree::LinkLabel::Text(text)
-                            | crate::tree::LinkLabel::TextPreservingNul(text),
-                        ..
-                    } => text_has_unmerged_wikidot_row_closer(text),
-                    _ => false,
-                };
-                if found {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 struct CellParseConfig {
@@ -4405,14 +4275,29 @@ mod tests {
 
     #[test]
     fn wikidot_row_closer_inside_cell_leaves_table_literal() {
+        // Live Wikidot (refcorr176 #387): when an outer [[/row]] closes the row
+        // after [[/cell]]/[[/hcell]], an inner [[/row]] stays literal inside the cell.
         let cell = "[[table]][[row]][[cell]]a[[/row]]b[[/cell]][[/row]][[/table]]";
-        assert_eq!(render(cell), format!("<p>{cell}</p>"));
+        assert_eq!(
+            render(cell),
+            "<table>\n<tr>\n<td>a[[/row]]b</td>\n</tr>\n</table>",
+        );
 
         let hcell = "[[table]][[row]][[hcell]]a[[/row]]b[[/hcell]][[/row]][[/table]]";
-        assert_eq!(render(hcell), format!("<p>{hcell}</p>"));
+        assert_eq!(
+            render(hcell),
+            "<table>\n<tr>\n<th>a[[/row]]b</th>\n</tr>\n</table>",
+        );
 
         let upper = "[[table]][[row]][[cell]]a[[/ROW]]b[[/cell]][[/row]][[/table]]";
-        assert_eq!(render(upper), format!("<p>{upper}</p>"));
+        assert_eq!(
+            render(upper),
+            "<table>\n<tr>\n<td>a[[/ROW]]b</td>\n</tr>\n</table>",
+        );
+
+        // Without an outer [[/row]] after [[/cell]], the table remains literal.
+        let unclosed_row = "[[table]][[row]][[cell]]a[[/row]]b[[/cell]][[/table]]";
+        assert_eq!(render(unclosed_row), format!("<p>{unclosed_row}</p>"));
 
         let raw_shielded =
             "[[table]][[row]][[cell]]@@[[/row]]@@[[/cell]][[/row]][[/table]]";
@@ -5994,5 +5879,56 @@ mod tests {
         ] {
             assert_eq!(render(source), expected, "{id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr176_crossed_cell_row_table_closers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i387-w61-s3-min-03-crossed-cell-row-table-close",
+                "[[table]]\n[[row]]\n[[cell]]in1[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>in1[[/row]]<br />\n[[/table]]</td>\n</tr>\n</table>",
+            ),
+            (
+                "i387-var-crossed-cell-then-second-row",
+                "[[table]]\n[[row]]\n[[cell]]in1[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[row]]\n[[cell]]in2[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>in1[[/row]]<br />\n[[/table]]</td>\n</tr>\n<tr>\n<td>in2</td>\n</tr>\n</table>",
+            ),
+            (
+                "i387-var-crossed-cell-row-single-table",
+                "[[table]]\n[[row]]\n[[cell]]in1[[/row]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>in1[[/row]]</td>\n</tr>\n</table>",
+            ),
+            (
+                "i387-var-crossed-hcell-row-table-close",
+                "[[table]]\n[[row]]\n[[hcell]]hdr[[/row]]\n[[/table]]\n[[/hcell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<th>hdr[[/row]]<br />\n[[/table]]</th>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-i387-missing-outer-table-close",
+                "[[table]]\n[[row]]\n[[cell]]in1[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]",
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]in1[[/row]]<br />\n[[/table]]<br />\n[[/cell]]<br />\n[[/row]]</p>",
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{name}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
     }
 }

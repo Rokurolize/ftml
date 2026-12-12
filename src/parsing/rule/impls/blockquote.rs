@@ -889,15 +889,20 @@ fn migrated_break_follower_after_blank_line(
 /// end of input it has no closing tags; before a following quoted line live
 /// closes it between the two blockquotes. An unordered list leaves a plain
 /// break instead.
-fn ordered_boundary_close_shell(closed: bool) -> Element<'static> {
-    let mut item_attributes = AttributeMap::new();
-    item_attributes.insert("style", cow!("list-style: none"));
-    Element::List {
-        ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
+fn ordered_boundary_close_shell(closed: bool, scored: bool) -> Element<'static> {
+    let items = if scored && !closed {
+        Vec::new()
+    } else {
+        let mut item_attributes = AttributeMap::new();
+        item_attributes.insert("style", cow!("list-style: none"));
+        vec![ListItem::Elements {
             elements: vec![Element::LineBreak],
             attributes: item_attributes,
-        }],
+        }]
+    };
+    Element::List {
+        ltype: ListType::Bullet,
+        items,
         attributes: AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -932,6 +937,7 @@ fn try_consume_fn<'r, 't>(
     let mut append_unquoted_close_break = false;
     let mut append_from_list_boundary = false;
     let mut append_from_ordered_list_boundary = false;
+    let mut append_from_scored_ordered_list_boundary = false;
     let mut absorb_unquoted_close_break = false;
     let mut flat_split: Option<QuoteFlatSplit<'t>> = None;
     let mut first_row_depth: Option<usize> = None;
@@ -1730,6 +1736,8 @@ fn try_consume_fn<'r, 't>(
             append_unquoted_close_break = true;
             append_from_list_boundary = true;
             append_from_ordered_list_boundary = quote_end_ordered_list_row;
+            append_from_scored_ordered_list_boundary =
+                quote_end_ordered_list_row && scored_explicit_list_row;
         }
         // A boundary list close followed by a quoted line ends the quote run
         // there: live starts a new blockquote for the follower and the
@@ -1760,6 +1768,8 @@ fn try_consume_fn<'r, 't>(
                     ..
                 })
             );
+            append_from_scored_ordered_list_boundary =
+                append_from_ordered_list_boundary && scored_explicit_list_row;
             quote_run_active = false;
         }
         // BRIEF-QR45: a UL/OL that soft-ended at a shallower `[[/li]]`
@@ -2106,6 +2116,7 @@ fn try_consume_fn<'r, 't>(
                 _ if append_from_ordered_list_boundary => {
                     elements.push(ordered_boundary_close_shell(
                         parser.current().token == Token::Quote,
+                        append_from_scored_ordered_list_boundary,
                     ));
                 }
                 _ => {
@@ -2146,6 +2157,7 @@ fn try_consume_fn<'r, 't>(
                 if append_from_ordered_list_boundary {
                     elements.push(ordered_boundary_close_shell(
                         parser.current().token == Token::Quote,
+                        append_from_scored_ordered_list_boundary,
                     ));
                     if let Some(last) = split_counts.last_mut() {
                         last.0 += 1;

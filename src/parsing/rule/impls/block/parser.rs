@@ -7146,7 +7146,16 @@ where
             && block_rule.kind == BlockKind::Collapsible;
         let multiline_inline_quoted_collapsible =
             inline_quoted_collapsible && !same_line_collapsible_close;
-        if body_start != BlockBodyStart::NextPhysicalLine && !inline_quoted_collapsible {
+        let inline_quoted_unquoted_list = body_start == BlockBodyStart::Inline
+            && self.settings().layout.legacy()
+            && !self.discarding_hidden_body()
+            && literal_residual_quotes
+            && block_rule.is_list_container()
+            && self.has_inline_quoted_unquoted_list_close();
+        if body_start != BlockBodyStart::NextPhysicalLine
+            && !inline_quoted_collapsible
+            && !inline_quoted_unquoted_list
+        {
             return self.get_body_elements(block_rule, as_paragraphs);
         }
         let allow_inline_quote_close = self.settings().layout.legacy()
@@ -7198,11 +7207,12 @@ where
             && !has_later_close
             && literal_residual_quotes
             && self.has_surplus_quote_list_close(block_rule, required_depth);
-        let has_shallower_close = !has_close
-            && !has_later_close
-            && literal_residual_quotes
-            && block_rule.is_list_rule()
-            && self.has_shallower_quote_list_close(block_rule, required_depth);
+        let has_shallower_close = inline_quoted_unquoted_list
+            || (!has_close
+                && !has_later_close
+                && literal_residual_quotes
+                && block_rule.is_list_rule()
+                && self.has_shallower_quote_list_close(block_rule, required_depth));
         // BRIEF-SA89: a depth-0 (unquoted) list close after a quoted
         // `[[li]]` head is itself a shallower close, so
         // `!has_shallower_close` must not veto the shallower-text flag
@@ -7278,7 +7288,7 @@ where
                 ..Default::default()
             },
         );
-        if multiline_inline_quoted_collapsible {
+        if multiline_inline_quoted_collapsible || inline_quoted_unquoted_list {
             if literal_residual_quotes {
                 self.install_quote_body_cursor_at_current_line_with_literal_residuals(
                     required_depth,
@@ -10645,6 +10655,39 @@ where
     ) -> (bool, bool, bool) {
         let mut saw_vanishing = false;
         let mut probe = scan.clone();
+        if !skip_vanishing_list_close && probe.current().token == Token::LeftBlockEnd {
+            let mut same_line = probe.clone();
+            if same_line.get_end_block().is_ok() {
+                let _ = same_line.get_optional_space();
+                if !matches!(
+                    same_line.current().token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                ) {
+                    let mut line = same_line;
+                    loop {
+                        match line.current().token {
+                            Token::LineBreak
+                            | Token::ParagraphBreak
+                            | Token::InputEnd => {
+                                return (true, false, false);
+                            }
+                            Token::LeftBlock
+                            | Token::LeftBlockStar
+                            | Token::LeftBlockEnd
+                            | Token::BulletItem
+                            | Token::NumberedItem => {
+                                return (false, false, false);
+                            }
+                            _ => {
+                                if line.step().is_err() {
+                                    return (false, false, false);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         while !matches!(
             probe.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
@@ -10959,6 +11002,50 @@ where
                         break;
                     }
                     Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd => {
+                        if list_body
+                            && scan_line.current().token == Token::LeftBlockEnd
+                            && scan_line.current().span.start > line_start
+                        {
+                            let list_close_kind = scan_line
+                                .clone()
+                                .get_end_block()
+                                .ok()
+                                .filter(|name| !name.ends_with('_'))
+                                .and_then(|name| {
+                                    UnquotedListKind::from_tag(&name).map(|kind| {
+                                        match kind {
+                                            UnquotedListKind::Ol => {
+                                                UnquotedCloseTerminator::OlList
+                                            }
+                                            UnquotedListKind::Ul => {
+                                                UnquotedCloseTerminator::UlList
+                                            }
+                                        }
+                                    })
+                                });
+                            if let Some(kind) = list_close_kind {
+                                let text_end = scan_line.current().span.start;
+                                let content =
+                                    &scan.full_text().inner()[line_start..text_end];
+                                if !content.trim().is_empty()
+                                    && let Some(segment) = segments.last_mut()
+                                {
+                                    segment.push((line_start, text_end));
+                                }
+                                let (merge, crossed_blank, saw_vanishing) =
+                                    Self::unquoted_merge_follow_decision(
+                                        &scan_line, false,
+                                    );
+                                return Some((
+                                    segments,
+                                    blank_after_text,
+                                    merge,
+                                    kind,
+                                    crossed_blank,
+                                    saw_vanishing,
+                                ));
+                            }
+                        }
                         if scan_line.current().span.start == line_start
                             && scan_line.current().token == Token::LeftBlock
                         {
@@ -11137,8 +11224,14 @@ where
             while !matches!(
                 self.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-            ) {
+            ) && self.current().span.start < content_end
+            {
                 self.step()?;
+            }
+            if self.current().token == Token::LeftBlockEnd
+                && self.current().span.start >= content_end
+            {
+                break;
             }
             if matches!(
                 self.current().token,
@@ -11218,7 +11311,11 @@ where
                     combined.pop();
                 }
                 self.push_quote_escaped_unit(QuoteEscapedUnit::Elements(combined, true));
-            } else if terminator == UnquotedCloseTerminator::OlList && !merge {
+            } else if (terminator == UnquotedCloseTerminator::OlList
+                || (terminator == UnquotedCloseTerminator::UlList
+                    && block_rule.kind == BlockKind::ListOrdered))
+                && !merge
+            {
                 // Ordered unpaired, no merge: drop the extra `<br>` but keep
                 // the line separation before the unclosed shell (live: `x\n<ul>`).
                 if matches!(
@@ -11270,6 +11367,13 @@ where
             }
         }
         if hoisted {
+            if let Some(required_depth) = self.quote_body_required_depth() {
+                if self.quote_body_literal_residuals() == Some(true) {
+                    self.install_quote_body_cursor_with_literal_residuals(required_depth);
+                } else {
+                    self.install_quote_body_cursor(required_depth);
+                }
+            }
             self.set_wikidot_quote_boundary_unquoted_close_text();
             if terminator == UnquotedCloseTerminator::QuotedLi {
                 self.set_wikidot_quote_boundary_quoted_li_close();
@@ -11475,6 +11579,40 @@ where
         token_is_body_boundary(probe.current().token)
     }
 
+    pub(crate) fn has_inline_quoted_unquoted_list_close(&self) -> bool {
+        let mut scan = self.clone();
+        loop {
+            match scan.current().token {
+                Token::LineBreak | Token::ParagraphBreak => {
+                    if scan.step().is_err() {
+                        return false;
+                    }
+                    break;
+                }
+                Token::InputEnd
+                | Token::LeftBlock
+                | Token::LeftBlockStar
+                | Token::LeftBlockEnd => return false,
+                _ => {
+                    if scan.step().is_err() {
+                        return false;
+                    }
+                }
+            }
+        }
+        matches!(
+            Self::scan_unquoted_close_shallow_lines(&scan, true),
+            Some((
+                _,
+                _,
+                _,
+                UnquotedCloseTerminator::UlList | UnquotedCloseTerminator::OlList,
+                _,
+                _,
+            ))
+        )
+    }
+
     /// Whether the next physical line at the cursor is a bare UNQUOTED
     /// (depth-0) `[[ /ul]]`/`[[ /ol]]` close for `block_rule`
     /// (BRIEF-QC89 depth-0 soft-end probe): after a quoted-`[[/li]]`
@@ -11511,18 +11649,23 @@ where
         if probe.current().token == Token::LineBreak && probe.step().is_err() {
             return false;
         }
-        let matching_close = probe.get_end_block().is_ok_and(|name| {
-            block_rule_accepts_end_name(
-                block_rule,
-                name.strip_suffix('_').unwrap_or(&name),
-                self.settings().layout.legacy(),
-            )
+        let matching_close = probe.get_end_block().ok().filter(|name| {
+            !name.ends_with('_')
+                && (block_rule_accepts_end_name(
+                    block_rule,
+                    name,
+                    self.settings().layout.legacy(),
+                ) || (self.settings().layout.legacy()
+                    && block_rule.is_list_container()
+                    && (name.eq_ignore_ascii_case("ul")
+                        || name.eq_ignore_ascii_case("ol"))))
         });
-        if !matching_close {
+        if matching_close.is_none() {
             return false;
         }
         let _ = probe.get_optional_space();
         token_is_body_boundary(probe.current().token)
+            || (block_rule.is_list_container() && self.settings().layout.legacy())
     }
 
     #[rustfmt::skip]

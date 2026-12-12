@@ -890,6 +890,364 @@ fn migrated_break_follower_after_blank_line(
 /// end of input it has no closing tags; before a following quoted line live
 /// closes it between the two blockquotes. An unordered list leaves a plain
 /// break instead.
+fn parse_hoisted_explicit_li_text(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.len() < 13 || !trimmed[..4].eq_ignore_ascii_case("[[li") {
+        return None;
+    }
+    let after_li = trimmed.as_bytes()[4];
+    if after_li != b']' && !after_li.is_ascii_whitespace() {
+        return None;
+    }
+    let open_end = trimmed.find("]]")? + 2;
+    if !trimmed[trimmed.len() - 7..].eq_ignore_ascii_case("[[/li]]") {
+        return None;
+    }
+    let inner = &trimmed[open_end..trimmed.len() - 7];
+    if inner.contains("[[/li]]") || inner.contains("[[li") {
+        return None;
+    }
+    Some(inner.trim().to_owned())
+}
+
+fn rewrite_hoisted_explicit_li_segments<'t>(
+    escaped_segments: &mut [(Vec<Element<'t>>, bool)],
+    ordered: bool,
+    scored: bool,
+    closed_at_quote: bool,
+) -> bool {
+    let mut rewrote_any = false;
+    for (segment, _safe) in escaped_segments.iter_mut() {
+        let has_li = segment.iter().any(|element| {
+            matches!(element, Element::Text(text) if parse_hoisted_explicit_li_text(text).is_some())
+        });
+        if !has_li {
+            continue;
+        }
+        rewrote_any = true;
+        let old = std::mem::take(segment);
+        let mut out: Vec<Element<'t>> = Vec::with_capacity(old.len());
+        let mut pending: Vec<ListItem<'t>> = Vec::new();
+        let len = old.len();
+        let mut idx = 0;
+        while idx < len {
+            let elem = &old[idx];
+            if let Element::Text(text) = elem
+                && let Some(body) = parse_hoisted_explicit_li_text(text)
+            {
+                if pending.is_empty()
+                    && matches!(
+                        out.last(),
+                        Some(Element::LineBreak | Element::LineBreaks(_))
+                    )
+                {
+                    out.pop();
+                    out.push(text!("\n"));
+                }
+                let item_elements = if body.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Element::Text(std::borrow::Cow::Owned(body))]
+                };
+                pending.push(ListItem::Elements {
+                    elements: item_elements,
+                    attributes: AttributeMap::new(),
+                });
+                idx += 1;
+                continue;
+            }
+            let is_sep = matches!(elem, Element::LineBreak | Element::LineBreaks(_))
+                || matches!(elem, Element::Text(t) if t.as_ref() == "\n");
+            if !pending.is_empty()
+                && is_sep
+                && idx + 1 < len
+                && matches!(&old[idx + 1], Element::Text(next) if parse_hoisted_explicit_li_text(next).is_some())
+            {
+                idx += 1;
+                continue;
+            }
+            if !pending.is_empty() {
+                out.push(Element::List {
+                    ltype: ListType::Bullet,
+                    items: std::mem::take(&mut pending),
+                    attributes: AttributeMap::new(),
+                    wikidot_explicit_block: false,
+                    wikidot_marker_head_spawn: false,
+                    wikidot_unclosed: false,
+                });
+            }
+            out.push(old[idx].clone());
+            idx += 1;
+        }
+        if !pending.is_empty() {
+            out.push(Element::List {
+                ltype: ListType::Bullet,
+                items: pending,
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            });
+        }
+        if scored
+            && !ordered
+            && matches!(
+                out.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+            && out.len() >= 2
+            && matches!(out[out.len() - 2], Element::List { .. })
+        {
+            out.pop();
+        }
+        *segment = out;
+    }
+
+    if ordered
+        && rewrote_any
+        && let Some((last_segment, _)) = escaped_segments.last_mut()
+    {
+        if matches!(
+            last_segment.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) || matches!(last_segment.last(), Some(Element::Text(t)) if t.as_ref() == "\n")
+        {
+            last_segment.pop();
+        }
+        if let Some(Element::List {
+            ltype: ListType::Bullet,
+            items,
+            wikidot_unclosed,
+            ..
+        }) = last_segment.last_mut()
+        {
+            if !(scored && !closed_at_quote) {
+                let mut item_attributes = AttributeMap::new();
+                item_attributes.insert("style", cow!("list-style: none"));
+                items.push(ListItem::Elements {
+                    elements: vec![Element::LineBreak],
+                    attributes: item_attributes,
+                });
+            }
+            *wikidot_unclosed = !closed_at_quote;
+            return true;
+        }
+    }
+    false
+}
+
+fn cleanup_step_up_quoted_ul_close(elements: &mut [Element<'_>], scored: bool) -> bool {
+    let Some(Element::List {
+        ltype: ListType::Bullet,
+        items,
+        wikidot_explicit_block: true,
+        ..
+    }) = elements
+        .iter_mut()
+        .rev()
+        .find(|element| !matches!(element, Element::LineBreak | Element::LineBreaks(_)))
+    else {
+        return false;
+    };
+    let Some(ListItem::Elements {
+        elements: item_elements,
+        ..
+    }) = items.last_mut()
+    else {
+        return false;
+    };
+    let Some(bq_idx) = item_elements.iter().rposition(|element| {
+        matches!(
+            element,
+            Element::Container(container) if container.ctype() == ContainerType::Blockquote
+        )
+    }) else {
+        return false;
+    };
+    let tail = &item_elements[bq_idx + 1..];
+    if tail.is_empty()
+        || !tail
+            .iter()
+            .all(|element| matches!(element, Element::Text(_)))
+    {
+        return false;
+    }
+    let mut joined = String::new();
+    for element in tail {
+        if let Element::Text(text) = element {
+            joined.push_str(text);
+        }
+    }
+    if !joined.trim().eq_ignore_ascii_case("[[/ul]]") {
+        return false;
+    }
+    item_elements.truncate(bq_idx + 1);
+    if !scored && let Some(Element::Container(container)) = item_elements.last_mut() {
+        container.elements_mut().push(Element::LineBreak);
+    }
+    true
+}
+
+fn try_consume_step_down_quoted_explicit_list<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    physical_depth: usize,
+    relative_depth: usize,
+    depths: &mut Vec<(usize, (), NativeQuoteRow<'t>)>,
+    first_row_depth: &mut Option<usize>,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let head_start = parser.current().span.start;
+    let first_line_end = source[head_start..]
+        .find('\n')
+        .map_or(source.len(), |idx| head_start + idx);
+    let head_trim = source[head_start..first_line_end].trim();
+    let (ltype, scored, close_tag) = if head_trim.eq_ignore_ascii_case("[[ul]]") {
+        (ListType::Bullet, false, "[[/ul]]")
+    } else if head_trim.eq_ignore_ascii_case("[[ul_]]") {
+        (ListType::Bullet, true, "[[/ul]]")
+    } else if head_trim.eq_ignore_ascii_case("[[ol]]") {
+        (ListType::Numbered, false, "[[/ol]]")
+    } else if head_trim.eq_ignore_ascii_case("[[ol_]]") {
+        (ListType::Numbered, true, "[[/ol]]")
+    } else {
+        return Ok(false);
+    };
+
+    let depth_offset = physical_depth.saturating_sub(relative_depth);
+    let mut pos = if first_line_end < source.len() {
+        first_line_end + 1
+    } else {
+        return Ok(false);
+    };
+    let mut groups: Vec<(usize, Vec<ListItem<'t>>)> = Vec::new();
+    let mut close_depth: Option<usize> = None;
+    let mut end_byte = pos;
+
+    while pos <= source.len() {
+        if pos == source.len() {
+            break;
+        }
+        let line_end = source[pos..]
+            .find('\n')
+            .map_or(source.len(), |idx| pos + idx);
+        let line = &source[pos..line_end];
+        let next_pos = if line_end < source.len() {
+            line_end + 1
+        } else {
+            source.len()
+        };
+        if line.trim().is_empty() {
+            pos = next_pos;
+            continue;
+        }
+        let (line_depth, body) = crate::preproc::quote_depth_and_body(line);
+        if line_depth == 0 || line_depth > physical_depth || line_depth <= depth_offset {
+            return Ok(false);
+        }
+        let body_trim = body.trim();
+        if body_trim.eq_ignore_ascii_case(close_tag) {
+            if line_depth < physical_depth {
+                close_depth = Some(line_depth);
+                end_byte = next_pos;
+                break;
+            }
+            return Ok(false);
+        }
+        let Some(li_body) = parse_hoisted_explicit_li_text(body_trim) else {
+            return Ok(false);
+        };
+        let item_elements = if li_body.is_empty() {
+            Vec::new()
+        } else {
+            vec![Element::Text(std::borrow::Cow::Owned(li_body))]
+        };
+        let item = ListItem::Elements {
+            elements: item_elements,
+            attributes: AttributeMap::new(),
+        };
+        if let Some((last_depth, last_items)) = groups.last_mut()
+            && *last_depth == line_depth
+        {
+            last_items.push(item);
+        } else {
+            groups.push((line_depth, vec![item]));
+        }
+        pos = next_pos;
+    }
+
+    let Some(close_depth) = close_depth else {
+        return Ok(false);
+    };
+    if groups.is_empty() || !groups.iter().any(|(d, _)| *d < physical_depth) {
+        return Ok(false);
+    }
+
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < end_byte
+    {
+        parser.step()?;
+    }
+
+    let last_group_idx = groups.len() - 1;
+    let mut appended_close_break = false;
+    for (idx, (group_depth, items)) in groups.into_iter().enumerate() {
+        let rel = group_depth - depth_offset;
+        if first_row_depth.is_none() {
+            *first_row_depth = Some(rel);
+        }
+        let group_ltype = if group_depth == physical_depth {
+            ltype
+        } else {
+            ListType::Bullet
+        };
+        let mut row_elements = vec![Element::List {
+            ltype: group_ltype,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        let mut keep_trailing_break = false;
+        if idx == last_group_idx && group_depth == close_depth && !scored {
+            if ltype == ListType::Bullet {
+                row_elements.push(Element::LineBreak);
+                keep_trailing_break = true;
+            }
+            appended_close_break = true;
+        }
+        depths.push((
+            rel - 1,
+            (),
+            NativeQuoteRow {
+                tail: QuoteRowTail {
+                    keep_trailing_break,
+                    ..Default::default()
+                },
+                ..NativeQuoteRow::content(row_elements, false)
+            },
+        ));
+    }
+    if !appended_close_break && !scored && ltype == ListType::Bullet {
+        let rel = close_depth - depth_offset;
+        depths.push((
+            rel - 1,
+            (),
+            NativeQuoteRow {
+                tail: QuoteRowTail {
+                    keep_trailing_break: true,
+                    ..Default::default()
+                },
+                ..NativeQuoteRow::content(vec![Element::LineBreak], false)
+            },
+        ));
+    }
+    Ok(true)
+}
+
 fn ordered_boundary_close_shell(closed: bool, scored: bool) -> Element<'static> {
     let items = if scored && !closed {
         Vec::new()
@@ -938,6 +1296,7 @@ fn try_consume_fn<'r, 't>(
     let mut append_unquoted_close_break = false;
     let mut append_from_list_boundary = false;
     let mut append_from_ordered_list_boundary = false;
+    let mut append_from_scored_list_boundary = false;
     let mut append_from_scored_ordered_list_boundary = false;
     let mut absorb_unquoted_close_break = false;
     let mut flat_split: Option<QuoteFlatSplit<'t>> = None;
@@ -1015,6 +1374,20 @@ fn try_consume_fn<'r, 't>(
 
         if absolute_depth > MAX_BLOCKQUOTE_DEPTH {
             return Err(parser.make_err(ParseErrorKind::BlockquoteDepthExceeded));
+        }
+
+        if parser.settings().layout.legacy()
+            && physical_depth >= 2
+            && parser.current().token == Token::LeftBlock
+            && try_consume_step_down_quoted_explicit_list(
+                parser,
+                physical_depth,
+                depth,
+                &mut depths,
+                &mut first_row_depth,
+            )?
+        {
+            continue;
         }
 
         if parser.settings().layout.legacy()
@@ -1719,12 +2092,17 @@ fn try_consume_fn<'r, 't>(
                 &parser.full_text().inner()[content_start..line_text_end],
                 &elements,
             );
+        let step_up_ul_closed = parser.settings().layout.legacy()
+            && quote_end_list_row
+            && !quote_end_ordered_list_row
+            && cleanup_step_up_quoted_ul_close(&mut elements, scored_explicit_list_row);
         let quote_end_list_break = quote_end_list_row
             && !scored_explicit_list_row
             && !boundary_list_close
             && !unquoted_list_close_line
             && !li_auto_close
-            && !text_hoist;
+            && !text_hoist
+            && !step_up_ul_closed;
         let shallower_list_close_break_depth = if quote_end_list_break {
             shallower_list_close_depth
         } else {
@@ -1741,6 +2119,7 @@ fn try_consume_fn<'r, 't>(
             append_unquoted_close_break = true;
             append_from_list_boundary = true;
             append_from_ordered_list_boundary = quote_end_ordered_list_row;
+            append_from_scored_list_boundary = scored_explicit_list_row;
             append_from_scored_ordered_list_boundary =
                 quote_end_ordered_list_row && scored_explicit_list_row;
         }
@@ -1773,6 +2152,7 @@ fn try_consume_fn<'r, 't>(
                     ..
                 })
             );
+            append_from_scored_list_boundary = scored_explicit_list_row;
             append_from_scored_ordered_list_boundary =
                 append_from_ordered_list_boundary && scored_explicit_list_row;
             quote_run_active = false;
@@ -2156,6 +2536,16 @@ fn try_consume_fn<'r, 't>(
         }
         return ok!(false; elements, errors);
     }
+    let merged_ordered_shell = if wikidot && append_from_list_boundary {
+        rewrite_hoisted_explicit_li_segments(
+            &mut escaped_segments,
+            append_from_ordered_list_boundary,
+            append_from_scored_list_boundary,
+            parser.current().token == Token::Quote,
+        )
+    } else {
+        false
+    };
     let mut split_counts: Vec<ParagraphSplitEntry> =
         vec![(elements.len(), false, ParagraphSplitKind::Paragraph)];
     for (segment, segment_safe) in escaped_segments {
@@ -2183,12 +2573,14 @@ fn try_consume_fn<'r, 't>(
             Some(BlankFollowerLead::Suppress) => {}
             _ => {
                 if append_from_ordered_list_boundary {
-                    elements.push(ordered_boundary_close_shell(
-                        parser.current().token == Token::Quote,
-                        append_from_scored_ordered_list_boundary,
-                    ));
-                    if let Some(last) = split_counts.last_mut() {
-                        last.0 += 1;
+                    if !merged_ordered_shell {
+                        elements.push(ordered_boundary_close_shell(
+                            parser.current().token == Token::Quote,
+                            append_from_scored_ordered_list_boundary,
+                        ));
+                        if let Some(last) = split_counts.last_mut() {
+                            last.0 += 1;
+                        }
                     }
                 } else if !absorb_unquoted_close_break {
                     elements.push(Element::LineBreak);
@@ -5598,6 +5990,90 @@ mod tests {
                 "refcorr108-ctrl-bq-ul-li",
                 "> [[ul]][[li]]x[[/li]][[/ul]]",
                 "<blockquote><ul>\n<li>x</li>\n</ul><br /></blockquote>",
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr187_blockquote_boundary_between_li() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut input = source.to_owned();
+            crate::preprocess(&mut input);
+            let tokenization = crate::tokenize(&input);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "i419-min-01-bq-end-between-li",
+                "> [[ul]]\n> [[li]] item 1 [[/li]]\n[[li]] outside bq [[/li]]\n[[/ul]]",
+                "<blockquote><ul>\n<li>item 1</li>\n</ul></blockquote><ul>\n<li>outside bq</li>\n</ul><br />\n",
+            ),
+            (
+                "i419-min-02-bq-start-between-li",
+                "[[ol]]\n[[li]] before bq [[/li]]\n> [[li]] inside bq [[/li]]\n> [[/ol]]",
+                "<ol>\n<li>before bq<blockquote><ul>\n<li>inside bq</li>\n</ul></blockquote></li>\n</ol><br />\n",
+            ),
+            (
+                "i419-var-01-ol-bq-end",
+                "> [[ol]]\n> [[li]] item 1 [[/li]]\n[[li]] outside bq [[/li]]\n[[/ol]]",
+                "<blockquote><ol>\n<li>item 1</li>\n</ol></blockquote><ul>\n<li>outside bq</li>\n<li style=\"list-style: none\"><br />\n\n",
+            ),
+            // Residual follow-up in list.rs: outer depth-0 [[ul]] closing inside a
+            // nested blockquote leaves the outer <ul> unclosed with <br /> inside
+            // <blockquote> on live Wikidot.
+            (
+                "i419-var-02-ul-bq-start",
+                "[[ul]]\n[[li]] before bq [[/li]]\n> [[li]] inside bq [[/li]]\n> [[/ul]]",
+                "<ul>\n<li>before bq<blockquote><ul>\n<li>inside bq</li>\n</ul></blockquote></li>\n</ul><br />\n",
+            ),
+            (
+                "i419-var-03-nested-bq-step-down",
+                ">> [[ul]]\n>> [[li]] deep [[/li]]\n> [[li]] shallow [[/li]]\n> [[/ul]]",
+                "<blockquote><blockquote><ul>\n<li>deep</li>\n</ul></blockquote><ul>\n<li>shallow</li>\n</ul><br /></blockquote>",
+            ),
+            (
+                "i419-var-04-nested-bq-step-up",
+                "> [[ul]]\n> [[li]] shallow [[/li]]\n>> [[li]] deep [[/li]]\n>> [[/ul]]",
+                "<blockquote><ul>\n<li>shallow<blockquote><ul>\n<li>deep</li>\n</ul><br /></blockquote></li>\n</ul></blockquote>",
+            ),
+            (
+                "i419-var-05-double-bq-exit",
+                ">> [[ul]]\n>> [[li]] deep [[/li]]\n[[li]] outside [[/li]]\n[[/ul]]",
+                "<blockquote><blockquote><ul>\n<li>deep</li>\n</ul></blockquote></blockquote><ul>\n<li>outside</li>\n</ul><br />\n",
+            ),
+            (
+                "ctrl-i419-bq-end-blank-line",
+                "> [[ul]]\n> [[li]] item 1 [[/li]]\n\n[[li]] outside bq [[/li]]\n[[/ul]]",
+                "<blockquote><ul>\n<li>item 1</li>\n</ul></blockquote><ul>\n<li>outside bq</li>\n</ul><br />\n",
+            ),
+            (
+                "i419-var-06-bq-start-blank-line",
+                "[[ol]]\n[[li]] before bq [[/li]]\n\n> [[li]] inside bq [[/li]]\n> [[/ol]]",
+                "<ol>\n<li>before bq<blockquote><ul>\n<li>inside bq</li>\n</ul></blockquote></li>\n</ol><br />\n",
+            ),
+            (
+                "ctrl-i419-scored-ul-bq-end",
+                "> [[ul_]]\n> [[li]] item 1 [[/li]]\n[[li]] outside bq [[/li]]\n[[/ul]]",
+                "<blockquote><ul>\n<li>item 1</li>\n</ul></blockquote><ul>\n<li>outside bq</li>\n</ul>",
+            ),
+            (
+                "ctrl-i419-loose-text-after-bq-end",
+                "> [[ul]]\n> [[li]] item 1 [[/li]]\nloose text\n[[li]] outside bq [[/li]]\n[[/ul]]",
+                "<blockquote><ul>\n<li>item 1</li>\n</ul></blockquote>\nloose text\n<ul>\n<li>outside bq</li>\n</ul><br />\n",
+            ),
+            (
+                "ctrl-i419-ul-inside-bq-no-cross",
+                "> [[ul]]\n> [[li]] item 1 [[/li]]\n> [[li]] item 2 [[/li]]\n> [[/ul]]",
+                "<blockquote><ul>\n<li>item 1</li>\n<li>item 2</li>\n</ul><br /></blockquote>",
             ),
         ];
 

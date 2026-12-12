@@ -168,7 +168,6 @@ struct ScopeLifecycle {
 struct ScopeContentState {
     has_content: bool,
     empty_first_child: bool,
-    had_leading_space: bool,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -1100,6 +1099,10 @@ impl<'t> ActiveScopes<'t> {
             .collect::<Vec<_>>();
         spans.reverse();
         spans
+    }
+
+    fn wikidot_collapsible_label_spans(&self) -> Vec<AttributeMap<'t>> {
+        self.wikidot_label_spans().into_iter().take(1).collect()
     }
 
     fn wikidot_size_label_spans(&self) -> Vec<AttributeMap<'t>> {
@@ -7724,7 +7727,7 @@ fn lower_sequence<'t>(
                 ..
             } = &mut element
         {
-            *wikidot_label_spans = active.wikidot_label_spans();
+            *wikidot_label_spans = active.wikidot_collapsible_label_spans();
         }
         if active.has_active_scope()
             && let Element::FootnoteBlock {
@@ -7793,9 +7796,6 @@ fn lower_sequence<'t>(
                 if definition_term_nested && let Some(tail) = active.active_tail {
                     active.scopes[tail].definition_term_nested = true;
                 }
-                if leading_space && let Some(tail) = active.active_tail {
-                    active.scopes[tail].content.had_leading_space = true;
-                }
                 active.record_open_instance(current);
                 if scored {
                     effects.scored_span_opened_at_start |=
@@ -7847,17 +7847,14 @@ fn lower_sequence<'t>(
             let empty = !resolved
                 .is_some_and(|position| active.scope_has_content(position))
                 && run.is_empty();
-            let empty_id_attributes = if empty && !scored {
+            let empty_id_attributes = if empty || closed_at_start {
                 resolved.and_then(|position| {
                     let scope = &active.scopes[position];
                     match &scope.wrapper {
                         ScopeWrapper::Container {
                             ctype: ContainerType::Span,
                             attributes,
-                        } if scope.origin == position
-                            && !scope.content.had_leading_space
-                            && attributes.get().contains_key("id") =>
-                        {
+                        } if attributes.get().contains_key("id") => {
                             let mut attributes = attributes.clone();
                             attributes.insert(
                                 WIKIDOT_RETAIN_EMPTY_SPAN_MARKER,
@@ -8946,9 +8943,13 @@ fn lower_sequence<'t>(
                 } = &mut element
                 {
                     link.spans = if link.heading.is_some() {
-                        active.wikidot_size_label_spans()
+                        active
+                            .wikidot_size_label_spans()
+                            .into_iter()
+                            .take(1)
+                            .collect()
                     } else {
-                        active.wikidot_label_spans()
+                        active.wikidot_collapsible_label_spans()
                     };
                 }
                 attach_wikidot_block_label_spans(
@@ -9058,7 +9059,7 @@ fn lower_sequence<'t>(
                     ..
                 } = &mut element
                 {
-                    let after_spans = active.wikidot_label_spans();
+                    let after_spans = active.wikidot_collapsible_label_spans();
                     if after_spans != *wikidot_label_spans {
                         *wikidot_bottom_label_spans = Some(after_spans);
                     }
@@ -9669,6 +9670,34 @@ fn drop_empty_inline_scopes(elements: &mut Vec<Element>) {
     for element in elements.iter_mut() {
         visit_children_mut(element, &mut |children| drop_empty_inline_scopes(children));
         strip_leading_run_for_block_parent(element);
+        if let Element::DefinitionList(items) = element {
+            for item in items {
+                while let Some(Element::Text(text)) = item.key_elements.last_mut() {
+                    let trimmed_len = text.trim_end_matches([' ', '\t']).len();
+                    if trimmed_len == text.len() {
+                        break;
+                    }
+                    if trimmed_len == 0 {
+                        item.key_elements.pop();
+                    } else {
+                        text.to_mut().truncate(trimmed_len);
+                        break;
+                    }
+                }
+                while let Some(Element::Text(text)) = item.value_elements.first_mut() {
+                    let trimmed = text.trim_start_matches([' ', '\t']);
+                    if trimmed.len() == text.len() {
+                        break;
+                    }
+                    if trimmed.is_empty() {
+                        item.value_elements.remove(0);
+                    } else {
+                        *text = Cow::Owned(trimmed.to_owned());
+                        break;
+                    }
+                }
+            }
+        }
     }
     hoist_closed_container_leading_spaces(elements);
     let mut index = 0;

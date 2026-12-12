@@ -350,7 +350,12 @@ fn parse_fn<'r, 't>(
                     &parser.full_text().inner()[..opener_start],
                 ) && !parser.look_ahead(0).is_some_and(|token| {
                     matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
-                })))
+                }) && !(parser
+                    .look_ahead(0)
+                    .is_some_and(|token| token.token == Token::Colon)
+                    && parser
+                        .look_ahead(1)
+                        .is_some_and(|token| token.token == Token::Whitespace))))
         {
             parser.step()?;
         }
@@ -1224,6 +1229,105 @@ mod tests {
                 "i526-ctrl-scored-span-outer-space-kept",
                 "a [[span_ class=\"s\"]]  foo  [[/span]]b",
                 "<p>a <span class=\"s\">foo</span>b</p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr221_span_collapsible_deflist_heading_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i539-span-ws-only-id",
+                "a[[span id=\"x\"]]   [[/span]]b",
+                "<p>a <span id=\"u-x\"></span>b</p>",
+            ),
+            (
+                "i539-scored-span-ws-only-id",
+                "a[[span_ id=\"x\"]]   [[/span]]b",
+                "<p>a<span id=\"u-x\"></span>b</p>",
+            ),
+            (
+                "i539-var-span-ws-only-id-multi-attr",
+                "c[[span_ id=\"myid2\" data-Foo=\"  bar  \" role=\"note\"]]   [[/span]]d",
+                "<p>c<span id=\"u-myid2\" role=\"note\" data-foo=\"bar\"></span>d</p>",
+            ),
+            (
+                "i539-ctrl-span-ws-only-no-id",
+                "a[[span role=\"note\" style=\"color:red\"]]   [[/span]]b",
+                "<p>a b</p>",
+            ),
+            (
+                "i540-nested-size-collapsible",
+                "[[size 120%]][[size 80%]][[collapsible]]body[[/collapsible]][[/size]][[/size]]",
+                "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a></span></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></span></div><div class=\"collapsible-block-content\"><p><span style=\"font-size:120%;\">body</span></p></div></div></div>",
+            ),
+            (
+                "i540-nested-size-collapsible-both",
+                "[[size 120%]][[size 80%]][[collapsible show=\"nest\" hide=\"hnest\" hideLocation=\"both\"]]\nnested size body\n[[/collapsible]][[/size]][[/size]]",
+                "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">nest</a></span></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">hnest</a></span></div><div class=\"collapsible-block-content\"><p><span style=\"font-size:120%;\">nested size body</span></p></div><div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">hnest</a></span></div></div></div>",
+            ),
+            (
+                "i540-var-triple-size-collapsible",
+                "[[size 150%]][[size 120%]][[size 80%]][[collapsible]]deep[[/collapsible]][[/size]][[/size]][[/size]]",
+                "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><span style=\"font-size:150%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a></span></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:150%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></span></div><div class=\"collapsible-block-content\"><p><span style=\"font-size:150%;\">deep</span></p></div></div></div>",
+            ),
+            (
+                "i540-ctrl-single-size-collapsible",
+                "[[size 120%]][[collapsible show=\"s\" hide=\"h\"]]body[[/collapsible]][[/size]]",
+                "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">s</a></span></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:120%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">h</a></span></div><div class=\"collapsible-block-content\"><p><span style=\"font-size:120%;\">body</span></p></div></div></div>",
+            ),
+            (
+                "i541-deflist-plain-span-colon-class",
+                ": c [[span class=\"y\"]] : [[/span]] d : def2",
+                "<dl>\n<dt>c</dt>\n<dd>d : def2</dd>\n</dl>\n",
+            ),
+            (
+                "i541-deflist-plain-span-colon-id",
+                ": c [[span id=\"y\"]] : [[/span]] d : def2",
+                "<dl>\n<dt>c <span id=\"u-y\"></span></dt>\n<dd><span id=\"u-y\"></span> d : def2</dd>\n</dl>\n",
+            ),
+            (
+                "i541-var-deflist-plain-span-lead-colon",
+                ": c [[span class=\"y\"]] : bar[[/span]] d : def2",
+                "<dl>\n<dt>c</dt>\n<dd><span class=\"y\">bar</span> d : def2</dd>\n</dl>\n",
+            ),
+            (
+                "i541-ctrl-deflist-scored-span-colon",
+                ": a [[span_ class=\"x\"]] : [[/span]] b : def1",
+                "<dl>\n<dt>a <span class=\"x\">:</span> b</dt>\n<dd>def1</dd>\n</dl>\n",
+            ),
+            (
+                "i553-heading-trail-space-empty-raw",
+                "+ Head2 @@@@",
+                "<h1 id=\"toc0\"><span>Head2 </span></h1>",
+            ),
+            (
+                "i553-var-heading-notoc-trail-space-empty-raw",
+                "+* Head2 @@@@",
+                "<h1><span>Head2 </span></h1>",
+            ),
+            (
+                "i553-var-heading-h2-multi-space-empty-raw",
+                "++ Head2   @@@@",
+                "<h2 id=\"toc0\"><span>Head2 </span></h2>",
+            ),
+            (
+                "i553-ctrl-heading-plain-trail-space",
+                "+ Head2",
+                "<h1 id=\"toc0\"><span>Head2</span></h1>",
             ),
         ];
         for (name, source, expected) in cases {

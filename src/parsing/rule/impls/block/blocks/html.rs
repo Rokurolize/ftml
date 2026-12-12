@@ -70,11 +70,10 @@ fn parse_fn<'r, 't>(
         }
     }
 
-    let (mut arguments, body_start) =
+    let (arguments, body_start) =
         parser.get_head_map_with_body_start_wikidot(&BLOCK_HTML, in_head)?;
     if parser.settings().layout.legacy() {
         clear_wikidot_space_only_fused_open(parser, opener_start, name)?;
-        scan_wikidot_html_class_style(parser, opener_start, name, &mut arguments);
     }
     if !parser.settings().enable_html_blocks {
         if parser.native_blockquote_depth().is_some() {
@@ -179,6 +178,18 @@ fn parse_fn<'r, 't>(
         }
     }
     let mut attributes = arguments.to_attribute_map(parser.settings());
+    if parser.settings().layout.legacy() {
+        for key in ["class", "style"] {
+            if let Some(value) = attributes.get().get(key)
+                && value.contains("[!--")
+            {
+                let stripped = strip_wikidot_html_attribute_comments(value).into_owned();
+                if !attributes.insert(key, Cow::Owned(stripped)) {
+                    attributes.remove(key);
+                }
+            }
+        }
+    }
     let source = parser.full_text().inner();
     let legacy_own_line = parser.settings().layout.legacy()
         && opener_start > 0
@@ -385,46 +396,6 @@ fn strip_wikidot_html_attribute_comments<'t>(value: &'t str) -> Cow<'t, str> {
     }
     stripped.push_str(rest);
     Cow::Owned(stripped)
-}
-
-fn scan_wikidot_html_class_style<'t>(
-    parser: &Parser<'_, 't>,
-    opener_start: usize,
-    name: &str,
-    arguments: &mut Arguments<'t>,
-) {
-    let source = parser.full_text().inner();
-    let head_start = opener_start + 2 + name.len();
-    let head_end = parser.current().span.start;
-    let Some(head) = source.get(head_start..head_end) else {
-        return;
-    };
-    let bytes = head.as_bytes();
-    for key in ["class", "style"] {
-        let key_bytes = key.as_bytes();
-        let mut cursor = 0;
-        while cursor + key_bytes.len() + 2 <= bytes.len() {
-            let boundary =
-                cursor == 0 || matches!(bytes[cursor - 1], b' ' | b'\t' | b'\r' | b'\n');
-            if boundary
-                && bytes[cursor..cursor + key_bytes.len()].eq_ignore_ascii_case(key_bytes)
-                && bytes[cursor + key_bytes.len()] == b'='
-                && bytes[cursor + key_bytes.len() + 1] == b'"'
-            {
-                let value_start = cursor + key_bytes.len() + 2;
-                let Some(relative_end) = head[value_start..].find('"') else {
-                    break;
-                };
-                let value_end = value_start + relative_end;
-                let value =
-                    strip_wikidot_html_attribute_comments(&head[value_start..value_end]);
-                arguments.insert(key, value);
-                cursor = value_end + 1;
-            } else {
-                cursor += 1;
-            }
-        }
-    }
 }
 
 fn literal_elements<'t>(source: &'t str) -> Elements<'t> {
@@ -1066,5 +1037,71 @@ mod tests {
         let (blocks, html) = render("[[html]]\n[[form]]\n[[/html]]\n**bold**");
         assert_eq!(blocks, 1, "{html}");
         assert!(html.contains("<strong>bold</strong>"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_html_refcorr51_head_arg_rejection_and_controls() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        // REFCORR51: malformed leading token contaminates key, uppercase attribute names ignored.
+        for source in [
+            r#"[[html stray class="a"]]y[[/html]]"#,
+            r#"[[html style=color:red class="a"]]y[[/html]]"#,
+            r#"[[html CLASS="a"]]y[[/html]]"#,
+            r#"[[html STYLE="color:red"]]y[[/html]]"#,
+            r#"[[html style='color:red' class="a"]]y[[/html]]"#,
+        ] {
+            let html = render(source);
+            assert!(
+                html.contains(r#"class="html-block-iframe""#),
+                "{source}: {html}"
+            );
+            assert!(
+                !html.contains(r#"class="a html-block-iframe""#),
+                "{source}: {html}"
+            );
+            assert!(!html.contains(r#"style="color:red""#), "{source}: {html}");
+        }
+
+        // Controls: valid leading class/style, trailing malformed tokens, last-wins duplicates,
+        // and inline comments inside valid attribute values still work.
+        for (source, expected_attr) in [
+            (
+                r#"[[html class="a"]]y[[/html]]"#,
+                r#"class="a html-block-iframe""#,
+            ),
+            (
+                r#"[[html class="a" stray]]y[[/html]]"#,
+                r#"class="a html-block-iframe""#,
+            ),
+            (
+                r#"[[html class="a" style=color:red]]y[[/html]]"#,
+                r#"class="a html-block-iframe""#,
+            ),
+            (
+                r#"[[html data-x="a" class="c"]]y[[/html]]"#,
+                r#"class="c html-block-iframe""#,
+            ),
+            (
+                r#"[[html class="a" class="b"]][[/html]]"#,
+                r#"class="b html-block-iframe""#,
+            ),
+            (
+                r#"[[html class="a[!--x--]b"]]y[[/html]]"#,
+                r#"class="ab html-block-iframe""#,
+            ),
+        ] {
+            let html = render(source);
+            assert!(html.contains(expected_attr), "{source}: {html}");
+        }
     }
 }

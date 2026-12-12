@@ -51,7 +51,8 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && parser.in_footnote()
         && wikidot_math_adjacent_footnote_close(parser, opener_start)
-        && !wikidot_math_has_later_own_line_close(parser, opener_start)
+        && !(math_opener_starts_line(parser, opener_start)
+            && wikidot_math_has_later_own_line_close(parser, opener_start))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -1047,6 +1048,58 @@ mod tests {
         assert!(
             wj_html.contains(r#"class="wj-math wj-math-block""#),
             "{wj_html}"
+        );
+    }
+
+    #[test]
+    fn wikidot_math_refcorr77_footnote_equation_order_and_controls() {
+        // REFCORR77 finding-1126: same-line [[math]] inside [[footnote]] stays literal even
+        // when a later standalone [[math]] block exists; standalone block is numbered (1).
+        let (html, _errors) = render_wikidot(
+            "[[footnote]][[math]]i\n[[/math]][[/footnote]]\n[[math]]\ny\n[[/math]]",
+        );
+        assert!(
+            html.contains(r#"<span class="equation-number">(1)</span>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                r#"<div class="math-equation" id="equation-1">\begin{equation} y \end{equation}</div>"#
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("equation-2"), "{html}");
+        assert!(html.contains("[[math]]i<br />\n[[/math]]"), "{html}");
+
+        // REFCORR77 finding-1131: unclosed same-line [[math]] in footnote stays literal;
+        // standalone empty equation is numbered (1).
+        let (html_1131, _errors) = render_wikidot(
+            "[[footnote]][[math]]\n[[/footnote]][[footnote lab]]\n[[math]]\n[[/math]]",
+        );
+        assert!(
+            html_1131.contains(r#"<span class="equation-number">(1)</span>"#),
+            "{html_1131}"
+        );
+        assert!(
+            html_1131.contains(
+                r#"<div class="math-equation" id="equation-1">\begin{equation} \end{equation}</div>"#
+            ),
+            "{html_1131}"
+        );
+        assert!(!html_1131.contains("equation-2"), "{html_1131}");
+
+        // Control: own-line [[math]] with own-line [[/math]] inside footnote still renders (1).
+        let (html_ctrl, _errors) =
+            render_wikidot("[[footnote]]\n[[math]]x+1\n[[/math]]\n[[/footnote]]");
+        assert!(
+            html_ctrl.contains(r#"<span class="equation-number">(1)</span>"#),
+            "{html_ctrl}"
+        );
+        assert!(
+            html_ctrl.contains(
+                r#"<div class="math-equation" id="equation-1">\begin{equation} x+1 \end{equation}</div>"#
+            ),
+            "{html_ctrl}"
         );
     }
 }

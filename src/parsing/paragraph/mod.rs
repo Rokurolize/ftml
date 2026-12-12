@@ -196,6 +196,7 @@ where
     let mut walk_started = false;
     let mut literal_gallery_pending = false;
     let mut prev_was_clear_float = false;
+    let mut prev_bibliography_end: Option<usize> = None;
     let mut absorb_stray_break_neutralized = false;
     let mut line_prefix_whitespace_only = true;
     let mut saw_post_head_hoisted_row = false;
@@ -1163,6 +1164,11 @@ where
                 matches!(elements, Elements::Single(Element::LineBreak));
             let is_clear_float =
                 matches!(elements, Elements::Single(Element::ClearFloat(_)));
+            let bibliography_end = matches!(
+                elements,
+                Elements::Single(Element::BibliographyBlock { .. })
+            )
+            .then_some(parser.current().span.start);
             let scored_anchor_after_clear_float = prev_was_clear_float
                 && parser.settings().layout.legacy()
                 && close_condition_fn.is_none()
@@ -1176,7 +1182,36 @@ where
                         crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
                     )
                 );
+            let scored_anchor_after_bibliography = prev_bibliography_end.is_some_and(
+                |_| {
+                    parser
+                        .full_text()
+                        .inner()
+                        .get(..rule_start)
+                        .is_some_and(|before| {
+                            let trimmed =
+                                before.trim_end_matches([' ', '\t', '\r', '\n']);
+                            before[trimmed.len()..]
+                                .bytes()
+                                .filter(|&b| b == b'\n')
+                                .count()
+                                <= 2
+                        })
+                },
+            ) && parser.settings().layout.legacy()
+                && close_condition_fn.is_none()
+                && stack.current_empty()
+                && matches!(
+                    elements.as_ref().first(),
+                    Some(Element::Partial(crate::tree::PartialElement::InlineAnchorOpen(
+                        attributes,
+                        _,
+                    ))) if attributes.get().contains_key(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                    )
+                );
             prev_was_clear_float = is_clear_float;
+            prev_bibliography_end = bibliography_end;
             if empty_quote_control && !paragraph_safe && elements.is_empty() {
                 stack.end_paragraph();
             } else {
@@ -1209,13 +1244,33 @@ where
                     && (ends_with_explicit_list
                         || elements_end_with_explicit_list_break(&elements))
                     && close_condition_fn.is_none()
-                    && wikidot_unscored_explicit_list_bare_lead_at_boundary(
-                        parser.full_text().inner(),
-                        rule_start,
-                        parser.current().span.start,
-                    )
                 {
-                    stack.mark_current_unwrapped();
+                    let full_text = parser.full_text().inner();
+                    let after_start = parser.current().span.start;
+                    if wikidot_explicit_list_has_scored_anchor_trailing_text(
+                        full_text,
+                        rule_start,
+                        after_start,
+                    ) {
+                        if full_text
+                            .get(..rule_start)
+                            .and_then(|before| before.strip_suffix('\n'))
+                            .and_then(|before| before.rsplit('\n').next())
+                            .is_some_and(|line| {
+                                let lower = line.trim().to_ascii_lowercase();
+                                lower.starts_with("[[a_") && lower.ends_with("[[/a]]")
+                            })
+                        {
+                            stack.pop_line_break();
+                        }
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else if wikidot_unscored_explicit_list_bare_lead_at_boundary(
+                        full_text,
+                        rule_start,
+                        after_start,
+                    ) {
+                        stack.mark_current_unwrapped();
+                    }
                 }
                 if let Some(mut counts) = split_batch {
                     let mut elements = match elements {
@@ -1452,6 +1507,7 @@ where
             }
             if literal_list_item
                 || scored_anchor_after_clear_float
+                || scored_anchor_after_bibliography
                 || (parser.settings().layout.legacy()
                     && close_condition_fn.is_none()
                     && parser.current().token == Token::InputEnd
@@ -2020,12 +2076,57 @@ fn wikidot_scored_explicit_list_has_trailing_prose(
             || lower.starts_with("[[size")
             || lower.starts_with("[[a ")
             || lower.starts_with("[[a]")
-            || lower.starts_with("[[a_");
+            || (lower.starts_with("[[a_")
+                && wikidot_after_scored_anchor_has_trailing_text(after_nl));
         if !is_inline {
             return false;
         }
     }
     true
+}
+
+pub(crate) fn wikidot_after_scored_anchor_has_trailing_text(after_nl: &str) -> bool {
+    let trimmed_start = after_nl.trim_start_matches([' ', '\t']);
+    let Some(head) = trimmed_start.get(..4) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case("[[a_")
+        || !trimmed_start
+            .as_bytes()
+            .get(4)
+            .is_some_and(|&b| b == b' ' || b == b'\t' || b == b']')
+    {
+        return false;
+    }
+    let line_end = trimmed_start.find('\n').unwrap_or(trimmed_start.len());
+    let line = &trimmed_start[..line_end];
+    let Some(close_rel) = line.to_ascii_lowercase().find("[[/a]]") else {
+        return false;
+    };
+    let same_line_tail = line[close_rel + 6..].trim_matches([' ', '\t', '\r']);
+    if !same_line_tail.is_empty() {
+        return true;
+    }
+    let Some(next_lines) = trimmed_start.get(line_end + 1..) else {
+        return false;
+    };
+    let next_line = next_lines.split('\n').next().unwrap_or("");
+    !next_line.trim_matches([' ', '\t', '\r']).is_empty()
+}
+
+fn wikidot_explicit_list_has_scored_anchor_trailing_text(
+    full_text: &str,
+    rule_start: usize,
+    after_start: usize,
+) -> bool {
+    let consumed = full_text.get(rule_start..after_start).unwrap_or("");
+    let rest = full_text.get(after_start..).unwrap_or("");
+    let consumed_trailing_nls =
+        consumed.bytes().rev().take_while(|&b| b == b'\n').count();
+    let rest_leading_nls = rest.bytes().take_while(|&b| b == b'\n').count();
+    let total_nls = consumed_trailing_nls + rest_leading_nls;
+    (1..=2).contains(&total_nls)
+        && wikidot_after_scored_anchor_has_trailing_text(&rest[rest_leading_nls..])
 }
 
 fn wikidot_scored_explicit_list_has_internal_blank(list_source: &str) -> bool {

@@ -541,20 +541,6 @@ fn unicode_space_body_at_anchor_close(
         && tokens[0].slice == "\u{a0}"
 }
 
-fn newline_only_raw_at_open(token: Token, tokens: &[ExtractedToken<'_>]) -> bool {
-    matches!(
-        token,
-        Token::Bold
-            | Token::Italics
-            | Token::Underline
-            | Token::Superscript
-            | Token::Subscript
-    ) && tokens.len() >= 3
-        && tokens[0].token == Token::Raw
-        && tokens[1].token == Token::LineBreak
-        && tokens[2].token == Token::Raw
-}
-
 #[derive(Debug, Copy, Clone)]
 pub(super) struct TripleRunClose {
     pub open_end: usize,
@@ -671,9 +657,6 @@ pub(super) fn validate_reachable_close(
 ) -> Result<(), ParseError> {
     let opener_start = parser.current().span.start;
     let tokens = parser.remaining();
-    if parser.settings().layout.legacy() && newline_only_raw_at_open(token, tokens) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
     let scan_start = parser.ahead_token_index();
     let blocks_can_reject = block_end_can_reject(parser, mode);
     let absent = if split.is_some() || triple.is_some() {
@@ -731,20 +714,28 @@ pub(super) fn validate_reachable_close(
             continue;
         }
         if tokens[index].token == Token::Raw
-            && let Some(close) = (index + 1..tokens.len())
-                .find(|&candidate| {
-                    matches!(
-                        tokens[candidate].token,
-                        Token::Raw
-                            | Token::LineBreak
-                            | Token::ParagraphBreak
-                            | Token::InputEnd
-                    )
-                })
-                .filter(|&candidate| tokens[candidate].token == Token::Raw)
+            && let Some(close) = (index + 1..tokens.len()).find(|&candidate| {
+                matches!(
+                    tokens[candidate].token,
+                    Token::Raw
+                        | Token::LineBreak
+                        | Token::ParagraphBreak
+                        | Token::InputEnd
+                )
+            })
         {
-            index = close + 1;
-            continue;
+            if tokens[close].token == Token::Raw {
+                index = close + 1;
+                continue;
+            }
+            if tokens[close].token == Token::LineBreak
+                && tokens
+                    .get(close + 1)
+                    .is_some_and(|next| next.token == Token::Raw)
+            {
+                index = close + 2;
+                continue;
+            }
         }
         count_scan_token_visit();
         if let Some(delimiter) = split
@@ -1316,6 +1307,36 @@ pub(super) fn validate_and_clean_inline_format<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     retain_control_only_format(&mut elements, ctx.body_has_control);
+    if legacy && !ctx.body_has_control {
+        let mut hoisted_trailing_space = false;
+        if let Elements::Single(Element::Container(container)) = &mut elements
+            && matches!(
+                container.elements().last(),
+                Some(Element::Text(text)) if text == " "
+            )
+        {
+            container.elements_mut().pop();
+            hoisted_trailing_space = true;
+        }
+        if hoisted_trailing_space {
+            let is_now_empty = matches!(
+                &elements,
+                Elements::Single(Element::Container(container))
+                    if container.elements().is_empty()
+            );
+            if is_now_empty {
+                let base = Elements::Single(text!(" "));
+                let elements = match leftover {
+                    Some(leftover) => append_split_close_leftover(base, leftover),
+                    None => base,
+                };
+                return Ok(PostCollectInlineFormat::Vanished(elements));
+            }
+            if let Elements::Single(element) = elements {
+                elements = Elements::Multiple(vec![element, text!(" ")]);
+            }
+        }
+    }
     if legacy
         && !ctx.body_has_control
         && matches!(

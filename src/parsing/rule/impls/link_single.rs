@@ -330,6 +330,7 @@ where
         url,
         target_end,
         WikidotLinkTargetOptions {
+            link_start: start,
             authored_prefix_has_link_authority,
             link_memo: false,
             preserve_leading_space,
@@ -859,6 +860,7 @@ where
         Cow::Owned(literal[2..].to_owned()),
         end,
         WikidotLinkTargetOptions {
+            link_start: start,
             authored_prefix_has_link_authority: true,
             link_memo: true,
             preserve_leading_space: false,
@@ -1166,7 +1168,8 @@ fn link_end_block<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let target_start = parser.current().span.start + 2;
+    let link_start = parser.current().span.start;
+    let target_start = link_start + 2;
     let WikidotTarget {
         url,
         authored_prefix_has_link_authority,
@@ -1191,6 +1194,7 @@ fn link_end_block<'r, 't>(
         url,
         target_end,
         WikidotLinkTargetOptions {
+            link_start,
             authored_prefix_has_link_authority,
             link_memo: true,
             preserve_leading_space: false,
@@ -1295,9 +1299,41 @@ fn wikidot_bibliography_code_follower(source: &str, target_end: usize) -> bool {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct WikidotLinkTargetOptions {
+    link_start: usize,
     authored_prefix_has_link_authority: bool,
     link_memo: bool,
     preserve_leading_space: bool,
+}
+
+/// REFCORR253 (#681): a described URL only yields to `Mathinline` when it
+/// swallows a `$]]` closer for an unclosed `[[$` earlier on the same line.
+fn wikidot_described_link_swallows_math_closer(
+    parser: &Parser<'_, '_>,
+    link_start: usize,
+    url: &str,
+    label: &str,
+    residual_closer: &str,
+) -> bool {
+    let source = parser.full_text().inner();
+    let after_is_bracket = residual_closer.starts_with(']')
+        || source.as_bytes().get(parser.current().span.start) == Some(&b']');
+    let url_math_close = url.find("$]]");
+    let swallowed_closer =
+        (label.ends_with('$') && after_is_bracket) || url_math_close.is_some();
+    if !swallowed_closer {
+        return false;
+    }
+    if let Some(close_pos) = url_math_close
+        && url[..close_pos].contains("[[$")
+    {
+        return true;
+    }
+    let prefix = &source[..link_start.min(source.len())];
+    let line_start = prefix.rfind('\n').map_or(0, |nl| nl + 1);
+    let line_prefix = &prefix[line_start..];
+    line_prefix
+        .rfind("[[$")
+        .is_some_and(|open| !line_prefix[open + 3..].contains("$]]"))
 }
 
 fn wikidot_link_from_target<'r, 't>(
@@ -1311,6 +1347,7 @@ where
     'r: 't,
 {
     let WikidotLinkTargetOptions {
+        link_start,
         authored_prefix_has_link_authority,
         link_memo,
         preserve_leading_space,
@@ -1410,7 +1447,13 @@ where
     } = collect_wikidot_label(parser, link_memo, label_start)?;
     if disposition == WikidotLinkDisposition::Link
         && (label.contains("[[$")
-            || (url.contains("]]") && (url.contains("$]") || label.ends_with('$'))))
+            || wikidot_described_link_swallows_math_closer(
+                parser,
+                link_start,
+                &url,
+                &label,
+                residual_closer,
+            ))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -1750,6 +1793,21 @@ where
                     output.push_str(&source[copied_until..end]);
                 }
                 let residual_closer = &parser.current().slice[1..];
+                parser.step()?;
+                return Ok(WikidotLabel {
+                    text: match without_comments {
+                        Some(output) => Cow::Owned(output),
+                        None => Cow::Borrowed(&source[start..end]),
+                    },
+                    residual_closer,
+                });
+            }
+            Token::RightMath => {
+                let end = parser.current().span.start + 1;
+                if let Some(output) = without_comments.as_mut() {
+                    output.push_str(&source[copied_until..end]);
+                }
+                let residual_closer = &parser.current().slice[2..];
                 parser.step()?;
                 return Ok(WikidotLabel {
                     text: match without_comments {
@@ -3331,13 +3389,28 @@ mod tests {
             render("[/page/[[$x$]] label]"),
             "<p>[/page/<span class=\"math-inline\">$x$</span> label]</p>",
         );
+        // REFCORR253 (#681): without an unclosed `[[$` earlier on the same line,
+        // described URLs containing `]]` and `$]` / `$]]` are claimed normally.
         assert_eq!(
             render("[https://example.com/a$]] label]"),
-            "<p>[<a href=\"https://example.com/a\">https://example.com/a</a>$]] label]</p>",
+            "<p><a href=\"https://example.com/a$]]\">label</a></p>",
         );
         assert_eq!(
             render("[https://example.com/a]] label$]"),
-            "<p>[<a href=\"https://example.com/a\">https://example.com/a</a>]] label$]</p>",
+            "<p><a href=\"https://example.com/a]]\">label$</a></p>",
+        );
+        assert_eq!(
+            render("[http://example.com/a]]b foo$]]"),
+            "<p><a href=\"http://example.com/a]]b\">foo$</a>]</p>",
+        );
+        assert_eq!(
+            render("[*/a]]b foo$]"),
+            "<p><a href=\"/a]]b\" target=\"_blank\">foo$</a></p>",
+        );
+        // With an unclosed `[[$` earlier on the same line, `$]]` still yields to Mathinline.
+        assert_eq!(
+            render("[[$ [http://example.com/a]]b foo$]]"),
+            "<p><span class=\"math-inline\">$[http://example.com/a]]b foo$</span></p>",
         );
         assert_eq!(
             render("[https://example.com/a$ label]"),

@@ -162,6 +162,14 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         elements = first;
     }
 
+    if parser.settings().layout.legacy()
+        && !preserve_leading_ff_paragraph
+        && let Some(body) =
+            wikidot_footnote_body_source(parser.full_text().inner(), opener_start)
+    {
+        unwrap_wikidot_scored_inline_blank_paragraphs(&mut elements, body);
+    }
+
     if preserve_leading_ff_paragraph {
         wikidot_wrap_leading_ff_literal_div(&mut elements);
     }
@@ -519,6 +527,156 @@ fn wikidot_footnote_body_source(source: &str, opener_start: usize) -> Option<&st
 
 fn wikidot_footnote_trimmed_body(body: &str) -> &str {
     body.trim_matches(WIKIDOT_PHP_TRIM)
+}
+
+fn unwrap_wikidot_scored_inline_blank_paragraphs<'t>(
+    elements: &mut Vec<Element<'t>>,
+    body: &str,
+) {
+    let mut remaining = count_leading_scored_closer_collapsed_blanks(body);
+    if remaining == 0 {
+        return;
+    }
+    let mut index = 1;
+    while remaining > 0 && index < elements.len() {
+        let prev_is_inline_block = matches!(
+            &elements[index - 1],
+            Element::Anchor { .. }
+                | Element::Partial(
+                    PartialElement::InlineSpanClose(_)
+                        | PartialElement::InlineAnchorClose(_)
+                )
+        ) || matches!(
+            &elements[index - 1],
+            Element::Container(container) if container.ctype() == ContainerType::Span
+        );
+        let curr_is_plain_paragraph = matches!(
+            &elements[index],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && container.attributes().get().is_empty()
+        );
+        if prev_is_inline_block && curr_is_plain_paragraph {
+            let Element::Container(container) = elements.remove(index) else {
+                unreachable!("checked above");
+            };
+            let children: Vec<Element<'t>> = container.into();
+            let added = children.len();
+            elements.splice(index..index, children);
+            remaining -= 1;
+            index += added.max(1);
+        } else if matches!(
+            &elements[index],
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Paragraph
+                        | ContainerType::Div
+                        | ContainerType::Blockquote
+                        | ContainerType::Header(_)
+                )
+        ) {
+            break;
+        } else {
+            index += 1;
+        }
+    }
+}
+
+fn count_leading_scored_closer_collapsed_blanks(body: &str) -> usize {
+    let trimmed = wikidot_footnote_trimmed_body(body);
+    let bytes = trimmed.as_bytes();
+    let mut closer_count = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'\n' {
+                let end = j + 1;
+                let before = &trimmed[..i];
+                let after = &trimmed[end..];
+                let closer_collapsed = wikidot_ends_with_closed_scored_inline(before);
+                let opener_collapsed = wikidot_starts_with_closed_scored_inline(after);
+                if closer_collapsed {
+                    closer_count += 1;
+                }
+                if !closer_collapsed && !opener_collapsed {
+                    break;
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    closer_count
+}
+
+fn wikidot_ends_with_closed_scored_inline(before: &str) -> bool {
+    let trimmed = before.trim_end_matches([' ', '\t']);
+    let lower = trimmed.to_ascii_lowercase();
+    let tag = if lower.ends_with("[[/span]]") {
+        "span"
+    } else if lower.ends_with("[[/a]]") {
+        "a"
+    } else {
+        return false;
+    };
+    let open_prefix = format!("[[{tag}");
+    let close_tok = format!("[[/{tag}]]");
+    let mut stack = Vec::new();
+    let mut last_closed_scored = false;
+    let mut pos = 0;
+    while pos < lower.len() {
+        let rest = &lower[pos..];
+        if rest.starts_with(&close_tok) {
+            last_closed_scored = stack.pop().unwrap_or(false);
+            pos += close_tok.len();
+            continue;
+        }
+        if rest.starts_with(&open_prefix) {
+            let after_name = &rest[open_prefix.len()..];
+            let (scored, tail) = if let Some(t) = after_name.strip_prefix('_') {
+                (true, t)
+            } else {
+                (false, after_name)
+            };
+            if (tail.starts_with("]]")
+                || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+                && let Some(end_bracket) = tail.find("]]")
+            {
+                stack.push(scored);
+                pos += open_prefix.len() + usize::from(scored) + end_bracket + 2;
+                continue;
+            }
+        }
+        pos += rest.chars().next().map_or(1, char::len_utf8);
+    }
+    last_closed_scored
+}
+
+fn wikidot_starts_with_closed_scored_inline(after: &str) -> bool {
+    let trimmed = after.trim_start_matches([' ', '\t']);
+    let lower = trimmed.to_ascii_lowercase();
+    let (tag, tail) = if let Some(t) = lower.strip_prefix("[[span_") {
+        ("span", t)
+    } else if let Some(t) = lower.strip_prefix("[[a_") {
+        ("a", t)
+    } else {
+        return false;
+    };
+    if !(tail.starts_with("]]")
+        || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+    {
+        return false;
+    }
+    let Some(end_bracket) = tail.find("]]") else {
+        return false;
+    };
+    tail[end_bracket + 2..].contains(&format!("[[/{tag}]]"))
 }
 
 fn wikidot_wrap_leading_ff_literal_div<'t>(elements: &mut [Element<'t>]) {
@@ -2924,6 +3082,49 @@ mod tests {
                 "ctrl-i418-footnote-p2-followed-by-tableadv",
                 "A[[footnote]]\nP1\n\nP2\n[[table]]\n[[row]]\n[[cell]]c[[/cell]]\n[[/row]]\n[[/table]]\n[[/footnote]].",
                 "P1\n<p>P2</p>\n<table>\n<tr>\n<td>c</td>\n</tr>\n</table>",
+            ),
+        ];
+        for (case_id, input, expected_inner) in cases {
+            let (html, errors) = render_wikidot(input);
+            assert!(errors.is_empty(), "case {case_id}: {errors:#?}");
+            let expected = format!("{prefix}{expected_inner}</div></div>");
+            assert_eq!(html, expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr194_i440_scored_inline_blank_lines() {
+        let prefix = "<p>X<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. ";
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "i440-fn-scored-span-blank-text",
+                "X[[footnote]][[span_ class=\"s\"]]\nA\n[[/span]]\n\nB[[/footnote]]",
+                "<span class=\"s\">A</span>B",
+            ),
+            (
+                "i440-fn-scored-span-blank-anchor",
+                "X[[footnote]][[span_ class=\"s\"]]\nA\n[[/span]]\n\n[[a_ href=\"https://example.com\"]]\nB\n[[/a]][[/footnote]]",
+                "<span class=\"s\">A</span><a href=\"https://example.com\">B</a>",
+            ),
+            (
+                "i440-fn-scored-span-two-blanks",
+                "X[[footnote]][[span_ class=\"s\"]]\nA\n[[/span]]\n\nB\n\nC[[/footnote]]",
+                "<span class=\"s\">A</span>B\n<p>C</p>",
+            ),
+            (
+                "i440-fn-scored-anchor-blank-text",
+                "X[[footnote]][[a_ href=\"https://example.com\"]]\nA\n[[/a]]\n\nB[[/footnote]]",
+                "<a href=\"https://example.com\">A</a>B",
+            ),
+            (
+                "i440-fn-text-blank-scored-anchor",
+                "X[[footnote]]A\n\n[[a_ href=\"https://example.com\"]]\nB\n[[/a]][[/footnote]]",
+                "A<a href=\"https://example.com\">B</a>",
+            ),
+            (
+                "i440-ctrl-unscored-span-blank-text",
+                "X[[footnote]][[span class=\"s\"]]\nA\n[[/span]]\n\nB[[/footnote]]",
+                "<span class=\"s\"><br />\nA<br /></span> \n<p>B</p>",
             ),
         ];
         for (case_id, input, expected_inner) in cases {

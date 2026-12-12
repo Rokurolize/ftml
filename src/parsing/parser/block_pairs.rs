@@ -1053,7 +1053,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 else {
                     continue;
                 };
-                if head.flag_score || !head.has_args {
+                if !head.has_args {
                     continue;
                 }
                 let line_end = source[token.span.start..]
@@ -2030,12 +2030,34 @@ impl<'a, 't> Scanner<'a, 't> {
     fn scored_alias_literal_div_head(&self, head: &HeadRead) -> bool {
         let mut idx = head.head_end;
         let mut saw_break = false;
+        let mut skipped_comment = false;
         while let Some(token) = self.tokens.get(idx) {
             match token.token {
                 Token::Whitespace => idx += 1,
                 Token::LineBreak | Token::ParagraphBreak => {
                     saw_break = true;
                     idx += 1;
+                }
+                Token::LeftComment if saw_break => {
+                    let Some(after_comment) = self.skip_comment(idx) else {
+                        break;
+                    };
+                    let mut probe = after_comment;
+                    while matches!(
+                        self.tokens.get(probe).map(|t| t.token),
+                        Some(Token::Whitespace)
+                    ) {
+                        probe += 1;
+                    }
+                    if matches!(
+                        self.tokens.get(probe).map(|t| t.token),
+                        Some(Token::LineBreak | Token::ParagraphBreak)
+                    ) {
+                        skipped_comment = true;
+                        idx = probe + 1;
+                    } else {
+                        break;
+                    }
                 }
                 _ => break,
             }
@@ -2047,6 +2069,9 @@ impl<'a, 't> Scanner<'a, 't> {
             return false;
         };
         if !alias_head.flag_score {
+            return false;
+        }
+        if skipped_comment && !alias_head.name.eq_ignore_ascii_case("a") {
             return false;
         }
         let close_names: &[&str] = if alias_head.name.eq_ignore_ascii_case("span") {
@@ -2100,12 +2125,33 @@ impl<'a, 't> Scanner<'a, 't> {
         }
         let mut idx = head.head_end;
         let mut saw_break = false;
+        let mut skipped_comment = false;
         while idx < end {
             match self.tokens[idx].token {
                 Token::Whitespace => idx += 1,
                 Token::LineBreak | Token::ParagraphBreak => {
                     saw_break = true;
                     idx += 1;
+                }
+                Token::LeftComment if saw_break => {
+                    let Some(after_comment) = self.skip_comment(idx) else {
+                        break;
+                    };
+                    let mut probe = after_comment;
+                    while probe < end && self.tokens[probe].token == Token::Whitespace {
+                        probe += 1;
+                    }
+                    if probe < end
+                        && matches!(
+                            self.tokens[probe].token,
+                            Token::LineBreak | Token::ParagraphBreak
+                        )
+                    {
+                        skipped_comment = true;
+                        idx = probe + 1;
+                    } else {
+                        break;
+                    }
                 }
                 _ => break,
             }
@@ -2117,6 +2163,9 @@ impl<'a, 't> Scanner<'a, 't> {
         if !alias_head.flag_score {
             return None;
         }
+        if skipped_comment && !alias_head.name.eq_ignore_ascii_case("a") {
+            return None;
+        }
         let close_names: &[&str] = if alias_head.name.eq_ignore_ascii_case("span") {
             &["span"]
         } else if alias_head.name.eq_ignore_ascii_case("a") {
@@ -2126,6 +2175,7 @@ impl<'a, 't> Scanner<'a, 't> {
         };
         let mut pos = alias_head.head_end;
         let mut closed_alias = false;
+        let mut alias_depth = 1usize;
         let mut swallowed_div_in_alias: Option<(usize, usize)> = None;
         let mut in_alias_tag_tail: Option<usize> = None;
         while pos < end {
@@ -2137,8 +2187,12 @@ impl<'a, 't> Scanner<'a, 't> {
                             .any(|expected| end_head.name.eq_ignore_ascii_case(expected))
                         {
                             pos = end_head.head_end;
-                            closed_alias = true;
-                            break;
+                            alias_depth -= 1;
+                            if alias_depth == 0 {
+                                closed_alias = true;
+                                break;
+                            }
+                            continue;
                         }
                         if end_head.name.eq_ignore_ascii_case("div")
                             && swallowed_div_in_alias.is_none()
@@ -2176,6 +2230,12 @@ impl<'a, 't> Scanner<'a, 't> {
                     if let Some(nested) = self.read_head(pos, false) {
                         if nested.name.eq_ignore_ascii_case("div") {
                             return None;
+                        }
+                        if close_names
+                            .iter()
+                            .any(|expected| nested.name.eq_ignore_ascii_case(expected))
+                        {
+                            alias_depth += 1;
                         }
                         if in_alias_tag_tail.is_none()
                             && !nested.name.eq_ignore_ascii_case("a")
@@ -2338,6 +2398,82 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             return None;
         }
+        // REFCORR222 (#555): when a `]] *\n`-terminated non-div block tag (such
+        // as `[[note]]\n`) follows the scored alias closer before any `[[div` or
+        // `[[/div]]`, `Div`'s DOTALL opener swallows the alias and through that
+        // tag's newline when enough downstream `[[/div]]` closers remain.
+        let mut post_alias_tag_tail = None;
+        let mut scan_post = pos;
+        while scan_post < end {
+            match self.tokens[scan_post].token {
+                Token::LeftBlock => {
+                    if let Some(tag) = self.read_head(scan_post, false) {
+                        if tag.name.eq_ignore_ascii_case("div") {
+                            break;
+                        }
+                        let mut after_rb = tag.head_end;
+                        while after_rb < end
+                            && self.tokens[after_rb].token == Token::Whitespace
+                        {
+                            after_rb += 1;
+                        }
+                        if after_rb < end
+                            && matches!(
+                                self.tokens[after_rb].token,
+                                Token::LineBreak | Token::ParagraphBreak
+                            )
+                        {
+                            post_alias_tag_tail = Some(after_rb + 1);
+                            break;
+                        }
+                        scan_post = tag.head_end;
+                        continue;
+                    }
+                    scan_post += 1;
+                }
+                Token::LeftBlockEnd => {
+                    if self
+                        .read_kind_closer(scan_post, WikidotBlockKind::Div)
+                        .is_some()
+                    {
+                        break;
+                    }
+                    scan_post += 1;
+                }
+                _ => scan_post += 1,
+            }
+        }
+        if let Some(close_tail) = post_alias_tag_tail
+            && close_tail < end
+        {
+            let open_depth = events
+                .iter()
+                .filter(|ev| ev.kind == WikidotBlockKind::Div)
+                .fold(0usize, |depth, ev| {
+                    if ev.is_close {
+                        depth.saturating_sub(1)
+                    } else {
+                        depth + 1
+                    }
+                });
+            let needed_closers = open_depth + 1;
+            let mut found_closers = 0usize;
+            let mut scan = close_tail;
+            while scan < end && found_closers < needed_closers {
+                if self.tokens[scan].token == Token::LeftBlockEnd
+                    && let Some(close_head) =
+                        self.read_kind_closer(scan, WikidotBlockKind::Div)
+                {
+                    found_closers += 1;
+                    scan = close_head.head_end;
+                    continue;
+                }
+                scan += 1;
+            }
+            if found_closers >= needed_closers {
+                return Some(ScoredAliasSwallow::Accepted(close_tail));
+            }
+        }
         let mut after_first_close = None;
         while pos < end {
             match self.tokens[pos].token {
@@ -2429,6 +2565,80 @@ impl<'a, 't> Scanner<'a, 't> {
         }
         (found_closers >= needed_closers)
             .then_some(ScoredAliasSwallow::Accepted(close_tail))
+    }
+
+    /// REFCORR222 (#551): at top level (`open_depth == 0`), an attributed
+    /// single-line `[[div ...]]...[[/div]]` / `[[div_ ...]]...[[/div]]` opener
+    /// whose own-line `[[/div]]` terminates the DOTALL opener head activates
+    /// when at least one downstream `[[/div]]` closer remains.
+    fn attributed_inline_surplus_div_body_start(
+        &self,
+        head: &HeadRead,
+        head_index: usize,
+        end: usize,
+        events: &[Event],
+    ) -> Option<usize> {
+        if !head.has_args || !self.line_prefix_clean(head_index) {
+            return None;
+        }
+        let open_depth = events
+            .iter()
+            .filter(|ev| ev.kind == WikidotBlockKind::Div)
+            .fold(0usize, |depth, ev| {
+                if ev.is_close {
+                    depth.saturating_sub(1)
+                } else {
+                    depth + 1
+                }
+            });
+        if open_depth != 0 {
+            return None;
+        }
+        let mut pos = head.head_end;
+        let mut saw_own_line_closer = false;
+        while pos < end {
+            match self.tokens[pos].token {
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => break,
+                Token::LeftBlockEnd => {
+                    if let Some(close_head) =
+                        self.read_kind_closer(pos, WikidotBlockKind::Div)
+                    {
+                        saw_own_line_closer = true;
+                        pos = close_head.head_end;
+                        continue;
+                    }
+                    pos += 1;
+                }
+                _ => pos += 1,
+            }
+        }
+        if !saw_own_line_closer {
+            return None;
+        }
+        let body_start_idx = if pos < end
+            && matches!(
+                self.tokens[pos].token,
+                Token::LineBreak | Token::ParagraphBreak
+            ) {
+            pos + 1
+        } else {
+            return None;
+        };
+        if body_start_idx >= end {
+            return None;
+        }
+        let mut scan = body_start_idx;
+        while scan < end {
+            if self.tokens[scan].token == Token::LeftBlockEnd
+                && self
+                    .read_kind_closer(scan, WikidotBlockKind::Div)
+                    .is_some()
+            {
+                return Some(body_start_idx);
+            }
+            scan += 1;
+        }
+        None
     }
 
     fn head_valid(
@@ -3872,6 +4082,25 @@ impl<'a, 't> Scanner<'a, 't> {
                             close_tail
                         }
                     };
+                    events.push(Event {
+                        kind,
+                        scored: head.flag_score,
+                        head: i,
+                        head_end: body_start_idx,
+                        closer: 0,
+                        closer_end: 0,
+                        is_close: false,
+                        exhibited: false,
+                        body_start_byte: self.tokens[body_start_idx].span.start,
+                    });
+                    return body_start_idx;
+                } else if kind == WikidotBlockKind::Div
+                    && !self.on_heading_line(i)
+                    && !self.in_bibliography_body(i)
+                    && !self.footnote_literal_div_head(&head)
+                    && let Some(body_start_idx) =
+                        self.attributed_inline_surplus_div_body_start(&head, i, end, events)
+                {
                     events.push(Event {
                         kind,
                         scored: head.flag_score,

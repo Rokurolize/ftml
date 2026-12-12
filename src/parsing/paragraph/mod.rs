@@ -897,6 +897,21 @@ where
                     {
                         stack.clear_wikidot_row_suffix_break();
                     }
+                    // REFCORR222 (#551): on live Wikidot, comment-only lines
+                    // between consecutive paired `[[div]]`/`[[div_]]` blocks are
+                    // consumed as inter-block whitespace without emitting `<br />`.
+                    if parser.settings().layout.legacy()
+                        && parser.current().token == Token::LineBreak
+                        && parser.current().slice != "\\"
+                        && stack.current_empty()
+                        && stack.wikidot_line_break_follows_block()
+                        && let Some(after_gap) =
+                            wikidot_skip_comment_gap_before_paired_div(parser)
+                    {
+                        parser.update(&after_gap);
+                        line_prefix_whitespace_only = true;
+                        continue;
+                    }
                     parser.set_wikidot_line_follows_block(
                         stack.wikidot_line_break_follows_block(),
                     );
@@ -2875,6 +2890,66 @@ fn wikidot_footnote_opener_at(window: TokenWindow<'_, '_>, index: usize) -> bool
         Some(token) if token.token == Token::Identifier
             && token.slice.eq_ignore_ascii_case("footnote")
     )
+}
+
+fn wikidot_skip_comment_gap_before_paired_div<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<Parser<'r, 't>>
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    if probe.current().token != Token::LineBreak || probe.step().is_err() {
+        return None;
+    }
+    let mut saw_comment = false;
+    loop {
+        let mut line_has_comment = false;
+        loop {
+            match probe.current().token {
+                Token::Whitespace => {
+                    if probe.step().is_err() {
+                        return None;
+                    }
+                }
+                Token::LeftComment => {
+                    let comment =
+                        crate::parsing::rule::impls::RULE_COMMENT.try_consume(&mut probe).ok()?;
+                    if !matches!(comment.item, Elements::None) {
+                        return None;
+                    }
+                    line_has_comment = true;
+                    saw_comment = true;
+                }
+                Token::LineBreak | Token::ParagraphBreak => {
+                    if !line_has_comment {
+                        return None;
+                    }
+                    if probe.step().is_err() {
+                        return None;
+                    }
+                    break;
+                }
+                _ => {
+                    if line_has_comment {
+                        return None;
+                    }
+                    if !saw_comment {
+                        return None;
+                    }
+                    let div_start = probe.current().span.start;
+                    let is_paired_div = probe.current().token == Token::LeftBlock
+                        && probe
+                            .wikidot_block_pair_at_head_byte(div_start)
+                            .is_some_and(|pair| {
+                                pair.kind
+                                    == crate::parsing::parser::block_pairs::WikidotBlockKind::Div
+                            });
+                    return is_paired_div.then_some(probe);
+                }
+            }
+        }
+    }
 }
 
 fn finish_hidden_boundary(

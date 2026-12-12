@@ -1763,16 +1763,8 @@ where
     if outer_in_head && scan.get_body_text(block).is_ok() {
         let alias_body_start = gap_end.current().span.start;
         let alias_end_byte = scan.current().span.start;
-        let alias_body_has_div_close = parser
-            .full_text()
-            .inner()
-            .get(alias_body_start..alias_end_byte)
-            .is_some_and(|raw| {
-                let lower = raw.to_ascii_lowercase();
-                lower.contains("[[/div]]") && !lower.contains("[[div")
-            });
         if let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start) {
-            if alias_body_has_div_close && pair.body_start_byte > alias_end_byte {
+            if pair.body_start_byte > alias_end_byte {
                 let mut close_tail = scan.clone();
                 while close_tail.current().token != Token::InputEnd
                     && close_tail.current().span.start < pair.body_start_byte
@@ -1972,13 +1964,40 @@ where
     'r: 't,
 {
     let mut scan = parser.clone();
+    let mut saw_break = body_start != BlockBodyStart::Inline;
+    let mut skipped_comment = false;
     loop {
         let skip = match scan.current().token {
             Token::Whitespace => true,
             Token::LineBreak | Token::ParagraphBreak
                 if body_start != BlockBodyStart::Inline =>
             {
+                saw_break = true;
                 true
+            }
+            Token::LeftComment if saw_break => {
+                let mut probe = scan.clone();
+                let Ok(comment) =
+                    crate::parsing::rule::impls::RULE_COMMENT.try_consume(&mut probe)
+                else {
+                    break;
+                };
+                if !matches!(comment.item, Elements::None) {
+                    break;
+                }
+                if probe.current().token == Token::Whitespace && probe.step().is_err() {
+                    break;
+                }
+                if matches!(
+                    probe.current().token,
+                    Token::LineBreak | Token::ParagraphBreak
+                ) && probe.step().is_ok()
+                {
+                    scan.update(&probe);
+                    skipped_comment = true;
+                    continue;
+                }
+                break;
             }
             _ => false,
         };
@@ -1999,6 +2018,9 @@ where
         return None;
     };
     let base = name.strip_suffix('_')?;
+    if skipped_comment && !base.eq_ignore_ascii_case("a") {
+        return None;
+    }
     let block = if base.eq_ignore_ascii_case("span") {
         &BLOCK_SPAN
     } else if base.eq_ignore_ascii_case("a") {
@@ -2367,11 +2389,15 @@ fn parse_fn<'r, 't>(
     let before_head_break = parser.clone();
     let head = parser.get_head_map_with_body_start_wikidot(&BLOCK_DIV, in_head)?;
     let (mut arguments, mut body_start) = head;
-    let attributed_inline_surplus = !flag_score
-        && body_start == BlockBodyStart::Inline
+    let attributed_inline_surplus = body_start == BlockBodyStart::Inline
         && (!arguments.is_empty() || arguments.has_empty_key())
         && parser.has_body_end_block_on_line(&BLOCK_DIV)
-        && parser.wikidot_div_opener_has_inline_surplus(opener_start);
+        && (parser.wikidot_div_opener_has_inline_surplus(opener_start)
+            || parser
+                .wikidot_block_pair_at_head_byte(opener_start)
+                .is_some_and(|pair| {
+                    pair.kind == WikidotBlockKind::Div && pair.body_start_byte > opener_start
+                }));
     let source_bytes = parser.full_text().inner().as_bytes();
     let mut head_end = parser.current().span.start;
     while head_end > opener_start
@@ -2826,7 +2852,7 @@ fn parse_fn<'r, 't>(
         && (parser.in_wikidot_div_body() || attributed_inline_surplus)
         && head_started_physical_line
         && !parser.in_native_blockquote_line()
-        && !flag_score
+        && (!flag_score || attributed_inline_surplus)
     {
         while !matches!(
             parser.current().token,
@@ -3149,6 +3175,19 @@ where
         return ok!(false; output, errors);
     }
     let mut elements = elements;
+    if parser.settings().layout.legacy()
+        && !flag_score
+        && let Some(Element::Container(paragraph)) = elements.last_mut()
+        && paragraph.ctype() == ContainerType::Paragraph
+        && matches!(
+            paragraph.elements().last(),
+            Some(Element::Partial(PartialElement::InlineAnchorClose(_)))
+        )
+    {
+        paragraph
+            .elements_mut()
+            .push(Element::Text(Cow::Borrowed("")));
+    }
     if parser.settings().layout.legacy()
         && flag_score
         && matches!(

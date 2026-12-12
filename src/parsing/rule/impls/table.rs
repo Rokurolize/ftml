@@ -583,6 +583,8 @@ thread_local! {
         const { std::cell::Cell::new(None) };
     static WIKIDOT_EXPLICIT_LIST_SCORED_STACK: std::cell::RefCell<Vec<bool>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    static WIKIDOT_SCORED_LIST_LITERAL_PIPE_BYTE: std::cell::Cell<Option<(usize, usize)>> =
+        const { std::cell::Cell::new(None) };
 }
 
 enum WikidotPipeScoredListAction {
@@ -592,6 +594,10 @@ enum WikidotPipeScoredListAction {
         resume_at: usize,
         close_start: usize,
         close_end: usize,
+    },
+    EmbedListAndJoinPipeRow {
+        list_open_start: usize,
+        next_pipe_start: usize,
     },
 }
 
@@ -713,10 +719,32 @@ fn wikidot_pipe_table_scored_explicit_list(
         .take_while(|b| matches!(*b, b' ' | b'\t' | b'\r' | b'\n'))
         .count();
     let after_lead = &rest[lead_ws..];
+    if after_lead.starts_with("||") {
+        return Some(WikidotPipeScoredListAction::EmbedListAndJoinPipeRow {
+            list_open_start,
+            next_pipe_start: close_end + lead_ws,
+        });
+    }
     let line_len = after_lead.find('\n').unwrap_or(after_lead.len());
     Some(WikidotPipeScoredListAction::SwallowWholeListAndLine(
         close_end + lead_ws + line_len,
     ))
+}
+
+pub(crate) fn set_wikidot_scored_list_literal_pipe_byte(source_len: usize, byte: usize) {
+    WIKIDOT_SCORED_LIST_LITERAL_PIPE_BYTE.with(|slot| slot.set(Some((source_len, byte))));
+}
+
+fn take_wikidot_scored_list_literal_pipe_byte(source_len: usize, byte: usize) -> bool {
+    WIKIDOT_SCORED_LIST_LITERAL_PIPE_BYTE.with(|slot| match slot.get() {
+        Some((saved_len, saved_byte))
+            if saved_len == source_len && saved_byte == byte =>
+        {
+            slot.set(None);
+            true
+        }
+        _ => false,
+    })
 }
 
 pub(crate) fn push_wikidot_explicit_list_scored(scored: bool) {
@@ -2071,6 +2099,14 @@ fn end_of_source_list(text: &str, mut index: usize) -> usize {
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.settings().layout.legacy()
+        && take_wikidot_scored_list_literal_pipe_byte(
+            parser.full_text().inner().len(),
+            parser.current().span.start,
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let preserve_break = wikidot_simple_table_preserves_break(parser);
     let table_start = parser.current().span.start;
     let saved_for_scored_list = if parser.settings().layout.legacy()
@@ -2117,6 +2153,65 @@ fn try_consume_fn<'r, 't>(
                             close_start,
                             close_end,
                         );
+                    }
+                    WikidotPipeScoredListAction::EmbedListAndJoinPipeRow {
+                        list_open_start,
+                        next_pipe_start,
+                    } => {
+                        let mut sub = parser.clone();
+                        while sub.current().token != Token::InputEnd
+                            && sub.current().span.start < list_open_start
+                        {
+                            sub.step()?;
+                        }
+                        sub.set_in_wikidot_simple_table_cell(true);
+                        let list_res = super::block::RULE_BLOCK.try_consume(&mut sub);
+                        sub.set_in_wikidot_simple_table_cell(false);
+                        if let Ok(list_success) = list_res {
+                            while sub.current().token != Token::InputEnd
+                                && sub.current().span.start < next_pipe_start
+                            {
+                                sub.step()?;
+                            }
+                            if let Ok(next_table_success) = try_consume_inner(&mut sub) {
+                                let (mut table_item, mut errors, _) = success.into();
+                                let (list_item, list_errors, _) = list_success.into();
+                                let (next_item, next_errors, _) =
+                                    next_table_success.into();
+                                errors.extend(list_errors);
+                                errors.extend(next_errors);
+                                if let Elements::Single(Element::Table(ref mut table)) =
+                                    table_item
+                                    && let Elements::Single(Element::Table(
+                                        mut next_table,
+                                    )) = next_item
+                                    && let Some(last_row) = table.rows.last_mut()
+                                    && !next_table.rows.is_empty()
+                                {
+                                    let list_elements: Vec<Element<'t>> = match list_item
+                                    {
+                                        Elements::None => Vec::new(),
+                                        Elements::Single(el) => vec![el],
+                                        Elements::Multiple(els) => els,
+                                    };
+                                    last_row.cells.push(TableCell {
+                                        elements: list_elements,
+                                        attributes: AttributeMap::new(),
+                                        header: false,
+                                        align: None,
+                                        column_span: NonZeroU32::new(1).unwrap(),
+                                    });
+                                    let mut next_rows = next_table.rows.drain(..);
+                                    if let Some(first_next_row) = next_rows.next() {
+                                        last_row.cells.extend(first_next_row.cells);
+                                    }
+                                    table.rows.extend(next_rows);
+                                    parser.update(&sub);
+                                    return ok!(false; table_item, errors);
+                                }
+                                return ok!(false; table_item, errors);
+                            }
+                        }
                     }
                 }
             }

@@ -4873,13 +4873,10 @@ W9-COMBO hidden text
                 "foo[[div_]]\nok\n[[/div]]bar",
                 "foo\n<div>ok</div>\nbar",
             ),
-            // Deferred: PHP/live parses `[/div]][[div_]]   [[/div]` as a single-bracket link
-            // and suppresses `<p>` before the vanished scored div (needs out-of-ownership
-            // link/paragraph interaction).
             (
                 "i437-vanished-scored-div-witness",
                 "[[div_]][[/div]]\n[[div_]]   [[/div]]\n[[div_]]\n[[/div]]\n[[div]]ok[[/div]]",
-                "<p>[[div_]][[/div]][[div_]] [[/div]]</p>\n[[div]]ok[[/div]]",
+                "[[div_]][ <a href=\"/div]][[div_]]\">[[/div</a>][[div]]ok[[/div]]",
             ),
         ];
         for (id, input, expected) in cases {

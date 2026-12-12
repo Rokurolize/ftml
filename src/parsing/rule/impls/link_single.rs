@@ -28,7 +28,9 @@ use crate::parsing::collect::{
     collect_text_resolved_fused, consume_iftags_segment_fused, consume_valid_comment,
     iftags_segment_fused, is_table_column_token,
 };
-use crate::parsing::consume::try_consume_wikidot_divprefilter_join;
+use crate::parsing::consume::{
+    try_consume_wikidot_divprefilter_join, wikidot_divprefilter_bare_join,
+};
 use crate::parsing::unmatched_close_scan::{LinkLabelScanMemo, LinkTargetScanMemo};
 use crate::parsing::{
     ParseSuccess, discard_wikidot_controls, is_discarded_control, trim_cow,
@@ -824,6 +826,75 @@ where
     }
 }
 
+fn try_consume_wikidot_divprefilter_join_link<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<Option<Elements<'t>>, ParseError>
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy()
+        || parser.discarding_hidden_body()
+        || parser.current().token != Token::LeftBlockEnd
+    {
+        return Ok(None);
+    }
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start;
+    let Some((end, literal)) = wikidot_divprefilter_bare_join(source, start) else {
+        return Ok(None);
+    };
+    if !matches!(source.as_bytes().get(end), Some(b' ' | b'\t')) {
+        return Ok(None);
+    }
+    let wide_separator = source
+        .get(end..)
+        .is_some_and(|rest| rest.chars().take(2).filter(|c| *c == ' ').count() == 2);
+    let mut attempt = parser.clone();
+    while attempt.current().span.start < end {
+        attempt.step()?;
+    }
+    let Ok(parsed) = wikidot_link_from_target(
+        &mut attempt,
+        None,
+        Cow::Owned(literal[2..].to_owned()),
+        end,
+        WikidotLinkTargetOptions {
+            authored_prefix_has_link_authority: true,
+            link_memo: true,
+            preserve_leading_space: false,
+        },
+    ) else {
+        return Ok(None);
+    };
+    let consumed_end = attempt.current().span.start;
+    let tokens = parser.remaining();
+    let crossed = tokens
+        .iter()
+        .take_while(|token| token.span.start < consumed_end)
+        .enumerate()
+        .any(|(index, token)| {
+            token.token == Token::LeftBlockEnd
+                && token.span.start > start
+                && end_block_name_at(tokens, index)
+                    .is_some_and(|name| end_block_scope_blocked(parser, &name))
+        });
+    if crossed {
+        return Ok(None);
+    }
+    let (elements, _, _) = parsed.into();
+    let mut elements = match elements {
+        Elements::Multiple(elements) => elements,
+        Elements::Single(element) => vec![element],
+        Elements::None => Vec::new(),
+    };
+    elements.insert(0, text!("["));
+    if wide_separator {
+        elements.insert(1, text!(" "));
+    }
+    parser.update(&attempt);
+    Ok(Some(Elements::Multiple(elements)))
+}
+
 pub fn try_consume_wikidot_end_block_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<Elements<'t>>, ParseError>
@@ -834,6 +905,9 @@ where
         || (parser.at_body_end_boundary() && !voided_wikidot_line_owned_close(parser))
     {
         return Ok(None);
+    }
+    if let Some(elements) = try_consume_wikidot_divprefilter_join_link(parser)? {
+        return Ok(Some(elements));
     }
     if let Some(elements) = try_consume_wikidot_divprefilter_join(parser)? {
         return Ok(Some(elements));

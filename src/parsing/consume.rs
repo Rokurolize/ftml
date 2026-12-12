@@ -477,6 +477,15 @@ where
     {
         return Ok(None);
     }
+    if let Some((end, _)) = wikidot_divprefilter_bare_join(
+        parser.full_text().inner(),
+        parser.current().span.start,
+    ) && matches!(
+        parser.full_text().inner().as_bytes().get(end),
+        Some(b' ' | b'\t')
+    ) {
+        return Ok(None);
+    }
     if let Some(elements) = try_consume_wikidot_divprefilter_join(parser)? {
         return Ok(Some(elements));
     }
@@ -1862,6 +1871,15 @@ where
     {
         return Ok(None);
     }
+    if let Some((end, _)) = wikidot_divprefilter_bare_join(
+        parser.full_text().inner(),
+        parser.current().span.start,
+    ) && matches!(
+        parser.full_text().inner().as_bytes().get(end),
+        Some(b' ' | b'\t')
+    ) {
+        return Ok(None);
+    }
     if let Some(elements) = try_consume_wikidot_divprefilter_join(parser)? {
         return Ok(Some(elements));
     }
@@ -2502,10 +2520,15 @@ where
         if parser.settings().layout.legacy()
             && parser.current().slice != "\\"
             && matches!(next.1, Some(Token::LeftBlock))
-            && wikidot_upcoming_scored_explicit_list(parser)
         {
-            parser.step()?;
-            return Ok(Some(ParseSuccess::new(Elements::None, Vec::new(), true)));
+            if wikidot_upcoming_scored_explicit_list(parser) {
+                parser.step()?;
+                return Ok(Some(ParseSuccess::new(Elements::None, Vec::new(), true)));
+            }
+            if wikidot_divprefilter_vanished_scored_div_break(parser) {
+                parser.step()?;
+                return Ok(Some(ParseSuccess::new(Elements::None, Vec::new(), false)));
+            }
         }
         let keep_for_explicit_list = parser.settings().layout.legacy()
             && matches!(next.1, Some(Token::LeftBlock))
@@ -2745,6 +2768,45 @@ fn wikidot_upcoming_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
                 )
         },
     )
+}
+
+fn wikidot_divprefilter_vanished_scored_div_break<'r: 't, 't>(
+    parser: &Parser<'r, 't>,
+) -> bool {
+    let source = parser.full_text().inner();
+    let before = source
+        .as_bytes()
+        .get(..parser.current().span.start)
+        .unwrap_or(&[]);
+    if before.len() < b"[[/div]]".len()
+        || !before[before.len() - b"[[/div]]".len()..].eq_ignore_ascii_case(b"[[/div]]")
+    {
+        return false;
+    }
+    let after_lb = source
+        .as_bytes()
+        .get(parser.current().span.end..)
+        .unwrap_or(&[]);
+    if after_lb.len() < b"[[div_]]".len()
+        || !after_lb[..b"[[div_]]".len()].eq_ignore_ascii_case(b"[[div_]]")
+    {
+        return false;
+    }
+    let mut rest = &after_lb[b"[[div_]]".len()..];
+    while matches!(rest.first(), Some(b' ' | b'\t')) {
+        rest = &rest[1..];
+    }
+    let Some(mut rest) = rest
+        .strip_prefix(b"\n")
+        .or_else(|| rest.strip_prefix(b"\r\n"))
+    else {
+        return false;
+    };
+    while matches!(rest.first(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+        rest = &rest[1..];
+    }
+    rest.len() >= b"[[/div]]".len()
+        && rest[..b"[[/div]]".len()].eq_ignore_ascii_case(b"[[/div]]")
 }
 
 fn wikidot_upcoming_scored_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {

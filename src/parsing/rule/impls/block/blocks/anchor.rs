@@ -699,8 +699,11 @@ fn parse_fn<'r, 't>(
             )));
         }
         if flag_score
-            && let Some(kind) =
-                wikidot_classify_scored_anchor_block_body(source, body_source_start)
+            && let Some(kind) = wikidot_classify_scored_anchor_block_body(
+                source,
+                opener_start,
+                body_source_start,
+            )
         {
             return parse_wikidot_scored_anchor_block_body(
                 parser,
@@ -976,6 +979,8 @@ fn wikidot_next_line_starts_pipe_table_or_deflist(parser: &Parser<'_, '_>) -> bo
 enum WikidotScoredAnchorBlockKind {
     VoidBlockOnly,
     HeadingBody,
+    TrailingBlankInline,
+    ListBeforeBlockquoteInline,
 }
 
 fn is_wikidot_heading_line(line: &str) -> bool {
@@ -1019,24 +1024,38 @@ fn is_wikidot_void_block_line(line: &str) -> bool {
 
 fn wikidot_classify_scored_anchor_block_body(
     source: &str,
+    opener_start: usize,
     body_start: usize,
 ) -> Option<WikidotScoredAnchorBlockKind> {
     let bytes = source.as_bytes();
     let mut pos = body_start;
     let mut close_start = None;
+    let mut close_end = None;
     while pos + 6 <= source.len() {
         if bytes[pos] == b'[' {
             if wikidot_anchor_opener_end(source, pos).is_some() {
                 return None;
             }
-            if wikidot_anchor_closer_end(source, pos).is_some() {
+            if let Some(end) = wikidot_anchor_closer_end(source, pos) {
                 close_start = Some(pos);
+                close_end = Some(end);
                 break;
             }
         }
         pos += 1;
     }
     let raw_body = &source[body_start..close_start?];
+    let after_close = &source[close_end?..];
+    if wikidot_body_has_only_plain_inline_lines(raw_body) {
+        if wikidot_after_close_is_nl_blockquote(after_close)
+            && wikidot_preceded_by_native_list_line(&source[..opener_start])
+        {
+            return Some(WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline);
+        }
+        if wikidot_has_trailing_blank_lines_only(raw_body) {
+            return Some(WikidotScoredAnchorBlockKind::TrailingBlankInline);
+        }
+    }
     let mut rest = raw_body;
     let mut stripped_nl = false;
     loop {
@@ -1077,6 +1096,93 @@ fn wikidot_classify_scored_anchor_block_body(
         }
     }
     saw_heading.then_some(WikidotScoredAnchorBlockKind::HeadingBody)
+}
+
+fn wikidot_body_has_only_plain_inline_lines(raw_body: &str) -> bool {
+    for line in raw_body.split('\n') {
+        let ltrim = line.trim_start_matches([' ', '\t', '\r']);
+        if ltrim.is_empty() {
+            continue;
+        }
+        if is_wikidot_heading_line(ltrim)
+            || is_wikidot_void_block_line(line)
+            || ltrim.starts_with('>')
+            || ltrim.starts_with("[[")
+            || ltrim.starts_with("||")
+            || ltrim.starts_with(": ")
+            || ltrim.starts_with("* ")
+            || ltrim.starts_with("# ")
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn wikidot_has_trailing_blank_lines_only(raw_body: &str) -> bool {
+    let mut rest = raw_body;
+    let mut trailing_nls = 0usize;
+    loop {
+        let trimmed = rest.trim_end_matches([' ', '\t', '\r']);
+        if let Some(before) = trimmed.strip_suffix('\n') {
+            trailing_nls += 1;
+            rest = before;
+        } else {
+            break;
+        }
+    }
+    if trailing_nls < 2 {
+        return false;
+    }
+    let mut inner = rest;
+    loop {
+        let trimmed = inner.trim_start_matches([' ', '\t', '\r']);
+        if let Some(after) = trimmed.strip_prefix('\n') {
+            inner = after;
+        } else {
+            break;
+        }
+    }
+    if inner.trim().is_empty() {
+        return false;
+    }
+    // Reject internal blank lines so multi-paragraph anchors keep paragraph splitting.
+    let mut prev_blank = false;
+    for line in inner.split('\n') {
+        let is_blank = line.trim_matches([' ', '\t', '\r']).is_empty();
+        if is_blank && prev_blank {
+            return false;
+        }
+        if is_blank {
+            return false;
+        }
+        prev_blank = is_blank;
+    }
+    true
+}
+
+fn wikidot_after_close_is_nl_blockquote(after_close: &str) -> bool {
+    let mut rest = after_close;
+    let mut saw_nl = false;
+    while let Some(stripped) = rest.strip_prefix('\r').or_else(|| rest.strip_prefix('\n'))
+    {
+        if rest.starts_with('\n') {
+            saw_nl = true;
+        }
+        rest = stripped;
+    }
+    saw_nl && rest.starts_with('>')
+}
+
+fn wikidot_preceded_by_native_list_line(before: &str) -> bool {
+    let trimmed_nl = before.trim_end_matches(['\r', '\n']);
+    let last_line = trimmed_nl.rsplit('\n').next().unwrap_or(trimmed_nl);
+    let trimmed = last_line.trim_start_matches([' ', '\t']);
+    let markers = trimmed
+        .bytes()
+        .take_while(|byte| matches!(byte, b'*' | b'#'))
+        .count();
+    markers > 0 && trimmed.as_bytes().get(markers) == Some(&b' ')
 }
 
 fn wikidot_scored_anchor_joined_prev_text(before: &str) -> bool {
@@ -1168,10 +1274,66 @@ fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             break;
         }
     }
+    let prev_single_line = parser.in_wikidot_single_line_content();
+    if matches!(
+        kind,
+        WikidotScoredAnchorBlockKind::TrailingBlankInline
+            | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline
+    ) {
+        parser.set_in_wikidot_single_line_content(false);
+    }
     let (body_elements, errors, _) =
         parser.get_body_elements(&BLOCK_ANCHOR, false)?.into();
+    if matches!(
+        kind,
+        WikidotScoredAnchorBlockKind::TrailingBlankInline
+            | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline
+    ) {
+        parser.set_in_wikidot_single_line_content(prev_single_line);
+    }
 
     match kind {
+        WikidotScoredAnchorBlockKind::TrailingBlankInline
+        | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline => {
+            let mut inline = Vec::new();
+            for element in body_elements {
+                match element {
+                    Element::Container(mut container)
+                        if container.ctype() == ContainerType::Paragraph =>
+                    {
+                        inline.extend(std::mem::take(container.elements_mut()));
+                    }
+                    other => inline.push(other),
+                }
+            }
+            while matches!(
+                inline.first(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                inline.remove(0);
+            }
+            while matches!(
+                inline.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                inline.pop();
+            }
+            let anchor = Element::Anchor {
+                elements: inline,
+                attributes,
+                target,
+            };
+            if matches!(kind, WikidotScoredAnchorBlockKind::TrailingBlankInline)
+                && matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak
+                )
+                && !wikidot_after_scored_anchor_is_block(parser)
+            {
+                parser.step()?;
+            }
+            ok!(true; Elements::Single(anchor), errors)
+        }
         WikidotScoredAnchorBlockKind::VoidBlockOnly => {
             let mut out = Vec::with_capacity(body_elements.len() + 2);
             out.push(Element::Anchor {

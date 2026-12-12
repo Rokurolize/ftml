@@ -110,6 +110,10 @@ pub fn parse_alignment_block<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    if parser.settings().layout.legacy() && parser.in_wikidot_scored_span_body() {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     let in_quote_rows = parser.in_native_blockquote_line();
     if parser.settings().layout.legacy()
         && in_quote_rows

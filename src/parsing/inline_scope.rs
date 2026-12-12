@@ -5928,7 +5928,23 @@ fn lower_root_sequence<'t>(
                 Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
             );
         }
-        if matches!(output.last(), Some(Element::DefinitionList(_)))
+        let prev_needs_id_span_sep = match output.last() {
+            Some(Element::DefinitionList(_)) => true,
+            Some(Element::Container(prev))
+                if matches!(prev.ctype(), ContainerType::Align(_)) =>
+            {
+                true
+            }
+            Some(Element::Container(prev))
+                if prev.ctype() == ContainerType::Paragraph
+                    && !prev.elements().is_empty()
+                    && !prev.elements().iter().all(is_break_only_inline_tree) =>
+            {
+                true
+            }
+            _ => false,
+        };
+        if prev_needs_id_span_sep
             && matches!(
                 &element,
                 Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
@@ -11461,6 +11477,18 @@ fn is_break_only_span(element: &Element<'_>) -> bool {
             .all(|el| matches!(el, Element::LineBreak | Element::LineBreaks(_)))
 }
 
+fn is_break_only_inline_tree(element: &Element<'_>) -> bool {
+    match element {
+        Element::LineBreak | Element::LineBreaks(_) => true,
+        Element::Container(c)
+            if matches!(c.ctype(), ContainerType::Span | ContainerType::Size) =>
+        {
+            !c.elements().is_empty() && c.elements().iter().all(is_break_only_inline_tree)
+        }
+        _ => false,
+    }
+}
+
 fn contains_inline_scope_control(element: &Element<'_>) -> bool {
     if matches!(
         element,
@@ -16092,5 +16120,155 @@ mod tests {
         ] {
             assert_eq!(render_wikidot(input), want, "case: {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr232_parity() {
+        const SA: &str = "<span id=\"u-a\">";
+        const SACS: &str = "<span id=\"u-a\" class=\"c\" style=\"color:navy\">";
+        const S120: &str = "<span style=\"font-size:120%;\">";
+        const ST: &str = "<span style=\"color:teal\">";
+
+        let div_id = |align: &str, s: &str, text: &str| {
+            format!(
+                "<div style=\"text-align: {align};\">{s}<br />\n<br /></span><p>{s}{text}</span></p><p>{s}</span></p></div>"
+            )
+        };
+        let div_plain = |align: &str, s: &str, text: &str| {
+            format!(
+                "<div style=\"text-align: {align};\">{s}<br />\n<br /></span><p>{s}{text}</span></p></div>"
+            )
+        };
+
+        for (id, input, want) in [
+            (
+                "refcorr232_01_witness_599",
+                "[[span id=\"a\"]]\n[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]\n[[/span]]",
+                format!(
+                    "<p>{SA}<br /></span></p>{}{SA}<br /></span>{}{SA}<br /></span>",
+                    div_id("center", SA, "A"),
+                    div_id("right", SA, "B"),
+                ),
+            ),
+            (
+                "refcorr232_02_span_id_three_align",
+                "[[span id=\"a\"]]\n[[=]]\nA\n[[/=]]\n[[==]]\nB\n[[/==]]\n[[<]]\nC\n[[/<]]\n[[/span]]",
+                format!(
+                    "<p>{SA}<br /></span></p>{}{SA}<br /></span>{}{SA}<br /></span>{}{SA}<br /></span>",
+                    div_id("center", SA, "A"),
+                    div_id("justify", SA, "B"),
+                    div_id("left", SA, "C"),
+                ),
+            ),
+            (
+                "refcorr232_03_span_id_right_then_center",
+                "[[span id=\"a\"]]\n[[>]]\nA\n[[/>]]\n[[=]]\nB\n[[/=]]\n[[/span]]",
+                format!(
+                    "<p>{SA}<br /></span></p>{}{SA}<br /></span>{}{SA}<br /></span>",
+                    div_id("right", SA, "A"),
+                    div_id("center", SA, "B"),
+                ),
+            ),
+            (
+                "refcorr232_04_span_id_center_then_center",
+                "[[span id=\"a\"]]\n[[=]]\nA\n[[/=]]\n[[=]]\nB\n[[/=]]\n[[/span]]",
+                format!(
+                    "<p>{SA}<br /></span></p>{}{SA}<br /></span>{}{SA}<br /></span>",
+                    div_id("center", SA, "A"),
+                    div_id("center", SA, "B"),
+                ),
+            ),
+            (
+                "refcorr232_05_span_id_class_style",
+                "[[span id=\"a\" class=\"c\" style=\"color:navy\"]]\n[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]\n[[/span]]",
+                format!(
+                    "<p>{SACS}<br /></span></p>{}{SACS}<br /></span>{}{SACS}<br /></span>",
+                    div_id("center", SACS, "A"),
+                    div_id("right", SACS, "B"),
+                ),
+            ),
+            (
+                "refcorr232_07_span_id_lead_para",
+                "[[span id=\"a\"]]\nLead\n\n[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]\n[[/span]]",
+                format!(
+                    "<p>{SA}<br />\nLead</span></p><p>{SA}</span></p>{}{SA}<br /></span>{}{SA}<br /></span>",
+                    div_id("center", SA, "A"),
+                    div_id("right", SA, "B"),
+                ),
+            ),
+            (
+                "refcorr232_08_span_id_tail_para",
+                "[[span id=\"a\"]]\n[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]\n\nTail\n[[/span]]",
+                format!(
+                    "<p>{SA}<br /></span></p>{}{SA}<br /></span>{}<p>{SA}Tail<br /></span></p>",
+                    div_id("center", SA, "A"),
+                    div_id("right", SA, "B"),
+                ),
+            ),
+            (
+                "refcorr232_09_size_wrapping_span_id",
+                "[[size 120%]][[span id=\"a\"]]\n[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]\n[[/span]][[/size]]",
+                format!(
+                    "<p>{S120}{SA}<br /></span></span></p>{}{S120}<br /></span>{}{S120}<br /></span>",
+                    div_plain("center", S120, "A"),
+                    div_plain("right", S120, "B"),
+                ),
+            ),
+            (
+                "refcorr232_10_span_id_blank_line_between",
+                "[[span id=\"a\"]]\n[[=]]\nA\n[[/=]]\n\n[[>]]\nB\n[[/>]]\n[[/span]]",
+                format!(
+                    "<p>{SA}<br /></span></p>{}<p>{SA}</span></p>{}{SA}<br /></span>",
+                    div_id("center", SA, "A"),
+                    div_id("right", SA, "B"),
+                ),
+            ),
+            (
+                "refcorr232_11_control_size_consecutive",
+                "[[size 120%]]\n[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]\n[[/size]]",
+                format!(
+                    "<p>{S120}<br /></span></p>{}{S120}<br /></span>{}{S120}<br /></span>",
+                    div_plain("center", S120, "A"),
+                    div_plain("right", S120, "B"),
+                ),
+            ),
+            (
+                "refcorr232_12_control_span_style_only",
+                "[[span style=\"color:teal\"]]\n[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]\n[[/span]]",
+                format!(
+                    "<p>{ST}<br /></span></p>{}{ST}<br /></span>{}{ST}<br /></span>",
+                    div_plain("center", ST, "A"),
+                    div_plain("right", ST, "B"),
+                ),
+            ),
+            (
+                "refcorr232_13_control_no_span",
+                "[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]",
+                "<div style=\"text-align: center;\"><p>A</p></div><br />\n<div style=\"text-align: right;\"><p>B</p></div>".to_owned(),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
+
+        let render_lossy = |source: &str| {
+            use crate::render::{Render, html::HtmlRender};
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        assert_eq!(
+            render_lossy(
+                "[[span_ id=\"a\"]]\n[[=]]\nA\n[[/=]]\n[[>]]\nB\n[[/>]]\n[[/span]]"
+            ),
+            format!(
+                "{SA}[[=]]<br />\nA<br />\n[[/=]]<br />\n[[&gt;]]<br />\nB<br />\n[[/&gt;]]</span>"
+            ),
+            "case: refcorr232_06_span_scored_id",
+        );
     }
 }

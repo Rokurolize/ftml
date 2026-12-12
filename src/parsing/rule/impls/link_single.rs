@@ -1350,6 +1350,7 @@ where
     if disposition == WikidotLinkDisposition::LabelOnly && label.contains('[') {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    let had_discarded_control_label = label.chars().any(is_discarded_control);
     let label = discard_wikidot_link_label_controls(label);
     let had_trailing_ws = (link_memo || !residual_closer.is_empty())
         && label
@@ -1368,9 +1369,10 @@ where
     };
     let emit_trailing_space = had_trailing_ws && !label.is_empty();
 
+    let allow_empty_label = empty_label_run_forms || had_discarded_control_label;
     let element = match (disposition, interwiki_url) {
         (WikidotLinkDisposition::LabelOnly, Some(expanded)) => {
-            if label.is_empty() && !empty_label_run_forms {
+            if label.is_empty() && !allow_empty_label {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             Element::Link {
@@ -1381,13 +1383,13 @@ where
             }
         }
         (WikidotLinkDisposition::LabelOnly, None) => {
-            if label.is_empty() && !empty_label_run_forms {
+            if label.is_empty() && !allow_empty_label {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             Element::Text(label)
         }
         (WikidotLinkDisposition::Link, _) => {
-            if label.is_empty() && !empty_label_run_forms {
+            if label.is_empty() && !allow_empty_label {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             Element::Link {
@@ -3419,6 +3421,63 @@ mod tests {
         assert_eq!(
             render("[[ code ]]\nhello\n[[/ code ]]"),
             "<p>[[ code ]]<br />\nhello<br />\n[<a href=\"/\">code</a> ]</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_single_link_discarded_c0_control_only_labels_still_form_links() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // VT, FF, SOH, BS, FS, and US strip from href and label, while a
+        // control-only label still recognizes the bracketed link.
+        for ctrl in [
+            '\u{000b}', '\u{000c}', '\u{0001}', '\u{0008}', '\u{001c}', '\u{001f}',
+        ] {
+            assert_eq!(
+                render(&format!("[http://a{ctrl} x]")),
+                r#"<p><a href="http://a">x</a></p>"#,
+                "href control {ctrl:?}",
+            );
+            assert_eq!(
+                render(&format!("[http://a x{ctrl}y]")),
+                r#"<p><a href="http://a">xy</a></p>"#,
+                "label control {ctrl:?}",
+            );
+            assert_eq!(
+                render(&format!("[http://a {ctrl}]")),
+                r#"<p><a href="http://a"></a></p>"#,
+                "control-only label {ctrl:?}",
+            );
+        }
+
+        // Controls: single trailing space without a control still stays literal,
+        // double space still forms an empty-label link, and new-tab/non-discarded
+        // controls preserve their existing semantics.
+        assert_eq!(
+            render("[http://a ]"),
+            r#"<p>[<a href="http://a">http://a</a> ]</p>"#,
+        );
+        assert_eq!(render("[http://a  ]"), r#"<p><a href="http://a"></a></p>"#,);
+        assert_eq!(
+            render("[*http://a \u{000b}]"),
+            r#"<p><a href="http://a" target="_blank"></a></p>"#,
+        );
+        assert_eq!(
+            render("[http://a \u{001b}]"),
+            "<p><a href=\"http://a\">\u{001b}</a></p>",
+        );
+        assert_eq!(
+            render("[http://a \u{007f}]"),
+            "<p><a href=\"http://a\">\u{007f}</a></p>",
         );
     }
 }

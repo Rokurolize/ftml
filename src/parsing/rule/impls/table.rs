@@ -2184,7 +2184,9 @@ fn try_consume_fn<'r, 't>(
                             {
                                 sub.step()?;
                             }
-                            if let Ok(next_table_success) = try_consume_inner(&mut sub) {
+                            if let Ok(next_table_success) =
+                                try_consume_inner_with(&mut sub, true)
+                            {
                                 let (mut table_item, mut errors, _) = success.into();
                                 let (list_item, list_errors, _) = list_success.into();
                                 let (next_item, next_errors, _) =
@@ -2249,6 +2251,13 @@ fn try_consume_fn<'r, 't>(
 fn try_consume_inner<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    try_consume_inner_with(parser, false)
+}
+
+fn try_consume_inner_with<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    ignore_explicit_list_follow: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
     if parser.settings().layout.legacy()
         && (parser.in_wikidot_scored_span_body()
             || parser
@@ -2264,7 +2273,8 @@ fn try_consume_inner<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && (parser.wikidot_line_follows_explicit_list(parser.current().span.start)
+        && ((!ignore_explicit_list_follow
+            && parser.wikidot_line_follows_explicit_list(parser.current().span.start))
             || wikidot_simple_table_markers_literal_on_line_after_explicit_li(
                 parser,
                 parser.current().span.start,

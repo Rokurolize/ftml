@@ -755,6 +755,19 @@ fn parse_list_block_impl<'r, 't>(
             if fused_close {
                 elements.push(text!("]"));
             }
+            if flag_score {
+                let mut marker_attrs = AttributeMap::new();
+                marker_attrs.insert(
+                    crate::parsing::inline_format::WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER,
+                    Cow::Borrowed(""),
+                );
+                let container = Element::Container(Container::new(
+                    ContainerType::Span,
+                    elements,
+                    marker_attrs,
+                ));
+                return ok!(closer_has_same_line_residual; container, errors);
+            }
             if !closer_has_same_line_residual {
                 elements.push(Element::LineBreak);
             }
@@ -842,6 +855,18 @@ fn parse_list_block_impl<'r, 't>(
                 } else if fused_close {
                     parser.mark_wikidot_math_image_occupied();
                     ok!(false; text!("]"), errors)
+                } else if flag_score {
+                    let mut marker_attrs = AttributeMap::new();
+                    marker_attrs.insert(
+                        crate::parsing::inline_format::WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER,
+                        Cow::Borrowed(""),
+                    );
+                    let bridge = Element::Container(Container::new(
+                        ContainerType::Span,
+                        Vec::new(),
+                        marker_attrs,
+                    ));
+                    ok!(false; bridge, errors)
                 } else {
                     ok!(false; Element::LineBreak, errors)
                 }
@@ -1993,7 +2018,6 @@ fn parse_list_block_impl<'r, 't>(
     }
     if wikidot
         && flag_score
-        && !nested
         && let Element::List {
             items, attributes, ..
         } = &mut element
@@ -11707,6 +11731,105 @@ Alpha
                 "rc223-14",
                 "# ^^a\n[[ol]]\n[[li]]b^^[[/li]]\n[[/ol]]\n",
                 "<ol>\n<li>^^a</li>\n</ol><ol>\n<li>b^^</li>\n</ol><br />\n",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr226_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "571-witness",
+                "[[ul_]]**a[[/ul]]\n* b**\n",
+                "<ul>\n<li style=\"list-style: none\"><strong>a</strong></li>\n</ul><ul>\n<li><strong>b</strong></li>\n</ul>",
+            ),
+            (
+                "571-var-ol-li-num",
+                "[[ol_]]\n[[li]]^^a[[/li]]\n[[/ol]]\n# b^^\n",
+                "<ol>\n<li><sup>a</sup></li>\n</ol><ol>\n<li><sup>b</sup></li>\n</ol>",
+            ),
+            (
+                "571-var-empty-bridge",
+                "* **a\n[[ul_]][[/ul]]\n* b**\n",
+                "<ul>\n<li><strong>a</strong></li>\n</ul><ul>\n<li><strong>b</strong></li>\n</ul>",
+            ),
+            (
+                "571-var-blank-between",
+                "[[ul_]]**a[[/ul]]\n\n* b**\n",
+                "<ul>\n<li style=\"list-style: none\"><strong>a</strong></li>\n</ul><ul>\n<li><strong>b</strong></li>\n</ul>",
+            ),
+            (
+                "571-ctrl-unscored",
+                "[[ul]]**a[[/ul]]\n* b**\n",
+                "<ul>\n<li style=\"list-style: none\">**a</li>\n</ul><ul>\n<li>b**</li>\n</ul>",
+            ),
+            (
+                "573-witness",
+                "* **a\n[[UL_]]b**[[/ul]]\n",
+                "<ul>\n<li><strong>a</strong></li>\n</ul><strong>b</strong>",
+            ),
+            (
+                "573-var-ol-upper",
+                "* **a\n[[UL_]]b**[[/ul]]\n# ^^c\n[[OL_]]d^^[[/ol]]\n",
+                "<ul>\n<li><strong>a</strong></li>\n</ul><strong>b</strong><ol>\n<li><sup>c</sup></li>\n</ol><sup>d</sup>",
+            ),
+            (
+                "573-var-blank-upper",
+                "# {{a\n\n[[UL_]]b}}[[/ul]]\n",
+                "<ol>\n<li><tt>a</tt></li>\n</ol><tt>b</tt>",
+            ),
+            (
+                "573-ctrl-unscored-upper",
+                "* **a\n[[UL]]b**[[/ul]]\n",
+                "<ul>\n<li>**a</li>\n</ul>\nb**<br />\n",
+            ),
+            (
+                "576-witness",
+                "[[ul]]\n[[li]]\n* **a\n[[ul_]]b**[[/ul]]\n[[/li]]\n[[/ul]]\n",
+                "<ul>\n<li>\n<ul>\n<li><strong>a</strong></li>\n</ul>\n\n<ul>\n<li style=\"list-style: none\"><strong>b</strong></li>\n</ul>\n</li>\n</ul><br />\n",
+            ),
+            (
+                "576-var-nested-ol",
+                "[[ol]]\n[[li]]\n# ^^a\n[[ol_]]b^^[[/ol]]\n[[/li]]\n[[/ol]]\n",
+                "<ol>\n<li>\n<ol>\n<li><sup>a</sup></li>\n</ol>\n\n<ol>\n<li style=\"list-style: none\"><sup>b</sup></li>\n</ol>\n</li>\n</ol><br />\n",
+            ),
+            (
+                "576-ctrl-unscored-nested",
+                "[[ul]]\n[[li]]\n* **a\n[[ul]]b**[[/ul]]\n[[/li]]\n[[/ul]]\n",
+                "<ul>\n<li>\n<ul>\n<li>**a</li>\n</ul>\n\n<ul>\n<li style=\"list-style: none\">b**</li>\n</ul>\n</li>\n</ul><br />\n",
+            ),
+            (
+                "577-witness",
+                "* //c\n [[ul_]]d//[[/ul]]\n",
+                "<ul>\n<li><em>c</em></li>\n</ul><ul>\n<li style=\"list-style: none\"><em>d</em></li>\n</ul>",
+            ),
+            (
+                "577-var-multi-space-ol",
+                "# __a\n  [[ol_]]b__[[/ol]]\n",
+                "<ol>\n<li><span style=\"text-decoration: underline;\">a</span></li>\n</ol><ol>\n<li style=\"list-style: none\"><span style=\"text-decoration: underline;\">b</span></li>\n</ol>",
+            ),
+            (
+                "577-ctrl-unscored-indent",
+                "* //c\n [[ul]]d//[[/ul]]\n",
+                "<ul>\n<li>//c</li>\n</ul><ul>\n<li style=\"list-style: none\">d//</li>\n</ul><br />\n",
+            ),
+            (
+                "579-witness",
+                "|| **a || b ||\n[[ul_]]c**[[/ul]]\n",
+                "|| <strong>a || b ||</strong><ul>\n<li style=\"list-style: none\"><strong>c</strong></li>\n</ul>",
+            ),
+            (
+                "579-var-full-table",
+                "|| **a || b ||\n[[ul_]]c** //d[[/ul]]\n|| e// || f ||\n",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><strong>a</strong></td>\n<td>b</td>\n<td>\n<ul>\n<li style=\"list-style: none\">c <em>d</em></li>\n</ul>\n</td>\n<td>e</td>\n<td>f</td>\n</tr>\n</table>",
+            ),
+            (
+                "579-ctrl-unscored-pipe",
+                "|| **a || b ||\n[[ul]]c**[[/ul]]\n",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>**a</td>\n<td>b</td>\n</tr>\n</table><ul>\n<li style=\"list-style: none\">c**</li>\n</ul><br />\n",
             ),
         ];
         for (id, source, expected) in cases {

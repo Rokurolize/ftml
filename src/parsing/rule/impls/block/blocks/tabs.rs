@@ -35,6 +35,104 @@ use crate::tree::{
     AcceptsPartial, AttributeMap, Container, ContainerType, LinkLabel, LinkLocation,
     PartialElement, Tab, TabViewItem, WikidotRowCut,
 };
+use std::cell::Cell;
+
+thread_local! {
+    static TABVIEW_YIELD_ON_TABLE_CELL: Cell<bool> = const { Cell::new(false) };
+    static TABVIEW_YIELDED_ON_TABLE_CELL: Cell<bool> = const { Cell::new(false) };
+}
+
+struct TabviewCellYieldGuard {
+    prev_active: bool,
+    prev_yielded: bool,
+}
+
+impl TabviewCellYieldGuard {
+    fn enter() -> Self {
+        let prev_active = TABVIEW_YIELD_ON_TABLE_CELL.with(|flag| flag.replace(true));
+        let prev_yielded = TABVIEW_YIELDED_ON_TABLE_CELL.with(|flag| flag.replace(false));
+        Self {
+            prev_active,
+            prev_yielded,
+        }
+    }
+}
+
+impl Drop for TabviewCellYieldGuard {
+    fn drop(&mut self) {
+        TABVIEW_YIELD_ON_TABLE_CELL.with(|flag| flag.set(self.prev_active));
+        TABVIEW_YIELDED_ON_TABLE_CELL.with(|flag| flag.set(self.prev_yielded));
+    }
+}
+
+/// REFCORR205 (#479, `rc205-10`): detect when a `[[tabview]]` inside an
+/// enclosing advanced table cell contains an unclosed `[[table]]` with a
+/// `[[/cell]]`/`[[/hcell]]` closer before `[[/tabview]]`, so `[[tab]]` and
+/// `[[tabview]]` yield to the enclosing table cell boundary instead of
+/// swallowing the inner closer as literal text.
+fn wikidot_tabview_has_unclosed_table_cell_yield(
+    source: &str,
+    body_start: usize,
+    closer_byte: usize,
+) -> bool {
+    let Some(slice) = source.get(body_start..closer_byte) else {
+        return false;
+    };
+    let bytes = slice.as_bytes();
+    let mut cursor = 0usize;
+    let mut table_depth = 0usize;
+    let mut saw_cell_close_in_table = false;
+    while cursor + 4 <= bytes.len() {
+        if bytes[cursor] == b'[' && bytes[cursor + 1] == b'[' {
+            let rest = &slice[cursor + 2..];
+            if let Some(end_rel) = rest.find("]]") {
+                let tag = rest[..end_rel].trim();
+                let lower = tag.to_ascii_lowercase();
+                if lower == "/table" {
+                    table_depth = table_depth.saturating_sub(1);
+                } else if lower == "table"
+                    || lower
+                        .strip_prefix("table")
+                        .is_some_and(|tail| tail.starts_with(char::is_whitespace))
+                {
+                    table_depth += 1;
+                } else if table_depth > 0 && matches!(lower.as_str(), "/cell" | "/hcell")
+                {
+                    saw_cell_close_in_table = true;
+                }
+                cursor += 2 + end_rel + 2;
+                continue;
+            }
+        }
+        cursor += 1;
+    }
+    table_depth > 0 && saw_cell_close_in_table
+}
+
+fn wikidot_at_table_cell_close<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+    parser.current().token == Token::LeftBlockEnd
+        && parser.wikidot_ancestor_boundary_accepts_table_cell_end()
+}
+
+fn wikidot_at_block_closer_named<'r: 't, 't>(
+    parser: &Parser<'r, 't>,
+    names: &[&str],
+) -> bool {
+    if parser.current().token != Token::LeftBlockEnd {
+        return false;
+    }
+    let mut probe = parser.clone();
+    probe
+        .get_end_block()
+        .is_ok_and(|name| names.iter().any(|n| name.eq_ignore_ascii_case(n)))
+}
+
+fn wikidot_at_tab_or_table_cell_close<'r: 't, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<bool, ParseError> {
+    Ok(wikidot_at_table_cell_close(parser)
+        || wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names))
+}
 
 pub const BLOCK_TABVIEW: BlockRule = BlockRule {
     kind: BlockKind::TabView,
@@ -655,11 +753,14 @@ fn parse_tabview<'r, 't>(
     let records_at_entry = parser.degraded_title_record_count();
 
     let native = !parser.settings().layout.legacy();
-    let scan_paired = !native
-        && !quote_ejection
-        && parser
-            .wikidot_block_pair_at_head_byte(opener_start)
-            .is_some_and(|pair| pair.kind == WikidotBlockKind::TabView);
+    let tabview_pair = (!native && !quote_ejection)
+        .then(|| {
+            parser
+                .wikidot_block_pair_at_head_byte(opener_start)
+                .filter(|pair| pair.kind == WikidotBlockKind::TabView)
+        })
+        .flatten();
+    let scan_paired = tabview_pair.is_some();
     if !native && !quote_ejection && !scan_paired {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -685,20 +786,76 @@ fn parse_tabview<'r, 't>(
         parser.set_wikidot_tabview_tab_ordinal(0);
     }
 
-    let (elements, mut errors, _) = match parser.get_body_elements_with_context(
-        &BLOCK_TABVIEW,
-        false,
-        body_start,
-        None,
-    ) {
-        Ok(success) => success.into(),
-        Err(error) => {
-            restore_wikidot_tabview_split_state(parser, previous_split.clone());
-            if quote_ejection {
-                parser.set_wikidot_tab_quote_ejection(previous_ejection);
+    let cell_yield_mode = !native
+        && !quote_ejection
+        && parser.in_wikidot_advanced_table_cell_body()
+        && tabview_pair.is_some_and(|pair| {
+            wikidot_tabview_has_unclosed_table_cell_yield(
+                parser.full_text().inner(),
+                parser.current().span.start,
+                pair.closer_byte,
+            )
+        });
+    let (elements, mut errors, _) = if cell_yield_mode {
+        let _guard = TabviewCellYieldGuard::enter();
+        parser.push_body_end_boundary(BLOCK_TABVIEW.accepts_names, true);
+        let mut collected = Vec::new();
+        let mut all_errors = Vec::new();
+        let mut loop_err = None;
+        loop {
+            if TABVIEW_YIELDED_ON_TABLE_CELL.with(Cell::get)
+                || wikidot_at_table_cell_close(parser)
+            {
+                break;
             }
+            if wikidot_at_block_closer_named(parser, BLOCK_TABVIEW.accepts_names) {
+                if let Err(error) = parser.get_end_block() {
+                    loop_err = Some(error);
+                }
+                break;
+            }
+            if parser.current().token == Token::InputEnd {
+                break;
+            }
+            match consume(parser) {
+                Ok(success) => {
+                    let (els, errs, _) = success.into();
+                    match els {
+                        Elements::None => {}
+                        Elements::Single(el) => collected.push(el),
+                        Elements::Multiple(els) => collected.extend(els),
+                    }
+                    all_errors.extend(errs);
+                }
+                Err(error) => {
+                    loop_err = Some(error);
+                    break;
+                }
+            }
+        }
+        parser.pop_body_end_boundary();
+        if let Some(error) = loop_err {
+            restore_wikidot_tabview_split_state(parser, previous_split.clone());
             parser.truncate_degraded_title_records(records_at_entry);
             return Err(error);
+        }
+        (collected, all_errors, false)
+    } else {
+        match parser.get_body_elements_with_context(
+            &BLOCK_TABVIEW,
+            false,
+            body_start,
+            None,
+        ) {
+            Ok(success) => success.into(),
+            Err(error) => {
+                restore_wikidot_tabview_split_state(parser, previous_split.clone());
+                if quote_ejection {
+                    parser.set_wikidot_tab_quote_ejection(previous_ejection);
+                }
+                parser.truncate_degraded_title_records(records_at_entry);
+                return Err(error);
+            }
         }
     };
     let div_yielded = parser.take_wikidot_div_yielded_to_tab();
@@ -2687,7 +2844,29 @@ fn parse_tab<'r, 't>(
         parser.mark_virtual_start_of_line();
     }
     let previous_soft_ended = parser.take_wikidot_body_soft_ended();
-    let body = parser.get_body_elements(&BLOCK_TAB, true);
+    let body = if legacy && TABVIEW_YIELD_ON_TABLE_CELL.with(Cell::get) {
+        parser.push_body_end_boundary(BLOCK_TAB.accepts_names, true);
+        let rule = parser.rule();
+        let collected =
+            gather_paragraphs(parser, rule, Some(wikidot_at_tab_or_table_cell_close));
+        parser.pop_body_end_boundary();
+        match collected {
+            Ok(success) => {
+                if wikidot_at_table_cell_close(parser) {
+                    TABVIEW_YIELDED_ON_TABLE_CELL.with(|flag| flag.set(true));
+                    Ok(success)
+                } else if wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names) {
+                    parser.get_end_block()?;
+                    Ok(success)
+                } else {
+                    Ok(success)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        parser.get_body_elements(&BLOCK_TAB, true)
+    };
     let tab_soft_ended = parser.take_wikidot_body_soft_ended();
     if previous_soft_ended {
         parser.set_wikidot_body_soft_ended(true);
@@ -3196,5 +3375,29 @@ mod tests {
                 "{label}: expected {expected_fragment:?} in {html}",
             );
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr205_rc205_10_unclosed_nested_table_in_tab_cell() {
+        let source = "[[table]]\n[[row]]\n[[cell]]\n[[tabview]]\n[[tab T1]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/tab]]\n[[/tabview]]\n[[/cell]]\n[[/row]]\n[[/table]]";
+        let (html, _) = render_wikidot(source);
+        assert!(
+            html.starts_with("<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td><div id=\"wiki-tabview-"),
+            "rc205-10 must foster-parent outer cell/row closers before table: {html:?}",
+        );
+        assert!(
+            html.ends_with("<div class=\"yui-content\"><div id=\"wiki-tab-0-0\"><p>[[table]]<br />\n[[row]]<br />\n[[cell]]a</p></div></div></div></td>\n</tr>\n</table>"),
+            "rc205-10 tab body must stop before inner [[/cell]]: {html:?}",
+        );
+
+        // Control: properly closed nested table inside [[tabview]]/[[tab]] in [[cell]]
+        // renders as a nested <table> without yielding.
+        let closed_control = "[[table]]\n[[row]]\n[[cell]]\n[[tabview]]\n[[tab T1]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n[[/tab]]\n[[/tabview]]\n[[/cell]]\n[[/row]]\n[[/table]]";
+        let (closed_html, _) = render_wikidot(closed_control);
+        assert!(
+            closed_html.starts_with("<table>\n<tr>\n<td><div id=\"wiki-tabview-")
+                && closed_html.contains("<div id=\"wiki-tab-0-0\"><table>\n<tr>\n<td>a</td>\n</tr>\n</table></div>"),
+            "closed nested table control must render nested <table>: {closed_html:?}",
+        );
     }
 }

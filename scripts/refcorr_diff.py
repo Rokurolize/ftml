@@ -17,21 +17,52 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PHP_REPO = Path("/home/roku/src/Rokurolize/wikidot-php-reference")
 CASE_SCHEMA = "wikijump_syntax_differential.syntax_case.v1"
+DEFAULT_MIN_MODERN_SUITE = 124
 REFCORR_DIR_RE = re.compile(r"^conformance/(refcorr(\d+))$")
 BIBCITE_ID_RE = re.compile(r'id="bibcite-(\d+)-[0-9a-f-]+"')
+GALLERY_BOX_ID_RE = re.compile(r"gallery-box-\d+")
+CDN_JS_RE = re.compile(
+    r'https?://[a-z0-9.-]+\.cloudfront\.net/v--[0-9a-f]+(/common--javascript/)'
+)
+TABVIEW_ID_RE = re.compile(r'id="wiki-tabview-[0-9a-f]+"')
+TABVIEW_JS_SRC_RE = re.compile(
+    r'<script\b[^>]*src="[^"]*tabview-min\.js"[^>]*></script>'
+)
+TABVIEW_INIT_SCRIPT_RE = re.compile(
+    r"<script\b[^>]*>\s*//<!\[CDATA\[\s*OZONE\.dom\.onDomReady\(.*?YAHOO\.widget\.TabView.*?//\]\]>\s*</script>",
+    re.DOTALL,
+)
+PRINTUSER_HREF_RE = re.compile(
+    r'href="https?://www\.wikidot\.com(/user:info/[^"]+)"'
+)
+PRINTUSER_UID_RE = re.compile(r"WIKIDOT\.page\.listeners\.userInfo\(\d+\)")
+NEWPAGE_CLASS_RE = re.compile(r'(<a\b[^>]*?)\s+class="newpage"')
+TARGET_HREF_ORDER_RE = re.compile(r'<a target="_blank" href="([^"]*)">')
 
 
 def normalize_html(html: str) -> str:
-    """Normalize benign inter-tag whitespace and random bibcite IDs."""
+    """Normalize non-structural harness/format differences for parity diffing."""
     s = html.replace("\r\n", "\n").strip()
     s = BIBCITE_ID_RE.sub(r'id="bibcite-\1-ID"', s)
+    s = GALLERY_BOX_ID_RE.sub("gallery-box-ID", s)
+    s = CDN_JS_RE.sub(r"\1", s)
+    s = TABVIEW_ID_RE.sub('id="wiki-tabview-ID"', s)
+    s = TABVIEW_JS_SRC_RE.sub("", s)
+    s = TABVIEW_INIT_SCRIPT_RE.sub("", s)
+    s = PRINTUSER_HREF_RE.sub(r'href="\1"', s)
+    s = PRINTUSER_UID_RE.sub("WIKIDOT.page.listeners.userInfo(0)", s)
+    s = NEWPAGE_CLASS_RE.sub(r"\1", s)
+    s = TARGET_HREF_ORDER_RE.sub(r'<a href="\1" target="_blank">', s)
+    s = s.replace("&#39;", "'")
+    s = re.sub(r"<hr\s*/>", "<hr>", s)
+    s = re.sub(r"(<img\b[^>]*?)\s*/>", r"\1>", s)
     s = re.sub(r">\s+<", "><", s)
     s = re.sub(r"\n+(</(?:li|td|th|div|p|ul|ol|blockquote)>)", r"\1", s)
     s = re.sub(r"(<(?:li|td|th|div|p|ul|ol|blockquote)[^>]*>)\n+", r"\1", s)
     s = re.sub(r"<br />\n", "<br />", s)
-    s = re.sub(r"\n<(ul|ol|p|div|table|blockquote)\b", r"<\1", s)
-    s = re.sub(r"</(ul|ol|p|div|table|blockquote)>\n", r"</\1>", s)
-    return s
+    s = re.sub(r"\n+(<(?:ul|ol|p|div|table|blockquote|hr|h[1-6])\b)", r"\1", s)
+    s = re.sub(r"(</(?:ul|ol|p|div|table|blockquote|h[1-6])>|<hr>)\n+", r"\1", s)
+    return s.strip()
 
 
 def git_show(repo: Path, ref: str, rel_path: str) -> str:
@@ -42,7 +73,11 @@ def git_show(repo: Path, ref: str, rel_path: str) -> str:
     )
 
 
-def discover_modern_suites(repo: Path, ref: str) -> list[str]:
+def discover_modern_suites(
+    repo: Path,
+    ref: str,
+    min_suite: int = DEFAULT_MIN_MODERN_SUITE,
+) -> list[str]:
     out = subprocess.check_output(
         ["git", "-C", str(repo), "ls-tree", "-r", "--name-only", ref, "conformance"],
         text=True,
@@ -59,7 +94,10 @@ def discover_modern_suites(repo: Path, ref: str) -> list[str]:
                 elif fname == "expected.json":
                     has_expected.add(suite)
     suites = has_cases & has_expected
-    return sorted(suites, key=lambda name: int(name.removeprefix("refcorr")))
+    filtered = [
+        name for name in suites if int(name.removeprefix("refcorr")) >= min_suite
+    ]
+    return sorted(filtered, key=lambda name: int(name.removeprefix("refcorr")))
 
 
 def load_suite(repo: Path, ref: str, suite: str) -> tuple[list[dict], dict[str, str]]:
@@ -220,22 +258,45 @@ def emit_rust_test(suite: str, cases: list[dict], ftml_out: dict[str, str]) -> s
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", action="append", default=[], help="Suite name (e.g. refcorr214)")
-    parser.add_argument("--all-modern", action="store_true", help="Run all modern conformance/refcorr* suites")
+    parser.add_argument(
+        "--all-modern",
+        action="store_true",
+        help=f"Run modern conformance/refcorr* suites (>= {DEFAULT_MIN_MODERN_SUITE}, or --min-suite N)",
+    )
+    parser.add_argument(
+        "--all-suites",
+        action="store_true",
+        help="Run all numeric conformance/refcorr* suites including legacy (< 124)",
+    )
+    parser.add_argument(
+        "--min-suite",
+        type=int,
+        default=DEFAULT_MIN_MODERN_SUITE,
+        help=f"Minimum numeric suite ID for --all-modern (default: {DEFAULT_MIN_MODERN_SUITE})",
+    )
     parser.add_argument("--php-repo", type=Path, default=DEFAULT_PHP_REPO)
     parser.add_argument("--ref", default="origin/main", help="Git ref in wikidot-php-reference")
     parser.add_argument("--php-live", action="store_true", help="Also verify against live PHP batch.php")
     parser.add_argument("--profile", default="probe", help="Cargo profile for render_html_jsonl (default: probe)")
     parser.add_argument("--ftml-bin", type=Path, default=None, help="Prebuilt render_html_jsonl binary")
-    parser.add_argument("--strict", action="store_true", help="Require raw byte-exact HTML match")
+    parser.add_argument(
+        "--strict",
+        "--exact",
+        dest="strict",
+        action="store_true",
+        help="Require raw byte-exact HTML match",
+    )
     parser.add_argument("--only-diffs", action="store_true", help="Print only mismatching cases")
     parser.add_argument("--emit-rust", action="store_true", help="Emit Rust table-driven test snippet")
     args = parser.parse_args(argv)
 
     suites = list(args.suite)
-    if args.all_modern:
-        suites.extend(discover_modern_suites(args.php_repo, args.ref))
+    if args.all_suites:
+        suites.extend(discover_modern_suites(args.php_repo, args.ref, min_suite=0))
+    elif args.all_modern:
+        suites.extend(discover_modern_suites(args.php_repo, args.ref, min_suite=args.min_suite))
     if not suites:
-        parser.error("pass at least one --suite or --all-modern")
+        parser.error("pass at least one --suite, --all-modern, or --all-suites")
 
     env = build_env()
     t0 = time.monotonic()

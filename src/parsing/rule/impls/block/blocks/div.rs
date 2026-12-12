@@ -1636,10 +1636,108 @@ fn skip_trailing_head_space<'r, 't>(
     }
 }
 
+fn strip_swallowed_alias_orphan_closer(elements: &mut Vec<Element<'_>>, closer: &str) {
+    fn trim_before(items: &mut Vec<Element<'_>>, mut cur: usize) {
+        if cur > 0 && matches!(items[cur - 1], Element::LineBreak) {
+            items.remove(cur - 1);
+            cur -= 1;
+        }
+        while cur > 0 {
+            match &mut items[cur - 1] {
+                Element::Raw(raw) if raw.is_empty() => {
+                    items.remove(cur - 1);
+                    cur -= 1;
+                }
+                Element::Delayed(_)
+                | Element::Partial(PartialElement::WikidotEmptyInlineOwner) => {
+                    items.remove(cur - 1);
+                    cur -= 1;
+                }
+                Element::Text(prev) => {
+                    let trimmed = prev.trim_end_matches([' ', '\t']);
+                    if trimmed.is_empty() {
+                        items.remove(cur - 1);
+                        cur -= 1;
+                    } else {
+                        if trimmed.len() != prev.len() {
+                            let len = trimmed.len();
+                            prev.to_mut().truncate(len);
+                        }
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
+
+    fn strip_in_slice(items: &mut Vec<Element<'_>>, closer: &str) -> bool {
+        let mut idx = items.len();
+        while idx > 0 {
+            idx -= 1;
+            if let Element::Container(container) = &mut items[idx] {
+                if strip_in_slice(container.elements_mut(), closer) {
+                    if container.elements().is_empty() {
+                        items.remove(idx);
+                    }
+                    return true;
+                }
+                continue;
+            }
+            if matches!(
+                items[idx],
+                Element::Partial(
+                    PartialElement::InlineAnchorClose(_)
+                        | PartialElement::InlineSpanClose(_)
+                )
+            ) {
+                items.remove(idx);
+                trim_before(items, idx);
+                return true;
+            }
+            if matches!(items[idx], Element::Text(_)) {
+                let run_end = idx + 1;
+                let mut run_start = idx;
+                while run_start > 0 && matches!(items[run_start - 1], Element::Text(_)) {
+                    run_start -= 1;
+                }
+                let combined: String = items[run_start..run_end]
+                    .iter()
+                    .filter_map(|e| match e {
+                        Element::Text(t) => Some(t.as_ref()),
+                        _ => None,
+                    })
+                    .collect();
+                let lower = combined.to_ascii_lowercase();
+                if let Some(pos) = lower.rfind(&closer.to_ascii_lowercase()) {
+                    let before = &combined[..pos];
+                    let after = &combined[pos + closer.len()..];
+                    let mut replacement = Vec::new();
+                    if !before.is_empty() {
+                        replacement.push(Element::Text(Cow::Owned(before.to_owned())));
+                    }
+                    if !after.is_empty() {
+                        replacement.push(Element::Text(Cow::Owned(after.to_owned())));
+                    }
+                    items.splice(run_start..run_end, replacement);
+                    if before.is_empty() {
+                        trim_before(items, run_start);
+                    }
+                    return true;
+                }
+                idx = run_start;
+            }
+        }
+        false
+    }
+    strip_in_slice(elements, closer);
+}
+
 enum ScoredAliasDivHead {
     LiteralHead(String),
     AbsorbSiblingDiv,
     AbsorbFlatDiv,
+    AbsorbSwallowedAliasBody(&'static str),
 }
 
 fn try_consume_wikidot_div_scored_alias_head<'r, 't>(
@@ -1673,26 +1771,49 @@ where
                 let lower = raw.to_ascii_lowercase();
                 lower.contains("[[/div]]") && !lower.contains("[[div")
             });
-        if alias_body_has_div_close
-            && let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start)
-            && pair.body_start_byte > alias_end_byte
-        {
-            let mut close_tail = scan.clone();
-            while close_tail.current().token != Token::InputEnd
-                && close_tail.current().span.start < pair.body_start_byte
+        if let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start) {
+            if alias_body_has_div_close && pair.body_start_byte > alias_end_byte {
+                let mut close_tail = scan.clone();
+                while close_tail.current().token != Token::InputEnd
+                    && close_tail.current().span.start < pair.body_start_byte
+                {
+                    if close_tail.step().is_err() {
+                        break;
+                    }
+                }
+                if close_tail.current().span.start == pair.body_start_byte {
+                    if pair.flat {
+                        parser.update(&close_tail);
+                        return Ok(Some(ScoredAliasDivHead::AbsorbFlatDiv));
+                    }
+                    if wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV) {
+                        parser.update(&close_tail);
+                        return Ok(Some(ScoredAliasDivHead::AbsorbSiblingDiv));
+                    }
+                }
+            } else if pair.body_start_byte > alias_body_start
+                && pair.body_start_byte < alias_end_byte
             {
-                if close_tail.step().is_err() {
-                    break;
+                let mut close_tail = gap_end.clone();
+                while close_tail.current().token != Token::InputEnd
+                    && close_tail.current().span.start < pair.body_start_byte
+                {
+                    if close_tail.step().is_err() {
+                        break;
+                    }
                 }
-            }
-            if close_tail.current().span.start == pair.body_start_byte {
-                if pair.flat {
+                if close_tail.current().span.start == pair.body_start_byte
+                    && wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV)
+                {
+                    let orphan_closer = if block.name == BLOCK_ANCHOR.name {
+                        "[[/a]]"
+                    } else {
+                        "[[/span]]"
+                    };
                     parser.update(&close_tail);
-                    return Ok(Some(ScoredAliasDivHead::AbsorbFlatDiv));
-                }
-                if wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV) {
-                    parser.update(&close_tail);
-                    return Ok(Some(ScoredAliasDivHead::AbsorbSiblingDiv));
+                    return Ok(Some(ScoredAliasDivHead::AbsorbSwallowedAliasBody(
+                        orphan_closer,
+                    )));
                 }
             }
         }
@@ -2342,7 +2463,12 @@ fn parse_fn<'r, 't>(
                 };
                 return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
             }
-            ScoredAliasDivHead::AbsorbSiblingDiv => {
+            ScoredAliasDivHead::AbsorbSiblingDiv
+            | ScoredAliasDivHead::AbsorbSwallowedAliasBody(_) => {
+                let orphan_closer = match outcome {
+                    ScoredAliasDivHead::AbsorbSwallowedAliasBody(closer) => Some(closer),
+                    _ => None,
+                };
                 parser.enter_wikidot_div_body();
                 if flag_score {
                     skip_wikidot_scored_div_leading_comments(parser);
@@ -2355,6 +2481,9 @@ fn parse_fn<'r, 't>(
                 );
                 parser.leave_wikidot_div_body();
                 let (mut elements, errors, _) = body?.into();
+                if let Some(closer) = orphan_closer {
+                    strip_swallowed_alias_orphan_closer(&mut elements, closer);
+                }
                 let closer_byte = parser.current().span.start;
                 let trailing_raw = crate::parsing::consume::wikidot_trailing_raw_shape(
                     parser.full_text().inner(),

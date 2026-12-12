@@ -2598,7 +2598,7 @@ mod tests {
             "<div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">s</a></div>",
             "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
             "<div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">h</a></div>",
-            "<div class=\"collapsible-block-content\"><p><a href=\"#e\">body</a> </p></div>",
+            "<div class=\"collapsible-block-content\"><p><a href=\"#e\">body</a></p></div>",
             "</div>",
             "</div>",
         );

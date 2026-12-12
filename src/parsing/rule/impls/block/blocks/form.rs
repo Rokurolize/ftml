@@ -30,6 +30,65 @@ pub const BLOCK_FORM: BlockRule = BlockRule {
     parse_fn,
 };
 
+fn wikidot_form_block_end_eol(source: &str, opener_start: usize) -> Option<usize> {
+    let tail = source.get(opener_start..)?;
+    if !tail
+        .get(.."[[form]]".len())
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[form]]"))
+    {
+        return None;
+    }
+    let line_start = source[..opener_start]
+        .rfind(['\n', '\r'])
+        .map_or(0, |index| index + 1);
+    if line_start != opener_start {
+        return None;
+    }
+    let bytes = source.as_bytes();
+    let mut pos = opener_start + "[[form]]".len();
+    let mut body_start = None;
+    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+        if bytes[pos] == b'\n' {
+            body_start = Some(pos + 1);
+            break;
+        }
+        pos += 1;
+    }
+    let body_start = body_start?;
+    let code_ranges = if source
+        .as_bytes()
+        .windows(6)
+        .any(|window| window.eq_ignore_ascii_case(b"[[code"))
+    {
+        crate::preproc::merge_sorted_ranges(crate::wikidot_code::active_ranges(source))
+    } else {
+        Vec::new()
+    };
+    if crate::preproc::index_in_ranges(&code_ranges, opener_start) {
+        return None;
+    }
+    let mut search = body_start;
+    while let Some(rel_close) = source[search..].find("\n[[/") {
+        let close_start = search + rel_close + 1;
+        let close_end = close_start + "[[/form]]".len();
+        if source
+            .get(close_start..close_end)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[/form]]"))
+        {
+            let at_eol = bytes
+                .get(close_end)
+                .is_none_or(|byte| matches!(byte, b'\n' | b'\r'));
+            if at_eol && !crate::preproc::index_in_ranges(&code_ranges, close_start) {
+                return Some(close_end);
+            }
+            search = close_end;
+        } else {
+            search = close_start + "[[/".len();
+        }
+    }
+    None
+}
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -44,9 +103,7 @@ fn parse_fn<'r, 't>(
 
     let source = parser.full_text().inner();
     if parser.settings().layout.legacy() {
-        let Some(owner_end) =
-            crate::preproc::wikidot_form_block_end(source, opener_start)
-        else {
+        let Some(owner_end) = wikidot_form_block_end_eol(source, opener_start) else {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         };
         let mut owner = parser.clone();
@@ -216,5 +273,43 @@ mod tests {
             ),
             "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">fields:</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;a:</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;&nbsp;&#32;type:&#32;static</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;&nbsp;&#32;value:&#32;|</span><br />\n<br />\n<br />\n<br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
         );
+    }
+
+    #[test]
+    fn wikidot_form_closer_requires_end_of_line() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "[[form]]\na: 1\n[[/form]] tail",
+                "<p>[[form]]<br />\na: 1<br />\n[[/form]] tail</p>",
+            ),
+            (
+                "[[form]]\nx: 1\n[[/form]]  \n\nafter",
+                "<p>[[form]]<br />\nx: 1<br />\n[[/form]]</p><p>after</p>",
+            ),
+            (
+                "[[form]]\na: 1\n---\nb: 2\n[[/form]] tail",
+                "<p>[[form]]<br />\na: 1<br />\n&#8212;-<br />\nb: 2<br />\n[[/form]] tail</p>",
+            ),
+            (
+                "[[form]]\na: 1\n[[/form]] tail\n[[/form]]",
+                "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">a:&#32;1</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]&#32;tail</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+            ),
+            (
+                "[[form]]\na: 1\n[[/form]]",
+                "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">a:&#32;1</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
     }
 }

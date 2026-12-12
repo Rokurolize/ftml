@@ -360,7 +360,13 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                         .binary_search_by_key(&escape_start, |escape| escape.start)
                 {
                     let escape = raw_escapes[escape_index];
+                    // Wikidot's Raw/Rawold pass replaces `@@...@@` / `@<...>@` with
+                    // delimiter-wrapped token ordinals before Typography runs, so an
+                    // exposed ordinal cannot pair across adjacent spaces with nearby
+                    // digits or units.
+                    output.push(super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL);
                     output.push_str(&escape.ordinal.to_string());
+                    output.push(super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL);
                     index = byte_offsets
                         .binary_search(&escape.end)
                         .expect("raw escape end must be a character boundary");
@@ -3529,6 +3535,10 @@ fn exposes_wikidot_replacement_markers_at_input_boundaries() {
             "a  **b**\n\n@@c  d@@\n\n@<e  f>@\n\n@<e  f>@",
         ),
         ("@@c  d@@\n\n\u{fffd}999\u{fffd}", "@@c  d@@\n\n9995"),
+        (
+            "C\u{fffd}@@a@@ \u{fffd}@@b@@R",
+            "C\u{fdd4}1\u{fdd4} \u{fdd4}2\u{fdd4}R",
+        ),
     ] {
         let mut text = input.to_owned();
         expose_wikidot_replacement_markers(&mut text);

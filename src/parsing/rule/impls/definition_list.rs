@@ -167,6 +167,18 @@ fn parse_definition_list<'r, 't>(
         }
     }
 
+    // REFCORR193 (#432): when a scored explicit list (`[[ul_]]`/`[[ol_]]`)
+    // immediately follows a definition list on the next line, live Wikidot
+    // glues the `: ` line onto the list opener and leaves it literal prose.
+    if !items.is_empty()
+        && escape.is_none()
+        && !in_wikidot_bibliography_body(parser)
+        && !parser.bibliography_split_tail()
+        && wikidot_followed_by_scored_explicit_list(parser)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     if items.is_empty() {
         let vanished_in_span = residue_vanished && parser.in_wikidot_span_body();
         if residue_vanished && !vanished_in_span {
@@ -586,6 +598,51 @@ fn parse_item<'r, 't>(
         Some(pair) => ok!(false; pair, errors),
         None => Err(parser.make_err(ParseErrorKind::RuleFailed)),
     }
+}
+
+fn wikidot_followed_by_scored_explicit_list<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy()
+        || parser.current().token != Token::LeftBlock
+        || parser.in_wikidot_advanced_table_cell_body()
+    {
+        return false;
+    }
+    let pos = parser.current().span.start;
+    let source = parser.full_text().inner();
+    let Some(before_nl) = source
+        .get(..pos)
+        .and_then(|prefix| prefix.strip_suffix('\n'))
+    else {
+        return false;
+    };
+    let before_nl = before_nl.strip_suffix('\r').unwrap_or(before_nl);
+    if before_nl.trim_end_matches([' ', '\t']).ends_with('\n') {
+        return false;
+    }
+    let mut probe = parser.clone();
+    let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+        name, had_segment, ..
+    }) = probe.get_block_name(false)
+    else {
+        return false;
+    };
+    let Some(stripped) = name.strip_suffix('_') else {
+        return false;
+    };
+    if !(stripped.eq_ignore_ascii_case("ul") || stripped.eq_ignore_ascii_case("ol"))
+        || !probe.head_word_view_is_actionable(
+            matches!(name, std::borrow::Cow::Borrowed(_)),
+            had_segment,
+            stripped,
+        )
+    {
+        return false;
+    }
+    let rest_lower = source[pos..].to_ascii_lowercase();
+    rest_lower.contains("[[/ul") || rest_lower.contains("[[/ol")
 }
 
 fn starts_definition_item<'r, 't>(parser: &Parser<'r, 't>) -> bool {

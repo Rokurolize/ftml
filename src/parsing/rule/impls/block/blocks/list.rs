@@ -1419,6 +1419,74 @@ fn parse_list_block_impl<'r, 't>(
         push_wikidot_mid_list_paragraph(&mut literal_elements, &mut tail);
         preserved_math_tail_paragraph = true;
     }
+    if wikidot {
+        strip_wikidot_clearfloat_line_breaks(&mut literal_elements);
+        let after_list = parser.full_text().inner().get(list_end..).unwrap_or("");
+        let list_body_source = parser
+            .full_text()
+            .inner()
+            .get(opener_start..list_end)
+            .unwrap_or("");
+        if !nested && !wikidot_after_list_is_eof_or_break_block(after_list) {
+            // REFCORR193 (#434): trailing loose prose after a Horiz/Clearfloat-terminated
+            // `[[/li]]` + blank line, or after Horiz/Clearfloat in a no-`[[li]]` root list,
+            // wraps in `<p>...</p>` before non-EOF/non-Heading/Horiz closers.
+            if !flag_score
+                && partial_count > 0
+                && !literal_elements.is_empty()
+                && literal_elements.iter().all(|el| {
+                    el.paragraph_safe()
+                        || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+                && literal_elements.iter().any(|el| {
+                    !el.is_whitespace()
+                        && !matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+                && matches!(
+                    items.last(),
+                    Some(ListItem::Elements { elements, .. })
+                        if matches!(
+                            elements.last(),
+                            Some(Element::HorizontalRule | Element::ClearFloat(_))
+                        )
+                )
+                && wikidot_blank_after_last_li_close(list_body_source)
+            {
+                let mut tail = std::mem::take(&mut literal_elements);
+                while tail.first().is_some_and(|el| {
+                    el.is_whitespace()
+                        || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                }) {
+                    tail.remove(0);
+                }
+                trim_trailing_horizontal_ws(&mut tail);
+                push_wikidot_mid_list_paragraph(&mut literal_elements, &mut tail);
+            } else if items.is_empty()
+                && partial_count == 0
+                && let Some(block_idx) = literal_elements.iter().rposition(|el| {
+                    matches!(el, Element::HorizontalRule | Element::ClearFloat(_))
+                })
+                && block_idx + 1 < literal_elements.len()
+                && literal_elements[block_idx + 1..].iter().all(|el| {
+                    el.paragraph_safe()
+                        || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+                && literal_elements[block_idx + 1..].iter().any(|el| {
+                    !el.is_whitespace()
+                        && !matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+            {
+                let mut tail = literal_elements.split_off(block_idx + 1);
+                while tail.first().is_some_and(|el| {
+                    matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                }) {
+                    tail.remove(0);
+                }
+                trim_trailing_horizontal_ws(&mut tail);
+                push_wikidot_mid_list_paragraph(&mut literal_elements, &mut tail);
+            }
+        }
+    }
     push_literal_list_item(&mut items, &mut literal_elements, literal_item_options);
 
     if wikidot && !flag_score && !cross_keep_empty {
@@ -3057,6 +3125,69 @@ fn wikidot_li_split_external_close<'t>(
         items.remove(item_index);
     }
     Some(escaped)
+}
+
+fn strip_wikidot_clearfloat_line_breaks(elements: &mut Vec<Element<'_>>) {
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        if matches!(elements[index], Element::ClearFloat(_))
+            && elements[index + 1] == Element::LineBreak
+        {
+            elements.remove(index + 1);
+        } else {
+            index += 1;
+        }
+    }
+}
+
+fn wikidot_after_list_is_eof_or_break_block(rest: &str) -> bool {
+    if rest.trim().is_empty() {
+        return true;
+    }
+    let mut s = rest;
+    let mut newlines = 0;
+    while newlines < 2 {
+        if let Some(next) = s.strip_prefix("\r\n").or_else(|| s.strip_prefix('\n')) {
+            s = next;
+            newlines += 1;
+        } else {
+            break;
+        }
+    }
+    if newlines == 0 {
+        return false;
+    }
+    let line = s.split('\n').next().unwrap_or("").trim_end_matches('\r');
+    let plus_count = line.bytes().take_while(|&b| b == b'+').count();
+    if (1..=6).contains(&plus_count)
+        && line
+            .as_bytes()
+            .get(plus_count)
+            .is_some_and(|&b| b == b' ' || b == b'\t')
+    {
+        return true;
+    }
+    let trimmed = line.trim_end_matches([' ', '\t']);
+    trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
+}
+
+fn wikidot_blank_after_last_li_close(list_body_source: &str) -> bool {
+    let lower = list_body_source.to_ascii_lowercase();
+    // Find the first `[[/li` that ends an actual item (followed by `]]` and a blank line).
+    let mut search = 0;
+    while let Some(rel) = lower[search..].find("[[/li") {
+        let start = search + rel;
+        if let Some(end_rel) = lower[start..].find("]]") {
+            let after_close = start + end_rel + 2;
+            if wikidot_blank_after_position(list_body_source, after_close) {
+                return true;
+            }
+            search = after_close;
+        } else {
+            break;
+        }
+    }
+    false
 }
 
 fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
@@ -6702,7 +6833,12 @@ fn assemble_wikidot_li_segments<'t>(
             if matches!(container.ctype(), ContainerType::Header(_))
     ) || matches!(
         elements.last(),
-        Some(Element::HorizontalRule | Element::ContentSeparator)
+        Some(
+            Element::HorizontalRule
+                | Element::ContentSeparator
+                | Element::ClearFloat(_)
+                | Element::DefinitionList(_)
+        )
     );
     let empty_marker_takes_break = !flags.terminated_at_cross_close
         && wikidot_li_body_ends_with_empty_native_marker(source);
@@ -9674,6 +9810,127 @@ Alpha
 
         for (id, source, expected) in cases {
             assert_eq!(render(source), expected, "refcorr189 case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr193_deflist_and_explist_parity() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let clear_both = "<div style=\"clear:both; height: 0px; font-size: 1px\"></div>";
+        let clear_left = "<div style=\"clear:left; height: 0px; font-size: 1px\"></div>";
+        let clear_right =
+            "<div style=\"clear:right; height: 0px; font-size: 1px\"></div>";
+
+        let i433_v1 = format!(
+            "<ul>\n<li>{clear_right}<dl>\n<dt>T1</dt>\n<dd>D1</dd>\n<dt>T2</dt>\n<dd>D2</dd>\n</dl>\n</li>\n<li>b</li>\n</ul><br />\n"
+        );
+        let i434_w2 = format!(
+            "<ul>\n<li style=\"list-style: none\">a{clear_both}\n<p>b</p>\n</li>\n</ul>{clear_left}"
+        );
+        let i434_v4 = format!(
+            "<ul>\n<li style=\"list-style: none\">a<hr>\n<p>b</p>\n</li>\n</ul>{clear_both}"
+        );
+        let i434_v2 = format!("<ul>\n<li>a{clear_both}\n<p>b</p>\n</li>\n</ul>\nafter");
+        let i434_c2 = format!(
+            "<ul>\n<li style=\"list-style: none\">a{clear_both}b</li>\n</ul><br />\n"
+        );
+
+        // All 16 live-verified cases from conformance/refcorr193 (#432, #433, #434).
+        let cases: [(&str, &str, &str); 16] = [
+            (
+                "i432-live-witness-ul",
+                ": term : def\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "<dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n<ul>\n<li>a</li>\n</ul><br />\n",
+            ),
+            (
+                "i432-live-witness-hr-singleline-ul",
+                "----\n: term : def\n[[ul]][[li]]a[[/li]][[/ul]]",
+                "<hr><dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n<ul>\n<li>a</li>\n</ul><br />\n",
+            ),
+            (
+                "i432-var-multi-item-ol",
+                ": t1 : d1\n: t2 : d2\n[[ol]][[li]]a[[/li]][[/ol]]",
+                "<dl>\n<dt>t1</dt>\n<dd>d1</dd>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n<ol>\n<li>a</li>\n</ol><br />\n",
+            ),
+            (
+                "i432-var-scored-ul",
+                ": term : def\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]",
+                ": term : def<ul>\n<li>a</li>\n</ul>",
+            ),
+            (
+                "ctrl-i432-colon-prose-before-ul",
+                "lead : text\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\nafter",
+                "<p>lead : text<br /></p><ul>\n<li>a</li>\n</ul><br />\nafter",
+            ),
+            (
+                "i433-live-witness-li-hr-deflist",
+                "[[ul]]\n[[li]]\n----\n: T : D\n[[/li]]\n----\n[[li]]b[[/li]]\n[[/ul]]",
+                "<ul>\n<li><hr><dl>\n<dt>T</dt>\n<dd>D</dd>\n</dl>\n<hr></li>\n<li>b</li>\n</ul><br />\n",
+            ),
+            (
+                "i433-var-li-clearfloat-multi-deflist",
+                "[[ul]]\n[[li]]\n~~~~>\n: T1 : D1\n: T2 : D2\n[[/li]]\n[[li]]b[[/li]]\n[[/ul]]",
+                &i433_v1,
+            ),
+            (
+                "i433-var-scored-ul-li-hr-deflist",
+                "[[ul_]]\n[[li]]\n----\n: T : D\n[[/li]]\n[[li]]b[[/li]]\n[[/ul]]",
+                "<ul>\n<li><hr><dl>\n<dt>T</dt>\n<dd>D</dd>\n</dl>\n</li>\n<li>b</li>\n</ul>",
+            ),
+            (
+                "ctrl-i433-li-prose-with-colon",
+                "[[ul]]\n[[li]]a\n----\nT : D\n[[/li]]\n[[li]]b[[/li]]\n[[/ul]]",
+                "<ul>\n<li>a<hr>T : D<br /></li>\n<li>b</li>\n</ul><br />\n",
+            ),
+            (
+                "i434-live-witness-li-hr-blank-loose-after",
+                "[[ul]]\n[[li]]a\n----\n[[/li]]\n\nb[[/li]] [[/ul]]\nafter",
+                "<ul>\n<li>a<hr>\n<p>b[[/li]]</p>\n</li>\n</ul>\nafter",
+            ),
+            (
+                "i434-live-witness-noli-clearfloat-mismatch",
+                "[[ul]]a\n~~~~\nb[[/ol]]\n~~~~<",
+                &i434_w2,
+            ),
+            (
+                "i434-var-noli-hr-before-clearfloat",
+                "[[ul]]a\n----\nb[[/ul]]\n~~~~",
+                &i434_v4,
+            ),
+            (
+                "i434-var-li-clearfloat-blank-loose-after",
+                "[[ul]]\n[[li]]a\n~~~~\n[[/li]]\n\nb[[/ul]]\nafter",
+                &i434_v2,
+            ),
+            (
+                "ctrl-i434-li-hr-blank-loose-eof",
+                "[[ul]]\n[[li]]a\n----\n[[/li]]\n\nb[[/li]] [[/ul]]",
+                "<ul>\n<li>a<hr>b[[/li]]</li>\n</ul><br />\n",
+            ),
+            (
+                "ctrl-i434-noli-clearfloat-eof",
+                "[[ul]]a\n~~~~\nb[[/ol]]",
+                &i434_c2,
+            ),
+            (
+                "ctrl-i434-noli-hr-before-hr",
+                "[[ul]]a\n----\nb[[/ul]]\n----",
+                "<ul>\n<li style=\"list-style: none\">a<hr>b</li>\n</ul><br />\n<hr>",
+            ),
+        ];
+
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), expected, "refcorr193 case {id}");
         }
     }
 }

@@ -5928,6 +5928,19 @@ fn lower_root_sequence<'t>(
                 Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
             );
         }
+        if matches!(output.last(), Some(Element::DefinitionList(_)))
+            && matches!(
+                &element,
+                Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
+            )
+            && let Some(id_spans) = active_id_span_wrappers(active)
+        {
+            output.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                wrap_scope_elements(&id_spans, Vec::new()),
+                AttributeMap::new(),
+            )));
+        }
         let is_bottom_hide_link = matches!(
             &element,
             Element::WikidotBlockFrame {
@@ -15963,5 +15976,121 @@ mod tests {
             ),
             "case: rc227_04_size_tabview_divalign: {tabview}"
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr230_parity() {
+        const IMG_A: &str =
+            "<img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\">";
+        const IMG_B: &str =
+            "<img src=\"https://example.com/b.png\" alt=\"b.png\" class=\"image\">";
+        const S120: &str = "<span style=\"font-size:120%;\">";
+        const SN: &str = "<span style=\"color:navy\">";
+        const SB: &str = "<span class=\"box\">";
+        const S1: &str = "<span id=\"u-s1\">";
+        const ST: &str = "<span style=\"color:teal\">";
+
+        for (id, input, want) in [
+            (
+                "rc230_01_deflist_fright_img_end",
+                ": T : [[f>image https://example.com/a.png]] end",
+                format!(
+                    "<dl>\n<dt>T</dt>\n<dd><div class=\"image-container floatright\">{IMG_A}</div>end</dd>\n</dl>\n"
+                ),
+            ),
+            (
+                "rc230_02_deflist_fleft_img_end",
+                ": T : [[f<image https://example.com/a.png]] end",
+                format!(
+                    "<dl>\n<dt>T</dt>\n<dd><div class=\"image-container floatleft\">{IMG_A}</div>end</dd>\n</dl>\n"
+                ),
+            ),
+            (
+                "rc230_03_deflist_center_img_end",
+                ": T : [[=image https://example.com/a.png]] end",
+                format!(
+                    "<dl>\n<dt>T</dt>\n<dd><div class=\"image-container aligncenter\">{IMG_A}</div>end</dd>\n</dl>\n"
+                ),
+            ),
+            (
+                "rc230_04_deflist_pre_and_post_img",
+                ": T : pre [[f>image https://example.com/a.png]] post",
+                format!(
+                    "<dl>\n<dt>T</dt>\n<dd>pre<div class=\"image-container floatright\">{IMG_A}</div>post</dd>\n</dl>\n"
+                ),
+            ),
+            (
+                "rc230_05_deflist_multi_items_img",
+                ": T1 : [[f<image https://example.com/a.png]] mid\n: T2 : [[f>image https://example.com/b.png]] end",
+                format!(
+                    "<dl>\n<dt>T1</dt>\n<dd><div class=\"image-container floatleft\">{IMG_A}</div>mid</dd>\n<dt>T2</dt>\n<dd><div class=\"image-container floatright\">{IMG_B}</div>end</dd>\n</dl>\n"
+                ),
+            ),
+            (
+                "rc230_06_span_para_divalign",
+                "[[span style=\"color:navy\"]]\nLead\n\n[[=]]\nAligned\n[[/=]]\n[[/span]]",
+                format!(
+                    "<p>{SN}<br />\nLead</span></p><div style=\"text-align: center;\">{SN}<br />\n<br /></span><p>{SN}Aligned</span></p></div>{SN}<br /></span>"
+                ),
+            ),
+            (
+                "rc230_07_span_bq_divalign_right",
+                "[[span class=\"box\"]]\n> Q\n\n[[>]]\nRight\n[[/>]]\n[[/span]]",
+                format!(
+                    "<blockquote><p>{SB}Q</span></p></blockquote><div style=\"text-align: right;\">{SB}<br />\n<br /></span><p>{SB}Right</span></p></div>{SB}<br /></span>"
+                ),
+            ),
+            (
+                "rc230_08_span_deflist_divalign_justify",
+                "[[span id=\"s1\"]]\n: T : D\n\n[[==]]\nJustified\n[[/==]]\n[[/span]]",
+                format!(
+                    "{S1}<br /></span><dl>\n<dt>{S1}T</span></dt>\n<dd>{S1}D</span></dd>\n</dl>\n<p>{S1}</span></p><div style=\"text-align: justify;\">{S1}<br />\n<br /></span><p>{S1}Justified</span></p><p>{S1}</span></p></div>{S1}<br /></span>"
+                ),
+            ),
+            (
+                "rc230_09_ctrl_span_first_divalign",
+                "[[span style=\"color:navy\"]]\n[[=]]\nFirst\n[[/=]]\n[[/span]]",
+                format!(
+                    "<p>{SN}<br /></span></p><div style=\"text-align: center;\">{SN}<br />\n<br /></span><p>{SN}First</span></p></div>{SN}<br /></span>"
+                ),
+            ),
+            (
+                "rc230_10_size_consec_center_right",
+                "[[size 120%]]\n[[=]]\nC1\n[[/=]]\n[[>]]\nR1\n[[/>]]\n[[/size]]",
+                format!(
+                    "<p>{S120}<br /></span></p><div style=\"text-align: center;\">{S120}<br />\n<br /></span><p>{S120}C1</span></p></div>{S120}<br /></span><div style=\"text-align: right;\">{S120}<br />\n<br /></span><p>{S120}R1</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc230_11_size_consec_three_aligns",
+                "[[size 120%]]\n[[=]]\nC1\n[[/=]]\n[[==]]\nJ1\n[[/==]]\n[[<]]\nL1\n[[/<]]\n[[/size]]",
+                format!(
+                    "<p>{S120}<br /></span></p><div style=\"text-align: center;\">{S120}<br />\n<br /></span><p>{S120}C1</span></p></div>{S120}<br /></span><div style=\"text-align: justify;\">{S120}<br />\n<br /></span><p>{S120}J1</span></p></div>{S120}<br /></span><div style=\"text-align: left;\">{S120}<br />\n<br /></span><p>{S120}L1</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc230_12_size_consec_right_center",
+                "[[size 120%]]\n[[>]]\nR1\n[[/>]]\n[[=]]\nC1\n[[/=]]\n[[/size]]",
+                format!(
+                    "<p>{S120}<br /></span></p><div style=\"text-align: right;\">{S120}<br />\n<br /></span><p>{S120}R1</span></p></div>{S120}<br /></span><div style=\"text-align: center;\">{S120}<br />\n<br /></span><p>{S120}C1</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc230_13_size_consec_center_center",
+                "[[size 120%]]\n[[=]]\nC1\n[[/=]]\n[[=]]\nC2\n[[/=]]\n[[/size]]",
+                format!(
+                    "<p>{S120}<br /></span></p><div style=\"text-align: center;\">{S120}<br />\n<br /></span><p>{S120}C1</span></p></div>{S120}<br /></span><div style=\"text-align: center;\">{S120}<br />\n<br /></span><p>{S120}C2</span></p></div>{S120}<br /></span>"
+                ),
+            ),
+            (
+                "rc230_14_span_consec_center_left",
+                "[[span style=\"color:teal\"]]\n[[=]]\nC1\n[[/=]]\n[[<]]\nL1\n[[/<]]\n[[/span]]",
+                format!(
+                    "<p>{ST}<br /></span></p><div style=\"text-align: center;\">{ST}<br />\n<br /></span><p>{ST}C1</span></p></div>{ST}<br /></span><div style=\"text-align: left;\">{ST}<br />\n<br /></span><p>{ST}L1</span></p></div>{ST}<br /></span>"
+                ),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
     }
 }

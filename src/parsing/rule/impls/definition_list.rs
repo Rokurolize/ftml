@@ -1640,6 +1640,7 @@ where
 
     if parser.settings().layout.legacy() {
         strip_wikidot_ascii_padding(&mut value_elements);
+        trim_wikidot_spaces_around_aligned_images(&mut value_elements);
     } else {
         strip_whitespace(&mut value_elements);
     }
@@ -1654,6 +1655,45 @@ where
         trim_trailing_list_line_breaks(&mut value_elements);
     }
     Ok((value_elements, last, escape))
+}
+
+fn trim_wikidot_spaces_around_aligned_images(elements: &mut Vec<Element<'_>>) {
+    let mut i = 0;
+    while i < elements.len() {
+        let is_aligned_image = matches!(
+            elements[i],
+            Element::Image {
+                alignment: Some(_),
+                ..
+            }
+        );
+        if !is_aligned_image {
+            i += 1;
+            continue;
+        }
+        if i > 0
+            && let Element::Text(text) = &mut elements[i - 1]
+        {
+            let trimmed = text.trim_end_matches([' ', '\t']);
+            if trimmed.is_empty() {
+                elements.remove(i - 1);
+                i -= 1;
+            } else if trimmed.len() != text.len() {
+                *text = std::borrow::Cow::Owned(trimmed.to_owned());
+            }
+        }
+        if i + 1 < elements.len()
+            && let Element::Text(text) = &mut elements[i + 1]
+        {
+            let trimmed = text.trim_start_matches([' ', '\t']);
+            if trimmed.is_empty() {
+                elements.remove(i + 1);
+            } else if trimmed.len() != text.len() {
+                *text = std::borrow::Cow::Owned(trimmed.to_owned());
+            }
+        }
+        i += 1;
+    }
 }
 
 fn has_unclosed_scored_span_open(elements: &[Element<'_>]) -> bool {

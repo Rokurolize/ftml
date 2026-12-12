@@ -1126,6 +1126,7 @@ fn normalize_sequence_passes<'t>(
             | repair_strike_split_close_pass(elements)
             | repair_raw_strike_pairs_pass(elements)
             | repair_strike_shed_pairs_pass(elements)
+            | repair_strike_empty_raw_at_residue_pass(elements)
             | repair_script_split_close_pass(elements)
             | repair_script_pairs_pass(elements);
         if !inside_monospace {
@@ -2244,6 +2245,79 @@ fn strike_shed_close_at<'a, 't>(
         return None;
     };
     strike_close_split(value.as_ref())
+}
+
+/// Live Wikidot (REFCORR75): when a strikethrough's closing `--` is
+/// immediately preceded by a canceled empty `@@@@` raw owner, the 2 or 3
+/// trailing literal `@` bytes owned by that construct stay inside the
+/// strikethrough span rather than after `</span>`.
+fn repair_strike_empty_raw_at_residue_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    let mut changed = false;
+    let mut index = 0;
+
+    while index < elements.len() {
+        let ends_with_empty_owner = matches!(
+            &elements[index],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Strikethrough
+                    && matches!(
+                        container.elements().last(),
+                        Some(Element::Partial(PartialElement::WikidotEmptyInlineOwner))
+                    )
+        );
+        if !ends_with_empty_owner {
+            index += 1;
+            continue;
+        }
+
+        let mut at_count = 0usize;
+        let mut cursor = index + 1;
+        while cursor < elements.len() {
+            let Element::Text(value) = &elements[cursor] else {
+                break;
+            };
+            let leading = value.bytes().take_while(|byte| *byte == b'@').count();
+            at_count += leading;
+            if leading < value.len() {
+                break;
+            }
+            cursor += 1;
+        }
+
+        if at_count != 2 && at_count != 3 {
+            index += 1;
+            continue;
+        }
+
+        let mut remaining = at_count;
+        while remaining > 0 {
+            let Element::Text(value) = &mut elements[index + 1] else {
+                unreachable!("counted `@` bytes came from contiguous text elements");
+            };
+            if value.len() <= remaining {
+                remaining -= value.len();
+                elements.remove(index + 1);
+            } else {
+                let tail = value[remaining..].to_owned();
+                *value = Cow::Owned(tail);
+                remaining = 0;
+            }
+        }
+
+        let (shell, mut children) = FormatShell::into_parts(elements[index].clone())
+            .expect("strike container has a shell");
+        children.pop();
+        children.push(Element::Text(Cow::Borrowed(if at_count == 2 {
+            "@@"
+        } else {
+            "@@@"
+        })));
+        elements[index] = shell.build(children);
+        changed = true;
+        index += 1;
+    }
+
+    changed
 }
 
 pub(crate) fn element_contains_link(element: &Element<'_>) -> bool {
@@ -3381,24 +3455,57 @@ fn strip_crossed_dash_closer_space<'t>(split: &mut [Vec<Element<'t>>]) {
     }
 }
 
+fn segment_has_unmatched_dash_opener(segment: &[Element<'_>]) -> bool {
+    let mut index = 0;
+    let mut unmatched = false;
+    while index < segment.len() {
+        let scan = build_dash_scan(&|i| segment.get(i), segment.len(), index, true);
+        if scan.end == index {
+            index += 1;
+            continue;
+        }
+        let pairs = dash_stream_pairs(&scan.stream);
+        unmatched = dash_stream_has_unmatched_opener(&scan.stream, &pairs);
+        index = scan.end;
+    }
+    unmatched
+}
+
 fn release_item_leading_strike_for_earlier_dash<'t>(
     segments: &mut [&mut Vec<Element<'t>>],
 ) {
     let mut earlier_dash = false;
     for segment in segments.iter_mut() {
-        if earlier_dash && segment.first().is_some_and(is_plain_strike) {
-            let strike = segment.remove(0);
-            let (_, children) =
-                FormatShell::into_parts(strike).expect("plain strike has a body");
-            let rest = std::mem::take(*segment);
-            segment.push(Element::Text(Cow::Borrowed("--")));
-            segment.extend(children);
-            segment.push(Element::Text(Cow::Borrowed("--")));
-            segment.extend(rest);
-        } else if segment.first().is_some_and(is_dash_text) {
-            earlier_dash = false;
+        if earlier_dash {
+            let mut strike_pos = None;
+            for (index, element) in segment.iter().enumerate() {
+                if is_plain_strike(element) {
+                    strike_pos = Some(index);
+                    break;
+                }
+                if subtree_has_dash_pair(element) {
+                    break;
+                }
+            }
+            if let Some(pos) = strike_pos {
+                let strike = segment.remove(pos);
+                let (_, children) =
+                    FormatShell::into_parts(strike).expect("plain strike has a body");
+                let tail = segment.split_off(pos);
+                segment.push(Element::Text(Cow::Borrowed("--")));
+                segment.extend(children);
+                segment.push(Element::Text(Cow::Borrowed("--")));
+                segment.extend(tail);
+                earlier_dash = false;
+            } else if segment.first().is_some_and(is_dash_text)
+                || segment.iter().any(subtree_has_dash_pair)
+            {
+                earlier_dash = false;
+            }
         }
-        if segment.last().is_some_and(is_dash_text) {
+        if segment.last().is_some_and(is_dash_text)
+            || segment_has_unmatched_dash_opener(segment)
+        {
             earlier_dash = true;
         }
     }
@@ -4904,6 +5011,9 @@ enum DashUnit {
 fn dash_unit(element: &Element<'_>, admit_link: bool) -> DashUnit {
     match element {
         Element::Text(value) if *value == FORCED_BREAK_SPACE => DashUnit::Barrier,
+        Element::Text(value) if value.as_ref() == "\u{2}" => {
+            DashUnit::Atom(DASH_SEGMENT_GUARD)
+        }
         Element::Text(value)
             if value.chars().any(crate::parsing::is_discarded_control) =>
         {
@@ -6577,5 +6687,111 @@ mod tests {
         let original = elements.clone();
         assert!(!normalize_sequence_passes(&mut elements, false));
         assert_eq!(elements, original);
+    }
+
+    fn render_wikidot_html(source: &str) -> String {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::render::{Render, html::HtmlRender};
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut preprocessed = source.to_owned();
+        crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+        let tokenization = crate::tokenize(&preprocessed);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn wikidot_refcorr54_simple_table_strike_edge_lead_parity() {
+        let cases = [
+            (
+                "s1-space-before-candidate-close",
+                "||~ head||\n||--open||\n|| --close-- tail||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th>head</th>\n</tr>\n<tr>\n<td><span style=\"text-decoration: line-through;\">open</span></td>\n</tr>\n<tr>\n<td>&#8212;close tail</td>\n</tr>\n</table>",
+            ),
+            (
+                "s2-unspaced-candidate-close",
+                "||~ head||\n||--open||\n||--close-- tail||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th>head</th>\n</tr>\n<tr>\n<td><span style=\"text-decoration: line-through;\">open</span></td>\n</tr>\n<tr>\n<td>close&#8212; tail</td>\n</tr>\n</table>",
+            ),
+            (
+                "s3-local-pair-no-prior-opener",
+                "||~ head||\n||local||\n|| --close-- tail||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th>head</th>\n</tr>\n<tr>\n<td>local</td>\n</tr>\n<tr>\n<td><span style=\"text-decoration: line-through;\">close</span> tail</td>\n</tr>\n</table>",
+            ),
+            (
+                "s4-tab-before-candidate-close",
+                "||~ head||\n||--open||\n||\t--close-- tail||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th>head</th>\n</tr>\n<tr>\n<td><span style=\"text-decoration: line-through;\">open</span></td>\n</tr>\n<tr>\n<td>&#8212;close tail</td>\n</tr>\n</table>",
+            ),
+            (
+                "s5-fullwidth-before-candidate-close",
+                "||~ head||\n||--open||\n||\u{3000}--close-- tail||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th>head</th>\n</tr>\n<tr>\n<td><span style=\"text-decoration: line-through;\">open</span></td>\n</tr>\n<tr>\n<td>\u{3000}close&#8212; tail</td>\n</tr>\n</table>",
+            ),
+            (
+                "s6-two-spaces-before-candidate-close",
+                "||~ head||\n||--open||\n||  --close-- tail||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th>head</th>\n</tr>\n<tr>\n<td><span style=\"text-decoration: line-through;\">open</span></td>\n</tr>\n<tr>\n<td>&#8212;close tail</td>\n</tr>\n</table>",
+            ),
+            (
+                "s7-candidate-close-second-cell",
+                "||~ head||~ x||\n||--open||x||\n||z|| --close-- tail||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th>head</th>\n<th>x</th>\n</tr>\n<tr>\n<td><span style=\"text-decoration: line-through;\">open</span></td>\n<td>x</td>\n</tr>\n<tr>\n<td>z</td>\n<td>&#8212;close tail</td>\n</tr>\n</table>",
+            ),
+        ];
+
+        for (name, source, expected) in cases {
+            assert_eq!(render_wikidot_html(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr75_strike_empty_raw_at_residue_parity() {
+        let cases = [
+            (
+                "1111-strike-two-lines",
+                "@@@@--@@\n @@@@--@@",
+                "<p><span style=\"text-decoration: line-through;\">@@<br />\n@@</span></p>",
+            ),
+            (
+                "1111-strike-two-lines-three-at",
+                "@@@@--@@@\n @@@@--@@@",
+                "<p><span style=\"text-decoration: line-through;\">@@@<br />\n@@@</span></p>",
+            ),
+            (
+                "1111-strike-five-at-control",
+                "@@@@@--@@\n @@@@@--@@",
+                "<p>@<span style=\"text-decoration: line-through;\">@@<br />\n@</span>@@</p>",
+            ),
+            (
+                "1111-strike-tail-text-stays-outside",
+                "--x @@@@--@@y",
+                "<p><span style=\"text-decoration: line-through;\">x @@</span>y</p>",
+            ),
+            ("control-empty-raw-cancel", "@@@@x@@@@", "<p>x</p>"),
+            (
+                "control-existing-strike-raw",
+                "--@@x@@@@--@@--",
+                "<p><span style=\"text-decoration: line-through;\"><span style=\"white-space: pre-wrap;\">x</span>@@</span>@@&#8212;</p>",
+            ),
+            (
+                "control-plain-strike-at-residue",
+                "--x--@@",
+                "<p><span style=\"text-decoration: line-through;\">x</span>@@</p>",
+            ),
+            (
+                "control-bare-empty-owner-not-cancel-owner",
+                "--x\n@@@@\n--@@",
+                "<p><span style=\"text-decoration: line-through;\">x<br />\n<br /></span> @@</p>",
+            ),
+        ];
+
+        for (name, source, expected) in cases {
+            assert_eq!(render_wikidot_html(source), expected, "{name}");
+        }
     }
 }

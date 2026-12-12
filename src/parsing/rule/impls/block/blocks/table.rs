@@ -223,14 +223,46 @@ fn straddle_tail_text(element: &Element<'_>) -> Option<String> {
     }
 }
 
-fn straddle_opens_row(tail: &[Element<'_>]) -> bool {
+fn straddle_opens_row(tail: &[Element<'_>], table_has_head_args: bool) -> bool {
     let mut text = String::new();
     for element in tail {
         if let Some(piece) = straddle_tail_text(element) {
             text.push_str(&piece);
         }
     }
-    find_ignore_ascii_case(&text, "[[row").is_some()
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("[[row") {
+        return false;
+    }
+    // REFCORR248 (#663): interior closed invalid [[row...]]...[[/row]] blocks
+    // between valid rows fall into the inter-row gap for Stage 2 Tidy
+    // foster-parenting before <table>, except when an attributed [[table ...]]
+    // can backtrack past an invalid row ending in [[/cell]]/[[/hcell]].
+    // Unclosed [[row...]] openers still reject the table.
+    let mut cursor = 0usize;
+    while let Some(rel_open) = lower[cursor..].find("[[row") {
+        let open_end = cursor + rel_open + 5;
+        let Some(rel_head_end) = lower[open_end..].find("]]") else {
+            return true;
+        };
+        let body_start = open_end + rel_head_end + 2;
+        let Some(rel_close) = lower[body_start..].find("[[/row]]") else {
+            return true;
+        };
+        let body_end = body_start + rel_close;
+        if lower[body_start..body_end].contains("[[row") {
+            return true;
+        }
+        if table_has_head_args {
+            let trimmed_body = lower[body_start..body_end].trim_end();
+            if trimmed_body.ends_with("[[/cell]]") || trimmed_body.ends_with("[[/hcell]]")
+            {
+                return true;
+            }
+        }
+        cursor = body_end + 8;
+    }
+    false
 }
 
 fn straddle_opens_cell(tail: &[Element<'_>]) -> bool {
@@ -754,6 +786,10 @@ fn extract_table_rows<'r, 't>(
     table_source_span: Option<(usize, usize)>,
 ) -> Result<ExtractedTableRows<'t>, ParseError> {
     let legacy = parser.settings().layout.legacy();
+    let table_has_head_args = table_source_span
+        .and_then(|(start, end)| parser.full_text().inner().get(start..end))
+        .and_then(|src| src.find("]]").map(|end| &src[..end]))
+        .is_some_and(|head| head.get(7..).is_some_and(|args| !args.trim().is_empty()));
     let mut rows = Vec::new();
     let mut residuals = Vec::new();
     let mut foster = Vec::new();
@@ -769,7 +805,10 @@ fn extract_table_rows<'r, 't>(
         match element {
             Element::Partial(PartialElement::TableRow(row)) => {
                 if !straddle_tail.is_empty() {
-                    if !legacy || rows.is_empty() || straddle_opens_row(&straddle_tail) {
+                    if !legacy
+                        || rows.is_empty()
+                        || straddle_opens_row(&straddle_tail, table_has_head_args)
+                    {
                         return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
                     }
                     trim_inter_row_gap(&mut straddle_tail);
@@ -7167,6 +7206,85 @@ mod tests {
                 "rc239-12",
                 "[[table]]\n[[row]]\n[[cell]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]",
                 "<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>x</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr248_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc248-01",
+                "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row]][[/row]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]",
+                "[[row]][[/row]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-02",
+                "[[table]]\n[[row]][[hcell style=\"width:50%\" class=\"hc\"]]H[[/hcell]][[/row]]\n[[row]][[/row]]\n[[row]][[cell colspan=\"2\"]]\n|| a || b ||\n[[/cell]][[/row]]\n[[/table]]",
+                "[[row]][[/row]]\n<table>\n<tr>\n<th class=\"hc\" style=\"width:50%\">H</th>\n</tr>\n<tr>\n<td colspan=\"2\">\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-03",
+                "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row]][[/row]]\n[[/table]]",
+                "<p>[[table]]<br />\n[[row]][[cell]]a[[/cell]][[/row]]<br />\n[[row]][[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "rc248-04",
+                "[[table]]\n[[row]][[/row]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]",
+                "<p>[[table]]<br />\n[[row]][[/row]]<br />\n[[row]][[cell]]a[[/cell]][[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "rc248-05",
+                "[[table class=\"t\"]]\n[[row]][[/row]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]",
+                "<table class=\"t\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-06",
+                "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row]]   \n[[/row]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]",
+                "[[row]]<br />\n[[/row]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-07",
+                "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row]][[/row]]\n[[row]][[/row]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]",
+                "[[row]][[/row]]<br />\n[[row]][[/row]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-08",
+                "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row]]loose[[/row]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]",
+                "[[row]]loose[[/row]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-09",
+                "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row style=\"color:red\"]][[/row]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]",
+                "[[row style=&quot;color:red&quot;]][[/row]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-10",
+                "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row]][[cell_]]c[[/cell]][[/row]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]",
+                "[[row]][[cell_]]c[[/cell]][[/row]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-11",
+                "[[table class=\"t\"]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row]][[/row]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]",
+                "[[row]][[/row]]\n<table class=\"t\">\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-12",
+                "[[table]][[row]][[cell]]\n[[table]]\n[[row]][[cell]]in1[[/cell]][[/row]]\n[[row]][[/row]]\n[[row]][[cell]]in2[[/cell]][[/row]]\n[[/table]]\n[[/cell]][[/row]][[/table]]",
+                "<table>\n<tr>\n<td>[[row]][[/row]]\n<table>\n<tr>\n<td>in1</td>\n</tr>\n<tr>\n<td>in2</td>\n</tr>\n</table></td>\n</tr>\n</table>",
+            ),
+            (
+                "rc248-13",
+                "[[table]]\n[[row]][[/row]]\n[[/table]]",
+                "<p>[[table]]<br />\n[[row]][[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "rc248-14",
+                "[[table]]\n[[row]][[cell]]1[[/cell]][[/row]]\n[[row]][[/row]]\n[[row]][[cell]]2[[/cell]][[/row]]\n[[row]][[/row]]\n[[row]][[cell]]3[[/cell]][[/row]]\n[[/table]]",
+                "[[row]][[/row]][[row]][[/row]]\n<table>\n<tr>\n<td>1</td>\n</tr>\n<tr>\n<td>2</td>\n</tr>\n<tr>\n<td>3</td>\n</tr>\n</table>",
             ),
         ];
         for (id, source, expected) in cases {

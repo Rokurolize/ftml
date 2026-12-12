@@ -1328,14 +1328,20 @@ where
     }
 
     loop {
-        let closes = [
+        let closes_all = [
             ParseCondition::token_pair(Token::Whitespace, Token::Colon),
             ParseCondition::current(Token::LineBreak),
             ParseCondition::current(Token::ParagraphBreak),
             ParseCondition::current(Token::InputEnd),
+            ParseCondition::token_pair(Token::Colon, Token::Whitespace),
         ];
+        let closes = if parser.settings().layout.legacy() {
+            &closes_all[..]
+        } else {
+            &closes_all[..4]
+        };
         let collected =
-            collect_consume_before(parser, RULE_DEFINITION_LIST, &closes, &[], None)?;
+            collect_consume_before(parser, RULE_DEFINITION_LIST, closes, &[], None)?;
         let (chunk, last) = collected.chain(errors, paragraph_safe);
         key_elements.extend(chunk);
 
@@ -1371,6 +1377,40 @@ where
                 )?
                 .chain(errors, paragraph_safe);
                 key_elements.extend(ws_chunk);
+            }
+            Token::Colon if parser.settings().layout.legacy() => {
+                let preceded_by_space = parser
+                    .current()
+                    .span
+                    .start
+                    .checked_sub(1)
+                    .and_then(|index| parser.full_text().inner().as_bytes().get(index))
+                    == Some(&b' ');
+                if preceded_by_space
+                    && let Some(Element::Partial(PartialElement::InlineSpanOpen(
+                        attributes,
+                        _,
+                        leading_separator,
+                    ))) = key_elements.last_mut()
+                    && !attributes.get().contains_key("data-ftml-score-span")
+                {
+                    *leading_separator = false;
+                    let key_string = build_key_string(
+                        parser,
+                        start_token,
+                        parser.current(),
+                        &skipped_breaks,
+                        crossed,
+                    );
+                    trim_key_elements(parser, &mut key_elements, crossed);
+                    parser.step()?;
+                    return Ok(KeyScan::Separator {
+                        key_elements,
+                        key_string,
+                    });
+                }
+                key_elements.push(Element::Text(parser.current().slice.into()));
+                parser.step()?;
             }
             Token::LineBreak | Token::ParagraphBreak => {
                 let mut peek = parser.clone();
@@ -2069,5 +2109,148 @@ mod tests {
                 "<p>next__</p>",
             ),
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr224_parity() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        let col_open = |size: &str, show: &str, hide: &str, bottom: bool| {
+            let extra = if bottom {
+                format!(
+                    "<div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:{size};\">{hide}</span></div>"
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                concat!(
+                    "<div class=\"collapsible-block\">",
+                    "<div class=\"collapsible-block-folded\"><span style=\"font-size:{size};\">{show}</span></div>",
+                    "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+                    "<div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:{size};\">{hide}</span></div>",
+                    "<div class=\"collapsible-block-content\"><p><span style=\"font-size:{size};\">body</span></p></div>",
+                    "{extra}</div></div>"
+                ),
+                size = size,
+                show = show,
+                hide = hide,
+                extra = extra,
+            )
+        };
+        let def_show = "<a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a>";
+        let def_hide = "<a class=\"collapsible-block-link\" href=\"javascript:;\">\u{2013}&nbsp;hide&nbsp;block</a>";
+        let open_link =
+            "<a class=\"collapsible-block-link\" href=\"javascript:;\">Open</a>";
+        let close_link =
+            "<a class=\"collapsible-block-link\" href=\"javascript:;\">Close</a>";
+
+        let cases: &[(&str, &str, String)] = &[
+            (
+                "rc224-01-size-deflist-colon-only",
+                ": c [[size 120%]] : [[/size]] d : def1",
+                "<dl>\n<dt>c</dt>\n<dd>d : def1</dd>\n</dl>\n".into(),
+            ),
+            (
+                "rc224-02-size-deflist-colon-lead-text",
+                ": c [[size 120%]] : bar[[/size]] d : def2",
+                "<dl>\n<dt>c</dt>\n<dd><span style=\"font-size:120%;\">bar</span> d : def2</dd>\n</dl>\n".into(),
+            ),
+            (
+                "rc224-03-size-deflist-colon-trail-text",
+                ": c [[size 120%]]foo : [[/size]] d : def3",
+                "<dl>\n<dt>c <span style=\"font-size:120%;\">foo</span></dt>\n<dd>d : def3</dd>\n</dl>\n".into(),
+            ),
+            (
+                "rc224-04-size-deflist-keyword-size",
+                ": a [[size larger]]  :  [[/size]] b : def4",
+                "<dl>\n<dt>a</dt>\n<dd>b : def4</dd>\n</dl>\n".into(),
+            ),
+            (
+                "rc224-05-size-deflist-multiline",
+                ": term1 [[size 90%]] : [[/size]] rest : d1\n: term2 : d2",
+                "<dl>\n<dt>term1</dt>\n<dd>rest : d1</dd>\n<dt>term2</dt>\n<dd>d2</dd>\n</dl>\n".into(),
+            ),
+            (
+                "rc224-06-size-deflist-nested-span-size",
+                ": x [[size 110%]][[span]] : [[/span]][[/size]] y : def6",
+                "<dl>\n<dt>x</dt>\n<dd>y : def6</dd>\n</dl>\n".into(),
+            ),
+            (
+                "rc224-07-size-deflist-control-no-colon",
+                ": [[size 120%]]term[[/size]] : def7",
+                "<dl>\n<dt><span style=\"font-size:120%;\">term</span></dt>\n<dd>def7</dd>\n</dl>\n".into(),
+            ),
+            (
+                "rc224-08-nested-size-nl-collapsible",
+                "[[size 120%]]\n[[size 80%]]\n[[collapsible]]body[[/collapsible]]\n[[/size]]\n[[/size]]",
+                format!(
+                    "<p><span style=\"font-size:120%;\"><br /></span></p>{}<span style=\"font-size:120%;\"><br /></span><br />\n",
+                    col_open("120%", def_show, def_hide, false)
+                ),
+            ),
+            (
+                "rc224-09-nested-size-nl-hide-both",
+                "[[size 120%]]\n[[size 80%]]\n[[collapsible show=\"Open\" hide=\"Close\" hideLocation=\"both\"]]body[[/collapsible]]\n[[/size]]\n[[/size]]",
+                format!(
+                    "<p><span style=\"font-size:120%;\"><br /></span></p>{}<span style=\"font-size:120%;\"><br /></span><br />\n",
+                    col_open("120%", open_link, close_link, true)
+                ),
+            ),
+            (
+                "rc224-10-nested-size-text-before-inner",
+                "[[size 120%]]intro\n[[size 80%]]\n[[collapsible]]body[[/collapsible]]\n[[/size]]\n[[/size]]",
+                format!(
+                    "<p><span style=\"font-size:120%;\">intro<br /></span></p>{}<span style=\"font-size:120%;\"><br /></span><br />\n",
+                    col_open("120%", def_show, def_hide, false)
+                ),
+            ),
+            (
+                "rc224-11-triple-nested-size-nl",
+                "[[size 130%]]\n[[size 110%]]\n[[size 80%]]\n[[collapsible]]body[[/collapsible]]\n[[/size]]\n[[/size]]\n[[/size]]",
+                format!(
+                    "<p><span style=\"font-size:130%;\"><br />\n<span style=\"font-size:110%;\"><br /></span></span></p>{}<span style=\"font-size:130%;\"><br /></span><br />\n<br />\n",
+                    col_open("130%", def_show, def_hide, false)
+                ),
+            ),
+            (
+                "rc224-12-nested-size-inline-col",
+                "[[size 120%]]\n[[size 80%]][[collapsible]]body[[/collapsible]][[/size]]\n[[/size]]",
+                format!(
+                    "<span style=\"font-size:120%;\"><br /></span>{}<br />\n",
+                    col_open("120%", def_show, def_hide, false)
+                ),
+            ),
+            (
+                "rc224-13-control-single-size-nl-col",
+                "[[size 120%]]\n[[collapsible]]body[[/collapsible]]\n[[/size]]",
+                format!(
+                    "{}<span style=\"font-size:120%;\"><br /></span>",
+                    col_open("120%", def_show, def_hide, false)
+                ),
+            ),
+            (
+                "rc224-14-control-prior-closed-size",
+                "[[size 150%]]head[[/size]]\n\n[[size 80%]]\n[[collapsible]]body[[/collapsible]]\n[[/size]]",
+                format!(
+                    "<p><span style=\"font-size:150%;\">head</span></p>{}<span style=\"font-size:80%;\"><br /></span>",
+                    col_open("80%", def_show, def_hide, false)
+                ),
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(&render(input), expected, "refcorr224 case {id}");
+        }
     }
 }

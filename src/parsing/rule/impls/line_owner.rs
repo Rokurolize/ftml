@@ -826,7 +826,14 @@ where
             }
             _ => None,
         };
-        return parse_lost_owner_list_block(entry_parser, parser, None, dissolve_run);
+        let quote_owner = matches!(owner, LineOwner::Quote { .. });
+        return parse_lost_owner_list_block(
+            entry_parser,
+            parser,
+            None,
+            dissolve_run,
+            quote_owner,
+        );
     }
     if let LineOwner::List { .. } = owner
         && (view.eq_ignore_ascii_case("ul") || view.eq_ignore_ascii_case("ol"))
@@ -842,6 +849,7 @@ where
             parser,
             Some(sibling_ltype),
             None,
+            false,
         );
     }
 
@@ -1645,6 +1653,7 @@ fn parse_lost_owner_list_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     decompose_siblings: Option<ListType>,
     dissolve_run: Option<(usize, ListType)>,
+    quote_owner: bool,
 ) -> Result<Option<LostOwnerBlock<'t>>, ParseError>
 where
     'r: 't,
@@ -1747,12 +1756,74 @@ where
                     lower_tail.ends_with("[[/ol]]") || lower_tail.ends_with("[[/ol_]]")
                 };
                 if bad_close {
+                    if parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
+                        && list_closer_in_range(&entry, end, source.len())
+                    {
+                        parser.update(&candidate);
+                        let body = match elements.into_iter().next() {
+                            Some(Element::List { items, .. }) => items
+                                .into_iter()
+                                .map(|item| {
+                                    Element::Partial(PartialElement::ListItem(item))
+                                })
+                                .collect(),
+                            _ => Vec::new(),
+                        };
+                        return Ok(Some(LostOwnerBlock {
+                            control: None,
+                            body,
+                            errors,
+                            append_unquoted_close_break: false,
+                            hoisted_list: true,
+                            sibling_hoisted: false,
+                            dissolved_run_items: None,
+                        }));
+                    }
                     return Ok(None);
                 }
             }
         }
     }
     let mut elements = elements;
+    let mut quote_loose_control = None;
+    if quote_owner && decompose_siblings.is_none() && dissolve_run.is_none() {
+        let source = parser.full_text().inner();
+        let head_start = entry.current().span.start;
+        let line_end = source[head_start..]
+            .find('\n')
+            .map_or(source.len(), |offset| head_start + offset);
+        let head_line = &source[head_start..line_end];
+        let has_inline_loose_text = head_line
+            .find("]]")
+            .is_some_and(|close| !head_line[close + 2..].trim().is_empty());
+        if has_inline_loose_text
+            && let Some(Element::List {
+                ltype,
+                items,
+                attributes,
+                ..
+            }) = elements.first_mut()
+            && items.len() >= 2
+            && matches!(
+                items.first(),
+                Some(ListItem::Elements { attributes, .. })
+                    if attributes
+                        .get()
+                        .get("style")
+                        .is_some_and(|style| style == "list-style: none")
+            )
+        {
+            let first_item = items.remove(0);
+            quote_loose_control = Some(Element::List {
+                ltype: *ltype,
+                items: vec![first_item],
+                attributes: attributes.clone(),
+                wikidot_explicit_block: true,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            });
+        }
+    }
     let flipped_numbered = matches!(
         elements.first(),
         Some(Element::List {
@@ -1912,7 +1983,7 @@ where
         elements
     };
     Ok(Some(LostOwnerBlock {
-        control: None,
+        control: quote_loose_control,
         body,
         errors,
         append_unquoted_close_break: false,

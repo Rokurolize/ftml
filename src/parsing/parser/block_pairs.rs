@@ -2673,9 +2673,61 @@ impl<'a, 't> Scanner<'a, 't> {
                 self.starts_line(head_index)
                     && self.followed_by_break(head.head_end)
                     && self.bare_head(head)
+                    && !self.align_head_blocked_by_scored_inline(head_index)
             }
             _ => true,
         }
+    }
+
+    fn align_head_blocked_by_scored_inline(&self, head_index: usize) -> bool {
+        let opener_start = self.tokens[head_index].span.start;
+        let before =
+            self.source[..opener_start].trim_end_matches([' ', '\t', '\r', '\n']);
+        let Some(tag_body) = before.strip_suffix("]]") else {
+            return false;
+        };
+        let Some(open) = tag_body.rfind("[[") else {
+            return false;
+        };
+        if tag_body[open + 2..].contains(']') {
+            return false;
+        }
+        let head = &tag_body[open + 2..];
+        head.len() >= 2
+            && head.as_bytes()[..2].eq_ignore_ascii_case(b"a_")
+            && head
+                .as_bytes()
+                .get(2)
+                .is_none_or(|byte| byte.is_ascii_whitespace())
+            && self.source[before.len()..opener_start]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count()
+                <= 1
+            && self.source[opener_start..]
+                .to_ascii_lowercase()
+                .contains("[[/a]]")
+    }
+
+    fn align_closer_blocked_by_scored_inline(
+        &self,
+        closer_index: usize,
+        closer_end: usize,
+    ) -> bool {
+        let closer_byte = self.tokens[closer_index].span.start;
+        let close_end_byte = self
+            .tokens
+            .get(closer_end)
+            .map_or(self.source.len(), |tok| tok.span.start);
+        let after_raw = &self.source[close_end_byte..];
+        let after_one_nl = after_raw
+            .strip_prefix("\r\n")
+            .or_else(|| after_raw.strip_prefix('\n'))
+            .or_else(|| after_raw.strip_prefix('\r'))
+            .unwrap_or(after_raw);
+        after_one_nl.len() >= 6
+            && after_one_nl.as_bytes()[..6].eq_ignore_ascii_case(b"[[/a]]")
+            && align_pos_inside_scored_anchor(self.source, closer_byte)
     }
 
     fn line_prefix_clean(&self, index: usize) -> bool {
@@ -2880,6 +2932,8 @@ impl<'a, 't> Scanner<'a, 't> {
             | WikidotBlockKind::AlignJustify => {
                 !self.in_bibliography_body(closer_index)
                     && self.followed_immediately_by_break(closer_end)
+                    && !self
+                        .align_closer_blocked_by_scored_inline(closer_index, closer_end)
             }
             _ => true,
         }
@@ -4481,16 +4535,12 @@ impl<'a, 't> Scanner<'a, 't> {
                 self.output.head_event_bytes.insert(byte);
             }
         }
-        const KINDS: [WikidotBlockKind; 7] = [
+        const NON_ALIGN_KINDS: [WikidotBlockKind; 3] = [
             WikidotBlockKind::Div,
             WikidotBlockKind::Collapsible,
             WikidotBlockKind::Note,
-            WikidotBlockKind::AlignCenter,
-            WikidotBlockKind::AlignRight,
-            WikidotBlockKind::AlignLeft,
-            WikidotBlockKind::AlignJustify,
         ];
-        for kind in KINDS {
+        for kind in NON_ALIGN_KINDS {
             let evs: Vec<&Event> =
                 events.iter().filter(|event| event.kind == kind).collect();
             if evs.is_empty() {
@@ -4523,7 +4573,180 @@ impl<'a, 't> Scanner<'a, 't> {
                 });
             }
         }
+        let align_evs: Vec<&Event> = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    WikidotBlockKind::AlignCenter
+                        | WikidotBlockKind::AlignRight
+                        | WikidotBlockKind::AlignLeft
+                        | WikidotBlockKind::AlignJustify
+                )
+            })
+            .collect();
+        for (h, c) in pair_align_events(&align_evs) {
+            let head_byte = self.head_byte(align_evs[h].head);
+            self.output.pairs.push(WikidotBlockPair {
+                kind: align_evs[h].kind,
+                scored: align_evs[h].scored,
+                head: align_evs[h].head,
+                head_end: align_evs[h].head_end,
+                head_byte,
+                closer: align_evs[c].closer,
+                closer_end: align_evs[c].closer_end,
+                flat: false,
+                exhibited: align_evs[h].exhibited,
+                closer_byte: 0,
+                body_start_byte: align_evs[h].body_start_byte,
+            });
+        }
     }
+}
+
+fn align_pos_inside_scored_anchor(source: &str, pos: usize) -> bool {
+    let lower = source[..pos].to_ascii_lowercase();
+    let search_from = lower.rfind("[[/a]]").map_or(0, |idx| idx + 6);
+    let tail = &lower[search_from..];
+    let mut offset = 0;
+    while let Some(rel) = tail[offset..].find("[[a") {
+        let idx = offset + rel;
+        let rest = &tail[idx + 3..];
+        if rest.starts_with('_')
+            && rest
+                .as_bytes()
+                .get(1)
+                .is_none_or(|b| b.is_ascii_whitespace() || *b == b']')
+            && rest.contains("]]")
+        {
+            return true;
+        }
+        if rest
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_whitespace() || *b == b']')
+            && rest.contains("]]")
+        {
+            return false;
+        }
+        offset = idx + 3;
+    }
+    false
+}
+
+fn pair_align_events(evs: &[&Event]) -> Vec<(usize, usize)> {
+    if evs.is_empty() {
+        return Vec::new();
+    }
+    let first_kind = evs[0].kind;
+    if evs.iter().all(|event| event.kind == first_kind) {
+        return pair_nest(evs);
+    }
+    fn align_slot(kind: WikidotBlockKind) -> usize {
+        match kind {
+            WikidotBlockKind::AlignCenter => 0,
+            WikidotBlockKind::AlignRight => 1,
+            WikidotBlockKind::AlignLeft => 2,
+            WikidotBlockKind::AlignJustify => 3,
+            _ => unreachable!(),
+        }
+    }
+    type AlignMemoEntry = Option<Option<(usize, Vec<(usize, usize)>)>>;
+    fn match_block(
+        pos: usize,
+        active: &[usize],
+        evs: &[&Event],
+        block_memo: &mut [AlignMemoEntry],
+        body_memo: &mut [[AlignMemoEntry; 4]],
+    ) -> Option<(usize, Vec<(usize, usize)>)> {
+        if pos >= active.len() {
+            return None;
+        }
+        if let Some(cached) = &block_memo[pos] {
+            return cached.clone();
+        }
+        let event = evs[active[pos]];
+        if event.is_close {
+            block_memo[pos] = Some(None);
+            return None;
+        }
+        let res = match_body(pos + 1, event.kind, active, evs, block_memo, body_memo)
+            .map(|(close_pos, mut inner)| {
+                inner.push((active[pos], active[close_pos]));
+                (close_pos + 1, inner)
+            });
+        block_memo[pos] = Some(res.clone());
+        res
+    }
+    fn match_body(
+        pos: usize,
+        kind: WikidotBlockKind,
+        active: &[usize],
+        evs: &[&Event],
+        block_memo: &mut [AlignMemoEntry],
+        body_memo: &mut [[AlignMemoEntry; 4]],
+    ) -> Option<(usize, Vec<(usize, usize)>)> {
+        if pos >= active.len() {
+            return None;
+        }
+        let slot = align_slot(kind);
+        if let Some(cached) = &body_memo[pos][slot] {
+            return cached.clone();
+        }
+        crate::work::record_work(1);
+        let event = evs[active[pos]];
+        if event.is_close && event.kind == kind {
+            let res = Some((pos, Vec::new()));
+            body_memo[pos][slot] = Some(res.clone());
+            return res;
+        }
+        if !event.is_close
+            && let Some((after_sub, sub_pairs)) =
+                match_block(pos, active, evs, block_memo, body_memo)
+            && let Some((close_pos, mut rest_pairs)) =
+                match_body(after_sub, kind, active, evs, block_memo, body_memo)
+        {
+            rest_pairs.extend(sub_pairs);
+            let res = Some((close_pos, rest_pairs));
+            body_memo[pos][slot] = Some(res.clone());
+            return res;
+        }
+        let res = match_body(pos + 1, kind, active, evs, block_memo, body_memo);
+        body_memo[pos][slot] = Some(res.clone());
+        res
+    }
+    let mut consumed = vec![false; evs.len()];
+    let mut out = Vec::new();
+    loop {
+        let active: Vec<usize> = (0..evs.len()).filter(|&i| !consumed[i]).collect();
+        if active.is_empty() {
+            break;
+        }
+        let mut block_memo: Vec<AlignMemoEntry> = vec![None; active.len()];
+        let mut body_memo: Vec<[AlignMemoEntry; 4]> =
+            vec![[None, None, None, None]; active.len() + 1];
+        let mut changed = false;
+        let mut pos = 0;
+        while pos < active.len() {
+            if let Some((next_pos, pairs)) =
+                match_block(pos, &active, evs, &mut block_memo, &mut body_memo)
+            {
+                for (h, c) in pairs {
+                    consumed[h] = true;
+                    consumed[c] = true;
+                    out.push((h, c));
+                }
+                changed = true;
+                pos = next_pos;
+            } else {
+                pos += 1;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    out
 }
 
 fn pair_div_with_forced(

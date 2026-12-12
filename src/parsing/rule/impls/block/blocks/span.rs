@@ -25,7 +25,9 @@ use super::{
 };
 use crate::delayed::DelayedElement;
 use crate::parsing::collect::consume_valid_comment;
-use crate::parsing::inline_scope::WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE;
+use crate::parsing::inline_scope::{
+    WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE, WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE,
+};
 use crate::parsing::strip_newlines;
 use crate::tree::{
     PartialElement, WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER,
@@ -323,6 +325,16 @@ fn parse_fn<'r, 't>(
         }
         if flag_score {
             attributes.insert("data-ftml-score-span", cow!(""));
+            let prefix = &parser.full_text().inner()[..opener_start];
+            let trimmed = prefix.trim_end_matches(['\r', '\n']);
+            let bytes = trimmed.as_bytes();
+            if prefix.len() > trimmed.len()
+                && bytes.len() >= 2
+                && bytes[bytes.len() - 1] == b'_'
+                && matches!(bytes[bytes.len() - 2], b' ' | b'\t')
+            {
+                attributes.insert(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE, cow!(""));
+            }
             if scored_starts_next_physical_line || arguments.has_empty_key() {
                 attributes.insert(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE, cow!(""));
             }

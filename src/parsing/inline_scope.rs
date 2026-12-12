@@ -43,6 +43,12 @@ pub(super) const WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE: &str =
     "data-ftml-score-anchor-own-line";
 pub(super) const WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE: &str =
     "data-ftml-literal-nested-anchor";
+pub(super) const WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE: &str =
+    "data-ftml-score-keep-prev-break";
+pub(super) const WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE: &str =
+    "data-ftml-score-keep-close-break";
+pub(super) const WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE: &str =
+    "data-ftml-score-keep-trail-break";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeKind {
@@ -214,6 +220,8 @@ struct ActiveScope<'t> {
     wrapper: ScopeWrapper<'t>,
     kind: ScopeKind,
     scored: bool,
+    keep_closing_break: bool,
+    keep_trailing_break: bool,
     definition_term_nested: bool,
     empty_raw_remaining_units: Option<usize>,
     content: ScopeContentState,
@@ -335,6 +343,8 @@ impl<'t> ActiveScopes<'t> {
             wrapper,
             kind,
             scored,
+            keep_closing_break: false,
+            keep_trailing_break: false,
             definition_term_nested: false,
             empty_raw_remaining_units: None,
             content: ScopeContentState::default(),
@@ -7861,6 +7871,9 @@ fn lower_sequence<'t>(
         {
             let at_start = output.is_empty() && run.is_empty();
             let scored = attributes.remove("data-ftml-score-span").is_some();
+            let keep_preceding_break = attributes
+                .remove(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE)
+                .is_some();
             let definition_term_nested = attributes
                 .remove(WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER)
                 .is_some();
@@ -7873,11 +7886,16 @@ fn lower_sequence<'t>(
                 });
             prev_plain_span_close = false;
             if scored && !keep_breaks_after_plain_span {
+                let mut popped = false;
                 while matches!(
                     run.last(),
                     Some(Element::LineBreak | Element::LineBreaks(_))
                 ) {
                     run.pop();
+                    popped = true;
+                }
+                if keep_preceding_break && popped {
+                    run.push(Element::LineBreak);
                 }
             }
             flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
@@ -8132,6 +8150,15 @@ fn lower_sequence<'t>(
             }
             let at_start = output.is_empty() && run.is_empty();
             let scored = attributes.remove(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE).is_some();
+            let keep_preceding_break = attributes
+                .remove(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE)
+                .is_some();
+            let keep_closing_break = attributes
+                .remove(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE)
+                .is_some();
+            let keep_trailing_break = attributes
+                .remove(WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE)
+                .is_some();
             let scored_after_list = attributes
                 .remove(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE)
                 .is_some();
@@ -8151,11 +8178,16 @@ fn lower_sequence<'t>(
                         matches!(item, Element::LineBreak | Element::LineBreaks(_))
                     });
             if scored && !follows_anchor_break {
+                let mut popped = false;
                 while matches!(
                     run.last(),
                     Some(Element::LineBreak | Element::LineBreaks(_))
                 ) {
                     run.pop();
+                    popped = true;
+                }
+                if keep_preceding_break && popped {
+                    run.push(Element::LineBreak);
                 }
             }
             let current = *ordinal;
@@ -8227,6 +8259,10 @@ fn lower_sequence<'t>(
                     ScopeWrapper::Anchor { attributes, target },
                     scored,
                 );
+                if let Some(scope) = active.scopes.last_mut() {
+                    scope.keep_closing_break = keep_closing_break;
+                    scope.keep_trailing_break = keep_trailing_break;
+                }
                 if scored {
                     if scored_after_list {
                         active.scored_anchor_after_list_position =
@@ -8286,6 +8322,10 @@ fn lower_sequence<'t>(
             }
             let scored =
                 resolved.is_some_and(|position| active.scope_is_scored(position));
+            let keep_closing_break = resolved
+                .is_some_and(|position| active.scopes[position].keep_closing_break);
+            let keep_trailing_break = resolved
+                .is_some_and(|position| active.scopes[position].keep_trailing_break);
             let outer_scored_inner_close = resolved.is_none()
                 && valid.contains(ordinal)
                 && active.nested_scored_inner_anchor_closers > 0;
@@ -8311,7 +8351,7 @@ fn lower_sequence<'t>(
             if trailing_space && resolved.is_none() && valid.contains(ordinal) {
                 run.pop();
             }
-            if scored || outer_scored_anchor_close {
+            if (scored && !keep_closing_break) || outer_scored_anchor_close {
                 let mut popped_break = false;
                 while matches!(
                     run.last(),
@@ -8448,7 +8488,9 @@ fn lower_sequence<'t>(
                     effects.scored_span_closed_anywhere = true;
                     effects.scored_span_closed_at_start |= closed_at_start;
                     effects.scored_span_content_after = false;
-                    *trim_next_break = true;
+                    if !keep_trailing_break {
+                        *trim_next_break = true;
+                    }
                 }
                 preserve_space_before_footnote |= preserve_empty_owner_space;
             } else {
@@ -9177,6 +9219,37 @@ fn lower_sequence<'t>(
                         wrap_scope_elements(&id_spans, Vec::new()),
                         AttributeMap::new(),
                     )));
+                }
+                if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
+                    && active
+                        .anchor_position()
+                        .is_some_and(|position| active.scope_is_scored(position))
+                    && let Element::Container(c) = &mut element
+                {
+                    let elems = c.elements_mut();
+                    if let Some(Element::Anchor {
+                        elements: anchor_elems,
+                        ..
+                    }) = elems.last_mut()
+                        && !anchor_elems.is_empty()
+                    {
+                        anchor_elems.push(Element::LineBreaks(
+                            std::num::NonZeroU32::new(2).unwrap(),
+                        ));
+                        let len = elems.len();
+                        if len >= 3
+                            && matches!(
+                                &elems[len - 3],
+                                Element::Container(prev)
+                                    if matches!(prev.ctype(), ContainerType::Align(_))
+                            )
+                            && matches!(elems[len - 2], Element::LineBreak)
+                        {
+                            elems[len - 2] = Element::LineBreaks(
+                                std::num::NonZeroU32::new(2).unwrap(),
+                            );
+                        }
+                    }
                 }
                 if matches!(&element, Element::Container(c) if c.ctype() == ContainerType::Div)
                     && let Some(id_spans) = active_id_span_wrappers(active)
@@ -16849,12 +16922,112 @@ mod tests {
         ] {
             assert_eq!(render_wikidot(input), want, "case: {id}");
         }
-        assert_eq!(
-            render_lossy(
-                "[[=]]\nX\n[[/=]]\n[[span_]]\n[[note]]\nN\n[[/note]]\n[[/span]]"
+        for (id, input, want) in [
+            (
+                "rc243-07",
+                "[[=]]\nX\n[[/=]]\n[[span_]]\n[[note]]\nN\n[[/note]]\n[[/span]]",
+                format!("[[=]]<br />\nX<br />\n[[/=]]{NOTE}"),
             ),
-            format!("[[=]]<br />\nX<br />\n[[/=]]{NOTE}"),
-            "case: rc243-07",
-        );
+            (
+                "rc243-08",
+                "[[a href=\"#1\"]]\n[[=]]\n[[>]]\nA1\n[[/=]]\nB1\n[[/>]]\n[[/a]]\n[[a_ href=\"#2\"]]\n[[=]]\n[[>]]\nA2\n[[/=]]\nB2\n[[/>]]\n[[/a]]",
+                "<p><a href=\"#1\"><br /></a></p><div style=\"text-align: center;\"><div style=\"text-align: right;\"><p>A1<br />\n[[/=]]<br />\nB1</p></div><br />\n<br />\n<a href=\"#2\">[[=]]<br />\n[[&gt;]]<br />\nA2<br />\n<br /></a></div><a href=\"#2\"><br />\nB2<br />\n[[/&gt;]]</a>".to_owned(),
+            ),
+            (
+                "rc243-09",
+                "[[a href=\"#1\"]]\n[[<]]\n[[==]]\nA1\n[[/<]]\nB1\n[[/==]]\n[[/a]]\n[[a_ href=\"#2\"]]\n[[<]]\n[[==]]\nA2\n[[/<]]\nB2\n[[/==]]\n[[/a]]",
+                "<p><a href=\"#1\"><br /></a></p><div style=\"text-align: left;\"><div style=\"text-align: justify;\"><p>A1<br />\n[[/&lt;]]<br />\nB1</p></div><br />\n<br />\n<a href=\"#2\">[[&lt;]]<br />\n[[==]]<br />\nA2<br />\n<br /></a></div><a href=\"#2\"><br />\nB2<br />\n[[/==]]</a>".to_owned(),
+            ),
+            (
+                "rc243-10",
+                "[[a_ href=\"#2\"]]\n[[=]]\n[[>]]\nA2\n[[/=]]\nB2\n[[/>]]\n[[/a]]",
+                "<a href=\"#2\">[[=]]<br />\n[[&gt;]]<br />\nA2<br />\n[[/=]]<br />\nB2<br />\n[[/&gt;]]</a>".to_owned(),
+            ),
+        ] {
+            assert_eq!(render_lossy(input), want, "case: {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr245_parity() {
+        const EX: &str = "https://example.com";
+        for (id, input, want) in [
+            (
+                "rc245-01",
+                "before _\n[[a_]]x[[/a]]",
+                "before<br />\n<a href=\"\">x</a>".to_owned(),
+            ),
+            (
+                "rc245-02",
+                "before _\n[[a_ href=\"https://example.com\"]]x[[/a]]",
+                format!("before<br />\n<a href=\"{EX}\">x</a>"),
+            ),
+            (
+                "rc245-03",
+                "before _\n[[a_ href=\"https://example.com\"]]x[[/a]] _\nend",
+                format!("<p>before<br />\n<a href=\"{EX}\">x</a><br />\nend</p>"),
+            ),
+            (
+                "rc245-04",
+                "before _\n\n[[a_ href=\"https://example.com\"]]x[[/a]]",
+                format!("before<br />\n<a href=\"{EX}\">x</a>"),
+            ),
+            (
+                "rc245-05",
+                "before  _\n[[a_ href=\"https://example.com\"]]x[[/a]]",
+                format!("before<br />\n<a href=\"{EX}\">x</a>"),
+            ),
+            (
+                "rc245-06",
+                "before _\n[[a_ href=\"https://example.com\"]]outer[[a href=\"https://example.org\"]]inner[[/a]][[/a]]",
+                format!(
+                    "<p>before<br />\n<a href=\"{EX}\">outer</a><a href=\"https://example.org\">inner</a></p>"
+                ),
+            ),
+            (
+                "rc245-07",
+                "[[a_ href=\"https://example.com\"]]x _\n[[/a]]",
+                format!("<a href=\"{EX}\">x<br /></a>"),
+            ),
+            (
+                "rc245-08",
+                "[[a_ href=\"https://example.com\"]]x _\ny[[/a]]",
+                format!("<a href=\"{EX}\">x<br />\ny</a>"),
+            ),
+            (
+                "rc245-09",
+                "[[size 115%]]//c _\nd//[[/size]] _\n[[a_ href=\"https://example.com\"]]##blue|e _\nf##[[/a]]",
+                format!(
+                    "<span style=\"font-size:115%;\"><em>c<br />\nd</em></span><br />\n<a href=\"{EX}\"><span style=\"color: blue\">e<br />\nf</span></a>"
+                ),
+            ),
+            (
+                "rc245-10",
+                "before _\n[[a href=\"https://example.com\"]]x[[/a]]",
+                format!("<p>before<br />\n<a href=\"{EX}\">x</a></p>"),
+            ),
+            (
+                "rc245-11",
+                "before _\n[[span_]]x[[/span]]",
+                "before<br />\n<span>x</span>".to_owned(),
+            ),
+            (
+                "rc245-12",
+                "before _\n\n[[span_]]x[[/span]]",
+                "before<br />\n<span>x</span>".to_owned(),
+            ),
+            (
+                "rc245-13",
+                "before _\n[[div_]]\nx\n[[/div]]",
+                "before<br />\n\n<div>x</div>".to_owned(),
+            ),
+            (
+                "rc245-14",
+                "before_\n[[a_ href=\"https://example.com\"]]x[[/a]]",
+                format!("before_<a href=\"{EX}\">x</a>"),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
     }
 }

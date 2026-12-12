@@ -249,9 +249,10 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
         whitespace::preserve_wikidot_document_indentation_barrier(text);
         whitespace::expose_wikidot_replacement_markers(text);
         whitespace::preserve_wikidot_terminal_backslash_run(text);
+        whitespace::collapse_wikidot_whitespace_only_lines(text);
         parser_functions::substitute_wikidot(text);
         comments::substitute_wikidot(text);
-        whitespace::substitute_wikidot(text);
+        whitespace::substitute_wikidot_after_parser_functions(text);
     } else {
         parser_functions::substitute(text);
         whitespace::substitute(text);
@@ -405,4 +406,36 @@ fn wikidot_exposed_raw_escape_ordinals_do_not_trigger_number_typography() {
     assert_eq!(render_wikidot("C5 \u{fffd}@@b@@R"), "<p>C5 1R</p>");
     assert_eq!(render_wikidot("C\u{fffd}@@a@@ km"), "<p>C1 km</p>");
     assert_eq!(render_wikidot("C5 6R"), "<p>C5&#160;6R</p>");
+}
+
+#[test]
+fn wikidot_preproc_ifexpr_preserves_third_newline_refcorr196_i455() {
+    let cases = [
+        (
+            "i455-live-witness",
+            "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\n: t : d\n[[/ifexpr]]",
+            "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n: t : d\n[[/ifexpr]]",
+        ),
+        (
+            "i455-var-ifexpr-table",
+            "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\n|| a || b ||\n[[/ifexpr]]",
+            "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n|| a || b ||\n[[/ifexpr]]",
+        ),
+        (
+            "i455-var-ifexpr-prose",
+            "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\nhello\n[[/ifexpr]]",
+            "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\nhello\n[[/ifexpr]]",
+        ),
+        (
+            "i455-ctrl-no-ifexpr",
+            "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n: t : d",
+            "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n: t : d",
+        ),
+    ];
+
+    for (id, source, expected) in cases {
+        let mut text = source.to_owned();
+        preprocess_for_layout(&mut text, Layout::Wikidot);
+        assert_eq!(text, expected, "refcorr196 #455 preproc case {id}");
+    }
 }

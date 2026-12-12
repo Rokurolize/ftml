@@ -1239,7 +1239,12 @@ pub(super) fn normalize_line_endings(text: &mut String) {
     DOS_MAC_NEWLINES.replace(text, &mut buffer);
 }
 
-pub(super) fn substitute_wikidot(text: &mut String) {
+pub(super) fn collapse_wikidot_whitespace_only_lines(text: &mut String) {
+    let mut buffer = String::new();
+    WIKIDOT_WHITESPACE_ONLY_LINE.replace(text, &mut buffer);
+}
+
+pub(super) fn substitute_wikidot_after_parser_functions(text: &mut String) {
     if text.contains('\u{2014}') {
         *text = text.replace(
             '\u{2014}',
@@ -1247,6 +1252,13 @@ pub(super) fn substitute_wikidot(text: &mut String) {
         );
     }
     substitute_for_layout(text, true);
+}
+
+#[cfg(test)]
+pub(super) fn substitute_wikidot(text: &mut String) {
+    normalize_line_endings(text);
+    collapse_wikidot_whitespace_only_lines(text);
+    substitute_wikidot_after_parser_functions(text);
 }
 
 pub(crate) fn join_continued_lines_wikidot(text: &mut String) {
@@ -1287,9 +1299,7 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
     }
     strip_document_leading_whitespace(text, &mut buffer, wikidot_compatibility);
 
-    if wikidot_compatibility {
-        replace!(WIKIDOT_WHITESPACE_ONLY_LINE);
-    } else {
+    if !wikidot_compatibility {
         replace_leading_spaces(text);
         replace!(WHITESPACE_ONLY_LINE);
     }

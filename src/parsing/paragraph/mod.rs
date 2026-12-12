@@ -540,6 +540,13 @@ where
             )
             && let Some(steps) = wikidot_scored_alias_open_joins_previous_line(parser)
         {
+            // REFCORR198 (#451): when a scored `[[span_]]`/`[[a_]]` opener
+            // eats the newline(s) immediately after a standalone `[[math]]`
+            // block, propagate the block-following state so the joined
+            // trailing run stays bare rather than wrapping in `<p>`.
+            if stack.wikidot_line_break_follows_math() {
+                stack.mark_next_unwrapped();
+            }
             for _ in 0..steps {
                 parser.step()?;
             }
@@ -3359,5 +3366,90 @@ mod tests {
             ordered_collapsible.ends_with("<p>x</p><p>AFTER</p>"),
             "{ordered_collapsible}",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr198_math_and_standalone_block_lead_parity() {
+        for (name, source, expected, allow_errors) in [
+            (
+                "i451-witness",
+                "[[math]]\na\n[[/math]]\nAfter\n[[span_]]b[[/span]]\n[[math]]\nc\n[[/math]]",
+                "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} a \\end{equation}</div>After<span>b</span><span class=\"equation-number\">(2)</span>\n<div class=\"math-equation\" id=\"equation-2\">\\begin{equation} c \\end{equation}</div>",
+                false,
+            ),
+            (
+                "i451-var-single-math",
+                "After\n[[span_]]b[[/span]]\n[[math]]\nc\n[[/math]]",
+                "After<span>b</span><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} c \\end{equation}</div>",
+                false,
+            ),
+            (
+                "i451-var-math-align",
+                "After\n[[span_]]b[[/span]]\n[[math type=\"align\"]]\nx = y\n[[/math]]",
+                "After<span>b</span><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{align} x = y \\end{align}</div>",
+                false,
+            ),
+            (
+                "i451-var-math-blank-line",
+                "After\n[[span_]]b[[/span]]\n\n[[math]]\nc\n[[/math]]",
+                "After<span>b</span><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} c \\end{equation}</div>",
+                false,
+            ),
+            (
+                "i451-var-code",
+                "After\n[[span_]]b[[/span]]\n[[code type=\"php\"]]\necho 1;\n[[/code]]",
+                "After<span>b</span><div class=\"code\">\n<div class=\"hl-main\">\n<pre><span class=\"hl-code\">echo 1;</span></pre></div>\n</div>",
+                false,
+            ),
+            (
+                "i451-var-horiz",
+                "After\n[[span_]]b[[/span]]\n----",
+                "After<span>b</span><hr>",
+                false,
+            ),
+            (
+                "i451-var-clearfloat",
+                "After\n[[span_]]b[[/span]]\n~~~~",
+                "After<span>b</span><div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+                false,
+            ),
+            (
+                "i451-var-trailing-prose",
+                "After\n[[span_]]b[[/span]]\n[[math]]\nc\n[[/math]]\n[[span_]]d[[/span]]\nTail",
+                "After<span>b</span><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} c \\end{equation}</div><span>d</span>Tail",
+                false,
+            ),
+            (
+                "i451-ctrl-plain-prose-math",
+                "After\n[[math]]\nc\n[[/math]]",
+                "<p>After</p><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} c \\end{equation}</div>",
+                false,
+            ),
+            (
+                "i451-ctrl-unscored-span-math",
+                "After\n[[span]]b[[/span]]\n[[math]]\nc\n[[/math]]",
+                "<p>After<br />\n<span>b</span></p><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} c \\end{equation}</div>",
+                false,
+            ),
+            (
+                "i451-ctrl-divalign",
+                "After\n[[span_]]b[[/span]]\n[[=]]\nc\n[[/=]]",
+                "<p>After<span>b</span>[[=]]<br />\nc<br />\n[[/=]]</p>",
+                true,
+            ),
+            (
+                "i451-var-empty-scored-span-math",
+                "[[span_]][[/span]]\n[[math]]\nc\n[[/math]]",
+                "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} c \\end{equation}</div>",
+                false,
+            ),
+        ] {
+            let actual = if allow_errors {
+                render_wikidot_allowing_errors(source)
+            } else {
+                render_wikidot(source)
+            };
+            assert_eq!(actual, expected, "{name}");
+        }
     }
 }

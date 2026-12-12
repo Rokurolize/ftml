@@ -1173,12 +1173,14 @@ where
                     && ends_with_explicit_list
                     && close_condition_fn.is_none()
                 {
+                    let full_text = parser.full_text().inner();
+                    let after_start = parser.current().span.start;
                     if wikidot_scored_explicit_list_has_internal_blank(
-                        parser
-                            .full_text()
-                            .inner()
-                            .get(rule_start..parser.current().span.start)
-                            .unwrap_or(""),
+                        full_text.get(rule_start..after_start).unwrap_or(""),
+                    ) || wikidot_scored_explicit_list_has_trailing_prose(
+                        full_text,
+                        rule_start,
+                        after_start,
                     ) {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {
@@ -1928,6 +1930,83 @@ fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
         trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
     };
     is_heading || is_horiz
+}
+
+/// REFCORR204 (#473): when a root scored explicit list (`[[ul_]]`/`[[ol_]]`)
+/// has a non-pipe prose lead and is followed across 1-2 newlines by trailing
+/// prose (rather than EOF or a block rule such as `----`), live Wikidot keeps
+/// the preceding prose wrapped in `<p>...</p>` while leaving the trailing prose
+/// bare.
+fn wikidot_scored_explicit_list_has_trailing_prose(
+    full_text: &str,
+    rule_start: usize,
+    after_start: usize,
+) -> bool {
+    let Some(before) = full_text.get(..rule_start) else {
+        return false;
+    };
+    let trimmed_before = before.trim_end_matches([' ', '\t', '\r', '\n']);
+    if trimmed_before.is_empty() {
+        return false;
+    }
+    let prev_line = trimmed_before.rsplit('\n').next().unwrap_or(trimmed_before);
+    if prev_line.contains("||") {
+        return false;
+    }
+
+    let consumed = full_text.get(rule_start..after_start).unwrap_or("");
+    let rest = full_text.get(after_start..).unwrap_or("");
+    let consumed_trailing_nls =
+        consumed.bytes().rev().take_while(|&b| b == b'\n').count();
+    let rest_leading_nls = rest.bytes().take_while(|&b| b == b'\n').count();
+    let total_nls = consumed_trailing_nls + rest_leading_nls;
+    if !(1..=2).contains(&total_nls) {
+        return false;
+    }
+    let after_nl = &rest[rest_leading_nls..];
+    let next_line = after_nl.split('\n').next().unwrap_or("");
+    let next_line = next_line.strip_suffix('\r').unwrap_or(next_line);
+    let trimmed = next_line.trim_end_matches([' ', '\t']);
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Block starters that do not join as trailing prose.
+    if trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-') {
+        return false;
+    }
+    let pluses = next_line.bytes().take_while(|&b| b == b'+').count();
+    if (1..=6).contains(&pluses) {
+        let after_pluses = &next_line[pluses..];
+        if after_pluses.starts_with(' ') || after_pluses.starts_with("* ") {
+            return false;
+        }
+    }
+    if next_line.starts_with('>')
+        || next_line.starts_with("= ")
+        || next_line.starts_with(": ")
+        || next_line.starts_with("||")
+        || next_line.starts_with("[[/")
+    {
+        return false;
+    }
+    let trimmed_start = next_line.trim_start_matches(' ');
+    if trimmed_start.starts_with("* ") || trimmed_start.starts_with("# ") {
+        return false;
+    }
+    if next_line.starts_with("[[") {
+        let lower = next_line.to_ascii_lowercase();
+        let is_inline = lower.starts_with("[[[")
+            || lower.starts_with("[[$")
+            || lower.starts_with("[[span")
+            || lower.starts_with("[[size")
+            || lower.starts_with("[[a ")
+            || lower.starts_with("[[a]")
+            || lower.starts_with("[[a_");
+        if !is_inline {
+            return false;
+        }
+    }
+    true
 }
 
 fn wikidot_scored_explicit_list_has_internal_blank(list_source: &str) -> bool {
@@ -3286,6 +3365,68 @@ mod tests {
             render_wikidot("[[ul]]\n[[li]]b[[/li]]\n[[/ul]]\n: term : def"),
             "<ul>\n<li>b</li>\n</ul>\n: term : def",
         );
+    }
+
+    /// REFCORR204 (#473): preceding prose before a scored explicit list
+    /// (`[[ul_]]`/`[[ol_]]`) wraps in `<p>...</p>` when trailing prose joins
+    /// after the close, while staying bare at EOF or before block rules (`----`).
+    #[test]
+    fn wikidot_refcorr204_scored_explicit_list_lead_prose_parity() {
+        let cases = [
+            (
+                "rc204-473-witness",
+                "Before\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\nAfter",
+                "<p>Before</p><ul>\n<li>a</li>\n</ul>\nAfter",
+            ),
+            (
+                "rc204-473-var-ol",
+                "Before\n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n\nAfter",
+                "<p>Before</p><ol>\n<li>a</li>\n</ol>\nAfter",
+            ),
+            (
+                "rc204-473-var-scored-li-literal",
+                "Before\n\n[[ul_]]\n[[li_]]a[[/li]]\n[[/ul]]\n\nAfter",
+                "<p>Before</p><ul>\n<li style=\"list-style: none\">[[li_]]a[[/li]]</li>\n</ul>\nAfter",
+            ),
+            (
+                "rc204-473-var-single-nl-after",
+                "Before\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\nAfter",
+                "<p>Before</p><ul>\n<li>a</li>\n</ul>\nAfter",
+            ),
+            (
+                "rc204-473-var-single-nl-before",
+                "Before\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\nAfter",
+                "<p>Before</p><ul>\n<li>a</li>\n</ul>\nAfter",
+            ),
+            (
+                "rc204-473-var-trailing-spaces",
+                "Before   \n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\nAfter",
+                "<p>Before</p><ul>\n<li>a</li>\n</ul>\nAfter",
+            ),
+            (
+                "rc204-473-ctrl-after-horiz",
+                "Before\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n----",
+                "Before<ul>\n<li>a</li>\n</ul><hr>",
+            ),
+            (
+                "rc204-473-ctrl-eof",
+                "Before\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "Before<ul>\n<li>a</li>\n</ul>",
+            ),
+            (
+                "rc204-473-ctrl-unscored",
+                "Before\n\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\nAfter",
+                "<p>Before</p><ul>\n<li>a</li>\n</ul><br />\nAfter",
+            ),
+        ];
+        for (case_id, input, expected) in cases {
+            let actual = if case_id == "rc204-473-var-scored-li-literal" {
+                render_wikidot_allowing_errors(input)
+            } else {
+                render_wikidot(input)
+            };
+            assert_eq!(actual, expected, "case {case_id}");
+        }
     }
 
     #[test]

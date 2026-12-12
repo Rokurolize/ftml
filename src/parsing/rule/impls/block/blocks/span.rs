@@ -1211,12 +1211,10 @@ mod tests {
                 "[[div_ class=\"a\"]]\nd\n[[/div]]\n[[span class=\"b\"]]  span inner  [[/span]]\nafter",
                 "<div class=\"a\">d</div><br />\n<span class=\"b\">span inner</span><br />\nafter",
             ),
-            // Outer `<p>` wrapper after `[[div_]]` + outer space before `\n` is owned by
-            // `paragraph/stack.rs` / `inline_scope.rs`; pin `#425` no-hoist + `<br />` retention.
             (
                 "i425-ctrl-03-scored-span-outer-space-before-newline",
                 "[[div_ class=\"a\"]]\nd\n[[/div]]\n[[span_ class=\"b\"]]  span inner  [[/span]] \nafter",
-                "<div class=\"a\">d</div><p><span class=\"b\">span inner</span><br />\nafter</p>",
+                "<div class=\"a\">d</div><span class=\"b\">span inner</span><br />\nafter",
             ),
         ];
         for (name, source, expected) in cases {

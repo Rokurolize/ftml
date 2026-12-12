@@ -5731,6 +5731,13 @@ fn lower_root_sequence<'t>(
             let scored_span_follows_horizontal_rule = effects.scored_span_opened_at_start
                 && paragraph_group.is_none()
                 && matches!(output.last(), Some(Element::HorizontalRule));
+            let scored_span_follows_div = effects.scored_span_opened_at_start
+                && paragraph_group.is_none()
+                && matches!(
+                    output.last(),
+                    Some(Element::Container(container))
+                        if container.ctype() == ContainerType::Div
+                );
             let scored_anchor_follows_footnote_block_ws_break = effects
                 .scored_anchor_opened_at_start
                 && paragraph_group.is_none()
@@ -5770,6 +5777,7 @@ fn lower_root_sequence<'t>(
                     || (!scored_anchor_empty_before_div
                         && !scored_close_at_start_bare
                         && !scored_span_follows_horizontal_rule
+                        && !scored_span_follows_div
                         && !scored_anchor_follows_footnote_block
                         && !empty_footnote_tail_bare
                         && !collapsible_heading_tail

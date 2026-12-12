@@ -2294,14 +2294,12 @@ mod tests {
                     "<div class=\"a\">d</div><br />\n{HA}link inner</a><br />\nafter"
                 ),
             ),
-            // Outer `<p>` wrapper after `[[div_]]` + outer space before `\n` is owned by
-            // `paragraph/stack.rs` / `inline_scope.rs`; pin `#425` no-hoist + `<br />` retention.
             (
                 "i425-ctrl-04-scored-anchor-outer-space-before-newline",
                 format!(
                     "[[div_ class=\"a\"]]\nd\n[[/div]]\n{AS}  link inner  [[/a]] \nafter"
                 ),
-                format!("<div class=\"a\">d</div><p>{HA}link inner</a><br />\nafter</p>"),
+                format!("<div class=\"a\">d</div>{HA}link inner</a><br />\nafter"),
             ),
             (
                 "i425-ctrl-05-scored-anchor-blank-line-math",

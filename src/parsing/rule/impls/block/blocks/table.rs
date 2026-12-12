@@ -543,24 +543,82 @@ fn strip_ascii_prefix_ignore_case<'a>(source: &'a str, prefix: &str) -> Option<&
         .then(|| &source[prefix.len()..])
 }
 
-fn strip_trailing_container_closer(source: &str) -> Option<&str> {
+fn strip_trailing_container_closer<'a>(
+    source: &'a str,
+    preceding_source: Option<&str>,
+) -> Option<&'a str> {
     for tag in ["[[/div]]", "[[/span]]", "[[/a]]"] {
         if let Some(after) = strip_ascii_prefix_ignore_case(source, tag) {
+            return Some(after);
+        }
+    }
+    for (name, tag) in [
+        ("collapsible", "[[/collapsible]]"),
+        ("tab", "[[/tab]]"),
+        ("tabview", "[[/tabview]]"),
+        ("=", "[[/=]]"),
+        ("==", "[[/==]]"),
+        ("<", "[[/<]]"),
+        (">", "[[/>]]"),
+        ("note", "[[/note]]"),
+    ] {
+        if let Some(after) = strip_ascii_prefix_ignore_case(source, tag)
+            && preceding_source.is_some_and(|src| has_unclosed_block_opener(src, name))
+        {
             return Some(after);
         }
     }
     None
 }
 
-/// REFCORR199 (#460) + REFCORR202 (#471): matches trailing optional
-/// `[[/div]]`/`[[/span]]`/`[[/a]]` closers and `[[/cell]]`/`[[/hcell]]` +
-/// `[[/row]]` closer runs left in the post-row gap when an unclosed nested
-/// table or row inside a cell closes the outer row/cell non-greedily.
-fn is_trailing_cell_row_closers(source: &str) -> bool {
+fn strip_trailing_sibling_cell(source: &str) -> Option<&str> {
+    let (after_name, close_tag) =
+        if let Some(after) = strip_ascii_prefix_ignore_case(source, "[[cell") {
+            (after, "[[/cell]]")
+        } else {
+            let after = strip_ascii_prefix_ignore_case(source, "[[hcell")?;
+            (after, "[[/hcell]]")
+        };
+    let first = after_name.as_bytes().first().copied()?;
+    if !(first == b']' || first.is_ascii_whitespace()) {
+        return None;
+    }
+    let head_end = after_name.find("]]")?;
+    if after_name[..head_end].contains("[[") {
+        return None;
+    }
+    let body = &after_name[head_end + 2..];
+    let close_pos = find_ignore_ascii_case(body, close_tag)?;
+    let inner = &body[..close_pos];
+    if find_ignore_ascii_case(inner, "[[row").is_some()
+        || find_ignore_ascii_case(inner, "[[table").is_some()
+    {
+        return None;
+    }
+    Some(&body[close_pos + close_tag.len()..])
+}
+
+fn is_trailing_block_container_closer_line(line_trimmed: &str) -> bool {
+    [
+        "[[/div]]",
+        "[[/collapsible]]",
+        "[[/tab]]",
+        "[[/tabview]]",
+        "[[/=]]",
+        "[[/==]]",
+        "[[/<]]",
+        "[[/>]]",
+        "[[/note]]",
+    ]
+    .iter()
+    .any(|tag| line_trimmed.eq_ignore_ascii_case(tag))
+}
+
+fn is_trailing_cell_row_closers(source: &str, preceding_source: Option<&str>) -> bool {
     let mut rest = source.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
     let mut matched_any = false;
     while !rest.is_empty() {
-        while let Some(after) = strip_trailing_container_closer(rest) {
+        while let Some(after) = strip_trailing_container_closer(rest, preceding_source) {
             rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
         }
         if rest.is_empty() {
@@ -575,7 +633,9 @@ fn is_trailing_cell_row_closers(source: &str) -> bool {
             {
                 rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
                 saw_cell_close = true;
-            } else if let Some(after) = strip_trailing_container_closer(rest) {
+            } else if let Some(after) =
+                strip_trailing_container_closer(rest, preceding_source)
+            {
                 rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
             } else {
                 break;
@@ -583,6 +643,9 @@ fn is_trailing_cell_row_closers(source: &str) -> bool {
         }
         if !saw_cell_close {
             return false;
+        }
+        while let Some(after) = strip_trailing_sibling_cell(rest) {
+            rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
         }
         let Some(after) = strip_ascii_prefix_ignore_case(rest, "[[/row]]") else {
             return false;
@@ -791,6 +854,7 @@ fn extract_table_rows<'r, 't>(
                             Element::Partial(
                                 PartialElement::InlineSpanClose(_)
                                     | PartialElement::InlineAnchorClose(_)
+                                    | PartialElement::TableCell(_)
                             )
                         )) =>
             {
@@ -805,9 +869,11 @@ fn extract_table_rows<'r, 't>(
     if !straddle_tail.is_empty() {
         let preceding_source = if legacy {
             row_spans
-                .first()
-                .zip(row_spans.last())
-                .and_then(|(first, last)| parser.full_text().inner().get(first.0..last.1))
+                .iter()
+                .map(|span| span.0)
+                .min()
+                .zip(row_spans.iter().map(|span| span.1).max())
+                .and_then(|(start, end)| parser.full_text().inner().get(start..end))
                 .or(Some(""))
         } else {
             None
@@ -826,7 +892,7 @@ fn extract_table_rows<'r, 't>(
                     trim_inter_row_gap(&mut straddle_tail);
                     if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()
-                        && is_trailing_cell_row_closers(gap)
+                        && is_trailing_cell_row_closers(gap, preceding_source)
                     {
                         residuals.clear();
                         foster.truncate(post_row_foster_start);
@@ -836,7 +902,7 @@ fn extract_table_rows<'r, 't>(
                         for line in trimmed.split('\n') {
                             let line = line.trim_end_matches('\r');
                             let line_trimmed = line.trim_matches([' ', '\t']);
-                            if line_trimmed.eq_ignore_ascii_case("[[/div]]") {
+                            if is_trailing_block_container_closer_line(line_trimmed) {
                                 had_block_container_close = true;
                                 continue;
                             }
@@ -6653,6 +6719,90 @@ mod tests {
         assert!(
             failures.is_empty(),
             "refcorr202 #470/#471 mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr205_tableadv_unclosed_nested_container_parity() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let collapsible = |show: &str, hide: &str, body: &str| {
+            format!(
+                "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">{show}</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">{hide}</a></div><div class=\"collapsible-block-content\">{body}</div></div></div>"
+            )
+        };
+
+        let cases = [
+            (
+                "rc205-08",
+                "[[table]]\n[[row]]\n[[cell]]\n[[collapsible show=\"+ C\" hide=\"- C\"]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/collapsible]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                format!(
+                    "<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>{}</td>\n</tr>\n</table>",
+                    collapsible("+&nbsp;C", "-&nbsp;C", "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]a</p>")
+                ),
+            ),
+            (
+                "rc205-09",
+                "[[table]]\n[[row]]\n[[cell]]\n[[collapsible show=\"+ Outer\" hide=\"- Outer\"]]\n[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]deep[[/cell]]\n[[/row]]\n[[/collapsible]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                format!(
+                    "<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>{}</td>\n</tr>\n</table>",
+                    collapsible("+&nbsp;Outer", "-&nbsp;Outer", "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]<br />\n[[table]]<br />\n[[row]]<br />\n[[cell]]deep</p>")
+                ),
+            ),
+            (
+                "rc205-11",
+                "[[table]]\n[[row]]\n[[cell]]\n[[=]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/=]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>[[table]]<br />\n[[row]]<br />\n[[cell]]a</p></div></td>\n</tr>\n</table>".to_owned(),
+            ),
+            (
+                "rc205-12",
+                "[[table]]\n[[row]]\n[[hcell]]\n[[collapsible show=\"+ H\" hide=\"- H\"]]\n[[table]]\n[[row]]\n[[hcell]]hdr[[/hcell]]\n[[/row]]\n[[/collapsible]]\n[[/hcell]]\n[[/row]]\n[[/table]]",
+                format!(
+                    "<br />\n[[/hcell]]<br />\n[[/row]]\n<table>\n<tr>\n<th>{}</th>\n</tr>\n</table>",
+                    collapsible("+&nbsp;H", "-&nbsp;H", "<p>[[table]]<br />\n[[row]]<br />\n[[hcell]]hdr</p>")
+                ),
+            ),
+            (
+                "rc205-13",
+                "[[table]]\n[[row]]\n[[cell]]\n[[collapsible show=\"+ S\" hide=\"- S\"]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/collapsible]]\n[[/cell]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]",
+                format!(
+                    "<br />\n[[/cell]]<br />\n[[cell]]b[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>{}</td>\n</tr>\n</table>",
+                    collapsible("+&nbsp;S", "-&nbsp;S", "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]a</p>")
+                ),
+            ),
+            (
+                "rc205-14",
+                "[[table]]\n[[row]]\n[[cell]]\n[[collapsible show=\"+ OK\" hide=\"- OK\"]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n[[/collapsible]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                format!(
+                    "<table>\n<tr>\n<td>{}</td>\n</tr>\n</table>",
+                    collapsible("+&nbsp;OK", "-&nbsp;OK", "<table>\n<tr>\n<td>a</td>\n</tr>\n</table>")
+                ),
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (case_id, input, expected) in cases {
+            let actual = render(input);
+            if actual != expected {
+                failures.push(format!(
+                    "{case_id}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr205 #479 mismatches:\n{}",
             failures.join("\n")
         );
     }

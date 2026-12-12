@@ -912,4 +912,71 @@ mod tests {
             "<div style=\"text-align: center;\"><p>hello</p><h4 id=\"toc0\"><span>h</span></h4></div>",
         );
     }
+
+    #[test]
+    fn wikidot_refcorr205_size_divalign_newline_parity() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "rc205-01",
+                "[[size 130%]]Start\n[[=]]\nMiddle[[/size]]\n[[/=]]",
+                "<p><span style=\"font-size:130%;\">Start<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">Middle</span></p></div>",
+            ),
+            (
+                "rc205-02",
+                "[[size 130%]]Start\n[[=]]\nMiddle\n[[/=]]\nEnd[[/size]]",
+                "<p><span style=\"font-size:130%;\">Start<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">Middle</span></p></div><span style=\"font-size:130%;\"><br />\nEnd</span>",
+            ),
+            (
+                "rc205-03",
+                "[[span style=\"color:red\"]]Start\n[[=]]\nMiddle[[/span]]\n[[/=]]",
+                "<p><span style=\"color:red\">Start<br /></span></p><div style=\"text-align: center;\"><span style=\"color:red\"><br />\n<br /></span><p><span style=\"color:red\">Middle</span></p></div>",
+            ),
+            (
+                "rc205-04",
+                "[[size 120%]]Line 1\nLine 2\n[[=]]\nCentered[[/size]]\n[[/=]]",
+                "<p><span style=\"font-size:120%;\">Line 1<br />\nLine 2<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:120%;\"><br />\n<br /></span><p><span style=\"font-size:120%;\">Centered</span></p></div>",
+            ),
+            (
+                "rc205-05",
+                "[[>]]\nRight\n[[/>]]\n[[size 110%]]Start\n[[=]]\nCenter\n[[/=]]\nEnd[[/size]]",
+                "<div style=\"text-align: right;\"><p>Right</p></div><br />\n<span style=\"font-size:110%;\">Start<br /></span><div style=\"text-align: center;\"><span style=\"font-size:110%;\"><br />\n<br /></span><p><span style=\"font-size:110%;\">Center</span></p></div><span style=\"font-size:110%;\"><br />\nEnd</span>",
+            ),
+            (
+                "rc205-06",
+                "[[size 130%]]\n[[=]]\nMiddle[[/size]]\n[[/=]]",
+                "<p><span style=\"font-size:130%;\"><br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">Middle</span></p></div>",
+            ),
+            (
+                "rc205-07",
+                "[[div]]\n[[size 130%]]Start\n[[=]]\nMiddle[[/size]]\n[[/=]]\n[[/div]]",
+                "<div><p><span style=\"font-size:130%;\">Start<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">Middle</span></p></div></div>",
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (id, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{id}:\n  actual:   {actual:?}\n  expected: {expected:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr205 #477 mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
 }

@@ -2782,4 +2782,84 @@ mod tests {
             failures.join("\n")
         );
     }
+
+    #[test]
+    fn wikidot_refcorr207_scored_anchor_after_block_tail_parity() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        const CF_BOTH: &str =
+            "<div style=\"clear:both; height: 0px; font-size: 1px\"></div>";
+
+        let cases: [(&str, &str, String); 9] = [
+            (
+                "rc207-480-witness",
+                "----\n[[a_ href=\"#y\"]]y[[/a]]\n[[/div]]",
+                "<hr><a href=\"#y\">y</a>[[/div]]".to_owned(),
+            ),
+            (
+                "rc207-480-var-plain-tail",
+                "----\n[[a_ href=\"#y\"]]y[[/a]]\nTail",
+                "<hr><a href=\"#y\">y</a>Tail".to_owned(),
+            ),
+            (
+                "rc207-480-var-non-eof",
+                "----\n[[a_ href=\"#y\"]]y[[/a]]\nTail\n\nAfter",
+                "<hr><a href=\"#y\">y</a>Tail<p>After</p>".to_owned(),
+            ),
+            (
+                "rc207-480-var-same-line-tail",
+                "----\n[[a_ href=\"#y\"]]y[[/a]]Tail",
+                "<hr><a href=\"#y\">y</a>Tail".to_owned(),
+            ),
+            (
+                "rc207-480-var-clearfloat",
+                "~~~~\n[[a_ href=\"#y\"]]y[[/a]]\nTail",
+                format!("{CF_BOTH}<a href=\"#y\">y</a>Tail"),
+            ),
+            (
+                "rc207-480-ctrl-bof-tail",
+                "[[a_ href=\"#y\"]]y[[/a]]\nTail",
+                "<p><a href=\"#y\">y</a>Tail</p>".to_owned(),
+            ),
+            (
+                "rc207-480-ctrl-bof-divclose",
+                "[[a_ href=\"#y\"]]y[[/a]]\n[[/div]]",
+                "<p><a href=\"#y\">y</a>[[/div]]</p>".to_owned(),
+            ),
+            (
+                "rc207-480-ctrl-after-para",
+                "Before\n\n[[a_ href=\"#y\"]]y[[/a]]\nTail",
+                "<p>Before<a href=\"#y\">y</a>Tail</p>".to_owned(),
+            ),
+            (
+                "rc207-480-ctrl-unscored",
+                "----\n[[a href=\"#y\"]]y[[/a]]\n[[/div]]",
+                "<hr><p><a href=\"#y\">y</a><br />\n[[/div]]</p>".to_owned(),
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (id, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{id}:\n  actual:   {actual:?}\n  expected: {expected:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr207 mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
 }

@@ -194,6 +194,7 @@ where
     let mut finished = false;
     let mut walk_visited: Vec<(usize, BodyWalkKey)> = Vec::new();
     let mut walk_started = false;
+    let mut after_clear_float = false;
     let mut literal_gallery_pending = false;
     let mut absorb_stray_break_neutralized = false;
     let mut line_prefix_whitespace_only = true;
@@ -1200,6 +1201,33 @@ where
                 {
                     stack.mark_current_unwrapped();
                 }
+                let is_clear_float =
+                    matches!(elements, Elements::Single(Element::ClearFloat(_)));
+                if after_clear_float
+                    && close_condition_fn.is_none()
+                    && parser.settings().layout.legacy()
+                    && stack.current_empty()
+                    && wikidot_scored_anchor_opener_at(
+                        parser.full_text().inner(),
+                        rule_start,
+                    )
+                    && elements.as_ref().first().is_some_and(|element| {
+                        matches!(
+                            element,
+                            Element::Anchor { .. }
+                                | Element::Partial(
+                                    crate::tree::PartialElement::InlineAnchorOpen(..)
+                                )
+                        )
+                    })
+                {
+                    stack.mark_next_unwrapped();
+                }
+                if is_clear_float {
+                    after_clear_float = true;
+                } else if !matches!(elements, Elements::None) {
+                    after_clear_float = false;
+                }
                 if let Some(mut counts) = split_batch {
                     let mut elements = match elements {
                         Elements::Multiple(elements) => elements,
@@ -1708,6 +1736,17 @@ fn wikidot_source_ends_with_anchor_close_ws(source: &str) -> bool {
         .len()
         .checked_sub(6)
         .is_some_and(|start| trimmed.as_bytes()[start..].eq_ignore_ascii_case(b"[[/a]]"))
+}
+
+fn wikidot_scored_anchor_opener_at(source: &str, start: usize) -> bool {
+    let Some(rest) = source.get(start..) else {
+        return false;
+    };
+    let Some(head) = rest.get(..4) else {
+        return false;
+    };
+    head.eq_ignore_ascii_case("[[a_")
+        && rest[4..].starts_with(|ch: char| ch.is_ascii_whitespace() || ch == ']')
 }
 
 fn wikidot_scored_anchor_close_before_eof_ws(parser: &Parser<'_, '_>) -> bool {

@@ -2211,6 +2211,49 @@ fn parse_list_block_impl<'r, 't>(
                 parser.step()?;
             }
         }
+        if wikidot
+            && flag_score
+            && !nested
+            && !parser.in_wikidot_span_body()
+            && !parser.in_wikidot_size_body()
+            && wikidot_after_scored_close_has_space_single_nl_content(
+                parser.full_text().inner().get(list_end..).unwrap_or(""),
+            )
+        {
+            while parser.current().token == Token::Whitespace {
+                parser.step()?;
+            }
+            if parser.current().token == Token::LineBreak {
+                parser.step()?;
+            }
+            return ok!(
+                false;
+                vec![element, Element::Text(Cow::Borrowed("\n")), Element::LineBreak],
+                errors
+            );
+        }
+        if wikidot
+            && flag_score
+            && !nested
+            && !parser.in_wikidot_simple_table_cell()
+            && parser.current().token == Token::ParagraphBreak
+            && let Some(next_tok) = parser.look_ahead(0)
+            && matches!(
+                next_tok.token,
+                Token::TableColumn
+                    | Token::TableColumnTitle
+                    | Token::TableColumnCenter
+                    | Token::TableColumnRight
+            )
+        {
+            let next_pipe_byte = next_tok.span.start;
+            crate::parsing::rule::impls::table::set_wikidot_scored_list_literal_pipe_byte(
+                parser.full_text().inner().len(),
+                next_pipe_byte,
+            );
+            parser.step()?;
+            return ok!(false; element, errors);
+        }
         maybe_stamp_post_list_blank_gap(parser, &mut element, list_end);
         success_elements_with_paragraph_safety(false, element, errors)
     }
@@ -6660,6 +6703,21 @@ fn wikidot_after_scored_close_has_space_blank_content(after_close: &str) -> bool
     false
 }
 
+fn wikidot_after_scored_close_has_space_single_nl_content(after_close: &str) -> bool {
+    let trimmed_ws = after_close.trim_start_matches([' ', '\t']);
+    if trimmed_ws.len() == after_close.len() {
+        return false;
+    }
+    let Some(rest) = trimmed_ws
+        .strip_prefix("\r\n")
+        .or_else(|| trimmed_ws.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let next_line = rest.split('\n').next().unwrap_or("");
+    !next_line.trim_matches([' ', '\t', '\r']).is_empty()
+}
+
 fn wikidot_scored_li_has_trailing_space_blank_after_list_close(remainder: &str) -> bool {
     let lower = remainder.to_ascii_lowercase();
     let ul_close = lower.find("[[/ul]]");
@@ -10241,7 +10299,7 @@ Alpha
             HtmlRender.render(&tree, &page_info, &settings).body
         };
 
-        let cases: [(&str, &str, &str); 14] = [
+        let cases: [(&str, &str, &str); 28] = [
             (
                 "rc201-463-witness",
                 "[[ul]]\n[[li]]\n+ Heading in li\n: dt : dd in li\n> quote in li\n[[/li]]\n[[/ul]]",
@@ -10311,6 +10369,76 @@ Alpha
                 "rc201-465-ctrl-ifexpr-nonempty",
                 "[[ul]]\n[[li]]A[[/li]]\nTail\n[[#ifexpr 1 | Mid]]\n[[li]]B[[/li]]\n[[/ul]]",
                 "<ul>\n<li>ATail<br />\nMid</li>\n<li>B</li>\n</ul><br />\n",
+            ),
+            (
+                "rc206-i481-witness",
+                "|| a ||\n\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n\n|| c ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>\n<ol>\n<li>x</li>\n</ol>\n</td>\n<td>c</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc206-i481-var-ul-two-cols",
+                "|| a || b ||\n\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n\n|| c || d ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n<td>\n<ul>\n<li>x</li>\n</ul>\n</td>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc206-i481-var-ol-header-row",
+                "||~ H ||\n\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n\n||~ H2 ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th>H</th>\n<td>\n<ol>\n<li>x</li>\n</ol>\n</td>\n<th>H2</th>\n</tr>\n</table>",
+            ),
+            (
+                "rc206-i481-var-no-lead-pipe",
+                "[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n\n|| c ||",
+                "<ol>\n<li>x</li>\n</ol>\n|| c ||",
+            ),
+            (
+                "rc206-i481-ctrl-unscored-ol-blank-pipe",
+                "[[ol]]\n[[li]]x[[/li]]\n[[/ol]]\n\n|| c ||",
+                "<ol>\n<li>x</li>\n</ol><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc206-i482-witness",
+                "Lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]   \n\nAfter",
+                "<p>Lead</p><ul>\n<li>a</li>\n</ul><p>After</p>",
+            ),
+            (
+                "rc206-i482-var-ol-trail-tab",
+                "Lead\n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\t\n\nAfter",
+                "<p>Lead</p><ol>\n<li>a</li>\n</ol><p>After</p>",
+            ),
+            (
+                "rc206-i482-var-single-nl-after",
+                "Lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]   \nAfter",
+                "<p>Lead</p><ul>\n<li>a</li>\n</ul>\n<br />\nAfter",
+            ),
+            (
+                "rc206-i482-ctrl-no-after-eof",
+                "Lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "Lead<ul>\n<li>a</li>\n</ul>",
+            ),
+            (
+                "rc206-i483-witness",
+                "[[ul]]\n[[li]]\n* nat\n|| t1 || t2 ||\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li>\n<ul>\n<li>nat</li>\n</ul>\n<table class=\"wiki-content-table\">\n<tr>\n<td>t1</td>\n<td>t2</td>\n</tr>\n</table></li>\n</ul><br />\n",
+            ),
+            (
+                "rc206-i483-var-ol-numbered-table",
+                "[[ol]]\n[[li]]\n# num\n||~ H1 ||~ H2 ||\n|| a || b ||\n[[/li]]\n[[/ol]]",
+                "<ol>\n<li>\n<ol>\n<li>num</li>\n</ol>\n<table class=\"wiki-content-table\">\n<tr>\n<th>H1</th>\n<th>H2</th>\n</tr>\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></li>\n</ol><br />\n",
+            ),
+            (
+                "rc206-i483-var-nested-ol-ul",
+                "[[ol_]]\n[[li]]outer\n[[ul]]\n[[li]]\n* nat\n|| t1 || t2 ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[/ol]]",
+                "<ol>\n<li>outer<br />\n\n<ul>\n<li>\n<ul>\n<li>nat</li>\n</ul>\n<table class=\"wiki-content-table\">\n<tr>\n<td>t1</td>\n<td>t2</td>\n</tr>\n</table></li>\n</ul>\n</li>\n</ol>",
+            ),
+            (
+                "rc206-i478-ctrl-blank-line",
+                "[[size 120%]]\n\n[[ul_]]\n[[li]]one[[/li]]\n[[/ul]]\n[[/size]]",
+                "<ul>\n<li><span style=\"font-size:120%;\">one</span></li>\n</ul>",
+            ),
+            (
+                "rc206-i478-ctrl-unscored-ul",
+                "[[size 120%]]\n[[ul]]\n[[li]]one[[/li]]\n[[/ul]]\n[[/size]]",
+                "<p><span style=\"font-size:120%;\"><br /></span></p><ul>\n<li><span style=\"font-size:120%;\">one</span></li>\n</ul>",
             ),
         ];
 

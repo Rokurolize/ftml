@@ -2809,38 +2809,52 @@ fn wikidot_divprefilter_vanished_scored_div_break<'r: 't, 't>(
         && rest[..b"[[/div]]".len()].eq_ignore_ascii_case(b"[[/div]]")
 }
 
-fn wikidot_upcoming_scored_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+pub(crate) fn wikidot_scored_explicit_list_at_current<'r: 't, 't>(
+    parser: &Parser<'r, 't>,
+) -> bool {
+    if parser.current().token != Token::LeftBlock {
+        return false;
+    }
     let mut probe = parser.clone();
-    if probe.step().is_err() {
-        return false;
-    }
-    if probe.current().token != Token::LeftBlock {
-        return false;
-    }
     let head_start = probe.current().span.start;
-    let is_scored_list = probe.get_block_name(false).is_ok_and(
+    let closer = probe.get_block_name(false).ok().and_then(
         |crate::parsing::rule::impls::block::BlockHeadName {
              name,
              had_segment: segment,
              ..
          }| {
-            let Some(view) = name.strip_suffix('_') else {
-                return false;
+            let view = name.strip_suffix('_')?;
+            let closer = if view.eq_ignore_ascii_case("ul") {
+                "[[/ul]]"
+            } else if view.eq_ignore_ascii_case("ol") {
+                "[[/ol]]"
+            } else {
+                return None;
             };
-            (view.eq_ignore_ascii_case("ol") || view.eq_ignore_ascii_case("ul"))
-                && probe.head_word_view_is_actionable(
+            probe
+                .head_word_view_is_actionable(
                     matches!(name, Cow::Borrowed(_)),
                     segment,
                     view,
                 )
+                .then_some(closer)
         },
     );
-    if !is_scored_list {
+    let Some(closer) = closer else {
+        return false;
+    };
+    let lowered = probe.full_text_lowered();
+    lowered
+        .get(head_start..)
+        .is_some_and(|rest| rest.contains(closer))
+}
+
+fn wikidot_upcoming_scored_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+    let mut probe = parser.clone();
+    if probe.step().is_err() {
         return false;
     }
-    let lowered = probe.full_text_lowered();
-    let rest = lowered.get(head_start..).unwrap_or("");
-    rest.contains("[[/ul]]") || rest.contains("[[/ol]]")
+    wikidot_scored_explicit_list_at_current(&probe)
 }
 
 fn upcoming_block_ends_with_single_bracket(parser: &Parser<'_, '_>) -> bool {

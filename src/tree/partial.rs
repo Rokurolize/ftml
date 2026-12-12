@@ -235,6 +235,7 @@ pub enum WikidotBlockCloseKind<'t> {
     },
     Align {
         head: usize,
+        crossed_blockquote: bool,
     },
     BibliographyCrossed {
         head: usize,
@@ -249,7 +250,7 @@ impl WikidotBlockCloseKind<'_> {
             | WikidotBlockCloseKind::Collapsible { head }
             | WikidotBlockCloseKind::CollapsibleCrossedBottom { head, .. }
             | WikidotBlockCloseKind::Note { head }
-            | WikidotBlockCloseKind::Align { head }
+            | WikidotBlockCloseKind::Align { head, .. }
             | WikidotBlockCloseKind::BibliographyCrossed { head, .. } => *head,
         }
     }
@@ -290,9 +291,13 @@ impl WikidotBlockCloseKind<'_> {
             WikidotBlockCloseKind::Note { head } => {
                 WikidotBlockCloseKind::Note { head: *head }
             }
-            WikidotBlockCloseKind::Align { head } => {
-                WikidotBlockCloseKind::Align { head: *head }
-            }
+            WikidotBlockCloseKind::Align {
+                head,
+                crossed_blockquote,
+            } => WikidotBlockCloseKind::Align {
+                head: *head,
+                crossed_blockquote: *crossed_blockquote,
+            },
             WikidotBlockCloseKind::BibliographyCrossed { head, frames } => {
                 WikidotBlockCloseKind::BibliographyCrossed {
                     head: *head,
@@ -308,7 +313,7 @@ impl WikidotBlockCloseKind<'_> {
             | WikidotBlockCloseKind::Collapsible { head }
             | WikidotBlockCloseKind::CollapsibleCrossedBottom { head, .. }
             | WikidotBlockCloseKind::Note { head }
-            | WikidotBlockCloseKind::Align { head }
+            | WikidotBlockCloseKind::Align { head, .. }
             | WikidotBlockCloseKind::BibliographyCrossed { head, .. } => *head,
         }
     }
@@ -337,7 +342,7 @@ pub enum PartialElement<'t> {
     /// the heading line opened.
     WikidotCollapsibleHeadingEnd,
 
-    InlineSizeOpen(Cow<'t, str>, Cow<'t, str>),
+    InlineSizeOpen(Cow<'t, str>, Cow<'t, str>, Option<usize>),
 
     InlineSizeClose(Cow<'t, str>),
 
@@ -448,10 +453,11 @@ impl PartialElement<'_> {
             PartialElement::WikidotCollapsibleHeadingEnd => {
                 PartialElement::WikidotCollapsibleHeadingEnd
             }
-            PartialElement::InlineSizeOpen(value, head) => {
+            PartialElement::InlineSizeOpen(value, head, empty_raw_units) => {
                 PartialElement::InlineSizeOpen(
                     Cow::Owned(value.to_string()),
                     Cow::Owned(head.to_string()),
+                    *empty_raw_units,
                 )
             }
             PartialElement::InlineSizeClose(source) => {
@@ -624,7 +630,7 @@ mod tests {
             assert_eq!(partial.to_owned(), partial);
         }
         for partial in [
-            PartialElement::InlineSizeOpen(cow!("font-size: larger;"), cow!("")),
+            PartialElement::InlineSizeOpen(cow!("font-size: larger;"), cow!(""), None),
             PartialElement::InlineSizeClose(cow!("[[/SiZe]]")),
             PartialElement::InlineSpanOpen(AttributeMap::new(), cow!(""), false),
             PartialElement::InlineSpanClose(cow!("[[/span]]")),

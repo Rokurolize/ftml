@@ -1517,6 +1517,20 @@ impl<'t> ParagraphStack<'t> {
 
     #[inline]
     pub(crate) fn mark_next_unwrapped_after_block(&mut self) {
+        if self.wikidot
+            && self.current.is_empty()
+            && matches!(
+                self.finished.last(),
+                Some(Element::Partial(PartialElement::WikidotBlockClose(
+                    WikidotBlockCloseKind::Align {
+                        crossed_blockquote: true,
+                        ..
+                    }
+                )))
+            )
+        {
+            return;
+        }
         self.current_run.unwrapped = true;
         self.current_run.unwrapped_after_block_line = true;
     }
@@ -4092,5 +4106,49 @@ mod tests {
             "<p>before</p><ul>\n<li>a</li>\n</ul>",
             "ctrl-i354-midline-ul-prose-eof",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr180_i400_blockquote_crossed_align_wraps_following_tail() {
+        let render = |source: &str| {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let tokens = crate::tokenize(source);
+            let (tree, _errors) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        for (src, want) in [
+            (
+                "> [[>]]\n> A\n\nB\n[[/>]]\nC",
+                "<blockquote><div style=\"text-align: right;\"><p>A</p></div></blockquote><p>B</p><p><br />\nC</p>",
+            ),
+            (
+                "> [[=]]\n> A\n\nB\n[[/=]]\nC",
+                "<blockquote><div style=\"text-align: center;\"><p>A</p></div></blockquote><p>B</p><p><br />\nC</p>",
+            ),
+            (
+                "> [[<]]\n> A\n\nB\n[[/<]]\nC",
+                "<blockquote><div style=\"text-align: left;\"><p>A</p></div></blockquote><p>B</p><p><br />\nC</p>",
+            ),
+            (
+                "> [[>]]\n> A\n\n[[/>]]\nC",
+                "<blockquote><div style=\"text-align: right;\"><p>A</p></div></blockquote><p><br />\nC</p>",
+            ),
+            (
+                "[[>]]\nA\n[[/>]]\nC",
+                "<div style=\"text-align: right;\"><p>A</p></div><br />\nC",
+            ),
+        ] {
+            assert_eq!(render(src), want, "input: {src:?}");
+        }
     }
 }

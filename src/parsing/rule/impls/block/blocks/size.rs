@@ -114,6 +114,117 @@ fn wikidot_size_closer_at(source: &str, start: usize) -> Option<usize> {
     wikidot_ascii_case_eq(source.as_bytes(), start, b"[[/size]]").then_some(start + 9)
 }
 
+fn wikidot_size_aligned_image_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("[[") else {
+        return false;
+    };
+    let rest = rest
+        .strip_prefix('f')
+        .or_else(|| rest.strip_prefix('F'))
+        .unwrap_or(rest);
+    let Some(rest) = rest
+        .strip_prefix('=')
+        .or_else(|| rest.strip_prefix('<'))
+        .or_else(|| rest.strip_prefix('>'))
+    else {
+        return false;
+    };
+    rest.len() > 5
+        && rest.as_bytes()[..5].eq_ignore_ascii_case(b"image")
+        && rest.as_bytes()[5].is_ascii_whitespace()
+}
+
+fn wikidot_size_horiz_line(line: &str) -> bool {
+    let trimmed = line.trim_end_matches([' ', '\t']);
+    trimmed.len() >= 4 && trimmed.bytes().all(|byte| byte == b'-')
+}
+
+fn wikidot_size_blockquote_line(line: &str) -> bool {
+    let rest = line.trim_start_matches('>');
+    rest.len() < line.len() && (rest.is_empty() || rest.starts_with(' '))
+}
+
+fn wikidot_size_block_boundary_line(line: &str) -> bool {
+    line.starts_with("= ")
+        || wikidot_size_horiz_line(line)
+        || wikidot_size_blockquote_line(line)
+        || wikidot_size_aligned_image_line(line)
+}
+
+fn wikidot_size_empty_raw_units(body: &str) -> Option<usize> {
+    if !body.contains("@@") {
+        return None;
+    }
+    let lines: Vec<&str> = body
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    let mut seen_visible = false;
+    let mut empty_raw_after_visible = false;
+    let mut visible_after_empty_raw = false;
+    let mut units_seen = 0usize;
+    let mut in_para = false;
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        let line = lines[idx];
+        let empty_raw_step = if line == "@@@@" {
+            Some(1usize)
+        } else if line == "@@" && lines.get(idx + 1) == Some(&"@@") {
+            Some(2usize)
+        } else {
+            None
+        };
+        if let Some(step) = empty_raw_step {
+            if seen_visible {
+                let mut next = idx + step;
+                while next < lines.len() && lines[next].trim().is_empty() {
+                    next += 1;
+                }
+                if next < lines.len() && wikidot_size_block_boundary_line(lines[next]) {
+                    return (units_seen > 0).then_some(units_seen);
+                }
+                empty_raw_after_visible = true;
+            }
+            idx += step;
+            continue;
+        }
+        if empty_raw_after_visible {
+            if line.trim().is_empty() && visible_after_empty_raw {
+                return (units_seen > 0).then_some(units_seen);
+            }
+            if wikidot_size_block_boundary_line(line) {
+                return (units_seen > 0).then_some(units_seen);
+            }
+        }
+        if line.trim().is_empty() {
+            in_para = false;
+        } else if wikidot_size_aligned_image_line(line) {
+            in_para = false;
+            units_seen += 1;
+            if empty_raw_after_visible {
+                visible_after_empty_raw = true;
+            }
+            seen_visible = true;
+        } else if line.starts_with("= ")
+            || wikidot_size_horiz_line(line)
+            || wikidot_size_blockquote_line(line)
+        {
+            in_para = false;
+        } else {
+            if !in_para {
+                units_seen += 1;
+                in_para = true;
+            }
+            if empty_raw_after_visible {
+                visible_after_empty_raw = true;
+            }
+            seen_visible = true;
+        }
+        idx += 1;
+    }
+    None
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WikidotSizeOpenerScan {
     block_end: Option<usize>,
@@ -461,6 +572,7 @@ fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<
         elements.push(Element::Partial(PartialElement::InlineSizeOpen(
             Cow::Borrowed(""),
             Cow::Borrowed(""),
+            None,
         )));
         elements.push(Element::Partial(PartialElement::InlineSizeClose(
             Cow::Borrowed(""),
@@ -578,9 +690,21 @@ fn parse_fn<'r, 't>(
         }
         parser.enter_wikidot_size_body();
         let leading_style = size.clone();
+        let empty_raw_units = parser
+            .wikidot_size_opener_scan(opener_start)
+            .block_end()
+            .and_then(|block_end| block_end.checked_sub(9))
+            .and_then(|closer_start| {
+                let source = parser.full_text().inner();
+                let body_start = parser.current().span.start;
+                source
+                    .get(body_start..closer_start)
+                    .and_then(wikidot_size_empty_raw_units)
+            });
         let size_open = Element::Partial(PartialElement::InlineSizeOpen(
             Cow::Owned(size),
             head_source,
+            empty_raw_units,
         ));
         let leading_break_separator = parser.current().token == Token::Whitespace
             && parser
@@ -1065,5 +1189,70 @@ mod tests {
                 "</div></div><span style=\"font-size:120%;\"><br /></span>",
             ),
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr59_and_62_size_empty_raw_boundaries() {
+        const S: &str = "<span style=\"font-size:120%;\">";
+        const IA: &str =
+            "<img src=\"https://example.com/a.jpg\" alt=\"a.jpg\" class=\"image\">";
+        const IB: &str =
+            "<img src=\"https://example.com/b.jpg\" alt=\"b.jpg\" class=\"image\">";
+        for (src, want) in [
+            (
+                "[[size 120%]]\nalpha\n----\nbeta\n[[/size]]",
+                format!("<p>{S}<br />\nalpha</span></p><hr><p>{S}beta<br /></span></p>"),
+            ),
+            (
+                "[[size 120%]]\nalpha\n@@@@\n----\nbeta\n[[/size]]",
+                format!("<p>{S}<br />\nalpha<br /></span></p><hr><p>beta<br /></p>"),
+            ),
+            (
+                "[[size 120%]]\nalpha\n@@\n@@\n----\nbeta\n[[/size]]",
+                format!("<p>{S}<br />\nalpha<br /></span></p><hr><p>beta<br /></p>"),
+            ),
+            (
+                "[[size 120%]]\nalpha\n@@@@\n> q\n[[/size]]",
+                format!(
+                    "<p>{S}<br />\nalpha<br /></span></p><blockquote><p>q</p></blockquote>"
+                ),
+            ),
+            (
+                "[[size 120%]]\nalpha\n@@\n@@\n> q\n[[/size]]",
+                format!(
+                    "<p>{S}<br />\nalpha<br /></span></p><blockquote><p>q</p></blockquote>"
+                ),
+            ),
+            (
+                "[[size 120%]]\n----\n[[image https://example.com/a.jpg]]\n@@@@\n[[=image https://example.com/b.jpg]]\n\n> q\n[[/size]]",
+                format!(
+                    "<hr>{S}{IA}<br /></span><div class=\"image-container aligncenter\">{IB}</div><blockquote><p>q</p></blockquote>"
+                ),
+            ),
+            (
+                "[[size 120%]]\n----\n[[image https://example.com/a.jpg]]\n[[=image https://example.com/b.jpg]]\n\n> q\n[[/size]]",
+                format!(
+                    "<hr>{S}{IA}</span><div class=\"image-container aligncenter\">{S}{IB}</span></div><blockquote><p>{S}q</span></p></blockquote>"
+                ),
+            ),
+            (
+                "[[size 120%]]\n----\n[[=image https://example.com/a.jpg]]\n@@@@\n[[image https://example.com/b.jpg]]\n\n> q\n[[/size]]",
+                format!(
+                    "<hr><div class=\"image-container aligncenter\">{S}{IA}</span></div>{S}<br />\n{IB}</span><blockquote><p>q</p></blockquote>"
+                ),
+            ),
+            (
+                "[[size 120%]]\np1\n@@\n@@\np2\n\np3\n[[/size]]",
+                format!("<p>{S}<br />\np1<br />\n<br />\np2</span></p><p>p3<br /></p>"),
+            ),
+            (
+                "[[size 120%]]\np1\n@@\np2\n\np3\n[[/size]]",
+                format!(
+                    "<p>{S}<br />\np1<br />\n@@<br />\np2</span></p><p>{S}p3<br /></span></p>"
+                ),
+            ),
+        ] {
+            assert_eq!(render_wikidot(src), want, "input: {src:?}");
+        }
     }
 }

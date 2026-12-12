@@ -154,9 +154,12 @@ fn parse_fn<'r, 't>(
         match arguments.get("link") {
             None => (None, None),
             Some(value) => {
-                let value = discard_wikidot_controls(value);
                 let (value, target) = split_wikidot_image_link_target(value)
                     .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
+                if value.starts_with(['\u{000b}', '\u{000c}', '\r', '\n']) {
+                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                }
+                let value = discard_wikidot_controls(value);
                 let link = parse_wikidot_image_link_target(value)
                     .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
                 (Some(link), target)
@@ -2229,5 +2232,42 @@ mod tests {
             assert!(errors.is_empty(), "{source:?}: {errors:#?}");
             assert_eq!(html, expected, "{source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_image_link_rejects_leading_newline_vt_and_ff() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        assert_eq!(
+            render("[[image a.jpg link=\"\rx\"]]"),
+            "<p>[[image a.jpg link=&quot;<br />\nx&quot;]]</p>",
+        );
+        assert_eq!(
+            render("[[image a.jpg link=\"\nx\"]]"),
+            "<p>[[image a.jpg link=&quot;<br />\nx&quot;]]</p>",
+        );
+        assert_eq!(
+            render("[[image a.jpg link=\"\u{000b}x\"]]"),
+            "<p>[[image a.jpg link=&quot;x&quot;]]</p>",
+        );
+        assert_eq!(
+            render("[[image a.jpg link=\"\u{000c}x\"]]"),
+            "<p>[[image a.jpg link=&quot;x&quot;]]</p>",
+        );
+        assert_eq!(
+            render("[[image a.jpg link=\" x\"]]"),
+            "<a href=\"/%20x\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></a>",
+        );
     }
 }

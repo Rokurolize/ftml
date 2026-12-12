@@ -341,6 +341,38 @@ where
         let line_end = source[start..]
             .find('\n')
             .map_or(source.len(), |offset| start + offset);
+
+        let mut block_parser = candidate.clone_with_rule(super::RULE_BLOCK);
+        block_parser.set_in_wikidot_definition_list_line(false);
+        if let Ok(parsed) = super::RULE_BLOCK.try_consume(&mut block_parser)
+            && block_parser.current().span.start <= line_end
+        {
+            let (elements, block_errors, _) = parsed.into();
+            let mut value_elements: Vec<Element<'t>> = elements.into_iter().collect();
+            while matches!(value_elements.last(), Some(Element::LineBreak)) {
+                value_elements.pop();
+            }
+            if value_elements
+                .iter()
+                .any(|element| matches!(element, Element::Table(_)))
+            {
+                let mut trial = block_parser.clone();
+                if let Some(tail) = take_same_line_definition(&mut trial, errors)? {
+                    errors.extend(block_errors);
+                    parser.update(&trial);
+                    parser.set_in_wikidot_definition_list_line(false);
+                    return Ok(Some(WikidotDefinitionBlock::Items(vec![
+                        DefinitionListItem {
+                            key_string: std::borrow::Cow::Borrowed(""),
+                            key_elements: Vec::new(),
+                            value_elements,
+                        },
+                        tail,
+                    ])));
+                }
+            }
+        }
+
         while candidate.current().span.start < line_end
             && candidate.current().token != Token::InputEnd
         {

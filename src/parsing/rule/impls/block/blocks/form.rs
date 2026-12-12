@@ -60,15 +60,53 @@ fn parse_fn<'r, 't>(
             .get(opener_start..owner_end)
             .unwrap_or("")
             .trim_end_matches([' ', '\t', '\r', '\n']);
+        let block_end = opener_start + block.len();
+        let embedded_codes: Vec<std::ops::Range<usize>> = if block
+            .as_bytes()
+            .windows(6)
+            .any(|window| window.eq_ignore_ascii_case(b"[[code"))
+        {
+            crate::wikidot_code::active_ranges(source)
+                .into_iter()
+                .filter(|range| range.start >= opener_start && range.end <= block_end)
+                .map(|range| (range.start - opener_start)..(range.end - opener_start))
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let mut elements = Vec::new();
-        for (index, line) in block.split('\n').enumerate() {
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            if index > 0 {
-                elements.push(Element::LineBreak);
+        if embedded_codes.is_empty() {
+            for (index, line) in block.split('\n').enumerate() {
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                if index > 0 {
+                    elements.push(Element::LineBreak);
+                }
+                if !line.is_empty() {
+                    elements.push(Element::Form(Cow::Borrowed(line)));
+                }
             }
-            if !line.is_empty() {
-                elements.push(Element::Form(Cow::Borrowed(line)));
+        } else {
+            let mut rewritten = String::with_capacity(block.len());
+            let mut cursor = 0usize;
+            for range in embedded_codes {
+                if range.start > cursor {
+                    rewritten.push_str(&block[cursor..range.start]);
+                }
+                rewritten.push_str("\n\n");
+                cursor = range.end;
+            }
+            if cursor < block.len() {
+                rewritten.push_str(&block[cursor..]);
+            }
+            for (index, line) in rewritten.split('\n').enumerate() {
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                if index > 0 {
+                    elements.push(Element::LineBreak);
+                }
+                if !line.is_empty() {
+                    elements.push(Element::Form(Cow::Owned(line.to_owned())));
+                }
             }
         }
 
@@ -151,6 +189,32 @@ mod tests {
         assert_eq!(
             render("[[form]]\n[[code]]\n[[/form]]\n**bold**\n[[/code]]"),
             "<p>[[form]]</p><div class=\"code\">\n<pre><code>[[/form]]\n**bold**</code></pre></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_form_replaces_embedded_code_blocks_with_blank_lines() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render(
+                "[[form]]\nfields:\n  a:\n    value: |\n[[code]]\n[[/form]]\n[[/code]]\n[[/form]]"
+            ),
+            "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">fields:</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;a:</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;&nbsp;&#32;value:&#32;|</span><br />\n<br />\n<br />\n<br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+        );
+        assert_eq!(
+            render(
+                "[[form]]\nfields:\n  a:\n    type: static\n    value: |\n[[code]]\n**x**\n[[/code]]\n[[/form]]"
+            ),
+            "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">fields:</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;a:</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;&nbsp;&#32;type:&#32;static</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;&nbsp;&#32;value:&#32;|</span><br />\n<br />\n<br />\n<br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
         );
     }
 }

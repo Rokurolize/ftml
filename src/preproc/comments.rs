@@ -515,6 +515,20 @@ fn seam_run_starts_definition_list(text: &str, start: usize) -> bool {
     colon == 0 || text.as_bytes()[colon - 1] == b'\n'
 }
 
+fn seam_run_starts_blockquote_line(text: &str, start: usize, end: usize) -> bool {
+    let bytes = text.as_bytes();
+    if start == 0 || bytes[start - 1] != b'>' {
+        return false;
+    }
+    if end < bytes.len() && bytes[end] != b'\n' {
+        return false;
+    }
+    let line_start = text[..start].rfind('\n').map_or(0, |newline| newline + 1);
+    bytes[line_start..start]
+        .iter()
+        .all(|&byte| matches!(byte, b'>' | b' ' | b'\t'))
+}
+
 fn collapse_comment_seams(output: &mut String, seams: &[usize]) {
     if seams.is_empty() {
         return;
@@ -537,6 +551,7 @@ fn collapse_comment_seams(output: &mut String, seams: &[usize]) {
                     .iter()
                     .any(|head| head.start <= start && index <= head.end)
                 && !seam_run_starts_definition_list(output, start)
+                && !seam_run_starts_blockquote_line(output, start, index)
             {
                 ranges.push(start..index);
             }
@@ -1742,5 +1757,36 @@ mod tests {
         ] {
             assert_eq!(render(source), expected, "{source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_blockquote_comment_with_trailing_space_preserves_break() {
+        let render = |input: &str| {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, crate::layout::Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        assert_eq!(
+            render("> [!----] \n> **"),
+            "<blockquote><p><br />\n**</p></blockquote>"
+        );
+        assert_eq!(
+            render("> [!----]\n> **"),
+            "<blockquote><p>**</p></blockquote>"
+        );
     }
 }

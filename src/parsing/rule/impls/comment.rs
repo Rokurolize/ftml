@@ -34,6 +34,17 @@ fn try_consume_fn<'r, 't>(
     debug!("Consuming tokens until end of comment");
 
     let opener_at_line_start = parser.start_of_line();
+    let opener_start = parser.current().span.start;
+    let indented_comment_only_lead = !opener_at_line_start && {
+        let source = parser.full_text().inner();
+        let line_start = source[..opener_start]
+            .rfind('\n')
+            .map_or(0, |newline| newline + 1);
+        opener_start > line_start
+            && source[line_start..opener_start]
+                .bytes()
+                .all(|byte| matches!(byte, b' ' | b'\t'))
+    };
     assert_step(parser, Token::LeftComment)?;
     let mut generated = Vec::<GeneratedInput>::new();
     let mut pending_iftags_swallows = Vec::<usize>::new();
@@ -130,6 +141,19 @@ fn try_consume_fn<'r, 't>(
                     if closer_start >= close_end {
                         parser.push_pending_iftags_end_swallow(closer_start);
                     }
+                }
+                if generated.is_empty()
+                    && parser.settings().layout.legacy()
+                    && indented_comment_only_lead
+                    && indented_comment_followed_by_table_or_deflist(parser)
+                {
+                    if parser.current().token == Token::Whitespace {
+                        parser.step()?;
+                    }
+                    if parser.current().token == Token::LineBreak {
+                        parser.step()?;
+                    }
+                    return ok!(false; Element::LineBreak);
                 }
                 return if generated.is_empty() && parser.settings().layout.legacy() {
                     ok!(Elements::None)
@@ -291,6 +315,31 @@ where
         closer_end,
         include_body,
     })
+}
+
+fn indented_comment_followed_by_table_or_deflist(parser: &Parser<'_, '_>) -> bool {
+    let mut probe = parser.clone();
+    if probe.current().token == Token::Whitespace && probe.step().is_err() {
+        return false;
+    }
+    if probe.current().token != Token::LineBreak {
+        return false;
+    }
+    if probe.step().is_err() {
+        return false;
+    }
+    let source = probe.full_text().inner();
+    let next_start = probe.current().span.start;
+    let rest = &source[next_start..];
+    let line_end = rest.find('\n').unwrap_or(rest.len());
+    let next_line = &rest[..line_end];
+    if next_line.starts_with("||") {
+        return true;
+    }
+    if let Some(after_colon) = next_line.strip_prefix(": ") {
+        return after_colon.contains(" : ");
+    }
+    false
 }
 
 #[cfg(test)]
@@ -529,6 +578,46 @@ mod tests {
         assert_eq!(
             render("[[=]]\nhi\n[[/=]]"),
             "<div style=\"text-align: center;\"><p>hi</p></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_indented_comment_separates_tables_and_deflists_with_bare_break() {
+        let render = |input: &str| {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, crate::layout::Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        assert_eq!(
+            render("|| a || b ||\n  [!-- c --]\n|| c || d ||"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render(": t1 : d1\n  [!-- c --]\n: t2 : d2"),
+            "<dl>\n<dt>t1</dt>\n<dd>d1</dd>\n</dl>\n<br />\n<dl>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render("line1\n  [!-- c --]\nline2"),
+            "<p>line1<br />\n<br />\nline2</p>",
+        );
+        assert_eq!(render("  [!-- c --]\nhello"), "<p><br />\nhello</p>",);
+        assert_eq!(
+            render("|| a || b ||\n[!-- c --]\n|| c || d ||"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>",
         );
     }
 }

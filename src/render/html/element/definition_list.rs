@@ -49,6 +49,30 @@ fn wikidot_term_renders_empty(elements: &[Element]) -> bool {
     elements.iter().all(wikidot_term_element_renders_empty)
 }
 
+fn wikidot_term_has_block_element(elements: &[Element]) -> bool {
+    elements.iter().any(|element| match element {
+        Element::Image {
+            alignment: Some(_), ..
+        }
+        | Element::Table(_)
+        | Element::List { .. }
+        | Element::DefinitionList(_)
+        | Element::Code(_)
+        | Element::HorizontalRule => true,
+        Element::Container(container) => {
+            matches!(
+                container.ctype(),
+                ContainerType::Div
+                    | ContainerType::Blockquote
+                    | ContainerType::Paragraph
+                    | ContainerType::Align(_)
+                    | ContainerType::Header(_)
+            ) || wikidot_term_has_block_element(container.elements())
+        }
+        _ => false,
+    })
+}
+
 pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem]) {
     debug!("Rendering definition list (length {})", items.len());
 
@@ -68,7 +92,11 @@ pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem
                 !key_elements.is_empty()
             };
             if render_term {
-                ctx.html().dt().contents(key_elements);
+                if ctx.layout().legacy() && wikidot_term_has_block_element(key_elements) {
+                    ctx.html().dd().contents(key_elements);
+                } else {
+                    ctx.html().dt().contents(key_elements);
+                }
                 if ctx.layout().legacy() {
                     ctx.push_raw('\n');
                 }
@@ -188,5 +216,41 @@ fn wikidot_definition_list_omits_empty_inline_markup_terms() {
     assert_eq!(
         render(": @@ @@ : def"),
         "<dl>\n<dt><span style=\"white-space: pre-wrap;\">&#32;</span></dt>\n<dd>def</dd>\n</dl>\n",
+    );
+}
+
+#[test]
+fn wikidot_definition_list_repairs_block_terms_to_dd() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let render = |source: &str| {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    assert_eq!(
+        render(": [[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]] : def"),
+        "<dl>\n<dd><table>\n<tr>\n<td>a</td>\n</tr>\n</table></dd>\n<dd>def</dd>\n</dl>\n",
+    );
+    assert_eq!(
+        render(": [[f<image http://example.com/a.png]] : def"),
+        "<dl>\n<dd><div class=\"image-container floatleft\"><img src=\"http://example.com/a.png\" alt=\"a.png\" class=\"image\"></div></dd>\n<dd>def</dd>\n</dl>\n",
+    );
+    assert_eq!(
+        render(": [[=image http://example.com/a.png]] : def"),
+        "<dl>\n<dd><div class=\"image-container aligncenter\"><img src=\"http://example.com/a.png\" alt=\"a.png\" class=\"image\"></div></dd>\n<dd>def</dd>\n</dl>\n",
+    );
+    assert_eq!(
+        render(": [[image http://example.com/a.png]] : def"),
+        "<dl>\n<dt><img src=\"http://example.com/a.png\" alt=\"a.png\" class=\"image\"></dt>\n<dd>def</dd>\n</dl>\n",
     );
 }

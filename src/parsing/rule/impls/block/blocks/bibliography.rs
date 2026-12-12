@@ -727,6 +727,44 @@ fn parse_fn<'r, 't>(
         }
     }
 
+    if wikidot_candidate {
+        let after_bib = parser.current().span.start;
+        if let Some(list_body) =
+            find_adjacent_preceding_scored_list_body(source, opener_start)
+        {
+            let mut list_seg =
+                crate::parsing::inline_format::split_wikidot_inline_marker_text(
+                    list_body,
+                );
+            let mut segments: Vec<&mut Vec<Element<'t>>> =
+                Vec::with_capacity(bibliography.slice().len() + 1);
+            segments.push(&mut list_seg);
+            for (_, els) in bibliography.slice_mut() {
+                segments.push(els);
+            }
+            crate::parsing::inline_format::normalize_wikidot_cross_segments(
+                &mut segments,
+            );
+        }
+        if let Some(list_body) =
+            find_adjacent_following_scored_list_body(source, after_bib)
+        {
+            let mut list_seg =
+                crate::parsing::inline_format::split_wikidot_inline_marker_text(
+                    list_body,
+                );
+            let mut segments: Vec<&mut Vec<Element<'t>>> =
+                Vec::with_capacity(bibliography.slice().len() + 1);
+            for (_, els) in bibliography.slice_mut() {
+                segments.push(els);
+            }
+            segments.push(&mut list_seg);
+            crate::parsing::inline_format::normalize_wikidot_cross_segments(
+                &mut segments,
+            );
+        }
+    }
+
     let index = parser.push_bibliography(bibliography);
     let block = Element::BibliographyBlock { index, title, hide };
     let frames = if wikidot_candidate {
@@ -748,6 +786,70 @@ fn parse_fn<'r, 't>(
         ],
         errors
     )
+}
+
+fn find_adjacent_following_scored_list_body(source: &str, after: usize) -> Option<&str> {
+    let rest = source.get(after..)?;
+    let trimmed = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    let after_open = trimmed.strip_prefix("[[")?;
+    let name_len = after_open
+        .bytes()
+        .take_while(|b| b.is_ascii_alphabetic() || *b == b'_')
+        .count();
+    let name = &after_open[..name_len];
+    let base = name.strip_suffix('_')?;
+    let close_tag = if base.eq_ignore_ascii_case("ul") {
+        "[[/ul]]"
+    } else if base.eq_ignore_ascii_case("ol") {
+        "[[/ol]]"
+    } else {
+        return None;
+    };
+    let next_byte = after_open.as_bytes().get(name_len).copied();
+    if !matches!(next_byte, Some(b']' | b' ' | b'\t')) {
+        return None;
+    }
+    let head_end = after_open.find("]]")?;
+    let body_start = head_end + 2;
+    let body_rest = &after_open[body_start..];
+    let close_pos = find_ascii_case_insensitive(body_rest, close_tag)?;
+    let body = &body_rest[..close_pos];
+    if body.contains("\n\n") {
+        return None;
+    }
+    Some(body)
+}
+
+fn find_adjacent_preceding_scored_list_body(source: &str, before: usize) -> Option<&str> {
+    let prefix = source.get(..before)?;
+    let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
+    let kind = if trimmed.len() >= 7
+        && trimmed[trimmed.len() - 7..].eq_ignore_ascii_case("[[/ul]]")
+    {
+        "ul"
+    } else if trimmed.len() >= 7
+        && trimmed[trimmed.len() - 7..].eq_ignore_ascii_case("[[/ol]]")
+    {
+        "ol"
+    } else {
+        return None;
+    };
+    let close_start = trimmed.len() - 7;
+    let before_close = &trimmed[..close_start];
+    let lower = before_close.to_ascii_lowercase();
+    let needle = format!("[[{kind}_");
+    let open_start = lower.rfind(&needle)?;
+    let after_name = lower.as_bytes().get(open_start + needle.len()).copied();
+    if !matches!(after_name, Some(b']' | b' ' | b'\t')) {
+        return None;
+    }
+    let head_end_rel = before_close[open_start..].find("]]")?;
+    let body_start = open_start + head_end_rel + 2;
+    let body = &before_close[body_start..];
+    if body.contains("\n\n") {
+        return None;
+    }
+    Some(body)
 }
 
 /// Live Bibitem (position 22) runs on the whole body text before the later line

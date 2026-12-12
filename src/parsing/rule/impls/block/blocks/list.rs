@@ -10892,4 +10892,112 @@ Alpha
             "case i501-var-bibcite-ul-scored: {bib:?}",
         );
     }
+
+    #[test]
+    fn wikidot_refcorr214_parity() {
+        const FN_REF: &str = "<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>";
+        const FN_HEAD: &str = "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.";
+        let fn_wrap =
+            |body: &str| format!("<p>x{FN_REF}</p>{FN_HEAD}\n{body}</div></div>");
+        let fn_wrap_inline =
+            |body: &str| format!("<p>x{FN_REF}</p>{FN_HEAD} {body}</div></div>");
+        let fnb_wrap =
+            |tail: &str| format!("<p>Lead{FN_REF}</p>{FN_HEAD} f</div></div>{tail}");
+
+        let cases: &[(&str, &str, String)] = &[
+            (
+                "i512-witness-ul-blank-tail",
+                "x[[footnote]]\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\ntail\n[[/footnote]]",
+                fn_wrap("<ul>\n<li>a</li>\n</ul><br />\ntail"),
+            ),
+            (
+                "i512-var-ol-blank-tail",
+                "x[[footnote]]\n[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n\ntail\n[[/footnote]]",
+                fn_wrap("<ol>\n<li>a</li>\n</ol><br />\ntail"),
+            ),
+            (
+                "i512-var-ul-blank-two-paras",
+                "x[[footnote]]\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\np1\n\np2\n[[/footnote]]",
+                fn_wrap("<ul>\n<li>a</li>\n</ul><br />\np1\n<p>p2</p>"),
+            ),
+            (
+                "i512-ctrl-ul-single-nl-tail",
+                "x[[footnote]]\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\ntail\n[[/footnote]]",
+                fn_wrap("<ul>\n<li>a</li>\n</ul>\ntail"),
+            ),
+            (
+                "i513-witness-footnote-strike-ul-scored",
+                "x[[footnote]]\n--open\n\n[[ul_]]\n[[li]]mid[[/li]]\n[[/ul]]\n\nclose--\n[[/footnote]]",
+                fn_wrap_inline("<span style=\"text-decoration: line-through;\">open</span>\n<ul>\n<li><span style=\"text-decoration: line-through;\">mid</span></li>\n</ul><span style=\"text-decoration: line-through;\">close</span>"),
+            ),
+            (
+                "i513-var-footnote-strike-ol-scored",
+                "x[[footnote]]\n--open\n\n[[ol_]]\n[[li]]mid[[/li]]\n[[/ol]]\n\nclose--\n[[/footnote]]",
+                fn_wrap_inline("<span style=\"text-decoration: line-through;\">open</span>\n<ol>\n<li><span style=\"text-decoration: line-through;\">mid</span></li>\n</ol><span style=\"text-decoration: line-through;\">close</span>"),
+            ),
+            (
+                "i513-var-root-strike-ul-scored",
+                "--open\n\n[[ul_]]\n[[li]]mid[[/li]]\n[[/ul]]\n\nclose--",
+                "<p><span style=\"text-decoration: line-through;\">open</span></p><ul>\n<li><span style=\"text-decoration: line-through;\">mid</span></li>\n</ul><span style=\"text-decoration: line-through;\">close</span>".to_string(),
+            ),
+            (
+                "i513-ctrl-footnote-strike-ul-unscored",
+                "x[[footnote]]\n--open\n\n[[ul]]\n[[li]]mid[[/li]]\n[[/ul]]\n\nclose--\n[[/footnote]]",
+                fn_wrap_inline("&#8212;open\n<ul>\n<li>mid</li>\n</ul><br />\nclose&#8212;"),
+            ),
+            (
+                "i514-witness-nonempty-fnb-spaces-ul-scored",
+                "Lead[[footnote]]f[[/footnote]]\n[[footnoteblock]]   \n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]",
+                fnb_wrap("<ul>\n<li>a</li>\n</ul>"),
+            ),
+            (
+                "i514-var-nonempty-fnb-tab-ol-scored",
+                "Lead[[footnote]]f[[/footnote]]\n[[footnoteblock]]\t\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]",
+                fnb_wrap("<ol>\n<li>a</li>\n</ol>"),
+            ),
+            (
+                "i514-ctrl-nonempty-fnb-spaces-ul-unscored",
+                "Lead[[footnote]]f[[/footnote]]\n[[footnoteblock]]   \n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                fnb_wrap("<br />\n<br />\n<ul>\n<li>a</li>\n</ul><br />\n"),
+            ),
+            (
+                "i515-witness-cell-lead-ul-scored",
+                "[[table]]\n[[row]]\n[[cell]]lead\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>lead<ul>\n<li>a</li>\n</ul></td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i515-var-cell-lead-ul-scored-blank-li",
+                "[[table]]\n[[row]]\n[[cell]]lead\n[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td><p>lead</p><ul>\n<li>a\n<p>b</p>\n</li>\n</ul></td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i515-var-hcell-lead-ol-scored",
+                "[[table]]\n[[row]]\n[[hcell]]lead\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n[[/hcell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<th>lead<ol>\n<li>a</li>\n</ol></th>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i515-ctrl-cell-lead-ul-unscored",
+                "[[table]]\n[[row]]\n[[cell]]lead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>lead<br />\n<ul>\n<li>a</li>\n</ul></td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i516-witness-cell-ul-p-strike-next-cell",
+                "[[table]]\n[[row]]\n[[cell]]\n[[ul_]]\n[[li]]a\n\nb--[[/li]]\n[[/ul]]\n[[/cell]]\n[[cell]]--c[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>\n<ul>\n<li>a\n<p>b&#8212;</p>\n</li>\n</ul>\n</td>\n<td>&#8212;c</td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i516-var-cell-ol-p-strike-next-cell-ol",
+                "[[table]]\n[[row]]\n[[cell]]\n[[ol]]\n[[li]]a\n\nb--[[/li]]\n[[/ol]]\n[[/cell]]\n[[cell]]\n[[ul_]]\n[[li]]--c[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>\n<ol>\n<li>a\n<p>b&#8212;</p>\n</li>\n</ol>\n</td>\n<td>\n<ul>\n<li>&#8212;c</li>\n</ul>\n</td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i516-ctrl-cell-plain-strike-next-cell",
+                "[[table]]\n[[row]]\n[[cell]]b--[[/cell]]\n[[cell]]--c[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>b</td>\n<td>c</td>\n</tr>\n</table>".to_string(),
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
 }

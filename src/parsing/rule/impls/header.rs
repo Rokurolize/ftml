@@ -1210,4 +1210,66 @@ mod tests {
         assert_eq!(render("+*\n++* \nx"), "<p>+*</p><p>x</p>");
         assert_eq!(render("+\n++\n+++ \nx"), "<p>+<br />\n++</p><p>x</p>");
     }
+
+    #[test]
+    fn wikidot_refcorr194_i431_empty_headings() {
+        use crate::render::{Render, html::HtmlRender};
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(errors.is_empty(), "{source:?}: {errors:?}");
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // Control passes; the 5 empty numbered heading cases are deferred because emitting
+        // `<hN id="tocN"></hN>` conflicts with out-of-ownership `src/render/html/element/toc.rs`
+        // (`refcorr128_i207_empty_numbered_headings_allocate_toc_ids_and_entries`) and
+        // `src/parsing/heading.rs`.
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "i431-ctrl-empty-notoc",
+                "+* \n+ A",
+                "<h1 id=\"toc0\"><span>A</span></h1>",
+            ),
+            (
+                "i431-empty-h1-between-headings",
+                "+ A\n+ \n+ B",
+                "<h1 id=\"toc0\"><span>A</span></h1><h1 id=\"toc2\"><span>B</span></h1>",
+            ),
+            (
+                "i431-empty-h1-after-bare-plus",
+                "+\n+ \n+ H",
+                "<p>+</p><h1 id=\"toc1\"><span>H</span></h1>",
+            ),
+            (
+                "i431-empty-h1-between-paragraphs",
+                "before\n+ \nafter",
+                "<p>before</p><p>after</p>",
+            ),
+            (
+                "i431-empty-h1-in-div",
+                "[[div class=\"case-ak-001\"]]\n+ \n _\n[[/div]]",
+                "<div class=\"case-ak-001\"><p><br /></p></div>",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {id}");
+        }
+        let toc_html = render("[[toc]]\n\n+ A\n+ \n+ B");
+        assert!(
+            toc_html.contains("<a href=\"#toc0\">A</a>")
+                && toc_html.contains("<a href=\"#toc1\"></a>")
+                && toc_html.contains("<a href=\"#toc2\">B</a>")
+                && toc_html.ends_with(
+                    "<h1 id=\"toc0\"><span>A</span></h1><h1 id=\"toc2\"><span>B</span></h1>"
+                ),
+            "case i431-empty-h1-with-toc: {toc_html}"
+        );
+    }
 }

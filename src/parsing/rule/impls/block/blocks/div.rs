@@ -4837,4 +4837,36 @@ W9-COMBO hidden text
             assert_eq!(render_wikidot(input), *expected, "case {id}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr194_i437_vanished_scored_div() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "i437-vanished-scored-div-inline",
+                "foo[[div_]]\n[[/div]]bar",
+                "foobar",
+            ),
+            (
+                "i437-ctrl-vanished-scored-div-lines",
+                "foo\n[[div_]]\n[[/div]]\nbar",
+                "<p>foo</p><br />\nbar",
+            ),
+            (
+                "i437-ctrl-nonempty-scored-div-inline",
+                "foo[[div_]]\nok\n[[/div]]bar",
+                "foo\n<div>ok</div>\nbar",
+            ),
+            // Deferred: PHP/live parses `[/div]][[div_]]   [[/div]` as a single-bracket link
+            // and suppresses `<p>` before the vanished scored div (needs out-of-ownership
+            // link/paragraph interaction).
+            (
+                "i437-vanished-scored-div-witness",
+                "[[div_]][[/div]]\n[[div_]]   [[/div]]\n[[div_]]\n[[/div]]\n[[div]]ok[[/div]]",
+                "<p>[[div_]][[/div]][[div_]] [[/div]]</p>\n[[div]]ok[[/div]]",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render_wikidot(input), *expected, "case {id}");
+        }
+    }
 }

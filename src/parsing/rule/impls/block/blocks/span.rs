@@ -1455,4 +1455,100 @@ mod tests {
             assert_eq!(render(source), expected, "{name}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr212_span_deflist_blockquote_collapsible_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i504-min-deflist-ml-span-next-deflist",
+                ": t1 : [[span_]]\na\n[[/span]]\n: t2 : d2",
+                "<dl>\n<dt>t1</dt>\n<dd><span>a</span>: t2 : d2</dd>\n</dl>\n",
+            ),
+            (
+                "i504-var-deflist-ml-span-attr-next-deflist",
+                ": t1 : [[span_ class=\"x\"]]\nline1\n[[/span]]\n: t2 : d2",
+                "<dl>\n<dt>t1</dt>\n<dd><span class=\"x\">line1</span>: t2 : d2</dd>\n</dl>\n",
+            ),
+            (
+                "i504-var-deflist-ml-span-blank-next-deflist",
+                ": t1 : [[span_]]\na\n[[/span]]\n\n: t2 : d2",
+                "<dl>\n<dt>t1</dt>\n<dd><span>a</span>: t2 : d2</dd>\n</dl>\n",
+            ),
+            (
+                "i504-ctrl-standalone-ml-span-next-deflist",
+                "[[span_]]\na\n[[/span]]\n: t2 : d2",
+                "<p><span>a</span>: t2 : d2</p>",
+            ),
+            (
+                "i506-min-plain-span-spaces-nl-scored-span",
+                "[[span]]a[[/span]]   \n[[span_]]b[[/span]]",
+                "<span>a</span> <span>b</span>",
+            ),
+            (
+                "i506-var-plain-span-single-space-nl-scored-span",
+                "[[span class=\"a\"]]p1[[/span]] \n[[span_ class=\"b\"]]p2[[/span]]",
+                "<span class=\"a\">p1</span> <span class=\"b\">p2</span>",
+            ),
+            (
+                "i506-var-plain-span-spaces-blank-scored-span",
+                "[[span]]a[[/span]]   \n\n[[span_]]b[[/span]]",
+                "<span>a</span> <span>b</span>",
+            ),
+            (
+                "i506-ctrl-plain-span-nl-scored-span",
+                "[[span]]a[[/span]]\n[[span_]]b[[/span]]",
+                "<span>a</span><br />\n<span>b</span>",
+            ),
+            (
+                "i506-ctrl-plain-span-blank-scored-span",
+                "[[span]]a[[/span]]\n\n[[span_]]b[[/span]]",
+                "<p><span>a</span></p><span>b</span>",
+            ),
+            (
+                "i508-min-note-deflist-span-bq-collapsible",
+                "[[note]]\n: Key : [[span_ class=\"val\"]]Value   [[/span]]\n> [[collapsible show=\"More\"]]\n> > nested quote @@[[/collapsible]]@@\n> [!-- indented --]\n> [[/collapsible]]\n[[/note]]",
+                "<div class=\"wiki-note\"><dl>\n<dt>Key</dt>\n<dd><span class=\"val\">Value</span></dd>\n</dl>\n<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">More</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\"><p>&gt; nested quote <span style=\"white-space: pre-wrap;\">[[/collapsible]]</span></p></div></div></div></div>",
+            ),
+            (
+                "i508-var-deflist-span-bq-collapsible",
+                ": Key : [[span_]]Value[[/span]]\n> [[collapsible show=\"Open\"]]\n> body\n> [[/collapsible]]",
+                "<dl>\n<dt>Key</dt>\n<dd><span>Value</span></dd>\n</dl>\n<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">Open</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\"><p>body</p></div></div></div>",
+            ),
+            (
+                "i508-var-deflist-span-bq-plain",
+                ": Key : [[span_]]Value[[/span]]\n> quoted line",
+                "<dl>\n<dt>Key</dt>\n<dd><span>Value</span></dd>\n</dl>\n<p>quoted line</p>",
+            ),
+            (
+                "i508-var-deflist-span-blank-bq-collapsible",
+                ": Key : [[span_]]Value[[/span]]\n\n> [[collapsible show=\"Open\"]]\n> body\n> [[/collapsible]]",
+                "<dl>\n<dt>Key</dt>\n<dd><span>Value</span></dd>\n</dl>\n<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">Open</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\"><p>body</p></div></div></div>",
+            ),
+            (
+                "i508-ctrl-note-deflist-plain-bq-collapsible",
+                "[[note]]\n: Key : Value\n> [[collapsible show=\"More\"]]\n> > nested quote @@[[/collapsible]]@@\n> [!-- indented --]\n> [[/collapsible]]\n[[/note]]",
+                "<div class=\"wiki-note\"><dl>\n<dt>Key</dt>\n<dd>Value</dd>\n</dl>\n<blockquote><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">More</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\"><p>&gt; nested quote <span style=\"white-space: pre-wrap;\">[[/collapsible]]</span></p></div></div></div></blockquote></div>",
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{name}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
+    }
 }

@@ -4349,6 +4349,15 @@ fn wikidot_list_scored_inline_unwraps_blockquote(
     let before_open = before_nl[..open_pos].trim_end_matches(['\r', '\n']);
     let list_line = before_open.rsplit('\n').next().unwrap_or(before_open);
     let trimmed = list_line.trim_start_matches([' ', '\t']);
+    // REFCORR212 (#508): a scored `[[span_]]...[[/span]]` ending a `: term : def`
+    // Deflist line before `\n+> ` also collapses its trailing break into the
+    // blockquote opener on live Wikidot so libtidy prunes `<blockquote>`.
+    if open_prefix == "[[span_"
+        && trimmed.starts_with(": ")
+        && trimmed[2..].contains(" :")
+    {
+        return true;
+    }
     let markers = trimmed
         .bytes()
         .take_while(|byte| matches!(byte, b'*' | b'#'))

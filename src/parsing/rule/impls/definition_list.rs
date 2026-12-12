@@ -1637,6 +1637,20 @@ fn wikidot_next_line_is_plain_deflist_prose(parser: &Parser<'_, '_>) -> bool {
 // REFCORR195 (#446): on a `: term : def` line ending with a scored `[[span_]]`,
 // a single-newline plain prose line joins into `<dd>` rather than starting a
 // separate paragraph, while blank lines, `: ` items, and block boundaries stop.
+// REFCORR212 (#504): a multiline scored `[[span_]]\n...\n[[/span]]` on a
+// `: term : ` line closes inside `<dd>` and also absorbs a following `: ` item
+// (even across a blank line) as literal continuation text.
+fn wikidot_scored_span_closes_before_blank_line(rest: &str) -> bool {
+    let lower = rest.to_ascii_lowercase();
+    let Some(close_pos) = lower.find("[[/span]]") else {
+        return false;
+    };
+    let before_close = &lower[..close_pos];
+    !before_close.contains("\n\n")
+        && !before_close.contains("\r\n\r\n")
+        && !before_close.contains("[[span")
+}
+
 fn absorb_wikidot_scored_span_prose_continuation<'r, 't>(
     parser: &mut Parser<'r, 't>,
     value_elements: &mut Vec<Element<'t>>,
@@ -1652,36 +1666,53 @@ where
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::InputEnd),
     ];
+    let mut absorbed_multiline_scored_span = false;
     if last.token == Token::LineBreak && has_unclosed_scored_span_open(value_elements) {
         let rest = &parser.full_text().inner()[parser.current().span.start..];
-        let trimmed = rest.trim_start_matches([' ', '\t']);
-        if trimmed
-            .as_bytes()
-            .get(..9)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[/span]]"))
-        {
-            parser.clear_start_of_line();
-            let step = collect_consume_keep_split(
-                parser,
-                RULE_DEFINITION_LIST,
-                &close,
-                &[],
-                None,
-            )?;
-            let (extra, next_last, extra_escape) = step.chain(errors, paragraph_safe);
-            value_elements.extend(extra);
-            if let Some(extra_escape) = extra_escape {
-                value_elements.extend(split_escape_layout(extra_escape).elements);
+        if wikidot_scored_span_closes_before_blank_line(rest) {
+            let mut span_body_lines = 0usize;
+            while last.token == Token::LineBreak
+                && has_unclosed_scored_span_open(value_elements)
+            {
+                let line_rest =
+                    &parser.full_text().inner()[parser.current().span.start..];
+                let next_is_span_close = line_rest
+                    .trim_start_matches([' ', '\t'])
+                    .as_bytes()
+                    .get(..9)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[/span]]"));
+                if span_body_lines > 0 && !next_is_span_close {
+                    value_elements.push(Element::LineBreak);
+                }
+                parser.clear_start_of_line();
+                let step = collect_consume_keep_split(
+                    parser,
+                    RULE_DEFINITION_LIST,
+                    &close,
+                    &[],
+                    None,
+                )?;
+                let (extra, next_last, extra_escape) = step.chain(errors, paragraph_safe);
+                value_elements.extend(extra);
+                if let Some(extra_escape) = extra_escape {
+                    value_elements.extend(split_escape_layout(extra_escape).elements);
+                }
+                last = next_last;
+                span_body_lines += 1;
             }
-            last = next_last;
+            if !has_unclosed_scored_span_open(value_elements) {
+                absorbed_multiline_scored_span = true;
+            }
         }
     }
-    if last.token == Token::LineBreak
+    if (last.token == Token::LineBreak
+        || (absorbed_multiline_scored_span && last.token == Token::ParagraphBreak))
         && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
             value_elements,
         )
         && !parser.full_text().inner()[..last.span.start].ends_with([' ', '\t'])
-        && wikidot_next_line_is_plain_deflist_prose(parser)
+        && (wikidot_next_line_is_plain_deflist_prose(parser)
+            || (absorbed_multiline_scored_span && starts_definition_item(parser)))
     {
         parser.clear_start_of_line();
         let step =

@@ -495,6 +495,18 @@ fn parse_fn<'r, 't>(
         if let Some((closer_start, closer_end)) = closer {
             if quoted {
                 elements.push(Element::Text(cow!(&source[closer_start..closer_end])));
+            } else if elements.iter().all(Element::paragraph_safe)
+                && source
+                    .get(opener_end..closer_start)
+                    .and_then(|body| body.strip_suffix('\n'))
+                    .is_some_and(|before| {
+                        !before.trim_end_matches([' ', '\t', '\r']).ends_with('\n')
+                    })
+            {
+                if !matches!(elements.last(), Some(Element::LineBreak)) {
+                    elements.push(Element::LineBreak);
+                }
+                elements.push(Element::Text(cow!(&source[closer_start..closer_end])));
             } else {
                 elements.push(Element::Container(Container::new(
                     ContainerType::Paragraph,
@@ -1618,5 +1630,25 @@ mod tests {
         let (outside_tree, _) = crate::parse(&outside_tok, &page_info, &settings).into();
         let outside_html = HtmlRender.render(&outside_tree, &page_info, &settings).body;
         assert_eq!(outside_html, "<p>:<br />\na : A</p>");
+    }
+
+    #[test]
+    fn wikidot_footnote_multiline_firstline_bibliography_keeps_inline_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source =
+            "[[footnote]]\n[[bibliography]]\nitemone\n[[/bibliography]]\n[[/footnote]]"
+                .to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            html.contains(
+                "[[bibliography]]<br />\nitemone<br />\n[[/bibliography]]</div>"
+            ),
+            "{html}",
+        );
     }
 }

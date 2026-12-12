@@ -38,6 +38,9 @@ pub(crate) fn repair_wikidot_collapsible_placement<'t>(
         visit_elements_mut(elements, flatten_nested_heading_label);
         visit_elements_mut(elements, unwrap_heading_collapsible_list_follower_spans);
     }
+    if has_collapsible && source_has_heading_collapsible(source) {
+        paragraph_heading_collapsible_continuation(elements);
+    }
     if has_collapsible {
         repair_footnote_shapes(elements, footnotes, has_footnote_block);
     }
@@ -608,9 +611,10 @@ fn source_has_quoted_nonempty_collapsible_tail(source: &str) -> bool {
             body = rest;
         }
         let lower = body.to_ascii_lowercase();
-        if !lower.starts_with("[[collapsible") {
+        let Some(open_start) = lower.find("[[collapsible") else {
             continue;
-        }
+        };
+        let lower = &lower[open_start..];
         let Some(open_close) = lower.find("]]") else {
             continue;
         };
@@ -859,6 +863,74 @@ fn unwrap_heading_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
         } else {
             index += 1;
         }
+    }
+}
+
+fn source_has_heading_collapsible(source: &str) -> bool {
+    normalized_lines(source).into_iter().any(|line| {
+        let (_, body) = quote_depth_and_body(&line);
+        let trimmed = body.trim_start();
+        let pluses = trimmed.bytes().take_while(|byte| *byte == b'+').count();
+        if !(1..=6).contains(&pluses) {
+            return false;
+        }
+        let mut rest = &trimmed[pluses..];
+        if let Some(after_star) = rest.strip_prefix('*') {
+            rest = after_star;
+        }
+        if !rest.starts_with([' ', '\t']) {
+            return false;
+        }
+        rest.to_ascii_lowercase().contains("[[collapsible")
+    })
+}
+
+fn paragraph_heading_collapsible_continuation<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut index = 1;
+    while index < elements.len() {
+        let follows_collapsible = match &elements[index - 1] {
+            Element::Collapsible { .. } => true,
+            Element::WikidotBlockFrame { attributes, .. } => attributes
+                .get()
+                .get("class")
+                .is_some_and(|class| class.as_ref().starts_with("collapsible-block")),
+            _ => false,
+        };
+        let convert = follows_collapsible
+            && matches!(
+                &elements[index],
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Span
+                        && container.attributes().get().is_empty()
+                        && matches!(container.elements().first(), Some(Element::LineBreak))
+                        && container.elements().len() > 1
+            );
+        if convert {
+            let Element::Container(mut span) = elements.remove(index) else {
+                unreachable!();
+            };
+            let children = span.elements_mut();
+            children.remove(0);
+            if matches!(children.first(), Some(Element::Text(text)) if text.starts_with('\n'))
+            {
+                let Some(Element::Text(text)) = children.first_mut() else {
+                    unreachable!();
+                };
+                text.to_mut().remove(0);
+                if text.is_empty() {
+                    children.remove(0);
+                }
+            }
+            elements.insert(
+                index,
+                Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    vec![Element::Container(span)],
+                    AttributeMap::new(),
+                )),
+            );
+        }
+        index += 1;
     }
 }
 
@@ -1248,6 +1320,36 @@ mod tests {
             explicit_span
                 .ends_with("<p><span>x</span></p><ul>\n<li><span>i</span></li>\n</ul>"),
             "{explicit_span}"
+        );
+    }
+
+    #[test]
+    fn quoted_prefixed_collapsible_keeps_inline_body_inside_content() {
+        let html = render_wikidot("> lead [[collapsible]]x[[/collapsible]] tail");
+        assert!(
+            html.contains("<div class=\"collapsible-block-content\"><p>x</p></div>"),
+            "{html}",
+        );
+        assert!(
+            html.ends_with("</div></div></div>\n tail</blockquote>"),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn heading_collapsible_blank_line_follower_wraps_without_leading_break() {
+        let empty_heading = render_wikidot("+ [[collapsible]][[/collapsible]]\n\nAFTER");
+        assert!(
+            empty_heading.ends_with("</div></div></div><p><span>AFTER</span></p>"),
+            "{empty_heading}",
+        );
+
+        let bottom_hide = render_wikidot(
+            "+ [[collapsible hideLocation=\"bottom\"]]x[[/collapsible]]\n\nAFTER",
+        );
+        assert!(
+            bottom_hide.ends_with("</div><p><span>AFTER</span></p>"),
+            "{bottom_hide}",
         );
     }
 }

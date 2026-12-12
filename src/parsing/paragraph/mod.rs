@@ -1134,6 +1134,8 @@ where
             if div_literal_recovered && !elements_contain_formed_block(&elements) {
                 stack.note_wikidot_div_literal_push();
             }
+            let single_line_break =
+                matches!(elements, Elements::Single(Element::LineBreak));
             if empty_quote_control && !paragraph_safe && elements.is_empty() {
                 stack.end_paragraph();
             } else {
@@ -1159,12 +1161,36 @@ where
                         stack.mark_wikidot_scored_explicit_list_lead();
                     }
                 }
-                if let Some(counts) = split_batch {
-                    let elements = match elements {
+                if let Some(mut counts) = split_batch {
+                    let mut elements = match elements {
                         Elements::Multiple(elements) => elements,
                         Elements::Single(element) => vec![element],
                         Elements::None => Vec::new(),
                     };
+                    let mut drop_blank_after_flat_list_collapsible = false;
+                    if parser.settings().layout.legacy()
+                        && matches!(elements.last(), Some(Element::LineBreak))
+                        && elements_start_with_list_collapsible_open(&elements)
+                    {
+                        let consumed_slice = parser
+                            .full_text()
+                            .inner()
+                            .get(rule_start..parser.current().span.start)
+                            .unwrap_or("");
+                        if slice_ends_with_blank_line(consumed_slice)
+                            || parser.current().token == Token::ParagraphBreak
+                        {
+                            elements.pop();
+                            if let Some(last) = counts.last_mut() {
+                                if last.0 > 1 {
+                                    last.0 -= 1;
+                                } else {
+                                    counts.pop();
+                                }
+                            }
+                            drop_blank_after_flat_list_collapsible = true;
+                        }
+                    }
                     let seam_bounded = batch_is_seam_bounded(&elements);
                     stack.arm_wikidot_seam_wrap_paragraph(&elements);
                     if stack.wikidot_shown_seam_keeps_post_list_break(&elements) {
@@ -1202,6 +1228,9 @@ where
                             push_element(&mut stack, element, element_safe, false);
                         }
                     }
+                    if drop_blank_after_flat_list_collapsible {
+                        stack.end_paragraph_at_break();
+                    }
                 } else if mixed_paragraph_ownership {
                     let Elements::Multiple(mut elements) = elements else {
                         unreachable!(
@@ -1217,6 +1246,23 @@ where
                     let toc_spaced_tail = parser.settings().layout.legacy()
                         && elements_contain_toc(&elements)
                         && wikidot_toc_spaced_tail(parser);
+                    let collapsible_consumed_blank_line = parser
+                        .settings()
+                        .layout
+                        .legacy()
+                        && !paragraph_safe
+                        && match &elements {
+                            Elements::Single(Element::Collapsible { .. }) => true,
+                            Elements::Multiple(items) => {
+                                matches!(items.last(), Some(Element::Collapsible { .. }))
+                            }
+                            _ => false,
+                        }
+                        && parser
+                            .full_text()
+                            .inner()
+                            .get(rule_start..parser.current().span.start)
+                            .is_some_and(slice_ends_with_blank_line);
                     let mut elements = elements;
                     if iftags_underscore_break_head
                         && paragraph_safe
@@ -1232,6 +1278,9 @@ where
                         paragraph_safe,
                         underscore_break_ahead,
                     );
+                    if collapsible_consumed_blank_line {
+                        stack.end_paragraph_at_break();
+                    }
                     if toc_spaced_tail {
                         stack.set_wikidot_toc_next_paragraph_leads_with_br(true);
                     }
@@ -1367,7 +1416,27 @@ where
                 stack.mark_wikidot_terminal_backslash();
             }
             if underscore_break_before_pre_break_line {
-                stack.mark_wikidot_underscore_break_before_pre_break_line();
+                let followed_by_pre_break_block = parser.settings().layout.legacy()
+                    && stack.paragraph_break_separated()
+                    && single_line_break
+                    && (matches!(parser.current().token, Token::Heading | Token::Quote)
+                        || (parser.current().token == Token::TripleDash
+                            && parser.current().slice.len() >= 4
+                            && parser.look_ahead(0).is_some_and(|token| {
+                                matches!(
+                                    token.token,
+                                    Token::LineBreak
+                                        | Token::ParagraphBreak
+                                        | Token::InputEnd
+                                )
+                            })));
+                if followed_by_pre_break_block {
+                    stack.push_element(Element::LineBreak, true);
+                    stack.mark_current_unwrapped();
+                    stack.end_paragraph();
+                } else {
+                    stack.mark_wikidot_underscore_break_before_pre_break_line();
+                }
             }
             if comment_started_line
                 && !stack.current_empty()
@@ -2592,13 +2661,41 @@ fn wikidot_iftags_head_followed_by_underscore_break(parser: &Parser<'_, '_>) -> 
     ) && trimmed.starts_with('_')
 }
 
+fn elements_start_with_list_collapsible_open(elements: &[Element<'_>]) -> bool {
+    let Some(Element::List { items, .. }) = elements.first() else {
+        return false;
+    };
+    items.iter().any(|item| match item {
+        crate::tree::ListItem::Elements { elements, .. } => {
+            elements.iter().any(|element| {
+                matches!(
+                    element,
+                    Element::Partial(crate::tree::PartialElement::WikidotBlockOpen(
+                        crate::tree::WikidotBlockShell::Collapsible { .. }
+                    ))
+                )
+            })
+        }
+        crate::tree::ListItem::SubList { .. } => false,
+    })
+}
+
+fn slice_ends_with_blank_line(slice: &str) -> bool {
+    slice
+        .strip_suffix('\n')
+        .is_some_and(|before| before.trim_end_matches([' ', '\t', '\r']).ends_with('\n'))
+}
+
 fn push_element<'t>(
     stack: &mut ParagraphStack<'t>,
     element: Element<'t>,
     paragraph_safe: bool,
     underscore_break: bool,
 ) {
-    if paragraph_safe && stack.wikidot_inline_residual_follows_collapsible() {
+    if paragraph_safe
+        && stack.wikidot_inline_residual_follows_collapsible()
+        && !stack.paragraph_break_separated()
+    {
         stack.mark_next_unwrapped_after_block();
     }
 
@@ -3148,6 +3245,58 @@ mod tests {
                 "[[size 120%]]\n\n[[ol_]]\n[[li]] \ny\n\na[[/li]]\n[[/ol]] [[/size]]",
             ),
             "<ol>\n<li><span style=\"font-size:120%;\"><br />\ny<br />\n<br /></span>\n<p><span style=\"font-size:120%;\">a</span></p>\n</li>\n</ol>",
+        );
+    }
+
+    #[test]
+    fn wikidot_underscore_break_after_blank_line_before_heading_emits_two_breaks() {
+        let root_notoc = render_wikidot("START\n\n _\n+* H1HEAD\n\nEND");
+        assert_eq!(
+            root_notoc,
+            "<p>START</p><br />\n<br />\n<h1><span>H1HEAD</span></h1><p>END</p>",
+        );
+
+        let root_toc = render_wikidot("START\n\n _\n+ H2HEAD\n\nEND");
+        assert_eq!(
+            root_toc,
+            "<p>START</p><br />\n<br />\n<h1 id=\"toc0\"><span>H2HEAD</span></h1><p>END</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_center_and_list_collapsible_blank_line_wraps_following_paragraph() {
+        let center_empty = render_wikidot("= [[collapsible]][[/collapsible]]\n\nAFTER");
+        assert!(
+            center_empty.ends_with("</div></div></div><p>AFTER</p>"),
+            "{center_empty}",
+        );
+
+        let center_nonempty =
+            render_wikidot("= [[collapsible]]x[[/collapsible]]\n\nAFTER");
+        assert!(
+            center_nonempty.ends_with("</div></div></div><p>AFTER</p>"),
+            "{center_nonempty}",
+        );
+
+        let center_tail =
+            render_wikidot("= lead [[collapsible]]x[[/collapsible]] tail\n\nAFTER");
+        assert!(
+            center_tail.ends_with("</div></div></div>\n tail<p>AFTER</p>"),
+            "{center_tail}",
+        );
+
+        let bullet_collapsible =
+            render_wikidot("* [[collapsible]][[/collapsible]]\n\nAFTER");
+        assert!(
+            bullet_collapsible.ends_with("</li>\n</ul><p>AFTER</p>"),
+            "{bullet_collapsible}",
+        );
+
+        let ordered_collapsible =
+            render_wikidot("# [[collapsible]]x[[/collapsible]]\n\nAFTER");
+        assert!(
+            ordered_collapsible.ends_with("<p>x</p><p>AFTER</p>"),
+            "{ordered_collapsible}",
         );
     }
 }

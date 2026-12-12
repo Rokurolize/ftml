@@ -231,6 +231,23 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                     elements.push(Element::LineBreak);
                 }
             }
+            if let Some((line, text)) = wikidot_footnote_trailing_center_line(body)
+                && wikidot_footnote_strip_trailing_text(&mut elements, line)
+            {
+                if matches!(elements.last(), Some(Element::LineBreak)) {
+                    elements.pop();
+                }
+                let mut attributes = AttributeMap::new();
+                assert!(attributes.insert(
+                    "style",
+                    cow!(crate::tree::Alignment::Center.wd_html_style())
+                ));
+                elements.push(Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    vec![Element::Text(cow!(text))],
+                    attributes,
+                )));
+            }
         }
     }
     if parser.settings().layout.legacy() {
@@ -673,6 +690,26 @@ fn wikidot_footnote_malformed_trailing_colon_line(body: &str) -> Option<(&str, b
         return None;
     }
     Some((line, blank_before))
+}
+
+fn wikidot_footnote_trailing_center_line(body: &str) -> Option<(&str, &str)> {
+    let trimmed = wikidot_footnote_trimmed_body(body);
+    let line_start = trimmed.rfind('\n').map_or(0, |index| index + 1);
+    if line_start == 0 {
+        return None;
+    }
+    let before = &trimmed[..line_start - 1];
+    if !before.lines().any(|line| !line.trim().is_empty()) {
+        return None;
+    }
+    let line = &trimmed[line_start..];
+    let rest = line
+        .strip_prefix("= ")
+        .or_else(|| line.strip_prefix("=\t"))?;
+    if rest.trim().is_empty() {
+        return None;
+    }
+    Some((line, rest))
 }
 
 fn wikidot_footnote_strip_malformed_empty_definition<'t>(
@@ -2577,6 +2614,37 @@ mod tests {
         assert!(
             notab_blank_scored_anchor.ends_with("</div></div><a href=\"#top\">top</a>"),
             "{notab_blank_scored_anchor}",
+        );
+    }
+
+    #[test]
+    fn wikidot_footnote_trailing_center_line_renders_centered_paragraph() {
+        let (after_newline_lead, errors) =
+            render_wikidot("[[footnote]]\nleadcl09\n= centerwordcl09[[/footnote]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            after_newline_lead.contains(
+                "1</a>. leadcl09\n<p style=\"text-align: center;\">centerwordcl09</p></div>"
+            ),
+            "{after_newline_lead}",
+        );
+
+        let (after_inline_lead, errors) =
+            render_wikidot("A[[footnote]]introbs06\n= centered[[/footnote]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            after_inline_lead.contains(
+                "1</a>. introbs06\n<p style=\"text-align: center;\">centered</p></div>"
+            ),
+            "{after_inline_lead}",
+        );
+
+        let (first_line_only, errors) =
+            render_wikidot("[[footnote]]\n= centered[[/footnote]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            !first_line_only.contains("text-align: center;"),
+            "{first_line_only}",
         );
     }
 }

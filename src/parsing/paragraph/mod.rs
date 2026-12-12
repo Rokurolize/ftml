@@ -984,7 +984,26 @@ where
                 parser.take_wikidot_underscore_break_before_pre_break_line();
             let mut consumed = consumed;
             let paragraph_split = consumed.paragraph_split.take();
-            let (mut elements, mut errors, paragraph_safe) = consumed.into();
+            let (mut elements, mut errors, mut paragraph_safe) = consumed.into();
+            if parser.settings().layout.legacy()
+                && let Elements::Single(Element::Partial(
+                    crate::tree::PartialElement::WikidotBlockClose(
+                        crate::tree::WikidotBlockCloseKind::Note { head },
+                    ),
+                )) = &elements
+                && wikidot_note_head_eaten_by_scored_anchor(
+                    parser.full_text().inner(),
+                    *head,
+                )
+            {
+                let after_start = parser.current().span.start;
+                if let Some(raw) = parser.full_text().inner().get(rule_start..after_start)
+                {
+                    elements =
+                        Elements::Single(Element::Text(std::borrow::Cow::Borrowed(raw)));
+                    paragraph_safe = true;
+                }
+            }
             // fr73: a stamped crossed-pair tail keeps the gap break before
             // the next explicit list (live renders one bare break before a
             // second list). Content between the stamp and that list ends
@@ -2012,6 +2031,76 @@ fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
 /// prose (rather than EOF or a block rule such as `----`), live Wikidot keeps
 /// the preceding prose wrapped in `<p>...</p>` while leaving the trailing prose
 /// bare.
+fn wikidot_note_head_eaten_by_scored_anchor(source: &str, opener_start: usize) -> bool {
+    let Some(rest) = source.get(opener_start..) else {
+        return false;
+    };
+    let Some(head) = rest.get(.."[[note]]".len()) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case("[[note]]") {
+        return false;
+    }
+    let after_head = &rest["[[note]]".len()..];
+    let Some(after_nl) = after_head
+        .strip_prefix("\r\n")
+        .or_else(|| after_head.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let Some(prefix) = after_nl.get(..5) else {
+        return false;
+    };
+    if !prefix[..4].eq_ignore_ascii_case("[[a_")
+        || !matches!(prefix.as_bytes()[4], b']' | b' ' | b'\t')
+    {
+        return false;
+    }
+    after_nl.to_ascii_lowercase().contains("[[/a]]")
+}
+
+fn wikidot_scored_explicit_list_span_end(text: &str) -> Option<usize> {
+    let head = text.get(..6)?;
+    if !(head[..5].eq_ignore_ascii_case("[[ul_")
+        || head[..5].eq_ignore_ascii_case("[[ol_"))
+    {
+        return None;
+    }
+    if !matches!(head.as_bytes()[5], b']' | b' ' | b'\t') {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut depth = 0usize;
+    let mut cursor = 0usize;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'['
+            && bytes.get(cursor + 1) == Some(&b'[')
+            && let Some(close_rel) = lower[cursor + 2..].find("]]")
+        {
+            let inner = lower[cursor + 2..cursor + 2 + close_rel].trim();
+            let word = inner.split_ascii_whitespace().next().unwrap_or("");
+            let after_tag = cursor + 2 + close_rel + 2;
+            let closing = word.starts_with('/');
+            let base = word.trim_start_matches('/').trim_end_matches('_');
+            if base == "ul" || base == "ol" {
+                if closing {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(after_tag);
+                    }
+                } else {
+                    depth += 1;
+                }
+            }
+            cursor = after_tag;
+            continue;
+        }
+        cursor += 1;
+    }
+    None
+}
+
 fn wikidot_scored_explicit_list_has_trailing_prose(
     full_text: &str,
     rule_start: usize,
@@ -2029,16 +2118,26 @@ fn wikidot_scored_explicit_list_has_trailing_prose(
         return false;
     }
 
-    let consumed = full_text.get(rule_start..after_start).unwrap_or("");
-    let rest = full_text.get(after_start..).unwrap_or("");
-    let consumed_trailing_nls =
-        consumed.bytes().rev().take_while(|&b| b == b'\n').count();
-    let rest_leading_nls = rest.bytes().take_while(|&b| b == b'\n').count();
-    let total_nls = consumed_trailing_nls + rest_leading_nls;
-    if !(1..=2).contains(&total_nls) {
-        return false;
-    }
-    let after_nl = &rest[rest_leading_nls..];
+    let mut cur_start = rule_start;
+    let mut cur_after = after_start;
+    let after_nl = loop {
+        let consumed = full_text.get(cur_start..cur_after).unwrap_or("");
+        let rest = full_text.get(cur_after..).unwrap_or("");
+        let consumed_trailing_nls =
+            consumed.bytes().rev().take_while(|&b| b == b'\n').count();
+        let rest_leading_nls = rest.bytes().take_while(|&b| b == b'\n').count();
+        let total_nls = consumed_trailing_nls + rest_leading_nls;
+        if !(1..=2).contains(&total_nls) {
+            return false;
+        }
+        let candidate = &rest[rest_leading_nls..];
+        if let Some(span_len) = wikidot_scored_explicit_list_span_end(candidate) {
+            cur_start = cur_after + rest_leading_nls;
+            cur_after = cur_start + span_len;
+            continue;
+        }
+        break candidate;
+    };
     let next_line = after_nl.split('\n').next().unwrap_or("");
     let next_line = next_line.strip_suffix('\r').unwrap_or(next_line);
     let trimmed = next_line.trim_end_matches([' ', '\t']);

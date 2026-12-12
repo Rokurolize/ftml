@@ -3046,9 +3046,9 @@ mod tests {
                     .to_owned(),
             ),
             (
-                "i493-inside-note-control-deferred-note-rs",
+                "i493-inside-note-control",
                 "[[note]]\n[[a_ href=\"#1\"]]a1[[/a]]\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n[[a_ href=\"#2\"]]a2[[/a]]\nAfter\n[[/note]]",
-                "<div class=\"wiki-note\"><p><a href=\"#1\">a1</a></p><ol>\n<li>x</li>\n</ol><a href=\"#2\">a2</a>After</div>"
+                "<p>[[note]]<a href=\"#1\">a1</a></p><ol>\n<li>x</li>\n</ol><a href=\"#2\">a2</a>After<br />\n[[/note]]"
                     .to_owned(),
             ),
             (

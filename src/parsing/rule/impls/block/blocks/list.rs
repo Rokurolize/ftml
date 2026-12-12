@@ -10655,6 +10655,16 @@ Alpha
                 ": a : b<ul>\n<li>x</li>\n</ul>",
             ),
             (
+                "i494-witness",
+                "Lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[ol_]]\n[[li]]b[[/li]]\n[[/ol]]\n\nTail",
+                "<p>Lead</p><ul>\n<li>a</li>\n</ul><ol>\n<li>b</li>\n</ol>\nTail",
+            ),
+            (
+                "i494-var-three-scored-lists",
+                "Lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[ol_]]\n[[li]]b[[/li]]\n[[/ol]]\n\n[[ul_]]\n[[li]]c[[/li]]\n[[/ul]]\n\nTail",
+                "<p>Lead</p><ul>\n<li>a</li>\n</ul><ol>\n<li>b</li>\n</ol><ul>\n<li>c</li>\n</ul>\nTail",
+            ),
+            (
                 "i494-ctrl-no-tail-eof",
                 "Lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[ol_]]\n[[li]]b[[/li]]\n[[/ol]]",
                 "Lead<ul>\n<li>a</li>\n</ul><ol>\n<li>b</li>\n</ol>",

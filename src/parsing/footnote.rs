@@ -1657,6 +1657,34 @@ fn find_first_unmatched_span_close_in_slice(
     None
 }
 
+fn element_contains_footnoteblock(element: &Element<'_>) -> bool {
+    match element {
+        Element::FootnoteBlock { .. } => true,
+        Element::Container(container) => container
+            .elements()
+            .iter()
+            .any(element_contains_footnoteblock),
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => {
+                elements.iter().any(element_contains_footnoteblock)
+            }
+            ListItem::SubList { element } => element_contains_footnoteblock(element),
+        }),
+        Element::Table(table) => table.rows.iter().any(|row| {
+            row.cells
+                .iter()
+                .any(|cell| cell.elements.iter().any(element_contains_footnoteblock))
+        }),
+        Element::Collapsible { elements, .. } | Element::Anchor { elements, .. } => {
+            elements.iter().any(element_contains_footnoteblock)
+        }
+        Element::TabView(tabs) => tabs
+            .iter()
+            .any(|tab| tab.elements().iter().any(element_contains_footnoteblock)),
+        _ => false,
+    }
+}
+
 /// Pair unclosed `[[span]]` openers inside footnotes with trailing unmatched
 /// `[[/span]]` closers appearing after `[[footnoteblock]]`, mirroring live
 /// Wikidot where `Footnoteblock` splices footnote bodies before `Span` runs.
@@ -1671,10 +1699,7 @@ pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
     if unclosed.is_empty() {
         return;
     }
-    let Some(fnb_idx) = elements
-        .iter()
-        .position(|element| matches!(element, Element::FootnoteBlock { .. }))
-    else {
+    let Some(fnb_idx) = elements.iter().position(element_contains_footnoteblock) else {
         return;
     };
 
@@ -1693,11 +1718,23 @@ pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
                 idx += 1;
             }
             Element::Partial(PartialElement::InlineSpanClose(_)) => {
-                let (footnote_idx, _attrs) = unclosed.pop().unwrap();
+                let (footnote_idx, attrs) = unclosed.pop().unwrap();
                 footnotes[footnote_idx].push(Element::Partial(
                     PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
                 ));
-                elements.remove(idx);
+                if idx == fnb_idx + 1 {
+                    elements.remove(idx);
+                } else {
+                    elements.insert(
+                        fnb_idx + 1,
+                        Element::Partial(PartialElement::InlineSpanOpen(
+                            attrs,
+                            Cow::Borrowed(""),
+                            false,
+                        )),
+                    );
+                    idx += 2;
+                }
             }
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph =>
@@ -1710,13 +1747,13 @@ pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
                     footnotes[footnote_idx].push(Element::Partial(
                         PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
                     ));
-                    if close_pos == 0 {
+                    if idx == fnb_idx + 1 && close_pos == 0 {
                         container.elements_mut().remove(0);
                         if container.elements().is_empty() {
                             elements.remove(idx);
                             continue;
                         }
-                    } else {
+                    } else if idx == fnb_idx + 1 {
                         container.elements_mut().insert(
                             0,
                             Element::Partial(PartialElement::InlineSpanOpen(
@@ -1725,6 +1762,16 @@ pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
                                 false,
                             )),
                         );
+                    } else {
+                        elements.insert(
+                            fnb_idx + 1,
+                            Element::Partial(PartialElement::InlineSpanOpen(
+                                attrs,
+                                Cow::Borrowed(""),
+                                false,
+                            )),
+                        );
+                        idx += 1;
                     }
                     continue;
                 }
@@ -1931,5 +1978,39 @@ mod tests {
                 && no_fnb.contains("[[span class=&quot;b&quot;]]note"),
             "{no_fnb}"
         );
+    }
+
+    /// Refcorr102 (`c01`/`c02`): `[[footnoteblock]]` inside `[[div]]` and intervening `[[=]]` blocks.
+    #[test]
+    fn wikidot_refcorr102_footnote_trailing_span_across_div_and_align() {
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            use crate::render::Render;
+            crate::preprocess(&mut text);
+            let tokens = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+        for source in [
+            "[[div]]\n[[footnoteblock]]\n[[/div]]\n\n[[=]]\nA\n[[/=]]\n\n[[=]]\n> B\n[[/=]]\n\nx[[footnote]][[span]]f[[/footnote]]\n[[/span]]",
+            "[[footnoteblock]]\n\n[[=]]\nA\n[[/=]]\n\n[[=]]\n> B\n[[/=]]\n\nx[[footnote]][[span]]f[[/footnote]]\n[[/span]]",
+        ] {
+            let html = render(source);
+            assert!(html.contains("1</a>. <span>f</span>"), "{html}");
+            assert!(html.contains("<p><span>A</span></p>"), "{html}");
+            assert!(
+                html.contains("<blockquote><p><span>B</span></p></blockquote>"),
+                "{html}"
+            );
+            assert!(html.contains("<p><span>x<sup"), "{html}");
+            assert!(!html.contains("[[/span]]"), "{html}");
+        }
     }
 }

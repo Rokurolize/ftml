@@ -30,22 +30,12 @@ pub fn render_form_line(ctx: &mut HtmlContext, text: &str) {
         Layout::Wikidot => {
             let mut escaped = String::new();
             escape_wikidot_raw(&mut escaped, text);
-            let mut rest = escaped.as_str();
-            let mut prefix = String::new();
-            while let Some(remainder) = rest.strip_prefix("&#32;&#32;") {
-                prefix.push_str("&nbsp;&#32;");
-                rest = remainder;
-            }
-            if let Some(remainder) = rest.strip_prefix("&#32;") {
-                prefix.push_str("&#32;");
-                rest = remainder;
-            }
+            let formatted = escaped.replace("&#32;&#32;", "&nbsp;&#32;");
             ctx.html()
                 .span()
                 .attr(attr!("style" => "white-space: pre-wrap;"))
                 .inner(|ctx| {
-                    ctx.push_raw_str(&prefix);
-                    ctx.push_raw_str(rest);
+                    ctx.push_raw_str(&formatted);
                 });
         }
         Layout::Wikijump => {
@@ -1136,5 +1126,45 @@ mod tests {
             Some(&unnormalized),
         );
         assert!(!html.contains("wj-code-link"), "{html}");
+    }
+
+    /// Refcorr183 (#409): consecutive spaces anywhere in `[[form]]` lines emit `&nbsp;&#32;`.
+    #[test]
+    fn wikidot_refcorr183_form_non_leading_consecutive_spaces() {
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess(&mut text);
+            let tokens = crate::tokenize(&text);
+            let page = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                Layout::Wikidot,
+            );
+            let (tree, _) = crate::parse(&tokens, &page, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page, &settings)
+                .body
+        };
+        for (source, expected) in [
+            (
+                "[[form]]\na:  b   c\n[[/form]]",
+                "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">a:&nbsp;&#32;b&nbsp;&#32;&#32;c</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+            ),
+            (
+                "[[form]]  \nx: 1\n[[/form]]",
+                "<p><span style=\"white-space: pre-wrap;\">[[form]]&nbsp;&#32;</span><br />\n<span style=\"white-space: pre-wrap;\">x:&#32;1</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+            ),
+            (
+                "[[form]]\na:    b     c   \n[[/form]]",
+                "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">a:&nbsp;&#32;&nbsp;&#32;b&nbsp;&#32;&nbsp;&#32;&#32;c&nbsp;&#32;&#32;</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+            ),
+            (
+                "[[form]]\n  a: 1\n   b: 2\n    c: 3\n[[/form]]",
+                "<p><span style=\"white-space: pre-wrap;\">[[form]]</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;a:&#32;1</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;&#32;b:&#32;2</span><br />\n<span style=\"white-space: pre-wrap;\">&nbsp;&#32;&nbsp;&#32;c:&#32;3</span><br />\n<span style=\"white-space: pre-wrap;\">[[/form]]</span></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
     }
 }

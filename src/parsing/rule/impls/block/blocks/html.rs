@@ -196,7 +196,7 @@ fn parse_fn<'r, 't>(
         && source[..opener_start].ends_with('\n');
     let inline_boundary = legacy_own_line
         && !html.is_empty()
-        && (html.contains("[[/")
+        && (wikidot_html_contains_non_iftags_closer(&html)
             || wikidot_preceding_line_opens_inline_scope(source, opener_start));
     if inline_boundary {
         attributes.insert_raw(
@@ -313,6 +313,19 @@ fn substitute_wikidot_code_in_html<'t>(
         parser.push_code_block(block);
     }
     (Cow::Owned(output), offsets)
+}
+
+fn wikidot_html_contains_non_iftags_closer(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("[[/") {
+        let after = &rest[pos + 3..];
+        if !after.starts_with("iftags") {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) -> bool {
@@ -1103,5 +1116,29 @@ mod tests {
             let html = render(source);
             assert!(html.contains(expected_attr), "{source}: {html}");
         }
+    }
+
+    /// Refcorr113 (`an2_p2_html_block_cross_hide`): `[[/iftags]]` inside `[[html]]` does not trigger inline boundary.
+    #[test]
+    fn wikidot_refcorr113_html_block_cross_iftags_splits_paragraph() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess(&mut text);
+            let tokens = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+        let html =
+            render("[[iftags +missing]]pre\n[[html]]\nin1[[/iftags]]in2\n[[/html]]");
+        assert!(
+            html.starts_with("<p>[[iftags +missing]]pre</p><p><iframe "),
+            "{html}",
+        );
+        let ctrl = render("[[div]]\n[[html]][[/div]][[/html]]");
+        assert!(ctrl.starts_with("<p>[[div]]<br />\n<iframe "), "{ctrl}");
     }
 }

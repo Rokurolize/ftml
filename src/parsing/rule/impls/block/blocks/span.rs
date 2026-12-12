@@ -1551,4 +1551,100 @@ mod tests {
         }
         assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
     }
+
+    #[test]
+    fn wikidot_refcorr215_span_deflist_comments_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i521-min-deflist-two-items",
+                ": [[span_ class=\"x\"]]t1[[/span]] : [[span_ class=\"y\"]]d1[[/span]]\n: t2 : d2",
+                "<dl>\n<dt><span class=\"x\">t1</span></dt>\n<dd><span class=\"y\">d1</span>: t2 : d2</dd>\n</dl>\n",
+            ),
+            (
+                "i521-min-deflist-then-para",
+                ": [[span_ class=\"x\"]]t1[[/span]] : [[span_ class=\"y\"]]d1[[/span]]\n\nafter",
+                "<dl>\n<dt><span class=\"x\">t1</span></dt>\n<dd><span class=\"y\">d1</span>after</dd>\n</dl>\n",
+            ),
+            (
+                "i521-var-deflist-blank-divalign",
+                ": t2 : [[span_]]b[[/span]]\n\n[[>]]\nright\n[[/>]]",
+                "<dl>\n<dt>t2</dt>\n<dd><span>b</span>[[&gt;]]</dd>\n</dl>\n<p>right<br />\n[[/&gt;]]</p>",
+            ),
+            (
+                "i521-var-deflist-adjacent-spans",
+                ": t1 : [[span_]]a[[/span]][[span_]]b[[/span]]\n: t2 : d2",
+                "<dl>\n<dt>t1</dt>\n<dd><span>a</span><span>b</span>: t2 : d2</dd>\n</dl>\n",
+            ),
+            (
+                "i521-var-deflist-eof",
+                ": [[span_ class=\"x\"]]term[[/span]] : [[span_ class=\"y\"]]def[[/span]]",
+                ": <span class=\"x\">term</span> : <span class=\"y\">def</span>",
+            ),
+            (
+                "i521-ctrl-deflist-trail-space",
+                ": t1 : [[span_]]a[[/span]] \n: t2 : d2",
+                "<dl>\n<dt>t1</dt>\n<dd><span>a</span></dd>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n",
+            ),
+            (
+                "i522-min-scored-span-spaces-nl-scored-span",
+                "[[span_]]c[[/span]]   \n[[span_]]d[[/span]]",
+                "<span>c</span> <span>d</span>",
+            ),
+            (
+                "i522-min-scored-span-spaces-blank-scored-span",
+                "[[span_]]e[[/span]]   \n\n[[span_]]f[[/span]]",
+                "<span>e</span> <span>f</span>",
+            ),
+            (
+                "i522-var-scored-span-single-space-nl-scored-span",
+                "[[span_ class=\"a\"]]x[[/span]] \n[[span_ class=\"b\"]]y[[/span]]",
+                "<span class=\"a\">x</span> <span class=\"b\">y</span>",
+            ),
+            (
+                "i522-ctrl-scored-span-spaces-nl-text",
+                "[[span_]]c[[/span]]   \nd",
+                "<p><span>c</span><br />\nd</p>",
+            ),
+            (
+                "i518-min-scored-span-indented-comments-both",
+                "[[span_]]\n   [!-- in s --]\ns\n   [!-- end s --]\n[[/span]]",
+                "<span>s</span>",
+            ),
+            (
+                "i518-var-scored-span-indented-comment-lead",
+                "[[span_ class=\"s\"]]\n   [!-- lead --]\nbody\n[[/span]]",
+                "<span class=\"s\">body</span>",
+            ),
+            (
+                "i518-var-scored-span-indented-comment-trail",
+                "[[span_ class=\"s\"]]\nbody\n   [!-- trail --]\n[[/span]]",
+                "<span class=\"s\">body</span>",
+            ),
+            (
+                "i518-ctrl-plain-span-indented-comment",
+                "[[span]]\n   [!-- in plain --]\ns\n[[/span]]",
+                "<p><span><br />\n<br />\ns<br /></span></p>",
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{name}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
+    }
 }

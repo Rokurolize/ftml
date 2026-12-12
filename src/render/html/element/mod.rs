@@ -147,6 +147,8 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                         Some(Element::Container(container))
                             if container.ctype() == ContainerType::Paragraph
                     );
+                let prev_is_collapsible =
+                    legacy && matches!(prev_element, Some(Element::Collapsible { .. }));
                 let mut run_end = index;
                 while matches!(elements.get(run_end + 1), Some(Element::Text(_))) {
                     run_end += 1;
@@ -181,7 +183,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     } else {
                         ctx.push_escaped_text(&run);
                     }
-                } else if prev_is_paragraph {
+                } else if prev_is_paragraph || prev_is_collapsible {
                     ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
                 } else {
                     ctx.push_escaped_text(&run);
@@ -354,11 +356,56 @@ tail",
 </ul><p>x</p>
 <strong>tail</strong>",
         ),
+        (
+            "center-quote-03-plain-tail",
+            "= lead [[collapsible]]x[[/collapsible]] tail",
+            "<div class=\"collapsible-block-content\"><p>x</p></div></div></div>\ntail",
+        ),
+        (
+            "center-quote-03-bold-tail",
+            "= lead [[collapsible]]x[[/collapsible]] **tail**",
+            "<div class=\"collapsible-block-content\"><p>x</p></div></div></div>\n<strong>tail</strong>",
+        ),
+        (
+            "center-quote-08-plain-tail",
+            "> lead [[collapsible]]x[[/collapsible]] tail",
+            "<div class=\"collapsible-block-content\"><p>x</p></div></div></div>\ntail</blockquote>",
+        ),
+        (
+            "center-quote-08-bold-tail",
+            "> lead [[collapsible]]x[[/collapsible]] **tail**",
+            "<div class=\"collapsible-block-content\"><p>x</p></div></div></div>\n<strong>tail</strong></blockquote>",
+        ),
     ];
 
     for (case_id, input, suffix) in cases {
         let html = render(input);
         assert!(html.ends_with(suffix), "case {case_id}: {html:?}");
+    }
+    for (case_id, input, prefix) in [
+        (
+            "center-quote-08-lead-newline",
+            "> lead [[collapsible]]x[[/collapsible]] tail",
+            "<blockquote>lead\n<div class=\"collapsible-block\">",
+        ),
+        (
+            "center-quote-08-bold-lead-newline",
+            "> lead [[collapsible]]x[[/collapsible]] **tail**",
+            "<blockquote>lead\n<div class=\"collapsible-block\">",
+        ),
+        (
+            "center-quote-02-control",
+            "= [[collapsible]]x[[/collapsible]]",
+            "<p style=\"text-align: center;\"></p><div class=\"collapsible-block\">",
+        ),
+        (
+            "center-quote-07-control",
+            "> [[collapsible]]x[[/collapsible]]",
+            "<blockquote><div class=\"collapsible-block\">",
+        ),
+    ] {
+        let html = render(input);
+        assert!(html.starts_with(prefix), "case {case_id}: {html:?}");
     }
 }
 

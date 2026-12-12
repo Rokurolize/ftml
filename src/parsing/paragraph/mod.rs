@@ -3766,7 +3766,7 @@ mod tests {
         let center_tail =
             render_wikidot("= lead [[collapsible]]x[[/collapsible]] tail\n\nAFTER");
         assert!(
-            center_tail.ends_with("</div></div></div>\n tail<p>AFTER</p>"),
+            center_tail.ends_with("</div></div></div>\ntail<p>AFTER</p>"),
             "{center_tail}",
         );
 

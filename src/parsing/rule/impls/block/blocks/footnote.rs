@@ -1862,6 +1862,18 @@ fn parse_footnote_block<'r, 't>(
     let trailing_ws_newline = parser.settings().layout.legacy()
         && !inline_suffix
         && wikidot_footnote_block_has_trailing_ws_before_newline(parser, opener_start);
+    let empty_mid_doc_trailing_ws = trailing_ws_newline
+        && !inline_prefix
+        && !wikidot_footnote_block_preceded_by_bof_or_blank_line(parser, opener_start)
+        && parser.footnote_count() == 0
+        && !wikidot_source_has_footnote_after(parser.full_text().inner(), opener_start);
+    let empty_mid_doc_followed_by_blank_or_heading = empty_mid_doc_trailing_ws
+        && wikidot_footnote_block_trailing_ws_followed_by_blank_or_heading(
+            parser,
+            opener_start,
+        );
+    let empty_mid_doc_after_block = empty_mid_doc_trailing_ws
+        && wikidot_footnote_block_preceded_by_block_line(parser, opener_start);
 
     parser.set_footnote_block();
 
@@ -1875,7 +1887,19 @@ fn parse_footnote_block<'r, 't>(
     };
     let row_tails = parser.footnote_row_tails_flat();
     if row_tails.is_empty() {
-        ok!(inline_prose; element)
+        if empty_mid_doc_trailing_ws {
+            if empty_mid_doc_after_block {
+                ok!(false; vec![element, Element::LineBreak])
+            } else {
+                let mut output = vec![Element::LineBreak, element];
+                if !empty_mid_doc_followed_by_blank_or_heading {
+                    output.push(Element::LineBreak);
+                }
+                ok!(true; output)
+            }
+        } else {
+            ok!(inline_prose; element)
+        }
     } else {
         let mut output = vec![element];
         output.extend(row_tails);
@@ -2013,6 +2037,97 @@ fn wikidot_footnote_block_has_trailing_ws_before_newline(
     !after_nl
         .trim_start_matches([' ', '\t', '\r', '\n'])
         .is_empty()
+}
+
+fn wikidot_footnote_block_trailing_ws_followed_by_blank_or_heading(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let Some(rel_end) = source[opener_start..].find("]]") else {
+        return false;
+    };
+    let after = &source[opener_start + rel_end + 2..];
+    let ws_len = after
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    let rest = &after[ws_len..];
+    let after_nl = if let Some(rest) = rest.strip_prefix("\r\n") {
+        rest
+    } else if let Some(rest) = rest.strip_prefix('\n') {
+        rest
+    } else {
+        return false;
+    };
+    let next_line_end = after_nl.find('\n').unwrap_or(after_nl.len());
+    let next_line = after_nl[..next_line_end].trim_matches([' ', '\t', '\r']);
+    if next_line.is_empty() {
+        return true;
+    }
+    let plus_count = next_line.bytes().take_while(|&b| b == b'+').count();
+    if (1..=6).contains(&plus_count) {
+        let after_plus = &next_line[plus_count..];
+        let after_star = after_plus.strip_prefix('*').unwrap_or(after_plus);
+        if after_star.starts_with([' ', '\t']) {
+            return true;
+        }
+    }
+    false
+}
+
+fn wikidot_footnote_block_preceded_by_block_line(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let before = &source[..opener_start.min(source.len())];
+    let Some(nl) = before.rfind('\n') else {
+        return false;
+    };
+    let before_nl = before[..nl].strip_suffix('\r').unwrap_or(&before[..nl]);
+    let prev_line_start = before_nl.rfind('\n').map_or(0, |index| index + 1);
+    let prev_line = before_nl[prev_line_start..].trim();
+    (prev_line.starts_with("[[/") && prev_line.ends_with("]]"))
+        || prev_line.starts_with("----")
+        || (prev_line.starts_with('+')
+            && prev_line.trim_start_matches('+').starts_with([' ', '\t']))
+}
+
+fn wikidot_footnote_block_preceded_by_bof_or_blank_line(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let before = &source[..opener_start.min(source.len())];
+    let Some(nl) = before.rfind('\n') else {
+        return true;
+    };
+    let before_nl = before[..nl].strip_suffix('\r').unwrap_or(&before[..nl]);
+    let prev_line_start = before_nl.rfind('\n').map_or(0, |index| index + 1);
+    let prev_line = &before_nl[prev_line_start..];
+    prev_line.trim_matches([' ', '\t', '\r', '\n']).is_empty()
+}
+
+fn wikidot_source_has_footnote_after(source: &str, opener_start: usize) -> bool {
+    let Some(rel_end) = source[opener_start..].find("]]") else {
+        return false;
+    };
+    let mut rest = &source[opener_start + rel_end + 2..];
+    while let Some(pos) = rest.find("[[") {
+        let after = &rest[pos + 2..];
+        if after.len() >= 8
+            && after[..8].eq_ignore_ascii_case("footnote")
+            && after
+                .as_bytes()
+                .get(8)
+                .is_some_and(|b| matches!(b, b']' | b' ' | b'\t' | b'\r' | b'\n'))
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 #[derive(Debug)]
@@ -2645,6 +2760,92 @@ mod tests {
         assert!(
             !first_line_only.contains("text-align: center;"),
             "{first_line_only}",
+        );
+    }
+
+    #[test]
+    fn wikidot_empty_mid_doc_footnoteblock_trailing_ws_keeps_break() {
+        let cases = [
+            (
+                "i401-min-empty-fnb-tab-heading",
+                "A\n[[footnoteblock]]\t\n+ H",
+                "<p>A<br /></p><h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "i401-min-note-empty-fnb-tab-heading",
+                "[[note]]\nA\n[[/note]]\n[[footnoteblock]]\t\n+ H",
+                "<div class=\"wiki-note\"><p>A</p></div><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "i401-var-space-heading",
+                "A\n[[footnoteblock]] \n+ H",
+                "<p>A<br /></p><h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "i401-var-tab-para",
+                "A\n[[footnoteblock]]\t\nB",
+                "<p>A<br />\n<br />\nB</p>",
+            ),
+            (
+                "i401-ctrl-note-empty-fnb-notab",
+                "[[note]]\nA\n[[/note]]\n[[footnoteblock]]\n+ H",
+                "<div class=\"wiki-note\"><p>A</p></div><h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "i401-ctrl-bof-tab-heading",
+                "[[footnoteblock]]\t\n+ H",
+                "<h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "i401-ctrl-bof-space-heading",
+                "[[footnoteblock]] \n+ H",
+                "<h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            ("i401-ctrl-eof-tab", "A\n[[footnoteblock]]\t", "<p>A</p>"),
+            (
+                "i401-ctrl-notab-heading",
+                "A\n[[footnoteblock]]\n+ H",
+                "<p>A</p><h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "ctrl-div-tab-heading",
+                "[[div]]\nA\n[[/div]]\n[[footnoteblock]]\t\n+ H",
+                "<div><p>A</p></div><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "ctrl-blank-before-tab-heading",
+                "A\n\n[[footnoteblock]]\t\n+ H",
+                "<p>A</p><h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "ctrl-tab-blank-after-heading",
+                "A\n[[footnoteblock]]\t\n\n+ H",
+                "<p>A<br /></p><h1 id=\"toc0\"><span>H</span></h1>",
+            ),
+            (
+                "ctrl-tab-blank-after-para",
+                "A\n[[footnoteblock]]\t\n\nB",
+                "<p>A<br /></p><p>B</p>",
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            let (html, errors) = render_wikidot(input);
+            assert!(errors.is_empty(), "case {case_id}: {errors:#?}");
+            assert_eq!(html, expected, "case {case_id}");
+        }
+
+        let (nonempty_after, errors) =
+            render_wikidot("A\n[[footnoteblock]]\t\n+ H\n\nB[[footnote]]f[[/footnote]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            nonempty_after
+                .contains("</div></div><br />\n<h1 id=\"toc0\"><span>H</span></h1>"),
+            "{nonempty_after}",
+        );
+        assert!(
+            nonempty_after.starts_with("<p>A</p><div class=\"footnotes-footer\">"),
+            "{nonempty_after}",
         );
     }
 }

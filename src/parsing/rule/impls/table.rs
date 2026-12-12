@@ -27,7 +27,7 @@ use crate::parsing::parser::RowSuffixCut;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::tree::{
     Alignment, AttributeMap, Container, ContainerType, PartialElement, Table, TableCell,
-    TableRow, TableType,
+    TableRow, TableType, WikidotBlockShell,
 };
 use regex::Regex;
 use std::borrow::Cow;
@@ -2874,6 +2874,18 @@ fn try_consume_inner<'r, 't>(
                                     );
                                 }
                                 push_row(&mut rows, &mut cells);
+                                if cell_holds_scored_div_flat_open(&new_items) {
+                                    while parser.current().span.start < pair.closer_byte
+                                        && !matches!(
+                                            parser.current().token,
+                                            Token::LineBreak
+                                                | Token::ParagraphBreak
+                                                | Token::InputEnd
+                                        )
+                                    {
+                                        parser.step()?;
+                                    }
+                                }
                                 if parser.current().token == Token::LineBreak {
                                     parser.step()?;
                                 }
@@ -3094,6 +3106,23 @@ fn cell_holds_flat_open(elements: &Elements<'_>) -> bool {
         matches!(
             element,
             Element::Partial(PartialElement::WikidotBlockOpen(_))
+        )
+    };
+    match elements {
+        Elements::None => false,
+        Elements::Single(element) => holds(element),
+        Elements::Multiple(items) => items.iter().any(holds),
+    }
+}
+
+fn cell_holds_scored_div_flat_open(elements: &Elements<'_>) -> bool {
+    let holds = |element: &Element| {
+        matches!(
+            element,
+            Element::Partial(PartialElement::WikidotBlockOpen(WikidotBlockShell::Div {
+                scored: true,
+                ..
+            }))
         )
     };
     match elements {
@@ -4019,6 +4048,36 @@ mod tests {
                 "i325-live-var-ol-li-plain-pipe-table-tail",
                 "[[ol]]\n[[li]] \n||a||b||\ny\n[[/li]]\n[[/ol]]",
                 "<ol>\n<li><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>y<br /></li>\n</ol><br />\n",
+            ),
+            (
+                "i444-two-scored-divs-pipe-row",
+                "|| [[div_ class=\"l\"]]\nLeft\n[[/div]] || [[div_ class=\"r\"]]\nRight\n[[/div]] ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"l\">Left</div></td>\n<td><div class=\"r\">Right</div></td>\n</tr>\n</table>",
+            ),
+            (
+                "i444-three-scored-divs-pipe-row",
+                "|| [[div_ class=\"a\"]]\nA\n[[/div]] || [[div_ class=\"b\"]]\nB\n[[/div]] || [[div_ class=\"c\"]]\nC\n[[/div]] ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"a\">A</div></td>\n<td><div class=\"b\">B</div></td>\n<td><div class=\"c\">C</div></td>\n</tr>\n</table>",
+            ),
+            (
+                "i444-two-rows-scored-divs",
+                "|| [[div_ class=\"r1c1\"]]\nR1C1\n[[/div]] || [[div_ class=\"r1c2\"]]\nR1C2\n[[/div]] ||\n|| [[div_ class=\"r2c1\"]]\nR2C1\n[[/div]] || [[div_ class=\"r2c2\"]]\nR2C2\n[[/div]] ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"r1c1\">R1C1</div></td>\n<td><div class=\"r1c2\">R1C2</div></td>\n</tr>\n<tr>\n<td><div class=\"r2c1\">R2C1</div></td>\n<td><div class=\"r2c2\">R2C2</div></td>\n</tr>\n</table>",
+            ),
+            (
+                "i444-header-and-scored-divs",
+                "||~ [[div_ class=\"h1\"]]\nH1\n[[/div]] ||~ [[div_ class=\"h2\"]]\nH2\n[[/div]] ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th><div class=\"h1\">H1</div></th>\n<th><div class=\"h2\">H2</div></th>\n</tr>\n</table>",
+            ),
+            (
+                "i444-ctrl-multiline-first-scored-div",
+                "|| [[div_ class=\"l\"]]\nLine1\nLine2\n[[/div]] || [[div_ class=\"r\"]]\nRight\n[[/div]] ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2||\n<div class=\"r\">Right</div>\n||",
+            ),
+            (
+                "i444-ctrl-nontable-line-scored-divs",
+                "foo [[div_ class=\"l\"]]\nLeft\n[[/div]] || [[div_ class=\"r\"]]\nRight\n[[/div]] ||",
+                "foo\n<div class=\"l\">Left</div>\n||\n<div class=\"r\">Right</div>\n||",
             ),
         ];
 

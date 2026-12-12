@@ -1342,9 +1342,6 @@ fn wikidot_dangling_span_close_feeds_labelled_token(
     source: &str,
     close_start: usize,
 ) -> bool {
-    if line_has_unmatched_wikidot_owner_opener(source, close_start, "span") {
-        return false;
-    }
     let marker_end = close_start + "[[/span]]".len();
     if !source
         .get(close_start..marker_end)
@@ -1358,16 +1355,33 @@ fn wikidot_dangling_span_close_feeds_labelled_token(
     if !rest.starts_with("[[") {
         return false;
     }
-    let line_end = rest.find(['\r', '\n']).unwrap_or(rest.len());
-    let Some(token_close) = rest[..line_end].find("]]") else {
+    let bytes = rest.as_bytes();
+    let mut i = 2;
+    let mut token_close = None;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if byte == b'\r' || byte == b'\n' {
+            break;
+        }
+        if byte == b']' && bytes.get(i + 1) == Some(&b']') {
+            token_close = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    let Some(token_close) = token_close else {
         return false;
     };
     let token = &rest[2..token_close];
     let Some(separator) = token.find([' ', '\t']) else {
         return false;
     };
-    !token[..separator].is_empty()
-        && !token[separator + 1..].trim_matches([' ', '\t']).is_empty()
+    if token[..separator].is_empty()
+        || token[separator + 1..].trim_matches([' ', '\t']).is_empty()
+    {
+        return false;
+    }
+    !line_has_unmatched_wikidot_owner_opener(source, close_start, "span")
 }
 
 fn try_consume_structural_close<'r, 't>(

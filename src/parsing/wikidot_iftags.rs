@@ -139,10 +139,7 @@ pub(crate) fn resolve_wikidot_iftags(
 }
 
 fn contains_iftags_opener(source: &str) -> bool {
-    source
-        .as_bytes()
-        .windows(8)
-        .any(|window| window.eq_ignore_ascii_case(b"[[iftags"))
+    find_iftags_opener_from(source, 0).is_some()
 }
 
 fn find_iftags_opener_from(source: &str, from: usize) -> Option<usize> {
@@ -150,10 +147,18 @@ fn find_iftags_opener_from(source: &str, from: usize) -> Option<usize> {
     if from + 8 > bytes.len() {
         return None;
     }
-    bytes[from..]
-        .windows(8)
-        .position(|window| window.eq_ignore_ascii_case(b"[[iftags"))
-        .map(|rel| from + rel)
+    let mut cursor = from;
+    while let Some(rel) = source[cursor..].find("[[") {
+        let pos = cursor + rel;
+        if pos + 8 > bytes.len() {
+            return None;
+        }
+        if bytes[pos + 2..pos + 8].eq_ignore_ascii_case(b"iftags") {
+            return Some(pos);
+        }
+        cursor = pos + 1;
+    }
+    None
 }
 
 fn match_iftags_opener(source: &str, at: usize) -> Option<(Range<usize>, usize)> {

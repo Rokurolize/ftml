@@ -2913,8 +2913,9 @@ where
                     }
                 }
                 Token::LeftComment => {
-                    let comment =
-                        crate::parsing::rule::impls::RULE_COMMENT.try_consume(&mut probe).ok()?;
+                    let comment = crate::parsing::rule::impls::RULE_COMMENT
+                        .try_consume(&mut probe)
+                        .ok()?;
                     if !matches!(comment.item, Elements::None) {
                         return None;
                     }

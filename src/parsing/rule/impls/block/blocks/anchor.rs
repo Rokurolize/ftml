@@ -1842,7 +1842,8 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
             && let Ok(next_args) =
                 next_probe.get_head_map_wikidot(&BLOCK_ANCHOR, next_head.in_head)
         {
-            let next_attrs = next_args.to_wikidot_anchor_attribute_map(next_probe.settings());
+            let next_attrs =
+                next_args.to_wikidot_anchor_attribute_map(next_probe.settings());
             let next_body_start = next_probe.current().span.start;
             let full = next_probe.full_text().inner();
             let mut scan = next_body_start;
@@ -1862,13 +1863,18 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
             }
             if let Some(next_close_start) = close_start
                 && !full[next_body_start..next_close_start].contains("\n\n")
-                && !wikidot_span_contains_block_opener(&full[next_body_start..next_close_start])
+                && !wikidot_span_contains_block_opener(
+                    &full[next_body_start..next_close_start],
+                )
             {
                 parser.update(&next_probe);
                 loop {
                     if parser.current().token == Token::Whitespace
                         && parser.look_ahead(0).is_some_and(|token| {
-                            matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+                            matches!(
+                                token.token,
+                                Token::LineBreak | Token::ParagraphBreak
+                            )
                         })
                     {
                         parser.step()?;
@@ -1886,7 +1892,8 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
                 while parser.current().token != Token::InputEnd
                     && parser.current().span.start < next_close_start
                 {
-                    let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+                    let (elems, errs, _) =
+                        crate::parsing::consume::consume(parser)?.into();
                     errors.extend(errs);
                     next_elements.extend(elems);
                 }

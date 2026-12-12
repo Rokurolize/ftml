@@ -2396,7 +2396,8 @@ fn parse_fn<'r, 't>(
             || parser
                 .wikidot_block_pair_at_head_byte(opener_start)
                 .is_some_and(|pair| {
-                    pair.kind == WikidotBlockKind::Div && pair.body_start_byte > opener_start
+                    pair.kind == WikidotBlockKind::Div
+                        && pair.body_start_byte > opener_start
                 }));
     let source_bytes = parser.full_text().inner().as_bytes();
     let mut head_end = parser.current().span.start;

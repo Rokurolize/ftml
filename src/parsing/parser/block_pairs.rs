@@ -2630,9 +2630,8 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut scan = body_start_idx;
         while scan < end {
             if self.tokens[scan].token == Token::LeftBlockEnd
-                && self
-                    .read_kind_closer(scan, WikidotBlockKind::Div)
-                    .is_some()
+                && self.line_prefix_clean(scan)
+                && self.read_kind_closer(scan, WikidotBlockKind::Div).is_some()
             {
                 return Some(body_start_idx);
             }
@@ -4098,8 +4097,8 @@ impl<'a, 't> Scanner<'a, 't> {
                     && !self.on_heading_line(i)
                     && !self.in_bibliography_body(i)
                     && !self.footnote_literal_div_head(&head)
-                    && let Some(body_start_idx) =
-                        self.attributed_inline_surplus_div_body_start(&head, i, end, events)
+                    && let Some(body_start_idx) = self
+                        .attributed_inline_surplus_div_body_start(&head, i, end, events)
                 {
                     events.push(Event {
                         kind,

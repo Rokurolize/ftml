@@ -1054,6 +1054,21 @@ impl<'t> ActiveScopes<'t> {
         false
     }
 
+    fn has_unscored_span_or_size_scope(&self) -> bool {
+        let mut position = self.active_tail;
+        while let Some(current) = position {
+            let scope = &self.scopes[current];
+            if !scope.scored
+                && !scope.crossed_enclosing_block
+                && matches!(scope.kind, ScopeKind::Span | ScopeKind::Size)
+            {
+                return true;
+            }
+            position = scope.previous_active;
+        }
+        false
+    }
+
     fn active_scopes_all_span_size(&self) -> bool {
         let mut position = self.active_tail;
         while let Some(current) = position {
@@ -8872,6 +8887,21 @@ fn lower_sequence<'t>(
                 if matches!(element, Element::TabView(_)) {
                     emit_tabview_lead_segment(&mut output, active);
                 }
+                if !bare_root
+                    && matches!(
+                        &element,
+                        Element::Container(c)
+                            if matches!(c.ctype(), ContainerType::Align(_))
+                    )
+                    && output.last().is_some_and(is_break_only_span)
+                    && let Some(id_spans) = active_id_span_wrappers(active)
+                {
+                    output.push(Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        wrap_scope_elements(&id_spans, Vec::new()),
+                        AttributeMap::new(),
+                    )));
+                }
                 let is_paragraph = matches!(
                     &element,
                     Element::Container(container)
@@ -12134,6 +12164,10 @@ fn lower_children<'t>(
                     | ContainerType::Align(_)
             )
         );
+    let is_align_frame = matches!(
+        element,
+        Element::Container(container) if matches!(container.ctype(), ContainerType::Align(_))
+    );
     let frame_children = eject
         || matches!(
             element,
@@ -12338,6 +12372,22 @@ fn lower_children<'t>(
         }
         if top_up_frame_tail {
             top_up_crossing_anchor_color_breaks(children);
+        }
+        if is_align_frame
+            && active.has_unscored_span_or_size_scope()
+            && matches!(
+                children.as_slice(),
+                [.., Element::Container(prev), Element::Container(tail)]
+                    if matches!(prev.ctype(), ContainerType::Align(_))
+                        && matches!(
+                            tail.ctype(),
+                            ContainerType::Span | ContainerType::Size
+                        )
+                        && sequence_has_inline_content(tail.elements())
+            )
+            && !loose_tail_ends_with_whitespace_or_break(children)
+        {
+            append_breaks_to_loose_tail(children, 2);
         }
         frame_post_list_close = active.list_crossing.post_list_crossed_close;
         active.list_crossing.post_list_crossed_close = outer_post_list_close;
@@ -16270,5 +16320,197 @@ mod tests {
             ),
             "case: refcorr232_06_span_scored_id",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr237_parity() {
+        const SP: &str = "<span>";
+        const S120: &str = "<span style=\"font-size:120%;\">";
+        const SOUT: &str = "<span class=\"outer\" style=\"color:navy\">";
+        const SID: &str = "<span id=\"u-s1\" class=\"c1\">";
+        const S15: &str = "<span style=\"font-size:1.5em;\">";
+        const S90: &str = "<span style=\"font-size:90%;\">";
+
+        let nested = |s: &str, outer: &str, inner: &str, body: &str, tail: &str| {
+            format!(
+                "<p>{s}<br /></span></p><div style=\"text-align: {outer};\">{s}<br />\n<br /></span><div style=\"text-align: {inner};\">{s}<br />\n<br /></span><p>{s}{body}</span></p></div>{s}<br />\n{tail}<br />\n<br /></span></div>{s}<br /></span>"
+            )
+        };
+
+        for (id, input, want) in [
+            (
+                "w100-s2-01",
+                "[[span]]\n[[=]]\n[[<]]\nB\n[[/<]]\nC\n[[/=]]\n[[/span]]",
+                nested(SP, "center", "left", "B", "C"),
+            ),
+            (
+                "w100-s2-02",
+                "[[size 120%]]\n[[=]]\n[[<]]\nB\n[[/<]]\nC\n[[/=]]\n[[/size]]",
+                nested(S120, "center", "left", "B", "C"),
+            ),
+            (
+                "w100-s2-03",
+                "[[span class=\"outer\" style=\"color:navy\"]]\n[[=]]\nCenter top\n[[<]]\nLeft mid\n[[>]]\nRight inner\n[[/>]]\n[[/<]]\nCenter bottom\n[[/=]]\n[[/span]]",
+                format!(
+                    "<p>{SOUT}<br /></span></p><div style=\"text-align: center;\">{SOUT}<br />\n<br /></span><p>{SOUT}Center top<br /></span></p><div style=\"text-align: left;\">{SOUT}<br />\n<br /></span><p>{SOUT}Left mid<br /></span></p><div style=\"text-align: right;\">{SOUT}<br />\n<br /></span><p>{SOUT}Right inner</span></p></div></div>{SOUT}<br />\nCenter bottom<br />\n<br /></span></div>{SOUT}<br /></span>"
+                ),
+            ),
+            (
+                "w100-s2-04",
+                "[[span id=\"s1\" class=\"c1\"]]\n[[>]]\n[[==]]\nInner justify\n[[/==]]\nTail right\n[[/>]]\n[[/span]]",
+                format!(
+                    "<p>{SID}<br /></span></p><div style=\"text-align: right;\">{SID}<br />\n<br /></span><p>{SID}</span></p><div style=\"text-align: justify;\">{SID}<br />\n<br /></span><p>{SID}Inner justify</span></p><p>{SID}</span></p></div>{SID}<br />\nTail right<br />\n<br /></span><p>{SID}</span></p></div>{SID}<br /></span>"
+                ),
+            ),
+            (
+                "w100-s2-05",
+                "[[size 1.5em]]\n[[<]]\n[[=]]\nInner center\n[[/=]]\nAfter center\n[[/<]]\n[[/size]]",
+                nested(S15, "left", "center", "Inner center", "After center"),
+            ),
+            (
+                "w100-s2-06",
+                "[[span]]\n[[=]]\n[[=]]\nInner center\n[[/=]]\nAfter inner center\n[[/=]]\n[[/span]]",
+                nested(SP, "center", "center", "Inner center", "After inner center"),
+            ),
+            (
+                "w100-s2-07",
+                "[[span]]\n[[==]]\n[[>]]\nRight\n[[/>]]\nTail 1\nTail 2\n[[/==]]\n[[/span]]",
+                nested(SP, "justify", "right", "Right", "Tail 1<br />\nTail 2"),
+            ),
+            (
+                "w100-s2-08",
+                "[[size 90%]]\n[[<]]\n[[>]]\n[[==]]\nDeep\n[[/==]]\nMid tail\n[[/>]]\nOuter tail\n[[/<]]\n[[/size]]",
+                format!(
+                    "<p>{S90}<br /></span></p><div style=\"text-align: left;\">{S90}<br />\n<br /></span><div style=\"text-align: right;\">{S90}<br />\n<br /></span><div style=\"text-align: justify;\">{S90}<br />\n<br /></span><p>{S90}Deep</span></p></div>{S90}<br />\nMid tail<br />\n<br /></span></div>{S90}<br />\nOuter tail<br />\n<br /></span></div>{S90}<br /></span>"
+                ),
+            ),
+            (
+                "w100-s2-09",
+                "[[=]]\n[[<]]\nB\n[[/<]]\nC\n[[/=]]",
+                "<div style=\"text-align: center;\"><div style=\"text-align: left;\"><p>B</p></div><br />\nC</div>".to_owned(),
+            ),
+            (
+                "w100-s2-10",
+                "[[span]]\n[[=]]\nB\n[[/=]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}B</span></p></div>{SP}<br /></span>"
+                ),
+            ),
+            (
+                "w100-s2-11",
+                "[[span]]\n[[=]]\nA\n[[/=]]\n[[<]]\nB\n[[/<]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}A</span></p></div>{SP}<br /></span><div style=\"text-align: left;\">{SP}<br />\n<br /></span><p>{SP}B</span></p></div>{SP}<br /></span>"
+                ),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
+
+        let render_lossy = |source: &str| {
+            use crate::render::{Render, html::HtmlRender};
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        assert_eq!(
+            render_lossy("[[span_]]\n[[=]]\n[[<]]\nB\n[[/<]]\nC\n[[/=]]\n[[/span]]"),
+            format!(
+                "<p>{SP}[[=]]<br /></span></p><div style=\"text-align: left;\">{SP}<br />\n<br /></span><p>{SP}B</span></p></div>{SP}<br />\nC<br />\n[[/=]]</span>"
+            ),
+            "case: w100-s2-12",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr238_parity() {
+        const SP: &str = "<span>";
+        const S120: &str = "<span style=\"font-size:120%;\">";
+        const SLNK: &str = "<span class=\"sp-lnk\">";
+
+        let anchored = |s: &str, lead: &str, align: &str| {
+            format!(
+                "<p>{s}{lead}</span></p><div style=\"text-align: {align};\">{s}<br />\n<br /></span><p>{s}X</span></p></div>{s}<br /></span>"
+            )
+        };
+
+        for (id, input, want) in [
+            (
+                "rc238-01",
+                "[[span]]\n[[# a]]\n[[=]]\nX\n[[/=]]\n[[/span]]",
+                anchored(SP, "<br />\n<a name=\"a\"></a><br />", "center"),
+            ),
+            (
+                "rc238-02",
+                "[[size 120%]]\n[[# a]]\n[[=]]\nX\n[[/=]]\n[[/size]]",
+                anchored(S120, "<br />\n<a name=\"a\"></a><br />", "center"),
+            ),
+            (
+                "rc238-03",
+                "[[span class=\"sp-lnk\"]]\n[[# sp-anc]]\n[[=]]\n[https://example.com/1 Link One]\n[[/=]]\n[[>]]\n[[[page-two|Link Two]]]\n[[/>]]\n[[/span]]",
+                format!(
+                    "<p>{SLNK}<br />\n<a name=\"sp-anc\"></a><br /></span></p><div style=\"text-align: center;\">{SLNK}<br />\n<br /></span><p>{SLNK}<a href=\"https://example.com/1\">Link One</a></span></p></div>{SLNK}<br /></span><div style=\"text-align: right;\">{SLNK}<br />\n<br /></span><p>{SLNK}<a href=\"/page-two\">Link Two</a></span></p></div>{SLNK}<br /></span>"
+                ),
+            ),
+            (
+                "rc238-04",
+                "[[span]]\n[[# a]]\n[[<]]\nX\n[[/<]]\n[[/span]]",
+                anchored(SP, "<br />\n<a name=\"a\"></a><br />", "left"),
+            ),
+            (
+                "rc238-05",
+                "[[span]]\n[[# a]]\n[[>]]\nX\n[[/>]]\n[[/span]]",
+                anchored(SP, "<br />\n<a name=\"a\"></a><br />", "right"),
+            ),
+            (
+                "rc238-06",
+                "[[span]]\n[[# a]]\n[[==]]\nX\n[[/==]]\n[[/span]]",
+                anchored(SP, "<br />\n<a name=\"a\"></a><br />", "justify"),
+            ),
+            (
+                "rc238-07",
+                "[[size 120%]]\n[[# a]]\n[[<]]\nX\n[[/<]]\n[[/size]]",
+                anchored(S120, "<br />\n<a name=\"a\"></a><br />", "left"),
+            ),
+            (
+                "rc238-08",
+                "[[span]]\n[[=]]\nX\n[[/=]]\n[[/span]]",
+                anchored(SP, "<br />", "center"),
+            ),
+            (
+                "rc238-09",
+                "[[span]]\n[[# a]]\n\n[[=]]\nX\n[[/=]]\n[[/span]]",
+                anchored(SP, "<br />\n<a name=\"a\"></a>", "center"),
+            ),
+            (
+                "rc238-10",
+                "[[span]]\n[[[page]]]\n[[=]]\nX\n[[/=]]\n[[/span]]",
+                anchored(SP, "<br />\n<a href=\"/page\">page</a><br />", "center"),
+            ),
+            (
+                "rc238-11",
+                "[[size 120%]]\n[https://example.com Link]\n[[=]]\nX\n[[/=]]\n[[/size]]",
+                anchored(
+                    S120,
+                    "<br />\n<a href=\"https://example.com\">Link</a><br />",
+                    "center",
+                ),
+            ),
+            (
+                "rc238-12",
+                "[[div]]\n[[span]]\n[[# a]]\n[[=]]\nX\n[[/=]]\n[[/span]]\n[[/div]]",
+                format!(
+                    "<div>{}</div>",
+                    anchored(SP, "<br />\n<a name=\"a\"></a><br />", "center")
+                ),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
     }
 }

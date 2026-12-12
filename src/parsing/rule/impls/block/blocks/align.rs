@@ -110,7 +110,10 @@ pub fn parse_alignment_block<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    if parser.settings().layout.legacy() && parser.in_wikidot_scored_span_body() {
+    if parser.settings().layout.legacy()
+        && parser.in_wikidot_scored_span_body()
+        && scored_span_edge_blocks_align(parser, opener_start)
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -594,11 +597,41 @@ fn append_align_closer_to_last_heading<'t>(
     false
 }
 
+fn scored_span_edge_blocks_align(parser: &Parser<'_, '_>, opener_start: usize) -> bool {
+    let source = parser.full_text().inner();
+    let before = source[..opener_start].trim_end_matches([' ', '\t', '\r', '\n']);
+    if let Some(tag_body) = before.strip_suffix("]]")
+        && let Some(open) = tag_body.rfind("[[")
+        && !tag_body[open + 2..].contains(']')
+    {
+        let head = &tag_body[open + 2..];
+        if head.len() >= 5
+            && head.as_bytes()[..5].eq_ignore_ascii_case(b"span_")
+            && head
+                .as_bytes()
+                .get(5)
+                .is_none_or(|byte| byte.is_ascii_whitespace())
+        {
+            return true;
+        }
+    }
+    if let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start)
+        && let Some(close_len) = source[pair.closer_byte..].find("]]")
+    {
+        let after =
+            source[pair.closer_byte + close_len + 2..].trim_start_matches(['\r', '\n']);
+        if after.len() >= 9 && after.as_bytes()[..9].eq_ignore_ascii_case(b"[[/span]]") {
+            return true;
+        }
+    }
+    false
+}
+
 fn align_span_keeps_head_breaks(parser: &Parser<'_, '_>, _opener_start: usize) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
-    let in_span = parser.in_wikidot_span_body();
+    let in_span = parser.in_wikidot_span_body() || parser.in_wikidot_scored_span_body();
     let in_size = parser.in_wikidot_size_body();
     if !in_span && !in_size {
         return false;

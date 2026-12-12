@@ -2683,6 +2683,27 @@ fn build_blockquote_element(
     let mut blank_after_open_anchor = false;
     let mut has_retained_empty_quote = false;
     let mut prev_row_prose_break = false;
+    let skip_empty_spaced_before_scored_anchor: Vec<bool> = if wikidot {
+        let mut flags = vec![false; list.len()];
+        let mut next_is_scored_anchor = false;
+        for idx in (0..list.len()).rev() {
+            match &list[idx] {
+                DepthItem::Item(row) if row.kind.is_empty_spaced() => {
+                    flags[idx] = next_is_scored_anchor;
+                }
+                DepthItem::Item(row) => {
+                    next_is_scored_anchor =
+                        wikidot_row_starts_with_scored_anchor(&row.elements);
+                }
+                DepthItem::List(_, _) => {
+                    next_is_scored_anchor = false;
+                }
+            }
+        }
+        flags
+    } else {
+        Vec::new()
+    };
     let mut remaining_anchor_closes: usize = list
         .iter()
         .map(|item| match item {
@@ -2699,9 +2720,17 @@ fn build_blockquote_element(
             DepthItem::List(_, _) => 0,
         })
         .sum();
-    for item in list {
+    for (idx, item) in list.into_iter().enumerate() {
         match item {
             DepthItem::Item(mut row) => {
+                if wikidot
+                    && row.kind.is_empty_spaced()
+                    && !open_quote_anchor
+                    && prev_row_prose_break
+                    && skip_empty_spaced_before_scored_anchor[idx]
+                {
+                    continue;
+                }
                 keep_trailing_break = row.tail.keep_trailing_break;
                 let row_marker_final = row.tail.marker_final;
                 has_retained_empty_quote |= row.tail.retained_empty_quote;
@@ -3742,6 +3771,18 @@ fn row_ends_with_formed_div(elements: &[Element<'_>]) -> bool {
                     if container.ctype() == ContainerType::Div
             )
         })
+}
+
+fn wikidot_row_starts_with_scored_anchor(elements: &[Element<'_>]) -> bool {
+    matches!(
+        elements.first(),
+        Some(Element::Partial(PartialElement::InlineAnchorOpen(
+            attributes,
+            _,
+        ))) if attributes.get().contains_key(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+        )
+    )
 }
 
 fn wikidot_row_starts_with_scored_explicit_list(
@@ -5094,6 +5135,108 @@ mod tests {
                 "ctrl-i370-bq-unscored-ul-no-fnb",
                 "> a\n>\n> [[ul]][[li]]ql[[/li]][[/ul]]",
                 "<blockquote>a<br />\n<ul>\n<li>ql</li>\n</ul><br /></blockquote>".to_string(),
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr174_blockquote_scored_anchor_preceding_line_join() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "i382-w59-s3-min-08-bq-nested-blank-scored-anchor",
+                "> > deep\n>\n> [[a_ href=\"#b\"]]al1\n> al2[[/a]]",
+                "<blockquote>&gt; deep<a href=\"#b\">al1<br />\nal2</a></blockquote>",
+            ),
+            (
+                "i382-w60-s2-var-plain-blank",
+                "> deep\n>\n> [[a_ href=\"#b\"]]al1\n> al2[[/a]]",
+                "<blockquote>deep<a href=\"#b\">al1<br />\nal2</a></blockquote>",
+            ),
+            (
+                "i382-w60-s2-var-plain-adj",
+                "> deep\n> [[a_ href=\"#b\"]]al1\n> al2[[/a]]",
+                "<blockquote>deep<a href=\"#b\">al1<br />\nal2</a></blockquote>",
+            ),
+            (
+                "i382-w60-s2-var-singleline",
+                "> deep\n> [[a_ href=\"#b\"]]al1[[/a]]",
+                "<blockquote>deep<a href=\"#b\">al1</a></blockquote>",
+            ),
+            (
+                "i382-w60-s2-var-nested-adj",
+                "> > deep\n> [[a_ href=\"#b\"]]al1\n> al2[[/a]]",
+                "<blockquote>&gt; deep<a href=\"#b\">al1<br />\nal2</a></blockquote>",
+            ),
+            (
+                "i382-w60-s2-var-space-blank",
+                "> > deep\n> \n> [[a_ href=\"#b\"]]al1\n> al2[[/a]]",
+                "<blockquote>&gt; deep<a href=\"#b\">al1<br />\nal2</a></blockquote>",
+            ),
+            (
+                "i382-w60-s2-var-two-lines-before",
+                "> a\n> b\n> [[a_ href=\"#b\"]]c[[/a]]",
+                "<blockquote>a<br />\nb<a href=\"#b\">c</a></blockquote>",
+            ),
+            (
+                "i382-w60-s2-var-two-blank-lines",
+                "> deep\n> \n> \n> [[a_ href=\"#b\"]]al1[[/a]]",
+                "<blockquote>deep<a href=\"#b\">al1</a></blockquote>",
+            ),
+            (
+                "ctrl-i382-deep-level2-bq",
+                ">> deep\n>\n> [[a_ href=\"#b\"]]al1\n> al2[[/a]]",
+                "<blockquote><blockquote><p>deep</p></blockquote><a href=\"#b\">al1<br />\nal2</a></blockquote>",
+            ),
+            (
+                "ctrl-i382-unscored-nested-blank",
+                "> > deep\n>\n> [[a href=\"#b\"]]al1\n> al2[[/a]]",
+                "<blockquote><p>&gt; deep<br />\n<a href=\"#b\">al1<br />\nal2</a></p></blockquote>",
+            ),
+            (
+                "ctrl-i382-unscored-plain-adj",
+                "> deep\n> [[a href=\"#b\"]]al1\n> al2[[/a]]",
+                "<blockquote><p>deep<br />\n<a href=\"#b\">al1<br />\nal2</a></p></blockquote>",
+            ),
+            (
+                "ctrl-i382-two-scored-anchors",
+                "> [[a_ href=\"#a\"]]one[[/a]]\n> [[a_ href=\"#b\"]]two[[/a]]",
+                "<blockquote><a href=\"#a\">one</a><a href=\"#b\">two</a></blockquote>",
+            ),
+            (
+                "ctrl-i382-after-heading",
+                "> + heading\n> [[a_ href=\"#b\"]]al1[[/a]]",
+                "<blockquote><h1 id=\"toc0\"><span>heading</span></h1><a href=\"#b\">al1</a></blockquote>",
+            ),
+            (
+                "ctrl-i382-after-hr",
+                "> ----\n> [[a_ href=\"#b\"]]al1[[/a]]",
+                "<blockquote><hr><a href=\"#b\">al1</a></blockquote>",
+            ),
+            (
+                "ctrl-i382-toplevel-after-bq",
+                "> quote\n\n[[a_ href=\"#b\"]]top[[/a]]",
+                "<blockquote><p>quote</p></blockquote><a href=\"#b\">top</a>",
             ),
         ];
 

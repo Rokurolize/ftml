@@ -230,7 +230,7 @@ fn wikidot_classify_scored_anchor_nested_unscored_split(
         let tail_start = closers[ci].1;
         let tail_end = closers[ci + 1].0;
         let tail = &source[tail_start..tail_end];
-        if wikidot_span_contains_block_opener(tail) {
+        if wikidot_span_contains_block_opener_except_early(tail) {
             return None;
         }
         let is_last = ci + 1 == openers.len();
@@ -481,13 +481,26 @@ fn wikidot_classify_unscored_anchor_nested_scored_split(
         }
     }
     let outer_close_end = closers.last()?.1;
-    if !source[outer_close_end..]
-        .trim_matches([' ', '\t', '\r', '\n'])
-        .is_empty()
+    let last_tail = &source[closers[openers.len() - 1].1..closers[openers.len()].0];
+    let innermost_scored_block_tail =
+        openers.last().is_some_and(|&(_, _, is_scored)| is_scored)
+            && wikidot_span_ends_with_block_line(last_tail);
+    if !innermost_scored_block_tail
+        && !source[outer_close_end..]
+            .trim_matches([' ', '\t', '\r', '\n'])
+            .is_empty()
     {
         return None;
     }
     Some((openers, closers))
+}
+
+fn wikidot_span_ends_with_block_line(span: &str) -> bool {
+    let trimmed = span.strip_suffix('\n').unwrap_or(span);
+    let last_line = trimmed.rsplit('\n').next().unwrap_or("");
+    is_wikidot_void_block_line(last_line)
+        || is_wikidot_heading_line(last_line)
+        || last_line.starts_with("> ")
 }
 
 fn wikidot_starts_with_scored_anchor_opener(text: &str) -> bool {
@@ -775,12 +788,9 @@ fn wikidot_anchor_closer_end(source: &str, pos: usize) -> Option<usize> {
 }
 
 fn wikidot_span_contains_block_opener(span: &str) -> bool {
-    let mut pos = 0usize;
-    while let Some(rel) = span[pos..].find("[[") {
-        let after = &span[pos + rel + 2..];
-        let lower_len = after.len().min(16);
-        let head = after[..lower_len].to_ascii_lowercase();
-        for name in [
+    wikidot_span_contains_named_block_opener(
+        span,
+        &[
             "table",
             "div",
             "ul",
@@ -790,7 +800,24 @@ fn wikidot_span_contains_block_opener(span: &str) -> bool {
             "tabview",
             "code",
             "html",
-        ] {
+        ],
+    )
+}
+
+fn wikidot_span_contains_block_opener_except_early(span: &str) -> bool {
+    wikidot_span_contains_named_block_opener(
+        span,
+        &["table", "div", "ul", "ol", "collapsible", "note", "tabview"],
+    )
+}
+
+fn wikidot_span_contains_named_block_opener(span: &str, names: &[&str]) -> bool {
+    let mut pos = 0usize;
+    while let Some(rel) = span[pos..].find("[[") {
+        let after = &span[pos + rel + 2..];
+        let lower_len = after.len().min(16);
+        let head = after[..lower_len].to_ascii_lowercase();
+        for &name in names {
             if let Some(rest) = head.strip_prefix(name)
                 && rest.as_bytes().first().is_none_or(|b| {
                     matches!(b, b'_' | b']' | b' ' | b'\t' | b'\r' | b'\n')
@@ -1490,7 +1517,59 @@ fn wikidot_scored_anchor_followed_by_bare_block(source: &str, body_start: usize)
                 b' ' | b'\t' | b']' | b'\r' | b'\n'
             )
     };
-    starts_tag("[[code") || starts_tag("[[math")
+    let starts_standalone_block_head = |tag: &str| {
+        starts_tag(tag)
+            && trimmed.find("]]").is_some_and(|end| {
+                trimmed[end + 2..]
+                    .trim_matches([' ', '\t', '\r'])
+                    .is_empty()
+            })
+    };
+    starts_tag("[[code")
+        || starts_tag("[[math")
+        || starts_standalone_block_head("[[note")
+        || starts_standalone_block_head("[[div_")
+}
+
+fn wikidot_line_starts_block(after_nl: &str) -> bool {
+    let line = after_nl.split('\n').next().unwrap_or("");
+    if is_wikidot_void_block_line(line)
+        || is_wikidot_heading_line(line)
+        || line.starts_with("> ")
+    {
+        return true;
+    }
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    if !trimmed.starts_with("[[") {
+        return false;
+    }
+    let inner = trimmed[2..].strip_prefix('/').unwrap_or(&trimmed[2..]);
+    let lower_len = inner.len().min(16);
+    let head = inner[..lower_len].to_ascii_lowercase();
+    for name in [
+        "div",
+        "ul",
+        "ol",
+        "collapsible",
+        "note",
+        "code",
+        "math",
+        "html",
+        "==",
+        "=",
+        ">",
+        "<",
+    ] {
+        if let Some(rest) = head.strip_prefix(name)
+            && rest
+                .as_bytes()
+                .first()
+                .is_none_or(|b| matches!(b, b'_' | b']' | b' ' | b'\t' | b'\r' | b'\n'))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn wikidot_next_line_starts_native_list(parser: &Parser<'_, '_>) -> bool {
@@ -2087,16 +2166,78 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         tail_elements.pop();
     }
     let is_tail_block = |elem: &Element<'_>| {
-        matches!(elem, Element::HorizontalRule | Element::ClearFloat(_))
-            || matches!(
-                elem,
-                Element::Container(c)
-                    if matches!(
-                        c.ctype(),
-                        ContainerType::Header(_) | ContainerType::Blockquote
-                    )
-            )
+        matches!(
+            elem,
+            Element::HorizontalRule | Element::ClearFloat(_) | Element::Math { .. }
+        ) || matches!(
+            elem,
+            Element::Container(c)
+                if matches!(
+                    c.ctype(),
+                    ContainerType::Header(_) | ContainerType::Blockquote
+                )
+        )
     };
+    if has_tail
+        && !trailing_blank_before_scored
+        && matches!(tail_elements.first(), Some(Element::Code { .. }))
+    {
+        out.extend(tail_elements);
+        if parser.current().token == Token::LineBreak {
+            let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+            if !after_nl.is_empty()
+                && !after_nl.starts_with('\n')
+                && !wikidot_line_starts_block(after_nl)
+            {
+                parser.step()?;
+                out.push(Element::LineBreaks(
+                    std::num::NonZeroU32::new(2).expect("non-zero"),
+                ));
+                while !matches!(
+                    parser.current().token,
+                    Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    let (elems, errs, _) =
+                        crate::parsing::consume::consume(parser)?.into();
+                    errors.extend(errs);
+                    out.extend(elems);
+                }
+            }
+        }
+        return ok!(false; Elements::Multiple(out), errors);
+    }
+    if has_tail
+        && !trailing_blank_before_scored
+        && matches!(tail_elements.first(), Some(Element::Html { .. }))
+    {
+        out.extend(tail_elements);
+        out.push(Element::LineBreak);
+        if parser.current().token == Token::LineBreak {
+            let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+            if !after_nl.is_empty()
+                && !after_nl.starts_with('\n')
+                && !wikidot_line_starts_block(after_nl)
+            {
+                parser.step()?;
+                out.push(Element::LineBreak);
+                while !matches!(
+                    parser.current().token,
+                    Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    let (elems, errs, _) =
+                        crate::parsing::consume::consume(parser)?.into();
+                    errors.extend(errs);
+                    out.extend(elems);
+                }
+            }
+        }
+        let para = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            out,
+            AttributeMap::new(),
+        ));
+        return ok!(false; Elements::Single(para), errors);
+    }
     if has_tail
         && !trailing_blank_before_scored
         && tail_elements.first().is_some_and(is_tail_block)
@@ -2140,6 +2281,9 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
                     Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
                 )
             })
+            && !wikidot_line_starts_block(
+                &parser.full_text().inner()[parser.current().span.end..],
+            )
         {
             parser.step()?;
             let mut after_elems = vec![Element::LineBreak];
@@ -2664,8 +2808,20 @@ fn parse_wikidot_scored_anchor_nested_block_lead_split<'r, 't>(
         attributes: inner_attributes,
         target: None,
     });
+    let tail_starts_with_block = tail_elements.first().is_some_and(|elem| {
+        matches!(elem, Element::HorizontalRule | Element::ClearFloat(_))
+            || matches!(
+                elem,
+                Element::Container(c)
+                    if matches!(
+                        c.ctype(),
+                        ContainerType::Header(_) | ContainerType::Blockquote
+                    )
+            )
+    });
     trailing_elements.extend(tail_elements);
     let keep_bare = inner_scored
+        || tail_starts_with_block
         || (lead_kind == WikidotNestedBlockLeadKind::VoidBlock && next_is_scored_anchor);
     if keep_bare {
         if lead_kind == WikidotNestedBlockLeadKind::VoidBlock
@@ -2794,6 +2950,7 @@ fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         }
     }
     let _ = parser.get_end_block()?;
+    let mut tail_elements = Vec::new();
     for ci in 0..openers.len() {
         let close_start = closers[ci + 1].0;
         let prev_closed_scored = openers[openers.len() - 1 - ci].2;
@@ -2825,9 +2982,58 @@ fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
                 tail_part.pop();
             }
         }
-        out.extend(tail_part);
+        tail_elements.extend(tail_part);
     }
     let innermost_scored = openers.last().is_some_and(|&(_, _, is_scored)| is_scored);
+    let is_tail_block = |elem: &Element<'_>| {
+        matches!(elem, Element::HorizontalRule | Element::ClearFloat(_))
+            || matches!(
+                elem,
+                Element::Container(c)
+                    if matches!(
+                        c.ctype(),
+                        ContainerType::Header(_) | ContainerType::Blockquote
+                    )
+            )
+    };
+    if innermost_scored && tail_elements.last().is_some_and(is_tail_block) {
+        if matches!(tail_elements.first(), Some(Element::LineBreak)) {
+            tail_elements.remove(0);
+        }
+        if openers.len() == 1
+            && let Some(Element::Anchor { elements, .. }) = out.first_mut()
+        {
+            while matches!(
+                elements.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                elements.pop();
+            }
+        }
+        if let Some(Element::Anchor { elements, .. }) = out.last_mut()
+            && !matches!(elements.last(), Some(Element::LineBreak))
+        {
+            elements.push(Element::LineBreak);
+        }
+        let mut result = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            out,
+            AttributeMap::new(),
+        ))];
+        result.extend(tail_elements);
+        if parser.current().token == Token::LineBreak {
+            let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+            if !after_nl.is_empty()
+                && !after_nl.starts_with('\n')
+                && !wikidot_line_starts_block(after_nl)
+            {
+                parser.step()?;
+                parser.mark_wikidot_bare_div_literal();
+            }
+        }
+        return ok!(false; Elements::Multiple(result), errors);
+    }
+    out.extend(tail_elements);
     ok!(!innermost_scored; Elements::Multiple(out), errors)
 }
 
@@ -5220,6 +5426,96 @@ mod tests {
                 "595-ctrl-unscored-a",
                 "[[div]]\nBefore\n[[a href=\"#x\"]]\nLink\n[[/a]]\n~~~~\n[[/div]]",
                 "<div><p>Before<br />\n<a href=\"#x\"><br />\nLink<br /></a></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div></div>",
+            ),
+        ];
+
+        for &(name, input, expected) in cases {
+            assert_eq!(render(input), expected, "case: {name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr233_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "589-var-lower",
+                "[[ul_]]**a[[/ul]]\n* b**\n[[ol_]]^^c[[/ol]]\n# d^^",
+                "<ul>\n<li style=\"list-style: none\"><strong>a</strong></li>\n</ul><ul>\n<li><strong>b</strong></li>\n</ul><ol>\n<li style=\"list-style: none\"><sup>c</sup></li>\n</ol><ol>\n<li><sup>d</sup></li>\n</ol>",
+            ),
+            (
+                "600-witness-note",
+                "[[div]]\nBefore\n[[a_ href=\"#x\"]]\nLink\n[[/a]]\n[[note]]\nN\n[[/note]]\n[[/div]]",
+                "<div>Before<a href=\"#x\">Link</a><div class=\"wiki-note\"><p>N</p></div></div>",
+            ),
+            (
+                "600-witness-div-scored",
+                "[[div]]\nBefore\n[[a_ href=\"#x\"]]\nLink\n[[/a]]\n[[div_]]\nD\n[[/div]]\n[[/div]]",
+                "<div>Before<a href=\"#x\">Link</a><div>D</div></div>",
+            ),
+            (
+                "600-witness-toc",
+                "[[div]]\nBefore\n[[a_ href=\"#x\"]]\nLink\n[[/a]]\n[[toc]]\n[[/div]]\n+ H1",
+                "<div>Before<a href=\"#x\">Link</a><table style=\"margin:0; padding:0\"><tr><td style=\"margin:0; padding:0\"><div id=\"toc\"><div id=\"toc-action-bar\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.foldToc(event)\">Fold</a><a style=\"display: none\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.unfoldToc(event)\">Unfold</a></div><div class=\"title\">Table of Contents</div><div id=\"toc-list\"><div style=\"margin-left: 1em;\"><a href=\"#toc0\">H1</a></div></div></div></td></tr></table></div><h1 id=\"toc0\"><span>H1</span></h1>",
+            ),
+            (
+                "600-ctrl-html",
+                "[[div]]\nBefore\n[[a_ href=\"#x\"]]\nLink\n[[/a]]\n[[html]]\n<p>hi</p>\n[[/html]]\n[[/div]]",
+                "<div><p>Before<a href=\"#x\">Link</a><iframe src=\"/some-page/html/99942e96c7967d45f878e4a00f0b1a5f8598e85a-745138217514769860\" allowtransparency=\"true\" frameborder=\"0\" class=\"html-block-iframe\"></iframe></p></div>",
+            ),
+            (
+                "601-witness",
+                "[[a_ href=\"#1\"]]\nL1\n[[a href=\"#2\"]]\nL2\n[[a_ href=\"#3\"]]\nL3\n[[/a]]\n+ Heading after 3-deep\n[[/a]]\n----\nTail\n[[/a]]",
+                "<a href=\"#1\">L1<br /></a> <a href=\"#2\"><br />\nL2</a><a href=\"#3\">L3</a><h1 id=\"toc0\"><span>Heading after 3-deep</span></h1><hr>Tail",
+            ),
+            (
+                "601-var-horiz-inter",
+                "[[a_ href=\"#1\"]]\nL1\n[[a href=\"#2\"]]\nL2\n[[a_ href=\"#3\"]]\nL3\n[[/a]]\n----\n[[/a]]\nTail\n[[/a]]",
+                "<a href=\"#1\">L1<br /></a> <a href=\"#2\"><br />\nL2</a><a href=\"#3\">L3</a><hr><br />\nTail",
+            ),
+            (
+                "602-witness",
+                "[[a href=\"#1\"]]\nUnscored outer\n[[a_ href=\"#2\"]]\nScored inner\n[[/a]]\n+ Heading after scored inner\n[[/a]]\nAfter all",
+                "<p><a href=\"#1\"><br />\nUnscored outer</a><a href=\"#2\">Scored inner<br /></a></p><h1 id=\"toc0\"><span>Heading after scored inner</span></h1>\nAfter all",
+            ),
+            (
+                "602-var-horiz",
+                "[[a href=\"#1\"]]\nUnscored outer\n[[a_ href=\"#2\"]]\nScored inner\n[[/a]]\n----\n[[/a]]\nAfter all",
+                "<p><a href=\"#1\"><br />\nUnscored outer</a><a href=\"#2\">Scored inner<br /></a></p><hr>After all",
+            ),
+            (
+                "603-witness",
+                "[[a href=\"#1\"]]\nUnscored outer\n[[a href=\"#2\"]]\nUnscored inner\n[[/a]]\n+ Heading after unscored inner\n----\n[[/a]]\nAfter all",
+                "<p><a href=\"#1\"><br />\nUnscored outer<br /></a> <a href=\"#2\"><br />\nUnscored inner<br /></a></p><h1 id=\"toc0\"><span>Heading after unscored inner</span></h1><hr><p><br />\nAfter all</p>",
+            ),
+            (
+                "603-var-clearfloat",
+                "[[a href=\"#1\"]]\nUnscored outer\n[[a href=\"#2\"]]\nUnscored inner\n[[/a]]\n~~~~\n[[/a]]\nAfter all",
+                "<p><a href=\"#1\"><br />\nUnscored outer<br /></a> <a href=\"#2\"><br />\nUnscored inner<br /></a></p><div style=\"clear:both; height: 0px; font-size: 1px\"></div><p><br />\nAfter all</p>",
+            ),
+            (
+                "604-witness",
+                "[[a_ href=\"#outer\"]]\n+ H\n[[a href=\"#inner\"]]\nIn\n[[/a]]\n----\n[[/a]]",
+                "<h1 id=\"toc0\"><a href=\"#outer\"><span>H</span></a></h1><a href=\"#outer\"></a><a href=\"#inner\"><br />\nIn</a><hr>",
+            ),
+            (
+                "605-witness-horiz",
+                "[[a_ href=\"#1\"]]\nOuter\n[[a href=\"#2\"]]\nInner\n[[/a]]\n+ H\n[[/a]]\n----",
+                "<a href=\"#1\">Outer<br /></a> <a href=\"#2\"><br />\nInner</a><h1 id=\"toc0\"><span>H</span></h1><hr>",
+            ),
+            (
+                "605-witness-heading",
+                "[[a_ href=\"#1\"]]\nOuter\n[[a href=\"#2\"]]\nInner\n[[/a]]\n+ H\n[[/a]]\n+ H2",
+                "<a href=\"#1\">Outer<br /></a> <a href=\"#2\"><br />\nInner</a><h1 id=\"toc0\"><span>H</span></h1><h1 id=\"toc1\"><span>H2</span></h1>",
+            ),
+            (
+                "606-witness-code-math",
+                "[[a_ href=\"#outer\"]]\nOuter\n[[a href=\"#mid\"]]\nMid\n[[/a]]\n[[code]]\nx = 1\n[[/code]]\n[[/a]]\nAfter code\n\n[[a_ href=\"#outer2\"]]\nOuter2\n[[a href=\"#mid2\"]]\nMid2\n[[/a]]\n[[math]]\nx + 1\n[[/math]]\n[[/a]]\nAfter math",
+                "<a href=\"#outer\">Outer<br /></a> <a href=\"#mid\"><br />\nMid</a><div class=\"code\">\n<pre><code>x = 1</code></pre></div><br />\n<br />\nAfter code<a href=\"#outer2\">Outer2<br /></a> <a href=\"#mid2\"><br />\nMid2</a><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x + 1 \\end{equation}</div><p><br />\nAfter math</p>",
+            ),
+            (
+                "606-witness-html",
+                "[[a_ href=\"#outer\"]]\nOuter\n[[a href=\"#mid\"]]\nMid\n[[/a]]\n[[html]]\n<em>hi</em>\n[[/html]]\n[[/a]]\nAfter html",
+                "<p><a href=\"#outer\">Outer<br /></a> <a href=\"#mid\"><br />\nMid</a><iframe src=\"/some-page/html/08d17fbbfdaf45eaba029df564bbff8fa41f9eb9-1140561923066980029\" allowtransparency=\"true\" frameborder=\"0\" class=\"html-block-iframe\"></iframe><br />\n<br />\nAfter html</p>",
             ),
         ];
 

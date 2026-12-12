@@ -1160,6 +1160,19 @@ where
                     } else {
                         stack.mark_wikidot_scored_explicit_list_lead();
                     }
+                } else if explicit_list_opener
+                    && !scored_explicit_list_opener
+                    && !paragraph_safe
+                    && (ends_with_explicit_list
+                        || elements_end_with_explicit_list_break(&elements))
+                    && close_condition_fn.is_none()
+                    && wikidot_unscored_explicit_list_bare_lead_at_boundary(
+                        parser.full_text().inner(),
+                        rule_start,
+                        parser.current().span.start,
+                    )
+                {
+                    stack.mark_current_unwrapped();
                 }
                 if let Some(mut counts) = split_batch {
                     let mut elements = match elements {
@@ -1803,6 +1816,54 @@ fn consume_wikidot_pipe_swallowed_list_close(
         parser.step()?;
     }
     Ok(true)
+}
+
+fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
+    full_text: &str,
+    rule_start: usize,
+    after_start: usize,
+) -> bool {
+    let Some(before) = full_text.get(..rule_start) else {
+        return false;
+    };
+    let Some(before_nl) = before.strip_suffix('\n') else {
+        return false;
+    };
+    if before_nl.ends_with('\n') {
+        return false;
+    }
+    let Some(prev_nl) = before_nl.rfind('\n') else {
+        return false;
+    };
+    if before_nl[..prev_nl].trim().is_empty() {
+        return false;
+    }
+
+    let consumed = full_text.get(rule_start..after_start).unwrap_or("");
+    let rest = full_text.get(after_start..).unwrap_or("");
+    if rest.bytes().all(|b| b == b'\n') {
+        return true;
+    }
+    let consumed_trailing_nls =
+        consumed.bytes().rev().take_while(|&b| b == b'\n').count();
+    let rest_leading_nls = rest.bytes().take_while(|&b| b == b'\n').count();
+    let total_nls = consumed_trailing_nls + rest_leading_nls;
+    if !(1..=2).contains(&total_nls) {
+        return false;
+    }
+    let next_line = rest[rest_leading_nls..].split('\n').next().unwrap_or("");
+    let next_line = next_line.strip_suffix('\r').unwrap_or(next_line);
+    let is_heading = {
+        let pluses = next_line.bytes().take_while(|&b| b == b'+').count();
+        (1..=6).contains(&pluses)
+            && next_line.as_bytes().get(pluses).is_some_and(|&b| b == b' ')
+            && !next_line[pluses + 1..].trim().is_empty()
+    };
+    let is_horiz = {
+        let trimmed = next_line.trim_end_matches([' ', '\t']);
+        trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
+    };
+    is_heading || is_horiz
 }
 
 fn wikidot_scored_explicit_list_has_internal_blank(list_source: &str) -> bool {

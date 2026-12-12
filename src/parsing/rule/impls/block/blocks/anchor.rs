@@ -498,6 +498,13 @@ fn parse_fn<'r, 't>(
                 }
                 return ok!(anchor);
             }
+            if parser.current().token == Token::LineBreak
+                && wikidot_next_line_starts_native_list(parser)
+            {
+                parser.step()?;
+                parser.clear_start_of_line();
+                return ok!(anchor);
+            }
         }
         let leading_break_separator = in_head
             && !flag_score
@@ -608,6 +615,22 @@ fn trim_leading_separator(elements: &mut Vec<Element<'_>>) {
             return;
         }
     }
+}
+
+fn wikidot_next_line_starts_native_list(parser: &Parser<'_, '_>) -> bool {
+    let mut probe = parser.clone();
+    if probe.step().is_err() {
+        return false;
+    }
+    if probe.current().token == Token::Whitespace && probe.step().is_err() {
+        return false;
+    }
+    matches!(
+        probe.current().token,
+        Token::BulletItem | Token::NumberedItem
+    ) && probe
+        .look_ahead(0)
+        .is_some_and(|token| token.token == Token::Whitespace)
 }
 
 fn trim_trailing_separator(elements: &mut Vec<Element<'_>>) {
@@ -1292,5 +1315,80 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
+    }
+
+    /// Refcorr184 (#413): scored `[[a_ ...]]` wrapping native `*`/`#` list items.
+    #[test]
+    fn wikidot_refcorr184_scored_anchor_native_lists() {
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess(&mut text);
+            let tokens = crate::tokenize(&text);
+            let page = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let (tree, _) = crate::parse(&tokens, &page, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page, &settings)
+                .body
+        };
+        let cases = [
+            (
+                "i413-ul-eof",
+                "[[a_ href=\"https://example.org\"]]\n* item A\n* item B\n[[/a]]",
+                "<a href=\"https://example.org\">* item A<br />\n* item B</a>",
+            ),
+            (
+                "i413-ol-eof",
+                "[[a_ href=\"https://example.org\"]]\n# item A\n# item B\n[[/a]]",
+                "<a href=\"https://example.org\"># item A<br />\n# item B</a>",
+            ),
+            (
+                "i413-24-before-span-table",
+                "[[a href=\"https://example.com\"]]\n|| link1 || link2 ||\n[[/a]]\n\n[[a_ href=\"https://example.org\"]]\n* item A\n* item B\n[[/a]]\n\n[[span_ class=\"x\"]]\n[[table]][[row]][[cell]]inside[[/cell]][[/row]][[/table]]\n[[/span]]",
+                "<a href=\"https://example.com\"><br /></a><table class=\"wiki-content-table\">\n<tr>\n<td>link1</td>\n<td>link2</td>\n</tr>\n</table><p><a href=\"https://example.org\">* item A<br />\n* item B</a></p><table>\n<tr>\n<td>inside</td>\n</tr>\n</table>",
+            ),
+            (
+                "i413-same-line-span-table",
+                "[[a_ href=\"https://example.org\"]]\n* item A\n* item B\n[[/a]][[span_ class=\"x\"]]\n[[table]][[row]][[cell]]inside[[/cell]][[/row]][[/table]]\n[[/span]]",
+                "<p><a href=\"https://example.org\">* item A<br />\n* item B</a></p><table>\n<tr>\n<td>inside</td>\n</tr>\n</table>",
+            ),
+            (
+                "i413-before-span-text-eof",
+                "[[a_ href=\"https://example.org\"]]\n* item A\n* item B\n[[/a]]\n\n[[span_ class=\"x\"]]hello[[/span]]",
+                "<a href=\"https://example.org\">* item A<br />\n* item B</a><span class=\"x\">hello</span>",
+            ),
+            (
+                "i413-before-direct-table",
+                "[[a_ href=\"https://example.org\"]]\n* item A\n* item B\n[[/a]]\n\n[[table]][[row]][[cell]]inside[[/cell]][[/row]][[/table]]",
+                "<p><a href=\"https://example.org\">* item A</a></p><ul>\n<li><a href=\"https://example.org\">item B</a><table>\n<tr>\n<td>inside</td>\n</tr>\n</table></li>\n</ul>",
+            ),
+            (
+                "i413-three-items-eof",
+                "[[a_ href=\"https://example.org\"]]\n* item A\n* item B\n* item C\n[[/a]]",
+                "<a href=\"https://example.org\">* item A<br />\n* item B<br />\n* item C</a>",
+            ),
+            (
+                "i413-ol-before-span-table",
+                "[[a_ href=\"https://example.org\"]]\n# item A\n# item B\n[[/a]]\n\n[[span_ class=\"x\"]]\n[[table]][[row]][[cell]]inside[[/cell]][[/row]][[/table]]\n[[/span]]",
+                "<p><a href=\"https://example.org\"># item A<br />\n# item B</a></p><table>\n<tr>\n<td>inside</td>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-three-items-tail",
+                "[[a_ href=\"https://example.org\"]]\n* item A\n* item B\n* item C\n[[/a]]\n\ntail",
+                "<p><a href=\"https://example.org\">* item A</a></p><ul>\n<li><a href=\"https://example.org\">item B</a></li>\n<li><a href=\"https://example.org\">item C</a>tail</li>\n</ul>",
+            ),
+            (
+                "ctrl-before-span-text-tail",
+                "[[a_ href=\"https://example.org\"]]\n* item A\n* item B\n[[/a]]\n\n[[span_ class=\"x\"]]hello[[/span]]\n\ntail",
+                "<p><a href=\"https://example.org\">* item A</a></p><ul>\n<li><a href=\"https://example.org\">item B</a><span class=\"x\">hello</span>tail</li>\n</ul>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
     }
 }

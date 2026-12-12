@@ -189,12 +189,21 @@ fn try_consume_fn<'r, 't>(
         parser.step()?;
         false
     } else {
-        let has_padding = parser
-            .full_text()
-            .inner()
-            .as_bytes()
-            .get(terminator.span.start.wrapping_sub(1))
-            .is_some_and(|byte| matches!(byte, b' ' | b'\t'));
+        let bytes = parser.full_text().inner().as_bytes();
+        let mut cursor = terminator.span.start;
+        if parser.settings().layout.legacy() {
+            while cursor > opening_start
+                && bytes
+                    .get(cursor - 1)
+                    .is_some_and(|&byte| is_wikidot_discarded_c0(byte))
+            {
+                cursor -= 1;
+            }
+        }
+        let has_padding = cursor > 0
+            && bytes
+                .get(cursor - 1)
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t'));
         if has_padding
             && matches!(elements.last(), Some(Element::Text(value)) if value.as_ref() == " ")
         {
@@ -419,6 +428,13 @@ fn strip_seam_edge_spaces(elements: &mut Vec<Element<'_>>, leading: bool) -> boo
         return true;
     }
     false
+}
+
+fn is_wikidot_discarded_c0(byte: u8) -> bool {
+    matches!(
+        byte,
+        0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1A | 0x1C..=0x1F
+    )
 }
 
 fn is_wikidot_edge_padding(token: &ExtractedToken<'_>) -> bool {
@@ -649,5 +665,17 @@ mod tests {
         assert!(is_wikidot_edge_padding(&spaces));
         assert!(is_wikidot_edge_padding(&tab));
         assert!(!is_wikidot_edge_padding(&other));
+    }
+
+    /// Refcorr39 (`tt-edges`): trailing discarded C0 bytes (`\x0b`) do not block trailing space ejection.
+    #[test]
+    fn wikidot_refcorr39_tt_edges_trailing_vt_space() {
+        let (html, _) = render(
+            "L-lead\na{{\x0bx}}b\n\nL-trail\na{{x\x0b}}b\n\nL-interior\na{{x\x0by}}b\n\nL-padded-only\na{{ \x0b }}b\n\nL-lead-space\na{{\x0b x}}b\n\nL-trail-space\na{{x \x0b}}b\n\nL-double-only\na{{\x0b\x0b}}b\n\nL-end",
+        );
+        assert_eq!(
+            html,
+            "<p>L-lead<br />\na<tt>x</tt>b</p><p>L-trail<br />\na<tt>x</tt>b</p><p>L-interior<br />\na<tt>xy</tt>b</p><p>L-padded-only<br />\na b</p><p>L-lead-space<br />\na <tt>x</tt>b</p><p>L-trail-space<br />\na<tt>x</tt> b</p><p>L-double-only<br />\nab</p><p>L-end</p>"
+        );
     }
 }

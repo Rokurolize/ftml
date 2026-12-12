@@ -162,6 +162,14 @@ where
         return Ok(None);
     }
 
+    let has_triple_link_open = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .take_while(|token| token.span.start < close)
+        .any(|token| matches!(token.token, Token::LeftLink | Token::LeftLinkStar));
+    if has_triple_link_open && source[close..].starts_with("]]]") {
+        return Ok(None);
+    }
+
     while parser.current().span.end <= close {
         parser.step()?;
     }
@@ -622,16 +630,17 @@ where
     false
 }
 
-fn wikidot_has_span_closer_after(source: &str, after: usize) -> bool {
+fn wikidot_has_tag_closer_after(source: &str, after: usize, tag: &str) -> bool {
     let bytes = source.as_bytes();
+    let tag_bytes = tag.as_bytes();
     let mut offset = after;
     while let Some(found) = source[offset..].find("[[/") {
         let name_start = offset + found + "[[/".len();
         if bytes
-            .get(name_start..name_start + "span".len())
-            .is_some_and(|slice| slice.eq_ignore_ascii_case(b"span"))
+            .get(name_start..name_start + tag_bytes.len())
+            .is_some_and(|slice| slice.eq_ignore_ascii_case(tag_bytes))
         {
-            let mut rest = name_start + "span".len();
+            let mut rest = name_start + tag_bytes.len();
             while matches!(bytes.get(rest), Some(b' ' | b'\t')) {
                 rest += 1;
             }
@@ -669,8 +678,8 @@ fn wikidot_label_region_has_owner_opener(
             .map_or(bytes.len(), |pos| name_start + pos);
         let name = &region[name_start..name_end];
         let name = name.strip_suffix('_').unwrap_or(name);
-        if name.eq_ignore_ascii_case("span") {
-            if wikidot_has_span_closer_after(source, region_end) {
+        if matches!(name.to_ascii_lowercase().as_str(), "span" | "ul" | "ol") {
+            if wikidot_has_tag_closer_after(source, region_end, name) {
                 return true;
             }
         } else if matches!(
@@ -1631,14 +1640,15 @@ where
     {
         return Ok(None);
     }
-    let element = if scored_close && normalized.eq_ignore_ascii_case("span") {
-        Element::Text(close_source_cow.clone())
-    } else if normalized.eq_ignore_ascii_case("size") {
+    let element = if normalized.eq_ignore_ascii_case("size") {
         if scored_close || !parser.in_wikidot_size_body() {
             return Ok(None);
         }
         Element::Partial(PartialElement::InlineSizeClose(close_source_cow.clone()))
     } else if normalized.eq_ignore_ascii_case("span") {
+        if scored_close {
+            return Ok(None);
+        }
         Element::Partial(PartialElement::InlineSpanClose(close_source_cow.clone()))
     } else if normalized.eq_ignore_ascii_case("a") {
         if !scored_close
@@ -4741,5 +4751,43 @@ mod refcorr157_i300_tests {
             html,
             "<p>[<a href=\"/span]]\">[[span class=&quot;x&quot;</a>]b</p>"
         );
+    }
+
+    #[test]
+    fn refcorr108_112_consume_anchor_span_and_empty_ul_parity() {
+        for (source, expected) in [
+            (
+                "[[#ifepr 1 == 1 | [[[page|# ]]]",
+                "<p>[[#ifepr 1 == 1 | <a href=\"/page\">#</a></p>",
+            ),
+            (
+                "[[#ifepr 1 == 1 | [[[page|# ]]] ]",
+                "<p>[[#ifepr 1 == 1 | <a href=\"/page\">#</a> ]</p>",
+            ),
+            (
+                "[[#ifepr 1 == 1 | [[[page|# ]",
+                "<p>[<a href=\"#ifepr\">1 == 1 | [[[page|#</a></p>",
+            ),
+            ("[[/span_]] --]", "<p>[<a href=\"/span_]]\">--</a></p>"),
+            (
+                "[[span_]]x[[/span_]] --]",
+                "<p>[[span_]]x[<a href=\"/span_]]\">--</a></p>",
+            ),
+            ("[[/span_]]", "<p>[[/span_]]</p>"),
+            (
+                "[[span[[/span]] | [[ul]][[/ul]] ]]",
+                "<p>[[span[[/span]] |</p>\n]]",
+            ),
+            (
+                "[[span[[/span]] | [[ol]][[/ol]] ]]",
+                "<p>[[span[[/span]] |</p>\n]]",
+            ),
+            (
+                "[[span[[/span]] | [[ul]]",
+                "<p>[[span[<a href=\"/span]]\">| [[ul</a>]</p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{source}");
+        }
     }
 }

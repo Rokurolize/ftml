@@ -910,12 +910,24 @@ fn resolve_empty_candidate(
     }
 }
 
+fn in_closed_wikidot_comment(source: &str, pos: usize) -> bool {
+    let prefix = &source[..pos];
+    let Some(last_open) = prefix.rfind("[!--") else {
+        return false;
+    };
+    prefix[last_open + "[!--".len()..].rfind("--]").is_none()
+        && source[pos..].contains("--]")
+}
+
 fn resolve_single_bracket_candidate(
     source: &str,
     candidate: ParserFunctionCandidate,
     literal_regions: &LiteralRegionIndex,
     scan_budget: &mut ConditionalScanBudget,
 ) -> ScanResult<(usize, String)> {
+    if in_closed_wikidot_comment(source, candidate.body_start) {
+        return ScanResult::NotFound;
+    }
     let bytes = source.as_bytes();
     let mut cursor = candidate.body_start;
     while cursor < bytes.len() {
@@ -1930,6 +1942,10 @@ mod tests {
                 "[[#ifexpr 0 | yes | [[code]]x[[/code]]]]",
                 "<p>[[codex[[/code]]]]</p>",
             ),
+            ("[!--[[#ifexpr |b --]", ""),
+            ("[!--[[#if |b --]", ""),
+            ("[!--[[#expr 1 --]", ""),
+            ("[!--[[#ifexpr |b --]x]", "<p>x]</p>"),
         ] {
             assert_eq!(render_wikidot(source), expected, "{source}");
         }

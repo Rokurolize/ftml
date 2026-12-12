@@ -543,24 +543,83 @@ fn strip_ascii_prefix_ignore_case<'a>(source: &'a str, prefix: &str) -> Option<&
         .then(|| &source[prefix.len()..])
 }
 
-fn strip_trailing_container_closer(source: &str) -> Option<&str> {
+fn strip_trailing_container_closer<'a>(
+    source: &'a str,
+    preceding_source: Option<&str>,
+) -> Option<&'a str> {
     for tag in ["[[/div]]", "[[/span]]", "[[/a]]"] {
         if let Some(after) = strip_ascii_prefix_ignore_case(source, tag) {
             return Some(after);
         }
     }
+    if let Some(src) = preceding_source {
+        for (name, tag) in [
+            ("collapsible", "[[/collapsible]]"),
+            ("=", "[[/=]]"),
+            ("==", "[[/==]]"),
+            ("<", "[[/<]]"),
+            (">", "[[/>]]"),
+            ("tab", "[[/tab]]"),
+            ("tabview", "[[/tabview]]"),
+        ] {
+            if has_unclosed_block_opener(src, name)
+                && let Some(after) = strip_ascii_prefix_ignore_case(source, tag)
+            {
+                return Some(after);
+            }
+        }
+    }
     None
 }
 
-/// REFCORR199 (#460) + REFCORR202 (#471): matches trailing optional
-/// `[[/div]]`/`[[/span]]`/`[[/a]]` closers and `[[/cell]]`/`[[/hcell]]` +
-/// `[[/row]]` closer runs left in the post-row gap when an unclosed nested
-/// table or row inside a cell closes the outer row/cell non-greedily.
-fn is_trailing_cell_row_closers(source: &str) -> bool {
+fn is_trailing_block_container_closer(line: &str) -> bool {
+    [
+        "[[/div]]",
+        "[[/collapsible]]",
+        "[[/=]]",
+        "[[/==]]",
+        "[[/<]]",
+        "[[/>]]",
+        "[[/tab]]",
+        "[[/tabview]]",
+    ]
+    .iter()
+    .any(|tag| line.eq_ignore_ascii_case(tag))
+}
+
+fn strip_trailing_sibling_cell(source: &str) -> Option<&str> {
+    for (open, close) in [("[[cell", "[[/cell]]"), ("[[hcell", "[[/hcell]]")] {
+        let Some(after_open) = strip_ascii_prefix_ignore_case(source, open) else {
+            continue;
+        };
+        if !after_open
+            .as_bytes()
+            .first()
+            .is_some_and(|b| matches!(b, b']' | b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            continue;
+        }
+        let head_end = after_open.find("]]")?;
+        let body = &after_open[head_end + 2..];
+        let lower = body.to_ascii_lowercase();
+        let close_pos = lower.find(close)?;
+        return Some(&body[close_pos + close.len()..]);
+    }
+    None
+}
+
+/// REFCORR199 (#460) + REFCORR202 (#471) + REFCORR205 (#479): matches trailing
+/// optional container closers (`[[/div]]`, `[[/span]]`, `[[/a]]`,
+/// `[[/collapsible]]`, `[[/=]]`/`[[/==]]`/`[[/<]]`/`[[/>]]`,
+/// `[[/tab]]`/`[[/tabview]]`), `[[/cell]]`/`[[/hcell]]` closers, optional
+/// trailing sibling `[[cell]]`/`[[hcell]]` blocks, and `[[/row]]` closer runs
+/// left in the post-row gap when an unclosed nested table or row inside a cell
+/// closes the outer row/cell non-greedily.
+fn is_trailing_cell_row_closers(source: &str, preceding_source: Option<&str>) -> bool {
     let mut rest = source.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
     let mut matched_any = false;
     while !rest.is_empty() {
-        while let Some(after) = strip_trailing_container_closer(rest) {
+        while let Some(after) = strip_trailing_container_closer(rest, preceding_source) {
             rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
         }
         if rest.is_empty() {
@@ -575,7 +634,13 @@ fn is_trailing_cell_row_closers(source: &str) -> bool {
             {
                 rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
                 saw_cell_close = true;
-            } else if let Some(after) = strip_trailing_container_closer(rest) {
+            } else if let Some(after) =
+                strip_trailing_container_closer(rest, preceding_source)
+            {
+                rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+            } else if saw_cell_close
+                && let Some(after) = strip_trailing_sibling_cell(rest)
+            {
                 rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
             } else {
                 break;
@@ -686,7 +751,7 @@ fn extract_table_rows<'r, 't>(
     parser: &Parser<'r, 't>,
     elements: Vec<Element<'t>>,
     row_spans: &[(usize, usize)],
-    table_source_end: Option<usize>,
+    table_source_span: Option<(usize, usize)>,
 ) -> Result<ExtractedTableRows<'t>, ParseError> {
     let legacy = parser.settings().layout.legacy();
     let mut rows = Vec::new();
@@ -817,16 +882,22 @@ fn extract_table_rows<'r, 't>(
             Err(mut straddle_tail) => {
                 if legacy && !rows.is_empty() {
                     let gap_source =
-                        table_source_end.and_then(|end| {
+                        table_source_span.and_then(|(_, end)| {
                             let start = row_spans.get(rows.len() - 1)?.1;
                             parser.full_text().inner().get(start..end).map(|slice| {
                                 strip_trailing_block_closer(slice, "[[/table]]")
                             })
                         });
+                    let table_preceding_source = table_source_span
+                        .and_then(|(table_start, _)| {
+                            let row_end = row_spans.get(rows.len() - 1)?.1;
+                            parser.full_text().inner().get(table_start..row_end)
+                        })
+                        .or(preceding_source);
                     trim_inter_row_gap(&mut straddle_tail);
                     if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()
-                        && is_trailing_cell_row_closers(gap)
+                        && is_trailing_cell_row_closers(gap, table_preceding_source)
                     {
                         residuals.clear();
                         foster.truncate(post_row_foster_start);
@@ -836,7 +907,7 @@ fn extract_table_rows<'r, 't>(
                         for line in trimmed.split('\n') {
                             let line = line.trim_end_matches('\r');
                             let line_trimmed = line.trim_matches([' ', '\t']);
-                            if line_trimmed.eq_ignore_ascii_case("[[/div]]") {
+                            if is_trailing_block_container_closer(line_trimmed) {
                                 had_block_container_close = true;
                                 continue;
                             }
@@ -2305,45 +2376,44 @@ fn parse_table_inner<'r, 't>(
     let row_spans = row_spans_guard
         .map(TableSpanFrameGuard::finish)
         .unwrap_or_default();
-    let (attributes, mut rows, residuals, foster, mut errors) =
-        match extract_table_rows(parser, parsed.elements, &row_spans, Some(source_end)) {
-            Ok((rows, residuals, foster)) => {
-                (parsed.attributes, rows, residuals, foster, parsed.errors)
-            }
-            Err(error) => {
-                if legacy
-                    && let Some(recovered) =
-                        try_recover_legacy_table_via_head_backtracking(
-                            parser,
-                            &probe,
-                            opener_start,
-                            name.len(),
-                            in_head,
-                            source_end,
-                        )
-                {
-                    recovered
-                } else {
-                    if legacy && parser.native_blockquote_depth().is_some() {
-                        let mut fallback = probe.clone();
-                        if let Some(result) = try_parse_quoted_table_unprefixed_close(
-                            &mut fallback,
-                            in_head,
-                        ) {
-                            parser.update(&fallback);
-                            return result;
-                        }
+    let (attributes, mut rows, residuals, foster, mut errors) = match extract_table_rows(
+        parser,
+        parsed.elements,
+        &row_spans,
+        Some((opener_start, source_end)),
+    ) {
+        Ok((rows, residuals, foster)) => {
+            (parsed.attributes, rows, residuals, foster, parsed.errors)
+        }
+        Err(error) => {
+            if legacy
+                && let Some(recovered) = try_recover_legacy_table_via_head_backtracking(
+                    parser,
+                    &probe,
+                    opener_start,
+                    name.len(),
+                    in_head,
+                    source_end,
+                )
+            {
+                recovered
+            } else {
+                if legacy && parser.native_blockquote_depth().is_some() {
+                    let mut fallback = probe.clone();
+                    if let Some(result) =
+                        try_parse_quoted_table_unprefixed_close(&mut fallback, in_head)
+                    {
+                        parser.update(&fallback);
+                        return result;
                     }
-                    if let Some(owner_start) = owner_start {
-                        parser.cache_underclosed_block_failure(
-                            BLOCK_TABLE.name,
-                            owner_start,
-                        );
-                    }
-                    return Err(error);
                 }
+                if let Some(owner_start) = owner_start {
+                    parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
+                }
+                return Err(error);
             }
-        };
+        }
+    };
     if rows.is_empty()
         && parsed.has_arguments
         && parser.settings().layout.legacy()
@@ -6653,6 +6723,105 @@ mod tests {
         assert!(
             failures.is_empty(),
             "refcorr202 #470/#471 mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr205_size_divalign_and_tableadv_unclosed_parity() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let tokens = crate::tokenize(input);
+            let (tree, _errors) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc205-01",
+                "[[size 130%]]Start\n[[=]]\nMiddle[[/size]]\n[[/=]]",
+                "<p><span style=\"font-size:130%;\">Start<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">Middle</span></p></div>",
+            ),
+            (
+                "rc205-02",
+                "[[size 130%]]Start\n[[=]]\nMiddle\n[[/=]]\nEnd[[/size]]",
+                "<p><span style=\"font-size:130%;\">Start<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">Middle</span></p></div><span style=\"font-size:130%;\"><br />\nEnd</span>",
+            ),
+            (
+                "rc205-03",
+                "[[span style=\"color:red\"]]Start\n[[=]]\nMiddle[[/span]]\n[[/=]]",
+                "<p><span style=\"color:red\">Start<br /></span></p><div style=\"text-align: center;\"><span style=\"color:red\"><br />\n<br /></span><p><span style=\"color:red\">Middle</span></p></div>",
+            ),
+            (
+                "rc205-04",
+                "[[size 120%]]Line 1\nLine 2\n[[=]]\nCentered[[/size]]\n[[/=]]",
+                "<p><span style=\"font-size:120%;\">Line 1<br />\nLine 2<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:120%;\"><br />\n<br /></span><p><span style=\"font-size:120%;\">Centered</span></p></div>",
+            ),
+            (
+                "rc205-05",
+                "[[>]]\nRight\n[[/>]]\n[[size 110%]]Start\n[[=]]\nCenter\n[[/=]]\nEnd[[/size]]",
+                "<div style=\"text-align: right;\"><p>Right</p></div><br />\n<span style=\"font-size:110%;\">Start<br /></span><div style=\"text-align: center;\"><span style=\"font-size:110%;\"><br />\n<br /></span><p><span style=\"font-size:110%;\">Center</span></p></div><span style=\"font-size:110%;\"><br />\nEnd</span>",
+            ),
+            (
+                "rc205-06",
+                "[[size 130%]]\n[[=]]\nMiddle[[/size]]\n[[/=]]",
+                "<p><span style=\"font-size:130%;\"><br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">Middle</span></p></div>",
+            ),
+            (
+                "rc205-07",
+                "[[div]]\n[[size 130%]]Start\n[[=]]\nMiddle[[/size]]\n[[/=]]\n[[/div]]",
+                "<div><p><span style=\"font-size:130%;\">Start<br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:130%;\"><br />\n<br /></span><p><span style=\"font-size:130%;\">Middle</span></p></div></div>",
+            ),
+            (
+                "rc205-08",
+                "[[table]]\n[[row]]\n[[cell]]\n[[collapsible show=\"+ C\" hide=\"- C\"]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/collapsible]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;C</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;C</a></div><div class=\"collapsible-block-content\"><p>[[table]]<br />\n[[row]]<br />\n[[cell]]a</p></div></div></div></td>\n</tr>\n</table>",
+            ),
+            (
+                "rc205-09",
+                "[[table]]\n[[row]]\n[[cell]]\n[[collapsible show=\"+ Outer\" hide=\"- Outer\"]]\n[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]deep[[/cell]]\n[[/row]]\n[[/collapsible]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;Outer</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;Outer</a></div><div class=\"collapsible-block-content\"><p>[[table]]<br />\n[[row]]<br />\n[[cell]]<br />\n[[table]]<br />\n[[row]]<br />\n[[cell]]deep</p></div></div></div></td>\n</tr>\n</table>",
+            ),
+            // Deferred: rc205-10 (unclosed nested table inside [[tabview]]/[[tab]])
+            // requires out-of-ownership `src/parsing/rule/impls/block/blocks/tabs.rs`
+            // to yield to enclosing table cell/row closers before `table.rs` sees
+            // the post-row closer gap.
+            (
+                "rc205-11",
+                "[[table]]\n[[row]]\n[[cell]]\n[[=]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/=]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>[[table]]<br />\n[[row]]<br />\n[[cell]]a</p></div></td>\n</tr>\n</table>",
+            ),
+            (
+                "rc205-12",
+                "[[table]]\n[[row]]\n[[hcell]]\n[[collapsible show=\"+ H\" hide=\"- H\"]]\n[[table]]\n[[row]]\n[[hcell]]hdr[[/hcell]]\n[[/row]]\n[[/collapsible]]\n[[/hcell]]\n[[/row]]\n[[/table]]",
+                "<br />\n[[/hcell]]<br />\n[[/row]]\n<table>\n<tr>\n<th><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;H</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;H</a></div><div class=\"collapsible-block-content\"><p>[[table]]<br />\n[[row]]<br />\n[[hcell]]hdr</p></div></div></div></th>\n</tr>\n</table>",
+            ),
+            (
+                "rc205-13",
+                "[[table]]\n[[row]]\n[[cell]]\n[[collapsible show=\"+ S\" hide=\"- S\"]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/collapsible]]\n[[/cell]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]",
+                "<br />\n[[/cell]]<br />\n[[cell]]b[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;S</a></div><div class=\"collapsible-block-content\"><p>[[table]]<br />\n[[row]]<br />\n[[cell]]a</p></div></div></div></td>\n</tr>\n</table>",
+            ),
+            (
+                "rc205-14",
+                "[[table]]\n[[row]]\n[[cell]]\n[[collapsible show=\"+ OK\" hide=\"- OK\"]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n[[/collapsible]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;OK</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;OK</a></div><div class=\"collapsible-block-content\"><table>\n<tr>\n<td>a</td>\n</tr>\n</table></div></div></div></td>\n</tr>\n</table>",
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (case_id, input, expected) in cases {
+            let actual = render(input);
+            if actual != *expected {
+                failures.push(format!(
+                    "{case_id}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr205 #477/#479 mismatches:\n{}",
             failures.join("\n")
         );
     }

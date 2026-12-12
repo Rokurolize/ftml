@@ -1599,13 +1599,35 @@ fn parse_list_block_impl<'r, 't>(
                     parser.mark_wikidot_math_image_occupied();
                     ok!(false; text!("]"), errors)
                 } else if !closer_has_same_line_residual
+                    && (wikidot_has_midline_prose_lead(
+                        parser.full_text().inner(),
+                        opener_start,
+                    ) || (flag_score
+                        && wikidot_has_inline_prefix_on_line(
+                            parser.full_text().inner(),
+                            opener_start,
+                        )))
+                    && !parser.wikidot_next_line_has_content()
+                {
+                    ok!(true; Elements::None, errors)
+                } else if !closer_has_same_line_residual
+                    && !flag_score
                     && wikidot_has_inline_prefix_on_line(
                         parser.full_text().inner(),
                         opener_start,
                     )
                     && !parser.wikidot_next_line_has_content()
                 {
-                    ok!(true; Elements::None, errors)
+                    let mut success = crate::parsing::ParseSuccess::new(
+                        vec![Element::Text(Cow::Borrowed("")), Element::LineBreak].into(),
+                        errors,
+                        false,
+                    );
+                    success.paragraph_split = Some(vec![
+                        (1, true, ParagraphSplitKind::Paragraph),
+                        (1, false, ParagraphSplitKind::Paragraph),
+                    ]);
+                    Ok(success)
                 } else {
                     ok!(false; Element::LineBreak, errors)
                 }
@@ -9367,8 +9389,18 @@ Alpha
             ),
             "<div class=\"case-ak-004\"><ul>\n<li>x</li>\n</ul></div>"
         );
-        // refcorr108::ak-069
-        assert_eq!(render("__[[ul]][[li]]////[[/li]][[/ul]]"), "<p>__</p>");
+        // refcorr108::ak-069 (REFCORR123 standalone root keeps EOF <br />; div-wrapped / space-led drop it)
+        for (src, want) in [
+            ("__[[ul]][[li]]////[[/li]][[/ul]]", "<p>__</p><br />\n"),
+            ("a[[ul]][[li]]////[[/li]][[/ul]]", "<p>a</p><br />\n"),
+            ("__ [[ul]][[li]]////[[/li]][[/ul]]", "<p>__</p>"),
+            (
+                "[[div class=\"case-ak-069\"]]\n__[[ul]][[li]]////[[/li]][[/ul]]\n[[/div]]",
+                "<div class=\"case-ak-069\"><p>__</p></div>",
+            ),
+        ] {
+            assert_eq!(render(src), want, "{src:?}");
+        }
         // refcorr110::deg-cross-bq
         assert_eq!(
             render("> [[OL]]`c`[[/ul]]tail"),

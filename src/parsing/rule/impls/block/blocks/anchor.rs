@@ -179,10 +179,6 @@ fn wikidot_classify_scored_anchor_nested_unscored_split(
     if closers.is_empty() {
         return None;
     }
-    // Innermost opener must be unscored (`[[a ...]]`, not `[[a_ ...]]`).
-    if openers.last().is_none_or(|&(_, _, is_scored)| is_scored) {
-        return None;
-    }
     let needed_closers = openers.len() + 1;
     while closers.len() < needed_closers && pos + 6 <= source.len() {
         if bytes[pos] == b'[' {
@@ -199,6 +195,25 @@ fn wikidot_classify_scored_anchor_nested_unscored_split(
     }
     if closers.len() != needed_closers {
         return None;
+    }
+    // Innermost opener is scored (`[[a_ ...]]`): handle blank-line or void-block tails.
+    if openers.last().is_some_and(|&(_, _, is_scored)| is_scored) {
+        return wikidot_classify_scored_anchor_nested_scored_split(
+            source, body_start, openers, closers,
+        );
+    }
+    if openers.len() == 1
+        && let Some(kind) = wikidot_classify_scored_anchor_nested_block_lead_split(
+            source,
+            body_start,
+            inner_open_start,
+            inner_open_end,
+            closers[0].0,
+            closers[0].1,
+            closers[1].0,
+        )
+    {
+        return Some(kind);
     }
     let lead = &source[body_start..inner_open_start];
     if lead.contains("\n\n") || wikidot_span_contains_block_opener(lead) {
@@ -261,6 +276,104 @@ fn wikidot_classify_scored_anchor_nested_unscored_split(
         closers,
         has_tail,
         trailing_blank_before_scored,
+    })
+}
+
+fn wikidot_classify_scored_anchor_nested_scored_split(
+    source: &str,
+    body_start: usize,
+    openers: Vec<(usize, usize, bool)>,
+    closers: Vec<(usize, usize)>,
+) -> Option<WikidotScoredAnchorBlockKind> {
+    let lead = &source[body_start..openers[0].0];
+    if lead.contains("\n\n") || wikidot_span_contains_block_opener(lead) {
+        return None;
+    }
+    for (idx, &(_, open_end, _)) in openers.iter().enumerate() {
+        let seg_end = if idx + 1 < openers.len() {
+            openers[idx + 1].0
+        } else {
+            closers[0].0
+        };
+        let seg = &source[open_end..seg_end];
+        if seg.contains("\n\n") || wikidot_span_contains_block_opener(seg) {
+            return None;
+        }
+    }
+    let mut needs_split = false;
+    for ci in 0..openers.len() {
+        let tail = &source[closers[ci].1..closers[ci + 1].0];
+        if wikidot_span_contains_block_opener(tail) {
+            return None;
+        }
+        if let Some(after_blank) = tail.strip_prefix("\n\n") {
+            let trimmed = after_blank.trim_end_matches('\n');
+            if trimmed.is_empty() || trimmed.contains("\n\n") {
+                return None;
+            }
+            needs_split = true;
+        } else if tail.contains("\n\n") {
+            return None;
+        }
+        if tail.split('\n').any(is_wikidot_void_block_line) {
+            needs_split = true;
+        }
+    }
+    needs_split
+        .then_some(WikidotScoredAnchorBlockKind::NestedScoredSplit { openers, closers })
+}
+
+fn wikidot_classify_scored_anchor_nested_block_lead_split(
+    source: &str,
+    body_start: usize,
+    inner_open_start: usize,
+    inner_open_end: usize,
+    inner_close_start: usize,
+    inner_close_end: usize,
+    outer_close_start: usize,
+) -> Option<WikidotScoredAnchorBlockKind> {
+    let lead = &source[body_start..inner_open_start];
+    let mut rest = lead;
+    let mut stripped_nl = false;
+    loop {
+        let after_ws = rest.trim_start_matches([' ', '\t']);
+        if let Some(after_nl) = after_ws.strip_prefix('\n') {
+            rest = after_nl;
+            stripped_nl = true;
+        } else {
+            break;
+        }
+    }
+    if !stripped_nl || !rest.ends_with('\n') || rest.contains("\n\n") {
+        return None;
+    }
+    let trimmed_lead = rest.trim_end_matches('\n');
+    let is_heading_lead =
+        if !trimmed_lead.contains('\n') && is_wikidot_heading_line(trimmed_lead) {
+            true
+        } else if !trimmed_lead.is_empty()
+            && trimmed_lead.split('\n').all(|line| {
+                let gt = line.bytes().take_while(|&b| b == b'>').count();
+                gt > 0 && line.as_bytes().get(gt) == Some(&b' ')
+            })
+        {
+            false
+        } else {
+            return None;
+        };
+    let inner = &source[inner_open_end..inner_close_start];
+    if inner.contains("\n\n") || wikidot_span_contains_block_opener(inner) {
+        return None;
+    }
+    let tail = &source[inner_close_end..outer_close_start];
+    if tail.contains("\n\n") || wikidot_span_contains_block_opener(tail) {
+        return None;
+    }
+    Some(WikidotScoredAnchorBlockKind::NestedUnscoredBlockLeadSplit {
+        inner_open_start,
+        inner_close_start,
+        outer_close_start,
+        is_heading_lead,
     })
 }
 
@@ -1138,7 +1251,8 @@ fn parse_fn<'r, 't>(
         }
         let skip_leading_ws = if flag_score {
             let before = &parser.full_text().inner()[..opener_start];
-            before.ends_with('\n') && !before.ends_with("\n\n")
+            (before.ends_with('\n') && !before.ends_with("\n\n"))
+                || wikidot_immediately_follows_scored_anchor_close(before)
         } else {
             follows_separator_or_line_start(&parser.full_text().inner()[..opener_start])
         };
@@ -1266,6 +1380,24 @@ fn trim_leading_separator(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+fn wikidot_immediately_follows_scored_anchor_close(before: &str) -> bool {
+    let Some(close_start) = before.len().checked_sub(6) else {
+        return false;
+    };
+    if !before[close_start..].eq_ignore_ascii_case("[[/a]]") {
+        return false;
+    }
+    let Some(open_pos) = before[..close_start].rfind("[[") else {
+        return false;
+    };
+    let head = &before[open_pos + 2..];
+    head.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("a_"))
+        && head
+            .as_bytes()
+            .get(2)
+            .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'\n' | b']'))
+}
+
 fn wikidot_next_line_starts_native_list(parser: &Parser<'_, '_>) -> bool {
     let mut probe = parser.clone();
     if probe.step().is_err() {
@@ -1307,6 +1439,16 @@ enum WikidotScoredAnchorBlockKind {
         closers: Vec<(usize, usize)>,
         has_tail: bool,
         trailing_blank_before_scored: bool,
+    },
+    NestedScoredSplit {
+        openers: Vec<(usize, usize, bool)>,
+        closers: Vec<(usize, usize)>,
+    },
+    NestedUnscoredBlockLeadSplit {
+        inner_open_start: usize,
+        inner_close_start: usize,
+        outer_close_start: usize,
+        is_heading_lead: bool,
     },
 }
 
@@ -1688,7 +1830,17 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         outer_elements.extend(elems);
     }
     let mut hoisted_space = false;
-    if let Some(Element::Text(last)) = outer_elements.last_mut() {
+    if openers[0].2 {
+        while matches!(
+            outer_elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            outer_elements.pop();
+        }
+    } else if matches!(outer_elements.last(), Some(Element::LineBreak)) {
+        hoisted_space = true;
+    }
+    if !hoisted_space && let Some(Element::Text(last)) = outer_elements.last_mut() {
         let trimmed = last.trim_end_matches(' ');
         if trimmed.len() != last.len() {
             hoisted_space = true;
@@ -1745,19 +1897,31 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
             seg_elements.extend(elems);
         }
         let mut seg_hoisted = false;
-        if idx + 1 < openers.len()
-            && let Some(Element::Text(last)) = seg_elements.last_mut()
-        {
-            let trimmed = last.trim_end_matches(' ');
-            if trimmed.len() != last.len() {
-                seg_hoisted = true;
-                if trimmed.is_empty() {
+        if idx + 1 < openers.len() {
+            if openers[idx + 1].2 {
+                while matches!(
+                    seg_elements.last(),
+                    Some(Element::LineBreak | Element::LineBreaks(_))
+                ) {
                     seg_elements.pop();
-                } else {
-                    let len = trimmed.len();
-                    last.to_mut().truncate(len);
+                }
+            } else if matches!(seg_elements.last(), Some(Element::LineBreak)) {
+                seg_hoisted = true;
+            }
+            if !seg_hoisted && let Some(Element::Text(last)) = seg_elements.last_mut() {
+                let trimmed = last.trim_end_matches(' ');
+                if trimmed.len() != last.len() {
+                    seg_hoisted = true;
+                    if trimmed.is_empty() {
+                        seg_elements.pop();
+                    } else {
+                        let len = trimmed.len();
+                        last.to_mut().truncate(len);
+                    }
                 }
             }
+        } else if matches!(seg_elements.last(), Some(Element::LineBreak)) {
+            seg_elements.pop();
         }
         out.push(Element::Anchor {
             elements: seg_elements,
@@ -1804,6 +1968,9 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
             }
         }
         tail_elements.extend(part);
+    }
+    if matches!(tail_elements.first(), Some(Element::LineBreak)) {
+        tail_elements.remove(0);
     }
     while matches!(
         tail_elements.last(),
@@ -1915,6 +2082,300 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         return ok!(false; Elements::Single(para), errors);
     }
     ok!(true; Elements::Multiple(out), errors)
+}
+
+fn parse_wikidot_scored_anchor_nested_scored_split<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    outer_attributes: AttributeMap<'t>,
+    outer_target: Option<AnchorTarget>,
+    openers: &[(usize, usize, bool)],
+    closers: &[(usize, usize)],
+) -> ParseResult<'r, 't, Elements<'t>> {
+    loop {
+        if parser.current().token == Token::Whitespace
+            && parser.look_ahead(0).is_some_and(|token| {
+                matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+            })
+        {
+            parser.step()?;
+        }
+        if matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            parser.step()?;
+        } else {
+            break;
+        }
+    }
+    let mut errors = Vec::new();
+    let mut out = Vec::new();
+    let mut outer_elements = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < openers[0].0
+    {
+        let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        outer_elements.extend(elems);
+    }
+    while matches!(
+        outer_elements.last(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        outer_elements.pop();
+    }
+    let mut hoisted_space = false;
+    if let Some(Element::Text(last)) = outer_elements.last_mut() {
+        let trimmed = last.trim_end_matches(' ');
+        if trimmed.len() != last.len() {
+            hoisted_space = true;
+            if trimmed.is_empty() {
+                outer_elements.pop();
+            } else {
+                let len = trimmed.len();
+                last.to_mut().truncate(len);
+            }
+        }
+    }
+    out.push(Element::Anchor {
+        elements: outer_elements,
+        attributes: outer_attributes,
+        target: outer_target,
+    });
+    if hoisted_space {
+        out.push(text!(" "));
+    }
+    for (idx, &(_, _, seg_scored)) in openers.iter().enumerate() {
+        let block_head = parser.get_block_name(false)?;
+        let seg_args = parser.get_head_map_wikidot(&BLOCK_ANCHOR, block_head.in_head)?;
+        let seg_attributes = seg_args.to_wikidot_anchor_attribute_map(parser.settings());
+        if seg_scored {
+            loop {
+                if parser.current().token == Token::Whitespace
+                    && parser.look_ahead(0).is_some_and(|token| {
+                        matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+                    })
+                {
+                    parser.step()?;
+                }
+                if matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    parser.step()?;
+                } else {
+                    break;
+                }
+            }
+        }
+        let seg_end = if idx + 1 < openers.len() {
+            openers[idx + 1].0
+        } else {
+            closers[0].0
+        };
+        let mut seg_elements = Vec::new();
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < seg_end
+        {
+            let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+            errors.extend(errs);
+            seg_elements.extend(elems);
+        }
+        while matches!(
+            seg_elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            seg_elements.pop();
+        }
+        let mut seg_hoisted = false;
+        if idx + 1 < openers.len()
+            && let Some(Element::Text(last)) = seg_elements.last_mut()
+        {
+            let trimmed = last.trim_end_matches(' ');
+            if trimmed.len() != last.len() {
+                seg_hoisted = true;
+                if trimmed.is_empty() {
+                    seg_elements.pop();
+                } else {
+                    let len = trimmed.len();
+                    last.to_mut().truncate(len);
+                }
+            }
+        }
+        out.push(Element::Anchor {
+            elements: seg_elements,
+            attributes: seg_attributes,
+            target: None,
+        });
+        if seg_hoisted {
+            out.push(text!(" "));
+        }
+    }
+    let _ = parser.get_end_block()?;
+    for ci in 0..openers.len() {
+        let close_start = closers[ci + 1].0;
+        if matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            parser.step()?;
+        }
+        let mut tail_part = Vec::new();
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < close_start
+        {
+            let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+            errors.extend(errs);
+            tail_part.extend(elems);
+        }
+        let _ = parser.get_end_block()?;
+        while matches!(
+            tail_part.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            tail_part.pop();
+        }
+        let mut prev_was_block = false;
+        for elem in tail_part {
+            if prev_was_block
+                && matches!(elem, Element::LineBreak | Element::LineBreaks(_))
+            {
+                prev_was_block = false;
+                continue;
+            }
+            prev_was_block =
+                matches!(elem, Element::HorizontalRule | Element::ClearFloat(_));
+            if prev_was_block
+                && matches!(
+                    out.last(),
+                    Some(Element::LineBreak | Element::LineBreaks(_))
+                )
+            {
+                out.pop();
+            }
+            out.push(elem);
+        }
+    }
+    ok!(false; Elements::Multiple(out), errors)
+}
+
+fn parse_wikidot_scored_anchor_nested_block_lead_split<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    outer_attributes: AttributeMap<'t>,
+    outer_target: Option<AnchorTarget>,
+    inner_open_start: usize,
+    inner_close_start: usize,
+    outer_close_start: usize,
+    is_heading_lead: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    loop {
+        if parser.current().token == Token::Whitespace
+            && parser.look_ahead(0).is_some_and(|token| {
+                matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+            })
+        {
+            parser.step()?;
+        }
+        if matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            parser.step()?;
+        } else {
+            break;
+        }
+    }
+    let mut errors = Vec::new();
+    let mut out = Vec::new();
+    if !is_heading_lead {
+        out.push(Element::Anchor {
+            elements: Vec::new(),
+            attributes: outer_attributes.clone(),
+            target: outer_target,
+        });
+    }
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < inner_open_start
+    {
+        let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        for elem in elems {
+            match elem {
+                Element::LineBreak | Element::LineBreaks(_) => {}
+                Element::Container(mut container)
+                    if is_heading_lead
+                        && matches!(container.ctype(), ContainerType::Header(_)) =>
+                {
+                    let inner = std::mem::take(container.elements_mut());
+                    let label = Container::new(
+                        ContainerType::HeadingLabel,
+                        inner,
+                        AttributeMap::new(),
+                    );
+                    container.elements_mut().push(Element::Anchor {
+                        elements: vec![Element::Container(label)],
+                        attributes: outer_attributes.clone(),
+                        target: outer_target,
+                    });
+                    out.push(Element::Container(container));
+                }
+                other => out.push(other),
+            }
+        }
+    }
+    let block_head = parser.get_block_name(false)?;
+    let inner_args = parser.get_head_map_wikidot(&BLOCK_ANCHOR, block_head.in_head)?;
+    let inner_attributes = inner_args.to_wikidot_anchor_attribute_map(parser.settings());
+    let mut inner_elements = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < inner_close_start
+    {
+        let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        inner_elements.extend(elems);
+    }
+    if matches!(inner_elements.last(), Some(Element::LineBreak)) {
+        inner_elements.pop();
+    }
+    let _ = parser.get_end_block()?;
+    let mut tail_elements = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < outer_close_start
+    {
+        let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        tail_elements.extend(elems);
+    }
+    let _ = parser.get_end_block()?;
+    if matches!(tail_elements.first(), Some(Element::LineBreak)) {
+        tail_elements.remove(0);
+    }
+    while matches!(
+        tail_elements.last(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        tail_elements.pop();
+    }
+    let mut para_elements = Vec::new();
+    if is_heading_lead {
+        para_elements.push(Element::Anchor {
+            elements: Vec::new(),
+            attributes: outer_attributes,
+            target: outer_target,
+        });
+    }
+    para_elements.push(Element::Anchor {
+        elements: inner_elements,
+        attributes: inner_attributes,
+        target: None,
+    });
+    para_elements.extend(tail_elements);
+    out.push(Element::Container(Container::new(
+        ContainerType::Paragraph,
+        para_elements,
+        AttributeMap::new(),
+    )));
+    ok!(false; Elements::Multiple(out), errors)
 }
 
 fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
@@ -2031,6 +2492,28 @@ fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             &closers,
             has_tail,
             trailing_blank_before_scored,
+        );
+    }
+    if let WikidotScoredAnchorBlockKind::NestedScoredSplit { openers, closers } = kind {
+        return parse_wikidot_scored_anchor_nested_scored_split(
+            parser, attributes, target, &openers, &closers,
+        );
+    }
+    if let WikidotScoredAnchorBlockKind::NestedUnscoredBlockLeadSplit {
+        inner_open_start,
+        inner_close_start,
+        outer_close_start,
+        is_heading_lead,
+    } = kind
+    {
+        return parse_wikidot_scored_anchor_nested_block_lead_split(
+            parser,
+            attributes,
+            target,
+            inner_open_start,
+            inner_close_start,
+            outer_close_start,
+            is_heading_lead,
         );
     }
     let joined_prev_text = wikidot_scored_anchor_joined_prev_text(
@@ -2257,7 +2740,11 @@ fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             }
             ok!(false; Elements::Multiple(out), errors)
         }
-        WikidotScoredAnchorBlockKind::NestedUnscoredSplit { .. } => unreachable!(),
+        WikidotScoredAnchorBlockKind::NestedUnscoredSplit { .. }
+        | WikidotScoredAnchorBlockKind::NestedScoredSplit { .. }
+        | WikidotScoredAnchorBlockKind::NestedUnscoredBlockLeadSplit { .. } => {
+            unreachable!()
+        }
     }
 }
 
@@ -4074,6 +4561,106 @@ mod tests {
                 "555-ctrl-no-comment",
                 "[[div_ class=\"u1\"]]\n[[a_ href=\"http://example.com/u1\"]]\nupper1 [[a href=\"http://example.com/u2\"]]in[[/a]] tail\n[[/a]]\n[[note]]\nnote body\n[[/note]]\n[[/div]]",
                 "<div class=\"u1\">note body<br />\n[[/note]]</div>",
+            ),
+        ];
+
+        for &(name, input, expected) in cases {
+            assert_eq!(render(input), expected, "case: {name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr225_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "561-witness",
+                "[[a_ href=\"https://example.com/a1\"]]\nouter1\n[[a_ href=\"https://example.com/a2\"]]\ninner2\n[[/a]]\nouter-tail\n[[/a]]",
+                "<a href=\"https://example.com/a1\">outer1</a><a href=\"https://example.com/a2\">inner2</a>outer-tail",
+            ),
+            (
+                "561-var-blank-tail",
+                "[[a_ href=\"https://example.com/a1\"]]\nouter1\n[[a_ href=\"https://example.com/a2\"]]\ninner2\n[[/a]]\n\nouter-tail\n[[/a]]",
+                "<a href=\"https://example.com/a1\">outer1</a><a href=\"https://example.com/a2\">inner2</a>outer-tail",
+            ),
+            (
+                "561-var-block-tail",
+                "[[a_ href=\"https://example.com/a1\"]]\nouter1\n[[a_ href=\"https://example.com/a2\"]]\ninner2\n[[/a]]\n----\nouter-tail\n[[/a]]",
+                "<a href=\"https://example.com/a1\">outer1</a><a href=\"https://example.com/a2\">inner2</a><hr>outer-tail",
+            ),
+            (
+                "561-ctrl-unscored-inner",
+                "[[a_ href=\"https://example.com/a1\"]]\nouter1\n[[a href=\"https://example.com/a2\"]]\ninner2\n[[/a]]\nouter-tail\n[[/a]]",
+                "<p><a href=\"https://example.com/a1\">outer1<br /></a> <a href=\"https://example.com/a2\"><br />\ninner2</a>outer-tail<br />\n</p>",
+            ),
+            (
+                "562-witness",
+                "[[a_ href=\"https://example.com/a3\"]]\n+ Heading inside a_\n[[a href=\"https://example.com/a4\"]]nested unscored[[/a]]\n[[/a]]",
+                "<h1 id=\"toc0\"><a href=\"https://example.com/a3\"><span>Heading inside a_</span></a></h1><p><a href=\"https://example.com/a3\"></a><a href=\"https://example.com/a4\">nested unscored</a></p>",
+            ),
+            (
+                "562-var-h2-star",
+                "[[a_ href=\"https://example.com/a3\"]]\n++* Sub Heading\n[[a href=\"https://example.com/a4\"]]nested unscored[[/a]]\n[[/a]]",
+                "<h2><a href=\"https://example.com/a3\"><span>Sub Heading</span></a></h2><p><a href=\"https://example.com/a3\"></a><a href=\"https://example.com/a4\">nested unscored</a></p>",
+            ),
+            (
+                "562-var-bq-nested-a",
+                "[[a_ href=\"https://example.com/a3\"]]\n> Quoted line\n[[a href=\"https://example.com/a4\"]]nested unscored[[/a]]\n[[/a]]",
+                "<a href=\"https://example.com/a3\"></a><blockquote><p>Quoted line</p></blockquote><p><a href=\"https://example.com/a4\">nested unscored</a></p>",
+            ),
+            (
+                "562-ctrl-heading-only",
+                "[[a_ href=\"https://example.com/a3\"]]\n+ Heading inside a_\n[[/a]]",
+                "<h1 id=\"toc0\"><a href=\"https://example.com/a3\"><span>Heading inside a_</span></a></h1>",
+            ),
+            (
+                "563-witness",
+                "[[a_ href=\"#e2\"]][[/a]]\n[[a_ href=\"#e3\"]]   [[/a]]",
+                "<a href=\"#e2\"></a><a href=\"#e3\"></a>",
+            ),
+            (
+                "563-var-nonempty-lead-space",
+                "[[a_ href=\"#e2\"]]foo[[/a]]\n[[a_ href=\"#e3\"]] bar[[/a]]",
+                "<a href=\"#e2\">foo</a><a href=\"#e3\">bar</a>",
+            ),
+            (
+                "563-var-three-chained",
+                "[[a_ href=\"#e1\"]][[/a]]\n[[a_ href=\"#e2\"]]   [[/a]]\n[[a_ href=\"#e3\"]] tail[[/a]]",
+                "<a href=\"#e1\"></a><a href=\"#e2\"></a><a href=\"#e3\">tail</a>",
+            ),
+            (
+                "563-ctrl-same-line-space",
+                "[[a_ href=\"#e2\"]]foo[[/a]][[a_ href=\"#e3\"]] bar[[/a]]",
+                "<a href=\"#e2\">foo</a><a href=\"#e3\">bar</a>",
+            ),
+            (
+                "564-witness",
+                "[[div class=\"inner\"]]\n[[a_ href=\"https://example.com/ks3\"]]\n[[image https://example.com/ks2.png]]\n@@[[/a]] ---- ~~~~@@\n[[/a]]\n----\n[[/div]]",
+                "<div class=\"inner\"><span style=\"white-space: pre-wrap;\">[[/a]]&#32;----&#32;~~~~</span><hr></div>",
+            ),
+            (
+                "564-var-plain-text-hr",
+                "[[div class=\"inner\"]]\n[[a_ href=\"https://example.com/ks3\"]]\n[[image https://example.com/ks2.png]]\nhello\n[[/a]]\n----\n[[/div]]",
+                "<div class=\"inner\">hello<hr></div>",
+            ),
+            (
+                "564-var-raw-no-hr",
+                "[[div class=\"inner\"]]\n[[a_ href=\"https://example.com/ks3\"]]\n[[image https://example.com/ks2.png]]\n@@[[/a]] ---- ~~~~@@\n[[/a]]\n[[/div]]",
+                "<div class=\"inner\"><p><span style=\"white-space: pre-wrap;\">[[/a]]&#32;----&#32;~~~~</span></p></div>",
+            ),
+            (
+                "564-ctrl-no-swallow-hr",
+                "[[div class=\"inner\"]]\n@@[[/a]] ---- ~~~~@@\n----\n[[/div]]",
+                "<div class=\"inner\"><p><span style=\"white-space: pre-wrap;\">[[/a]]&#32;----&#32;~~~~</span></p><hr></div>",
             ),
         ];
 

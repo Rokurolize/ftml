@@ -2154,6 +2154,52 @@ fn parse_list_block_impl<'r, 't>(
         }
     }
 
+    // REFCORR244 (#650): [[table]]...[[/table]] inside a root explicit list
+    // injects a paragraph break after the table when non-whitespace content
+    // follows the list closer; keep the tail bare at EOF.
+    if wikidot
+        && !nested
+        && !never_close
+        && parser.body_end_boundaries_is_empty()
+        && parser
+            .full_text()
+            .inner()
+            .get(list_end..)
+            .is_some_and(|rest| rest.bytes().any(|b| !b.is_ascii_whitespace()))
+    {
+        for item in &mut items {
+            let ListItem::Elements { elements, .. } = item else {
+                continue;
+            };
+            let Some(table_idx) = elements.iter().rposition(|el| {
+                matches!(
+                    el,
+                    Element::Table(table) if table.table_type == TableType::Advanced
+                )
+            }) else {
+                continue;
+            };
+            let tail_slice = &elements[table_idx + 1..];
+            if !tail_slice.is_empty()
+                && tail_slice.iter().all(|el| {
+                    el.paragraph_safe()
+                        || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+                && tail_slice.iter().any(|el| {
+                    !el.is_whitespace()
+                        && !matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+            {
+                let tail = elements.split_off(table_idx + 1);
+                elements.push(Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    tail,
+                    AttributeMap::new(),
+                )));
+            }
+        }
+    }
+
     let restored_literal_li_tail = if wikidot && flag_score {
         restore_wikidot_pipe_table_swallowed_literal_li_tail(
             &mut items,
@@ -12723,6 +12769,95 @@ Alpha
                 "rc240_18_i635_ctrl_mc_ul_loose_prefix_tail",
                 "[[Ul]]\nLoose\n[[Li]]Item[[/Li]]\n[[/Ul]]\n\nTail",
                 "<p>Loose</p><ul>\n<li>Item<br />\nTail</li>\n</ul>",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr244_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc244-01",
+                "[[ul_]]\n[[li]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\ntail\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li><table>\n<tr>\n<td>x</td>\n</tr>\n</table>tail<br /></li>\n</ul>",
+            ),
+            (
+                "rc244-02",
+                "[[ul]]\n[[li]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\ntail\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li><table>\n<tr>\n<td>x</td>\n</tr>\n</table>tail<br /></li>\n</ul><br />\n",
+            ),
+            (
+                "rc244-03",
+                "[[ol_]]\n[[li_]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\ntail\n[[/li]]\n[[/ol]]",
+                "<ol>\n<li style=\"list-style: none\">[[li_]]<table>\n<tr>\n<td>x</td>\n</tr>\n</table>tail<br />\n[[/li]]</li>\n</ol>",
+            ),
+            (
+                "rc244-04",
+                "[[ul_]]\n[[li]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\ntail\n[[/li]]\n[[/ul]]\n\nafter",
+                "<ul>\n<li><table>\n<tr>\n<td>x</td>\n</tr>\n</table>\n<p>tail<br /></p>\n</li>\n</ul>\nafter",
+            ),
+            (
+                "rc244-05",
+                "[[blockquote]]\n[[ul_]][[li_]]x[[/li]][[/ul]]\n[[/blockquote]]\n[[ul]][[li]]y[[/li]][[/ul]]",
+                "[[blockquote]]<ul>\n<li style=\"list-style: none\">[[li_]]x[[/li]]</li>\n</ul>\n[[/blockquote]]<br />\n<ul>\n<li>y</li>\n</ul><br />\n",
+            ),
+            (
+                "rc244-06",
+                "[[blockquote]]\n[[ul_]][[li_]]x[[/li]][[/ul]]\n[[/blockquote]]",
+                "<p>[[blockquote]]</p><ul>\n<li style=\"list-style: none\">[[li_]]x[[/li]]</li>\n</ul>\n[[/blockquote]]",
+            ),
+            (
+                "rc244-07",
+                "lead\n[[ol_]][[li]]x[[/li]][[/ol]]\nmid\n[[ol]][[li]]y[[/li]][[/ol]]",
+                "lead<ol>\n<li>x</li>\n</ol>\nmid<br />\n<ol>\n<li>y</li>\n</ol><br />\n",
+            ),
+            (
+                "rc244-08",
+                "lead\n[[ul_]][[li_]]x[[/li]][[/ul]]\nmid\n[[ul]][[li]]y[[/li]][[/ul]]\n\nafter",
+                "<p>lead</p><ul>\n<li style=\"list-style: none\">[[li_]]x[[/li]]</li>\n</ul>\nmid<br />\n<ul>\n<li>y</li>\n</ul><br />\nafter",
+            ),
+            (
+                "rc244-09",
+                "[[div_]]\n[[ul]]\n[[li_]][[div]]d[[/div]][[/li]]\n[[li]]u\n[[/ul]]\n[[/li]]\n[[/div]]",
+                "<div><ul>\n<li style=\"list-style: none\">[[li_]][[div]]d</li>\n</ul></div>\n[[/li]]<br />\n[[li]]u[[/li]]<br />\n[[/div]]",
+            ),
+            (
+                "rc244-10",
+                "[[div_]]\n[[ol]]\n[[li_]][[div]]d[[/div]][[/li]]\n[[li]]u\n[[/ol]]\n[[/li]]\n[[/div]]",
+                "<div><ol>\n<li style=\"list-style: none\">[[li_]][[div]]d</li>\n</ol></div>\n[[/li]]<br />\n[[li]]u<ul>\n<li style=\"list-style: none\">[[/li]]<br />\n[[/div]]\n",
+            ),
+            (
+                "rc244-11",
+                "[[ul]]\n[[li_]]d[[/li]]\n[[li]]u\n[[/ul]]\n[[/li]]",
+                "<ul>\n<li style=\"list-style: none\">[[li_]]d[[/li]]<br />\n[[li]]u</li>\n</ul>\n[[/li]]",
+            ),
+            (
+                "rc244-12",
+                "[[div_]]\n[[ul]]\n[[li_]][[div]]d[[/div]][[/li]]\n[[li]]u\n[[/ul]]\ntail\n[[/div]]",
+                "<div><ul>\n<li style=\"list-style: none\">[[li_]][[div]]d</li>\n</ul></div>\n[[/li]]<br />\n[[li]]utail<br />\n[[/div]]",
+            ),
+            (
+                "rc244-13",
+                "[[OL_]]\n[[LI_]]x[[/lI]]\n[[/oL]]",
+                "[[LI_]]x[[/lI]]",
+            ),
+            (
+                "rc244-14",
+                "[[UL_]]\n[[LI_]]x[[/lI]]\n[[/uL]]",
+                "[[LI_]]x[[/lI]]",
+            ),
+            (
+                "rc244-15",
+                "[[OL]]\n[[LI_]]x[[/lI]]\n[[/oL]]",
+                "[[LI_]]x[[/lI]]<br />\n",
+            ),
+            (
+                "rc244-16",
+                "[[OL_]]\n[[LI]]x[[/lI]]\n[[/oL]]",
+                "<ul>\n<li>x\n",
             ),
         ];
         for (id, source, expected) in cases {

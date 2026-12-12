@@ -2230,9 +2230,14 @@ fn wikidot_scored_explicit_list_has_trailing_prose(
         || next_line.starts_with("= ")
         || next_line.starts_with(": ")
         || next_line.starts_with("||")
-        || next_line.starts_with("[[/")
     {
         return false;
+    }
+    if next_line.starts_with("[[/") {
+        let lower = next_line.to_ascii_lowercase();
+        if !lower.starts_with("[[/blockquote]]") {
+            return false;
+        }
     }
     let trimmed_start = next_line.trim_start_matches(' ');
     if trimmed_start.starts_with("* ") || trimmed_start.starts_with("# ") {
@@ -2246,9 +2251,33 @@ fn wikidot_scored_explicit_list_has_trailing_prose(
             || lower.starts_with("[[size")
             || lower.starts_with("[[a ")
             || lower.starts_with("[[a]")
+            || lower.starts_with("[[/blockquote]]")
             || (lower.starts_with("[[a_")
                 && wikidot_after_scored_anchor_has_trailing_text(after_nl));
         if !is_inline {
+            return false;
+        }
+    }
+    // REFCORR244 (#651): a trailing unscored [[ul]]/[[ol]] closing at EOF
+    // keeps the prior root lead bare (no <p> wrap).
+    if let Some((_, rest_after_next)) = after_nl.split_once('\n') {
+        let rest_trimmed = rest_after_next.trim_start_matches([' ', '\t']);
+        let lower_rest = rest_trimmed.to_ascii_lowercase();
+        let close_tag = if lower_rest.starts_with("[[ul]]")
+            || lower_rest.starts_with("[[ul ")
+        {
+            Some("[[/ul]]")
+        } else if lower_rest.starts_with("[[ol]]") || lower_rest.starts_with("[[ol ") {
+            Some("[[/ol]]")
+        } else {
+            None
+        };
+        if let Some(close_tag) = close_tag
+            && let Some(close_pos) = lower_rest.rfind(close_tag)
+            && rest_trimmed[close_pos + close_tag.len()..]
+                .trim()
+                .is_empty()
+        {
             return false;
         }
     }

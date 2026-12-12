@@ -3336,6 +3336,21 @@ where
         output.push(Element::LineBreak);
         output.extend(crossed_tail);
         ok!(false; output, errors)
+    } else if parser.settings().layout.legacy()
+        && flag_score
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && let Some(crossed_tail) = consume_wikidot_crossed_scored_div_unscored_list_tail(
+            parser,
+            body_start_byte,
+            closer_byte,
+        )?
+    {
+        let mut output = Vec::with_capacity(crossed_tail.len() + 1);
+        output.push(element);
+        output.extend(crossed_tail);
+        ok!(false; output, errors)
     } else if fused_close {
         let mut output = vec![element];
         if let Some(rest) = hoisted {
@@ -3469,6 +3484,125 @@ where
         }
     }
     Ok(None)
+}
+
+fn consume_wikidot_crossed_scored_div_unscored_list_tail<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    body_start_byte: usize,
+    closer_byte: usize,
+) -> Result<Option<Vec<Element<'t>>>, ParseError>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
+        return Ok(None);
+    };
+    let lower_body = raw_body.to_ascii_lowercase();
+    let (is_ol, list_close_tag) =
+        if lower_body.contains("[[ul]]") || lower_body.contains("[[ul ") {
+            (false, "[[/ul]]")
+        } else if lower_body.contains("[[ol]]") || lower_body.contains("[[ol ") {
+            (true, "[[/ol]]")
+        } else {
+            return Ok(None);
+        };
+    if lower_body.contains(list_close_tag) || !lower_body.contains("[[div") {
+        return Ok(None);
+    }
+    let start_pos = parser.current().span.start;
+    let rest = source.get(start_pos..).unwrap_or("");
+    let lower_rest = rest.to_ascii_lowercase();
+    if !lower_rest
+        .trim_start_matches([' ', '\t', '\r', '\n'])
+        .starts_with("[[/li]]")
+    {
+        return Ok(None);
+    }
+    let Some(list_close_rel) = lower_rest.find(list_close_tag) else {
+        return Ok(None);
+    };
+    let Some(div_close_rel) = lower_rest[list_close_rel + 7..].find("[[/div]]") else {
+        return Ok(None);
+    };
+    let list_close_abs = start_pos + list_close_rel;
+    let div_close_end = start_pos + list_close_rel + 7 + div_close_rel + 8;
+    let mut scan = parser.clone();
+    let mut prefix: Vec<Element<'t>> = Vec::new();
+    let mut suffix: Vec<Element<'t>> = Vec::new();
+    let mut after_list_close = false;
+    while scan.current().token != Token::InputEnd
+        && scan.current().span.start < div_close_end
+    {
+        let cur_start = scan.current().span.start;
+        if !after_list_close && cur_start == list_close_abs {
+            while matches!(prefix.last(), Some(Element::LineBreak)) {
+                prefix.pop();
+            }
+            while scan.current().token != Token::InputEnd
+                && scan.current().span.start < list_close_abs + 7
+            {
+                scan.step()?;
+            }
+            if scan.current().token == Token::LineBreak {
+                scan.step()?;
+            }
+            after_list_close = true;
+            continue;
+        }
+        let target = if after_list_close {
+            &mut suffix
+        } else {
+            &mut prefix
+        };
+        if scan.current().token == Token::LineBreak {
+            target.push(Element::LineBreak);
+            scan.step()?;
+        } else if matches!(scan.current().token, Token::LeftBlock | Token::LeftBlockEnd) {
+            let tok_start = cur_start;
+            scan.step()?;
+            while scan.current().token != Token::InputEnd
+                && scan.current().token != Token::RightBlock
+                && scan.current().token != Token::LineBreak
+            {
+                scan.step()?;
+            }
+            if scan.current().token == Token::RightBlock {
+                let tok_end = scan.current().span.end;
+                scan.step()?;
+                if let Some(raw) = source.get(tok_start..tok_end) {
+                    target.push(Element::Text(Cow::Borrowed(raw)));
+                }
+            } else if let Some(raw) = source.get(tok_start..scan.current().span.start) {
+                target.push(Element::Text(Cow::Borrowed(raw)));
+            }
+        } else {
+            let tok_end = scan.current().span.end;
+            scan.step()?;
+            if let Some(raw) = source.get(cur_start..tok_end) {
+                target.push(Element::Text(Cow::Borrowed(raw)));
+            }
+        }
+    }
+    parser.update(&scan);
+    if is_ol {
+        let mut item_attrs = AttributeMap::new();
+        item_attrs.insert("style", cow!("list-style: none"));
+        prefix.push(Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: suffix,
+                attributes: item_attrs,
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: true,
+        });
+    } else {
+        prefix.extend(suffix);
+    }
+    Ok(Some(prefix))
 }
 
 fn wikidot_scored_div_has_close<'r, 't>(

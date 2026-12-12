@@ -1,8 +1,8 @@
 use crate::tree::{
-    AnchorTarget, AttributeMap, Bibliography, BibliographyList, BibliographyScopeWrapper,
-    Container, ContainerType, Element, Heading, HeadingReopen, InlineFormatKind,
-    LinkLabel, LinkLocation, LinkType, ListItem, Module, PartialElement, TabViewItem,
-    TableType, WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER,
+    Alignment, AnchorTarget, AttributeMap, Bibliography, BibliographyList,
+    BibliographyScopeWrapper, Container, ContainerType, Element, Heading, HeadingReopen,
+    InlineFormatKind, LinkLabel, LinkLocation, LinkType, ListItem, Module,
+    PartialElement, TabViewItem, TableType, WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER,
     WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER,
     WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER, WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER,
     WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
@@ -194,6 +194,23 @@ struct ListCloseCrossingState {
     post_list_crossed_close: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LooseLeadKind {
+    Align,
+    OtherBlock,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct LooseScopeState {
+    lead: Option<LooseLeadKind>,
+    content_breaks_used: bool,
+    had_inline_content: bool,
+    had_horiz: bool,
+    had_nested_block: bool,
+    post_center_segment: bool,
+    post_center_has_inline_content: bool,
+}
+
 struct ActiveScope<'t> {
     wrapper: ScopeWrapper<'t>,
     kind: ScopeKind,
@@ -201,6 +218,7 @@ struct ActiveScope<'t> {
     definition_term_nested: bool,
     content: ScopeContentState,
     lifecycle: ScopeLifecycle,
+    loose: LooseScopeState,
     origin: usize,
     previous_active: Option<usize>,
     next_active: Option<usize>,
@@ -269,6 +287,7 @@ struct ActiveScopes<'t> {
     nested_scored_inner_anchor_closers: usize,
     nested_scored_anchor_crossed_block: bool,
     scored_anchor_after_list_position: Option<usize>,
+    pending_loose_lead: Option<LooseLeadKind>,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -301,6 +320,13 @@ impl<'t> ActiveScopes<'t> {
     ) {
         let position = self.scopes.len();
         let previous_active = self.active_tail.replace(position);
+        let loose_lead = if !scored
+            && matches!(kind, ScopeKind::Span | ScopeKind::Size | ScopeKind::Anchor)
+        {
+            self.pending_loose_lead
+        } else {
+            None
+        };
         self.scopes.push(ActiveScope {
             wrapper,
             kind,
@@ -308,6 +334,10 @@ impl<'t> ActiveScopes<'t> {
             definition_term_nested: false,
             content: ScopeContentState::default(),
             lifecycle: ScopeLifecycle::default(),
+            loose: LooseScopeState {
+                lead: loose_lead,
+                ..LooseScopeState::default()
+            },
             origin,
             previous_active,
             next_active: None,
@@ -5159,7 +5189,7 @@ fn lower_root_sequence<'t>(
         });
         let post_list_position = output_ends_with_explicit_list(&output);
         let tail_scope_open = active.has_span_or_size_scope();
-        if flush_root_pending(
+        let pending_flush = flush_root_pending(
             &mut output,
             &mut paragraph_group,
             &mut pending,
@@ -5172,7 +5202,9 @@ fn lower_root_sequence<'t>(
             },
             Some(&element),
             scope_closed_in_last_list,
-        ) {
+        );
+        let loose_split_paragraph = pending_flush.loose_split_paragraph;
+        if pending_flush.flushed {
             previous_scored_close = false;
         }
         // Sptail second-list gates: the pending tail was just flushed above;
@@ -5226,6 +5258,16 @@ fn lower_root_sequence<'t>(
         if let Element::Container(container) = &mut element
             && container.ctype() == ContainerType::Paragraph
         {
+            // If a blank line immediately follows a completed centered block
+            // inside a loose scope (no intervening inline text), consume the
+            // post-center segment without emitting extra breaks.
+            if !pending_flush.flushed
+                && let Some(pos) = active.active_tail
+                && active.scopes[pos].loose.post_center_segment
+                && !active.scopes[pos].loose.post_center_has_inline_content
+            {
+                active.scopes[pos].loose.post_center_segment = false;
+            }
             scope_closed_in_last_list = false;
             if paragraph_group.is_none() || !previous_scored_close {
                 active.sync_chain_to_istack();
@@ -5454,6 +5496,7 @@ fn lower_root_sequence<'t>(
                     container.elements_mut().insert(0, Element::LineBreak);
                 }
             } else if starts_in_inline_scope
+                && !loose_split_paragraph
                 && !collapsible_heading_tail
                 && !reopens_paragraph_after_separator
                 && (!follows_table || tail_break)
@@ -5602,6 +5645,7 @@ fn lower_root_sequence<'t>(
                         && (follows_table
                             || reopens_paragraph_after_separator
                             || blank_tail_split && !close_only_paragraph
+                            || loose_split_paragraph
                             || starts_in_scored_span
                             || !starts_in_inline_scope
                             || continued_from_paragraph)),
@@ -5665,6 +5709,10 @@ fn lower_root_sequence<'t>(
                 ..
             }
         );
+        let block_kind = (
+            matches!(&element, Element::Container(c) if c.ctype() == ContainerType::Align(Alignment::Center)),
+            matches!(&element, Element::HorizontalRule),
+        );
         // Arm the spanin tail state from a list a span-content format pair
         // closed beyond; any other root element clears it.
         match &mut element {
@@ -5721,6 +5769,7 @@ fn lower_root_sequence<'t>(
         if is_explicit_block_list {
             fold_scope_break_unit(&mut output, &mut sequence);
         }
+        record_loose_scope_block(active, block_kind.0, block_kind.1);
         let scope_continues =
             scope_before.is_some() && scope_before == active.outer_active_position();
         append_root_sequence(&mut output, &mut sequence, scope_continues);
@@ -5975,6 +6024,266 @@ struct RootFlushState<'a, 'b, 't> {
     bib: &'a mut Option<BibliographyLowering<'b, 't>>,
 }
 
+struct PendingFlushOutcome {
+    flushed: bool,
+    loose_split_paragraph: bool,
+}
+
+fn loose_lead_from_output(
+    output: &[Element<'_>],
+    sequence: &[Element<'_>],
+) -> Option<LooseLeadKind> {
+    if !matches!(sequence.first(), Some(Element::LineBreak)) {
+        return None;
+    }
+    match output.last() {
+        Some(Element::Container(container))
+            if matches!(container.ctype(), ContainerType::Align(_)) =>
+        {
+            Some(LooseLeadKind::Align)
+        }
+        Some(Element::Container(container))
+            if container.ctype() == ContainerType::Div =>
+        {
+            Some(LooseLeadKind::OtherBlock)
+        }
+        Some(Element::HorizontalRule | Element::Table(_)) => {
+            Some(LooseLeadKind::OtherBlock)
+        }
+        _ => None,
+    }
+}
+
+fn raw_pending_ends_with_size_open_newline(sequence: &[Element<'_>]) -> bool {
+    matches!(
+        sequence,
+        [
+            ..,
+            Element::Partial(PartialElement::InlineSizeOpen(..)),
+            Element::LineBreak
+        ]
+    )
+}
+
+fn append_breaks_to_loose_tail<'t>(elements: &mut [Element<'t>], count: usize) -> bool {
+    let Some(last) = elements.last_mut() else {
+        return false;
+    };
+    match last {
+        Element::Container(container)
+            if matches!(container.ctype(), ContainerType::Span | ContainerType::Size) =>
+        {
+            if !append_breaks_to_loose_tail(container.elements_mut(), count) {
+                for _ in 0..count {
+                    container.elements_mut().push(Element::LineBreak);
+                }
+            }
+            true
+        }
+        Element::Anchor { elements, .. } => {
+            if !append_breaks_to_loose_tail(elements, count) {
+                for _ in 0..count {
+                    elements.push(Element::LineBreak);
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn loose_tail_ends_with_whitespace_or_break(elements: &[Element<'_>]) -> bool {
+    match elements.last() {
+        Some(Element::LineBreak | Element::LineBreaks(_)) => true,
+        Some(Element::Text(text)) => text.ends_with([' ', '\t', '\r', '\n', '\u{3000}']),
+        Some(Element::Container(container)) => {
+            loose_tail_ends_with_whitespace_or_break(container.elements())
+        }
+        Some(Element::Anchor { elements, .. }) => {
+            loose_tail_ends_with_whitespace_or_break(elements)
+        }
+        _ => false,
+    }
+}
+
+fn append_loose_breaks_or_wrap<'t>(
+    active: &ActiveScopes<'t>,
+    sequence: &mut Vec<Element<'t>>,
+    append_count: usize,
+) {
+    if !append_breaks_to_loose_tail(sequence, append_count) {
+        let mut elements = vec![Element::LineBreak, Element::LineBreak];
+        let mut pos = active.active_tail;
+        while let Some(current) = pos {
+            let scope = &active.scopes[current];
+            elements = vec![scope.wrapper.wrap(elements)];
+            pos = scope.previous_active;
+        }
+        sequence.extend(elements);
+    }
+}
+
+fn record_loose_scope_block(active: &mut ActiveScopes<'_>, centered: bool, horiz: bool) {
+    let mut pos = active.active_tail;
+    while let Some(cur) = pos {
+        let s = &mut active.scopes[cur];
+        if !s.scored
+            && matches!(
+                s.kind,
+                ScopeKind::Span | ScopeKind::Size | ScopeKind::Anchor
+            )
+        {
+            if centered && s.kind != ScopeKind::Anchor {
+                s.loose.post_center_segment = true;
+                s.loose.post_center_has_inline_content = false;
+            } else if horiz {
+                s.loose.had_horiz = true;
+            } else {
+                s.loose.had_nested_block = true;
+            }
+        }
+        pos = s.previous_active;
+    }
+}
+
+fn apply_loose_scope_pending_rules<'t>(
+    active: &mut ActiveScopes<'t>,
+    sequence: &mut Vec<Element<'t>>,
+    next: Option<&Element<'t>>,
+    loose_lead_for_pending: Option<LooseLeadKind>,
+    raw_size_open_newline_tail: bool,
+) -> bool {
+    let Some(top_pos) = active.active_tail else {
+        return false;
+    };
+    let top_kind = active.scopes[top_pos].kind;
+    if active.scopes[top_pos].scored
+        || !matches!(
+            top_kind,
+            ScopeKind::Span | ScopeKind::Size | ScopeKind::Anchor
+        )
+    {
+        return false;
+    }
+    let seq_has_content = match sequence.last() {
+        Some(Element::Container(c))
+            if matches!(c.ctype(), ContainerType::Span | ContainerType::Size) =>
+        {
+            sequence_has_inline_content(c.elements())
+        }
+        Some(Element::Anchor { elements, .. }) => sequence_has_inline_content(elements),
+        _ => false,
+    };
+    if seq_has_content {
+        active.scopes[top_pos].loose.had_inline_content = true;
+        if active.scopes[top_pos].loose.post_center_segment {
+            active.scopes[top_pos].loose.post_center_has_inline_content = true;
+        }
+    }
+    let l = active.scopes[top_pos].loose;
+    let next_para = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph);
+    let next_coll = matches!(next, Some(Element::Collapsible { .. }));
+    let next_hr = matches!(next, Some(Element::HorizontalRule));
+    let next_center = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Align(Alignment::Center));
+
+    if next_coll
+        && top_kind == ScopeKind::Size
+        && l.lead == Some(LooseLeadKind::Align)
+        && !l.content_breaks_used
+        && !l.had_inline_content
+        && raw_size_open_newline_tail
+    {
+        append_loose_breaks_or_wrap(active, sequence, 1);
+        active.scopes[top_pos].loose.content_breaks_used = true;
+        return false;
+    }
+    if next_para
+        && top_kind != ScopeKind::Anchor
+        && l.lead.is_some()
+        && !l.content_breaks_used
+        && !l.had_inline_content
+        && !l.had_nested_block
+    {
+        append_loose_breaks_or_wrap(active, sequence, 2);
+        active.scopes[top_pos].loose.content_breaks_used = true;
+        return true;
+    }
+    if next_para
+        && ((l.lead == Some(LooseLeadKind::Align)
+            && !l.content_breaks_used
+            && l.had_inline_content
+            && !l.had_horiz
+            && !l.had_nested_block)
+            || (l.post_center_segment && l.post_center_has_inline_content))
+    {
+        append_breaks_to_loose_tail(sequence, 2);
+        active.scopes[top_pos].loose.content_breaks_used = true;
+        active.scopes[top_pos].loose.post_center_segment = false;
+        return true;
+    }
+    if next_para
+        && ((l.lead == Some(LooseLeadKind::OtherBlock)
+            && l.had_inline_content
+            && !l.had_nested_block)
+            || (loose_lead_for_pending.is_some()
+                && seq_has_content
+                && !l.post_center_segment))
+    {
+        return true;
+    }
+    if next_center
+        && top_kind != ScopeKind::Anchor
+        && l.post_center_segment
+        && l.post_center_has_inline_content
+        && !loose_tail_ends_with_whitespace_or_break(sequence)
+    {
+        append_breaks_to_loose_tail(sequence, 2);
+        active.scopes[top_pos].loose.post_center_segment = false;
+    } else if next_hr
+        && top_kind != ScopeKind::Anchor
+        && l.lead == Some(LooseLeadKind::Align)
+        && !l.content_breaks_used
+        && !l.had_horiz
+        && l.had_inline_content
+        && !loose_tail_ends_with_whitespace_or_break(sequence)
+    {
+        append_breaks_to_loose_tail(sequence, 2);
+        active.scopes[top_pos].loose.had_horiz = true;
+    }
+    false
+}
+
+fn emit_align_led_loose_opener_breaks<'t>(
+    output: &[Element<'t>],
+    source: &mut std::iter::Peekable<std::vec::IntoIter<Element<'t>>>,
+    run: &mut Vec<Element<'t>>,
+    active: &mut ActiveScopes<'t>,
+) {
+    if !matches!(
+        output,
+        [.., Element::Container(prev), Element::LineBreak]
+            if matches!(prev.ctype(), ContainerType::Align(_))
+    ) {
+        return;
+    }
+    let has_blank = matches!(source.peek(), Some(Element::Text(t)) if t.as_ref() == "
+");
+    let next_para = matches!(
+        source.peek(),
+        Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
+    );
+    if has_blank {
+        source.next();
+    }
+    if has_blank || next_para {
+        run.push(Element::LineBreak);
+        run.push(Element::LineBreak);
+        if let Some(pos) = active.active_tail {
+            active.scopes[pos].loose.content_breaks_used = true;
+        }
+    }
+}
+
 fn flush_root_pending<'t>(
     output: &mut Vec<Element<'t>>,
     paragraph_group: &mut Option<ParagraphGroup<'t>>,
@@ -5984,7 +6293,7 @@ fn flush_root_pending<'t>(
     // The block just appended to `output` closed an inline span/size scope
     // inside an explicit list's items (item 84(e)).
     scope_closed_in_last_list: bool,
-) -> bool {
+) -> PendingFlushOutcome {
     let RootFlushState {
         valid,
         ordinal,
@@ -5993,7 +6302,10 @@ fn flush_root_pending<'t>(
         bib,
     } = state;
     if pending.is_empty() {
-        return false;
+        return PendingFlushOutcome {
+            flushed: false,
+            loose_split_paragraph: false,
+        };
     }
     let group_flushed = paragraph_group.is_some();
     let pending_has_format = sequence_contains_format_container(pending)
@@ -6063,6 +6375,7 @@ fn flush_root_pending<'t>(
         active.retire_innermost_color_scope();
     }
     let mut sequence = mem::take(pending);
+    let raw_size_open_newline_tail = raw_pending_ends_with_size_open_newline(&sequence);
     let crossed_close_abuts_list = output_ends_with_explicit_list(output)
         && active.has_span_or_size_scope()
         && matches!(
@@ -6115,6 +6428,13 @@ fn flush_root_pending<'t>(
             )
         })
         .is_some_and(subtree_contains_table);
+    let loose_lead_for_pending = if !group_flushed {
+        loose_lead_from_output(output, &sequence)
+    } else {
+        None
+    };
+    let previous_pending_loose_lead = active.pending_loose_lead;
+    active.pending_loose_lead = loose_lead_for_pending;
     lower_sequence(
         &mut sequence,
         valid,
@@ -6130,6 +6450,7 @@ fn flush_root_pending<'t>(
             after_table: matches!(output.last(), Some(Element::Table(_))),
         },
     );
+    active.pending_loose_lead = previous_pending_loose_lead;
     let keep_space_before_collapsible = matches!(next, Some(Element::Collapsible { .. }))
         && sequence.iter().any(element_has_real_content);
     if !keep_space_before_collapsible {
@@ -6141,6 +6462,13 @@ fn flush_root_pending<'t>(
     {
         strip_crossed_close_tail_leading_space(tail);
     }
+    let loose_split_paragraph = apply_loose_scope_pending_rules(
+        active,
+        &mut sequence,
+        next,
+        loose_lead_for_pending,
+        raw_size_open_newline_tail,
+    );
     // Post-list inverse-tail break (item 84(e)): the rejected crossing
     // pair's closer chunk follows an explicit list with a bare leading
     // break (the inter-block newline materialised as an element); live
@@ -6267,7 +6595,10 @@ fn flush_root_pending<'t>(
             for elem in sequence {
                 paragraph_tail_deep_scope_sibling_merge(paragraph, elem);
             }
-            return true;
+            return PendingFlushOutcome {
+                flushed: true,
+                loose_split_paragraph,
+            };
         }
         if output.is_empty()
             && !scope_open_at_start
@@ -6283,7 +6614,10 @@ fn flush_root_pending<'t>(
     let scope_continues =
         scope_before.is_some() && scope_before == active.outer_active_position();
     append_root_sequence(output, &mut sequence, scope_continues);
-    true
+    PendingFlushOutcome {
+        flushed: true,
+        loose_split_paragraph,
+    }
 }
 
 fn strip_leading_line_break(elements: &mut Vec<Element<'_>>) -> bool {
@@ -7026,6 +7360,12 @@ fn lower_sequence<'t>(
                     false,
                 );
                 active.record_open_instance(current);
+                emit_align_led_loose_opener_breaks(
+                    &output,
+                    &mut source,
+                    &mut run,
+                    active,
+                );
             } else if !head_source.is_empty() {
                 run.push(Element::Text(head_source));
                 run_has_content = true;
@@ -7223,6 +7563,14 @@ fn lower_sequence<'t>(
                     *trim_next_break = true;
                 } else {
                     opened_unscored_in_sequence = true;
+                    if !body_separator {
+                        emit_align_led_loose_opener_breaks(
+                            &output,
+                            &mut source,
+                            &mut run,
+                            active,
+                        );
+                    }
                 }
             } else if !scored && !head_source.is_empty() {
                 run.push(Element::Text(head_source));
@@ -14750,6 +15098,182 @@ mod tests {
         assert_eq!(
             render_wikidot("//[[a]]//z[[/a]]"),
             "<p><em><a href=\"\">z</a></em></p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr43_to_55_loose_scope_framing() {
+        const R: &str = "<div style=\"text-align: right;\">";
+        const C: &str = "<div style=\"text-align: center;\">";
+        const PC: &str = "<p style=\"text-align: center;\">";
+        const S85: &str = "<span style=\"font-size:85%;\">";
+        const S110: &str = "<span style=\"font-size:110%;\">";
+        const S150: &str = "<span style=\"font-size:150%;\">";
+        const F: &str = "<span class=\"frag\">";
+        const N: &str = "<span class=\"noto\">";
+        const P: &str = "<span class=\"probe\">";
+        const RED: &str = "<span style=\"color:red\">";
+        const COLL: &str = "<div class=\"collapsible-block\">";
+        const CO: &str = "[[collapsible show=\"+open\" hide=\"close\"]]";
+        const DIVX: &str = "[[div]]\nx\n[[/div]]";
+        const BR2: &str = "<br />\n<br />";
+        let sp = |a: &str| format!("[[span {a}]]");
+        let (sf, sn, spr) = (
+            sp("class=\"frag\""),
+            sp("class=\"noto\""),
+            sp("class=\"probe\""),
+        );
+        let pre = |src: String, want: &str| {
+            let out = render_wikidot(&src);
+            assert!(out.starts_with(want), "unexpected: {out}");
+        };
+        let eq = |src: &str, want: &str| {
+            assert_eq!(render_wikidot(src), want, "input: {src:?}")
+        };
+
+        pre(
+            format!(
+                "[[>]]\n[[/>]]\n[[size 85%]]\n{CO}\n\n> quote one\n> quote two\n[[/collapsible]]\n[[/size]]"
+            ),
+            &format!("{R}</div><br />\n{S85}{BR2}</span>{COLL}"),
+        );
+        pre(
+            format!(
+                "[[>]]\n[[/>]]\nplain closed\n[[size 85%]]\n{CO}\n\n> quote one\n[[/collapsible]]\n[[/size]]"
+            ),
+            &format!("{R}</div><br />\nplain closed<br />\n{S85}{BR2}</span>{COLL}"),
+        );
+        pre(
+            format!("[[>]]\n[[/>]]\n[[size 85%]]{CO}\n> q\n[[/collapsible]]\n[[/size]]"),
+            &format!("{R}</div><br />\n{COLL}"),
+        );
+        pre(
+            format!(
+                "[[>]]\n[[/>]]\n\n[[size 85%]]\n{CO}\n> q\n[[/collapsible]]\n[[/size]]"
+            ),
+            &format!("{R}</div>{COLL}"),
+        );
+        let w1c = render_wikidot(&format!(
+            "[[=]]\n[[/=]]\n[[span style=\"padding: 10%;\"]]\n[[size 85%]]closed[[/size]]\n[[/span]]\n[[size 85%]]\n{CO}\n> quote one\n[[/collapsible]]\n[[/size]]"
+        ));
+        assert!(
+            w1c.contains(&format!("</span><br />\n{S85}{BR2}</span>{COLL}")),
+            "unexpected w1c: {w1c}"
+        );
+
+        eq(
+            &format!("[[=]]\nx\n[[/=]]\n{sf}\n\nTEXT\nMORE[[/span]]"),
+            &format!(
+                "{C}<p>x</p></div><br />\n{F}{BR2}</span><p>{F}TEXT<br />\nMORE</span></p>"
+            ),
+        );
+        eq(
+            &format!("[[=]]\nx\n[[/=]]\n{sf}\n\n**TEXT**\n\nMORE[[/span]]"),
+            &format!(
+                "{C}<p>x</p></div><br />\n{F}{BR2}</span><p>{F}<strong>TEXT</strong></span></p><p>{F}MORE</span></p>"
+            ),
+        );
+        eq(
+            &format!("[[=]]\nx\n[[/=]]\n{sf}\n\n= TEXT\n\n= MORE[[/span]]"),
+            &format!(
+                "{C}<p>x</p></div><br />\n{F}{BR2}</span>{PC}{F}TEXT</span></p>{PC}{F}MORE</span></p>"
+            ),
+        );
+        eq(
+            "[[=]]\n.\n[[/=]]\n[[size 140%]]\n= //ring//\n[[/size]]",
+            &format!(
+                "{C}<p>.</p></div><br />\n<span style=\"font-size:140%;\">{BR2}</span>{PC}<span style=\"font-size:140%;\"><em>ring</em></span></p>"
+            ),
+        );
+        eq(
+            "[[div class=\"box\"]]\n[[=]]\n[[span class=\"title\"]]\nHEAD\n[[/span]]\n[[/=]]\n[[span class=\"body\"]]\n\nfirst\n\nsecond\n[[/span]]\n[[/div]]",
+            &format!(
+                "<div class=\"box\">{C}<p><span class=\"title\"><br />\nHEAD<br /></span></p></div><br />\n<span class=\"body\">{BR2}</span><p><span class=\"body\">first</span></p><p><span class=\"body\">second<br /></span></p></div>"
+            ),
+        );
+        eq(
+            &format!(
+                "[[>]]\nx\n[[/>]]\n{sn}\nline1\n----\nline2\n----\nline3\n[[/span]]"
+            ),
+            &format!(
+                "{R}<p>x</p></div><br />\n{N}<br />\nline1{BR2}</span><hr><p>{N}line2</span></p><hr><p>{N}line3<br /></span></p>"
+            ),
+        );
+        eq(
+            &format!("{DIVX}\n{sn}\nline1\n----\nline2\n[[/span]]"),
+            &format!(
+                "<div><p>x</p></div><br />\n{N}<br />\nline1</span><hr><p>{N}line2<br /></span></p>"
+            ),
+        );
+        eq(
+            "[[>]]\nX\n[[/>]]\n[[size 110%]]one\n\ntwo\n\nthree[[/size]]",
+            &format!(
+                "{R}<p>X</p></div><br />\n{S110}one{BR2}</span><p>{S110}two</span></p><p>{S110}three</span></p>"
+            ),
+        );
+        eq(
+            &format!("[[>]]\nX\n[[/>]]\n{sf}one\n\ntwo\n\nthree[[/span]]"),
+            &format!(
+                "{R}<p>X</p></div><br />\n{F}one{BR2}</span><p>{F}two</span></p><p>{F}three</span></p>"
+            ),
+        );
+        eq(
+            "[[>]]\nX\n[[/>]]\n[[a name=\"frag\"]]one\n\ntwo\n\nthree[[/a]]",
+            &format!(
+                "{R}<p>X</p></div><br />\n<a href=\"\">one{BR2}</a><p>two</p><p>three</p>"
+            ),
+        );
+        eq(
+            "[[>]]\nX\n[[/>]]\n[[size 110%]]\none\n\ntwo[[/size]]",
+            &format!(
+                "{R}<p>X</p></div><br />\n{S110}<br />\none{BR2}</span><p>{S110}two</span></p>"
+            ),
+        );
+        eq(
+            "[[size 110%]]one\n\ntwo\n\nthree[[/size]]",
+            &format!(
+                "<p>{S110}one</span></p><p>{S110}two</span></p><p>{S110}three</span></p>"
+            ),
+        );
+        eq(
+            "[[>]]\nX\n[[/>]]\n[[size 110%]]b-one\n\nb-two\n[[=]]\nb-center\n[[/=]]\nb-three\n\nb-four[[/size]]",
+            &format!(
+                "{R}<p>X</p></div><br />\n{S110}b-one{BR2}</span><p>{S110}b-two<br /></span></p>{C}{S110}{BR2}</span><p>{S110}b-center</span></p></div>{S110}<br />\nb-three{BR2}</span><p>{S110}b-four</span></p>"
+            ),
+        );
+        eq(
+            &format!("{spr}\n[[=]]\nf-center\n[[/=]]\n\nf-after\n\nf-next[[/span]]"),
+            &format!(
+                "<p>{P}<br /></span></p>{C}{P}{BR2}</span><p>{P}f-center</span></p></div><p>{P}f-after</span></p><p>{P}f-next</span></p>"
+            ),
+        );
+        eq(
+            &format!("{DIVX}\n{spr}j-one\n\nj-two[[/span]]"),
+            &format!("<div><p>x</p></div><br />\n{P}j-one</span><p>{P}j-two</span></p>"),
+        );
+        eq(
+            "[[span style=\"color:red\"]]\n[[<]]\nleft\n[[/<]]\nafter\n\nnext[[/span]]",
+            &format!(
+                "<p>{RED}<br /></span></p><div style=\"text-align: left;\">{RED}{BR2}</span><p>{RED}left</span></p></div>{RED}<br />\nafter</span><p>{RED}next</span></p>"
+            ),
+        );
+        eq(
+            "[[>]]\npub\n[[/>]]\n[[size 200%]]head[[/size]]\n[[size 150%]]first\n\nsecond\n[[/size]]",
+            &format!(
+                "{R}<p>pub</p></div><br />\n<span style=\"font-size:200%;\">head</span><br />\n{S150}first{BR2}</span><p>{S150}second<br /></span></p>"
+            ),
+        );
+        eq(
+            "[[>]]\npub\n[[/>]]\n@@@@\n[[size 150%]]first\n\nsecond\n[[/size]]",
+            &format!(
+                "{R}<p>pub</p></div><br />\n<br />\n{S150}first{BR2}</span><p>{S150}second<br /></span></p>"
+            ),
+        );
+        eq(
+            "[[>]]\npub\n[[/>]]\n[[size 150%]]before\n[[=]]\nfirst\n[[/=]]\nmiddle\n\n[[=]]\nsecond\n[[/=]]\n[[/size]]",
+            &format!(
+                "{R}<p>pub</p></div><br />\n{S150}before<br /></span>{C}{S150}{BR2}</span><p>{S150}first</span></p></div>{S150}<br />\nmiddle{BR2}</span>{C}{S150}{BR2}</span><p>{S150}second</span></p></div>{S150}<br /></span>"
+            ),
         );
     }
 }

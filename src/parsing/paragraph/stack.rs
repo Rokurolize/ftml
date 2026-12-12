@@ -2156,6 +2156,17 @@ impl<'t> ParagraphStack<'t> {
         {
             self.current_run.unwrapped = true;
         }
+        if wikidot_collapsible
+            && self.next_element_started_line
+            && !paragraph_break_separated
+            && self.current_run.unwrapped
+            && matches!(
+                self.current.last(),
+                Some(Element::Partial(PartialElement::InlineSizeOpen(..)))
+            )
+        {
+            self.current.push(Element::LineBreak);
+        }
 
         if self.wikidot
             && !self.current.is_empty()

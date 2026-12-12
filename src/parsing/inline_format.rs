@@ -1035,6 +1035,20 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
                 }
                 normalize_segments(&mut segments, 1);
             }
+        } else if is_scored_bare_bridge(&elements[index])
+            && next_is_native
+            && matches!(
+                &elements[index],
+                Element::Container(container) if !container.elements().is_empty()
+            )
+        {
+            let (head, tail) = elements.split_at_mut(index + 1);
+            let mut segments = Vec::new();
+            if let Element::Container(container) = &mut head[index] {
+                segments.push(container.elements_mut());
+            }
+            segments.extend(segment_vecs_mut(&mut tail[0]));
+            normalize_segments(&mut segments, 1);
         }
     }
     // REFCORR229 #590: absorb separator LineBreak between a literal pipe row

@@ -12398,4 +12398,28 @@ Alpha
             assert_eq!(render_wikidot(source), *expected, "case {id}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr233_589_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "589-witness",
+                "[[UL_]]**a[[/ul]]\n* b**\n[[OL_]]^^c[[/ol]]\n# d^^",
+                "<strong>a</strong><ul>\n<li><strong>b</strong></li>\n</ul><sup>c</sup><ol>\n<li><sup>d</sup></li>\n</ol>",
+            ),
+            (
+                "589-var-lower",
+                "[[ul_]]**a[[/ul]]\n* b**\n[[ol_]]^^c[[/ol]]\n# d^^",
+                "<ul>\n<li style=\"list-style: none\"><strong>a</strong></li>\n</ul><ul>\n<li><strong>b</strong></li>\n</ul><ol>\n<li style=\"list-style: none\"><sup>c</sup></li>\n</ol><ol>\n<li><sup>d</sup></li>\n</ol>",
+            ),
+            (
+                "589-ctrl-trailing-text",
+                "[[UL_]]**a[[/ul]]\n* b**\n[[OL_]]^^c[[/ol]]\n# d^^\ntrailing",
+                "<strong>a</strong><ul>\n<li><strong>b</strong></li>\n</ul><sup>c</sup><ol>\n<li><sup>d</sup></li>\n</ol><p>trailing</p>",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
 }

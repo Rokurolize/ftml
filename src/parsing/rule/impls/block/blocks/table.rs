@@ -2223,6 +2223,170 @@ fn wikidot_remaining_table_closers(source: &str, start: usize, needed: usize) ->
     false
 }
 
+thread_local! {
+    static FLAT_TABLE_SUPPRESS_RANGE: std::cell::RefCell<Option<(usize, usize)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct FlatTableSuppressGuard(Option<(usize, usize)>);
+
+impl FlatTableSuppressGuard {
+    fn push(start: usize, end: usize) -> Self {
+        let prev = FLAT_TABLE_SUPPRESS_RANGE
+            .with(|slot| slot.borrow_mut().replace((start, end)));
+        Self(prev)
+    }
+}
+
+impl Drop for FlatTableSuppressGuard {
+    fn drop(&mut self) {
+        FLAT_TABLE_SUPPRESS_RANGE.with(|slot| *slot.borrow_mut() = self.0);
+    }
+}
+
+fn wikidot_flat_table_suppresses_nested(opener_start: usize) -> bool {
+    FLAT_TABLE_SUPPRESS_RANGE.with(|slot| {
+        slot.borrow()
+            .is_some_and(|(start, end)| opener_start >= start && opener_start < end)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_recover_legacy_table_flat_to_first_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    probe: &Parser<'r, 't>,
+    opener_start: usize,
+    in_head: bool,
+    source_end: usize,
+) -> Option<ParseResult<'r, 't, Elements<'t>>>
+where
+    'r: 't,
+{
+    if FLAT_TABLE_SUPPRESS_RANGE.with(|slot| slot.borrow().is_some()) {
+        return None;
+    }
+    let mut fallback = probe.clone();
+    let (arguments, _) = fallback
+        .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let attributes = arguments
+        .to_attribute_map_without_bare_where(parser.settings(), |key, value| {
+            AdvancedTableElement::Table.accepts_attribute(key, value)
+        });
+    let body_start = fallback.current().span.start;
+    let closer_len = "[[/table]]".len();
+    let outer_close_start = source_end.checked_sub(closer_len)?;
+    if outer_close_start <= body_start {
+        return None;
+    }
+    let full_source = parser.full_text().inner();
+    let raw_body = full_source.get(body_start..outer_close_start)?;
+    find_ignore_ascii_case(raw_body, "[[table")?;
+    let first_close_rel = find_ignore_ascii_case(raw_body, "[[/table]]")?;
+    let after_first_close = &raw_body[first_close_rel + closer_len..];
+    // Preserve glued `[[/table]][[/table]]` controls (REFCORR85/118).
+    if after_first_close.is_empty() || !after_first_close.starts_with('\n') {
+        return None;
+    }
+    let first_close_start = body_start + first_close_rel;
+    let row_spans_guard = TableSpanFrameGuard::push(&ACTIVE_ROW_SPANS);
+    let _guard = FlatTableSuppressGuard::push(body_start, first_close_start);
+    let mut elements = Vec::new();
+    let mut errors = Vec::new();
+    while fallback.current().span.start < first_close_start
+        && fallback.current().token != Token::InputEnd
+    {
+        let before = fallback.current().span.start;
+        if fallback.current().token == Token::LeftBlock {
+            let mut candidate = fallback.clone();
+            let step = {
+                let mut wrapped =
+                    ParserWrap::new(&mut candidate, AcceptsPartial::TableRow);
+                RULE_BLOCK.try_consume(&mut wrapped)
+            };
+            if let Ok(step) = step
+                && candidate.current().span.start <= first_close_start
+            {
+                let (step_elements, step_errors, _) = step.into();
+                match step_elements {
+                    Elements::None => {}
+                    Elements::Single(el) => elements.push(el),
+                    Elements::Multiple(els) => elements.extend(els),
+                }
+                errors.extend(step_errors);
+                fallback.update(&candidate);
+                continue;
+            }
+        }
+        match fallback.current().token {
+            Token::LineBreak => elements.push(Element::LineBreak),
+            Token::ParagraphBreak => {
+                elements.push(Element::LineBreak);
+                elements.push(Element::LineBreak);
+            }
+            _ => elements.push(Element::Text(Cow::Borrowed(fallback.current().slice))),
+        }
+        if fallback.step().is_err() {
+            return None;
+        }
+        if fallback.current().span.start <= before {
+            return None;
+        }
+    }
+    let row_spans = row_spans_guard.finish();
+    if fallback.current().span.start != first_close_start {
+        return None;
+    }
+    let close_name = fallback.get_end_block().ok()?;
+    if !close_name.eq_ignore_ascii_case("table") {
+        return None;
+    }
+    let flat_source_end = fallback.current().span.start;
+    let Ok((mut rows, residuals, foster)) = extract_table_rows(
+        &fallback,
+        elements,
+        &row_spans,
+        Some((opener_start, flat_source_end)),
+    ) else {
+        return None;
+    };
+    if rows.is_empty() {
+        return None;
+    }
+    clip_wikidot_table_anchor_scopes(&mut rows);
+    let element = Element::Table(Table {
+        rows,
+        attributes,
+        table_type: TableType::Advanced,
+    });
+    parser.update(&fallback);
+    if residuals.is_empty() && foster.is_empty() {
+        Some(ok!(false; element, errors))
+    } else {
+        let mut out = Vec::with_capacity(foster.len() + residuals.len() * 2 + 2);
+        out.extend(foster);
+        if !residuals.is_empty() {
+            let count = residuals.len();
+            let mut fostered = Vec::with_capacity(count * 2);
+            for (index, residual) in residuals.into_iter().enumerate() {
+                if index > 0 {
+                    fostered.push(Element::LineBreak);
+                }
+                if index + 1 == count {
+                    fostered.push(Element::Text(std::borrow::Cow::Owned(format!(
+                        "{residual}\n"
+                    ))));
+                } else {
+                    fostered.push(Element::Text(residual));
+                }
+            }
+            out.push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+        }
+        out.push(element);
+        Some(ok!(false; out, errors))
+    }
+}
+
 fn parse_table<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -2231,6 +2395,11 @@ fn parse_table<'r, 't>(
     flag_score: bool,
     in_head: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.settings().layout.legacy()
+        && wikidot_flat_table_suppresses_nested(opener_start)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     if parser.settings().layout.legacy()
         && parser.wikidot_in_literal_table_range(opener_start)
         && !wikidot_attributed_table_has_multiple_leading_plain_openers(
@@ -2407,6 +2576,17 @@ fn parse_table_inner<'r, 't>(
                         return result;
                     }
                 }
+                if legacy
+                    && let Some(result) = try_recover_legacy_table_flat_to_first_close(
+                        parser,
+                        &probe,
+                        opener_start,
+                        in_head,
+                        source_end,
+                    )
+                {
+                    return result;
+                }
                 if let Some(owner_start) = owner_start {
                     parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
                 }
@@ -2424,6 +2604,15 @@ fn parse_table_inner<'r, 't>(
         errors.append(&mut recovered_errors);
     }
     if rows.is_empty() && parser.settings().layout.legacy() {
+        if let Some(result) = try_recover_legacy_table_flat_to_first_close(
+            parser,
+            &probe,
+            opener_start,
+            in_head,
+            source_end,
+        ) {
+            return result;
+        }
         if let Some(owner_start) = owner_start {
             parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
         }
@@ -2713,9 +2902,11 @@ where
                         let skipped_trimmed = full_source[body_start_byte..row_start]
                             .trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
                         if !saw_first_row
-                            && (!skipped_trimmed
+                            && ((!skipped_trimmed
                                 .trim_start_matches(WIKIDOT_ROW_TRIM_CHARS)
                                 .starts_with("[[")
+                                && find_ignore_ascii_case(skipped_trimmed, "[[table")
+                                    .is_none())
                                 || !skipped_trimmed.ends_with("]]"))
                         {
                             return None;
@@ -6912,5 +7103,74 @@ mod tests {
             "refcorr205 #477/#479 mismatches:\n{}",
             failures.join("\n")
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr239_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc239-01",
+                "[[table]]\nstray\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\n[[/table]]",
+                "<p>[[table]]<br />\nstray</p><table>\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>",
+            ),
+            (
+                "rc239-02",
+                "[[table]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+                "<p>[[table]]</p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc239-03",
+                "[[table]]\n[[row]]\n[[hcell]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\n[[/hcell]]\n[[cell]]unclosed\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>[[table]][[row]][[cell]]x</td>\n</tr>\n</table><p>[[/hcell]]<br />\n[[cell]]unclosed<br />\n[[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "rc239-04",
+                "[[table]]\nstray-top\n[[row]]\nstray-row\n[[hcell]]\n[[table]][[row]][[cell]]nested[[/cell]][[/row]][[/table]]\n[[/hcell]]\n[[cell]]unclosed-cell\n[[/row]]\n[[/table]]",
+                "<p>[[table]]<br />\nstray-top<br />\n[[row]]<br />\nstray-row<br />\n[[hcell]]</p><table>\n<tr>\n<td>nested</td>\n</tr>\n</table><p>[[/hcell]]<br />\n[[cell]]unclosed-cell<br />\n[[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "rc239-05",
+                "[[table]]\nstray\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+                "<p>[[table]]<br />\nstray</p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc239-06",
+                "[[table class=\"outer\"]]\nstray\n[[table class=\"inner\"]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\n[[/table]]",
+                "<table class=\"outer\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>",
+            ),
+            (
+                "rc239-07",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]][[row]][[hcell]]x[[/hcell]][[/row]][[/table]]\n[[/cell]]\n[[cell]]unclosed\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<th>[[table]][[row]][[hcell]]x</th>\n</tr>\n</table><p>[[/cell]]<br />\n[[cell]]unclosed<br />\n[[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "rc239-08",
+                "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\n[[/table]]",
+                "[[table]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table><p>[[/table]]</p>",
+            ),
+            (
+                "rc239-09",
+                "[[table]]\nstray1\n[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\nstray2\n[[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\n[[/table]]",
+                "<p>[[table]]<br />\nstray1</p><table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>stray2</p><table>\n<tr>\n<td>b</td>\n</tr>\n</table><p>[[/table]]</p>",
+            ),
+            (
+                "rc239-10",
+                "[[table]]\nstray\n[[table]][[row]][[cell]][[table]][[row]][[cell]]deep[[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]\n[[/table]]",
+                "<p>[[table]]<br />\nstray</p><table>\n<tr>\n<td>\n<table>\n<tr>\n<td>deep</td>\n</tr>\n</table>\n</td>\n</tr>\n</table><p>[[/table]]</p>",
+            ),
+            (
+                "rc239-11",
+                "[[table]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\n[[/table]]",
+                "<p>[[table]]</p><table>\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>",
+            ),
+            (
+                "rc239-12",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>x</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), *expected, "case {id}");
+        }
     }
 }

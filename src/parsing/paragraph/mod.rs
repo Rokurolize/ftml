@@ -1631,7 +1631,63 @@ where
             stack.push_element(chrome, false);
         }
     }
-    stack.into_result()
+    finish_gather_paragraphs(stack, parser.settings().layout.legacy())
+}
+
+#[inline(never)]
+fn finish_gather_paragraphs<'r, 't>(
+    stack: ParagraphStack<'t>,
+    legacy: bool,
+) -> ParseResult<'r, 't, Vec<Element<'t>>> {
+    let mut result = stack.into_result()?;
+    if legacy {
+        merge_wikidot_scored_anchor_html_paragraphs(&mut result.item);
+    }
+    Ok(result)
+}
+
+fn merge_wikidot_scored_anchor_html_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut i = 0;
+    while i + 1 < elements.len() {
+        let merge = matches!(
+            (&elements[i], &elements[i + 1]),
+            (Element::Container(first), Element::Container(second))
+                if first.ctype() == ContainerType::Paragraph
+                    && second.ctype() == ContainerType::Paragraph
+                    && matches!(
+                        first.elements().last(),
+                        Some(Element::Partial(
+                            crate::tree::PartialElement::InlineAnchorClose(_)
+                        ))
+                    )
+                    && first.elements().iter().rev().skip(1).any(|elem| {
+                        matches!(
+                            elem,
+                            Element::Partial(
+                                crate::tree::PartialElement::InlineAnchorOpen(attrs, _)
+                            ) if attrs.get().contains_key(
+                                crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE
+                            )
+                        )
+                    })
+                    && matches!(
+                        second.elements().first(),
+                        Some(Element::Html { .. })
+                    )
+        );
+        if merge {
+            let Element::Container(mut next) = elements.remove(i + 1) else {
+                unreachable!();
+            };
+            if let Element::Container(first) = &mut elements[i] {
+                first
+                    .elements_mut()
+                    .extend(std::mem::take(next.elements_mut()));
+            }
+        } else {
+            i += 1;
+        }
+    }
 }
 
 /// Live's blockquote rule reassembles quoted lines for the later rules, so a

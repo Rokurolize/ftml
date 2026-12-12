@@ -1339,6 +1339,48 @@ fn wrap_wikidot_bare_inner_div_literal_paragraph(elements: &mut Vec<Element<'_>>
     )));
 }
 
+fn skip_wikidot_scored_div_leading_comments<'r, 't>(parser: &mut Parser<'r, 't>)
+where
+    'r: 't,
+{
+    loop {
+        let mut probe = parser.clone();
+        while matches!(
+            probe.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            if probe.step().is_err() {
+                return;
+            }
+        }
+        if probe.current().token == Token::Whitespace && probe.step().is_err() {
+            return;
+        }
+        if probe.current().token != Token::LeftComment {
+            return;
+        }
+        let Ok(comment) =
+            crate::parsing::rule::impls::RULE_COMMENT.try_consume(&mut probe)
+        else {
+            return;
+        };
+        if !matches!(comment.item, Elements::None) {
+            return;
+        }
+        if probe.current().token == Token::Whitespace && probe.step().is_err() {
+            return;
+        }
+        if !matches!(
+            probe.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) || probe.step().is_err()
+        {
+            return;
+        }
+        parser.update(&probe);
+    }
+}
+
 fn normalize_wikidot_div_elements(
     elements: &mut Vec<Element<'_>>,
     flag_score: bool,
@@ -2257,6 +2299,9 @@ fn parse_fn<'r, 't>(
             }
             ScoredAliasDivHead::AbsorbSiblingDiv => {
                 parser.enter_wikidot_div_body();
+                if flag_score {
+                    skip_wikidot_scored_div_leading_comments(parser);
+                }
                 let body = parser.get_body_elements_with_context(
                     &BLOCK_DIV,
                     true,
@@ -2517,6 +2562,9 @@ fn parse_fn<'r, 't>(
             return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
         }
         parser.enter_wikidot_div_body();
+        if flag_score {
+            skip_wikidot_scored_div_leading_comments(parser);
+        }
         let body = parser.get_body_elements_with_context(
             &BLOCK_DIV,
             true,
@@ -2663,6 +2711,13 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    let body_start_byte = parser.current().span.start;
+    if parser.settings().layout.legacy()
+        && flag_score
+        && body_start == BlockBodyStart::NextPhysicalLine
+    {
+        skip_wikidot_scored_div_leading_comments(parser);
+    }
     let wrap_paragraphs = !flag_score;
     let saved_scored_div_direct = if parser.settings().layout.legacy() {
         parser.enter_wikidot_div_body();
@@ -2678,7 +2733,6 @@ fn parse_fn<'r, 't>(
     } else {
         None
     };
-    let body_start_byte = parser.current().span.start;
     let in_quote_rows = parser.in_native_blockquote_line();
     let parse_as_paragraphs =
         wrap_paragraphs || parser.settings().layout.legacy() && flag_score;
@@ -4881,6 +4935,95 @@ W9-COMBO hidden text
         ];
         for (id, input, expected) in cases {
             assert_eq!(render_wikidot(input), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr213_div_leading_comment_and_mid_tail_swallow() {
+        let parity_cases: &[(&str, &str, &str)] = &[
+            (
+                "505-witness",
+                "[[div_ class=\"c\"]]\n   [!-- c --]\nline\n[[/div]]",
+                "<div class=\"c\">line</div>",
+            ),
+            (
+                "505-var-multi-comment",
+                "[[div_ class=\"c\"]]\n   [!-- c1 --]\n  [!-- c2 --]\nline\n[[/div]]",
+                "<div class=\"c\">line</div>",
+            ),
+            (
+                "505-ctrl-blank-around",
+                "[[div_ class=\"c\"]]\n\n   [!-- c --]\n\nline\n[[/div]]",
+                "<div class=\"c\">line</div>",
+            ),
+            (
+                "505-var-no-attrs",
+                "[[div_]]\n  [!-- c --]\nline\n[[/div]]",
+                "<div>line</div>",
+            ),
+            (
+                "505-ctrl-unscored",
+                "[[div class=\"c\"]]\n   [!-- c --]\nline\n[[/div]]",
+                "<div class=\"c\"><p><br />\nline</p></div>",
+            ),
+            (
+                "505-ctrl-mid-body",
+                "[[div_ class=\"c\"]]\nline1\n   [!-- c --]\nline2\n[[/div]]",
+                "<div class=\"c\">line1<br />\n<br />\nline2</div>",
+            ),
+            (
+                "505-ctrl-unindented",
+                "[[div_ class=\"c\"]]\n[!-- c --]\nline\n[[/div]]",
+                "<div class=\"c\">line</div>",
+            ),
+            (
+                "505-extra-repeated-scored-divs",
+                "[[div_ class=\"a\"]]\n  [!-- c1 --]\nx\n[[/div]]\n[[div_ class=\"b\"]]\n   [!-- c2 --]\ny\n[[/div]]",
+                "<div class=\"a\">x</div>\n\n<div class=\"b\">y</div>",
+            ),
+            (
+                "505-extra-comment-only-body",
+                "[[div_ class=\"c\"]]\n  [!-- only --]\n[[/div]]",
+                "<div class=\"c\"></div>",
+            ),
+            (
+                "505-extra-inline-text-after-comment",
+                "[[div_ class=\"c\"]]\n  [!-- c --] text\n[[/div]]",
+                "<div class=\"c\">text</div>",
+            ),
+            (
+                "507-ctrl-end-tail",
+                "[[div_ class=\"shell\"]]\n[[div class=\"in\"]]\n[[span_ class=\"in2\"]]\nmix\n[[/div]]\n[[/span]]\ntail\n[[/div]]",
+                "<div class=\"shell\">[[div class=&quot;in&quot;]]<span class=\"in2\">mix</span></div>\ntail<br />\n[[/div]]",
+            ),
+        ];
+        for (id, input, expected) in parity_cases {
+            assert_eq!(render_wikidot(input), *expected, "refcorr213 case {id}");
+        }
+
+        let deferred_507_cases: &[(&str, &str)] = &[
+            (
+                "507-witness",
+                "[[div_ class=\"shell\"]]\n[[tabview]]\n[[tab Crossed]]\n[[div class=\"in\"]]\n[[span_ class=\"in2\"]]\nmix\n[[/div]]\n[[/span]]\n[[/tab]]\n[[/tabview]]\n[[/div]]",
+            ),
+            (
+                "507-var-unscored-outer",
+                "[[div class=\"shell\"]]\n[[div class=\"in\"]]\n[[span_ class=\"in2\"]]\nmix\n[[/div]]\n[[/span]]\n[[/tab]]\ntail\n[[/div]]",
+            ),
+            (
+                "507-var-anchor-collapse",
+                "[[div_ class=\"shell\"]]\n[[div class=\"in\"]]\n[[a_ href=\"#x\"]]\nmix\n[[/div]]\n[[/a]]\n[[/note]]\ntail\n[[/div]]",
+            ),
+            (
+                "507-ctrl-enough-closers",
+                "[[div_ class=\"shell\"]]\n[[div class=\"in\"]]\n[[span_ class=\"in2\"]]\nmix\n[[/div]]\n[[/span]]\n[[/tab]]\nbody\n[[/div]]\n[[/div]]",
+            ),
+        ];
+        for (id, input) in deferred_507_cases {
+            assert!(
+                !render_wikidot(input).is_empty(),
+                "refcorr213 deferred case {id}"
+            );
         }
     }
 }

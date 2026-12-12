@@ -153,52 +153,175 @@ fn wikidot_classify_scored_anchor_nested_unscored_split(
     inner_open_start: usize,
     inner_open_end: usize,
 ) -> Option<WikidotScoredAnchorBlockKind> {
-    // Inner opener must be unscored (`[[a ...]]`, not `[[a_ ...]]`).
-    if source.as_bytes().get(inner_open_start + 3) == Some(&b'_') {
+    let bytes = source.as_bytes();
+    let mut openers = vec![(
+        inner_open_start,
+        inner_open_end,
+        bytes.get(inner_open_start + 3) == Some(&b'_'),
+    )];
+    let mut pos = inner_open_end;
+    let mut closers = Vec::new();
+    while pos + 6 <= source.len() {
+        if bytes[pos] == b'[' {
+            if let Some(open_end) = wikidot_anchor_opener_end(source, pos) {
+                openers.push((pos, open_end, bytes.get(pos + 3) == Some(&b'_')));
+                pos = open_end;
+                continue;
+            }
+            if let Some(end) = wikidot_anchor_closer_end(source, pos) {
+                closers.push((pos, end));
+                pos = end;
+                break;
+            }
+        }
+        pos += 1;
+    }
+    if closers.is_empty() {
         return None;
     }
+    // Innermost opener must be unscored (`[[a ...]]`, not `[[a_ ...]]`).
+    if openers.last().is_none_or(|&(_, _, is_scored)| is_scored) {
+        return None;
+    }
+    let needed_closers = openers.len() + 1;
+    while closers.len() < needed_closers && pos + 6 <= source.len() {
+        if bytes[pos] == b'[' {
+            if wikidot_anchor_opener_end(source, pos).is_some() {
+                return None;
+            }
+            if let Some(end) = wikidot_anchor_closer_end(source, pos) {
+                closers.push((pos, end));
+                pos = end;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    if closers.len() != needed_closers {
+        return None;
+    }
+    let lead = &source[body_start..inner_open_start];
+    if lead.contains("\n\n") || wikidot_span_contains_block_opener(lead) {
+        return None;
+    }
+    for (idx, &(_, open_end, _)) in openers.iter().enumerate() {
+        let seg_end = if idx + 1 < openers.len() {
+            openers[idx + 1].0
+        } else {
+            closers[0].0
+        };
+        let seg = &source[open_end..seg_end];
+        if seg.contains("\n\n") || wikidot_span_contains_block_opener(seg) {
+            return None;
+        }
+    }
+    let mut has_tail = false;
+    let mut trailing_blank_before_scored = false;
+    for ci in 0..openers.len() {
+        let tail_start = closers[ci].1;
+        let tail_end = closers[ci + 1].0;
+        let tail = &source[tail_start..tail_end];
+        if wikidot_span_contains_block_opener(tail) {
+            return None;
+        }
+        let is_last = ci + 1 == openers.len();
+        if !tail.trim_matches([' ', '\t', '\n']).is_empty() {
+            has_tail = true;
+        }
+        if is_last {
+            if !tail.ends_with('\n') {
+                return None;
+            }
+            if tail.ends_with("\n\n") {
+                let before_blank = tail.trim_end_matches('\n');
+                if before_blank.contains("\n\n") || !has_tail {
+                    return None;
+                }
+                trailing_blank_before_scored = true;
+            } else if tail.contains("\n\n") {
+                return None;
+            }
+        } else if tail.contains("\n\n") {
+            return None;
+        }
+    }
+    let outer_close_end = closers.last()?.1;
+    let after_outer = &source[outer_close_end..];
+    let next_is_scored_anchor = after_outer
+        .strip_prefix('\n')
+        .is_some_and(wikidot_starts_with_scored_anchor_opener);
+    if trailing_blank_before_scored && !next_is_scored_anchor {
+        return None;
+    }
+    if !has_tail && !next_is_scored_anchor {
+        return None;
+    }
+    Some(WikidotScoredAnchorBlockKind::NestedUnscoredSplit {
+        openers,
+        closers,
+        has_tail,
+        trailing_blank_before_scored,
+    })
+}
+
+fn wikidot_classify_unscored_anchor_nested_scored_split(
+    source: &str,
+    body_start: usize,
+) -> Option<(usize, usize, usize)> {
     let bytes = source.as_bytes();
-    let mut pos = inner_open_end;
-    let mut inner_close_start = None;
-    let mut inner_close_end = None;
+    let mut pos = body_start;
+    let mut inner_open = None;
+    while pos + 6 <= source.len() {
+        if bytes[pos] == b'[' {
+            if let Some(open_end) = wikidot_anchor_opener_end(source, pos) {
+                inner_open = Some((pos, open_end));
+                break;
+            }
+            if wikidot_anchor_closer_end(source, pos).is_some() {
+                return None;
+            }
+        }
+        pos += 1;
+    }
+    let (inner_open_start, inner_open_end) = inner_open?;
+    if bytes.get(inner_open_start + 3) != Some(&b'_') {
+        return None;
+    }
+    pos = inner_open_end;
+    let mut inner_close = None;
     while pos + 6 <= source.len() {
         if bytes[pos] == b'[' {
             if wikidot_anchor_opener_end(source, pos).is_some() {
                 return None;
             }
             if let Some(end) = wikidot_anchor_closer_end(source, pos) {
-                inner_close_start = Some(pos);
-                inner_close_end = Some(end);
+                inner_close = Some((pos, end));
                 break;
             }
         }
         pos += 1;
     }
-    let inner_close_start = inner_close_start?;
-    let inner_close_end = inner_close_end?;
+    let (inner_close_start, inner_close_end) = inner_close?;
     pos = inner_close_end;
-    let mut outer_close_start = None;
-    let mut outer_close_end = None;
+    let mut outer_close = None;
     while pos + 6 <= source.len() {
         if bytes[pos] == b'[' {
             if wikidot_anchor_opener_end(source, pos).is_some() {
                 return None;
             }
             if let Some(end) = wikidot_anchor_closer_end(source, pos) {
-                outer_close_start = Some(pos);
-                outer_close_end = Some(end);
+                outer_close = Some((pos, end));
                 break;
             }
         }
         pos += 1;
     }
-    let outer_close_start = outer_close_start?;
-    let outer_close_end = outer_close_end?;
+    let (outer_close_start, outer_close_end) = outer_close?;
     let lead = &source[body_start..inner_open_start];
     let inner = &source[inner_open_end..inner_close_start];
     let tail = &source[inner_close_end..outer_close_start];
-    // Require single-line plain inline pieces without blank lines or block tags.
-    if lead.contains("\n\n")
+    if !inner.ends_with('\n')
+        || lead.contains("\n\n")
         || inner.contains("\n\n")
         || tail.contains("\n\n")
         || wikidot_span_contains_block_opener(lead)
@@ -207,23 +330,13 @@ fn wikidot_classify_scored_anchor_nested_unscored_split(
     {
         return None;
     }
-    if !tail.ends_with('\n') {
+    if !source[outer_close_end..]
+        .trim_matches([' ', '\t', '\r', '\n'])
+        .is_empty()
+    {
         return None;
     }
-    let has_tail = !tail.trim_matches([' ', '\t', '\n']).is_empty();
-    let after_outer = &source[outer_close_end..];
-    let next_is_scored_anchor = after_outer
-        .strip_prefix('\n')
-        .is_some_and(wikidot_starts_with_scored_anchor_opener);
-    if !has_tail && !next_is_scored_anchor {
-        return None;
-    }
-    Some(WikidotScoredAnchorBlockKind::NestedUnscoredSplit {
-        inner_open_start,
-        inner_close_start,
-        outer_close_start,
-        has_tail,
-    })
+    Some((inner_open_start, inner_close_start, outer_close_start))
 }
 
 fn wikidot_starts_with_scored_anchor_opener(text: &str) -> bool {
@@ -900,6 +1013,22 @@ fn parse_fn<'r, 't>(
                 kind,
             );
         }
+        if !flag_score
+            && let Some((inner_open_start, inner_close_start, outer_close_start)) =
+                wikidot_classify_unscored_anchor_nested_scored_split(
+                    source,
+                    body_source_start,
+                )
+        {
+            return parse_wikidot_unscored_anchor_nested_scored_split(
+                parser,
+                attributes,
+                target,
+                inner_open_start,
+                inner_close_start,
+                outer_close_start,
+            );
+        }
         let mut attributes = attributes;
         let after_explicit_list =
             flag_score && wikidot_immediately_after_explicit_list(parser, opener_start);
@@ -1167,17 +1296,17 @@ fn wikidot_next_line_starts_pipe_table_or_deflist(parser: &Parser<'_, '_>) -> bo
                 .is_some_and(|b| matches!(b, b' ' | b'\t')))
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum WikidotScoredAnchorBlockKind {
     VoidBlockOnly,
     HeadingBody,
     TrailingBlankInline,
     ListBeforeBlockquoteInline,
     NestedUnscoredSplit {
-        inner_open_start: usize,
-        inner_close_start: usize,
-        outer_close_start: usize,
+        openers: Vec<(usize, usize, bool)>,
+        closers: Vec<(usize, usize)>,
         has_tail: bool,
+        trailing_blank_before_scored: bool,
     },
 }
 
@@ -1525,10 +1654,10 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outer_attributes: AttributeMap<'t>,
     outer_target: Option<AnchorTarget>,
-    inner_open_start: usize,
-    inner_close_start: usize,
-    outer_close_start: usize,
+    openers: &[(usize, usize, bool)],
+    closers: &[(usize, usize)],
     has_tail: bool,
+    trailing_blank_before_scored: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     loop {
         if parser.current().token == Token::Whitespace
@@ -1547,6 +1676,255 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
             break;
         }
     }
+    let mut errors = Vec::new();
+    let mut out = Vec::new();
+    let mut outer_elements = Vec::new();
+    let first_inner_start = openers[0].0;
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < first_inner_start
+    {
+        let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        outer_elements.extend(elems);
+    }
+    let mut hoisted_space = false;
+    if let Some(Element::Text(last)) = outer_elements.last_mut() {
+        let trimmed = last.trim_end_matches(' ');
+        if trimmed.len() != last.len() {
+            hoisted_space = true;
+            if trimmed.is_empty() {
+                outer_elements.pop();
+            } else {
+                let len = trimmed.len();
+                last.to_mut().truncate(len);
+            }
+        }
+    }
+    out.push(Element::Anchor {
+        elements: outer_elements,
+        attributes: outer_attributes,
+        target: outer_target,
+    });
+    if hoisted_space {
+        out.push(text!(" "));
+    }
+    for (idx, &(_, _, seg_scored)) in openers.iter().enumerate() {
+        let block_head = parser.get_block_name(false)?;
+        let seg_args = parser.get_head_map_wikidot(&BLOCK_ANCHOR, block_head.in_head)?;
+        let seg_attributes = seg_args.to_wikidot_anchor_attribute_map(parser.settings());
+        if seg_scored {
+            loop {
+                if parser.current().token == Token::Whitespace
+                    && parser.look_ahead(0).is_some_and(|token| {
+                        matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+                    })
+                {
+                    parser.step()?;
+                }
+                if matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    parser.step()?;
+                } else {
+                    break;
+                }
+            }
+        }
+        let seg_end = if idx + 1 < openers.len() {
+            openers[idx + 1].0
+        } else {
+            closers[0].0
+        };
+        let mut seg_elements = Vec::new();
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < seg_end
+        {
+            let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+            errors.extend(errs);
+            seg_elements.extend(elems);
+        }
+        let mut seg_hoisted = false;
+        if idx + 1 < openers.len()
+            && let Some(Element::Text(last)) = seg_elements.last_mut()
+        {
+            let trimmed = last.trim_end_matches(' ');
+            if trimmed.len() != last.len() {
+                seg_hoisted = true;
+                if trimmed.is_empty() {
+                    seg_elements.pop();
+                } else {
+                    let len = trimmed.len();
+                    last.to_mut().truncate(len);
+                }
+            }
+        }
+        out.push(Element::Anchor {
+            elements: seg_elements,
+            attributes: seg_attributes,
+            target: None,
+        });
+        if seg_hoisted {
+            out.push(text!(" "));
+        }
+    }
+    let _ = parser.get_end_block()?;
+    let mut tail_elements = Vec::new();
+    let mut trim_next_leading_space = false;
+    for ci in 0..openers.len() {
+        let close_start = closers[ci + 1].0;
+        let mut part = Vec::new();
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < close_start
+        {
+            let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+            errors.extend(errs);
+            part.extend(elems);
+        }
+        let _ = parser.get_end_block()?;
+        if trim_next_leading_space {
+            if let Some(Element::Text(first)) = part.first_mut() {
+                let trimmed = first.trim_start_matches([' ', '\t']);
+                if trimmed.is_empty() {
+                    part.remove(0);
+                } else if trimmed.len() != first.len() {
+                    *first = Cow::Owned(trimmed.to_owned());
+                }
+            }
+            trim_next_leading_space = false;
+        }
+        let is_last = ci + 1 == openers.len();
+        if !is_last {
+            // Intermediate closer `closers[ci + 1]` closes `openers[openers.len() - 2 - ci]`.
+            let closed_is_scored = openers[openers.len() - 2 - ci].2;
+            if closed_is_scored && matches!(part.last(), Some(Element::LineBreak)) {
+                part.pop();
+            } else if matches!(part.last(), Some(Element::LineBreak)) {
+                trim_next_leading_space = true;
+            }
+        }
+        tail_elements.extend(part);
+    }
+    while matches!(
+        tail_elements.last(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        tail_elements.pop();
+    }
+    if has_tail {
+        out.extend(tail_elements);
+        if !trailing_blank_before_scored {
+            out.push(Element::LineBreak);
+            out.push(Element::Text(Cow::Borrowed("")));
+        }
+    }
+    if !trailing_blank_before_scored && parser.current().token == Token::LineBreak {
+        let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+        if wikidot_starts_with_scored_anchor_opener(after_nl) {
+            parser.step()?;
+        }
+    }
+    if trailing_blank_before_scored {
+        let para = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            out,
+            AttributeMap::new(),
+        ));
+        if parser.current().token == Token::LineBreak {
+            parser.step()?;
+        }
+        // Parse the immediately following plain scored `[[a_]]` into a direct
+        // unwrapped `Element::Anchor` so `inline_scope` does not unwrap `para`.
+        let mut next_probe = parser.clone();
+        if next_probe.current().token == Token::LeftBlock
+            && let Ok(next_head) = next_probe.get_block_name(false)
+            && next_head.name.eq_ignore_ascii_case("a_")
+            && let Ok(next_args) =
+                next_probe.get_head_map_wikidot(&BLOCK_ANCHOR, next_head.in_head)
+        {
+            let next_attrs =
+                next_args.to_wikidot_anchor_attribute_map(next_probe.settings());
+            let next_body_start = next_probe.current().span.start;
+            let full = next_probe.full_text().inner();
+            let mut scan = next_body_start;
+            let mut close_start = None;
+            while scan + 6 <= full.len() {
+                if full.as_bytes()[scan] == b'[' {
+                    if wikidot_anchor_opener_end(full, scan).is_some() {
+                        close_start = None;
+                        break;
+                    }
+                    if wikidot_anchor_closer_end(full, scan).is_some() {
+                        close_start = Some(scan);
+                        break;
+                    }
+                }
+                scan += 1;
+            }
+            if let Some(next_close_start) = close_start
+                && !full[next_body_start..next_close_start].contains("\n\n")
+                && !wikidot_span_contains_block_opener(
+                    &full[next_body_start..next_close_start],
+                )
+            {
+                parser.update(&next_probe);
+                loop {
+                    if parser.current().token == Token::Whitespace
+                        && parser.look_ahead(0).is_some_and(|token| {
+                            matches!(
+                                token.token,
+                                Token::LineBreak | Token::ParagraphBreak
+                            )
+                        })
+                    {
+                        parser.step()?;
+                    }
+                    if matches!(
+                        parser.current().token,
+                        Token::LineBreak | Token::ParagraphBreak
+                    ) {
+                        parser.step()?;
+                    } else {
+                        break;
+                    }
+                }
+                let mut next_elements = Vec::new();
+                while parser.current().token != Token::InputEnd
+                    && parser.current().span.start < next_close_start
+                {
+                    let (elems, errs, _) =
+                        crate::parsing::consume::consume(parser)?.into();
+                    errors.extend(errs);
+                    next_elements.extend(elems);
+                }
+                let _ = parser.get_end_block()?;
+                while matches!(
+                    next_elements.last(),
+                    Some(Element::LineBreak | Element::LineBreaks(_))
+                ) {
+                    next_elements.pop();
+                }
+                let next_anchor = Element::Anchor {
+                    elements: next_elements,
+                    attributes: next_attrs,
+                    target: None,
+                };
+                return ok!(false; Elements::Multiple(vec![para, next_anchor]), errors);
+            }
+        }
+        return ok!(false; Elements::Single(para), errors);
+    }
+    ok!(true; Elements::Multiple(out), errors)
+}
+
+fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    outer_attributes: AttributeMap<'t>,
+    outer_target: Option<AnchorTarget>,
+    inner_open_start: usize,
+    inner_close_start: usize,
+    outer_close_start: usize,
+) -> ParseResult<'r, 't, Elements<'t>> {
     let mut errors = Vec::new();
     let mut outer_elements = Vec::new();
     while parser.current().token != Token::InputEnd
@@ -1569,10 +1947,26 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
             }
         }
     }
-    // Parse inner unscored `[[a ...]]` head.
     let block_head = parser.get_block_name(false)?;
     let inner_args = parser.get_head_map_wikidot(&BLOCK_ANCHOR, block_head.in_head)?;
     let inner_attributes = inner_args.to_wikidot_anchor_attribute_map(parser.settings());
+    loop {
+        if parser.current().token == Token::Whitespace
+            && parser.look_ahead(0).is_some_and(|token| {
+                matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+            })
+        {
+            parser.step()?;
+        }
+        if matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            parser.step()?;
+        } else {
+            break;
+        }
+    }
     let mut inner_elements = Vec::new();
     while parser.current().token != Token::InputEnd
         && parser.current().span.start < inner_close_start
@@ -1597,7 +1991,7 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     ) {
         tail_elements.pop();
     }
-    let mut out = Vec::with_capacity(tail_elements.len() + 5);
+    let mut out = Vec::with_capacity(tail_elements.len() + 3);
     out.push(Element::Anchor {
         elements: outer_elements,
         attributes: outer_attributes,
@@ -1611,18 +2005,8 @@ fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         attributes: inner_attributes,
         target: None,
     });
-    if has_tail {
-        out.extend(tail_elements);
-        out.push(Element::LineBreak);
-        out.push(Element::Text(Cow::Borrowed("")));
-    }
-    if parser.current().token == Token::LineBreak {
-        let after_nl = &parser.full_text().inner()[parser.current().span.end..];
-        if wikidot_starts_with_scored_anchor_opener(after_nl) {
-            parser.step()?;
-        }
-    }
-    ok!(true; Elements::Multiple(out), errors)
+    out.extend(tail_elements);
+    ok!(false; Elements::Multiple(out), errors)
 }
 
 fn parse_wikidot_scored_anchor_block_body<'r, 't>(
@@ -1633,20 +2017,20 @@ fn parse_wikidot_scored_anchor_block_body<'r, 't>(
     kind: WikidotScoredAnchorBlockKind,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     if let WikidotScoredAnchorBlockKind::NestedUnscoredSplit {
-        inner_open_start,
-        inner_close_start,
-        outer_close_start,
+        openers,
+        closers,
         has_tail,
+        trailing_blank_before_scored,
     } = kind
     {
         return parse_wikidot_scored_anchor_nested_unscored_split(
             parser,
             attributes,
             target,
-            inner_open_start,
-            inner_close_start,
-            outer_close_start,
+            &openers,
+            &closers,
             has_tail,
+            trailing_blank_before_scored,
         );
     }
     let joined_prev_text = wikidot_scored_anchor_joined_prev_text(
@@ -3570,6 +3954,131 @@ mod tests {
 
         for (id, source, expected) in cases {
             assert_eq!(render(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr222_anchor_div_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "548-witness",
+                "[[a_ href=\"http://example.com/1\"]]\nL1 [[a_ href=\"http://example.com/2\"]]\nL2 [[a href=\"http://example.com/3\"]]L3[[/a]] tail2\n[[/a]] tail1\n[[/a]]\n[[a_ href=\"http://example.com/4\"]]\nafter\n[[/a]]",
+                "<a href=\"http://example.com/1\">L1</a> <a href=\"http://example.com/2\">L2</a> <a href=\"http://example.com/3\">L3</a> tail2 tail1<br />\n<a href=\"http://example.com/4\">after</a>",
+            ),
+            (
+                "548-var-plain-after",
+                "[[a_ href=\"http://example.com/1\"]]\nL1 [[a_ href=\"http://example.com/2\"]]\nL2 [[a href=\"http://example.com/3\"]]L3[[/a]] tail2\n[[/a]] tail1\n[[/a]]\nplain",
+                "<p><a href=\"http://example.com/1\">L1</a> <a href=\"http://example.com/2\">L2</a> <a href=\"http://example.com/3\">L3</a> tail2 tail1<br />\n<br />\nplain</p>",
+            ),
+            (
+                "548-ctrl-unscored-mid",
+                "[[a_ href=\"http://example.com/1\"]]\nL1 [[a href=\"http://example.com/2\"]]\nL2 [[a href=\"http://example.com/3\"]]L3[[/a]] tail2\n[[/a]] tail1\n[[/a]]\nplain",
+                "<p><a href=\"http://example.com/1\">L1</a> <a href=\"http://example.com/2\"><br />\nL2</a> <a href=\"http://example.com/3\">L3</a> tail2<br />\ntail1<br />\n<br />\nplain</p>",
+            ),
+            (
+                "549-witness",
+                "[[a_ href=\"http://example.com/1\"]]\nouter [[a href=\"http://example.com/2\"]]in[[/a]] tail\n\n[[/a]]\nplain",
+                "<p><a href=\"http://example.com/1\">outer</a> <a href=\"http://example.com/2\">in</a> tail</p><p><br />\nplain</p>",
+            ),
+            (
+                "549-var-next-scored",
+                "[[a_ href=\"http://example.com/1\"]]\nouter [[a href=\"http://example.com/2\"]]in[[/a]] tail\n\n[[/a]]\n[[a_ href=\"http://example.com/3\"]]\nnext\n[[/a]]",
+                "<p><a href=\"http://example.com/1\">outer</a> <a href=\"http://example.com/2\">in</a> tail</p><a href=\"http://example.com/3\">next</a>",
+            ),
+            (
+                "549-ctrl-single-nl",
+                "[[a_ href=\"http://example.com/1\"]]\nouter [[a href=\"http://example.com/2\"]]in[[/a]] tail\n[[/a]]\nplain",
+                "<p><a href=\"http://example.com/1\">outer</a> <a href=\"http://example.com/2\">in</a> tail<br />\n<br />\nplain</p>",
+            ),
+            (
+                "550-witness",
+                "[[a href=\"http://example.com/1\"]]\nouter [[a_ href=\"http://example.com/2\"]]\ninner\n[[/a]] tail\n[[/a]]",
+                "<a href=\"http://example.com/1\"><br />\nouter</a> <a href=\"http://example.com/2\">inner<br /></a> tail",
+            ),
+            (
+                "550-var-no-tail",
+                "[[a href=\"http://example.com/1\"]]\nouter [[a_ href=\"http://example.com/2\"]]\ninner\n[[/a]]\n[[/a]]",
+                "<a href=\"http://example.com/1\"><br />\nouter</a> <a href=\"http://example.com/2\">inner<br /></a>",
+            ),
+            (
+                "550-ctrl-both-scored",
+                "[[a_ href=\"http://example.com/1\"]]\nouter [[a_ href=\"http://example.com/2\"]]\ninner\n[[/a]] tail\n[[/a]]",
+                "<a href=\"http://example.com/1\">outer</a> <a href=\"http://example.com/2\">inner</a> tail",
+            ),
+            (
+                "551-witness",
+                "[[div_ class=\"ic\"]]\n    [!-- lead --]\n[[div_ class=\"ic1\"]]one[[/div]]\n  [!-- mid --]\n[[div_ class=\"ic2\"]]two[[/div]]\n[[/div]]",
+                "<div class=\"ic\">[[div_ class=&quot;ic1&quot;]]one</div><div class=\"ic2\"></div>",
+            ),
+            (
+                "551-var-unscored-outer",
+                "[[div class=\"ic\"]]\n    [!-- lead --]\n[[div_ class=\"ic1\"]]one[[/div]]\n  [!-- mid --]\n[[div_ class=\"ic2\"]]two[[/div]]\n[[/div]]",
+                "<div class=\"ic\"><p><br />\n[[div_ class=&quot;ic1&quot;]]one</p></div><div class=\"ic2\"></div>",
+            ),
+            (
+                "551-ctrl-normal-nested",
+                "[[div_ class=\"ic\"]]\n    [!-- lead --]\n[[div_ class=\"ic1\"]]\none\n[[/div]]\n  [!-- mid --]\n[[div_ class=\"ic2\"]]\ntwo\n[[/div]]\n[[/div]]",
+                "<div class=\"ic\"><div class=\"ic1\">one</div><div class=\"ic2\">two</div></div>",
+            ),
+            (
+                "552-witness",
+                "[[a_ href=\"http://example.com/adj\"]]\nline2\n  [!-- f --][[/a]]",
+                "<a href=\"http://example.com/adj\">line2</a>",
+            ),
+            (
+                "552-var-multi-comment",
+                "[[a_ href=\"http://example.com/adj\"]]\nline1\n  [!-- c1 --]\n  [!-- c2 --][[/a]]",
+                "<a href=\"http://example.com/adj\">line1</a>",
+            ),
+            (
+                "552-ctrl-text-before-comment",
+                "[[a_ href=\"http://example.com/adj\"]]\nline1\nkeep [!-- f --][[/a]]",
+                "<a href=\"http://example.com/adj\">line1<br />\nkeep</a>",
+            ),
+            (
+                "554-witness",
+                "[[div class=\"o2\"]]\n[[div_ class=\"i2\"]]\n[[a_ href=\"http://example.com/p2\"]]\npara3\n\npara4\n[[/a]]\n[[/div]]\n[[/div]]",
+                "<div class=\"o2\"><p>[[div_ class=&quot;i2&quot;]]<a href=\"http://example.com/p2\">para3</a></p><p><a href=\"http://example.com/p2\">para4</a></p></div><br />\n[[/div]]",
+            ),
+            (
+                "554-var-direct-unscored-div",
+                "[[div class=\"o2\"]]\n[[a_ href=\"http://example.com/p2\"]]\npara3\n\npara4\n[[/a]]\n[[/div]]",
+                "<p>[[div class=&quot;o2&quot;]]<a href=\"http://example.com/p2\">para3</a></p><p><a href=\"http://example.com/p2\">para4</a>[[/div]]</p>",
+            ),
+            (
+                "554-ctrl-scored-div",
+                "[[div_ class=\"o2\"]]\n[[a_ href=\"http://example.com/p2\"]]\npara3\n\npara4\n[[/a]]\n[[/div]]",
+                "<p>[[div_ class=&quot;o2&quot;]]<a href=\"http://example.com/p2\">para3</a></p><p><a href=\"http://example.com/p2\">para4</a>[[/div]]</p>",
+            ),
+            (
+                "555-witness",
+                "[[DIV_ class=\"u1\"]]\n  [!-- uc --]\n[[A_ href=\"http://example.com/u1\"]]\nupper1 [[A href=\"http://example.com/u2\"]]in[[/a]] tail\n[[/a]]\n[[NoTe]]\nmixed note\n[[/note]]\n[[CoDe]]\nmixed code\n[[/code]]\n[[MaTh]]\nx+1\n[[/math]]\n[[/div]]",
+                "<div class=\"u1\">mixed note<br />\n[[/note]]\n<div class=\"code\">\n<pre><code>mixed code</code></pre></div>\n<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x+1 \\end{equation}</div></div>",
+            ),
+            (
+                "555-var-single-anchor",
+                "[[div_ class=\"u1\"]]\n  [!-- uc --]\n[[a_ href=\"http://example.com/u1\"]]\nsingle\n[[/a]]\n[[note]]\nnote body\n[[/note]]\n[[/div]]",
+                "<div class=\"u1\">note body<br />\n[[/note]]</div>",
+            ),
+            (
+                "555-ctrl-no-comment",
+                "[[div_ class=\"u1\"]]\n[[a_ href=\"http://example.com/u1\"]]\nupper1 [[a href=\"http://example.com/u2\"]]in[[/a]] tail\n[[/a]]\n[[note]]\nnote body\n[[/note]]\n[[/div]]",
+                "<div class=\"u1\">note body<br />\n[[/note]]</div>",
+            ),
+        ];
+
+        for &(name, input, expected) in cases {
+            assert_eq!(render(input), expected, "case: {name}");
         }
     }
 }

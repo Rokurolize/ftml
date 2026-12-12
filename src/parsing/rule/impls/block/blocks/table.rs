@@ -177,6 +177,7 @@ where
     let advanced_cell_body = parser.settings().layout.legacy()
         && attribute_owner == AdvancedTableElement::Cell;
     let body = {
+        let prev_in_cell_body = parser.in_wikidot_advanced_table_cell_body();
         if advanced_cell_body {
             parser.set_in_wikidot_advanced_table_cell_body(true);
             parser.arm_wikidot_advanced_cell_paragraph();
@@ -191,7 +192,7 @@ where
             None,
         );
         if advanced_cell_body {
-            parser.set_in_wikidot_advanced_table_cell_body(false);
+            parser.set_in_wikidot_advanced_table_cell_body(prev_in_cell_body);
             parser.clear_wikidot_advanced_cell_paragraph();
         }
         body
@@ -536,6 +537,44 @@ fn is_trailing_invalid_row_tail(tail: &[Element<'_>]) -> bool {
             .is_empty()
 }
 
+fn strip_ascii_prefix_ignore_case<'a>(source: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = source.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &source[prefix.len()..])
+}
+
+/// REFCORR199 (#460): matches trailing `[[/cell]]`/`[[/hcell]]` + `[[/row]]`
+/// closer runs left in the post-row gap when an unclosed nested table or row
+/// inside a cell closes the outer row/cell non-greedily on the inner closers.
+fn is_trailing_cell_row_closers(source: &str) -> bool {
+    let mut rest = source.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let mut matched_any = false;
+    while !rest.is_empty() {
+        let mut saw_cell_close = false;
+        loop {
+            if let Some(after) = strip_ascii_prefix_ignore_case(rest, "[[/cell]]") {
+                rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+                saw_cell_close = true;
+            } else if let Some(after) = strip_ascii_prefix_ignore_case(rest, "[[/hcell]]")
+            {
+                rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+                saw_cell_close = true;
+            } else {
+                break;
+            }
+        }
+        if !saw_cell_close {
+            return false;
+        }
+        let Some(after) = strip_ascii_prefix_ignore_case(rest, "[[/row]]") else {
+            return false;
+        };
+        rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+        matched_any = true;
+    }
+    matched_any
+}
+
 fn gap_starts_with_blank_line(gap_source: &str) -> bool {
     let mut newlines = 0usize;
     for byte in gap_source.bytes() {
@@ -750,8 +789,41 @@ fn extract_table_rows<'r, 't>(
             Ok(fostered) => foster.extend(fostered),
             Err(mut straddle_tail) => {
                 if legacy && !rows.is_empty() {
+                    let gap_source =
+                        table_source_end.and_then(|end| {
+                            let start = row_spans.get(rows.len() - 1)?.1;
+                            parser.full_text().inner().get(start..end).map(|slice| {
+                                strip_trailing_block_closer(slice, "[[/table]]")
+                            })
+                        });
                     trim_inter_row_gap(&mut straddle_tail);
-                    if !straddle_tail.is_empty()
+                    if let Some(gap) = gap_source
+                        && !parser.in_wikidot_advanced_table_cell_body()
+                        && is_trailing_cell_row_closers(gap)
+                    {
+                        residuals.clear();
+                        let trimmed = gap.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+                        let mut gap_elements = Vec::new();
+                        for (index, line) in trimmed.split('\n').enumerate() {
+                            if index > 0 {
+                                gap_elements.push(Element::LineBreak);
+                            }
+                            let line = line.trim_end_matches('\r');
+                            if !line.is_empty() {
+                                gap_elements
+                                    .push(Element::Text(Cow::Owned(line.to_owned())));
+                            }
+                        }
+                        collapse_wikidot_tableadv_blank_lines(
+                            &mut gap_elements,
+                            Some(gap),
+                        );
+                        if !gap_elements.is_empty() {
+                            foster.append(&mut gap_elements);
+                            foster.push(Element::Text(Cow::Borrowed("\n")));
+                            foster_has_inter_row = true;
+                        }
+                    } else if !straddle_tail.is_empty()
                         && is_trailing_invalid_row_tail(&straddle_tail)
                     {
                         if !residuals.is_empty() {
@@ -762,12 +834,6 @@ fn extract_table_rows<'r, 't>(
                                 foster.push(Element::Text(residual));
                             }
                         }
-                        let gap_source = table_source_end.and_then(|end| {
-                            let start = row_spans.get(rows.len() - 1)?.1;
-                            parser.full_text().inner().get(start..end).map(|slice| {
-                                strip_trailing_block_closer(slice, "[[/table]]")
-                            })
-                        });
                         collapse_wikidot_tableadv_blank_lines(
                             &mut straddle_tail,
                             gap_source,
@@ -3299,10 +3365,9 @@ fn parse_cell_header<'r, 't>(
     if legacy_block_name_is_spaced(parser, opener_start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let parser = &mut ParserWrap::new(parser, AcceptsPartial::TableCell);
     let block = (&BLOCK_TABLE_CELL_BODY, "table cell (header)");
     let source_start = parser.current().span.start;
-    let probe = (**parser).clone();
+    let probe = parser.clone();
     if legacy {
         parser.clear_wikidot_cell_div_li_opener();
         parser.clear_wikidot_cell_list_count();
@@ -6276,6 +6341,107 @@ mod tests {
         assert!(
             failures.is_empty(),
             "refcorr186 #417 mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr199_tableadv_nested_and_duplicate_openers_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i460-unclosed-nested-table",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>[[table]]<br />\n[[row]]<br />\n[[cell]]a</td>\n</tr>\n</table>",
+            ),
+            (
+                "i460-var-hcell",
+                "[[table]]\n[[row]]\n[[hcell]]\n[[table]]\n[[row]]\n[[hcell]]a[[/hcell]]\n[[/row]]\n[[/hcell]]\n[[/row]]\n[[/table]]",
+                "[[/hcell]]<br />\n[[/row]]\n<table>\n<tr>\n<th>[[table]]<br />\n[[row]]<br />\n[[hcell]]a</th>\n</tr>\n</table>",
+            ),
+            (
+                "i460-var-no-inner-table",
+                "[[table]]\n[[row]]\n[[cell]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>[[row]]<br />\n[[cell]]a</td>\n</tr>\n</table>",
+            ),
+            (
+                "i460-var-inline-closers",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/cell]][[/row]]\n[[/table]]",
+                "[[/cell]][[/row]]\n<table>\n<tr>\n<td>[[table]]<br />\n[[row]]<br />\n[[cell]]a</td>\n</tr>\n</table>",
+            ),
+            (
+                "i460-var-two-rows-then-unclosed",
+                "[[table]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>x</td>\n</tr>\n<tr>\n<td>[[table]]<br />\n[[row]]<br />\n[[cell]]a</td>\n</tr>\n</table>",
+            ),
+            (
+                "i460-ctrl-extra-row-only",
+                "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/row]]\n[[/table]]",
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]a[[/cell]]<br />\n[[/row]]<br />\n[[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "i460-ctrl-trailing-cell-only",
+                "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/cell]]\n[[/table]]",
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]a[[/cell]]<br />\n[[/row]]<br />\n[[/cell]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "i460-ctrl-closed-nested-table",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>a</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>",
+            ),
+            (
+                "i461-dup-opener-trailing-text",
+                "[[table]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\nb\n[[/table]]",
+                "<p>[[table]]</p><table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>b<br />\n[[/table]]</p>",
+            ),
+            (
+                "i461-var-spaced-dup-trailing-text",
+                "[[table]] [[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\nb\n[[/table]]",
+                "<p>[[table]]</p><table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>b<br />\n[[/table]]</p>",
+            ),
+            (
+                "i461-var-trailing-same-line",
+                "[[table]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\nb[[/table]]",
+                "<p>[[table]]</p><table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>b[[/table]]</p>",
+            ),
+            (
+                "i461-var-multiline-trailing",
+                "[[table]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\nb\nc\n[[/table]]",
+                "<p>[[table]]</p><table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>b<br />\nc<br />\n[[/table]]</p>",
+            ),
+            (
+                "i461-ctrl-blank-line-before-closer",
+                "[[table]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\nb\n\n[[/table]]",
+                "<p>[[table]]</p><table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>b</p><p>[[/table]]</p>",
+            ),
+            (
+                "i461-ctrl-no-trailing-text",
+                "[[table]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n[[/table]]",
+                "<p>[[table]]</p><table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[/table]]</p>",
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (case_id, input, expected) in cases {
+            let actual = render(input);
+            if actual != expected {
+                failures.push(format!(
+                    "{case_id}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr199 #460/#461 mismatches:\n{}",
             failures.join("\n")
         );
     }

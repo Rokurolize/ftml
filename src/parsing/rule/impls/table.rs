@@ -4072,7 +4072,7 @@ mod tests {
             (
                 "i444-ctrl-multiline-first-scored-div",
                 "|| [[div_ class=\"l\"]]\nLine1\nLine2\n[[/div]] || [[div_ class=\"r\"]]\nRight\n[[/div]] ||",
-                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2||\n<div class=\"r\">Right</div>\n||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||",
             ),
             (
                 "i444-ctrl-nontable-line-scored-divs",

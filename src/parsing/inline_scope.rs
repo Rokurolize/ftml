@@ -12731,6 +12731,7 @@ struct WikidotFrameAssembly<'t> {
     forced_collapsible_closes: BTreeSet<usize>,
     omit_close_heads: BTreeSet<usize>,
     swallow_next_orphan_break: bool,
+    orphan_scored_div_space: bool,
     config: FrameAssemblyConfig,
 }
 
@@ -12747,6 +12748,7 @@ impl<'t> WikidotFrameAssembly<'t> {
             forced_collapsible_closes: BTreeSet::new(),
             omit_close_heads: BTreeSet::new(),
             swallow_next_orphan_break: false,
+            orphan_scored_div_space: false,
             config: FrameAssemblyConfig {
                 at_root,
                 row_suffix,
@@ -12770,6 +12772,12 @@ impl<'t> WikidotFrameAssembly<'t> {
             self.swallow_next_orphan_break = false;
             if matches!(element, Element::LineBreak) {
                 return;
+            }
+        }
+        if self.orphan_scored_div_space {
+            self.orphan_scored_div_space = false;
+            if matches!(&element, Element::Text(text) if text.starts_with("||")) {
+                self.top().push(Element::Text(Cow::Borrowed(" ")));
             }
         }
         match element {
@@ -13093,6 +13101,14 @@ impl<'t> WikidotFrameAssembly<'t> {
                 let mut keep_break = keep_trailing_break;
                 if scored {
                     keep_break |= self.unwrap_paragraph_before_close(trailing_raw);
+                    if self.stack.is_empty()
+                        && matches!(
+                            self.top().last(),
+                            Some(Element::Text(text)) if !text.ends_with([' ', '\t', '\n'])
+                        )
+                    {
+                        self.orphan_scored_div_space = true;
+                    }
                 } else {
                     self.strip_paragraph_before_close(trailing_raw);
                 }

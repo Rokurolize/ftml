@@ -237,6 +237,16 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
             continue;
         }
         if index - run_start != 1 {
+            if wikidot_replacement_needs_syntax_barrier(
+                text,
+                byte_offsets[run_start],
+                line_has_content,
+                characters.get(index).copied(),
+            ) {
+                output.push(super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL);
+                line_has_content = true;
+                document_has_content = true;
+            }
             continue;
         }
 
@@ -373,12 +383,59 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                     swallowed_raw_end = Some(escape.end);
                     line_has_content = true;
                     document_has_content = true;
+                } else if wikidot_replacement_needs_syntax_barrier(
+                    text,
+                    byte_offsets[run_start],
+                    line_has_content,
+                    characters.get(index).copied(),
+                ) {
+                    output.push(super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL);
+                    line_has_content = true;
+                    document_has_content = true;
                 }
             }
         }
     }
 
     *text = output;
+}
+
+fn wikidot_replacement_needs_syntax_barrier(
+    text: &str,
+    byte_offset: usize,
+    line_has_content: bool,
+    next_char: Option<char>,
+) -> bool {
+    if !line_has_content
+        && next_char.is_some_and(|ch| {
+            matches!(
+                ch,
+                '+' | '*' | '#' | '>' | '=' | ':' | '|' | '[' | '-' | '_' | ' ' | '\t'
+            )
+        })
+    {
+        return true;
+    }
+
+    let line_start = text[..byte_offset]
+        .rfind(['\n', '\r'])
+        .map_or(0, |index| index + 1);
+    let line_end = text[byte_offset..]
+        .find(['\n', '\r'])
+        .map_or(text.len(), |rel| byte_offset + rel);
+    let before = &text[line_start..byte_offset];
+    let after = &text[byte_offset..line_end];
+    if let Some(open_rel) = before.rfind("[[") {
+        let open_slice = &before[open_rel..];
+        if !open_slice.starts_with("[[[")
+            && !open_slice.starts_with("[[/")
+            && !open_slice[2..].contains("]]")
+            && after.contains("]]")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn wikidot_heading_line_before(characters: &[char], end: usize) -> bool {
@@ -473,6 +530,29 @@ fn wikidot_replacement_construct_shielded_ranges(
                 let end = pos + 2 + rel_close + 2;
                 ranges.push(pos..end);
                 pos = end;
+                continue;
+            } else if !after.starts_with('/')
+                && let Some(rel_close) = after.find("]]")
+            {
+                let head_start = pos + 2;
+                let head = &after[..rel_close];
+                let delimiters = head
+                    .match_indices("=\"")
+                    .map(|(index, _)| index)
+                    .collect::<Vec<_>>();
+                for (index, delimiter) in delimiters.iter().copied().enumerate() {
+                    crate::work::record_work(1);
+                    let value_start = delimiter + 2;
+                    let segment_end =
+                        delimiters.get(index + 1).copied().unwrap_or(head.len());
+                    if let Some(value_end) = head[value_start..segment_end].rfind('"') {
+                        ranges.push(
+                            head_start + value_start
+                                ..head_start + value_start + value_end,
+                        );
+                    }
+                }
+                pos = head_start + rel_close + 2;
                 continue;
             }
         } else if !line.starts_with("[[") {
@@ -1219,6 +1299,7 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
         mark_self_removing_first_line_occupancy(text);
         rewrite_truly_empty_first_quote_token(text);
         rewrite_bibliography_first_dash_line(text);
+        strip_wikidot_authored_raw_unit_separators(text);
     }
 
     let date_head_continuations =
@@ -1272,6 +1353,95 @@ fn wikidot_ends_with_terminated_empty_center_line(text: &str) -> bool {
         .is_some_and(|rest| rest.bytes().all(|byte| matches!(byte, b' ' | b'\t')))
 }
 
+fn strip_wikidot_authored_raw_unit_separators(text: &mut String) {
+    if !text.contains('\u{001f}') {
+        return;
+    }
+
+    let mut shielded = crate::wikidot_code::active_body_ranges(text);
+    shielded.extend(wikidot_html_body_ranges(text));
+    let shielded = super::merge_sorted_ranges(shielded);
+
+    let bytes = text.as_bytes();
+    let mut raw_ranges = Vec::new();
+    let mut index = 0usize;
+    while index + 1 < bytes.len() {
+        crate::work::record_work(1);
+        if index_in_ranges(&shielded, index) {
+            index += 1;
+            continue;
+        }
+        if bytes[index] == b'@' && bytes[index + 1] == b'<' {
+            let mut probe = index + 2;
+            let mut close = None;
+            while probe + 1 < bytes.len() {
+                crate::work::record_work(1);
+                if matches!(bytes[probe], b'\n' | b'\r')
+                    || (bytes[probe] == b'\\' && bytes[probe + 1] == b'\n')
+                {
+                    break;
+                }
+                if bytes[probe] == b'>' && bytes[probe + 1] == b'@' {
+                    close = Some(probe);
+                    break;
+                }
+                probe += 1;
+            }
+            if let Some(close) = close {
+                raw_ranges.push(index + 2..close);
+                index = close + 2;
+                continue;
+            }
+        } else if bytes[index] == b'@' && bytes[index + 1] == b'@' {
+            let mut probe = index + 2;
+            let mut close = None;
+            while probe + 1 < bytes.len() {
+                crate::work::record_work(1);
+                if matches!(bytes[probe], b'\n' | b'\r')
+                    || (bytes[probe] == b'\\' && bytes[probe + 1] == b'\n')
+                {
+                    break;
+                }
+                if bytes[probe] == b'@' && bytes[probe + 1] == b'@' {
+                    close = Some(probe);
+                    break;
+                }
+                probe += 1;
+            }
+            if let Some(close) = close {
+                raw_ranges.push(index + 2..close);
+                index = close + 2;
+                continue;
+            }
+        }
+        index += 1;
+    }
+
+    if raw_ranges.is_empty() {
+        return;
+    }
+
+    let mut output = String::with_capacity(text.len());
+    let mut range_index = 0usize;
+    for (offset, character) in text.char_indices() {
+        crate::work::record_work(1);
+        while raw_ranges
+            .get(range_index)
+            .is_some_and(|range| range.end <= offset)
+        {
+            range_index += 1;
+        }
+        let in_raw = raw_ranges
+            .get(range_index)
+            .is_some_and(|range| range.contains(&offset));
+        if in_raw && character == '\u{001f}' {
+            continue;
+        }
+        output.push(character);
+    }
+    *text = output;
+}
+
 fn normalize_wikidot_code_body_bytes(text: &mut String) {
     let has_discarded_control = text.chars().any(is_wikidot_discarded_control);
     if !text.contains(['\t', '\u{00a0}']) && !has_discarded_control {
@@ -1279,17 +1449,21 @@ fn normalize_wikidot_code_body_bytes(text: &mut String) {
     }
 
     let code_ranges = crate::wikidot_code::active_body_ranges(text);
-    let mut raw_ranges = wikidot_inline_raw_body_ranges(text);
-    raw_ranges.extend(wikidot_rawold_body_ranges(text));
-    raw_ranges.sort_by_key(|range| range.start);
+    let inline_raw_ranges = wikidot_inline_raw_body_ranges(text);
+    let rawold_ranges = wikidot_rawold_body_ranges(text);
     let html_ranges = wikidot_html_body_ranges(text);
-    if code_ranges.is_empty() && raw_ranges.is_empty() && html_ranges.is_empty() {
+    if code_ranges.is_empty()
+        && inline_raw_ranges.is_empty()
+        && rawold_ranges.is_empty()
+        && html_ranges.is_empty()
+    {
         return;
     }
 
     let mut output = String::with_capacity(text.len());
     let mut code_index = 0usize;
-    let mut raw_index = 0usize;
+    let mut inline_raw_index = 0usize;
+    let mut rawold_index = 0usize;
     let mut html_index = 0usize;
     for (index, character) in text.char_indices() {
         crate::work::record_work(1);
@@ -1299,11 +1473,17 @@ fn normalize_wikidot_code_body_bytes(text: &mut String) {
         {
             code_index += 1;
         }
-        while raw_ranges
-            .get(raw_index)
+        while inline_raw_ranges
+            .get(inline_raw_index)
             .is_some_and(|range| range.end <= index)
         {
-            raw_index += 1;
+            inline_raw_index += 1;
+        }
+        while rawold_ranges
+            .get(rawold_index)
+            .is_some_and(|range| range.end <= index)
+        {
+            rawold_index += 1;
         }
         while html_ranges
             .get(html_index)
@@ -1314,15 +1494,20 @@ fn normalize_wikidot_code_body_bytes(text: &mut String) {
         let in_code = code_ranges
             .get(code_index)
             .is_some_and(|range| range.contains(&index));
-        let in_raw = raw_ranges
-            .get(raw_index)
+        let in_inline_raw = inline_raw_ranges
+            .get(inline_raw_index)
             .is_some_and(|range| range.contains(&index));
+        let in_rawold = rawold_ranges
+            .get(rawold_index)
+            .is_some_and(|range| range.contains(&index));
+        let in_raw = in_inline_raw || in_rawold;
         let in_html = html_ranges
             .get(html_index)
             .is_some_and(|range| range.contains(&index));
 
         match character {
             '\t' if in_code || in_raw || in_html => output.push_str("    "),
+            '\0' if in_inline_raw => output.push(' '),
             // NOTE: Non-breaking spaces in code bodies are intentionally NOT
             // converted here. Live serves them as regular spaces, but only
             // after trailing-whitespace trimming (which preserves NBSP while
@@ -1846,8 +2031,19 @@ fn append_wikidot_block_head_tabs(output: &mut String, head: &str) {
         if ch == '\t' {
             if module_separator_tab && index == "[[module".len() {
                 output.push('\t');
+            } else if in_value {
+                output.push_str("    ");
+            } else if output.as_bytes().last().is_some_and(u8::is_ascii_digit)
+                && head
+                    .as_bytes()
+                    .get(index + 1)
+                    .is_some_and(|byte| *byte == b'%' || byte.is_ascii_alphanumeric())
+                && !head[index + 1..].contains('=')
+            {
+                output.push(' ');
+                output.push(super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL);
             } else {
-                output.extend(std::iter::repeat_n(' ', if in_value { 4 } else { 1 }));
+                output.push(' ');
             }
         } else {
             output.push(ch);
@@ -3879,5 +4075,95 @@ fn wikidot_backslash_split_pre_concatlines_blocks_stay_literal() {
             .trim()
             .eq("<p>VISIBLE</p>"),
         "unsplit iftags block must still evaluate"
+    );
+}
+
+#[test]
+fn wikidot_refcorr108_109_ufffd_raw_ctrl_and_tab_size_parity() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let info = PageInfo::dummy();
+    let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |source: &str| {
+        let mut text = source.to_owned();
+        super::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
+        Render::render(&HtmlRender, &tree, &info, &legacy).body
+    };
+
+    // U+FFFD structural barriers (refcorr108 ak-072..ak-076) and attribute value preservation (ak-085)
+    assert_eq!(render("\u{fffd}+ Title"), "<p>+ Title</p>");
+    assert_eq!(render("\u{fffd}\u{fffd}+ Title"), "<p>+ Title</p>");
+    assert_eq!(render("\u{fffd}* Item"), "<p>* Item</p>");
+    assert_eq!(
+        render("[[size 120\u{fffd}%]]x[[/size]]"),
+        "<p>[[size 120%]]x[[/size]]</p>",
+    );
+    assert_eq!(
+        render("[[div \u{fffd}class=\"a\"]]\nx\n[[/div]]"),
+        "<div><p>x</p></div>",
+    );
+    assert_eq!(
+        render("[[div cl\u{fffd}ass=\"a\"]]\nx\n[[/div]]"),
+        "<div><p>x</p></div>",
+    );
+    assert_eq!(
+        render("[[div class=\"a\u{fffd}b\"]]\nx\n[[/div]]"),
+        "<div class=\"a\u{fffd}b\"><p>x</p></div>",
+    );
+    assert_eq!(
+        render("[[span class=\"a\u{fffd}b\"]]x[[/span]]"),
+        "<p><span class=\"a\u{fffd}b\">x</span></p>",
+    );
+    assert_eq!(
+        render("[[div \u{fffd}class=\"a\u{fffd}b\"]]\nx\n[[/div]]"),
+        "<div><p>x</p></div>",
+    );
+
+    // Authored US (\x1f) stripped and NUL (\x00) converted to space in inline raw spans
+    // (refcorr108 ak-078/ak-079, refcorr109 ak-078_ctrl_raw_nul_to_space), while
+    // line-continuation barriers and code/rawold controls keep their live behavior.
+    assert_eq!(
+        render("@@a\u{001f}b@@"),
+        "<p><span style=\"white-space: pre-wrap;\">ab</span></p>",
+    );
+    assert_eq!(
+        render("@<a\u{001f}b>@"),
+        "<p><span style=\"white-space: pre-wrap;\">ab</span></p>",
+    );
+    assert_eq!(
+        render("@@a\0b@@"),
+        "<p><span style=\"white-space: pre-wrap;\">a&#32;b</span></p>",
+    );
+    assert_eq!(
+        render("@<a\0b>@"),
+        "<p><span style=\"white-space: pre-wrap;\">a&#32;b</span></p>",
+    );
+    assert_eq!(render("``a\0b``"), "<p>ab</p>");
+    assert_eq!(
+        render("[[code]]\na\0b\n[[/code]]"),
+        "<div class=\"code\">\n<pre><code>ab</code></pre></div>",
+    );
+    assert_eq!(render("@<a\\\nb>@"), "<p>@&lt;ab&gt;@</p>");
+    assert_eq!(render("@\\\n@x@@"), "<p>@@x@@</p>");
+
+    // Tab after digit in malformed block head keeps plain ASCII space (refcorr108 ak-088),
+    // while valid tabbed size openers still parse.
+    assert_eq!(
+        render("[[size 120\t%]]x[[/size]]"),
+        "<p>[[size 120 %]]x[[/size]]</p>",
+    );
+    assert_eq!(
+        render("[[size\t120%]]x[[/size]]"),
+        "<p><span style=\"font-size:120%;\">x</span></p>",
+    );
+    assert_eq!(
+        render("[[size 120%\t]]x[[/size]]"),
+        "<p><span style=\"font-size:120%;\">x</span></p>",
     );
 }

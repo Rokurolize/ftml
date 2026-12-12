@@ -293,12 +293,30 @@ fn parse_fn<'r, 't>(
             head_source,
             leading_separator,
         ));
-        if flag_score
-            && in_head
+        if in_head
             && parser.current().token == Token::Whitespace
-            && !wikidot_scored_span_preserves_leading_space(parser)
+            && (if flag_score {
+                !wikidot_scored_span_preserves_leading_space(parser)
+            } else {
+                follows_separator_or_line_start(
+                    &parser.full_text().inner()[..opener_start],
+                ) && !parser.look_ahead(0).is_some_and(|token| {
+                    matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+                })
+            })
         {
             parser.step()?;
+        }
+        if flag_score
+            && parser.wikidot_line_follows_block()
+            && parser.full_text().inner()[..opener_start].ends_with('\n')
+            && !wikidot_close_followed_by_horiz_ws_break(
+                parser.full_text().inner(),
+                parser.current().span.start,
+                b"[[/span]]",
+            )
+        {
+            parser.mark_wikidot_bare_div_literal();
         }
         if flag_score {
             let starts_with_blank_line = parser.current().token == Token::ParagraphBreak
@@ -599,6 +617,22 @@ fn wikidot_body_leading_separator(parser: &Parser<'_, '_>, opener_start: usize) 
             source[body_start..].starts_with(is_ascii_separator)
                 && !follows_separator_or_line_start(&source[..opener_start])
         })
+}
+
+fn wikidot_close_followed_by_horiz_ws_break(
+    source: &str,
+    from: usize,
+    close_tag: &[u8],
+) -> bool {
+    let Some(rest) = source.get(from..) else {
+        return false;
+    };
+    let Some(pos) = find_ascii_case_insensitive(rest, close_tag) else {
+        return false;
+    };
+    let after = &rest[pos + close_tag.len()..];
+    let trimmed = after.trim_start_matches([' ', '\t']);
+    trimmed.len() != after.len() && trimmed.starts_with(['\n', '\r'])
 }
 
 fn wikidot_scored_span_preserves_leading_space(parser: &Parser<'_, '_>) -> bool {
@@ -1132,5 +1166,61 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn wikidot_refcorr190_scored_span_trailing_ws_before_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i425-min-01-scored-span-before-newline",
+                "[[div_ class=\"a\"]]\nd\n[[/div]]\n[[span_ class=\"b\"]]  span inner  [[/span]]\nafter",
+                "<div class=\"a\">d</div><span class=\"b\">span inner</span>after",
+            ),
+            (
+                "i425-min-03-scored-span-blank-line-math",
+                "[[code]]\nx\n[[/code]]\n\n[[span_ class=\"rs\"]]s [[/span]]\n\n[[math]]\ny = 1\n[[/math]]",
+                "<div class=\"code\">\n<pre><code>x</code></pre></div><span class=\"rs\">s</span><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} y = 1 \\end{equation}</div>",
+            ),
+            (
+                "i425-var-01-scored-span-tabs-blank-line",
+                "[[span_ class=\"b\"]]\tspan inner\t[[/span]]\n\nafter",
+                "<p><span class=\"b\">span inner</span>after</p>",
+            ),
+            (
+                "i425-var-03-scored-span-unattributed-newline",
+                "[[span_]]inner [[/span]]\nafter",
+                "<p><span>inner</span>after</p>",
+            ),
+            (
+                "i425-var-04-scored-span-newline-strong",
+                "[[span_ class=\"b\"]]inner [[/span]]\n**after**",
+                "<p><span class=\"b\">inner</span><strong>after</strong></p>",
+            ),
+            (
+                "i425-ctrl-01-unscored-span-before-newline",
+                "[[div_ class=\"a\"]]\nd\n[[/div]]\n[[span class=\"b\"]]  span inner  [[/span]]\nafter",
+                "<div class=\"a\">d</div><br />\n<span class=\"b\">span inner</span><br />\nafter",
+            ),
+            // Outer `<p>` wrapper after `[[div_]]` + outer space before `\n` is owned by
+            // `paragraph/stack.rs` / `inline_scope.rs`; pin `#425` no-hoist + `<br />` retention.
+            (
+                "i425-ctrl-03-scored-span-outer-space-before-newline",
+                "[[div_ class=\"a\"]]\nd\n[[/div]]\n[[span_ class=\"b\"]]  span inner  [[/span]] \nafter",
+                "<div class=\"a\">d</div><p><span class=\"b\">span inner</span><br />\nafter</p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
     }
 }

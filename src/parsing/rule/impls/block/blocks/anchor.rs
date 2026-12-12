@@ -353,6 +353,36 @@ fn wikidot_span_contains_block_opener(span: &str) -> bool {
     false
 }
 
+fn wikidot_anchor_body_single_line(source: &str, from: usize) -> bool {
+    let Some(rest) = source.get(from..) else {
+        return false;
+    };
+    let Some(pos) = rest
+        .as_bytes()
+        .windows(6)
+        .position(|w| w.eq_ignore_ascii_case(b"[[/a]]"))
+    else {
+        return false;
+    };
+    !rest[..pos].contains('\n')
+}
+
+fn wikidot_anchor_close_followed_by_horiz_ws_break(source: &str, from: usize) -> bool {
+    let Some(rest) = source.get(from..) else {
+        return false;
+    };
+    let Some(pos) = rest
+        .as_bytes()
+        .windows(6)
+        .position(|w| w.eq_ignore_ascii_case(b"[[/a]]"))
+    else {
+        return false;
+    };
+    let after = &rest[pos + 6..];
+    let trimmed = after.trim_start_matches([' ', '\t']);
+    trimmed.len() != after.len() && trimmed.starts_with(['\n', '\r'])
+}
+
 fn wikidot_nested_scored_inner_anchor_ends_at_eof(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -727,7 +757,15 @@ fn parse_fn<'r, 't>(
         if fused_surplus {
             parser.clear_fused_name_residual();
         }
-        if nested_scored_eof {
+        if nested_scored_eof
+            || (flag_score
+                && parser.wikidot_line_follows_block()
+                && source[..opener_start].ends_with('\n')
+                && !wikidot_anchor_close_followed_by_horiz_ws_break(
+                    source,
+                    parser.current().span.start,
+                ))
+        {
             parser.mark_wikidot_bare_div_literal();
         }
         parser.enter_wikidot_anchor_body();
@@ -773,6 +811,22 @@ fn parse_fn<'r, 't>(
                 parser.clear_start_of_line();
                 return ok!(anchor);
             }
+        }
+        if in_head
+            && !flag_score
+            && parser.current().token == Token::Whitespace
+            && follows_separator_or_line_start(
+                &parser.full_text().inner()[..opener_start],
+            )
+            && !parser.look_ahead(0).is_some_and(|token| {
+                matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+            })
+            && wikidot_anchor_body_single_line(
+                parser.full_text().inner(),
+                parser.current().span.end,
+            )
+        {
+            parser.step()?;
         }
         let leading_break_separator = in_head
             && !flag_score
@@ -2201,6 +2255,62 @@ mod tests {
                 "i422-ctrl-04-outer-scored-inner-unscored",
                 format!("{A1S}outer {A2}inner[[/a]] between [[/a]]after"),
                 format!("<p>{H12} between after</p>"),
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(&source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr190_scored_anchor_trailing_ws_before_break() {
+        const A: &str = r#"[[a href="http://example.com"]]"#;
+        const AS: &str = r#"[[a_ href="http://example.com"]]"#;
+        const HA: &str = r#"<a href="http://example.com">"#;
+        let cases = [
+            (
+                "i425-min-02-scored-anchor-before-newline",
+                format!(
+                    "[[div_ class=\"a\"]]\nd\n[[/div]]\n{AS}  link inner  [[/a]]\nafter"
+                ),
+                format!("<div class=\"a\">d</div>{HA}link inner</a>after"),
+            ),
+            (
+                "i425-var-02-scored-anchor-tabs-blank-line",
+                format!("{AS}\tlink inner\t[[/a]]\n\nafter"),
+                format!("<p>{HA}link inner</a>after</p>"),
+            ),
+            (
+                "i425-var-05-scored-anchor-newline-strong",
+                format!("{AS}inner [[/a]]\n**after**"),
+                format!("<p>{HA}inner</a><strong>after</strong></p>"),
+            ),
+            (
+                "i425-ctrl-02-unscored-anchor-before-newline",
+                format!(
+                    "[[div_ class=\"a\"]]\nd\n[[/div]]\n{A}  link inner  [[/a]]\nafter"
+                ),
+                format!(
+                    "<div class=\"a\">d</div><br />\n{HA}link inner</a><br />\nafter"
+                ),
+            ),
+            // Outer `<p>` wrapper after `[[div_]]` + outer space before `\n` is owned by
+            // `paragraph/stack.rs` / `inline_scope.rs`; pin `#425` no-hoist + `<br />` retention.
+            (
+                "i425-ctrl-04-scored-anchor-outer-space-before-newline",
+                format!(
+                    "[[div_ class=\"a\"]]\nd\n[[/div]]\n{AS}  link inner  [[/a]] \nafter"
+                ),
+                format!("<div class=\"a\">d</div><p>{HA}link inner</a><br />\nafter</p>"),
+            ),
+            (
+                "i425-ctrl-05-scored-anchor-blank-line-math",
+                format!(
+                    "[[code]]\nx\n[[/code]]\n\n{AS}s [[/a]]\n\n[[math]]\ny = 1\n[[/math]]"
+                ),
+                format!(
+                    "<div class=\"code\">\n<pre><code>x</code></pre></div>{HA}s</a><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{{equation}} y = 1 \\end{{equation}}</div>"
+                ),
             ),
         ];
         for (name, source, expected) in cases {

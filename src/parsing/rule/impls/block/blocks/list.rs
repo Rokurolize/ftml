@@ -1686,6 +1686,17 @@ fn parse_list_block_impl<'r, 't>(
             list_type,
             &items,
         );
+    let crossed_blockquote_ul_unclosed = wikidot
+        && !nested
+        && !flag_score
+        && parser.native_blockquote_depth().is_none()
+        && wikidot_explicit_ul_closed_inside_blockquote(
+            parser.full_text().inner(),
+            opener_start,
+            list_end,
+            list_type,
+            &mut items,
+        );
 
     let opener_on_list_item_line = wikidot
         && crate::parsing::rule::impls::line_owner::list_item_line_marker(
@@ -1701,7 +1712,9 @@ fn parse_list_block_impl<'r, 't>(
         wikidot_explicit_block: parser.settings().layout.legacy()
             && !(flag_score && !nested && parser.in_footnote()),
         wikidot_marker_head_spawn: false,
-        wikidot_unclosed: mid_list_table_unclosed || crossed_explicit_table_unclosed,
+        wikidot_unclosed: mid_list_table_unclosed
+            || crossed_explicit_table_unclosed
+            || crossed_blockquote_ul_unclosed,
     };
     if never_close_unclosed
         && let Element::List {
@@ -2026,6 +2039,7 @@ fn parse_list_block_impl<'r, 't>(
                 && !closer_anchor
                 && !never_close
                 && !crossed_explicit_table_unclosed
+                && !crossed_blockquote_ul_unclosed
                 && !wikidot_explicit_list_ends_with_simple_table(&output[0])
                 && !wikidot_closer_on_native_list_item_line(
                     parser.full_text().inner(),
@@ -5112,6 +5126,52 @@ fn wikidot_explicit_list_crossed_explicit_table(
         .unwrap_or("")
         .to_ascii_lowercase();
     !after_table.contains(close_tag)
+}
+
+fn wikidot_explicit_ul_closed_inside_blockquote(
+    source: &str,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+    items: &mut [ListItem<'_>],
+) -> bool {
+    if list_type != ListType::Bullet {
+        return false;
+    }
+    let Some(body) = source.get(opener_start..list_end) else {
+        return false;
+    };
+    let Some(last_line) = body.rsplit('\n').next() else {
+        return false;
+    };
+    let trimmed_line = last_line.trim_start();
+    if !trimmed_line.starts_with('>') {
+        return false;
+    }
+    let closer_text = trimmed_line.trim_start_matches('>').trim();
+    if !closer_text.eq_ignore_ascii_case("[[/ul]]") {
+        return false;
+    }
+    let Some(ListItem::Elements { elements, .. }) = items.last_mut() else {
+        return false;
+    };
+    let Some(Element::Container(container)) = elements.last_mut() else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Blockquote {
+        return false;
+    }
+    if !matches!(
+        container.elements().last(),
+        Some(Element::List {
+            ltype: ListType::Bullet,
+            ..
+        })
+    ) {
+        return false;
+    }
+    container.elements_mut().push(Element::LineBreak);
+    true
 }
 
 fn explicit_list_depth_delta(line: &str) -> i32 {

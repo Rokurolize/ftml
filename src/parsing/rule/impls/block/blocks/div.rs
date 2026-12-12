@@ -1636,7 +1636,11 @@ fn skip_trailing_head_space<'r, 't>(
     }
 }
 
-fn strip_swallowed_alias_orphan_closer(elements: &mut Vec<Element<'_>>, closer: &str) {
+fn strip_swallowed_alias_orphan_closer(
+    elements: &mut Vec<Element<'_>>,
+    closer: &str,
+    unwrap_before_hr: bool,
+) {
     fn trim_before(items: &mut Vec<Element<'_>>, mut cur: usize) {
         if cur > 0 && matches!(items[cur - 1], Element::LineBreak) {
             items.remove(cur - 1);
@@ -1671,14 +1675,26 @@ fn strip_swallowed_alias_orphan_closer(elements: &mut Vec<Element<'_>>, closer: 
         }
     }
 
-    fn strip_in_slice(items: &mut Vec<Element<'_>>, closer: &str) -> bool {
+    fn strip_in_slice(
+        items: &mut Vec<Element<'_>>,
+        closer: &str,
+        unwrap_before_hr: bool,
+    ) -> bool {
         let mut idx = items.len();
         while idx > 0 {
             idx -= 1;
+            let followed_by_hr = unwrap_before_hr
+                && idx + 1 < items.len()
+                && matches!(items[idx + 1], Element::HorizontalRule);
             if let Element::Container(container) = &mut items[idx] {
-                if strip_in_slice(container.elements_mut(), closer) {
+                if strip_in_slice(container.elements_mut(), closer, false) {
                     if container.elements().is_empty() {
                         items.remove(idx);
+                    } else if followed_by_hr
+                        && container.ctype() == ContainerType::Paragraph
+                    {
+                        let inner = std::mem::take(container.elements_mut());
+                        items.splice(idx..=idx, inner);
                     }
                     return true;
                 }
@@ -1730,7 +1746,7 @@ fn strip_swallowed_alias_orphan_closer(elements: &mut Vec<Element<'_>>, closer: 
         }
         false
     }
-    strip_in_slice(elements, closer);
+    strip_in_slice(elements, closer, unwrap_before_hr);
 }
 
 enum ScoredAliasDivHead {
@@ -2509,7 +2525,11 @@ fn parse_fn<'r, 't>(
                 parser.leave_wikidot_div_body();
                 let (mut elements, errors, _) = body?.into();
                 if let Some(closer) = orphan_closer {
-                    strip_swallowed_alias_orphan_closer(&mut elements, closer);
+                    strip_swallowed_alias_orphan_closer(
+                        &mut elements,
+                        closer,
+                        !flag_score && closer == "[[/a]]",
+                    );
                 }
                 let closer_byte = parser.current().span.start;
                 let trailing_raw = crate::parsing::consume::wikidot_trailing_raw_shape(

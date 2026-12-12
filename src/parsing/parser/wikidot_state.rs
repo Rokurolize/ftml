@@ -444,6 +444,43 @@ impl Parser<'_, '_> {
             == self.wikidot.scored_div_direct_depth as usize + 1
     }
 
+    pub(crate) fn wikidot_scored_div_suppresses_align_at(
+        &self,
+        opener_start: usize,
+        close_name: &str,
+    ) -> bool {
+        if !self.wikidot_in_scored_div_direct_body() {
+            return false;
+        }
+        if self.wikidot_scored_div_first_line_suppresses_at(opener_start) {
+            return true;
+        }
+        let source = self.full_text().inner();
+        let close_len = close_name.len() + 5;
+        let closer_byte = if let Some(pair) =
+            self.wikidot_block_pair_at_head_byte(opener_start)
+            && matches!(
+                pair.kind,
+                crate::parsing::parser::block_pairs::WikidotBlockKind::AlignLeft
+                    | crate::parsing::parser::block_pairs::WikidotBlockKind::AlignRight
+                    | crate::parsing::parser::block_pairs::WikidotBlockKind::AlignCenter
+                    | crate::parsing::parser::block_pairs::WikidotBlockKind::AlignJustify
+            ) {
+            Some(pair.closer_byte)
+        } else {
+            find_line_owned_align_close_byte(source, opener_start, close_name)
+        };
+        let Some(closer_byte) = closer_byte else {
+            return false;
+        };
+        let Some(after_close) = source.get(closer_byte + close_len..) else {
+            return false;
+        };
+        let rest = after_close.trim_start_matches([' ', '\t', '\r', '\n']);
+        rest.get(..8)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+    }
+
     #[inline]
     pub(crate) fn enter_wikidot_span_body(&mut self, scored: bool) {
         if scored {
@@ -1558,4 +1595,46 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
         );
     }
     marks
+}
+
+fn find_line_owned_align_close_byte(
+    source: &str,
+    opener_start: usize,
+    close_name: &str,
+) -> Option<usize> {
+    let mut cursor = source
+        .get(opener_start..)?
+        .find('\n')
+        .map(|offset| opener_start + offset + 1)?;
+    let mut depth = 0usize;
+    while let Some(tail) = source.get(cursor..) {
+        if tail.is_empty() {
+            break;
+        }
+        let line_end = tail
+            .find('\n')
+            .map_or(source.len(), |offset| cursor + offset);
+        let line = source.get(cursor..line_end)?.trim_end_matches('\r');
+        if let Some(inner) = line.strip_prefix("[[/").and_then(|s| s.strip_suffix("]]")) {
+            if inner == close_name {
+                if depth == 0 {
+                    return Some(cursor);
+                }
+                depth -= 1;
+            } else if inner.eq_ignore_ascii_case("div") && depth == 0 {
+                return None;
+            }
+        } else if let Some(inner) =
+            line.strip_prefix("[[").and_then(|s| s.strip_suffix("]]"))
+            && inner == close_name
+        {
+            depth += 1;
+        }
+        cursor = if line_end < source.len() {
+            line_end + 1
+        } else {
+            source.len()
+        };
+    }
+    None
 }

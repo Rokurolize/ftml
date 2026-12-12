@@ -884,7 +884,9 @@ where
     if matches!(owner, LineOwner::DefinitionList) && matches!(head, BlockHead::Align(_)) {
         return Ok(None);
     }
-    if matches!(head, BlockHead::Align(_)) && parser.wikidot_in_scored_div_direct_body() {
+    if matches!(head, BlockHead::Align(_))
+        && parser.wikidot_scored_div_suppresses_align_at(head_byte, close_name)
+    {
         return Ok(None);
     }
     if let LineOwner::Quote { depth } = owner

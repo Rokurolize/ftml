@@ -691,20 +691,32 @@ fn parse_list_block_impl<'r, 't>(
     if elements.is_empty() {
         if parser.settings().layout.legacy() {
             return if nested {
-                ok!(false; Elements::None, errors)
+                if fused_close {
+                    ok!(false; text!("]"), errors)
+                } else {
+                    ok!(false; Elements::None, errors)
+                }
             } else {
                 record_wikidot_explicit_list_end(parser);
                 if parser.wikidot_preserve_empty_lists()
                     && parser.body_end_boundaries_is_empty()
                 {
-                    ok!(false; Element::List {
+                    let empty_list = Element::List {
                         ltype: list_type,
                         items: Vec::new(),
                         attributes: attributes.clone(),
                         wikidot_explicit_block: true,
                         wikidot_marker_head_spawn: false,
                         wikidot_unclosed: false,
-                    }, errors)
+                    };
+                    if fused_close {
+                        ok!(false; vec![empty_list, text!("]")], errors)
+                    } else {
+                        ok!(false; empty_list, errors)
+                    }
+                } else if fused_close {
+                    parser.mark_wikidot_math_image_occupied();
+                    ok!(false; text!("]"), errors)
                 } else {
                     ok!(false; Element::LineBreak, errors)
                 }
@@ -1560,20 +1572,32 @@ fn parse_list_block_impl<'r, 't>(
         }
         if parser.settings().layout.legacy() {
             return if nested {
-                ok!(false; Elements::None, errors)
+                if fused_close {
+                    ok!(false; text!("]"), errors)
+                } else {
+                    ok!(false; Elements::None, errors)
+                }
             } else {
                 record_wikidot_explicit_list_end(parser);
                 if parser.wikidot_preserve_empty_lists()
                     && parser.body_end_boundaries_is_empty()
                 {
-                    ok!(false; Element::List {
+                    let empty_list = Element::List {
                         ltype: list_type,
                         items: Vec::new(),
                         attributes: attributes.clone(),
                         wikidot_explicit_block: true,
                         wikidot_marker_head_spawn: false,
                         wikidot_unclosed: false,
-                    }, errors)
+                    };
+                    if fused_close {
+                        ok!(false; vec![empty_list, text!("]")], errors)
+                    } else {
+                        ok!(false; empty_list, errors)
+                    }
+                } else if fused_close {
+                    parser.mark_wikidot_math_image_occupied();
+                    ok!(false; text!("]"), errors)
                 } else if !closer_has_same_line_residual
                     && wikidot_has_inline_prefix_on_line(
                         parser.full_text().inner(),
@@ -9414,5 +9438,44 @@ Alpha
             render("[[ul_]]\n[[li_]]a\n# b\n# b2\n[[/li]]\n[[li]]c\nd\n[[/li]]\n[[/ul]]"),
             "<ul>\n<li style=\"list-style: none\">[[li_]]a\n<ol>\n<li>b</li>\n<li>b2</li>\n</ol>\n[[/li]]</li>\n<li>c<br />\nd<br /></li>\n</ul>"
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr108_112_ak071_empty_list_fused_close() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "[[#ifexpr 1 == 1 | [[span]][[/span]] | [[ul]][[/ul]]]]",
+                "<p>[[span[[/span]] |</p>\n]]",
+            ),
+            ("[[ul]][[/ul]]\nx", "x"),
+            (
+                "[[ul]]\n[[li]]fused[[/li]]]\n[[/ul]]]",
+                "<ul>\n<li>fused]</li>\n</ul>\n]",
+            ),
+            ("[[ul]][[/ul]]]", "]"),
+            ("foo [[ul]][[/ul]]]", "<p>foo</p>\n]"),
+            ("foo [[ul]][[/ul]]]]", "<p>foo</p>\n]]"),
+            ("foo [[ol]][[/ol]]]]", "<p>foo</p>\n]]"),
+            ("foo [[ul]]\n[[/ul]]]]", "<p>foo</p>\n]]"),
+            ("foo [[ul]][[li]][[/li]][[/ul]]]]", "<p>foo</p>\n]]"),
+            (
+                "[[ul]]\n[[li]]a [[ul]][[/ul]]][[/li]]\n[[/ul]]",
+                "<ul>\n<li>a ]</li>\n</ul><br />\n",
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(render(source), expected, "source: {source:?}");
+        }
     }
 }

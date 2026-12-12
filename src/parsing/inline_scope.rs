@@ -5634,7 +5634,8 @@ fn lower_root_sequence<'t>(
                 && !output.is_empty()
                 && paragraph_group.is_none()
                 && !(close_only_paragraph
-                    && post_span_ends_with_literal_color_close(&output))
+                    && (post_span_ends_with_literal_color_close(&output)
+                        || matches!(output.last(), Some(Element::FootnoteBlock { .. }))))
             {
                 container.elements_mut().insert(0, Element::LineBreak);
             }
@@ -6431,6 +6432,10 @@ fn apply_loose_scope_pending_rules<'t>(
     let l = active.scopes[top_pos].loose;
     let next_para = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph);
     let next_coll = matches!(next, Some(Element::Collapsible { .. }));
+    let next_foot_or_bib = matches!(
+        next,
+        Some(Element::FootnoteBlock { .. } | Element::BibliographyBlock { .. })
+    );
     let next_hr = matches!(next, Some(Element::HorizontalRule));
     let next_center = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Align(Alignment::Center));
 
@@ -6442,6 +6447,17 @@ fn apply_loose_scope_pending_rules<'t>(
         && raw_size_open_newline_tail
     {
         append_loose_breaks_or_wrap(active, sequence, 1);
+        active.scopes[top_pos].loose.content_breaks_used = true;
+        return false;
+    }
+    if next_foot_or_bib
+        && top_kind != ScopeKind::Anchor
+        && l.lead == Some(LooseLeadKind::Align)
+        && !l.content_breaks_used
+        && !l.had_inline_content
+        && !l.had_nested_block
+    {
+        append_loose_breaks_or_wrap(active, sequence, 2);
         active.scopes[top_pos].loose.content_breaks_used = true;
         return false;
     }
@@ -12167,6 +12183,13 @@ fn lower_children<'t>(
     let is_align_frame = matches!(
         element,
         Element::Container(container) if matches!(container.ctype(), ContainerType::Align(_))
+    ) || matches!(
+        element,
+        Element::WikidotBlockFrame { attributes, .. }
+            if attributes
+                .get()
+                .get("style")
+                .is_some_and(|style| style.contains("text-align:"))
     );
     let frame_children = eject
         || matches!(
@@ -12377,8 +12400,18 @@ fn lower_children<'t>(
             && active.has_unscored_span_or_size_scope()
             && matches!(
                 children.as_slice(),
-                [.., Element::Container(prev), Element::Container(tail)]
-                    if matches!(prev.ctype(), ContainerType::Align(_))
+                [.., prev, Element::Container(tail)]
+                    if (matches!(
+                        prev,
+                        Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
+                    ) || matches!(
+                        prev,
+                        Element::WikidotBlockFrame { attributes, .. }
+                            if attributes
+                                .get()
+                                .get("style")
+                                .is_some_and(|style| style.contains("text-align:"))
+                    ))
                         && matches!(
                             tail.ctype(),
                             ContainerType::Span | ContainerType::Size
@@ -16507,6 +16540,143 @@ mod tests {
                 format!(
                     "<div>{}</div>",
                     anchored(SP, "<br />\n<a name=\"a\"></a><br />", "center")
+                ),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr241_parity() {
+        const SP: &str = "<span>";
+        const S120: &str = "<span style=\"font-size:120%;\">";
+        const S90: &str = "<span style=\"font-size:90%;\">";
+        const SX: &str = "<span class=\"x\" style=\"color:red\">";
+        const SY: &str = "<span class=\"y\">";
+        const FN_REF1: &str = "<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>";
+        const FN_BLK1: &str = "<div class=\"footnotes-footer\"><div class=\"title\"><span>Footnotes</span></div><div class=\"footnote-footer\" id=\"footnote-1\"><span><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f1</span></div></div>";
+
+        let crossed = |s: &str, outer: &str, inner: &str| {
+            format!(
+                "<p>{s}<br /></span></p><div style=\"text-align: {outer};\">{s}<br />\n<br /></span><div style=\"text-align: {inner};\">{s}<br />\n<br /></span><p>{s}A</span></p></div>{s}<br />\nB<br />\n<br /></span></div>{s}<br /></span>"
+            )
+        };
+        let bib = |s: &str| {
+            format!(
+                "<div class=\"bibitems\"><div class=\"title\">{s}Bibliography</span></div><div class=\"bibitem\" id=\"bibitem-1\">{s}1. Ref</span></div></div>"
+            )
+        };
+        let render_lossy = |source: &str| {
+            use crate::render::{Render, html::HtmlRender};
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (id, input, want) in [
+            (
+                "rc241-01",
+                "[[span]]\n[[=]]\n[[>]]\nA\n[[/=]]\nB\n[[/>]]\n[[/span]]",
+                crossed(SP, "center", "right"),
+            ),
+            (
+                "rc241-02",
+                "[[size 120%]]\n[[=]]\n[[>]]\nA\n[[/=]]\nB\n[[/>]]\n[[/size]]",
+                crossed(S120, "center", "right"),
+            ),
+            (
+                "rc241-03",
+                "[[span]]\n[[<]]\n[[==]]\nA\n[[/<]]\nB\n[[/==]]\n[[/span]]",
+                crossed(SP, "left", "justify"),
+            ),
+            (
+                "rc241-04",
+                "[[span]]\n[[# n10a]]\n[[=]]\n**cross\n[[# n10b]]\n[[>]]\ninner** //overlap\n[[/=]]\nmid//\n[[/>]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br />\n<a name=\"n10a\"></a><br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}**cross<br />\n<a name=\"n10b\"></a><br /></span></p><div style=\"text-align: right;\">{SP}<br />\n<br /></span><p>{SP}inner** //overlap</span></p></div>{SP}<br />\nmid//<br />\n<br /></span></div>{SP}<br /></span>"
+                ),
+            ),
+            (
+                "rc241-05",
+                "[[=]]\n[[>]]\nA\n[[/=]]\nB\n[[/>]]",
+                "<div style=\"text-align: center;\"><div style=\"text-align: right;\"><p>A</p></div><br />\nB</div>".to_owned(),
+            ),
+        ] {
+            assert_eq!(render_lossy(input), want, "case: {id}");
+        }
+
+        for (id, input, want) in [
+            (
+                "rc241-06",
+                "[[span]]\n[[=]]\nX[[footnote]]f1[[/footnote]]\n[[/=]]\n[[/span]]\n[[span_]]\n[[footnoteblock]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}X{FN_REF1}</span></p></div>{SP}<br /></span><br />\n{FN_BLK1}"
+                ),
+            ),
+            (
+                "rc241-07",
+                "[[span]]\n[[=]]\nX[[footnote]]f1[[/footnote]]\n[[/=]]\n[[/span]]\n[[span]]\n[[footnoteblock]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}X{FN_REF1}</span></p></div>{SP}<br /></span><br />\n{SP}<br />\n<br /></span>{FN_BLK1}"
+                ),
+            ),
+            (
+                "rc241-08",
+                "[[size 120%]]\n[[=]]\nX[[footnote]]f1[[/footnote]]\n[[/=]]\n[[/size]]\n[[span_]]\n[[footnoteblock]]\n[[/span]]",
+                format!(
+                    "<p>{S120}<br /></span></p><div style=\"text-align: center;\">{S120}<br />\n<br /></span><p>{S120}X{FN_REF1}</span></p></div>{S120}<br /></span>{FN_BLK1}"
+                ),
+            ),
+            (
+                "rc241-09",
+                "[[span]]\n[[<]]\nX[[footnote]]f1[[/footnote]]\n[[/<]]\n[[/span]]\n[[span_]]\n[[footnoteblock]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: left;\">{SP}<br />\n<br /></span><p>{SP}X{FN_REF1}</span></p></div>{SP}<br /></span><br />\n{FN_BLK1}"
+                ),
+            ),
+            (
+                "rc241-10",
+                "[[span class=\"x\" style=\"color:red\"]]\n[[=]]\n**[[footnote]]fn21a[[/footnote]]** //[[footnote]]fn21b[[/footnote]]// __[[footnote]]fn21c[[/footnote]]__\n[[/=]]\n[[/span]]\n[[span_ class=\"y\"]]\n[[footnoteblock]]\n[[/span]]",
+                format!(
+                    "<p>{SX}<br /></span></p><div style=\"text-align: center;\">{SX}<br />\n<br /></span><p>{SX}<strong>{FN_REF1}</strong> <em><sup class=\"footnoteref\"><a id=\"footnoteref-2\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-2')\">2</a></sup></em> <span style=\"text-decoration: underline;\"><sup class=\"footnoteref\"><a id=\"footnoteref-3\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-3')\">3</a></sup></span></span></p></div><br />\n<br />\n<div class=\"footnotes-footer\"><div class=\"title\">{SY}Footnotes</span></div><div class=\"footnote-footer\" id=\"footnote-1\">{SY}<a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. fn21a</span></div><div class=\"footnote-footer\" id=\"footnote-2\">{SY}<a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-2')\">2</a>. fn21b</span></div><div class=\"footnote-footer\" id=\"footnote-3\">{SY}<a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-3')\">3</a>. fn21c</span></div></div>"
+                ),
+            ),
+            (
+                "rc241-11",
+                "[[span]]\n[[=]]\nX\n[[/=]]\n[[/span]]\n[[size 90%]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/size]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}X</span></p></div>{SP}<br /></span><br />\n{S90}<br />\n<br /></span>{}",
+                    bib(S90),
+                ),
+            ),
+            (
+                "rc241-12",
+                "[[span]]\n[[=]]\nX\n[[/=]]\n[[/span]]\n[[span]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}X</span></p></div>{SP}<br /></span><br />\n{SP}<br />\n<br /></span>{}",
+                    bib(SP),
+                ),
+            ),
+            (
+                "rc241-13",
+                "[[span]]\n[[=]]\nX\n[[/=]]\n[[/span]]\n[[span_]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}X</span></p></div>{SP}<br /></span><br />\n{}",
+                    bib(SP),
+                ),
+            ),
+            (
+                "rc241-14",
+                "[[=]]\nX\n[[/=]]\n[[size 90%]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/size]]",
+                format!(
+                    "<div style=\"text-align: center;\"><p>X</p></div><br />\n{S90}<br />\n<br /></span>{}",
+                    bib(S90),
                 ),
             ),
         ] {

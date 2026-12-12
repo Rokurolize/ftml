@@ -44,6 +44,86 @@ pub const BLOCK_ANCHOR: BlockRule = BlockRule {
     parse_fn,
 };
 
+fn wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
+    source: &str,
+    body_source_start: usize,
+) -> bool {
+    let Some(rest) = source.get(body_source_start..) else {
+        return false;
+    };
+    let line_end = rest.find('\n').unwrap_or(rest.len());
+    let line = &rest[..line_end];
+    let Some(close_rel) = line.to_ascii_lowercase().find("[[/a]]") else {
+        return false;
+    };
+    if !line[close_rel + 6..]
+        .trim_matches([' ', '\t', '\r'])
+        .is_empty()
+    {
+        return false;
+    }
+    let Some(after_anchor_nl) = rest.get(line_end + 1..) else {
+        return false;
+    };
+    let list_start = after_anchor_nl.trim_start_matches([' ', '\t']);
+    let Some(list_line_end) = list_start.find('\n') else {
+        return false;
+    };
+    let list_head = list_start[..list_line_end].trim_end_matches([' ', '\t', '\r']);
+    let Some(tag_rest) = list_head.strip_prefix("[[") else {
+        return false;
+    };
+    if !tag_rest.ends_with("]]") {
+        return false;
+    }
+    let inner = &tag_rest[..tag_rest.len() - 2];
+    let name_end = inner
+        .find(|c: char| c.is_ascii_whitespace())
+        .unwrap_or(inner.len());
+    let raw_name = &inner[..name_end];
+    let base_name = raw_name.strip_suffix('_').unwrap_or(raw_name);
+    let (open_prefix, close_tag) = if base_name.eq_ignore_ascii_case("ol") {
+        ("[[ol", "[[/ol]]")
+    } else if base_name.eq_ignore_ascii_case("ul") {
+        ("[[ul", "[[/ul]]")
+    } else {
+        return false;
+    };
+    let mut depth = 1usize;
+    let mut pos = list_line_end + 1;
+    let lower = list_start.to_ascii_lowercase();
+    while pos < lower.len() {
+        let Some(rel) = lower[pos..].find("[[") else {
+            return false;
+        };
+        let idx = pos + rel;
+        if lower[idx..].starts_with(close_tag) {
+            depth -= 1;
+            let after_close = idx + close_tag.len();
+            if depth == 0 {
+                let tail = &list_start[after_close..];
+                let nls = tail.bytes().take_while(|&b| b == b'\n').count();
+                return (1..=2).contains(&nls)
+                    && crate::parsing::paragraph::wikidot_after_scored_anchor_has_trailing_text(
+                        &tail[nls..],
+                    );
+            }
+            pos = after_close;
+        } else if lower[idx..].starts_with(open_prefix)
+            && lower
+                .as_bytes()
+                .get(idx + open_prefix.len())
+                .is_some_and(|&b| matches!(b, b'_' | b' ' | b'\t' | b']'))
+        {
+            depth += 1;
+            pos = idx + open_prefix.len();
+        } else {
+            pos = idx + 2;
+        }
+    }
+    false
+}
+
 fn wikidot_immediately_after_explicit_list(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -723,7 +803,12 @@ fn parse_fn<'r, 't>(
                 body_source_start,
             );
         if flag_score {
-            attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, cow!(""));
+            if !wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
+                source,
+                body_source_start,
+            ) {
+                attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, cow!(""));
+            }
             if after_explicit_list {
                 attributes.insert(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE, cow!(""));
             }
@@ -2856,6 +2941,136 @@ mod tests {
         assert!(
             failures.is_empty(),
             "refcorr207 mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr209_anchor_bibliography_explicit_list_parity() {
+        const BIB: &str = concat!(
+            "<div class=\"bibitems\">",
+            "<div class=\"title\">Bibliography</div>",
+            "<div class=\"bibitem\" id=\"bibitem-1\">1. Item</div>",
+            "</div>"
+        );
+        const FN_REF: &str = concat!(
+            "<sup class=\"footnoteref\">",
+            "<a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" ",
+            "onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a>",
+            "</sup>"
+        );
+        const FN_BLK: &str = concat!(
+            "<div class=\"footnotes-footer\">",
+            "<div class=\"title\">Footnotes</div>",
+            "<div class=\"footnote-footer\" id=\"footnote-1\">",
+            "<a href=\"javascript:;\" ",
+            "onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. fn",
+            "</div></div>"
+        );
+        let render = |source: &str| {
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let page_info = PageInfo::dummy();
+            let tokens = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, String)] = &[
+            (
+                "i487-witness",
+                "Ref\n[[a_ href=\"#b1\"]]B1[[/a]]\n[[bibliography]]\n: k : Item\n[[/bibliography]]\n[[a_ href=\"#b2\"]]B2[[/a]]\nAfter",
+                format!("Ref<a href=\"#b1\">B1</a>{BIB}<a href=\"#b2\">B2</a>After"),
+            ),
+            (
+                "i487-no-after-anchor",
+                "Ref\n[[a_ href=\"#b1\"]]B1[[/a]]\n[[bibliography]]\n: k : Item\n[[/bibliography]]\nAfter",
+                format!("Ref<a href=\"#b1\">B1</a>{BIB}<p>After</p>"),
+            ),
+            (
+                "i487-no-before-anchor",
+                "Ref\n[[bibliography]]\n: k : Item\n[[/bibliography]]\n[[a_ href=\"#b2\"]]B2[[/a]]\nAfter",
+                format!("<p>Ref</p>{BIB}<a href=\"#b2\">B2</a>After"),
+            ),
+            (
+                "i487-blank-lines-around-bib",
+                "Ref\n[[a_ href=\"#b1\"]]B1[[/a]]\n\n[[bibliography]]\n: k : Item\n[[/bibliography]]\n\n[[a_ href=\"#b2\"]]B2[[/a]]\nAfter",
+                format!("Ref<a href=\"#b1\">B1</a>{BIB}<a href=\"#b2\">B2</a>After"),
+            ),
+            (
+                "i487-footnoteblock-variant",
+                "Ref[[footnote]]fn[[/footnote]]\n[[a_ href=\"#b1\"]]B1[[/a]]\n[[footnoteblock]]\n[[a_ href=\"#b2\"]]B2[[/a]]\nAfter",
+                format!("Ref{FN_REF}<a href=\"#b1\">B1</a>{FN_BLK}<a href=\"#b2\">B2</a>After"),
+            ),
+            (
+                "i487-div-control",
+                "Ref\n[[a_ href=\"#b1\"]]B1[[/a]]\n[[div]]\nBody\n[[/div]]\n[[a_ href=\"#b2\"]]B2[[/a]]\nAfter",
+                "Ref<a href=\"#b1\">B1</a><div><p>Body</p></div><a href=\"#b2\">B2</a>After"
+                    .to_owned(),
+            ),
+            (
+                "i487-plain-anchor-control",
+                "Ref\n[[a href=\"#b1\"]]B1[[/a]]\n[[bibliography]]\n: k : Item\n[[/bibliography]]\n[[a href=\"#b2\"]]B2[[/a]]\nAfter",
+                format!(
+                    "<p>Ref<br />\n<a href=\"#b1\">B1</a></p>{BIB}<p><a href=\"#b2\">B2</a><br />\nAfter</p>"
+                ),
+            ),
+            (
+                "i493-witness",
+                "[[a_ href=\"#1\"]]a1[[/a]]\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n[[a_ href=\"#2\"]]a2[[/a]]\n: dt : dd",
+                "<p><a href=\"#1\">a1</a></p><ol>\n<li>x</li>\n</ol><a href=\"#2\">a2</a>: dt : dd"
+                    .to_owned(),
+            ),
+            (
+                "i493-ul-plain-text",
+                "[[a_ href=\"#1\"]]a1[[/a]]\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[a_ href=\"#2\"]]a2[[/a]]\nAfter",
+                "<p><a href=\"#1\">a1</a></p><ul>\n<li>x</li>\n</ul><a href=\"#2\">a2</a>After"
+                    .to_owned(),
+            ),
+            (
+                "i493-prose-before-ol",
+                "Before\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n[[a_ href=\"#2\"]]a2[[/a]]\nAfter",
+                "<p>Before</p><ol>\n<li>x</li>\n</ol><a href=\"#2\">a2</a>After"
+                    .to_owned(),
+            ),
+            (
+                "i493-no-after-text",
+                "[[a_ href=\"#1\"]]a1[[/a]]\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n[[a_ href=\"#2\"]]a2[[/a]]",
+                "<a href=\"#1\">a1</a><ol>\n<li>x</li>\n</ol><a href=\"#2\">a2</a>"
+                    .to_owned(),
+            ),
+            (
+                "i493-unscored-ol-control",
+                "[[a_ href=\"#1\"]]a1[[/a]]\n[[ol]]\n[[li]]x[[/li]]\n[[/ol]]\n[[a_ href=\"#2\"]]a2[[/a]]\n: dt : dd",
+                "<p><a href=\"#1\">a1</a></p><ol>\n<li>x</li>\n</ol><a href=\"#2\">a2</a>: dt : dd"
+                    .to_owned(),
+            ),
+            (
+                "i493-inside-note-control-deferred-note-rs",
+                "[[note]]\n[[a_ href=\"#1\"]]a1[[/a]]\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n[[a_ href=\"#2\"]]a2[[/a]]\nAfter\n[[/note]]",
+                "<div class=\"wiki-note\"><p><a href=\"#1\">a1</a></p><ol>\n<li>x</li>\n</ol><a href=\"#2\">a2</a>After</div>"
+                    .to_owned(),
+            ),
+            (
+                "i493-blank-line-after-ol",
+                "[[a_ href=\"#1\"]]a1[[/a]]\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n\n[[a_ href=\"#2\"]]a2[[/a]]\nAfter",
+                "<p><a href=\"#1\">a1</a></p><ol>\n<li>x</li>\n</ol><a href=\"#2\">a2</a>After"
+                    .to_owned(),
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (id, source, expected) in cases {
+            let actual = render(source);
+            if actual != *expected {
+                failures.push(format!(
+                    "{id}:\n  actual:   {actual:?}\n  expected: {expected:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr209 mismatches:\n{}",
             failures.join("\n")
         );
     }

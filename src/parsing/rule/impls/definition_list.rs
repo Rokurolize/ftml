@@ -1532,7 +1532,7 @@ where
     let rule = RULE_DEFINITION_LIST;
 
     let collected = collect_consume_keep_split(parser, rule, &close, &[], None)?;
-    let (mut value_elements, last, escape) = collected.chain(errors, paragraph_safe);
+    let (mut value_elements, mut last, escape) = collected.chain(errors, paragraph_safe);
 
     if parser.settings().layout.legacy() {
         strip_wikidot_ascii_padding(&mut value_elements);
@@ -1540,9 +1540,112 @@ where
         strip_whitespace(&mut value_elements);
     }
     if parser.settings().layout.legacy() && escape.is_none() {
+        last = absorb_wikidot_scored_span_prose_continuation(
+            parser,
+            &mut value_elements,
+            last,
+            errors,
+            paragraph_safe,
+        )?;
         trim_trailing_list_line_breaks(&mut value_elements);
     }
     Ok((value_elements, last, escape))
+}
+
+fn has_unclosed_scored_span_open(elements: &[Element<'_>]) -> bool {
+    let mut scored_stack = Vec::new();
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
+                scored_stack.push(attributes.get().contains_key("data-ftml-score-span"));
+            }
+            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                scored_stack.pop();
+            }
+            _ => {}
+        }
+    }
+    scored_stack.last().copied().unwrap_or(false)
+}
+
+fn wikidot_next_line_is_plain_deflist_prose(parser: &Parser<'_, '_>) -> bool {
+    if parser.current().token == Token::InputEnd || starts_definition_item(parser) {
+        return false;
+    }
+    let rest = &parser.full_text().inner()[parser.current().span.start..];
+    let line = rest.split('\n').next().unwrap_or(rest);
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    !trimmed.is_empty()
+        && !trimmed.starts_with("[[")
+        && !trimmed.starts_with('>')
+        && !trimmed.starts_with('+')
+        && !trimmed.starts_with("* ")
+        && !trimmed.starts_with("# ")
+        && !trimmed.starts_with("||")
+        && !trimmed.starts_with("----")
+        && !trimmed.starts_with("~~~~")
+}
+
+// REFCORR195 (#446): on a `: term : def` line ending with a scored `[[span_]]`,
+// a single-newline plain prose line joins into `<dd>` rather than starting a
+// separate paragraph, while blank lines, `: ` items, and block boundaries stop.
+fn absorb_wikidot_scored_span_prose_continuation<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    value_elements: &mut Vec<Element<'t>>,
+    mut last: &'r ExtractedToken<'t>,
+    errors: &mut Vec<ParseError>,
+    paragraph_safe: &mut bool,
+) -> Result<&'r ExtractedToken<'t>, ParseError>
+where
+    'r: 't,
+{
+    let close = [
+        ParseCondition::current(Token::ParagraphBreak),
+        ParseCondition::current(Token::LineBreak),
+        ParseCondition::current(Token::InputEnd),
+    ];
+    if last.token == Token::LineBreak && has_unclosed_scored_span_open(value_elements) {
+        let rest = &parser.full_text().inner()[parser.current().span.start..];
+        let trimmed = rest.trim_start_matches([' ', '\t']);
+        if trimmed
+            .as_bytes()
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[/span]]"))
+        {
+            parser.clear_start_of_line();
+            let step = collect_consume_keep_split(
+                parser,
+                RULE_DEFINITION_LIST,
+                &close,
+                &[],
+                None,
+            )?;
+            let (extra, next_last, extra_escape) = step.chain(errors, paragraph_safe);
+            value_elements.extend(extra);
+            if let Some(extra_escape) = extra_escape {
+                value_elements.extend(split_escape_layout(extra_escape).elements);
+            }
+            last = next_last;
+        }
+    }
+    if last.token == Token::LineBreak
+        && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
+            value_elements,
+        )
+        && !parser.full_text().inner()[..last.span.start].ends_with([' ', '\t'])
+        && wikidot_next_line_is_plain_deflist_prose(parser)
+    {
+        parser.clear_start_of_line();
+        let step =
+            collect_consume_keep_split(parser, RULE_DEFINITION_LIST, &close, &[], None)?;
+        let (extra, next_last, extra_escape) = step.chain(errors, paragraph_safe);
+        value_elements.extend(extra);
+        if let Some(extra_escape) = extra_escape {
+            value_elements.extend(split_escape_layout(extra_escape).elements);
+        }
+        last = next_last;
+    }
+    Ok(last)
 }
 
 // Live Wikidot keeps the line break that follows a block in ordinary

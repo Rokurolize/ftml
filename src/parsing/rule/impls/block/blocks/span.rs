@@ -271,6 +271,56 @@ fn parse_fn<'r, 't>(
         if wikidot_blank_body_span_in_footnote(parser) {
             attributes.insert(WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER, cow!(""));
         }
+        if flag_score
+            && !post_footnoteblock_close
+            && wikidot_scored_span_list_before_blockquote(
+                parser.full_text().inner(),
+                opener_start,
+                parser.current().span.start,
+            )
+        {
+            let prev_single_line = parser.in_wikidot_single_line_content();
+            parser.set_in_wikidot_single_line_content(false);
+            let (body_elements, errors, _) =
+                parser.get_body_elements(&BLOCK_SPAN, false)?.into();
+            parser.set_in_wikidot_single_line_content(prev_single_line);
+            let mut inline = Vec::new();
+            for element in body_elements {
+                match element {
+                    Element::Container(mut container)
+                        if container.ctype() == ContainerType::Paragraph =>
+                    {
+                        inline.extend(std::mem::take(container.elements_mut()));
+                    }
+                    other => inline.push(other),
+                }
+            }
+            while matches!(
+                inline.first(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                inline.remove(0);
+            }
+            while matches!(
+                inline.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                inline.pop();
+            }
+            return if inline.is_empty() && attributes.get().is_empty() {
+                ok!(true; Elements::None, errors)
+            } else {
+                ok!(
+                    true;
+                    Elements::Single(Element::Container(Container::new(
+                        ContainerType::Span,
+                        inline,
+                        attributes,
+                    ))),
+                    errors
+                )
+            };
+        }
         if flag_score {
             attributes.insert("data-ftml-score-span", cow!(""));
             if scored_starts_next_physical_line || arguments.has_empty_key() {
@@ -674,6 +724,49 @@ fn wikidot_separator_hits_segment_edge(parser: &Parser<'_, '_>) -> bool {
         ),
         _ => false,
     }
+}
+
+// REFCORR195 (#450): when a scored `[[span_]]...[[/span]]` ends a native `*`/`#`
+// list item right before `\n+> `, parse it as a complete span element so `list.rs`
+// does not swallow `> ` as literal text inside `<li>`; `blockquote.rs` then unwraps
+// the following blockquote to `<p>...</p>`.
+fn wikidot_scored_span_list_before_blockquote(
+    source: &str,
+    opener_start: usize,
+    body_start: usize,
+) -> bool {
+    let before = &source[..opener_start];
+    let line_start = before.rfind('\n').map_or(0, |idx| idx + 1);
+    let line_before = before[line_start..].trim_start_matches([' ', '\t']);
+    let markers = line_before
+        .bytes()
+        .take_while(|byte| matches!(byte, b'*' | b'#'))
+        .count();
+    if markers == 0 || line_before.as_bytes().get(markers) != Some(&b' ') {
+        return false;
+    }
+    let rest = &source[body_start..];
+    let Some(close_rel) = find_ascii_case_insensitive(rest, b"[[/span]]") else {
+        return false;
+    };
+    let raw_body = &rest[..close_rel];
+    if find_ascii_case_insensitive(raw_body, b"[[span").is_some()
+        || raw_body.contains('\n')
+    {
+        return false;
+    }
+    let mut after = &rest[close_rel + "[[/span]]".len()..];
+    let mut saw_nl = false;
+    while let Some(stripped) = after
+        .strip_prefix('\r')
+        .or_else(|| after.strip_prefix('\n'))
+    {
+        if after.starts_with('\n') {
+            saw_nl = true;
+        }
+        after = stripped;
+    }
+    saw_nl && after.starts_with('>')
 }
 
 pub(super) fn wikidot_head_source<'r, 't>(
@@ -1249,6 +1342,114 @@ mod tests {
                 "i438-ctrl-02-unscored-span-lead-ws",
                 "a[[span]]  x  [[/span]]",
                 "<p>a <span>x</span></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr195_span_anchor_blockquote_deflist_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (name, source, expected) in [
+            (
+                "i445-list-scored-anchor-empty-bq",
+                "* Bullet\n\n[[a_ href=\"https://example.com\"]]\n[[/a]]\n> Blockquote line",
+                "<ul>\n<li>Bullet<a href=\"https://example.com\"></a></li>\n</ul><p>Blockquote line</p>",
+            ),
+            (
+                "i445-list-scored-anchor-nonempty-bq",
+                "* Bullet\n\n[[a_ href=\"https://example.com\"]]\nX\n[[/a]]\n> Blockquote line",
+                "<ul>\n<li>Bullet<a href=\"https://example.com\">X</a></li>\n</ul><p>Blockquote line</p>",
+            ),
+            (
+                "i445-ol-scored-anchor-bq",
+                "# Numbered\n\n[[a_ href=\"https://example.com\"]]\nX\n[[/a]]\n> Blockquote line",
+                "<ol>\n<li>Numbered<a href=\"https://example.com\">X</a></li>\n</ol><p>Blockquote line</p>",
+            ),
+            (
+                "i445-ctrl-para-scored-anchor-bq",
+                "Para\n\n[[a_ href=\"https://example.com\"]]\n[[/a]]\n> Blockquote line",
+                "Para<a href=\"https://example.com\"></a><blockquote><p>Blockquote line</p></blockquote>",
+            ),
+            (
+                "i446-deflist-scored-span-prose",
+                ": k2 : v2[[span_]]\n[[/span]]\nPlain after deflist",
+                "<dl>\n<dt>k2</dt>\n<dd>v2Plain after deflist</dd>\n</dl>\n",
+            ),
+            (
+                "i446-deflist-scored-span-nonempty-prose",
+                ": k2 : v2[[span_]]x[[/span]]\nPlain after deflist",
+                "<dl>\n<dt>k2</dt>\n<dd>v2<span>x</span>Plain after deflist</dd>\n</dl>\n",
+            ),
+            (
+                "i446-ctrl-deflist-unscored-span-prose",
+                ": k2 : v2[[span]]x[[/span]]\nPlain after deflist",
+                "<dl>\n<dt>k2</dt>\n<dd>v2<span>x</span></dd>\n</dl>\n<p>Plain after deflist</p>",
+            ),
+            (
+                "i447-scored-span-trail-space-inline",
+                "[[span_]]b [[/span]]c",
+                "<p><span>b</span>c</p>",
+            ),
+            (
+                "i447-scored-span-emdash-trail-space",
+                "[[span_]]b-- [[/span]]c",
+                "<p><span>b&#8212;</span>c</p>",
+            ),
+            (
+                "i447-ctrl-unscored-span-trail-space",
+                "[[span]]b [[/span]]c",
+                "<p><span>b</span> c</p>",
+            ),
+            (
+                "i448-scored-anchor-trail-blank-prose",
+                "[[a_ href=\"https://example.com/b2\"]]\n\nx\n\n[[/a]]\n\ny",
+                "<p><a href=\"https://example.com/b2\">x</a>y</p>",
+            ),
+            (
+                "i448-scored-anchor-multi-trail-blanks",
+                "[[a_ href=\"https://example.com/b2\"]]\nx\n\n\n[[/a]]\ny",
+                "<p><a href=\"https://example.com/b2\">x</a>y</p>",
+            ),
+            (
+                "i448-ctrl-scored-anchor-internal-nl",
+                "[[a_ href=\"https://example.com/b2\"]]\nx\nz\n[[/a]]\n\ny",
+                "<p><a href=\"https://example.com/b2\">x<br />\nz</a>y</p>",
+            ),
+            (
+                "i449-ws-only-scored-span-between-nl",
+                "a\n[[span_]]  [[/span]]\nb",
+                "<p>ab</p>",
+            ),
+            (
+                "i449-tab-only-scored-span-between-nl",
+                "a\n[[span_]]\t[[/span]]\nb",
+                "<p>ab</p>",
+            ),
+            (
+                "i449-ctrl-ws-only-unscored-span-inline",
+                "a[[span]]  [[/span]]b",
+                "<p>a b</p>",
+            ),
+            (
+                "i450-list-scored-span-bq",
+                "* a [[span_]]b[[/span]]\n\n> q",
+                "<ul>\n<li>a <span>b</span></li>\n</ul><p>q</p>",
+            ),
+            (
+                "i450-ctrl-para-scored-span-bq",
+                "a [[span_]]b[[/span]]\n\n> q",
+                "a <span>b</span><blockquote><p>q</p></blockquote>",
             ),
         ] {
             assert_eq!(render(source), expected, "{name}");

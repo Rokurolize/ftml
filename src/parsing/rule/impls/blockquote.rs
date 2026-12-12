@@ -1282,6 +1282,13 @@ fn try_consume_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    let quote_start = parser.current().span.start;
+    let unwrap_list_scored_inline_blockquote = parser.settings().layout.legacy()
+        && parser.native_blockquote_depth().is_none()
+        && wikidot_list_scored_inline_unwraps_blockquote(
+            parser.full_text().inner(),
+            quote_start,
+        );
 
     let mut depths = Vec::new();
     let mut gate_escaped_segments: Vec<(Vec<Element<'t>>, bool)> = Vec::new();
@@ -2482,6 +2489,20 @@ fn try_consume_fn<'r, 't>(
         .into_iter()
         .filter_map(|(_, depth_list)| build_blockquote_element(depth_list, wikidot))
         .collect();
+    if unwrap_list_scored_inline_blockquote {
+        let mut unwrapped = Vec::with_capacity(elements.len());
+        for element in elements {
+            match element {
+                Element::Container(mut container)
+                    if container.ctype() == ContainerType::Blockquote =>
+                {
+                    unwrapped.extend(std::mem::take(container.elements_mut()));
+                }
+                other => unwrapped.push(other),
+            }
+        }
+        elements = unwrapped;
+    }
     if !escaped_rows.is_empty() {
         elements.extend(build_flattened_quote_rows(escaped_rows, wikidot));
     }
@@ -4281,6 +4302,58 @@ fn wikidot_row_starts_with_scored_anchor(elements: &[Element<'_>]) -> bool {
             crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
         )
     )
+}
+
+// REFCORR195 (#445, #450): when a native `*`/`#` list line ends with a closed
+// scored `[[a_]]...[[/a]]` or `[[span_]]...[[/span]]` right before `\n+> `,
+// live Wikidot collapses the break onto the blockquote opener so `List` swallows
+// `<blockquote>` and libtidy prunes it, leaving `<p>...</p>` outside the list.
+fn wikidot_list_scored_inline_unwraps_blockquote(
+    source: &str,
+    quote_start: usize,
+) -> bool {
+    let before = &source[..quote_start];
+    if !before.ends_with('\n') {
+        return false;
+    }
+    let before_nl = before.trim_end_matches(['\r', '\n']);
+    let before_bytes = before_nl.as_bytes();
+    let open_prefix = if before_bytes
+        .len()
+        .checked_sub(6)
+        .is_some_and(|i| before_bytes[i..].eq_ignore_ascii_case(b"[[/a]]"))
+    {
+        "[[a_"
+    } else if before_bytes
+        .len()
+        .checked_sub(9)
+        .is_some_and(|i| before_bytes[i..].eq_ignore_ascii_case(b"[[/span]]"))
+    {
+        "[[span_"
+    } else {
+        return false;
+    };
+    let lower = before_nl.to_ascii_lowercase();
+    let Some(open_pos) = lower.rfind(open_prefix) else {
+        return false;
+    };
+    let close_tag = if open_prefix == "[[a_" {
+        "[[/a]]"
+    } else {
+        "[[/span]]"
+    };
+    let between = &lower[open_pos + open_prefix.len()..before_nl.len() - close_tag.len()];
+    if between.contains(close_tag) || between.contains(open_prefix) {
+        return false;
+    }
+    let before_open = before_nl[..open_pos].trim_end_matches(['\r', '\n']);
+    let list_line = before_open.rsplit('\n').next().unwrap_or(before_open);
+    let trimmed = list_line.trim_start_matches([' ', '\t']);
+    let markers = trimmed
+        .bytes()
+        .take_while(|byte| matches!(byte, b'*' | b'#'))
+        .count();
+    markers > 0 && trimmed.as_bytes().get(markers) == Some(&b' ')
 }
 
 fn wikidot_row_starts_with_scored_explicit_list(

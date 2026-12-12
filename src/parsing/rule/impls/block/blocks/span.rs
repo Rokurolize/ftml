@@ -1221,4 +1221,37 @@ mod tests {
             assert_eq!(render(source), expected, "{name}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr192_scored_span_lead_ws_after_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (name, source, expected) in [
+            (
+                "i438-min-02-span-nl-scored-span-lead-ws",
+                "[[span_]]a[[/span]]\n[[span_]]  x  [[/span]]",
+                "<span>a</span><span>x</span>",
+            ),
+            (
+                "i438-var-02-text-nl-scored-span-lead-ws",
+                "a\n[[span_]]  x  [[/span]]",
+                "a<span>x</span>",
+            ),
+            (
+                "i438-ctrl-02-unscored-span-lead-ws",
+                "a[[span]]  x  [[/span]]",
+                "<p>a <span>x</span></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
 }

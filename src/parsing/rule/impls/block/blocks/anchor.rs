@@ -812,12 +812,15 @@ fn parse_fn<'r, 't>(
                 return ok!(anchor);
             }
         }
+        let skip_leading_ws = if flag_score {
+            let before = &parser.full_text().inner()[..opener_start];
+            before.ends_with('\n') && !before.ends_with("\n\n")
+        } else {
+            follows_separator_or_line_start(&parser.full_text().inner()[..opener_start])
+        };
         if in_head
-            && !flag_score
             && parser.current().token == Token::Whitespace
-            && follows_separator_or_line_start(
-                &parser.full_text().inner()[..opener_start],
-            )
+            && skip_leading_ws
             && !parser.look_ahead(0).is_some_and(|token| {
                 matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
             })
@@ -2314,5 +2317,83 @@ mod tests {
         for (name, source, expected) in cases {
             assert_eq!(render(&source), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr192_anchor_div_tabview_and_lead_ws() {
+        const A: &str = "[[a href=\"https://example.com\"]]";
+        const AS: &str = "[[a_ href=\"https://example.com\"]]";
+        const HA: &str = "<a href=\"https://example.com\">";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (name, source, expected) in [
+            (
+                "i436-min-01-scored-anchor-oneline-div-scored",
+                format!("{AS}c[[/a]]\n[[div_]]d[[/div]]"),
+                format!("<p>{HA}c</a>[[div_]]d[[/div]]</p>"),
+            ),
+            (
+                "i436-var-01-scored-anchor-oneline-div-plain",
+                format!("{AS}c[[/a]]\n[[div]]d[[/div]]"),
+                format!("<p>{HA}c</a>[[div]]d[[/div]]</p>"),
+            ),
+            (
+                "i436-var-02-scored-anchor-blank-oneline-div",
+                format!("{AS}c[[/a]]\n\n[[div_]]d[[/div]]"),
+                format!("<p>{HA}c</a>[[div_]]d[[/div]]</p>"),
+            ),
+            (
+                "i436-ctrl-01-scored-anchor-multiline-div",
+                format!("{AS}c[[/a]]\n[[div_]]\nd\n[[/div]]"),
+                format!("{HA}c</a><div>d</div>"),
+            ),
+            (
+                "i438-min-01-span-nl-scored-anchor-lead-ws",
+                format!("[[span_]]a[[/span]]\n{AS}  x  [[/a]]"),
+                format!("<span>a</span>{HA}x</a>"),
+            ),
+            (
+                "i438-var-01-text-nl-scored-anchor-lead-ws",
+                format!("a\n{AS}  x  [[/a]]"),
+                format!("a{HA}x</a>"),
+            ),
+            (
+                "i438-ctrl-01-unscored-anchor-lead-ws",
+                format!("a{A}  x  [[/a]]"),
+                format!("<p>a {HA}x</a></p>"),
+            ),
+            (
+                "i439-min-01-scored-anchor-blank-tabview",
+                format!(
+                    "{AS}\nLink\n[[/a]]\n\n[[tabview]]\n[[tab T1]]\nBody\n[[/tab]]\n[[/tabview]]"
+                ),
+                format!(
+                    "<p>{HA}Link</a>[[tabview]]<br />\n[[tab T1]]<br />\nBody<br />\n[[/tab]]<br />\n[[/tabview]]</p>"
+                ),
+            ),
+        ] {
+            assert_eq!(render(&source), expected, "{name}");
+        }
+
+        let ctrl_tabview = render(&format!(
+            "{A}Link[[/a]]\n\n[[tabview]]\n[[tab T1]]\nBody\n[[/tab]]\n[[/tabview]]"
+        ));
+        assert!(
+            ctrl_tabview
+                .starts_with(&format!("<p>{HA}Link</a></p><div id=\"wiki-tabview-")),
+            "i439-ctrl-01-plain-anchor-blank-tabview: {ctrl_tabview:?}"
+        );
+        assert!(
+            ctrl_tabview.contains("class=\"yui-navset\""),
+            "i439-ctrl-01-plain-anchor-blank-tabview: {ctrl_tabview:?}"
+        );
     }
 }

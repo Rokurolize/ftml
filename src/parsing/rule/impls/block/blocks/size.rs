@@ -1295,4 +1295,37 @@ mod tests {
             assert_eq!(render_wikidot(source), expected, "{source:?}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr192_i435_and_refcorr108_ak089() {
+        for (name, source, expected) in [
+            (
+                "i435-min-01-a-span-size-ws-b",
+                "a\n[[span_]][[size 120%]]  [[/size]][[/span]]\nb",
+                "<p>a b</p>",
+            ),
+            (
+                "i435-min-02-div-span-size-ws-anchor",
+                "[[div_]]x[[/div]]\n[[span_]][[size 120%]]  [[/size]][[/span]]\n[[a_ href=\"https://example.com\"]]y[[/a]]",
+                "[[div_]]x[[/div]] <a href=\"https://example.com\">y</a>",
+            ),
+            (
+                "i435-var-01-unscored-span-size-ws",
+                "a[[span]][[size 120%]]  [[/size]][[/span]]b",
+                "<p>a b</p>",
+            ),
+            (
+                "i435-ctrl-01-standalone-span-size-ws",
+                "[[span_]][[size 120%]]  [[/size]][[/span]]",
+                "",
+            ),
+            (
+                "refcorr108::ak-089",
+                "[[size 120\x0b%]]x[[/size]]",
+                "<p>[[size 120%]]x[[/size]]</p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{name}");
+        }
+    }
 }

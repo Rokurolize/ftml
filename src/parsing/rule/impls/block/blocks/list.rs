@@ -9570,4 +9570,110 @@ Alpha
             assert_eq!(render(source), expected, "source: {source:?}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr189_explist_para_and_math_between_li() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // All 15 live-verified cases from conformance/refcorr189 (#424 & #427).
+        let math_eq = "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} a=b \\end{equation}</div>";
+        let ul_math_between =
+            format!("<ul>\n<li>A{math_eq}</li>\n<li>B</li>\n</ul><br />\n");
+        let ol_math_between =
+            format!("<ol>\n<li>A{math_eq}</li>\n<li>B</li>\n</ol><br />\n");
+        let ul_math_first = format!(
+            "<ul>\n<li style=\"list-style: none\">{math_eq}</li>\n<li>A</li>\n</ul><br />\n"
+        );
+
+        let cases: [(&str, &str, &str); 15] = [
+            (
+                "i424-live-witness-root-two-lines",
+                "line1\nline2\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "line1<br />\nline2<br />\n<ul>\n<li>a</li>\n</ul><br />\n",
+            ),
+            (
+                "i424-live-witness-after-heading",
+                "+ H\nline1\nline2\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "<h1 id=\"toc0\"><span>H</span></h1>\nline1<br />\nline2<br />\n<ul>\n<li>a</li>\n</ul><br />\n",
+            ),
+            (
+                "i424-var-two-lines-ol",
+                "line1\nline2\n[[ol]]\n[[li]]a[[/li]]\n[[/ol]]",
+                "line1<br />\nline2<br />\n<ol>\n<li>a</li>\n</ol><br />\n",
+            ),
+            (
+                "i424-var-three-lines-ul",
+                "line1\nline2\nline3\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "line1<br />\nline2<br />\nline3<br />\n<ul>\n<li>a</li>\n</ul><br />\n",
+            ),
+            (
+                "i424-var-one-line-after-heading",
+                "+ H\nlead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "<h1 id=\"toc0\"><span>H</span></h1>\nlead<br />\n<ul>\n<li>a</li>\n</ul><br />\n",
+            ),
+            (
+                "i424-var-before-heading",
+                "line1\nline2\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n+ H2",
+                "line1<br />\nline2<br />\n<ul>\n<li>a</li>\n</ul><br />\n<h1 id=\"toc0\"><span>H2</span></h1>",
+            ),
+            (
+                "ctrl-i424-blank-line-before-ul",
+                "line1\nline2\n\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "<p>line1<br />\nline2</p><ul>\n<li>a</li>\n</ul><br />\n",
+            ),
+            (
+                "ctrl-i424-followed-by-blank-prose",
+                "line1\nline2\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\nafter",
+                "<p>line1<br />\nline2<br /></p><ul>\n<li>a</li>\n</ul><br />\nafter",
+            ),
+            (
+                "ctrl-i424-followed-by-1nl-prose",
+                "line1\nline2\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\nafter",
+                "<p>line1<br />\nline2<br /></p><ul>\n<li>a</li>\n</ul>\nafter",
+            ),
+            (
+                "ctrl-i424-inside-div",
+                "[[div]]\nline1\nline2\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/div]]",
+                "<div><p>line1<br />\nline2<br /></p><ul>\n<li>a</li>\n</ul></div>",
+            ),
+            (
+                "ctrl-i424-inside-blockquote",
+                "> line1\n> line2\n> [[ul]]\n> [[li]]a[[/li]]\n> [[/ul]]",
+                "<blockquote>line1<br />\nline2<br />\n<ul>\n<li>a</li>\n</ul><br /></blockquote>",
+            ),
+            (
+                "i427-live-witness-ul-math-between-li",
+                "[[ul]]\n[[li]]A[[/li]]\n[[math]]\na=b\n[[/math]]\n[[li]]B[[/li]]\n[[/ul]]",
+                &ul_math_between,
+            ),
+            (
+                "i427-var-ol-math-between-li",
+                "[[ol]]\n[[li]]A[[/li]]\n[[math]]\na=b\n[[/math]]\n[[li]]B[[/li]]\n[[/ol]]",
+                &ol_math_between,
+            ),
+            (
+                "ctrl-i427-math-blank-before-next-li",
+                "[[ul]]\n[[li]]A[[/li]]\n[[math]]\na=b\n[[/math]]\n\n[[li]]B[[/li]]\n[[/ul]]",
+                &ul_math_between,
+            ),
+            (
+                "ctrl-i427-math-before-first-li",
+                "[[ul]]\n[[math]]\na=b\n[[/math]]\n[[li]]A[[/li]]\n[[/ul]]",
+                &ul_math_first,
+            ),
+        ];
+
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), expected, "refcorr189 case {id}");
+        }
+    }
 }

@@ -30,6 +30,7 @@
 //! that does not match the cached key recomputes with the original logic.
 
 use super::parser::RuleAttemptKey;
+use super::parser::block_pairs::WikidotBlockKind;
 use super::{ExtractedToken, Parser};
 use std::collections::{BTreeMap, HashMap};
 
@@ -237,6 +238,46 @@ fn find_forward_line_break(
     (found, scanned)
 }
 
+/// Returns `true` when `start` points to an attributed `[[div ...]]` head
+/// immediately preceded by `[[/div]]` and horizontal whitespace on the same
+/// line. In Wikidot PHP, `Divprefilter` collapses `[[/div]]\s*[[div` before
+/// `Url` runs, so `[[/div]] [[div class="x"]]b` must fall through from the
+/// simple unmatched-closer fast path to the divprefilter-aware link path
+/// (`href="/div]][[div"`, label `class="x"`).
+fn wikidot_stray_div_precedes_attributed_div_head(
+    source: &str,
+    start: usize,
+    close_bracket: usize,
+) -> bool {
+    let bytes = source.as_bytes();
+    let Some(rest) = bytes.get(start..) else {
+        return false;
+    };
+    if rest.len() < 6
+        || !rest.starts_with(b"[[")
+        || !rest[2..5].eq_ignore_ascii_case(b"div")
+        || !matches!(rest[5], b' ' | b'\t')
+    {
+        return false;
+    }
+    let mut prev = start;
+    while prev > 0 && matches!(bytes[prev - 1], b' ' | b'\t') {
+        prev -= 1;
+    }
+    if prev == start
+        || prev < "[[/div]]".len()
+        || !bytes[prev - "[[/div]]".len()..prev].eq_ignore_ascii_case(b"[[/div]]")
+    {
+        return false;
+    }
+    if close_bracket <= start + 6 || bytes.get(close_bracket + 1) != Some(&b']') {
+        return false;
+    }
+    let head_args = &bytes[start + 6..close_bracket];
+    !head_args.iter().any(|byte| matches!(*byte, b'\r' | b'\n'))
+        && !head_args.windows(3).any(|window| window == b"[[/")
+}
+
 /// The region an unmatched `[[/name]]` closer may claim as its single-link
 /// target runs to the closing bracket of the prospective single link: live's
 /// Url rule matches `[target label]` in one regex over the text earlier rules
@@ -322,13 +363,27 @@ impl<'r, 't> Parser<'r, 't> {
         source: &str,
         start: usize,
     ) -> Option<usize> {
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
-        let scan = &mut cache.unmatched_close_scan;
-        let (found, _scanned) =
-            find_forward(source, &mut scan.single_bracket, "]", start);
-        #[cfg(test)]
-        scan.add_visits(_scanned);
-        found
+        let found = {
+            let mut cache = self.shared_parse_store.memos.borrow_mut();
+            let scan = &mut cache.unmatched_close_scan;
+            let (found, _scanned) =
+                find_forward(source, &mut scan.single_bracket, "]", start);
+            #[cfg(test)]
+            scan.add_visits(_scanned);
+            found
+        }?;
+        // Do not let the simple unmatched-closer fast path swallow a paired
+        // `[[div]]` opener (refcorr52 vb01/vb03/vb08) or an attributed
+        // `[[div ...]]` opener after `[[/div]]` (refcorr51 s18).
+        if self.settings().layout.legacy()
+            && (self
+                .wikidot_block_pair_at_head_byte(start)
+                .is_some_and(|pair| pair.kind == WikidotBlockKind::Div)
+                || wikidot_stray_div_precedes_attributed_div_head(source, start, found))
+        {
+            return None;
+        }
+        Some(found)
     }
 
     pub(crate) fn cached_owner_opener_before(
@@ -858,6 +913,65 @@ mod tests {
         assert_eq!(
             render_body("[[div]] x [[/div]] label ]"),
             "<p>[[div]] x [[/div]] label ]</p>"
+        );
+    }
+
+    #[test]
+    fn stray_div_closer_yields_to_valid_multiline_div_and_attributed_div_prefilter() {
+        // refcorr52 vb01, vb03, vb08: stray `[[/div]]` before a paired multiline
+        // `[[div]]` stays literal instead of forming `[<a href="/div]]">[[div</a>]`.
+        assert_eq!(
+            render_body(
+                "PROBE-valid-div-boundary-matrix-vb01-exact-space-multiline\n\n[[/div]] [[div]]\nx\n[[/div]]"
+            ),
+            "<p>PROBE-valid-div-boundary-matrix-vb01-exact-space-multiline</p>\n[[/div]]\n<div><p>x</p></div>"
+        );
+        assert_eq!(
+            render_body(
+                "PROBE-valid-div-boundary-matrix-vb03-exact-twospace-multiline\n\n[[/div]]  [[div]]\nx\n[[/div]]"
+            ),
+            "<p>PROBE-valid-div-boundary-matrix-vb03-exact-twospace-multiline</p>\n[[/div]]\n<div><p>x</p></div>"
+        );
+        assert_eq!(
+            render_body(
+                "PROBE-valid-div-boundary-matrix-vb08-stray-valid-trailing-text\n\n[[/div]] [[div]]\nx\n[[/div]]\nafter"
+            ),
+            "<p>PROBE-valid-div-boundary-matrix-vb08-stray-valid-trailing-text</p>\n[[/div]]\n<div><p>x</p></div><br />\nafter"
+        );
+
+        // refcorr51 s18-attributed-open: `Divprefilter` collapses `[[/div]] [[div`
+        // so the fake local link splits at the attribute space.
+        assert_eq!(
+            render_body(
+                "PROBE-stray-matrix-b-s18-attributed-open\n\n[[/div]] [[div class=\"x\"]]b"
+            ),
+            "<p>PROBE-stray-matrix-b-s18-attributed-open</p><p>[<a href=\"/div]][[div\">class=&quot;x&quot;</a>]b</p>"
+        );
+
+        // Controls: bare unclosed div pairs remain literal collapsed text,
+        // non-div closers keep their own target, and no-space / newline
+        // boundaries remain unchanged.
+        assert_eq!(render_body("[[/div]] [[div]]b"), "<p>[[/div]][[div]]b</p>");
+        assert_eq!(render_body("[[/div]]  [[div]]b"), "<p>[[/div]][[div]]b</p>");
+        assert_eq!(
+            render_body("[[/div]] [[div]]a[[/div]]"),
+            "<p>[[/div]][[div]]a[[/div]]</p>"
+        );
+        assert_eq!(
+            render_body("[[/foo]] [[foo]]b"),
+            "<p>[<a href=\"/foo]]\">[[foo</a>]b</p>"
+        );
+        assert_eq!(
+            render_body("[[/div]][[div]]\nx\n[[/div]]"),
+            "[[/div]]\n<div><p>x</p></div>"
+        );
+        assert_eq!(
+            render_body("[[/div]]\n[[div]]\nx\n[[/div]]"),
+            "<p>[[/div]]</p><div><p>x</p></div>"
+        );
+        assert_eq!(
+            render_body("[[/span]] [[div class=\"x\"]]b"),
+            "<p>[<a href=\"/span]]\">[[div class=&quot;x&quot;</a>]b</p>"
         );
     }
 }

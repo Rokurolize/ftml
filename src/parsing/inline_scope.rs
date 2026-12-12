@@ -7770,13 +7770,15 @@ fn lower_sequence<'t>(
                     matches!(source.peek(), Some(Element::Text(text)) if text == " ");
                 if leading_space {
                     source.next();
-                    hoist_span_leading_space(
-                        at_start,
-                        &mut output,
-                        &mut run,
-                        active,
-                        &mut last_run_outer_scope,
-                    );
+                    if !scored {
+                        hoist_span_leading_space(
+                            at_start,
+                            &mut output,
+                            &mut run,
+                            active,
+                            &mut last_run_outer_scope,
+                        );
+                    }
                 }
                 active.push(
                     ScopeKind::Span,

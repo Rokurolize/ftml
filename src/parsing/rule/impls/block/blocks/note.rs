@@ -60,6 +60,37 @@ fn wikidot_bare_note_head_trailing_break(
     trailing > 0 && matches!(after_head.as_bytes().get(trailing), Some(b'\n' | b'\r'))
 }
 
+fn wikidot_note_head_eaten_by_scored_anchor(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let Some(rest) = parser.full_text().inner().get(opener_start..) else {
+        return false;
+    };
+    let Some(head) = rest.get(.."[[note]]".len()) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case("[[note]]") {
+        return false;
+    }
+    let after_head = &rest["[[note]]".len()..];
+    let Some(after_nl) = after_head
+        .strip_prefix("\r\n")
+        .or_else(|| after_head.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let Some(prefix) = after_nl.get(..5) else {
+        return false;
+    };
+    if !prefix[..4].eq_ignore_ascii_case("[[a_")
+        || !matches!(prefix.as_bytes()[4], b']' | b' ' | b'\t')
+    {
+        return false;
+    }
+    after_nl.to_ascii_lowercase().contains("[[/a]]")
+}
+
 fn wikidot_crossed_note_no_li_list(
     source: &str,
     body_start_byte: usize,
@@ -144,7 +175,8 @@ fn parse_note_block<'r, 't>(
 
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
-        && wikidot_bare_note_head_trailing_break(parser, opener_start)
+        && (wikidot_bare_note_head_trailing_break(parser, opener_start)
+            || wikidot_note_head_eaten_by_scored_anchor(parser, opener_start))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

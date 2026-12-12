@@ -2122,6 +2122,12 @@ fn try_consume_fn<'r, 't>(
             }
         }
         swallow_wikidot_mid_list_table_tail(parser)?;
+        if parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
+            && parser.native_blockquote_depth().is_none()
+            && parser.current().token == Token::ParagraphBreak
+        {
+            parser.step()?;
+        }
     }
     if !preserve_break {
         return Ok(success);

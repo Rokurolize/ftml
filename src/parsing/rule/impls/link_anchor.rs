@@ -19,7 +19,9 @@
  */
 
 use super::RULE_COMMENT;
-use super::link_single::single_link_raw_forbids_link;
+use super::link_single::{
+    collapse_wikidot_described_label_whitespace, single_link_raw_forbids_link,
+};
 use super::prelude::*;
 use crate::id_prefix::isolate_ids;
 use crate::parsing::ParseSuccess;
@@ -157,7 +159,9 @@ where
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let label = if parser.settings().layout.legacy() {
-        trim_wikidot_ascii_cow(discard_wikidot_controls(label))
+        collapse_wikidot_described_label_whitespace(trim_wikidot_ascii_cow(
+            discard_wikidot_controls(label),
+        ))
     } else {
         trim_cow(label)
     };
@@ -461,5 +465,45 @@ mod tests {
             render("[#anchor pre [[span]]x[[/span]] post]"),
             "<p>[#anchor pre <span>x</span> post]</p>",
         );
+    }
+
+    #[test]
+    fn wikidot_anchor_link_labels_collapse_ascii_whitespace_runs() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut source = source.to_owned();
+            crate::preprocess(&mut source);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "nexus-double-space",
+                "[#atlantic-city Nx-36 |  USA]",
+                r##"<p><a href="#atlantic-city">Nx-36 | USA</a></p>"##,
+            ),
+            (
+                "triple-space",
+                "[#x a   b]",
+                r##"<p><a href="#x">a b</a></p>"##,
+            ),
+            (
+                "tab-separator",
+                "[#x a	b]",
+                r##"<p><a href="#x">a b</a></p>"##,
+            ),
+            (
+                "new-tab-anchor-double-space",
+                "[*#x a  b]",
+                r##"<p><a href="#x" target="_blank">a b</a></p>"##,
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), expected, "case {case_id}");
+        }
     }
 }

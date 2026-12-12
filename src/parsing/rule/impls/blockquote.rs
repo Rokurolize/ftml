@@ -3712,11 +3712,19 @@ fn demote_indented_list_row(row: &mut NativeQuoteRow<'_>) {
     };
     let trimmed = source_line.trim_start_matches([' ', '\t']);
     let marker = trimmed.find([' ', '\t']).map(|start| {
-        let rest = &trimmed[start..];
-        let end = rest
-            .find(|c: char| !matches!(c, ' ' | '\t'))
-            .map_or(rest.len(), |offset| start + offset);
-        &trimmed[..end]
+        if trimmed.as_bytes().get(start) == Some(&b' ')
+            && trimmed
+                .as_bytes()
+                .get(start + 1)
+                .is_none_or(|byte| !matches!(byte, b' ' | b'\t'))
+        {
+            std::borrow::Cow::Borrowed(&trimmed[..start + 1])
+        } else {
+            let mut normalized = String::with_capacity(start + 1);
+            normalized.push_str(&trimmed[..start]);
+            normalized.push(' ');
+            std::borrow::Cow::Owned(normalized)
+        }
     });
     let mut taken = std::mem::take(&mut row.elements);
     let item_elements = match taken.as_slice() {
@@ -3748,7 +3756,7 @@ fn demote_indented_list_row(row: &mut NativeQuoteRow<'_>) {
                 .any(|element| matches!(element, Element::List { .. }))
         {
             let paragraph_safe = item_elements.iter().all(Element::paragraph_safe);
-            let mut demoted = vec![Element::Text(std::borrow::Cow::Borrowed(marker))];
+            let mut demoted = vec![Element::Text(marker)];
             demoted.append(&mut item_elements);
             demoted.push(Element::LineBreak);
             row.elements = demoted;
@@ -6076,6 +6084,46 @@ mod tests {
 
         for (case_id, input, expected) in cases {
             assert_eq!(render(input), *expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_demoted_indented_list_marker_collapses_whitespace_runs() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut source = source.to_owned();
+            crate::preprocess(&mut source);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "ak-065-numbered-double-space",
+                ">  #  ##red|1##",
+                r#"<blockquote><p># <span style="color: red">1</span></p></blockquote>"#,
+            ),
+            (
+                "numbered-triple-space",
+                ">  #   x",
+                "<blockquote><p># x</p></blockquote>",
+            ),
+            (
+                "numbered-tab",
+                ">  #	##red|1##",
+                r#"<blockquote><p># <span style="color: red">1</span></p></blockquote>"#,
+            ),
+            (
+                "bullet-double-space",
+                ">  *  ##red|1##",
+                r#"<blockquote><p>* <span style="color: red">1</span></p></blockquote>"#,
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), expected, "case {case_id}");
         }
     }
 }

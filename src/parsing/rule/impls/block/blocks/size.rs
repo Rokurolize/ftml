@@ -602,6 +602,23 @@ fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<
     Elements::Multiple(elements)
 }
 
+fn wikidot_steps_to_scored_explicit_list<'r: 't, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<usize> {
+    let mut probe = parser.clone();
+    let mut steps = 0usize;
+    if probe.current().token == Token::Whitespace {
+        probe.step().ok()?;
+        steps += 1;
+    }
+    if probe.current().token == Token::LineBreak && probe.current().slice != "\\" {
+        probe.step().ok()?;
+        steps += 1;
+    }
+    crate::parsing::consume::wikidot_scored_explicit_list_at_current(&probe)
+        .then_some(steps)
+}
+
 fn wikidot_blank_separated_from_explicit_list(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -768,6 +785,20 @@ fn parse_fn<'r, 't>(
             success.paragraph_split = Some(vec![
                 (1, true, ParagraphSplitKind::Paragraph),
                 (1, true, ParagraphSplitKind::Paragraph),
+            ]);
+            return Ok(success);
+        }
+        if !parser.in_footnote()
+            && let Some(steps) = wikidot_steps_to_scored_explicit_list(parser)
+        {
+            for _ in 0..steps {
+                parser.step()?;
+            }
+            let mut success =
+                ParseSuccess::new(Elements::Single(size_open), Vec::new(), true);
+            success.paragraph_split = Some(vec![
+                (1, true, ParagraphSplitKind::Paragraph),
+                (0, true, ParagraphSplitKind::Paragraph),
             ]);
             return Ok(success);
         }
@@ -1323,6 +1354,49 @@ mod tests {
                 "refcorr108::ak-089",
                 "[[size 120\x0b%]]x[[/size]]",
                 "<p>[[size 120%]]x[[/size]]</p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr206_i478_size_scored_explicit_list() {
+        for (name, source, expected) in [
+            (
+                "i478-witness",
+                "[[size 120%]]\n[[ul_]]\n[[li]]one[[/li]]\n[[/ul]]\n[[/size]]",
+                "<ul>\n<li><span style=\"font-size:120%;\">one</span></li>\n</ul>",
+            ),
+            (
+                "i478-var-ol-scored",
+                "[[size 120%]]\n[[ol_]]\n[[li]]one[[/li]]\n[[li]]two[[/li]]\n[[/ol]]\n[[/size]]",
+                "<ol>\n<li><span style=\"font-size:120%;\">one</span></li>\n<li><span style=\"font-size:120%;\">two</span></li>\n</ol>",
+            ),
+            (
+                "i478-ctrl-blank-line",
+                "[[size 120%]]\n\n[[ul_]]\n[[li]]one[[/li]]\n[[/ul]]\n[[/size]]",
+                "<ul>\n<li><span style=\"font-size:120%;\">one</span></li>\n</ul>",
+            ),
+            (
+                "i478-ctrl-unscored-ul",
+                "[[size 120%]]\n[[ul]]\n[[li]]one[[/li]]\n[[/ul]]\n[[/size]]",
+                "<p><span style=\"font-size:120%;\"><br /></span></p><ul>\n<li><span style=\"font-size:120%;\">one</span></li>\n</ul>",
+            ),
+            (
+                "i478-var-same-line",
+                "[[size 120%]][[ul_]]\n[[li]]one[[/li]]\n[[/ul]]\n[[/size]]",
+                "<ul>\n<li><span style=\"font-size:120%;\">one</span></li>\n</ul>",
+            ),
+            (
+                "i478-var-trailing-space",
+                "[[size 120%]] \n[[ul_]]\n[[li]]one[[/li]]\n[[/ul]]\n[[/size]]",
+                "<ul>\n<li><span style=\"font-size:120%;\">one</span></li>\n</ul>",
+            ),
+            (
+                "i478-ctrl-unclosed-scored-ul",
+                "[[size 120%]]\n[[ul_]]\n[[li]]one[[/li]]\n[[/size]]",
+                "<p><span style=\"font-size:120%;\"><br />\n[[ul_]]<br />\n[[li]]one[[/li]]<br /></span></p>",
             ),
         ] {
             assert_eq!(render_wikidot(source), expected, "{name}");

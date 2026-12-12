@@ -323,6 +323,82 @@ fn wikidot_anchor_closer_end(source: &str, pos: usize) -> Option<usize> {
         .then_some(pos + 6)
 }
 
+fn wikidot_span_contains_block_opener(span: &str) -> bool {
+    let mut pos = 0usize;
+    while let Some(rel) = span[pos..].find("[[") {
+        let after = &span[pos + rel + 2..];
+        let lower_len = after.len().min(16);
+        let head = after[..lower_len].to_ascii_lowercase();
+        for name in [
+            "table",
+            "div",
+            "ul",
+            "ol",
+            "collapsible",
+            "note",
+            "tabview",
+            "code",
+            "html",
+        ] {
+            if let Some(rest) = head.strip_prefix(name)
+                && rest.as_bytes().first().is_none_or(|b| {
+                    matches!(b, b'_' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+                })
+            {
+                return true;
+            }
+        }
+        pos += rel + 2;
+    }
+    false
+}
+
+fn wikidot_nested_scored_inner_anchor_ends_at_eof(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+    body_start: usize,
+) -> bool {
+    let depth_before = crate::parsing::parser::wikidot_anchor_block_open_depth_before(
+        parser,
+        opener_start,
+    );
+    if depth_before == 0 {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let line_start = source[..opener_start].rfind('\n').map_or(0, |idx| idx + 1);
+    let line_prefix = &source[line_start..opener_start];
+    let gt_count = line_prefix.bytes().take_while(|&b| b == b'>').count();
+    if gt_count > 0 && line_prefix.as_bytes().get(gt_count) == Some(&b' ') {
+        return false;
+    }
+    let needed_closers = depth_before + 1;
+    let mut closers_seen = 0usize;
+    let mut pos = body_start;
+    let bytes = source.as_bytes();
+    while pos + 6 <= source.len() {
+        if bytes[pos] == b'[' && !parser.wikidot_anchor_shielded_region_contains(pos) {
+            if wikidot_anchor_opener_end(source, pos).is_some() {
+                return false;
+            }
+            if let Some(close_end) = wikidot_anchor_closer_end(source, pos) {
+                closers_seen += 1;
+                pos = close_end;
+                if closers_seen == needed_closers {
+                    let span = &source[body_start..pos];
+                    if wikidot_span_contains_block_opener(span) {
+                        return false;
+                    }
+                    return source[pos..].bytes().all(|b| matches!(b, b'\n' | b'\r'));
+                }
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    false
+}
+
 fn wikidot_anchor_at_block_start(prefix: &str) -> bool {
     if prefix.trim_matches('\n').is_empty() || prefix.ends_with("\n\n") {
         return true;
@@ -607,6 +683,12 @@ fn parse_fn<'r, 't>(
         let mut attributes = attributes;
         let after_explicit_list =
             flag_score && wikidot_immediately_after_explicit_list(parser, opener_start);
+        let nested_scored_eof = flag_score
+            && wikidot_nested_scored_inner_anchor_ends_at_eof(
+                parser,
+                opener_start,
+                body_source_start,
+            );
         if flag_score {
             attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, cow!(""));
             if after_explicit_list {
@@ -644,6 +726,9 @@ fn parse_fn<'r, 't>(
         });
         if fused_surplus {
             parser.clear_fused_name_residual();
+        }
+        if nested_scored_eof {
+            parser.mark_wikidot_bare_div_literal();
         }
         parser.enter_wikidot_anchor_body();
         let anchor =
@@ -1235,7 +1320,7 @@ mod tests {
         );
         assert_eq!(
             render(r#"[[a href="/1"]]a [[a_ href="/2"]]b[[/a]] c[[/a]]"#),
-            r#"<p><a href="/1">a</a> <a href="/2">b</a> c</p>"#,
+            r#"<a href="/1">a</a> <a href="/2">b</a> c"#,
         );
     }
 
@@ -2050,5 +2135,76 @@ mod tests {
                  <p>L-MC4-UNKNOWN-CLOSE-INSIDE</p><p>[[a href=&quot;/target&quot;]]before</p>{err}<p>trailing text</p>"
             )
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr188_nested_scored_anchor_trailing_ws() {
+        const A1: &str = r#"[[a href="http://example.com/1"]]"#;
+        const A1S: &str = r#"[[a_ href="http://example.com/1"]]"#;
+        const A2: &str = r#"[[a href="http://example.com/2"]]"#;
+        const A2S: &str = r#"[[a_ href="http://example.com/2"]]"#;
+        const H12: &str = r#"<a href="http://example.com/1">outer</a> <a href="http://example.com/2">inner</a>"#;
+        let cases = [
+            (
+                "i422-min-03-single-line-trail-space",
+                format!("{A1}outer {A2S}inner[[/a]] between [[/a]]after"),
+                format!("<p>{H12} betweenafter</p>"),
+            ),
+            (
+                "i422-min-02-newline-after-outer-close",
+                format!("{A1}outer {A2S}inner[[/a]] between [[/a]]\nafter"),
+                format!("<p>{H12} betweenafter</p>"),
+            ),
+            (
+                "i422-min-01-size-after-newline",
+                format!(
+                    "{A1}outer {A2S}inner[[/a]] between [[/a]]\n[[size 80%]]s[[/size]]"
+                ),
+                format!(r#"<p>{H12} between<span style="font-size:80%;">s</span></p>"#),
+            ),
+            (
+                "i422-var-01-tabs-spaces-before-close",
+                format!("{A1}outer {A2S}inner[[/a]] between \t [[/a]]after"),
+                format!("<p>{H12} betweenafter</p>"),
+            ),
+            (
+                "i422-var-02-only-horiz-ws-between-closes",
+                format!("{A1}outer {A2S}inner[[/a]]   [[/a]]after"),
+                format!("<p>{H12}after</p>"),
+            ),
+            (
+                "i422-var-03-newline-then-spaces-before-close",
+                format!("{A1}outer {A2S}inner[[/a]] between\n  [[/a]]after"),
+                format!("<p>{H12} betweenafter</p>"),
+            ),
+            (
+                "i422-var-04-both-outer-inner-scored",
+                format!("{A1S}outer {A2S}inner[[/a]] between [[/a]]after"),
+                format!("<p>{H12} betweenafter</p>"),
+            ),
+            (
+                "i422-ctrl-01-space-after-outer-close",
+                format!("{A1}outer {A2S}inner[[/a]] between [[/a]] after"),
+                format!("<p>{H12} between after</p>"),
+            ),
+            (
+                "i422-ctrl-02-trail-space-at-eof",
+                format!("{A1}outer {A2S}inner[[/a]] between [[/a]]"),
+                format!("{H12} between"),
+            ),
+            (
+                "i422-ctrl-03-both-unscored-nested",
+                format!("{A1}outer {A2}inner[[/a]] between [[/a]]after"),
+                format!("<p>{H12} between after</p>"),
+            ),
+            (
+                "i422-ctrl-04-outer-scored-inner-unscored",
+                format!("{A1S}outer {A2}inner[[/a]] between [[/a]]after"),
+                format!("<p>{H12} between after</p>"),
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(&source), expected, "{name}");
+        }
     }
 }

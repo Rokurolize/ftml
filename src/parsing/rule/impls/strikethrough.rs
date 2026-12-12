@@ -40,10 +40,49 @@ pub const RULE_STRIKETHROUGH_TILDE: Rule = Rule {
 
 fn double_dash_crosses_paragraph_break(parser: &Parser<'_, '_>) -> bool {
     let mut pending_break = false;
-    for token in parser.remaining().iter() {
+    let tokens = parser.remaining();
+    let legacy = parser.settings().layout.legacy();
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = &tokens[index];
         match token.token {
             Token::DoubleDash | Token::InputEnd => return false,
             Token::ParagraphBreak if parser.in_native_blockquote_line() => return true,
+            Token::LeftBlockEnd
+                if legacy && block_name_at(tokens, index).eq_ignore_ascii_case("li") =>
+            {
+                let mut j = index + 1;
+                while j < tokens.len()
+                    && !matches!(
+                        tokens[j].token,
+                        Token::RightBlock
+                            | Token::LineBreak
+                            | Token::ParagraphBreak
+                            | Token::InputEnd
+                    )
+                {
+                    j += 1;
+                }
+                if tokens.get(j).is_some_and(|t| t.token == Token::RightBlock) {
+                    let mut k = j + 1;
+                    let mut saw_nl = false;
+                    while k < tokens.len() {
+                        match tokens[k].token {
+                            Token::Whitespace => k += 1,
+                            Token::ParagraphBreak => return true,
+                            Token::LineBreak => {
+                                if saw_nl {
+                                    return true;
+                                }
+                                saw_nl = true;
+                                k += 1;
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+                pending_break = false;
+            }
             Token::LineBreak => {
                 if pending_break {
                     return true;
@@ -53,6 +92,7 @@ fn double_dash_crosses_paragraph_break(parser: &Parser<'_, '_>) -> bool {
             Token::Quote | Token::Whitespace => {}
             _ => pending_break = false,
         }
+        index += 1;
     }
     false
 }

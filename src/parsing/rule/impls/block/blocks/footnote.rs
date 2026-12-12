@@ -542,6 +542,7 @@ fn unwrap_wikidot_scored_inline_blank_paragraphs<'t>(
         let prev_is_inline_block = matches!(
             &elements[index - 1],
             Element::Anchor { .. }
+                | Element::List { .. }
                 | Element::Partial(
                     PartialElement::InlineSpanClose(_)
                         | PartialElement::InlineAnchorClose(_)
@@ -603,7 +604,10 @@ fn count_leading_scored_closer_collapsed_blanks(body: &str) -> usize {
                 if closer_collapsed {
                     closer_count += 1;
                 }
-                if !closer_collapsed && !opener_collapsed {
+                if !closer_collapsed
+                    && !opener_collapsed
+                    && !wikidot_blank_inside_explicit_list(before, after)
+                {
                     break;
                 }
                 i = end;
@@ -615,6 +619,38 @@ fn count_leading_scored_closer_collapsed_blanks(body: &str) -> usize {
     closer_count
 }
 
+fn wikidot_blank_inside_explicit_list(before: &str, after: &str) -> bool {
+    let after_lower = after.to_ascii_lowercase();
+    if !after_lower.contains("[[/ul]]") && !after_lower.contains("[[/ol]]") {
+        return false;
+    }
+    let lower = before.to_ascii_lowercase();
+    let mut depth = 0usize;
+    let mut pos = 0usize;
+    while pos < lower.len() {
+        let rest = &lower[pos..];
+        if rest.starts_with("[[/ul]]") || rest.starts_with("[[/ol]]") {
+            depth = depth.saturating_sub(1);
+            pos += 7;
+            continue;
+        }
+        if rest.starts_with("[[ul") || rest.starts_with("[[ol") {
+            let after_name = &rest[4..];
+            let tail = after_name.strip_prefix('_').unwrap_or(after_name);
+            if (tail.starts_with("]]")
+                || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+                && let Some(end_bracket) = tail.find("]]")
+            {
+                depth += 1;
+                pos += 4 + (after_name.len() - tail.len()) + end_bracket + 2;
+                continue;
+            }
+        }
+        pos += rest.chars().next().map_or(1, char::len_utf8);
+    }
+    depth > 0
+}
+
 fn wikidot_ends_with_closed_scored_inline(before: &str) -> bool {
     let trimmed = before.trim_end_matches([' ', '\t']);
     let lower = trimmed.to_ascii_lowercase();
@@ -622,6 +658,10 @@ fn wikidot_ends_with_closed_scored_inline(before: &str) -> bool {
         "span"
     } else if lower.ends_with("[[/a]]") {
         "a"
+    } else if lower.ends_with("[[/ul]]") {
+        "ul"
+    } else if lower.ends_with("[[/ol]]") {
+        "ol"
     } else {
         return false;
     };
@@ -2064,6 +2104,18 @@ fn parse_footnote_block<'r, 't>(
         );
     let empty_mid_doc_after_block = empty_mid_doc_trailing_ws
         && wikidot_footnote_block_preceded_by_block_line(parser, opener_start);
+    let empty_bof_trailing_ws_break = if trailing_ws_newline
+        && !inline_prefix
+        && parser.full_text().inner()[..opener_start]
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+        && parser.footnote_count() == 0
+        && !wikidot_source_has_footnote_after(parser.full_text().inner(), opener_start)
+    {
+        wikidot_empty_bof_footnoteblock_trailing_ws_break(parser, opener_start)
+    } else {
+        None
+    };
 
     parser.set_footnote_block();
 
@@ -2087,6 +2139,8 @@ fn parse_footnote_block<'r, 't>(
                 }
                 ok!(true; output)
             }
+        } else if let Some(paragraph_safe) = empty_bof_trailing_ws_break {
+            ok!(paragraph_safe; vec![element, Element::LineBreak])
         } else {
             ok!(inline_prose; element)
         }
@@ -2264,6 +2318,46 @@ fn wikidot_footnote_block_trailing_ws_followed_by_blank_or_heading(
         }
     }
     false
+}
+
+fn wikidot_empty_bof_footnoteblock_trailing_ws_break(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> Option<bool> {
+    if wikidot_footnote_block_trailing_ws_followed_by_blank_or_heading(
+        parser,
+        opener_start,
+    ) {
+        return None;
+    }
+    let source = parser.full_text().inner();
+    let rel_end = source[opener_start..].find("]]")?;
+    let after = &source[opener_start + rel_end + 2..];
+    let rest = after.trim_start_matches([' ', '\t']);
+    let after_nl = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))?;
+    let trimmed_all = after_nl.trim_start_matches([' ', '\t', '\r', '\n']);
+    let lower = trimmed_all.to_ascii_lowercase();
+    if (lower.starts_with("[[ul_") || lower.starts_with("[[ol_"))
+        && let Some(tail) = lower.get(5..)
+        && (tail.starts_with("]]")
+            || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+    {
+        return None;
+    }
+    let next_line_end = after_nl.find('\n').unwrap_or(after_nl.len());
+    let next_lower = after_nl[..next_line_end]
+        .trim_matches([' ', '\t', '\r'])
+        .to_ascii_lowercase();
+    if (next_lower.starts_with("[[ul") || next_lower.starts_with("[[ol"))
+        && let Some(tail) = next_lower.get(4..)
+        && (tail.starts_with("]]")
+            || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+    {
+        return Some(false);
+    }
+    Some(true)
 }
 
 fn wikidot_footnote_block_preceded_by_block_line(

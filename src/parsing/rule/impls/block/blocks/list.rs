@@ -1743,14 +1743,24 @@ fn parse_list_block_impl<'r, 't>(
         && wikidot_after_scored_close_has_blank_pipe(
             parser.full_text().inner().get(list_end..).unwrap_or(""),
         );
+    let scored_trailing_footnote_blank = wikidot
+        && flag_score
+        && parser.in_footnote()
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_size_body()
+        && wikidot_after_scored_close_has_footnote_blank_content(
+            parser.full_text().inner().get(list_end..).unwrap_or(""),
+        );
     if wikidot
         && flag_score
         && !scored_trailing_space_blank
         && !scored_trailing_prose
         && !scored_trailing_pipe_blank
+        && !scored_trailing_footnote_blank
         && !preserved_math_tail_paragraph
         && !parser.body_end_boundary_accepts("note")
         && !parser.body_end_boundary_accepts("collapsible")
+        && !parser.in_wikidot_advanced_table_cell_body()
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_size_body()
     {
@@ -2817,6 +2827,7 @@ fn wikidot_assemble_blank_runs(
     let mut combined = Vec::new();
     for (index, mut run) in runs.into_iter().enumerate() {
         if (index == 0 && first_bare) || (index == last && last_bare) {
+            neutralize_wikidot_unmatched_double_dash(&mut run);
             wikidot_push_bare_mid_run(&mut combined, &mut run);
         } else {
             push_wikidot_mid_list_paragraph(&mut combined, &mut run);
@@ -4878,7 +4889,11 @@ fn parse_list_item<'r, 't>(
             }) || (!in_scored_list
                 && !parser.wikidot_flat_pair_open_at(body_start)
                 && wikidot_remainder_after_list_close(remainder)
-                    .is_some_and(wikidot_after_scored_close_has_blank_pipe));
+                    .is_some_and(wikidot_after_scored_close_has_blank_pipe))
+                || (parser.in_footnote()
+                    && !parser.wikidot_flat_pair_open_at(body_start)
+                    && wikidot_remainder_after_list_close(remainder)
+                        .is_some_and(wikidot_after_list_close_is_footnote_end));
         let last_run_is_doc_final =
             (!enclosing_block || doc_final_follower) && chunk_is_doc_final;
         // A nested item's chunk ends at its own enclosing list close:
@@ -4907,6 +4922,7 @@ fn parse_list_item<'r, 't>(
                     .peek_wikidot_quote_boundary_quoted_li_close(),
                 leading_space_break,
                 in_scored_list,
+                in_footnote: parser.in_footnote(),
                 in_span: parser.in_wikidot_span_body(),
                 in_size: parser.in_wikidot_size_body(),
                 wrap_last_inline_segment: parser.full_text().inner()
@@ -4922,6 +4938,7 @@ fn parse_list_item<'r, 't>(
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
                     || parser.body_end_boundary_accepts("collapsible")
+                    || parser.in_wikidot_advanced_table_cell_body()
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
                     || wikidot_li_has_trailing_blank_line_content(
@@ -4937,6 +4954,7 @@ fn parse_list_item<'r, 't>(
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
                     || parser.body_end_boundary_accepts("collapsible")
+                    || parser.in_wikidot_advanced_table_cell_body()
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
                     || wikidot_li_has_trailing_blank_line_content(
@@ -6651,6 +6669,7 @@ struct LiSegmentFlags {
     quoted_li_close_hoisted: bool,
     leading_space_break: bool,
     in_scored_list: bool,
+    in_footnote: bool,
     in_span: bool,
     in_size: bool,
     wrap_last_inline_segment: bool,
@@ -6766,21 +6785,57 @@ fn wikidot_li_has_trailing_blank_line_content(
         if !wikidot_has_blank_line_then_content(after_close) {
             return false;
         }
-        if !in_scored_list {
-            let rest = after_close.trim_start_matches([' ', '\t']);
-            if let Some(rest) = rest
-                .strip_prefix("\r\n")
-                .or_else(|| rest.strip_prefix('\n'))
-            {
-                for line in rest.split('\n') {
-                    let trimmed = line.trim_matches([' ', '\t', '\r']);
-                    if !trimmed.is_empty() {
-                        return !trimmed.starts_with("||");
+        let rest = after_close.trim_start_matches([' ', '\t']);
+        if let Some(rest) = rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix('\n'))
+        {
+            for line in rest.split('\n') {
+                let trimmed = line.trim_matches([' ', '\t', '\r']);
+                if !trimmed.is_empty() {
+                    if trimmed
+                        .get(..13)
+                        .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"))
+                    {
+                        return false;
                     }
+                    if !in_scored_list && trimmed.starts_with("||") {
+                        return false;
+                    }
+                    return true;
                 }
             }
         }
         return true;
+    }
+    false
+}
+
+fn wikidot_after_list_close_is_footnote_end(after_close: &str) -> bool {
+    after_close
+        .trim_start_matches([' ', '\t', '\r', '\n'])
+        .get(..13)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/footnote]]"))
+}
+
+fn wikidot_after_scored_close_has_footnote_blank_content(after_close: &str) -> bool {
+    if !wikidot_has_blank_line_then_content(after_close) {
+        return false;
+    }
+    let rest = after_close.trim_start_matches([' ', '\t']);
+    let Some(rest) = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    for line in rest.split('\n') {
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        if !trimmed.is_empty() {
+            return !trimmed
+                .get(..13)
+                .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"));
+        }
     }
     false
 }
@@ -7059,7 +7114,9 @@ fn assemble_wikidot_li_segments<'t>(
     });
     let collapse_root_last_inline = !flags.wrap_last_inline_segment
         && doc_final.literal
-        && (body_before_close.ends_with('\n') || first_has_inline_formatting);
+        && (body_before_close.ends_with('\n')
+            || first_has_inline_formatting
+            || flags.in_footnote);
     let last_plain_run_is_paragraph = matches!(
         kept.as_slice(),
         [.., penultimate, last]
@@ -7740,6 +7797,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     .peek_wikidot_quote_boundary_quoted_li_close(),
                 leading_space_break: false,
                 in_scored_list,
+                in_footnote: parser.in_footnote(),
                 in_span: parser.in_wikidot_span_body(),
                 in_size: parser.in_wikidot_size_body(),
                 wrap_last_inline_segment: parser.full_text().inner()
@@ -7755,6 +7813,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
                     || parser.body_end_boundary_accepts("collapsible")
+                    || parser.in_wikidot_advanced_table_cell_body()
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
                     || wikidot_li_has_trailing_blank_line_content(
@@ -7770,6 +7829,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
                     || parser.body_end_boundary_accepts("collapsible")
+                    || parser.in_wikidot_advanced_table_cell_body()
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
                     || wikidot_li_has_trailing_blank_line_content(
@@ -10723,5 +10783,113 @@ Alpha
         for &(id, source, expected) in cases {
             assert_eq!(render_wikidot(source), expected, "case {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr211_parity() {
+        const FN_REF: &str = "<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>";
+        const FN_HEAD: &str = "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.";
+        let fn_wrap =
+            |body: &str| format!("<p>x{FN_REF}</p>{FN_HEAD}\n{body}</div></div>");
+        let lead_fn = |mid: &str| format!("Lead{FN_REF}{mid}{FN_HEAD} f</div></div>");
+
+        let cases: &[(&str, &str, String)] = &[
+            (
+                "i499-witness-ol-scored",
+                "x[[footnote]]\n[[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n[[/footnote]]",
+                fn_wrap("<ol>\n<li>ab</li>\n</ol>"),
+            ),
+            (
+                "i499-var-ul-unscored",
+                "x[[footnote]]\n[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[/footnote]]",
+                fn_wrap("<ul>\n<li>ab</li>\n</ul><br />\n"),
+            ),
+            (
+                "i499-var-ol-scored-multi-blank",
+                "x[[footnote]]\n[[ol_]]\n[[li]]a\n\nb\n\nc[[/li]]\n[[/ol]]\n[[/footnote]]",
+                fn_wrap("<ol>\n<li>a\n<p>b</p>\nc</li>\n</ol>"),
+            ),
+            (
+                "i499-ctrl-footnote-para-after-list",
+                "x[[footnote]]\n[[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n\ntail\n[[/footnote]]",
+                fn_wrap("<ol>\n<li>a\n<p>b</p>\n</li>\n</ol>\ntail"),
+            ),
+            (
+                "i500-witness-bof-spaces-ul",
+                "[[footnoteblock]]   \n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "<br />\n<ul>\n<li>a</li>\n</ul><br />\n".to_string(),
+            ),
+            (
+                "i500-var-bof-tab-ol",
+                "[[footnoteblock]]\t\n[[ol]]\n[[li]]a[[/li]]\n[[/ol]]",
+                "<br />\n<ol>\n<li>a</li>\n</ol><br />\n".to_string(),
+            ),
+            (
+                "i500-var-bof-spaces-ul-scored",
+                "[[footnoteblock]]   \n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "<ul>\n<li>a</li>\n</ul>".to_string(),
+            ),
+            (
+                "i500-ctrl-bof-nospace-ul",
+                "[[footnoteblock]]\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]",
+                "<ul>\n<li>a</li>\n</ul><br />\n".to_string(),
+            ),
+            (
+                "i500-ctrl-bof-spaces-para",
+                "[[footnoteblock]]   \nhello",
+                "<p><br />\nhello</p>".to_string(),
+            ),
+            (
+                "i501-witness-footnote-ul-scored",
+                "Lead[[footnote]]f[[/footnote]]\n[[ul_]]\n[[li]]item[[/li]]\n[[/ul]]",
+                lead_fn("<ul>\n<li>item</li>\n</ul>"),
+            ),
+            (
+                "i501-var-footnote-ol-scored",
+                "Lead[[footnote]]f[[/footnote]]\n[[ol_]]\n[[li]]item[[/li]]\n[[/ol]]",
+                lead_fn("<ol>\n<li>item</li>\n</ol>"),
+            ),
+            (
+                "i501-ctrl-footnote-ul-unscored",
+                "Lead[[footnote]]f[[/footnote]]\n[[ul]]\n[[li]]item[[/li]]\n[[/ul]]",
+                lead_fn("<br />\n<ul>\n<li>item</li>\n</ul><br />\n"),
+            ),
+            (
+                "i502-witness-ul-stray-li-strike",
+                "[[ul]]\n[[li_]]--a[[/li]]\n\n[[li_]]b--[[/li]]\n[[/ul]]",
+                "<ul>\n<li style=\"list-style: none\">[[li_]]&#8212;a[[/li]][[li_]]b&#8212;[[/li]]</li>\n</ul><br />\n".to_string(),
+            ),
+            (
+                "i502-var-ol-scored-stray-li-strike",
+                "[[ol_]]\n[[li_]]--a[[/li]]\n\n[[li_]]b--[[/li]]\n[[/ol]]",
+                "<ol>\n<li style=\"list-style: none\">[[li_]]&#8212;a[[/li]][[li_]]b&#8212;[[/li]]</li>\n</ol>".to_string(),
+            ),
+            (
+                "i502-ctrl-same-line-stray-li-strike",
+                "[[ul]]\n[[li_]]--a[[/li]] [[li_]]b--[[/li]]\n[[/ul]]",
+                "<ul>\n<li style=\"list-style: none\">[[li_]]<span style=\"text-decoration: line-through;\">a[<a href=\"/li]]\">[[li_</a>]b</span>[[/li]]</li>\n</ul><br />\n".to_string(),
+            ),
+            (
+                "i503-witness-table-cell-ul-scored",
+                "[[table]]\n[[row]]\n[[cell]]\n[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>\n<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\n</td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i503-var-table-hcell-ol-unscored",
+                "[[table]]\n[[row]]\n[[hcell]]\n[[ol]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n[[/hcell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<th>\n<ol>\n<li>a\n<p>b</p>\n</li>\n</ol>\n</th>\n</tr>\n</table>".to_string(),
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+        let bib = render_wikidot(
+            "Lead((bibcite k))\n[[ul_]]\n[[li]]item[[/li]]\n[[/ul]]\n[[bibliography]]\n: k : ref\n[[/bibliography]]",
+        );
+        assert!(
+            bib.starts_with("Lead<a href=\"javascript:;\" class=\"bibcite\" id=\"bibcite-1-")
+                && bib.ends_with("onclick=\"WIKIDOT.page.utils.scrollToReference('bibitem-1')\">1</a><ul>\n<li>item</li>\n</ul><div class=\"bibitems\"><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. ref</div></div>"),
+            "case i501-var-bibcite-ul-scored: {bib:?}",
+        );
     }
 }

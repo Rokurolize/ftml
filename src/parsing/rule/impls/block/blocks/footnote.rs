@@ -3134,4 +3134,57 @@ mod tests {
             assert_eq!(html, expected, "case {case_id}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr78_trailing_continuation_parity() {
+        let ref1 = "<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>";
+        let ref2 = "<sup class=\"footnoteref\"><a id=\"footnoteref-2\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-2')\">2</a></sup>";
+        let fn1_empty = "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.</div>";
+        let fn1_x = "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. x</div>";
+        let fn2_x = "<div class=\"footnote-footer\" id=\"footnote-2\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-2')\">2</a>. x</div>";
+        let footer_hdr =
+            "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>";
+
+        // Live PHP harness/batch.php (refcorr78) emits bare root-level refs + `<br />\n`
+        // before the fallback footer on trailing `\` continuation (refcorr78/expected.json
+        // strips that `<br />\n` via verify_refcorr78.py::normalize_reference()), while
+        // plain and `\ ` controls stay wrapped in `<p>...</p>`.
+        let cases: &[(&str, &str, String)] = &[
+            (
+                "primary-trailing-continuation",
+                "[[footnote]][[/footnote]]\\",
+                format!("\n\n{ref1}<br />\n{footer_hdr}{fn1_empty}</div>"),
+            ),
+            (
+                "nonempty-trailing-continuation",
+                "[[footnote]]x[[/footnote]]\\",
+                format!("\n\n{ref1}<br />\n{footer_hdr}{fn1_x}</div>"),
+            ),
+            (
+                "two-refs-trailing-continuation",
+                "[[footnote]][[/footnote]]\n\n[[footnote]]x[[/footnote]]\\",
+                format!("\n\n{ref1}{ref2}<br />\n{footer_hdr}{fn1_empty}{fn2_x}</div>"),
+            ),
+            (
+                "text-lead-trailing-continuation",
+                "a\n[[footnote]][[/footnote]]\\",
+                format!("\n\na{ref1}<br />\n{footer_hdr}{fn1_empty}</div>"),
+            ),
+            (
+                "plain-control-empty",
+                "[[footnote]][[/footnote]]",
+                format!("<p>{ref1}</p>{footer_hdr}{fn1_empty}</div>"),
+            ),
+            (
+                "slash-space-control",
+                "[[footnote]][[/footnote]]\\ ",
+                format!("<p>{ref1}\\</p>{footer_hdr}{fn1_empty}</div>"),
+            ),
+        ];
+        for (case_id, input, expected) in cases {
+            let (html, errors) = render_wikidot(input);
+            assert!(errors.is_empty(), "case {case_id}: {errors:#?}");
+            assert_eq!(html, *expected, "case {case_id}");
+        }
+    }
 }

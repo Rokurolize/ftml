@@ -517,6 +517,21 @@ where
         }
 
         if parser.settings().layout.legacy()
+            && close_condition_fn.is_none()
+            && parser.current().token == Token::Whitespace
+            && stack.wikidot_current_ends_with_scored_alias()
+            && wikidot_scored_anchor_close_before_eof_ws(parser)
+        {
+            while matches!(
+                parser.current().token,
+                Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+            ) {
+                parser.step()?;
+            }
+            continue;
+        }
+
+        if parser.settings().layout.legacy()
             && matches!(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak
@@ -1052,6 +1067,8 @@ where
                     parser.current().token,
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                 );
+            let ends_with_anchor_element =
+                matches!(elements.as_ref().last(), Some(Element::Anchor { .. }));
             let ends_with_explicit_list = elements_end_with_explicit_list(&elements);
             let post_list_blank_break = elements_start_with_header_container(&elements)
                 && elements_end_with_explicit_list_break(&elements)
@@ -1414,7 +1431,15 @@ where
             {
                 parser.step()?;
             }
-            if literal_list_item {
+            if literal_list_item
+                || (parser.settings().layout.legacy()
+                    && close_condition_fn.is_none()
+                    && parser.current().token == Token::InputEnd
+                    && ends_with_anchor_element
+                    && wikidot_source_ends_with_anchor_close_ws(
+                        parser.full_text().inner(),
+                    ))
+            {
                 stack.mark_current_unwrapped();
             }
             if literal_iftags_line {
@@ -1675,6 +1700,38 @@ where
 /// line start. Returns the tokens to skip when the next line begins one of
 /// those constructs; earlier line rules (quote, heading, rule lines) and
 /// plain text keep their existing handling.
+fn wikidot_source_ends_with_anchor_close_ws(source: &str) -> bool {
+    let trimmed = source.trim_end_matches([' ', '\t', '\r', '\n']);
+    trimmed
+        .len()
+        .checked_sub(6)
+        .is_some_and(|start| trimmed.as_bytes()[start..].eq_ignore_ascii_case(b"[[/a]]"))
+}
+
+fn wikidot_scored_anchor_close_before_eof_ws(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let start = parser.current().span.start;
+    let before = source.get(..start).unwrap_or("");
+    let ends_with_anchor_close = before
+        .len()
+        .checked_sub(6)
+        .is_some_and(|idx| before.as_bytes()[idx..].eq_ignore_ascii_case(b"[[/a]]"));
+    if !ends_with_anchor_close {
+        return false;
+    }
+    std::iter::once(parser.current())
+        .chain(parser.remaining().iter())
+        .all(|token| {
+            matches!(
+                token.token,
+                Token::Whitespace
+                    | Token::LineBreak
+                    | Token::ParagraphBreak
+                    | Token::InputEnd
+            )
+        })
+}
+
 fn wikidot_scored_close_joins_late_line(parser: &Parser<'_, '_>) -> Option<usize> {
     let source = parser.full_text().inner();
     let start = parser.current().span.start;

@@ -1206,6 +1206,20 @@ fn wikidot_scored_anchor_joined_prev_text(before: &str) -> bool {
         || trimmed.starts_with("[["))
 }
 
+fn wikidot_rest_is_eof_whitespace(parser: &Parser<'_, '_>) -> bool {
+    std::iter::once(parser.current())
+        .chain(parser.remaining().iter())
+        .all(|token| {
+            matches!(
+                token.token,
+                Token::Whitespace
+                    | Token::LineBreak
+                    | Token::ParagraphBreak
+                    | Token::InputEnd
+            )
+        })
+}
+
 fn wikidot_after_scored_anchor_is_block(parser: &Parser<'_, '_>) -> bool {
     let Some(next) = parser.look_ahead(0) else {
         return true;
@@ -1323,14 +1337,21 @@ fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                 attributes,
                 target,
             };
-            if matches!(kind, WikidotScoredAnchorBlockKind::TrailingBlankInline)
-                && matches!(
+            if matches!(kind, WikidotScoredAnchorBlockKind::TrailingBlankInline) {
+                if wikidot_rest_is_eof_whitespace(parser) {
+                    while matches!(
+                        parser.current().token,
+                        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+                    ) {
+                        parser.step()?;
+                    }
+                } else if matches!(
                     parser.current().token,
                     Token::LineBreak | Token::ParagraphBreak
-                )
-                && !wikidot_after_scored_anchor_is_block(parser)
-            {
-                parser.step()?;
+                ) && !wikidot_after_scored_anchor_is_block(parser)
+                {
+                    parser.step()?;
+                }
             }
             ok!(true; Elements::Single(anchor), errors)
         }
@@ -2556,6 +2577,108 @@ mod tests {
         assert!(
             ctrl_tabview.contains("class=\"yui-navset\""),
             "i439-ctrl-01-plain-anchor-blank-tabview: {ctrl_tabview:?}"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr200_scored_anchor_eof_spaces_parity() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        const COLLAPSIBLE_EXPECTED: &str = concat!(
+            "<div class=\"collapsible-block\">",
+            "<div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">s</a></div>",
+            "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+            "<div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">h</a></div>",
+            "<div class=\"collapsible-block-content\"><p><a href=\"#e\">body</a> </p></div>",
+            "</div>",
+            "</div>",
+        );
+
+        let cases: [(&str, &str, &str); 12] = [
+            (
+                "i462-witness-eof-spaces",
+                "[[a_ href=\"#e\"]]\nbody\n\n[[/a]]   ",
+                "<a href=\"#e\">body</a>",
+            ),
+            (
+                "i462-witness-lead-line",
+                "Lead\n[[a_ href=\"#e\"]]\nbody\n\n[[/a]]   ",
+                "Lead<a href=\"#e\">body</a>",
+            ),
+            (
+                "i462-var-single-line-eof-spaces",
+                "[[a_ href=\"#e\"]]body[[/a]]   ",
+                "<a href=\"#e\">body</a>",
+            ),
+            (
+                "i462-var-eof-tabs",
+                "[[a_ href=\"#e\"]]\nbody\n\n[[/a]]\t\t",
+                "<a href=\"#e\">body</a>",
+            ),
+            (
+                "i462-var-eof-spaces-and-nl",
+                "[[a_ href=\"#e\"]]\nbody\n\n[[/a]]   \n\n",
+                "<a href=\"#e\">body</a>",
+            ),
+            (
+                "i462-var-lead-single-line-eof-space",
+                "Lead\n[[a_ href=\"#e\"]]body[[/a]] ",
+                "Lead<a href=\"#e\">body</a>",
+            ),
+            (
+                "i462-var-multiline-no-blank-eof-spaces",
+                "[[a_ href=\"#e\"]]\nbody\n[[/a]]   ",
+                "<a href=\"#e\">body</a>",
+            ),
+            (
+                "i462-var-bq-eof-spaces",
+                "> [[a_ href=\"#e\"]]body[[/a]]   ",
+                "<blockquote><a href=\"#e\">body</a></blockquote>",
+            ),
+            (
+                "i462-ctrl-spaces-before-single-nl-text",
+                "[[a_ href=\"#e\"]]\nbody\n\n[[/a]]   \nAfter",
+                "<p><a href=\"#e\">body</a><br />\nAfter</p>",
+            ),
+            (
+                "i462-ctrl-spaces-before-blank-line-text",
+                "[[a_ href=\"#e\"]]\nbody\n\n[[/a]]   \n\nAfter",
+                "<p><a href=\"#e\">body</a></p><p>After</p>",
+            ),
+            (
+                "i462-ctrl-unscored-eof-spaces",
+                "[[a href=\"#e\"]]\nbody\n\n[[/a]]   ",
+                "<p><a href=\"#e\"><br />\nbody</a></p><p><a href=\"#e\"></a></p>",
+            ),
+            (
+                "i462-ctrl-collapsible-eof-spaces",
+                "[[collapsible show=\"s\" hide=\"h\"]]\n[[a_ href=\"#e\"]]body[[/a]]   \n[[/collapsible]]",
+                COLLAPSIBLE_EXPECTED,
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (id, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{id}:\n  actual:   {actual:?}\n  expected: {expected:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr200 mismatches:\n{}",
+            failures.join("\n")
         );
     }
 }

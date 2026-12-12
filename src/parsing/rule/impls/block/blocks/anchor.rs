@@ -2681,4 +2681,105 @@ mod tests {
             failures.join("\n")
         );
     }
+
+    #[test]
+    fn wikidot_refcorr203_clearfloat_scored_anchor_parity() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        const CF_BOTH: &str =
+            "<div style=\"clear:both; height: 0px; font-size: 1px\"></div>";
+        const CF_LEFT: &str =
+            "<div style=\"clear:left; height: 0px; font-size: 1px\"></div>";
+        const CF_RIGHT: &str =
+            "<div style=\"clear:right; height: 0px; font-size: 1px\"></div>";
+
+        let cases: [(&str, &str, String); 12] = [
+            (
+                "i472-witness",
+                "[[span_]]s[[/span]]\n~~~~\n[[a_ href=\"#f\"]]f[[/a]]",
+                format!("<span>s</span>{CF_BOTH}<a href=\"#f\">f</a>"),
+            ),
+            (
+                "i472-var-clearfloat-before-anchor",
+                "~~~~\n[[a_ href=\"#f\"]]f[[/a]]",
+                format!("{CF_BOTH}<a href=\"#f\">f</a>"),
+            ),
+            (
+                "i472-var-clearfloat-left-before-anchor",
+                "~~~~<\n[[a_ href=\"#f\"]]f[[/a]]",
+                format!("{CF_LEFT}<a href=\"#f\">f</a>"),
+            ),
+            (
+                "i472-var-clearfloat-right-before-anchor",
+                "~~~~>\n[[a_ href=\"#f\"]]f[[/a]]",
+                format!("{CF_RIGHT}<a href=\"#f\">f</a>"),
+            ),
+            (
+                "i472-var-clearfloat-blank-before-anchor",
+                "~~~~\n\n[[a_ href=\"#f\"]]f[[/a]]",
+                format!("{CF_BOTH}<a href=\"#f\">f</a>"),
+            ),
+            (
+                "i472-var-between-two-anchors",
+                "[[a_ href=\"#a\"]]a[[/a]]\n~~~~\n[[a_ href=\"#b\"]]b[[/a]]",
+                format!("<a href=\"#a\">a</a>{CF_BOTH}<a href=\"#b\">b</a>"),
+            ),
+            (
+                "i472-var-span-clearfloat-left-anchor",
+                "[[span_]]s[[/span]]\n~~~~<\n[[a_ href=\"#f\"]]f[[/a]]",
+                format!("<span>s</span>{CF_LEFT}<a href=\"#f\">f</a>"),
+            ),
+            (
+                "i472-var-nested-anchor-after-clearfloat",
+                "~~~~\n[[a_ href=\"#outer\"]]o[[a_ href=\"#inner\"]]i[[/a]][[/a]]",
+                format!("{CF_BOTH}<a href=\"#outer\">o</a><a href=\"#inner\">i</a>"),
+            ),
+            (
+                "i472-var-nested-anchor-before-clearfloat",
+                "[[a_ href=\"#outer\"]]o[[a_ href=\"#inner\"]]i[[/a]][[/a]]\n~~~~\nAfter",
+                format!(
+                    "<a href=\"#outer\">o</a><a href=\"#inner\">i</a>{CF_BOTH}<p>After</p>"
+                ),
+            ),
+            (
+                "i472-ctrl-between-two-spans",
+                "[[span_]]s[[/span]]\n~~~~\n[[span_]]t[[/span]]",
+                format!("<span>s</span>{CF_BOTH}<span>t</span>"),
+            ),
+            (
+                "i472-ctrl-three-tildes",
+                "[[span_]]s[[/span]]\n~~~\n[[a_ href=\"#f\"]]f[[/a]]",
+                "<span>s</span>~~~<a href=\"#f\">f</a>".to_owned(),
+            ),
+            (
+                "i472-ctrl-clearfloat-before-unscored-anchor",
+                "~~~~\n[[a href=\"#f\"]]f[[/a]]",
+                format!("{CF_BOTH}<p><a href=\"#f\">f</a></p>"),
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (id, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{id}:\n  actual:   {actual:?}\n  expected: {expected:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr203 mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
 }

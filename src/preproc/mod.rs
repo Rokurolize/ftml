@@ -343,3 +343,66 @@ fn wikidot_preproc_crlf_comments_and_parser_functions_match_php() {
         "<p>&lt;code&gt;a &#8212; b&lt;/code&gt;</p>"
     );
 }
+
+#[test]
+fn wikidot_exposed_raw_escape_ordinals_do_not_trigger_number_typography() {
+    fn render_wikidot(source: &str) -> String {
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            Layout::Wikidot,
+        );
+        let mut text = source.to_owned();
+        preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            &tree,
+            &page_info,
+            &settings,
+        )
+        .body
+    }
+
+    let matrix = concat!(
+        "A\u{fffd}@@a@@x\u{fffd}@@b@@R\n\n",
+        "B\u{fffd}@@a@@\u{fffd}@@b@@R\n\n",
+        "C\u{fffd}@@a@@ \u{fffd}@@b@@R\n\n",
+        "D\u{fffd}@@a@@xx@@b@@R\n\n",
+        "E\u{fffd}@@a@@\u{fffd}x@@b@@R\n\n",
+        "F\u{fffd}@@a@@\u{fffd}@@b@@\u{fffd}@@c@@R\n\n",
+        "G\u{fffd}@@a@@x\u{fffd}@@b@@y\u{fffd}@@c@@R",
+    );
+    let expected_matrix = concat!(
+        "<p>A1x2R</p>",
+        "<p>B3<span style=\"white-space: pre-wrap;\">b</span>R</p>",
+        "<p>C5 6R</p>",
+        "<p>D7xx<span style=\"white-space: pre-wrap;\">b</span>R</p>",
+        "<p>E9x<span style=\"white-space: pre-wrap;\">b</span>R</p>",
+        "<p>F11<span style=\"white-space: pre-wrap;\">b</span>13R</p>",
+        "<p>G14x15y16R</p>",
+    );
+    assert_eq!(render_wikidot(matrix), expected_matrix);
+
+    let angle = concat!(
+        "H\u{fffd}@<h>@R\n\n",
+        "I@<h>@\u{fffd}@<i>@R\n\n",
+        "J@@a@@\u{fffd}@<h>@R\n\n",
+        "K@<h>@\u{fffd}@@a@@R",
+    );
+    let expected_angle = concat!(
+        "<p>H1R</p>",
+        "<p>I<span style=\"white-space: pre-wrap;\">h</span>3R</p>",
+        "<p>J<span style=\"white-space: pre-wrap;\">a</span>4R</p>",
+        "<p>K<span style=\"white-space: pre-wrap;\">h</span>7R</p>",
+    );
+    assert_eq!(render_wikidot(angle), expected_angle);
+
+    // Controls: exposed ordinals next to literal digits/units keep ASCII space,
+    // while literal adjacent digits still get typography NBSP (`&#160;`).
+    assert_eq!(render_wikidot("C\u{fffd}@@a@@ 6R"), "<p>C1 6R</p>");
+    assert_eq!(render_wikidot("C5 \u{fffd}@@b@@R"), "<p>C5 1R</p>");
+    assert_eq!(render_wikidot("C\u{fffd}@@a@@ km"), "<p>C1 km</p>");
+    assert_eq!(render_wikidot("C5 6R"), "<p>C5&#160;6R</p>");
+}

@@ -1636,6 +1636,19 @@ fn skip_trailing_head_space<'r, 't>(
     }
 }
 
+fn is_wikidot_swallowed_anchor_bare_following_block(elem: &Element<'_>) -> bool {
+    matches!(
+        elem,
+        Element::HorizontalRule
+            | Element::ClearFloat(_)
+            | Element::Code(_)
+            | Element::Math { .. }
+    ) || matches!(
+        elem,
+        Element::Container(c) if matches!(c.ctype(), ContainerType::Header(_))
+    )
+}
+
 fn strip_swallowed_alias_orphan_closer(
     elements: &mut Vec<Element<'_>>,
     closer: &str,
@@ -1685,7 +1698,7 @@ fn strip_swallowed_alias_orphan_closer(
             idx -= 1;
             let followed_by_hr = unwrap_before_hr
                 && idx + 1 < items.len()
-                && matches!(items[idx + 1], Element::HorizontalRule);
+                && is_wikidot_swallowed_anchor_bare_following_block(&items[idx + 1]);
             if let Element::Container(container) = &mut items[idx] {
                 if strip_in_slice(container.elements_mut(), closer, false) {
                     if container.elements().is_empty() {
@@ -1754,6 +1767,7 @@ enum ScoredAliasDivHead {
     AbsorbSiblingDiv,
     AbsorbFlatDiv,
     AbsorbSwallowedAliasBody(&'static str),
+    AbsorbFlatSwallowedAliasBody(&'static str, usize),
 }
 
 fn try_consume_wikidot_div_scored_alias_head<'r, 't>(
@@ -1810,18 +1824,27 @@ where
                         break;
                     }
                 }
-                if close_tail.current().span.start == pair.body_start_byte
-                    && wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV)
-                {
+                if close_tail.current().span.start == pair.body_start_byte {
                     let orphan_closer = if block.name == BLOCK_ANCHOR.name {
                         "[[/a]]"
                     } else {
                         "[[/span]]"
                     };
-                    parser.update(&close_tail);
-                    return Ok(Some(ScoredAliasDivHead::AbsorbSwallowedAliasBody(
-                        orphan_closer,
-                    )));
+                    if pair.flat {
+                        parser.update(&close_tail);
+                        return Ok(Some(
+                            ScoredAliasDivHead::AbsorbFlatSwallowedAliasBody(
+                                orphan_closer,
+                                pair.closer_byte,
+                            ),
+                        ));
+                    }
+                    if wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV) {
+                        parser.update(&close_tail);
+                        return Ok(Some(ScoredAliasDivHead::AbsorbSwallowedAliasBody(
+                            orphan_closer,
+                        )));
+                    }
                 }
             }
         }
@@ -2507,23 +2530,47 @@ fn parse_fn<'r, 't>(
                 return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
             }
             ScoredAliasDivHead::AbsorbSiblingDiv
-            | ScoredAliasDivHead::AbsorbSwallowedAliasBody(_) => {
-                let orphan_closer = match outcome {
-                    ScoredAliasDivHead::AbsorbSwallowedAliasBody(closer) => Some(closer),
-                    _ => None,
+            | ScoredAliasDivHead::AbsorbSwallowedAliasBody(_)
+            | ScoredAliasDivHead::AbsorbFlatSwallowedAliasBody(_, _) => {
+                let (orphan_closer, flat_closer_byte) = match outcome {
+                    ScoredAliasDivHead::AbsorbSwallowedAliasBody(closer) => {
+                        (Some(closer), None)
+                    }
+                    ScoredAliasDivHead::AbsorbFlatSwallowedAliasBody(closer, byte) => {
+                        (Some(closer), Some(byte))
+                    }
+                    _ => (None, None),
                 };
                 parser.enter_wikidot_div_body();
                 if flag_score {
                     skip_wikidot_scored_div_leading_comments(parser);
                 }
-                let body = parser.get_body_elements_with_context(
-                    &BLOCK_DIV,
-                    true,
-                    BlockBodyStart::NextPhysicalLine,
-                    None,
-                );
-                parser.leave_wikidot_div_body();
-                let (mut elements, errors, _) = body?.into();
+                let (mut elements, errors) = if let Some(target_close) = flat_closer_byte
+                {
+                    let mut elems = Vec::new();
+                    let mut errs = Vec::new();
+                    while parser.current().token != Token::InputEnd
+                        && parser.current().span.start < target_close
+                    {
+                        let (part, part_errs, _) =
+                            crate::parsing::consume::consume(parser)?.into();
+                        errs.extend(part_errs);
+                        elems.extend(part);
+                    }
+                    parser.leave_wikidot_div_body();
+                    let _ = parser.get_end_block();
+                    (elems, errs)
+                } else {
+                    let body = parser.get_body_elements_with_context(
+                        &BLOCK_DIV,
+                        true,
+                        BlockBodyStart::NextPhysicalLine,
+                        None,
+                    );
+                    parser.leave_wikidot_div_body();
+                    let (elems, errs, _) = body?.into();
+                    (elems, errs)
+                };
                 if let Some(closer) = orphan_closer {
                     strip_swallowed_alias_orphan_closer(
                         &mut elements,

@@ -266,7 +266,7 @@ fn strict_url_token_continues(
         ) || character.is_whitespace()
             || matches!(
                 byte,
-                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f
+                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f
             )
             || source[pos..].starts_with(">@")
             || source[pos..].starts_with("@@")
@@ -317,10 +317,11 @@ where
             if literal_star {
                 elements.push(text!("*"));
             }
+            let (link, label) = wikidot_url_link_location_and_label(url);
             elements.push(Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(url),
-                label: LinkLabel::Url,
+                link,
+                label,
                 target: (starred && !literal_star).then_some(AnchorTarget::NewTab),
             });
             let mut after = String::with_capacity(trailing.len() + body.len());
@@ -899,10 +900,11 @@ where
         trailing.push_str(residue);
     }
 
+    let (link, label) = wikidot_url_link_location_and_label(url);
     let link = Element::Link {
         ltype: LinkType::Direct,
-        link: LinkLocation::Url(url),
-        label: LinkLabel::Url,
+        link,
+        label,
         target: starred.then_some(AnchorTarget::NewTab),
     };
     let mut elements = vec![link];
@@ -918,6 +920,17 @@ where
     } else {
         Elements::Multiple(elements)
     })
+}
+
+fn wikidot_url_link_location_and_label<'t>(
+    url: Cow<'t, str>,
+) -> (LinkLocation<'t>, LinkLabel<'t>) {
+    if url.contains('\u{1b}') {
+        let href = Cow::Owned(url.replace('\u{1b}', "%1B"));
+        (LinkLocation::Url(href), LinkLabel::Text(url))
+    } else {
+        (LinkLocation::Url(url), LinkLabel::Url)
+    }
 }
 
 fn without_last_character(value: Cow<'_, str>) -> Cow<'_, str> {
@@ -979,6 +992,7 @@ fn strip_wikidot_url_punctuation(url: &mut Cow<'_, str>, trailing: &mut Vec<char
                 | '`'
                 | '|'
                 | '#'
+                | '\u{1b}'
                 | '\u{7f}'
         ) && (last.is_ascii() || last.is_whitespace())
         {
@@ -1180,7 +1194,7 @@ fn wikidot_automatic_url_end(
         if matches!(bytes[end], b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'')
             || matches!(
                 bytes[end],
-                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f
+                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f
             )
             || crate::parsing::token::is_url_terminal_backslash(bytes, end)
             || (in_simple_table_cell && source[end..].starts_with("||"))
@@ -1906,6 +1920,43 @@ mod tests {
         assert_eq!(
             html,
             r#"<p>[[div style=&quot;background-image: url(<a href="https://example.com/a.png">https://example.com/a.png</a>);&quot;]]x[[/div]]</p>"#,
+        );
+    }
+
+    #[test]
+    fn wikidot_bare_url_preserves_mid_esc_and_percent_encodes_href() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        assert_eq!(
+            render("http://example.com/a\u{1b}b"),
+            "<p><a href=\"http://example.com/a%1Bb\">http://example.com/a\u{1b}b</a></p>",
+        );
+        assert_eq!(
+            render("*http://example.com/a\u{1b}b"),
+            "<p><a href=\"http://example.com/a%1Bb\" target=\"_blank\">http://example.com/a\u{1b}b</a></p>",
+        );
+        assert_eq!(
+            render("http://example.com/a\u{1b}"),
+            "<p><a href=\"http://example.com/a\">http://example.com/a</a>\u{1b}</p>",
+        );
+        assert_eq!(
+            render("http://example.com/a\u{7f}b"),
+            "<p><a href=\"http://example.com/a%7Fb\">http://example.com/a\u{7f}b</a></p>",
+        );
+        assert_eq!(
+            render("http://example.com/ab"),
+            "<p><a href=\"http://example.com/ab\">http://example.com/ab</a></p>",
         );
     }
 }

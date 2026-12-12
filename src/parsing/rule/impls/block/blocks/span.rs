@@ -213,13 +213,6 @@ fn parse_fn<'r, 't>(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak
         );
-    if parser.settings().layout.legacy()
-        && flag_score
-        && !parser.wikidot_alias_has_compatible_close(&BLOCK_SPAN, opener_start)
-        && !wikidot_scored_span_has_close(parser, opener_start)
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
     if generated
         .iter()
         .any(|slot| slot.kind == crate::delayed::GeneratedKind::TagLinks)
@@ -249,6 +242,14 @@ fn parse_fn<'r, 't>(
 
     if parser.settings().layout.legacy() {
         if !has_close && !post_footnoteblock_close {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        let open_depth = usize::from(parser.wikidot_span_body_depth())
+            + usize::from(parser.in_wikidot_scored_span_body());
+        if open_depth > 0
+            && !post_footnoteblock_close
+            && !wikidot_span_has_sufficient_closers(parser, open_depth + 1)
+        {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         let mut attributes =
@@ -329,6 +330,11 @@ fn parse_fn<'r, 't>(
             }
         }
         if !post_footnoteblock_close {
+            if flag_score
+                && !parser.wikidot_alias_has_compatible_close(&BLOCK_SPAN, opener_start)
+            {
+                wikidot_mark_scored_span_close(parser);
+            }
             parser.enter_wikidot_span_body(flag_score);
         }
         return if generated.is_empty() {
@@ -371,23 +377,32 @@ fn parse_fn<'r, 't>(
     result
 }
 
-fn wikidot_scored_span_has_close<'r, 't>(
+fn wikidot_span_has_sufficient_closers<'r, 't>(
     parser: &Parser<'r, 't>,
-    opener_start: usize,
+    needed: usize,
 ) -> bool
 where
     'r: 't,
 {
-    const CACHE_NAME: &str = "wikidot-scored-span-close";
-    if let Some(outcome) =
-        parser.block_end_scan_outcome((CACHE_NAME, opener_start, false))
+    const CACHE_LT2: &str = "wikidot-span-closers-lt2";
+    let start_pos = parser.current().span.start;
+    if needed >= 2
+        && parser.block_end_scan_outcome((CACHE_LT2, start_pos, false)) == Some(false)
     {
-        return outcome;
+        return false;
     }
+
     let mut scan = parser.clone();
-    let mut owners = vec![opener_start];
+    let mut found = 0usize;
+    let mut visited_for_lt2 = Vec::new();
     loop {
         crate::work::record_work(1);
+        if needed == 2 {
+            visited_for_lt2.push((scan.current().span.start, false));
+        }
+        if scan.skip_discarded_iftags_segment(false) {
+            continue;
+        }
         if scan.skip_raw_segment() {
             continue;
         }
@@ -400,48 +415,23 @@ where
         }
         match scan.current().token {
             Token::InputEnd => {
-                let failed: Vec<(usize, bool)> =
-                    owners.into_iter().map(|start| (start, false)).collect();
-                parser.cache_block_end_scan_outcomes(CACHE_NAME, &failed, false);
-                return false;
-            }
-            Token::LeftBlock => {
-                let start = scan.current().span.start;
-                let tail = &scan.full_text().inner()[start..];
-                if tail.len() >= 7
-                    && tail[..7].eq_ignore_ascii_case("[[span_")
-                    && tail.as_bytes().get(7).is_some_and(|byte| {
-                        matches!(byte, b']' | b' ' | b'\t' | b'\r' | b'\n')
-                    })
-                {
-                    owners.push(start);
+                if needed == 2 {
+                    parser.cache_block_end_scan_outcomes(
+                        CACHE_LT2,
+                        &visited_for_lt2,
+                        false,
+                    );
                 }
+                return false;
             }
             Token::LeftBlockEnd => {
                 let mut close = scan.clone();
-                if let Ok(name) = close.get_end_block() {
-                    if name.eq_ignore_ascii_case("span") {
-                        if let Some(resolved) = owners.pop() {
-                            parser.cache_block_end_scan_outcomes(
-                                CACHE_NAME,
-                                &[(resolved, false)],
-                                true,
-                            );
-                        }
-                        if owners.is_empty() {
-                            return true;
-                        }
-                    } else if name.eq_ignore_ascii_case("span_") {
-                        if let Some(resolved) = owners.pop() {
-                            parser.cache_block_end_scan_outcomes(
-                                CACHE_NAME,
-                                &[(resolved, false)],
-                                false,
-                            );
-                        }
-                        if owners.is_empty() {
-                            return false;
-                        }
+                if let Ok((name, _)) = close.get_wikidot_end_block_with_residual()
+                    && name.eq_ignore_ascii_case("span")
+                {
+                    found += 1;
+                    if found >= needed {
+                        return true;
                     }
                     scan.update(&close);
                     continue;
@@ -450,10 +440,50 @@ where
             _ => {}
         }
         if scan.step().is_err() {
-            let failed: Vec<(usize, bool)> =
-                owners.into_iter().map(|start| (start, false)).collect();
-            parser.cache_block_end_scan_outcomes(CACHE_NAME, &failed, false);
+            if needed == 2 {
+                parser.cache_block_end_scan_outcomes(CACHE_LT2, &visited_for_lt2, false);
+            }
             return false;
+        }
+    }
+}
+
+fn wikidot_mark_scored_span_close<'r, 't>(parser: &Parser<'r, 't>)
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    loop {
+        crate::work::record_work(1);
+        if scan.skip_discarded_iftags_segment(false) {
+            continue;
+        }
+        if scan.skip_raw_segment() {
+            continue;
+        }
+        if scan.current().token == Token::LeftComment {
+            let mut comment = scan.clone();
+            if consume_valid_comment(&mut comment).is_ok() {
+                scan.update(&comment);
+                continue;
+            }
+        }
+        match scan.current().token {
+            Token::InputEnd => return,
+            Token::LeftBlockEnd => {
+                let close_start = scan.current().span.start;
+                let mut close = scan.clone();
+                if let Ok((name, _)) = close.get_wikidot_end_block_with_residual()
+                    && name.eq_ignore_ascii_case("span")
+                {
+                    parser.cache_wikidot_span_alias_close_score(close_start, true);
+                    return;
+                }
+            }
+            _ => {}
+        }
+        if scan.step().is_err() {
+            return;
         }
     }
 }
@@ -970,13 +1000,15 @@ mod tests {
             HtmlRender.render(&tree, &page_info, &settings).body
         };
 
+        // Live Wikidot (refcorr176 #392): when only one [[/span]] remains,
+        // the outer [[span]] claims it and the inner unclosed [[span_]] stays literal.
         assert_eq!(
             render("[[span class=\"a\"]]hi [[span_ class=\"b\"]]yo[[/span]]"),
-            "[[span class=&quot;a&quot;]]hi <span class=\"b\">yo</span>",
+            "<p><span class=\"a\">hi [[span_ class=&quot;b&quot;]]yo</span></p>",
         );
         assert_eq!(
             render("[[span class=\"a\"]]hi [[span_ class=\"b\"]]yo[[/span]] tail"),
-            "<p>[[span class=&quot;a&quot;]]hi <span class=\"b\">yo</span> tail</p>",
+            "<p><span class=\"a\">hi [[span_ class=&quot;b&quot;]]yo</span> tail</p>",
         );
         assert_eq!(
             render(
@@ -1049,5 +1081,56 @@ mod tests {
         for (name, source, expected) in cases {
             assert_eq!(render(source), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr176_unclosed_scored_span_pairing() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i392-w61-s1-min-03-unclosed-scored-span-before-plain-span",
+                "[[span_ class=\"s1\"]]\na\n[[span class=\"s2\"]]\nb\n[[/span]]",
+                "<span class=\"s1\">a<br />\n[[span class=&quot;s2&quot;]]<br />\nb</span>",
+            ),
+            (
+                "i392-var-inline-unclosed-scored-span-before-plain-span",
+                "[[span_ class=\"s1\"]]a [[span class=\"s2\"]]b[[/span]]",
+                "<span class=\"s1\">a [[span class=&quot;s2&quot;]]b</span>",
+            ),
+            (
+                "i392-var-two-scored-spans-single-close",
+                "[[span_ class=\"s1\"]]\na\n[[span_ class=\"s2\"]]\nb\n[[/span]]",
+                "<span class=\"s1\">a<br />\n[[span_ class=&quot;s2&quot;]]<br />\nb</span>",
+            ),
+            (
+                "i392-var-plain-span-before-scored-span-single-close",
+                "[[span class=\"s1\"]]\na\n[[span_ class=\"s2\"]]\nb\n[[/span]]",
+                "<p><span class=\"s1\"><br />\na<br />\n[[span_ class=&quot;s2&quot;]]<br />\nb<br /></span></p>",
+            ),
+            (
+                "ctrl-i392-balanced-scored-span-nested-plain-span",
+                "[[span_ class=\"s1\"]]\na\n[[span class=\"s2\"]]\nb\n[[/span]]\nc\n[[/span]]",
+                "<span class=\"s1\">a<br />\n<span class=\"s2\"><br />\nb<br /></span><br />\nc</span>",
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{name}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
     }
 }

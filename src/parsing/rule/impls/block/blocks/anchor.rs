@@ -1247,4 +1247,50 @@ mod tests {
             assert_eq!(render(source), expected, "{name}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr176_scored_anchor_before_table() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i388-w61-s3-min-04-scored-anchor-before-table",
+                "hello[[a_ href=\"#1\"]]g[[/a]]\n[[table]][[row]][[cell]]i[[/cell]][[/row]][[/table]]",
+                "<p>hello<a href=\"#1\">g</a></p><table>\n<tr>\n<td>i</td>\n</tr>\n</table>",
+            ),
+            (
+                "i388-var-standalone-scored-anchor-before-table",
+                "[[a_ href=\"#1\"]]g[[/a]]\n[[table]][[row]][[cell]]i[[/cell]][[/row]][[/table]]",
+                "<p><a href=\"#1\">g</a></p><table>\n<tr>\n<td>i</td>\n</tr>\n</table>",
+            ),
+            (
+                "i388-var-scored-anchor-blank-line-before-table",
+                "hello[[a_ href=\"#1\"]]g[[/a]]\n\n[[table]][[row]][[cell]]i[[/cell]][[/row]][[/table]]",
+                "<p>hello<a href=\"#1\">g</a></p><table>\n<tr>\n<td>i</td>\n</tr>\n</table>",
+            ),
+            (
+                "ctrl-i388-scored-anchor-eof-no-table",
+                "hello[[a_ href=\"#1\"]]g[[/a]]",
+                "hello<a href=\"#1\">g</a>",
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{name}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
+    }
 }

@@ -2480,9 +2480,27 @@ impl<'a, 't> Scanner<'a, 't> {
         }
     }
 
+    fn is_defeating_attributed_div_line(lower_line: &str) -> bool {
+        let line = lower_line.trim_start_matches([' ', '\t']);
+        let Some(rest) = line.strip_prefix("[[div") else {
+            return false;
+        };
+        if !rest.starts_with([' ', '\t', ']']) {
+            return false;
+        }
+        let Some(close) = rest.find("]]") else {
+            return false;
+        };
+        let bare = close == 0;
+        let tail = &rest[close + 2..];
+        !bare && !tail.trim().is_empty() && !tail.contains("[[/div]]")
+    }
+
     fn defeating_attributed_div_opener_in_body(
         &self,
         pair: &WikidotBlockPair,
+        lower_source: &str,
+        defeating_line_starts: &[usize],
         close_positions: &[usize],
     ) -> bool {
         if pair.kind != WikidotBlockKind::Div {
@@ -2496,31 +2514,46 @@ impl<'a, 't> Scanner<'a, 't> {
             return false;
         };
         let closer_byte = self.tokens[pair.closer].span.start;
-        let Some(body) = self.source.get(head_end_token.span.end..closer_byte) else {
+        let body_start = head_end_token.span.end;
+        let Some(body) = lower_source.get(body_start..closer_byte) else {
             return false;
         };
-        let lower = body.to_ascii_lowercase();
         let mut openers = 0usize;
-        for line in lower.lines() {
-            let line = line.trim_start_matches([' ', '\t']);
-            let Some(rest) = line.strip_prefix("[[div") else {
-                continue;
-            };
-            if !rest.starts_with([' ', '\t', ']']) {
-                continue;
+        match body.find('\n') {
+            None => {
+                let line = body.strip_suffix('\r').unwrap_or(body);
+                if Self::is_defeating_attributed_div_line(line) {
+                    openers += 1;
+                }
             }
-            let Some(close) = rest.find("]]") else {
-                continue;
-            };
-            let bare = close == 0;
-            let trailing = !rest[close + 2..].trim().is_empty();
-            let closes_on_line = rest[close + 2..].contains("[[/div]]");
-            if !bare && trailing && !closes_on_line {
-                openers += 1;
+            Some(first_nl_rel) => {
+                let first_line = body[..first_nl_rel]
+                    .strip_suffix('\r')
+                    .unwrap_or(&body[..first_nl_rel]);
+                if Self::is_defeating_attributed_div_line(first_line) {
+                    openers += 1;
+                }
+                let last_nl_rel = body.rfind('\n').unwrap_or(first_nl_rel);
+                if last_nl_rel > first_nl_rel {
+                    let mid_start = body_start + first_nl_rel + 1;
+                    let mid_end = body_start + last_nl_rel + 1;
+                    let lo =
+                        defeating_line_starts.partition_point(|&pos| pos < mid_start);
+                    let hi = defeating_line_starts.partition_point(|&pos| pos < mid_end);
+                    openers += hi - lo;
+                }
+                if last_nl_rel + 1 < body.len() {
+                    let last_line = body[last_nl_rel + 1..]
+                        .strip_suffix('\r')
+                        .unwrap_or(&body[last_nl_rel + 1..]);
+                    if Self::is_defeating_attributed_div_line(last_line) {
+                        openers += 1;
+                    }
+                }
             }
         }
-        let close_start = close_positions
-            .partition_point(|position| *position < head_end_token.span.end);
+        let close_start =
+            close_positions.partition_point(|position| *position < body_start);
         let closes = close_positions.len() - close_start;
         openers > 0 && closes <= openers
     }
@@ -2693,12 +2726,26 @@ impl<'a, 't> Scanner<'a, 't> {
             .match_indices("[[/div]]")
             .map(|(position, _)| position)
             .collect::<Vec<_>>();
+        let mut defeating_line_starts = Vec::new();
+        let mut line_start = 0usize;
+        for raw_line in lower_source.split('\n') {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if Self::is_defeating_attributed_div_line(line) {
+                defeating_line_starts.push(line_start);
+            }
+            line_start += raw_line.len() + 1;
+        }
         let defeating_attributed_div_heads = self
             .output
             .pairs
             .iter()
             .filter(|pair| {
-                self.defeating_attributed_div_opener_in_body(pair, &close_positions)
+                self.defeating_attributed_div_opener_in_body(
+                    pair,
+                    &lower_source,
+                    &defeating_line_starts,
+                    &close_positions,
+                )
             })
             .map(|pair| pair.head)
             .collect::<BTreeSet<_>>();

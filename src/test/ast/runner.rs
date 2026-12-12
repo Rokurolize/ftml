@@ -30,6 +30,7 @@ use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 macro_rules! cow {
     ($value:expr $(,)?) => {
@@ -37,11 +38,10 @@ macro_rules! cow {
     };
 }
 
-macro_rules! settings {
-    ($layout:ident $(,)?) => {
-        WikitextSettings::from_mode(WikitextMode::Page, Layout::$layout)
-    };
-}
+static WIKIJUMP_PAGE_SETTINGS: LazyLock<WikitextSettings> =
+    LazyLock::new(|| WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump));
+static WIKIDOT_PAGE_SETTINGS: LazyLock<WikitextSettings> =
+    LazyLock::new(|| WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot));
 
 impl TestUniverse {
     pub fn run(&self, skip_tests: &[String], only_tests: &[String]) -> TestStats {
@@ -144,19 +144,15 @@ impl Test {
         println!("+ {}", self.name);
 
         let page_info = self.page_info();
-        let parse_settings = settings!(Wikijump);
+        let parse_settings = &*WIKIJUMP_PAGE_SETTINGS;
 
-        let (mut text, _pages) = crate::include(
-            &self.input,
-            &parse_settings,
-            TestIncluder,
-            || unreachable!(),
-        )
-        .unwrap_or_else(|x| match x {});
+        let (mut text, _pages) =
+            crate::include(&self.input, parse_settings, TestIncluder, || unreachable!())
+                .unwrap_or_else(|x| match x {});
 
         crate::preprocess(&mut text);
         let tokens = crate::tokenize(&text);
-        let result = crate::parse(&tokens, &page_info, &parse_settings);
+        let result = crate::parse(&tokens, &page_info, parse_settings);
         let (tree, actual_errors) = result.into();
 
         let mut result = TestResult::Pass;
@@ -185,15 +181,15 @@ impl Test {
         }
 
         if let Some(expected_html) = &self.wikidot_output {
-            let settings = settings!(Wikidot);
+            let settings = &*WIKIDOT_PAGE_SETTINGS;
             let (mut wikidot_text, _pages) =
-                crate::include(&self.input, &settings, TestIncluder, || unreachable!())
+                crate::include(&self.input, settings, TestIncluder, || unreachable!())
                     .unwrap_or_else(|x| match x {});
             crate::preprocess_for_layout(&mut wikidot_text, settings.layout);
             let wikidot_tokens = crate::tokenize(&wikidot_text);
             let (wikidot_tree, _) =
-                crate::parse(&wikidot_tokens, &page_info, &settings).into();
-            let actual_output = HtmlRender.render(&wikidot_tree, &page_info, &settings);
+                crate::parse(&wikidot_tokens, &page_info, settings).into();
+            let actual_output = HtmlRender.render(&wikidot_tree, &page_info, settings);
             if actual_output.body != *expected_html {
                 result = TestResult::Fail;
                 eprintln!("Wikidot HTML did not match:");
@@ -203,8 +199,8 @@ impl Test {
         }
 
         if let Some(expected_html) = &self.html_output {
-            let settings = settings!(Wikijump);
-            let actual_output = HtmlRender.render(&tree, &page_info, &settings);
+            let settings = &*WIKIJUMP_PAGE_SETTINGS;
+            let actual_output = HtmlRender.render(&tree, &page_info, settings);
             let expected_html = harden_expected_new_tab_links(expected_html);
             if actual_output.body != expected_html {
                 result = TestResult::Fail;
@@ -215,8 +211,8 @@ impl Test {
         }
 
         if let Some(expected_text) = &self.text_output {
-            let settings = settings!(Wikijump);
-            let actual_text = TextRender.render(&tree, &page_info, &settings);
+            let settings = &*WIKIJUMP_PAGE_SETTINGS;
+            let actual_text = TextRender.render(&tree, &page_info, settings);
             if &actual_text != expected_text {
                 result = TestResult::Fail;
                 eprintln!("Text output did not match:");
@@ -232,20 +228,16 @@ impl Test {
         println!("+ {}", self.name);
 
         let page_info = self.page_info();
-        let parse_settings = settings!(Wikijump);
+        let parse_settings = &*WIKIJUMP_PAGE_SETTINGS;
         let mut path = PathBuf::from(directory);
 
-        let (mut text, _pages) = crate::include(
-            &self.input,
-            &parse_settings,
-            TestIncluder,
-            || unreachable!(),
-        )
-        .unwrap_or_else(|x| match x {});
+        let (mut text, _pages) =
+            crate::include(&self.input, parse_settings, TestIncluder, || unreachable!())
+                .unwrap_or_else(|x| match x {});
 
         crate::preprocess(&mut text);
         let tokens = crate::tokenize(&text);
-        let result = crate::parse(&tokens, &page_info, &parse_settings);
+        let result = crate::parse(&tokens, &page_info, parse_settings);
         let (tree, errors) = result.into();
 
         macro_rules! update {
@@ -286,31 +278,31 @@ impl Test {
         }
 
         if let Some(expected_html) = &self.wikidot_output {
-            let settings = settings!(Wikidot);
+            let settings = &*WIKIDOT_PAGE_SETTINGS;
             let (mut wikidot_text, _pages) =
-                crate::include(&self.input, &settings, TestIncluder, || unreachable!())
+                crate::include(&self.input, settings, TestIncluder, || unreachable!())
                     .unwrap_or_else(|x| match x {});
             crate::preprocess_for_layout(&mut wikidot_text, settings.layout);
             let wikidot_tokens = crate::tokenize(&wikidot_text);
             let (wikidot_tree, _) =
-                crate::parse(&wikidot_tokens, &page_info, &settings).into();
-            let html_output = HtmlRender.render(&wikidot_tree, &page_info, &settings);
+                crate::parse(&wikidot_tokens, &page_info, settings).into();
+            let html_output = HtmlRender.render(&wikidot_tree, &page_info, settings);
             if &html_output.body != expected_html {
                 update!(write_text, html_output.body, "wikidot.html");
             }
         }
 
         if let Some(expected_html) = &self.html_output {
-            let settings = settings!(Wikijump);
-            let html_output = HtmlRender.render(&tree, &page_info, &settings);
+            let settings = &*WIKIJUMP_PAGE_SETTINGS;
+            let html_output = HtmlRender.render(&tree, &page_info, settings);
             if &html_output.body != expected_html {
                 update!(write_text, html_output.body, "output.html");
             }
         }
 
         if let Some(expected_text) = &self.text_output {
-            let settings = settings!(Wikijump);
-            let actual_text = TextRender.render(&tree, &page_info, &settings);
+            let settings = &*WIKIJUMP_PAGE_SETTINGS;
+            let actual_text = TextRender.render(&tree, &page_info, settings);
             if &actual_text != expected_text {
                 update!(write_text, actual_text, "output.txt");
             }

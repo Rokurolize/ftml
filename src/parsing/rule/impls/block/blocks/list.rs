@@ -3823,21 +3823,17 @@ fn enclosing_same_kind_list_inside_li(
                 stack.pop();
             }
         } else if let Some(li_depth) = stack.last_mut() {
-            let tail = &before[start + 2..];
-            let lower_prefix: String = tail
-                .chars()
-                .take(6)
-                .collect::<String>()
-                .to_ascii_lowercase();
-            if let Some(after) = lower_prefix.strip_prefix("li")
-                && matches!(
-                    after.as_bytes().first(),
-                    Some(b']' | b' ' | b'\t' | b'\n' | b'\r')
-                )
+            let tail_bytes = &before.as_bytes()[start + 2..];
+            if tail_bytes
+                .get(..2)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"li"))
+                && matches!(tail_bytes.get(2), Some(b']' | b' ' | b'\t' | b'\n' | b'\r'))
             {
                 *li_depth += 1;
-            } else if let Some(after) = lower_prefix.strip_prefix("/li")
-                && matches!(after.as_bytes().first(), Some(b']' | b' ' | b'\t'))
+            } else if tail_bytes
+                .get(..3)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"/li"))
+                && matches!(tail_bytes.get(3), Some(b']' | b' ' | b'\t'))
             {
                 *li_depth = (*li_depth - 1).max(0);
             }
@@ -4449,44 +4445,46 @@ fn wikidot_top_level_nested_list_scored_flags(source: &str) -> Vec<bool> {
     let mut flags = Vec::new();
     let mut depth = 0usize;
     let mut pos = 0usize;
-    while pos + 4 < bytes.len() {
-        if bytes[pos] == b'[' && bytes[pos + 1] == b'[' {
-            let mut cursor = pos + 2;
-            let is_close = bytes.get(cursor) == Some(&b'/');
-            if is_close {
-                cursor += 1;
-            }
-            let name_start = cursor;
-            while bytes
-                .get(cursor)
-                .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
-            {
-                cursor += 1;
-            }
-            let raw_name = &source[name_start..cursor];
-            let (base, scored) = match raw_name.strip_suffix('_') {
-                Some(stripped) => (stripped, true),
-                None => (raw_name, false),
-            };
-            let boundary_ok = bytes
-                .get(cursor)
-                .is_some_and(|byte| matches!(byte, b']' | b' ' | b'\t' | b'\n' | b'\r'));
-            if boundary_ok
-                && (base.eq_ignore_ascii_case("ul") || base.eq_ignore_ascii_case("ol"))
-            {
-                if is_close {
-                    depth = depth.saturating_sub(1);
-                } else {
-                    if depth == 0 {
-                        flags.push(scored);
-                    }
-                    depth += 1;
-                }
-                pos = cursor;
-                continue;
-            }
+    while let Some(rel) = source[pos..].find("[[") {
+        let open = pos + rel;
+        if open + 4 >= bytes.len() {
+            break;
         }
-        pos += 1;
+        let mut cursor = open + 2;
+        let is_close = bytes.get(cursor) == Some(&b'/');
+        if is_close {
+            cursor += 1;
+        }
+        let name_start = cursor;
+        while bytes
+            .get(cursor)
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+        {
+            cursor += 1;
+        }
+        let raw_name = &source[name_start..cursor];
+        let (base, scored) = match raw_name.strip_suffix('_') {
+            Some(stripped) => (stripped, true),
+            None => (raw_name, false),
+        };
+        let boundary_ok = bytes
+            .get(cursor)
+            .is_some_and(|byte| matches!(byte, b']' | b' ' | b'\t' | b'\n' | b'\r'));
+        if boundary_ok
+            && (base.eq_ignore_ascii_case("ul") || base.eq_ignore_ascii_case("ol"))
+        {
+            if is_close {
+                depth = depth.saturating_sub(1);
+            } else {
+                if depth == 0 {
+                    flags.push(scored);
+                }
+                depth += 1;
+            }
+            pos = cursor;
+        } else {
+            pos = open + 1;
+        }
     }
     flags
 }
@@ -4874,8 +4872,7 @@ fn parse_list_item<'r, 't>(
         // blank line merges bare into the item flow when it sits in the
         let remainder = &parser.full_text().inner()[source_end..];
         let in_scored_list = wikidot_current_explicit_list_is_scored();
-        let chunk_is_doc_final =
-            wikidot_li_last_run_is_doc_final(remainder, in_scored_list);
+        let flat_pair_open = parser.wikidot_flat_pair_open_at(body_start);
         let doc_final_follower =
             crate::parsing::rule::impls::line_owner::wikidot_list_follower_kind(
                 parser.full_text().inner(),
@@ -4887,20 +4884,24 @@ fn parse_list_item<'r, 't>(
                     crate::parsing::rule::impls::line_owner::WikidotListFollower::Quote
                 )
             }) || (!in_scored_list
-                && !parser.wikidot_flat_pair_open_at(body_start)
+                && !flat_pair_open
                 && wikidot_remainder_after_list_close(remainder)
                     .is_some_and(wikidot_after_scored_close_has_blank_pipe))
                 || (parser.in_footnote()
-                    && !parser.wikidot_flat_pair_open_at(body_start)
+                    && !flat_pair_open
                     && wikidot_remainder_after_list_close(remainder)
                         .is_some_and(wikidot_after_list_close_is_footnote_end));
+        let need_chunk_doc_final = (!enclosing_block || doc_final_follower)
+            || (!flat_pair_open && !parser.wikidot_li_collect_inside_item());
+        let chunk_is_doc_final = need_chunk_doc_final
+            && wikidot_li_last_run_is_doc_final(remainder, in_scored_list);
         let last_run_is_doc_final =
             (!enclosing_block || doc_final_follower) && chunk_is_doc_final;
         // A nested item's chunk ends at its own enclosing list close:
         // content the outer item carries afterwards does not flip the run
         // (probes muse-probe-plainrun-2-a/c and -27). A flat block spanning
         // the item still forces the paragraph (probe -2-b).
-        let plain_run_is_doc_final = !parser.wikidot_flat_pair_open_at(body_start)
+        let plain_run_is_doc_final = !flat_pair_open
             && (chunk_is_doc_final || parser.wikidot_li_collect_inside_item());
         let mut elements = assemble_wikidot_li_segments(
             segments,
@@ -6515,43 +6516,38 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str, in_scored_list: bool) -> bo
     if let Some(cut) = wikidot_li_doc_final_block_follower_cut(&stream, in_scored_list) {
         stream.truncate(cut);
     }
-    // Remove formed blocks (`[[div]]` et al. incl. body) — not paragraph
-    // content after the list close (probe muse-probe-tb74-ulclose-div-after).
-    for name in ["div", "note", "code", "math", "collapsible"] {
-        loop {
-            let lower = stream.to_ascii_lowercase();
-            let open_pat = "[[".to_string().to_string() + name;
-            let Some(open_rel) = lower.find(&open_pat) else {
-                break;
-            };
+    stream.make_ascii_lowercase();
+    for (open_pat, close_pat) in [
+        ("[[div", "[[/div]]"),
+        ("[[note", "[[/note]]"),
+        ("[[code", "[[/code]]"),
+        ("[[math", "[[/math]]"),
+        ("[[collapsible", "[[/collapsible]]"),
+    ] {
+        while let Some(open_rel) = stream.find(open_pat) {
             let after_name = open_rel + open_pat.len();
             if !matches!(
-                lower.as_bytes().get(after_name),
+                stream.as_bytes().get(after_name),
                 Some(b']') | Some(b' ') | Some(b'\t')
             ) {
                 break;
             }
-            let close_pat = format!("[[/{}]]", name);
-            let Some(close_rel) = lower[after_name..].find(&close_pat) else {
+            let Some(close_rel) = stream[after_name..].find(close_pat) else {
                 break;
             };
             let end = after_name + close_rel + close_pat.len();
             stream.replace_range(open_rel..end, "");
         }
     }
-    loop {
-        let lower = stream.to_ascii_lowercase();
-        let Some(open_rel) = lower.find("[[li") else {
-            break;
-        };
+    while let Some(open_rel) = stream.find("[[li") {
         let after_name = open_rel + 4;
         if !matches!(
-            lower.as_bytes().get(after_name),
+            stream.as_bytes().get(after_name),
             Some(b']') | Some(b' ') | Some(b'\t')
         ) {
             break;
         }
-        let Some(tag_end_rel) = lower[after_name..].find("]]") else {
+        let Some(tag_end_rel) = stream[after_name..].find("]]") else {
             break;
         };
         let mut end = after_name + tag_end_rel + 2;
@@ -6573,12 +6569,8 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str, in_scored_list: bool) -> bo
         end = stream.len() - rest.len();
         stream.replace_range(open_rel..end, "");
     }
-    loop {
-        let lower = stream.to_ascii_lowercase();
-        let Some(close_rel) = lower.find("[[/li") else {
-            break;
-        };
-        let Some(tag_end_rel) = lower[close_rel..].find("]]") else {
+    while let Some(close_rel) = stream.find("[[/li") {
+        let Some(tag_end_rel) = stream[close_rel..].find("]]") else {
             break;
         };
         let mut end = close_rel + tag_end_rel + 2;
@@ -6587,11 +6579,10 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str, in_scored_list: bool) -> bo
         }
         stream.replace_range(close_rel..end, "");
     }
-    let lower = stream.to_ascii_lowercase();
     let mut separators = Vec::new();
     for pat in ["[[/ul]]", "[[/ol]]"] {
         let mut from = 0;
-        while let Some(rel) = lower[from..].find(pat) {
+        while let Some(rel) = stream[from..].find(pat) {
             separators.push(from + rel);
             from += rel + pat.len();
         }
@@ -6616,13 +6607,11 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str, in_scored_list: bool) -> bo
         return true;
     };
     let rest = &stream[first..];
-    let lower_rest = rest.to_ascii_lowercase();
-    let sep_end =
-        if lower_rest.starts_with("[[/ul]]") || lower_rest.starts_with("[[/ol]]") {
-            7
-        } else {
-            1
-        };
+    let sep_end = if rest.starts_with("[[/ul]]") || rest.starts_with("[[/ol]]") {
+        7
+    } else {
+        1
+    };
     let mut chunk_start = first + sep_end.min(rest.len());
     while chunk_start < stream.len() {
         let next_sep = separators
@@ -6632,10 +6621,8 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str, in_scored_list: bool) -> bo
         let chunk_end = next_sep.unwrap_or(stream.len());
         let chunk = &stream[chunk_start..chunk_end];
         let mut content = chunk.to_string();
-        loop {
-            let cl = content.to_ascii_lowercase();
-            let Some(tag_rel) = cl.find("[[") else { break };
-            let Some(tag_end_rel) = cl[tag_rel..].find("]]") else {
+        while let Some(tag_rel) = content.find("[[") {
+            let Some(tag_end_rel) = content[tag_rel..].find("]]") else {
                 break;
             };
             content.replace_range(tag_rel..tag_rel + tag_end_rel + 2, "");
@@ -6645,10 +6632,7 @@ fn wikidot_li_last_run_is_doc_final(remainder: &str, in_scored_list: bool) -> bo
         }
         let Some(sep) = next_sep else { break };
         let sep_rest = &stream[sep..];
-        let sep_rest_lower = sep_rest.to_ascii_lowercase();
-        let step = if sep_rest_lower.starts_with("[[/ul]]")
-            || sep_rest_lower.starts_with("[[/ol]]")
-        {
+        let step = if sep_rest.starts_with("[[/ul]]") || sep_rest.starts_with("[[/ol]]") {
             7
         } else {
             1
@@ -7767,14 +7751,14 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
         // BRIEF-TB74 (ledger item 74(e)): see the explicit-item call site.
         let remainder = &parser.full_text().inner()[source_end..];
         let in_scored_list = wikidot_current_explicit_list_is_scored();
-        let chunk_is_doc_final =
-            wikidot_li_last_run_is_doc_final(remainder, in_scored_list);
-        let last_run_is_doc_final = !enclosing_block && chunk_is_doc_final;
+        let chunk_is_doc_final = !enclosing_block
+            && wikidot_li_last_run_is_doc_final(remainder, in_scored_list);
+        let last_run_is_doc_final = chunk_is_doc_final;
         // A nested item's chunk ends at its own enclosing list close:
         // content the outer item carries afterwards does not flip the run
         // (probes muse-probe-plainrun-2-a/c and -27). A flat block spanning
         // the item still forces the paragraph (probe -2-b).
-        let plain_run_is_doc_final = !parser.wikidot_flat_pair_open_at(body_start)
+        let plain_run_is_doc_final = !enclosing_block
             && (chunk_is_doc_final || parser.wikidot_li_collect_inside_item());
 
         let mut elements = assemble_wikidot_li_segments(

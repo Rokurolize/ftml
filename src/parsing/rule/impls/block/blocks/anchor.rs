@@ -1159,6 +1159,9 @@ fn wikidot_classify_scored_anchor_block_body(
     if !trimmed_end.contains('\n') && is_wikidot_void_block_line(trimmed_end) {
         return Some(WikidotScoredAnchorBlockKind::VoidBlockOnly);
     }
+    if is_wikidot_single_note_block_body(trimmed_end) {
+        return Some(WikidotScoredAnchorBlockKind::VoidBlockOnly);
+    }
     let mut saw_heading = false;
     for line in trimmed_end.split('\n') {
         if line.is_empty() {
@@ -1181,6 +1184,49 @@ fn wikidot_classify_scored_anchor_block_body(
         }
     }
     saw_heading.then_some(WikidotScoredAnchorBlockKind::HeadingBody)
+}
+
+fn is_wikidot_single_note_block_body(body: &str) -> bool {
+    let trimmed = body.trim_matches([' ', '\t', '\r']);
+    let Some(after_open) = trimmed.get(8..).filter(|_| {
+        trimmed
+            .get(..8)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[note]]"))
+    }) else {
+        return false;
+    };
+    let Some(after_nl) = after_open
+        .strip_prefix("\r\n")
+        .or_else(|| after_open.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    if wikidot_starts_with_scored_anchor_or_span(after_nl) {
+        return false;
+    }
+    let Some(close_start) = after_nl.len().checked_sub(9) else {
+        return false;
+    };
+    after_nl[close_start..].eq_ignore_ascii_case("[[/note]]")
+        && !after_nl[..close_start]
+            .to_ascii_lowercase()
+            .contains("[[/note]]")
+}
+
+fn wikidot_starts_with_scored_anchor_or_span(text: &str) -> bool {
+    if let Some(rest) = text.get(4..).filter(|_| {
+        text.get(..4)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[a_"))
+    }) {
+        return matches!(rest.as_bytes().first(), Some(b' ' | b'\t' | b']'));
+    }
+    if let Some(rest) = text.get(7..).filter(|_| {
+        text.get(..7)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[span_"))
+    }) {
+        return matches!(rest.as_bytes().first(), Some(b' ' | b'\t' | b']'));
+    }
+    false
 }
 
 fn wikidot_body_has_only_plain_inline_lines(raw_body: &str) -> bool {
@@ -1328,7 +1374,6 @@ fn wikidot_after_scored_anchor_is_block(parser: &Parser<'_, '_>) -> bool {
             "ul",
             "ol",
             "collapsible",
-            "note",
             "==",
             "=",
             ">",
@@ -1339,6 +1384,18 @@ fn wikidot_after_scored_anchor_is_block(parser: &Parser<'_, '_>) -> bool {
             "f>toc",
         ] {
             if lowered.starts_with(prefix) {
+                return true;
+            }
+        }
+        if lowered.starts_with("note]]") {
+            let rest_trimmed = rest.trim_start_matches([' ', '\t']);
+            if let Some(after_note) = rest_trimmed.get(8..)
+                && let Some(after_nl) = after_note
+                    .strip_prefix("\r\n")
+                    .or_else(|| after_note.strip_prefix('\n'))
+                && !wikidot_starts_with_scored_anchor_or_span(after_nl)
+                && after_nl.to_ascii_lowercase().contains("[[/note]]")
+            {
                 return true;
             }
         }
@@ -3071,6 +3128,117 @@ mod tests {
         assert!(
             failures.is_empty(),
             "refcorr209 mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr216_div_anchor_raw_note_parity() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "517-witness-trail-comment",
+                "[[div_ class=\"a\"]]\nline\n   [!-- end --]\n[[/div]]",
+                "<div class=\"a\">line</div>",
+            ),
+            (
+                "517-var-lead-trail-spaces",
+                "[[div_ class=\"b\"]]\n   [!-- trail --]   \nline2\n[[/div]]",
+                "<div class=\"b\">line2</div>",
+            ),
+            (
+                "517-var-two-comments-line",
+                "[[div_ class=\"c\"]]\n   [!-- c1 --]   [!-- c2 --]\nline3\n[[/div]]",
+                "<div class=\"c\">line3</div>",
+            ),
+            (
+                "517-var-both-ends",
+                "[[div_ class=\"d\"]]\n   [!-- s --]\nmid\n   [!-- e --]\n[[/div]]",
+                "<div class=\"d\">mid</div>",
+            ),
+            (
+                "517-ctrl-unscored-two-comments",
+                "[[div class=\"u\"]]\n   [!-- c1 --]   [!-- c2 --]\nline\n[[/div]]",
+                "<div class=\"u\"><p><br />\nline</p></div>",
+            ),
+            (
+                "517-ctrl-mid-body-comment",
+                "[[div_ class=\"m\"]]\nline1\n   [!-- mid --]\nline2\n[[/div]]",
+                "<div class=\"m\">line1<br />\n<br />\nline2</div>",
+            ),
+            (
+                "518-witness-a-lead",
+                "[[a_ href=\"#x\"]]\n   [!-- in a --]\na\n[[/a]]",
+                "<a href=\"#x\">a</a>",
+            ),
+            (
+                "518-var-a-trail",
+                "[[a_ href=\"#x\"]]\na\n   [!-- end a --]\n[[/a]]",
+                "<a href=\"#x\">a</a>",
+            ),
+            (
+                "518-var-a-both",
+                "[[a_ href=\"#x\"]]\n   [!-- s --]\na\n   [!-- e --]\n[[/a]]",
+                "<a href=\"#x\">a</a>",
+            ),
+            (
+                "518-ctrl-unscored-a",
+                "[[a href=\"#x\"]]\n   [!-- in a --]\na\n[[/a]]",
+                "<p><a href=\"#x\"><br />\n<br />\na<br /></a></p>",
+            ),
+            (
+                "519-witness-note-empty-raw",
+                "[[note]]\nx\n[[/note]]\n[[a_ href=\"#r\"]]\n@@@@ @@a@@\n[[/a]]",
+                "<div class=\"wiki-note\"><p>x</p></div><a href=\"#r\"> <span style=\"white-space: pre-wrap;\">a</span></a>",
+            ),
+            (
+                "519-var-div-empty-raw",
+                "[[div class=\"d\"]]\nx\n[[/div]]\n[[a_ href=\"#r\"]]\n@@@@ @@a@@\n[[/a]]",
+                "<div class=\"d\"><p>x</p></div><a href=\"#r\"> <span style=\"white-space: pre-wrap;\">a</span></a>",
+            ),
+            (
+                "519-ctrl-bof-empty-raw",
+                "[[a_ href=\"#r\"]]\n@@@@ @@a@@\n[[/a]]",
+                "<a href=\"#r\"><span style=\"white-space: pre-wrap;\">a</span></a>",
+            ),
+            (
+                "520-witness-invalid-note-a",
+                "[[a_ href=\"#1\"]]\n[[note]]\nin\n[[/note]]\n[[/a]]\n[[note]]\n[[a_ href=\"#2\"]]b[[/a]]\n[[/note]]",
+                "<a href=\"#1\"></a><div class=\"wiki-note\"><p>in</p></div>\n[[note]]<a href=\"#2\">b</a>[[/note]]",
+            ),
+            (
+                "520-var-invalid-note-unclosed",
+                "[[a_ href=\"#1\"]]\n[[note]]\nin\n[[/note]]\n[[/a]]\n[[note]]\nno close",
+                "<a href=\"#1\"></a><div class=\"wiki-note\"><p>in</p></div>\n[[note]]<br />\nno close",
+            ),
+            (
+                "520-ctrl-valid-second-note",
+                "[[a_ href=\"#1\"]]\n[[note]]\nin\n[[/note]]\n[[/a]]\n[[note]]\nvalid\n[[/note]]",
+                "<a href=\"#1\"></a><div class=\"wiki-note\"><p>in</p></div><div class=\"wiki-note\"><p>valid</p></div>",
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (id, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "{id}:\n  actual:   {actual:?}\n  expected: {expected:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "refcorr216 mismatches:\n{}",
             failures.join("\n")
         );
     }

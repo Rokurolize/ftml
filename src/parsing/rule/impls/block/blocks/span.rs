@@ -345,15 +345,12 @@ fn parse_fn<'r, 't>(
         ));
         if in_head
             && parser.current().token == Token::Whitespace
-            && (if flag_score {
-                !wikidot_scored_span_preserves_leading_space(parser)
-            } else {
-                follows_separator_or_line_start(
+            && (flag_score
+                || (follows_separator_or_line_start(
                     &parser.full_text().inner()[..opener_start],
                 ) && !parser.look_ahead(0).is_some_and(|token| {
                     matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
-                })
-            })
+                })))
         {
             parser.step()?;
         }
@@ -683,27 +680,6 @@ fn wikidot_close_followed_by_horiz_ws_break(
     let after = &rest[pos + close_tag.len()..];
     let trimmed = after.trim_start_matches([' ', '\t']);
     trimmed.len() != after.len() && trimmed.starts_with(['\n', '\r'])
-}
-
-fn wikidot_scored_span_preserves_leading_space(parser: &Parser<'_, '_>) -> bool {
-    if parser.current().token != Token::Whitespace {
-        return false;
-    }
-    if parser.look_ahead(0).is_some_and(|token| {
-        matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
-    }) {
-        return false;
-    }
-    let source = parser.full_text().inner();
-    let after_ws = parser.current().span.end;
-    let Some(rest) = source.get(after_ws..) else {
-        return false;
-    };
-    let Some(close) = find_ascii_case_insensitive(rest, b"[[/span]]") else {
-        return false;
-    };
-    let body_after_ws = &rest[..close];
-    body_after_ws.trim_matches([' ', '\t']).is_empty() || body_after_ws.contains('\n')
 }
 
 fn wikidot_separator_hits_segment_edge(parser: &Parser<'_, '_>) -> bool {
@@ -1163,9 +1139,9 @@ mod tests {
 
         assert_eq!(
             render("x[[span_ class=\"sp\"]] a\nb\n[[/span]]"),
-            "x <span class=\"sp\">a<br />\nb</span>",
+            "x<span class=\"sp\">a<br />\nb</span>",
         );
-        assert_eq!(render("a[[span_ class=\"sp\"]]   [[/span]]b"), "<p>a b</p>",);
+        assert_eq!(render("a[[span_ class=\"sp\"]]   [[/span]]b"), "<p>ab</p>");
         assert_eq!(
             render("[[span_ class=\"sp\"]] \na\nb\n[[/span]]"),
             "<span class=\"sp\">a<br />\nb</span>",
@@ -1174,6 +1150,85 @@ mod tests {
             render("foo \n[[span_ class=\"sc\"]]bar[[/span]]"),
             "foo <span class=\"sc\">bar</span>",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr218_scored_span_never_hoists_leading_ws() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "i526-scored-span-inline-lead-trail-ws",
+                "a[[span_ class=\"s\"]]  foo  [[/span]]b",
+                "<p>a<span class=\"s\">foo</span>b</p>",
+            ),
+            (
+                "i526-scored-span-ws-only-attr",
+                "a[[span_ class=\"w\"]]   [[/span]]b",
+                "<p>ab</p>",
+            ),
+            (
+                "i526-scored-span-unattr-lead-trail-ws",
+                "a[[span_]]  foo  [[/span]]b",
+                "<p>a<span>foo</span>b</p>",
+            ),
+            (
+                "i526-scored-span-ws-only-unattr",
+                "a[[span_]]   [[/span]]b",
+                "<p>ab</p>",
+            ),
+            (
+                "i526-scored-span-multiline-lead-space",
+                "x[[span_ class=\"sp\"]] a\nb\n[[/span]]",
+                "x<span class=\"sp\">a<br />\nb</span>",
+            ),
+            (
+                "i526-scored-span-ws-only-refcorr146",
+                "a[[span_ class=\"sp\"]]   [[/span]]b",
+                "<p>ab</p>",
+            ),
+            (
+                "i526-var-scored-span-tab-lead-trail",
+                "a[[span_ class=\"s\"]]\tfoo\t[[/span]]b",
+                "<p>a<span class=\"s\">foo</span>b</p>",
+            ),
+            (
+                "i526-var-scored-span-bq-and-deflist",
+                "> a[[span_ class=\"s1\"]]  foo  [[/span]]b\n\n: k : c[[span_ class=\"w1\"]]   [[/span]]d",
+                "<blockquote><p>a<span class=\"s1\">foo</span>b</p></blockquote><dl>\n<dt>k</dt>\n<dd>cd</dd>\n</dl>\n",
+            ),
+            (
+                "i526-ctrl-plain-span-lead-trail-ws",
+                "a[[span class=\"p\"]]  foo  [[/span]]b",
+                "<p>a <span class=\"p\">foo</span> b</p>",
+            ),
+            (
+                "i526-ctrl-plain-span-ws-only-attr",
+                "a[[span class=\"w\"]]   [[/span]]b",
+                "<p>a b</p>",
+            ),
+            (
+                "i526-ctrl-plain-span-unattr-lead-ws",
+                "a[[span]]  foo  [[/span]]b",
+                "<p>a <span>foo</span> b</p>",
+            ),
+            (
+                "i526-ctrl-scored-span-outer-space-kept",
+                "a [[span_ class=\"s\"]]  foo  [[/span]]b",
+                "<p>a <span class=\"s\">foo</span>b</p>",
+            ),
+        ];
+        for (name, source, expected) in cases {
+            assert_eq!(render(source), expected, "{name}");
+        }
     }
 
     #[test]

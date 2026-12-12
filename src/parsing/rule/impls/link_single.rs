@@ -3496,4 +3496,40 @@ mod tests {
             assert_eq!(render(source), expected, "{name}");
         }
     }
+
+    #[test]
+    fn wikidot_described_link_percent_encodes_esc_in_href() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        for (name, source, expected) in [
+            (
+                "refcorr109::ak-080_ctrl_url_described_esc",
+                "[http://example.com/a\u{1b}b label]",
+                "<p><a href=\"http://example.com/a%1Bb\">label</a></p>",
+            ),
+            (
+                "described-esc-new-tab",
+                "[*http://example.com/a\u{1b}b label]",
+                "<p><a href=\"http://example.com/a%1Bb\" target=\"_blank\">label</a></p>",
+            ),
+            (
+                "control-plain-described",
+                "[http://example.com/ab label]",
+                "<p><a href=\"http://example.com/ab\">label</a></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
 }

@@ -1453,11 +1453,6 @@ fn parse_list_block_impl<'r, 't>(
     if wikidot {
         strip_wikidot_clearfloat_line_breaks(&mut literal_elements);
         let after_list = parser.full_text().inner().get(list_end..).unwrap_or("");
-        let list_body_source = parser
-            .full_text()
-            .inner()
-            .get(opener_start..list_end)
-            .unwrap_or("");
         if !nested && !wikidot_after_list_is_eof_or_break_block(after_list) {
             // REFCORR193 (#434): trailing loose prose after a Horiz/Clearfloat-terminated
             // `[[/li]]` + blank line, or after Horiz/Clearfloat in a no-`[[li]]` root list,
@@ -1481,7 +1476,6 @@ fn parse_list_block_impl<'r, 't>(
                             Some(Element::HorizontalRule | Element::ClearFloat(_))
                         )
                 )
-                && wikidot_blank_after_last_li_close(list_body_source)
             {
                 let mut tail = std::mem::take(&mut literal_elements);
                 while tail.first().is_some_and(|el| {
@@ -2148,6 +2142,14 @@ fn parse_list_block_impl<'r, 't>(
                 && !parser.wikidot_next_skipping_blanks_is_center_line()
                 && !wikidot_blank_separated_from_explicit_table_or_div(parser)
                 && !wikidot_single_nl_followed_by_tabview(parser)
+                && !(parser.current().token == Token::ParagraphBreak
+                    && parser
+                        .current()
+                        .slice
+                        .bytes()
+                        .filter(|&b| b == b'\n')
+                        .count()
+                        >= 3)
                 && !(list_type == ListType::Bullet
                     && wikidot_has_midline_prose_lead(
                         parser.full_text().inner(),
@@ -3295,25 +3297,6 @@ fn wikidot_after_list_is_eof_or_break_block(rest: &str) -> bool {
     }
     let trimmed = line.trim_end_matches([' ', '\t']);
     trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
-}
-
-fn wikidot_blank_after_last_li_close(list_body_source: &str) -> bool {
-    let lower = list_body_source.to_ascii_lowercase();
-    // Find the first `[[/li` that ends an actual item (followed by `]]` and a blank line).
-    let mut search = 0;
-    while let Some(rel) = lower[search..].find("[[/li") {
-        let start = search + rel;
-        if let Some(end_rel) = lower[start..].find("]]") {
-            let after_close = start + end_rel + 2;
-            if wikidot_blank_after_position(list_body_source, after_close) {
-                return true;
-            }
-            search = after_close;
-        } else {
-            break;
-        }
-    }
-    false
 }
 
 fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
@@ -10202,17 +10185,17 @@ Alpha
             (
                 "i455-live-witness",
                 "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\n: t : d\n[[/ifexpr]]",
-                "<ul>\n<li>a</li>\n</ul><br />\n<dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n<p>[[/ifexpr]]</p>",
+                "<ul>\n<li>a</li>\n</ul><dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n<p>[[/ifexpr]]</p>",
             ),
             (
                 "i455-var-ifexpr-table",
                 "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\n|| a || b ||\n[[/ifexpr]]",
-                "<ul>\n<li>a</li>\n</ul><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>[[/ifexpr]]</p>",
+                "<ul>\n<li>a</li>\n</ul><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>[[/ifexpr]]</p>",
             ),
             (
                 "i455-var-ifexpr-prose",
                 "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\nhello\n[[/ifexpr]]",
-                "<ul>\n<li>a</li>\n</ul><br />\nhello<br />\n[[/ifexpr]]",
+                "<ul>\n<li>a</li>\n</ul><p>hello<br />\n[[/ifexpr]]</p>",
             ),
             (
                 "i455-ctrl-no-ifexpr",
@@ -10243,5 +10226,103 @@ Alpha
         for (id, source, expected) in cases {
             assert_eq!(render(source), expected, "refcorr196 case {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr201_explist_deflist_clearfloat_ifexpr_parity() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: [(&str, &str, &str); 14] = [
+            (
+                "rc201-463-witness",
+                "[[ul]]\n[[li]]\n+ Heading in li\n: dt : dd in li\n> quote in li\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li><h1 id=\"toc0\"><span>Heading in li</span></h1><dl>\n<dt>dt</dt>\n<dd>dd in li</dd>\n</dl>\n<blockquote><p>quote in li</p></blockquote></li>\n</ul><br />\n",
+            ),
+            (
+                "rc201-463-var-before-horiz",
+                "[[ul]]\n[[li]]\n+ Heading in li\n: dt : dd in li\n----\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li><h1 id=\"toc0\"><span>Heading in li</span></h1><dl>\n<dt>dt</dt>\n<dd>dd in li</dd>\n</dl>\n<hr></li>\n</ul><br />\n",
+            ),
+            (
+                "rc201-463-var-before-blank-prose",
+                "[[ul]]\n[[li]]\n+ Heading in li\n: dt : dd in li\n\nafter text\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li><h1 id=\"toc0\"><span>Heading in li</span></h1><dl>\n<dt>dt</dt>\n<dd>dd in li</dd>\n</dl>\nafter text<br /></li>\n</ul><br />\n",
+            ),
+            (
+                "rc201-463-ctrl-first-in-li",
+                "[[ul]]\n[[li]]\n: dt : dd in li\n> quote in li\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li>: dt : dd in li<blockquote><p>quote in li</p></blockquote></li>\n</ul><br />\n",
+            ),
+            (
+                "rc201-464-witness",
+                "[[ul]]\n[[li]]\n~~~~\n[[/li]]\nTrailing text\n[[/ul]]\n\nAfter",
+                "<ul>\n<li><div style=\"clear:both; height: 0px; font-size: 1px\"></div>\n<p>Trailing text</p>\n</li>\n</ul><br />\nAfter",
+            ),
+            (
+                "rc201-464-var-horiz",
+                "[[ul]]\n[[li]]\n----\n[[/li]]\nTrailing text\n[[/ul]]\n\nAfter",
+                "<ul>\n<li><hr>\n<p>Trailing text</p>\n</li>\n</ul><br />\nAfter",
+            ),
+            (
+                "rc201-464-var-ol",
+                "[[ol]]\n[[li]]\n~~~~\n[[/li]]\nTrailing text\n[[/ol]]\n\nAfter",
+                "<ol>\n<li><div style=\"clear:both; height: 0px; font-size: 1px\"></div>\n<p>Trailing text</p>\n</li>\n</ol><br />\nAfter",
+            ),
+            (
+                "rc201-464-var-single-nl-after",
+                "[[ul]]\n[[li]]\n~~~~\n[[/li]]\nTrailing text\n[[/ul]]\nAfter",
+                "<ul>\n<li><div style=\"clear:both; height: 0px; font-size: 1px\"></div>\n<p>Trailing text</p>\n</li>\n</ul>\nAfter",
+            ),
+            (
+                "rc201-464-ctrl-eof",
+                "[[ul]]\n[[li]]\n~~~~\n[[/li]]\nTrailing text\n[[/ul]]",
+                "<ul>\n<li><div style=\"clear:both; height: 0px; font-size: 1px\"></div>Trailing text</li>\n</ul><br />\n",
+            ),
+            (
+                "rc201-465-witness",
+                "[[ul]]\n[[li]]A[[/li]]\nTail\n[[#ifexpr 0]]\n[[li]]B[[/li]]\n[[/ul]]",
+                "<ul>\n<li>ATail</li>\n<li>B</li>\n</ul><br />\n",
+            ),
+            (
+                "rc201-465-var-authored-blank",
+                "[[ul]]\n[[li]]A[[/li]]\nTail\n\n[[li]]B[[/li]]\n[[/ul]]",
+                "<ul>\n<li>ATail</li>\n<li>B</li>\n</ul><br />\n",
+            ),
+            (
+                "rc201-465-var-if-empty",
+                "[[ul]]\n[[li]]A[[/li]]\nTail\n[[#if 0 | yes | ]]\n[[li]]B[[/li]]\n[[/ul]]",
+                "<ul>\n<li>ATail</li>\n<li>B</li>\n</ul><br />\n",
+            ),
+            (
+                "rc201-465-var-ol-ifexpr",
+                "[[ol]]\n[[li]]A[[/li]]\nTail\n[[#ifexpr 0]]\n[[li]]B[[/li]]\n[[/ol]]",
+                "<ol>\n<li>ATail</li>\n<li>B</li>\n</ol><br />\n",
+            ),
+            (
+                "rc201-465-ctrl-ifexpr-nonempty",
+                "[[ul]]\n[[li]]A[[/li]]\nTail\n[[#ifexpr 1 | Mid]]\n[[li]]B[[/li]]\n[[/ul]]",
+                "<ul>\n<li>ATail<br />\nMid</li>\n<li>B</li>\n</ul><br />\n",
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (id, source, expected) in cases {
+            let actual = render(source);
+            if actual != expected {
+                failures.push(format!(
+                    "CASE {id}:\n  expected: {expected:?}\n  actual:   {actual:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 }

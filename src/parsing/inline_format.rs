@@ -876,6 +876,81 @@ pub(crate) const WIKIDOT_LIST_SCORED_NO_BLANK_MARKER: &str =
 pub(crate) const WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER: &str =
     "data-ftml-list-scored-bare-bridge";
 
+pub(crate) fn split_wikidot_inline_marker_text<'t>(text: &'t str) -> Vec<Element<'t>> {
+    const TOKENS: [&str; 8] = ["**", "//", "__", "--", "^^", ",,", "{{", "}}"];
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    let mut lit_start = 0usize;
+    while pos + 2 <= text.len() {
+        let slice = &text[pos..pos + 2];
+        if TOKENS.contains(&slice) {
+            if pos > lit_start {
+                out.push(Element::Text(Cow::Borrowed(&text[lit_start..pos])));
+            }
+            out.push(Element::Text(Cow::Borrowed(slice)));
+            pos += 2;
+            lit_start = pos;
+        } else {
+            pos += text[pos..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    if lit_start < text.len() {
+        out.push(Element::Text(Cow::Borrowed(&text[lit_start..])));
+    }
+    out
+}
+
+pub(crate) fn normalize_wikidot_cross_segments<'t>(
+    segments: &mut [&mut Vec<Element<'t>>],
+) {
+    normalize_segments(segments, 0);
+}
+
+fn elements_start_with_pipe_row(elements: &[Element<'_>]) -> bool {
+    let mut saw_pipe = false;
+    let mut first = true;
+    for element in elements {
+        match element {
+            Element::LineBreak | Element::LineBreaks(_) => return false,
+            Element::Text(t) | Element::LiteralText(t) => {
+                let trimmed = if first {
+                    t.trim_start_matches([' ', '\t'])
+                } else {
+                    t.as_ref()
+                };
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if first {
+                    first = false;
+                    if trimmed.starts_with("||") {
+                        saw_pipe = true;
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            _ if first => return false,
+            _ => {}
+        }
+    }
+    saw_pipe
+}
+
+fn bare_run_before_starts_with_pipe_row(elements: &[Element<'_>], end: usize) -> bool {
+    let mut start = end;
+    while start > 0 {
+        let candidate = &elements[start - 1];
+        if matches!(candidate, Element::LineBreak | Element::LineBreaks(_))
+            || !candidate.paragraph_safe()
+        {
+            break;
+        }
+        start -= 1;
+    }
+    start < end && elements_start_with_pipe_row(&elements[start..end])
+}
+
 fn is_scored_no_blank_explicit_list(element: &Element<'_>) -> bool {
     matches!(
         element,
@@ -956,13 +1031,49 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
             }
         }
     }
+    // REFCORR229 #590: absorb separator LineBreak between a literal pipe row
+    // (`|| ...`) and a following indented scored explicit list (` [[ul_]]`).
+    let mut remove_breaks = Vec::new();
+    for index in 0..elements.len() {
+        if matches!(elements[index], Element::LineBreak)
+            && elements
+                .get(index + 1)
+                .is_some_and(is_scored_no_blank_explicit_list)
+            && bare_run_before_starts_with_pipe_row(elements, index)
+        {
+            remove_breaks.push(index);
+        }
+    }
+    for index in remove_breaks.into_iter().rev() {
+        elements.remove(index);
+    }
     let has_bridge = elements.iter().any(is_scored_bare_bridge);
     if has_bridge {
         let mut unwrapped = Vec::with_capacity(elements.len());
-        for mut element in mem::take(elements) {
-            if let Element::List { attributes, .. } = &mut element {
-                attributes.remove(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER);
-                unwrapped.push(element);
+        let mut iter = mem::take(elements).into_iter().peekable();
+        while let Some(element) = iter.next() {
+            if let Element::Container(ref container) = element
+                && container.ctype() == ContainerType::Paragraph
+                && elements_start_with_pipe_row(container.elements())
+                && iter.peek().is_some_and(|next| {
+                    is_scored_bare_bridge(next)
+                        && matches!(
+                            next,
+                            Element::Container(c) if !c.elements().is_empty()
+                        )
+                })
+            {
+                let Element::Container(mut para) = element else {
+                    unreachable!();
+                };
+                let Some(Element::Container(mut bridge)) = iter.next() else {
+                    unreachable!();
+                };
+                let mut combined = Vec::new();
+                combined.append(para.elements_mut());
+                combined.append(bridge.elements_mut());
+                normalize_sequence_passes(&mut combined, false);
+                unwrapped.extend(combined);
             } else if is_scored_bare_bridge(&element) {
                 if let Element::Container(mut container) = element {
                     unwrapped.append(container.elements_mut());
@@ -972,12 +1083,6 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
             }
         }
         *elements = unwrapped;
-    } else {
-        for element in elements.iter_mut() {
-            if let Element::List { attributes, .. } = element {
-                attributes.remove(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER);
-            }
-        }
     }
 }
 
@@ -1044,6 +1149,11 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
         normalized.push(element);
         index += 1;
     }
+    for element in normalized.iter_mut() {
+        if let Element::List { attributes, .. } = element {
+            attributes.remove(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER);
+        }
+    }
     *elements = normalized;
 }
 
@@ -1084,9 +1194,16 @@ fn normalize_segment_container_with_run<'t>(
         // group. A NATIVE list stays unjoinable — live bars an outside
         // opener from pairing into it (the #1219 chunk barrier).
         Element::List {
-            wikidot_explicit_block: true,
+            wikidot_explicit_block,
+            attributes,
             ..
-        } => true,
+        } if *wikidot_explicit_block
+            || attributes
+                .get()
+                .contains_key(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER) =>
+        {
+            true
+        }
         _ => false,
     };
     if !joinable {

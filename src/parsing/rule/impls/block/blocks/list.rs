@@ -2027,6 +2027,49 @@ fn parse_list_block_impl<'r, 't>(
             crate::parsing::inline_format::WIKIDOT_LIST_SCORED_NO_BLANK_MARKER,
             Cow::Borrowed(""),
         );
+        if !nested {
+            let source = parser.full_text().inner();
+            if let Some(bib_values) =
+                find_adjacent_preceding_bibliography_values(source, opener_start)
+            {
+                let mut bib_segs: Vec<Vec<Element<'t>>> = bib_values
+                    .into_iter()
+                    .map(crate::parsing::inline_format::split_wikidot_inline_marker_text)
+                    .collect();
+                let mut segments: Vec<&mut Vec<Element<'t>>> = Vec::new();
+                for seg in &mut bib_segs {
+                    segments.push(seg);
+                }
+                for item in items.iter_mut() {
+                    if let ListItem::Elements { elements, .. } = item {
+                        segments.push(elements);
+                    }
+                }
+                crate::parsing::inline_format::normalize_wikidot_cross_segments(
+                    &mut segments,
+                );
+            }
+            if let Some(bib_values) =
+                find_adjacent_following_bibliography_values(source, list_end)
+            {
+                let mut bib_segs: Vec<Vec<Element<'t>>> = bib_values
+                    .into_iter()
+                    .map(crate::parsing::inline_format::split_wikidot_inline_marker_text)
+                    .collect();
+                let mut segments: Vec<&mut Vec<Element<'t>>> = Vec::new();
+                for item in items.iter_mut() {
+                    if let ListItem::Elements { elements, .. } = item {
+                        segments.push(elements);
+                    }
+                }
+                for seg in &mut bib_segs {
+                    segments.push(seg);
+                }
+                crate::parsing::inline_format::normalize_wikidot_cross_segments(
+                    &mut segments,
+                );
+            }
+        }
     }
     // s7 (65d): run items after a matching closer rejoin the list item
     // set. A `* [[/ul]]` closer on a Bullet list absorbs following `*`
@@ -2547,6 +2590,80 @@ fn wikidot_list_items_have_blank_line(items: &[ListItem<'_>]) -> bool {
             _ => false,
         },
     })
+}
+
+fn extract_bibliography_entry_values(body: &str) -> Vec<&str> {
+    let mut values = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        let Some(after_colon) = trimmed.strip_prefix(':') else {
+            continue;
+        };
+        let rest = after_colon.trim_start_matches([' ', '\t']);
+        let label_len = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+            .count();
+        if label_len == 0 {
+            continue;
+        }
+        let after_label = rest[label_len..].trim_start_matches([' ', '\t']);
+        let Some(after_second_colon) = after_label.strip_prefix(':') else {
+            continue;
+        };
+        values.push(after_second_colon.trim_start_matches([' ', '\t']));
+    }
+    values
+}
+
+fn find_adjacent_preceding_bibliography_values(
+    source: &str,
+    before: usize,
+) -> Option<Vec<&str>> {
+    let prefix = source.get(..before)?;
+    let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
+    const CLOSE: &str = "[[/bibliography]]";
+    if trimmed.len() < CLOSE.len()
+        || !trimmed[trimmed.len() - CLOSE.len()..].eq_ignore_ascii_case(CLOSE)
+    {
+        return None;
+    }
+    let before_close = &trimmed[..trimmed.len() - CLOSE.len()];
+    let lower = before_close.to_ascii_lowercase();
+    let open_start = lower.rfind("[[bibliography")?;
+    let after_name = lower
+        .as_bytes()
+        .get(open_start + "[[bibliography".len())
+        .copied();
+    if !matches!(after_name, Some(b']' | b' ' | b'\t')) {
+        return None;
+    }
+    let head_end_rel = before_close[open_start..].find("]]")?;
+    let body = &before_close[open_start + head_end_rel + 2..];
+    let values = extract_bibliography_entry_values(body);
+    (!values.is_empty()).then_some(values)
+}
+
+fn find_adjacent_following_bibliography_values(
+    source: &str,
+    after: usize,
+) -> Option<Vec<&str>> {
+    let rest = source.get(after..)?;
+    let trimmed = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("[[bibliography") {
+        return None;
+    }
+    let after_name = lower.as_bytes().get("[[bibliography".len()).copied();
+    if !matches!(after_name, Some(b']' | b' ' | b'\t')) {
+        return None;
+    }
+    let head_end = trimmed.find("]]")?;
+    let body_rest = &trimmed[head_end + 2..];
+    let body_rest_lower = body_rest.to_ascii_lowercase();
+    let close_pos = body_rest_lower.find("[[/bibliography]]")?;
+    let values = extract_bibliography_entry_values(&body_rest[..close_pos]);
+    (!values.is_empty()).then_some(values)
 }
 
 /// Whether a list's items paragraph-wrap their post-heading trailing chunk
@@ -11835,5 +11952,105 @@ Alpha
         for (id, source, expected) in cases {
             assert_eq!(render_wikidot(source), *expected, "case {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr229_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "590-witness-pipe-upper-ul",
+                "|| **a || b ||\n[[UL_]]c**[[/ul]]",
+                "|| <strong>a || b ||c</strong>",
+            ),
+            (
+                "590-witness-pipe-indented-ul",
+                "|| //d || e ||\n [[ul_]]f//[[/ul]]",
+                "|| <em>d || e ||</em><ul>\n<li style=\"list-style: none\"><em>f</em></li>\n</ul>",
+            ),
+            (
+                "590-var-pipe-upper-ol",
+                "|| __a || b ||\n[[OL_]]c__[[/ol]]",
+                "|| <span style=\"text-decoration: underline;\">a || b ||c</span>",
+            ),
+            (
+                "590-var-pipe-indented-ol",
+                "|| ^^a || b ||\n  [[ol_]]c^^[[/ol]]",
+                "|| <sup>a || b ||</sup><ol>\n<li style=\"list-style: none\"><sup>c</sup></li>\n</ol>",
+            ),
+            (
+                "590-ctrl-pipe-unscored-indented",
+                "|| //d || e ||\n [[ul]]f//[[/ul]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>//d</td>\n<td>e</td>\n</tr>\n</table><ul>\n<li style=\"list-style: none\">f//</li>\n</ul><br />\n",
+            ),
+            (
+                "591-witness-cell-pipe-ul",
+                "[[table]][[row]][[cell]]\n|| a || b ||\n[[ul_]]c[[/ul]]\n[[/cell]][[hcell]]H[[/hcell]][[/row]][[/table]]",
+                "[[table]][[row]][[cell]]<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "591-witness-pipe-blank-ul-pipe-li",
+                "|| **a || b ||\n\n[[ul_]]c**[[/ul]]\n\n|| //d || e ||\n[[ul_]]\n[[li]]f\n\ng//[[/li]]\n[[/ul]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><strong>a</strong></td>\n<td>b</td>\n<td>\n<ul>\n<li style=\"list-style: none\">c</li>\n</ul>\n</td>\n<td>//d</td>\n<td>e</td>\n</tr>\n</table>\ng//",
+            ),
+            (
+                "591-var-cell-pipe-ol",
+                "[[table]][[row]][[cell]]\n|| x || y ||\n[[ol_]]z[[/ol]]\n[[/cell]][[/row]][[/table]]",
+                "[[table]][[row]][[cell]]<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>x</td>\n<td>y</td>\n</tr>\n</table>",
+            ),
+            (
+                "591-ctrl-cell-pipe-unscored",
+                "[[table]][[row]][[cell]]\n|| a || b ||\n[[ul]]c[[/ul]]\n[[/cell]][[hcell]]H[[/hcell]][[/row]][[/table]]",
+                "<table>\n<tr>\n<td><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><ul>\n<li style=\"list-style: none\">c</li>\n</ul></td>\n<th>H</th>\n</tr>\n</table>",
+            ),
+            (
+                "592-witness-bib-before-ul",
+                "[[bibliography]]\n: r1 : **a\n[[/bibliography]]\n[[ul_]]b**[[/ul]]",
+                "<div class=\"bibitems\"><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. <strong>a</strong></div></div><ul>\n<li style=\"list-style: none\"><strong>b</strong></li>\n</ul>",
+            ),
+            (
+                "592-witness-ul-before-bib",
+                "[[ul_]]**a[[/ul]]\n[[bibliography]]\n: r2 : b**\n[[/bibliography]]",
+                "<ul>\n<li style=\"list-style: none\"><strong>a</strong></li>\n</ul><div class=\"bibitems\"><div class=\"title\"><strong>Bibliography</strong></div><div class=\"bibitem\" id=\"bibitem-1\"><strong>1. b</strong></div></div>",
+            ),
+            (
+                "592-var-bib-before-ol-blank",
+                "[[bibliography]]\n: r1 : //a\n[[/bibliography]]\n\n[[ol_]]b//[[/ol]]",
+                "<div class=\"bibitems\"><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. <em>a</em></div></div><ol>\n<li style=\"list-style: none\"><em>b</em></li>\n</ol>",
+            ),
+            (
+                "592-ctrl-bib-before-unscored",
+                "[[bibliography]]\n: r1 : **a\n[[/bibliography]]\n[[ul]]b**[[/ul]]",
+                "<div class=\"bibitems\"><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. **a</div></div><ul>\n<li style=\"list-style: none\">b**</li>\n</ul><br />\n",
+            ),
+            (
+                "593-witness-footnote-prose-ul",
+                "Lead[[footnote]]\n**a\n[[ul_]]b**[[/ul]]\n[[/footnote]]\n[[footnoteblock]]",
+                "<p>Lead<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. <strong>a</strong>\n<ul>\n<li style=\"list-style: none\"><strong>b</strong></li>\n</ul></div></div>",
+            ),
+            (
+                "593-var-footnote-prose-ol",
+                "Lead[[footnote]]\n//a\n[[ol_]]b//[[/ol]]\n[[/footnote]]\n[[footnoteblock]]",
+                "<p>Lead<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. <em>a</em>\n<ol>\n<li style=\"list-style: none\"><em>b</em></li>\n</ol></div></div>",
+            ),
+            (
+                "593-ctrl-footnote-prose-unscored",
+                "Lead[[footnote]]\n**a\n[[ul]]b**[[/ul]]\n[[/footnote]]\n[[footnoteblock]]",
+                "<p>Lead<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. <strong>a<br /></strong>\n<ul>\n<li style=\"list-style: none\"><strong>b</strong></li>\n</ul><br />\n</div></div>",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+        let bib = render_wikidot(
+            "|| ((BIBCITE r1)) || ((bibcite  r1 )) ||\n[[ul_]]((bibcite r1)) and ((bibcite r2))[[/ul]]\n[[bibliography]]\n: r1 : Ref one\n: r2 : Ref two\n[[/bibliography]]",
+        );
+        assert!(
+            bib.starts_with(
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"javascript:;\" class=\"bibcite\" id=\"bibcite-1-"
+            ) && bib.ends_with(
+                "\" onclick=\"WIKIDOT.page.utils.scrollToReference('bibitem-1')\">1</a></td>\n<td>((bibcite r1 ))</td>\n</tr>\n</table>"
+            ),
+            "case 591-witness-pipe-ul-bib: {bib:?}"
+        );
     }
 }

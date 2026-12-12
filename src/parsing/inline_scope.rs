@@ -5728,6 +5728,52 @@ fn lower_root_sequence<'t>(
                     trim_break_after_scored_anchor_div = true;
                 }
             }
+            let scored_anchor_before_footnote_block = has_footnotes
+                && !scored_anchor_empty_before_div
+                && matches!(iter.peek(), Some(Element::FootnoteBlock { .. }))
+                && matches!(
+                    container.elements().last(),
+                    Some(Element::Anchor { elements, .. })
+                        if elements.iter().all(|item| {
+                            matches!(
+                                item,
+                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                            )
+                        })
+                )
+                && active
+                    .anchor_position()
+                    .is_some_and(|position| active.scope_is_scored(position));
+            if scored_anchor_before_footnote_block
+                && let Some(position) = active.anchor_position()
+            {
+                active.pop_istack_through_anchor();
+                active.kill_from(position);
+                active.nested_scored_anchor_closers += 1;
+                active.nested_scored_anchor_crossed_block = true;
+            }
+            let scored_close_anchor_before_bibliography = effects
+                .scored_span_closed_at_start
+                && paragraph_group.is_none()
+                && matches!(output.last(), Some(Element::FootnoteBlock { .. }))
+                && matches!(iter.peek(), Some(Element::BibliographyBlock { .. }))
+                && container.elements().len() == 1
+                && matches!(
+                    container.elements().first(),
+                    Some(Element::Anchor { elements, .. })
+                        if elements.iter().all(|item| {
+                            matches!(
+                                item,
+                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                            )
+                        })
+                );
+            if scored_close_anchor_before_bibliography
+                && let Some(position) = active.anchor_position()
+            {
+                active.pop_istack_through_anchor();
+                active.kill_from(position);
+            }
             let scored_anchor_after_anchor = effects.scored_anchor_opened_at_start
                 && !previous_scored_close
                 && paragraph_group.as_ref().is_some_and(|group| {
@@ -5793,9 +5839,20 @@ fn lower_root_sequence<'t>(
             let scored_close_at_start_bare = effects.scored_span_closed_at_start
                 && paragraph_group.is_none()
                 && container.elements().is_empty();
+            let scored_span_before_note = !starts_in_scored_span
+                && active.has_scored_scope()
+                && !effects.scored_span_closed_anywhere
+                && matches!(
+                    iter.peek(),
+                    Some(Element::Container(next))
+                        if next.ctype() == ContainerType::Note
+                );
             let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
                 wrapped: is_centered_paragraph
                     || (!scored_anchor_empty_before_div
+                        && !scored_anchor_before_footnote_block
+                        && !scored_close_anchor_before_bibliography
+                        && !scored_span_before_note
                         && !scored_close_at_start_bare
                         && !scored_span_follows_horizontal_rule
                         && !scored_span_follows_div
@@ -16682,5 +16739,122 @@ mod tests {
         ] {
             assert_eq!(render_wikidot(input), want, "case: {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr243_parity() {
+        const SP: &str = "<span>";
+        const S90: &str = "<span style=\"font-size:90%;\">";
+        const S110: &str = "<span style=\"font-size:110%;\">";
+        const S115: &str = "<span style=\"font-size:115%;\">";
+        const TBL: &str = "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table>";
+        const NOTE: &str = "<div class=\"wiki-note\"><p><span>N</span></p></div>";
+        const FN_REF1: &str = "<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>";
+        const FN_BLK1: &str = "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f1</div></div>";
+        const BIB_PLAIN: &str = "<div class=\"bibitems\"><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. Ref</div></div>";
+        let bib = |open: &str| {
+            format!(
+                "<div class=\"bibitems\"><div class=\"title\">{open}Bibliography</span></div><div class=\"bibitem\" id=\"bibitem-1\">{open}1. Ref</span></div></div>"
+            )
+        };
+        let fn_bib_want = format!(
+            "X{FN_REF1}<a href=\"#b\"></a>{FN_BLK1}<a href=\"#c\"></a>{BIB_PLAIN}"
+        );
+        let render_lossy = |source: &str| {
+            use crate::render::{Render, html::HtmlRender};
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (id, input, want) in [
+            (
+                "rc243-01",
+                "[[span]]\n[[table]]\n[[row]]\n[[cell]]\n[[=]]\nX\n[[/=]]\n|| a || b ||\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/span]]",
+                TBL.to_owned(),
+            ),
+            (
+                "rc243-02",
+                "[[size 110%]]\n[[table]]\n[[row]]\n[[cell]]\n[[=]]\nX\n[[/=]]\n|| a || b ||\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/size]]",
+                TBL.to_owned(),
+            ),
+            (
+                "rc243-03",
+                "[[table]]\n[[row]]\n[[cell]]\n[[=]]\nX\n[[/=]]\n|| a || b ||\n[[/cell]]\n[[/row]]\n[[/table]]",
+                TBL.to_owned(),
+            ),
+            (
+                "rc243-04",
+                "[[size 115%]]\n[[=]]\nX\n[[/=]]\n[[/size]]\n[[span_]]\n[[note]]\nN\n[[/note]]\n[[/span]]",
+                format!(
+                    "<p>{S115}<br /></span></p><div style=\"text-align: center;\">{S115}<br />\n<br /></span><p>{S115}X</span></p></div>{S115}<br /></span>{NOTE}"
+                ),
+            ),
+            (
+                "rc243-05",
+                "[[span]]\n[[=]]\nX\n[[/=]]\n[[/span]]\n[[span_]]\n[[note]]\nN\n[[/note]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: center;\">{SP}<br />\n<br /></span><p>{SP}X</span></p></div>{SP}<br /></span><br />\n{NOTE}"
+                ),
+            ),
+            (
+                "rc243-06",
+                "[[span]]\n[[<]]\nX\n[[/<]]\n[[/span]]\n[[span_]]\n[[note]]\nN\n[[/note]]\n[[/span]]",
+                format!(
+                    "<p>{SP}<br /></span></p><div style=\"text-align: left;\">{SP}<br />\n<br /></span><p>{SP}X</span></p></div>{SP}<br /></span><br />\n{NOTE}"
+                ),
+            ),
+            (
+                "rc243-11",
+                "[[size 110%]]\n[[=]]\nX\n[[/=]]\n[[/size]]\n[[span]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/span]]",
+                format!(
+                    "<p>{S110}<br /></span></p><div style=\"text-align: center;\">{S110}<br />\n<br /></span><p>{S110}X</span></p></div>{S110}<br /></span><br />\n{SP}<br />\n<br /></span>{}",
+                    bib(SP),
+                ),
+            ),
+            (
+                "rc243-12",
+                "[[size 110%]]\n[[=]]\nX\n[[/=]]\n[[/size]]\n[[size 90%]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/size]]",
+                format!(
+                    "<p>{S110}<br /></span></p><div style=\"text-align: center;\">{S110}<br />\n<br /></span><p>{S110}X</span></p></div>{S110}<br /></span><br />\n{S90}<br />\n<br /></span>{}",
+                    bib(S90),
+                ),
+            ),
+            (
+                "rc243-13",
+                "[[size 110%]]\n[[=]]\nX\n[[/=]]\n[[/size]]\n[[span_]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/span]]",
+                format!(
+                    "<p>{S110}<br /></span></p><div style=\"text-align: center;\">{S110}<br />\n<br /></span><p>{S110}X</span></p></div>{S110}<br /></span>{}",
+                    bib(SP),
+                ),
+            ),
+            (
+                "rc243-14",
+                "X[[footnote]]f1[[/footnote]]\n[[a_ href=\"#b\"]]\n[[footnoteblock]]\n[[/a]]\n[[a href=\"#c\"]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/a]]",
+                fn_bib_want.clone(),
+            ),
+            (
+                "rc243-15",
+                "[[a href=\"#c\"]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/a]]",
+                "<p><a href=\"#c\"></a></p><div class=\"bibitems\"><a href=\"#c\"></a><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. Ref</div></div>".to_owned(),
+            ),
+            (
+                "rc243-16",
+                "X[[footnote]]f1[[/footnote]]\n[[a_ href=\"#b\"]]\n[[footnoteblock]]\n[[/a]]\n[[a_ href=\"#c\"]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/a]]",
+                fn_bib_want,
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
+        assert_eq!(
+            render_lossy(
+                "[[=]]\nX\n[[/=]]\n[[span_]]\n[[note]]\nN\n[[/note]]\n[[/span]]"
+            ),
+            format!("[[=]]<br />\nX<br />\n[[/=]]{NOTE}"),
+            "case: rc243-07",
+        );
     }
 }

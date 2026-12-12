@@ -111,8 +111,7 @@ pub fn parse_alignment_block<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && parser.in_wikidot_scored_span_body()
-        && scored_span_edge_blocks_align(parser, opener_start)
+        && scored_inline_edge_blocks_align(parser, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -597,7 +596,37 @@ fn append_align_closer_to_last_heading<'t>(
     false
 }
 
-fn scored_span_edge_blocks_align(parser: &Parser<'_, '_>, opener_start: usize) -> bool {
+fn inside_scored_anchor(source: &str, pos: usize) -> bool {
+    let lower = source[..pos].to_ascii_lowercase();
+    let search_from = lower.rfind("[[/a]]").map_or(0, |idx| idx + 6);
+    let tail = &lower[search_from..];
+    let mut offset = 0;
+    while let Some(rel) = tail[offset..].find("[[a") {
+        let idx = offset + rel;
+        let rest = &tail[idx + 3..];
+        if rest.starts_with('_')
+            && rest
+                .as_bytes()
+                .get(1)
+                .is_none_or(|b| b.is_ascii_whitespace() || *b == b']')
+            && rest.contains("]]")
+        {
+            return true;
+        }
+        if rest
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_whitespace() || *b == b']')
+            && rest.contains("]]")
+        {
+            return false;
+        }
+        offset = idx + 3;
+    }
+    false
+}
+
+fn scored_inline_edge_blocks_align(parser: &Parser<'_, '_>, opener_start: usize) -> bool {
     let source = parser.full_text().inner();
     let before = source[..opener_start].trim_end_matches([' ', '\t', '\r', '\n']);
     if let Some(tag_body) = before.strip_suffix("]]")
@@ -605,7 +634,8 @@ fn scored_span_edge_blocks_align(parser: &Parser<'_, '_>, opener_start: usize) -
         && !tag_body[open + 2..].contains(']')
     {
         let head = &tag_body[open + 2..];
-        if head.len() >= 5
+        if parser.in_wikidot_scored_span_body()
+            && head.len() >= 5
             && head.as_bytes()[..5].eq_ignore_ascii_case(b"span_")
             && head
                 .as_bytes()
@@ -614,13 +644,61 @@ fn scored_span_edge_blocks_align(parser: &Parser<'_, '_>, opener_start: usize) -
         {
             return true;
         }
+        if head.len() >= 2
+            && head.as_bytes()[..2].eq_ignore_ascii_case(b"a_")
+            && head
+                .as_bytes()
+                .get(2)
+                .is_none_or(|byte| byte.is_ascii_whitespace())
+            && source[before.len()..opener_start]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count()
+                <= 1
+            && source[opener_start..]
+                .to_ascii_lowercase()
+                .contains("[[/a]]")
+        {
+            return true;
+        }
     }
     if let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start)
         && let Some(close_len) = source[pair.closer_byte..].find("]]")
     {
-        let after =
-            source[pair.closer_byte + close_len + 2..].trim_start_matches(['\r', '\n']);
-        if after.len() >= 9 && after.as_bytes()[..9].eq_ignore_ascii_case(b"[[/span]]") {
+        let after_raw = &source[pair.closer_byte + close_len + 2..];
+        let after = after_raw.trim_start_matches(['\r', '\n']);
+        if parser.in_wikidot_scored_span_body()
+            && after.len() >= 9
+            && after.as_bytes()[..9].eq_ignore_ascii_case(b"[[/span]]")
+        {
+            return true;
+        }
+        let after_one_nl = after_raw
+            .strip_prefix("\r\n")
+            .or_else(|| after_raw.strip_prefix('\n'))
+            .or_else(|| after_raw.strip_prefix('\r'))
+            .unwrap_or(after_raw);
+        if after_one_nl.len() >= 6
+            && after_one_nl.as_bytes()[..6].eq_ignore_ascii_case(b"[[/a]]")
+            && inside_scored_anchor(source, opener_start)
+        {
+            return true;
+        }
+        let ws_end = after_raw
+            .bytes()
+            .take_while(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+            .count();
+        let ws = &after_raw[..ws_end];
+        let after_ws = &after_raw[ws_end..];
+        if (ws.contains('\n') || ws.contains('\r'))
+            && after_ws.len() >= 7
+            && after_ws.as_bytes()[..7].eq_ignore_ascii_case(b"[[span_")
+            && after_ws
+                .as_bytes()
+                .get(7)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b']')
+            && after_ws[7..].to_ascii_lowercase().contains("[[/span]]")
+        {
             return true;
         }
     }

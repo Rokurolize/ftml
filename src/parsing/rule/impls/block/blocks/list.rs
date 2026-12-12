@@ -169,6 +169,109 @@ fn wikidot_current_explicit_list_is_scored() -> bool {
     crate::parsing::rule::impls::table::wikidot_current_explicit_list_is_scored()
 }
 
+thread_local! {
+    static WIKIDOT_BORROWED_LIST_CLOSERS: std::cell::RefCell<Vec<(usize, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct WikidotBorrowedListCloserGuard;
+
+impl WikidotBorrowedListCloserGuard {
+    fn push() -> Self {
+        WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| stack.borrow_mut().push((0, false)));
+        Self
+    }
+}
+
+impl Drop for WikidotBorrowedListCloserGuard {
+    fn drop(&mut self) {
+        WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+fn wikidot_record_parent_borrowed_list_closer() {
+    WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| {
+        let mut stack = stack.borrow_mut();
+        let len = stack.len();
+        if len >= 2 {
+            stack[len - 2].0 += 1;
+        }
+    });
+}
+
+fn wikidot_take_borrowed_list_closer() -> bool {
+    WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| {
+        let mut stack = stack.borrow_mut();
+        if let Some((count, in_continuation)) = stack.last_mut()
+            && *count > 0
+        {
+            *count -= 1;
+            *in_continuation = true;
+            return true;
+        }
+        false
+    })
+}
+
+fn wikidot_in_borrowed_continuation() -> bool {
+    WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| {
+        stack
+            .borrow()
+            .iter()
+            .any(|&(_, in_continuation)| in_continuation)
+    })
+}
+
+fn wikidot_remaining_list_closers_ahead<'r, 't>(parser: &Parser<'r, 't>) -> usize
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    let mut closers = 0usize;
+    loop {
+        if scan.current().token == Token::InputEnd || scan.at_hard_body_end_boundary() {
+            break;
+        }
+        let before = scan.current().span.start;
+        if scan.current().token == Token::LeftBlockEnd {
+            let mut probe = scan.clone();
+            if let Ok(name) = probe.get_end_block() {
+                if !name.ends_with('_')
+                    && (name.eq_ignore_ascii_case("ul")
+                        || name.eq_ignore_ascii_case("ol"))
+                {
+                    closers += 1;
+                }
+                scan.update(&probe);
+                if scan.current().span.start != before {
+                    continue;
+                }
+            }
+        }
+        if scan.step().is_err() || scan.current().span.start == before {
+            break;
+        }
+    }
+    closers
+}
+
+fn wikidot_stopped_at_enclosing_collapsible_close<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    if parser.current().token != Token::LeftBlockEnd
+        || !parser.body_end_boundary_accepts("collapsible")
+    {
+        return false;
+    }
+    let mut probe = parser.clone();
+    probe.get_end_block().is_ok_and(|name| {
+        !name.ends_with('_') && name.eq_ignore_ascii_case("collapsible")
+    })
+}
+
 fn parse_list_block_impl<'r, 't>(
     (block_rule, list_type): (&BlockRule, ListType),
     parser: &mut Parser<'r, 't>,
@@ -250,8 +353,27 @@ fn parse_list_block_impl<'r, 't>(
     // line before the closer absorbed every closer for the block. Item 88: an
     // unowned-dissolve candidate accepts either list close, so both names
     // count against the greedy-tail veto.
+    let nested_is_lowercase = name == block_rule.accepts_names[0];
+    let nested_enclosing_depth = parser.wikidot_li_pairing_depth().saturating_sub(1);
+    let nested_has_surplus_closers = wikidot
+        && block_rule.is_list_container()
+        && nested_enclosing_depth > 0
+        && nested_is_lowercase
+        && parser.body_end_boundary_accepts("collapsible")
+        && wikidot_remaining_list_closers_ahead(parser) > nested_enclosing_depth;
+    if wikidot
+        && block_rule.is_list_container()
+        && nested_enclosing_depth > 0
+        && nested_is_lowercase
+        && (parser.body_end_boundary_accepts("collapsible")
+            || wikidot_in_borrowed_continuation())
+        && wikidot_remaining_list_closers_ahead(parser) <= nested_enclosing_depth
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let greedy_names: &[&str] = if parser.wikidot_li_cross_list_close()
-        || (block_rule.is_list_container() && parser.wikidot_li_pairing_depth() <= 1)
+        || (block_rule.is_list_container()
+            && (parser.wikidot_li_pairing_depth() <= 1 || nested_has_surplus_closers))
     {
         &["ul", "ol"]
     } else {
@@ -327,6 +449,7 @@ fn parse_list_block_impl<'r, 't>(
         });
     let _scored_list_guard =
         wikidot.then(|| WikidotExplicitListScoredGuard::push(flag_score));
+    let _borrowed_closer_guard = wikidot.then(WikidotBorrowedListCloserGuard::push);
     let prev_never_close_cross =
         never_close.then(|| parser.set_wikidot_li_cross_list_close(true));
     let body = if quote_context_body {
@@ -364,6 +487,39 @@ fn parse_list_block_impl<'r, 't>(
         None
     };
     let (mut elements, mut errors, _) = body.into();
+    if wikidot
+        && parser.wikidot_li_pairing_depth() > 1
+        && wikidot_stopped_at_enclosing_collapsible_close(parser)
+    {
+        wikidot_record_parent_borrowed_list_closer();
+    }
+    let mut borrowed_closer_splits: Vec<usize> = Vec::new();
+    if wikidot && !never_close {
+        while wikidot_take_borrowed_list_closer() {
+            let before = parser.current().span.start;
+            let segment_result = if quote_context_body {
+                parser.get_body_elements_with_literal_quote_context(
+                    block_rule,
+                    false,
+                    BlockBodyStart::NextPhysicalLine,
+                    None,
+                )
+            } else {
+                parser.get_body_elements(block_rule, false)
+            };
+            let Ok(segment) = segment_result else {
+                break;
+            };
+            let (segment_elements, segment_errors, _) = segment.into();
+            let moved = parser.current().span.start != before;
+            borrowed_closer_splits.push(elements.len());
+            elements.extend(segment_elements);
+            errors.extend(segment_errors);
+            if !moved {
+                break;
+            }
+        }
+    }
     // BRIEF-UE57b: pre-li soft-end left the body empty. Live dissolves
     // the list entirely — emit nothing instead of the
     // dissolve-to-break the ordinary empty body uses.
@@ -374,7 +530,11 @@ fn parse_list_block_impl<'r, 't>(
     let mut never_close_unclosed = false;
     let mut never_close_swallowed_break = false;
     let mut never_close_had_tail = false;
-    let mut list_end = list_end;
+    let mut list_end = if !borrowed_closer_splits.is_empty() {
+        parser.current().span.start
+    } else {
+        list_end
+    };
     let mut fused_close = fused_close;
     let mut closer_line_marker = closer_line_marker;
     if never_close {
@@ -574,8 +734,21 @@ fn parse_list_block_impl<'r, 't>(
         has_crossed_collapsible,
     };
     let mut nested_explicit_list_idx = 0usize;
+    let mut borrowed_split_no_append = false;
 
-    for element in elements {
+    for (element_idx, element) in elements.into_iter().enumerate() {
+        if borrowed_closer_splits.contains(&element_idx) {
+            push_literal_list_item(
+                &mut items,
+                &mut literal_elements,
+                LiteralListItemOptions {
+                    append_to_last: literal_item_options.append_to_last
+                        && !borrowed_split_no_append,
+                    ..literal_item_options
+                },
+            );
+            borrowed_split_no_append = true;
+        }
         match element {
             Element::Partial(PartialElement::ListItem(list_item)) => {
                 if wikidot
@@ -606,8 +779,13 @@ fn parse_list_block_impl<'r, 't>(
                 push_literal_list_item(
                     &mut items,
                     &mut literal_elements,
-                    literal_item_options,
+                    LiteralListItemOptions {
+                        append_to_last: literal_item_options.append_to_last
+                            && !borrowed_split_no_append,
+                        ..literal_item_options
+                    },
                 );
+                borrowed_split_no_append = false;
                 partial_count += 1;
                 let empty_partial = matches!(
                     &list_item,
@@ -3098,8 +3276,7 @@ where
             Token::LeftBlockEnd => {
                 let mut probe = scan.clone();
                 if let Ok(name) = probe.get_end_block() {
-                    let name = name.strip_suffix('_').unwrap_or(&name);
-                    if name.eq_ignore_ascii_case(kind) {
+                    if !name.ends_with('_') && name.eq_ignore_ascii_case(kind) {
                         if nested == 0 {
                             closers += 1;
                         } else {
@@ -8603,6 +8780,38 @@ Alpha
             blank_line
                 .starts_with("<ul>\n<li>x</li>\n</ul><br />\n<div id=\"wiki-tabview-"),
             "{blank_line}",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr177_i393_collapsible_ol_underscore_in_li_parity() {
+        // i393-min-collapsible-ol-underscore-in-li: [[/li_]] and [[/ol_]] are literal
+        // text, not list/item closers, and nested [[ol_]] stays literal when the single
+        // remaining [[/ul]] is already needed by the enclosing [[ul]].
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n[[collapsible show=\"S\" hide=\"H\"]]\n[[ol_]]\n[[li_]]x[[/li_]]\n[[/ol_]]\n[[/collapsible]]\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<ul>\n<li><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><p>[[ol_]]<br />\n[[li_]]x[[/li_]]<br />\n[[/ol_]]</p></div></div></div><br /></li>\n</ul><br />\n",
+        );
+
+        // i393-two-li-underscore-in-collapsible: multiple [[li_]]...[[/li_]] lines inside
+        // [[collapsible]] stay inside the collapsible paragraph without closing it early.
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n[[collapsible show=\"S\" hide=\"H\"]]\n[[ol_]]\n[[li_]]a[[/li_]]\n[[li_]]b[[/li_]]\n[[/ol_]]\n[[/collapsible]]\n[[/li]]\n[[/ul]]\n",
+            ),
+            "<ul>\n<li><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><p>[[ol_]]<br />\n[[li_]]a[[/li_]]<br />\n[[li_]]b[[/li_]]<br />\n[[/ol_]]</p></div></div></div><br /></li>\n</ul><br />\n",
+        );
+
+        // i393-var-collapsible-ol-underscore-with-second-ul: with a second [[/ul]] ahead,
+        // [[ol_]] opens inside [[collapsible]], borrows the first [[/ul]], emits an explicit
+        // </li> on the outer [[li]], and keeps the trailing [[ul]] literal inside the outer list.
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n[[collapsible show=\"S\" hide=\"H\"]]\n[[ol_]]\n[[li_]]x[[/li_]]\n[[/ol_]]\n[[/collapsible]]\n[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]\n",
+            ),
+            "<ul>\n<li><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><ol>\n<li style=\"list-style: none\">[[li_]]x[[/li_]]<br />\n[[/ol_]]</li>\n</ol></div></div></div><br /></li>\n<li style=\"list-style: none\">[[ul]]</li>\n<li>y</li>\n</ul><br />\n",
         );
     }
 }

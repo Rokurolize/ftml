@@ -3503,9 +3503,10 @@ where
                     let Ok(raw_name) = probe.get_end_block() else {
                         break;
                     };
+                    let scored_close = raw_name.ends_with('_');
                     let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
                     let on_list_line = scan.wikidot_byte_on_list_item_line(start);
-                    if name.eq_ignore_ascii_case("li") {
+                    if !scored_close && name.eq_ignore_ascii_case("li") {
                         if !on_list_line {
                             if li_depth == 1 {
                                 found.push(start);
@@ -3513,8 +3514,9 @@ where
                             li_depth = li_depth.saturating_sub(1);
                         }
                         scan.update(&probe);
-                    } else if name.eq_ignore_ascii_case("ul")
-                        || name.eq_ignore_ascii_case("ol")
+                    } else if !scored_close
+                        && (name.eq_ignore_ascii_case("ul")
+                            || name.eq_ignore_ascii_case("ol"))
                     {
                         if !on_list_line && list_depth == 1 {
                             found.push(start);
@@ -3600,7 +3602,10 @@ where
         if !source.eq_ignore_ascii_case(&format!("[[/{raw_name}]]")) {
             return false;
         }
-        let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
+        if raw_name.ends_with('_') {
+            return false;
+        }
+        let name = &raw_name;
         let terminates = if block_rule.is_list_item() {
             name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")
         } else {
@@ -3687,16 +3692,17 @@ where
                 Token::LeftBlockEnd => {
                     let mut probe = scan.clone();
                     if let Ok(name) = probe.get_end_block() {
-                        let name = name.strip_suffix('_').unwrap_or(&name);
-                        if name.eq_ignore_ascii_case("ul")
-                            || name.eq_ignore_ascii_case("ol")
+                        if !name.ends_with('_')
+                            && (name.eq_ignore_ascii_case("ul")
+                                || name.eq_ignore_ascii_case("ol"))
                         {
                             if depth == 0 || depth - 1 < floor {
                                 return false;
                             }
                             depth -= 1;
                             scan.update(&probe);
-                        } else if name.eq_ignore_ascii_case("li") {
+                        } else if !name.ends_with('_') && name.eq_ignore_ascii_case("li")
+                        {
                             return true;
                         } else if scan.step().is_err() {
                             return false;
@@ -3719,6 +3725,7 @@ where
 
         let mut scan = self.clone();
         let mut depth = 0usize;
+        let mut collapsible_depth = 0usize;
         let mut queue: VecDeque<usize> = VecDeque::new();
         let mut paired: BTreeSet<usize> = BTreeSet::new();
         let mut heads: Vec<WikidotLiHead> = Vec::new();
@@ -3736,12 +3743,17 @@ where
                     let start = scan.current().span.start;
                     let mut probe = scan.clone();
                     if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) {
+                        let scored = name.ends_with('_');
                         let name = name.strip_suffix('_').unwrap_or(&name);
                         if name.eq_ignore_ascii_case("ul")
                             || name.eq_ignore_ascii_case("ol")
                         {
                             depth += 1;
-                        } else if name.eq_ignore_ascii_case("li") {
+                        } else if !scored && name.eq_ignore_ascii_case("collapsible") {
+                            collapsible_depth += 1;
+                        } else if name.eq_ignore_ascii_case("li")
+                            && !(scored && collapsible_depth > 0)
+                        {
                             queue.push_back(start);
                             heads.push(WikidotLiHead { pos: start, depth });
                         }
@@ -3762,16 +3774,18 @@ where
                     };
                     match end_name {
                         Ok(name) => {
-                            let name = name.strip_suffix('_').unwrap_or(&name);
-                            if name.eq_ignore_ascii_case("ul")
-                                || name.eq_ignore_ascii_case("ol")
+                            if !name.ends_with('_')
+                                && (name.eq_ignore_ascii_case("ul")
+                                    || name.eq_ignore_ascii_case("ol"))
                             {
                                 if depth == 0 {
                                     break;
                                 }
                                 depth -= 1;
                                 scan.update(&probe);
-                            } else if name.eq_ignore_ascii_case("li") {
+                            } else if !name.ends_with('_')
+                                && name.eq_ignore_ascii_case("li")
+                            {
                                 let close_pos = scan.current().span.start;
                                 let paired_head = Self::take_wikidot_li_pair(
                                     &mut queue, &heads, &probe, depth,
@@ -3785,6 +3799,11 @@ where
                                     paired: paired_head,
                                     prev_paired: None,
                                 });
+                                scan.update(&probe);
+                            } else if !name.ends_with('_')
+                                && name.eq_ignore_ascii_case("collapsible")
+                            {
+                                collapsible_depth = collapsible_depth.saturating_sub(1);
                                 scan.update(&probe);
                             } else if scan.step().is_err() {
                                 break;
@@ -3804,16 +3823,16 @@ where
                             };
                             match recovered.as_deref() {
                                 Some(raw) => {
-                                    let name =
-                                        raw.strip_suffix(char::from(95u8)).unwrap_or(raw);
-                                    if name.eq_ignore_ascii_case("ul")
-                                        || name.eq_ignore_ascii_case("ol")
+                                    if !raw.ends_with('_')
+                                        && (raw.eq_ignore_ascii_case("ul")
+                                            || raw.eq_ignore_ascii_case("ol"))
                                     {
                                         if depth == 0 {
                                             break;
                                         }
                                         depth -= 1;
-                                    } else if name.eq_ignore_ascii_case("li")
+                                    } else if !raw.ends_with('_')
+                                        && raw.eq_ignore_ascii_case("li")
                                         && let Some(head) = Self::take_wikidot_li_pair(
                                             &mut queue,
                                             &heads,
@@ -3968,8 +3987,9 @@ where
                         let Ok(raw_name) = probe.get_end_block() else {
                             break;
                         };
+                        let scored_close = raw_name.ends_with('_');
                         let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
-                        if name.eq_ignore_ascii_case("li") {
+                        if !scored_close && name.eq_ignore_ascii_case("li") {
                             if !self.wikidot_li_cross_byte_opaque(pos) {
                                 // g10res: the vanished `[[/li]]` is the
                                 // nearest one BEFORE the vanished list
@@ -3981,8 +4001,9 @@ where
                                 }
                             }
                             scan.update(&probe);
-                        } else if name.eq_ignore_ascii_case("ul")
-                            || name.eq_ignore_ascii_case("ol")
+                        } else if !scored_close
+                            && (name.eq_ignore_ascii_case("ul")
+                                || name.eq_ignore_ascii_case("ol"))
                         {
                             let is_ol = name.eq_ignore_ascii_case("ol");
                             if !self.wikidot_li_cross_byte_opaque(pos) {
@@ -4054,6 +4075,7 @@ where
                     let start = scan.current().span.start;
                     let mut probe = scan.clone();
                     if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) {
+                        let scored_open = name.ends_with('_');
                         let name = name.strip_suffix('_').unwrap_or(&name);
                         let opaque = self.wikidot_li_cross_byte_opaque(start);
                         if name.eq_ignore_ascii_case("footnote") {
@@ -4105,7 +4127,10 @@ where
                                 li_events.insert(start);
                                 stack.push((CrossFrame::List, start, false));
                             }
-                        } else if name.eq_ignore_ascii_case("li") {
+                        } else if name.eq_ignore_ascii_case("li")
+                            && !(scored_open
+                                && stack.iter().any(|(k, _, _)| *k == CrossFrame::Coll))
+                        {
                             if !opaque {
                                 li_events.insert(start);
                                 match stack.last().map(|(kind, _, _)| *kind) {
@@ -4182,9 +4207,12 @@ where
                         }
                         continue;
                     };
+                    let scored_close = raw_name.ends_with('_');
                     let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
                     let opaque = self.wikidot_li_cross_byte_opaque(close_pos);
-                    if name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")
+                    if !scored_close
+                        && (name.eq_ignore_ascii_case("ul")
+                            || name.eq_ignore_ascii_case("ol"))
                     {
                         if depth == 0 {
                             if !opaque && sat.front() == Some(&CrossFrame::List) {
@@ -4217,7 +4245,7 @@ where
                         } else if scan.step().is_err() {
                             break;
                         }
-                    } else if name.eq_ignore_ascii_case("li") {
+                    } else if !scored_close && name.eq_ignore_ascii_case("li") {
                         if !opaque {
                             li_events.insert(close_pos);
                             if stack.last().map(|(kind, _, _)| *kind)
@@ -5086,7 +5114,10 @@ where
             if !source.eq_ignore_ascii_case(&format!("[[/{raw_name}]]")) {
                 return false;
             }
-            let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
+            if raw_name.ends_with('_') {
+                return false;
+            }
+            let name = &raw_name;
             if !(name.eq_ignore_ascii_case("li")
                 || name.eq_ignore_ascii_case("ul")
                 || name.eq_ignore_ascii_case("ol"))

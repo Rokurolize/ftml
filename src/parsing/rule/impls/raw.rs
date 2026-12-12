@@ -1016,21 +1016,6 @@ fn try_consume_fn<'r, 't>(
 
                 if parser.settings().layout.legacy()
                     && ending_token == Token::Raw
-                    && slice.ends_with(">@")
-                {
-                    let raw = slice
-                        .strip_suffix('@')
-                        .expect("right-raw token ends with an at sign");
-                    if crossed_break {
-                        let mut merged = raw.to_owned();
-                        merged.push('@');
-                        return ok!(Elements::Single(Element::Raw(Cow::Owned(merged))));
-                    }
-                    return ok!(Elements::Multiple(vec![raw!(raw), text!("@")]));
-                }
-
-                if parser.settings().layout.legacy()
-                    && ending_token == Token::Raw
                     && (saw_nested_raw_pair
                         || wikidot_double_at_body_contains_angle_raw(slice))
                 {
@@ -1052,6 +1037,21 @@ fn try_consume_fn<'r, 't>(
                         close_end,
                         false,
                     );
+                }
+
+                if parser.settings().layout.legacy()
+                    && ending_token == Token::Raw
+                    && slice.ends_with(">@")
+                {
+                    let raw = slice
+                        .strip_suffix('@')
+                        .expect("right-raw token ends with an at sign");
+                    if crossed_break {
+                        let mut merged = raw.to_owned();
+                        merged.push('@');
+                        return ok!(Elements::Single(Element::Raw(Cow::Owned(merged))));
+                    }
+                    return ok!(Elements::Multiple(vec![raw!(raw), text!("@")]));
                 }
 
                 if parser.settings().layout.legacy()
@@ -2181,5 +2181,50 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
         ] {
             assert_eq!(render(source), expected, "{id}: {source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr253_cross_line_raw_angle_and_inline_delimiters() {
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // #682: cross-line @@...\n@@ with nested angle raw and 3+-@ closer before @<...>@
+        assert_eq!(
+            render("@@a@@<b>@\n@@@<x>@"),
+            "<p><span style=\"white-space: pre-wrap;\">x</span></p>",
+        );
+        assert_eq!(
+            render("@@a@@<b&amp;c>@\n@@@<x&lt;y>@z@@@"),
+            "<p><span style=\"white-space: pre-wrap;\">x&lt;y</span>z@@@</p>",
+        );
+        assert_eq!(
+            render("@@a@@<b>@\n@@@@<x>@"),
+            "<p>@<span style=\"white-space: pre-wrap;\">x</span></p>",
+        );
+        // #683: cross-line @@...\n@@ adjacent to inline formatting delimiters
+        assert_eq!(
+            render("**@@a\n@@**"),
+            "<p><strong><span style=\"white-space: pre-wrap;\">a</span></strong></p>",
+        );
+        assert_eq!(render("//@@\n@@//"), "");
+        assert_eq!(
+            render("**@@a\n@@**x"),
+            "<p><strong><span style=\"white-space: pre-wrap;\">a</span></strong> x</p>",
+        );
+        assert_eq!(
+            render("__@@a\n@@__ --@@b\n@@-- ^^@@c\n@@^^ ,,@@d\n@@,,"),
+            "<p><span style=\"text-decoration: underline;\"><span style=\"white-space: pre-wrap;\">a</span></span> <span style=\"text-decoration: line-through;\"><span style=\"white-space: pre-wrap;\">b</span></span> <sup><span style=\"white-space: pre-wrap;\">c</span></sup> <sub><span style=\"white-space: pre-wrap;\">d</span></sub></p>",
+        );
+        assert_eq!(
+            render("x //@@\n@@// y\n\nx**@@\n@@**y"),
+            "<p>x y</p><p>x y</p>",
+        );
     }
 }

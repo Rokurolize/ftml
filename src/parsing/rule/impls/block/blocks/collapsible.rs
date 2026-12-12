@@ -184,7 +184,6 @@ fn collect_wikidot_heading_line_tail_after_close<'r, 't>(
         ParseCondition::current(Token::InputEnd),
         ParseCondition::AtSourceByte(line_end),
     ];
-    parser.set_wikidot_heading_line_tail(true);
     let collected = crate::parsing::collect::collect_consume_before(
         parser,
         RULE_BLOCK,
@@ -192,7 +191,6 @@ fn collect_wikidot_heading_line_tail_after_close<'r, 't>(
         &[],
         None,
     );
-    parser.set_wikidot_heading_line_tail(false);
     let ((mut tail, _last), errors, _) = collected?.into();
     elements.append(&mut tail);
     if parser.current().token == Token::LineBreak {
@@ -1966,6 +1964,24 @@ mod tests {
                 "<div class=\"collapsible-block-content\"><p><span style=\"font-size:90%;\">inside</span></p></div>",
                 "</div></div><span style=\"font-size:90%;\"><br /></span>",
             ),
+        );
+    }
+
+    #[test]
+    fn heading_line_second_collapsible_parses_as_collapsible_block() {
+        let (html, _, errors) =
+            render("+ [[collapsible]]x[[/collapsible]] [[collapsible]]y[[/collapsible]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            html.matches("class=\"collapsible-block\"").count(),
+            2,
+            "{html}",
+        );
+        assert!(
+            html.contains(
+                "<div class=\"collapsible-block-content\"><p><span>y</span></p></div>"
+            ),
+            "{html}",
         );
     }
 }

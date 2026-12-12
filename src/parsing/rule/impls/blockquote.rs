@@ -87,6 +87,7 @@ struct QuoteRowBoundary {
     cut_boundary: bool,
     residual_block: bool,
     quoted_close_paragraph_follower: bool,
+    scored_explicit_list: bool,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -1702,7 +1703,13 @@ fn try_consume_fn<'r, 't>(
         // closer of a DEGRADED item absorbs its row's break (live renders
         // none). The paired (LI closed) family keeps it (BRIEF-UQ57d).
         absorb_unquoted_close_break |= text_hoist && !li_closed;
+        let scored_explicit_list_row = parser.settings().layout.legacy()
+            && wikidot_row_starts_with_scored_explicit_list(
+                &parser.full_text().inner()[content_start..line_text_end],
+                &elements,
+            );
         let quote_end_list_break = quote_end_list_row
+            && !scored_explicit_list_row
             && !boundary_list_close
             && !unquoted_list_close_line
             && !li_auto_close
@@ -2000,6 +2007,7 @@ fn try_consume_fn<'r, 't>(
                 cut_boundary,
                 residual_block,
                 quoted_close_paragraph_follower,
+                scored_explicit_list: scored_explicit_list_row,
             },
             tail: QuoteRowTail {
                 keep_trailing_break,
@@ -2674,6 +2682,7 @@ fn build_blockquote_element(
     let mut open_quote_anchor = false;
     let mut blank_after_open_anchor = false;
     let mut has_retained_empty_quote = false;
+    let mut prev_row_prose_break = false;
     let mut remaining_anchor_closes: usize = list
         .iter()
         .map(|item| match item {
@@ -2766,14 +2775,25 @@ fn build_blockquote_element(
                         }
                     }
                 }
+                let row_scored_explicit_list = row.boundary.scored_explicit_list;
+                let row_is_prose_break = !row.kind.is_empty_spaced()
+                    && row.paragraph_safe
+                    && matches!(row.elements.last(), Some(Element::LineBreak));
+                if wikidot && row_scored_explicit_list && prev_row_prose_break {
+                    stack.pop_line_break();
+                    stack.push_element(text!("\n"), true);
+                    stack.mark_current_unwrapped();
+                }
                 let wrap_fused_leading =
                     wikidot && quote_row_fused_explicit_list(&row.elements);
                 push_native_quote_row(&mut stack, row, wikidot, wrap_fused_leading);
                 if wikidot && row_marker_final {
                     stack.mark_current_unwrapped();
                 }
+                prev_row_prose_break = row_is_prose_break;
             }
             DepthItem::List(_, list) => {
+                prev_row_prose_break = false;
                 let keep_break = keep_trailing_break
                     || nested_list_first_row_follows_paired_close(&list);
                 keep_trailing_break = false;
@@ -3722,6 +3742,36 @@ fn row_ends_with_formed_div(elements: &[Element<'_>]) -> bool {
                     if container.ctype() == ContainerType::Div
             )
         })
+}
+
+fn wikidot_row_starts_with_scored_explicit_list(
+    row_source: &str,
+    elements: &[Element<'_>],
+) -> bool {
+    if !matches!(
+        elements.first(),
+        Some(Element::List {
+            wikidot_explicit_block: true,
+            ..
+        })
+    ) {
+        return false;
+    }
+    let trimmed = row_source.trim_start_matches([' ', '\t']);
+    let Some(rest) = trimmed.strip_prefix("[[") else {
+        return false;
+    };
+    let rest = rest.trim_start_matches([' ', '\t']);
+    let Some(after_tag) = rest
+        .get(..3)
+        .filter(|prefix| {
+            prefix.eq_ignore_ascii_case("ul_") || prefix.eq_ignore_ascii_case("ol_")
+        })
+        .and_then(|_| rest.get(3..))
+    else {
+        return false;
+    };
+    after_tag.starts_with("]]") || after_tag.starts_with([' ', '\t', '\r', '\n'])
 }
 
 fn quote_row_explicit_list_leaves_residue_bare(
@@ -4945,5 +4995,110 @@ mod tests {
             render("> lead\n> [[ul]]\n> [[li]]a[[/li]]\n> [[/ul]]\n> after"),
             "<blockquote><p>lead<br /></p><ul>\n<li>a</li>\n</ul>\nafter</blockquote>",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr173_blockquote_scored_anchor_pipe_table_and_scored_explicit_list() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let fnb_tail = concat!(
+            "<div class=\"footnotes-footer\">",
+            "<div class=\"title\">Footnotes</div>",
+            "<div class=\"footnote-footer\" id=\"footnote-1\">",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f",
+            "</div>",
+            "</div>",
+            "<p>text<sup class=\"footnoteref\">",
+            "<a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a>",
+            "</sup></p>",
+        );
+
+        let cases: &[(&str, &str, String)] = &[
+            (
+                "i369-w57-s1-min-10-bq-multiline-scored-anchor-pipe-table",
+                "> [[a_ href=\"#top\"]]Q1\n> Q2[[/a]]\n|| a || b ||",
+                "<blockquote><a href=\"#top\">Q1<br />\nQ2</a></blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i369-w59-s2-var-inside-bq-pipe-table",
+                "> [[a_ href=\"#top\"]]Q1\n> Q2[[/a]]\n> || a || b ||",
+                "<blockquote><a href=\"#top\">Q1<br />\nQ2</a>|| a || b ||</blockquote>".to_string(),
+            ),
+            (
+                "i369-w59-s2-var-singleline-bq-pipe-table",
+                "> [[a_ href=\"#top\"]]Q1[[/a]]\n|| a || b ||",
+                "<blockquote><a href=\"#top\">Q1</a></blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "ctrl-i369-toplevel-scored-anchor-pipe-table",
+                "[[a_ href=\"#top\"]]Q1\nQ2[[/a]]\n|| a || b ||",
+                "<p><a href=\"#top\">Q1<br />\nQ2</a>|| a || b ||</p>".to_string(),
+            ),
+            (
+                "ctrl-i369-bq-scored-anchor-prose",
+                "> [[a_ href=\"#top\"]]Q1\n> Q2[[/a]]\n> next",
+                "<blockquote><a href=\"#top\">Q1<br />\nQ2</a>next</blockquote>".to_string(),
+            ),
+            (
+                "ctrl-i369-bq-unscored-anchor-pipe-table",
+                "> [[a href=\"#top\"]]Q1\n> Q2[[/a]]\n|| a || b ||",
+                "<blockquote><p><a href=\"#top\">Q1<br />\nQ2</a></p></blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>".to_string(),
+            ),
+            (
+                "i370-w57-s1-min-12-bq-prose-scored-ul-footnoteblock",
+                "> a\n>\n> [[ul_]][[li_]]ql[[/li]][[/ul]]\n>\n> [[footnoteblock]]\ntext[[footnote]]f[[/footnote]]",
+                format!(
+                    "<blockquote>a\n<ul>\n<li style=\"list-style: none\">[[li_]]ql[[/li]]</li>\n</ul></blockquote>{fnb_tail}"
+                ),
+            ),
+            (
+                "i370-w59-s2-var-ol-footnoteblock",
+                "> a\n>\n> [[ol_]][[li_]]ql[[/li]][[/ol]]\n>\n> [[footnoteblock]]\ntext[[footnote]]f[[/footnote]]",
+                format!(
+                    "<blockquote>a\n<ol>\n<li style=\"list-style: none\">[[li_]]ql[[/li]]</li>\n</ol></blockquote>{fnb_tail}"
+                ),
+            ),
+            (
+                "i370-w59-s2-var-no-footnoteblock",
+                "> a\n>\n> [[ul_]][[li_]]ql[[/li]][[/ul]]",
+                "<blockquote>a\n<ul>\n<li style=\"list-style: none\">[[li_]]ql[[/li]]</li>\n</ul></blockquote>".to_string(),
+            ),
+            (
+                "i370-w59-s2-var-single-nl",
+                "> a\n> [[ul_]][[li_]]ql[[/li]][[/ul]]",
+                "<blockquote>a\n<ul>\n<li style=\"list-style: none\">[[li_]]ql[[/li]]</li>\n</ul></blockquote>".to_string(),
+            ),
+            (
+                "i370-w59-s2-var-unscored-fnb-p-wrap",
+                "> a\n>\n> [[ul]][[li]]ql[[/li]][[/ul]]\n>\n> [[footnoteblock]]\ntext[[footnote]]f[[/footnote]]",
+                format!(
+                    "<blockquote><p>a<br /></p><ul>\n<li>ql</li>\n</ul></blockquote>{fnb_tail}"
+                ),
+            ),
+            (
+                "ctrl-i370-bq-unscored-ul-no-fnb",
+                "> a\n>\n> [[ul]][[li]]ql[[/li]][[/ul]]",
+                "<blockquote>a<br />\n<ul>\n<li>ql</li>\n</ul><br /></blockquote>".to_string(),
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {case_id}");
+        }
     }
 }

@@ -3082,6 +3082,14 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
+    let in_simple_table_cell = parser.in_wikidot_simple_table_cell();
+    if in_simple_table_cell
+        && source
+            .get(parser.current().span.start..pair.closer_byte)
+            .is_none_or(|raw| raw.trim_matches(['\r', '\n']).contains('\n'))
+    {
+        return Ok(None);
+    }
     if body_start != BlockBodyStart::NextPhysicalLine
         || parser.discarding_hidden_body()
         || parser.wikidot_byte_on_list_item_line(opener_start)
@@ -3120,6 +3128,9 @@ where
         return Ok(None);
     }
     let mut sub = parser.clone();
+    if in_simple_table_cell {
+        sub.set_in_wikidot_simple_table_cell(false);
+    }
     sub.enter_wikidot_div_body();
     sub.enter_wikidot_scored_div_body();
     let saved_direct = sub.enter_wikidot_scored_div_direct_body(
@@ -3139,6 +3150,9 @@ where
     sub.leave_wikidot_scored_div_direct_body(saved_direct);
     sub.leave_wikidot_scored_div_body();
     sub.leave_wikidot_div_body();
+    if in_simple_table_cell {
+        sub.set_in_wikidot_simple_table_cell(true);
+    }
     let Ok(body) = collected else {
         return Ok(None);
     };
@@ -3161,7 +3175,7 @@ where
     if !name.eq_ignore_ascii_case("div") {
         return Ok(None);
     }
-    if sub.current().token == Token::LineBreak {
+    if !in_simple_table_cell && sub.current().token == Token::LineBreak {
         sub.step()?;
     }
     let (mut elements, errors, _) = body.into();
@@ -3177,7 +3191,7 @@ where
                     if matches!(container.ctype(), ContainerType::Header(_))
             )
         });
-    if !starts_with_paragraph_before_heading {
+    if !in_simple_table_cell && !starts_with_paragraph_before_heading {
         return Ok(None);
     }
     let trailing_raw =
@@ -3189,6 +3203,9 @@ where
     }
     let mut attributes = wikidot_div_head_attributes(&sub, arguments);
     arguments.insert_explicit_empty_marker(&mut attributes);
+    if in_simple_table_cell {
+        attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
+    }
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
     parser.update(&sub);

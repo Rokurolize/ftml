@@ -1257,6 +1257,31 @@ mod tests {
                 "[[div class=\"case-ak-001\"]]\n+ \n _\n[[/div]]",
                 "<div class=\"case-ak-001\"><h1 id=\"toc0\"></h1><p><br /></p></div>",
             ),
+            (
+                "i452-consecutive-empty-h1-h2",
+                "+ \n++ \nx",
+                "<h1 id=\"toc0\"></h1><h2 id=\"toc1\"></h2><p>x</p>",
+            ),
+            (
+                "i452-consecutive-empty-h1-unnumbered-h2",
+                "+ \n+* \n++ \nx",
+                "<h1 id=\"toc0\"></h1><h2 id=\"toc1\"></h2><p>x</p>",
+            ),
+            (
+                "i452-five-empty-h1-refcorr85",
+                "+ \n+ ****\n+ ////\n+ {{}}\n+ [[span]][[/span]]",
+                "<h1 id=\"toc0\"></h1><h1 id=\"toc1\"></h1><h1 id=\"toc2\"></h1><h1 id=\"toc3\"></h1><h1 id=\"toc4\"></h1>",
+            ),
+            (
+                "i452-ctrl-empty-then-nonempty-heading",
+                "+ \n++ Title",
+                "<h1 id=\"toc0\"></h1><h2 id=\"toc1\"><span>Title</span></h2>",
+            ),
+            (
+                "i452-ctrl-two-nonempty-headings",
+                "+ Alpha\n++ Beta",
+                "<h1 id=\"toc0\"><span>Alpha</span></h1><h2 id=\"toc1\"><span>Beta</span></h2>",
+            ),
         ];
         for (id, input, expected) in cases {
             assert_eq!(render(input), *expected, "case {id}");
@@ -1270,6 +1295,19 @@ mod tests {
                     "<h1 id=\"toc0\"><span>A</span></h1><h1 id=\"toc1\"></h1><h1 id=\"toc2\"><span>B</span></h1>"
                 ),
             "case i431-empty-h1-with-toc: {toc_html}"
+        );
+        let i452_toc = render("[[toc]]\n\n+ \n+++ \n++++++ \nx");
+        assert!(
+            i452_toc.contains(
+                "<div style=\"margin-left: 1em;\"><a href=\"#toc0\"></a></div>"
+            ) && i452_toc.contains(
+                "<div style=\"margin-left: 3em;\"><a href=\"#toc1\"></a></div>"
+            ) && i452_toc.contains(
+                "<div style=\"margin-left: 6em;\"><a href=\"#toc2\"></a></div>"
+            ) && i452_toc.ends_with(
+                "<h1 id=\"toc0\"></h1><h3 id=\"toc1\"></h3><h6 id=\"toc2\"></h6><p>x</p>"
+            ),
+            "case i452-empty-h1-h3-h6-with-toc: {i452_toc}"
         );
     }
 }

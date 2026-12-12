@@ -869,34 +869,114 @@ fn repair_quote_span_boundary_spaces(elements: &mut Vec<Element<'_>>) {
 pub(crate) const WIKIDOT_LIST_SCORED_NO_BLANK_MARKER: &str =
     "data-ftml-list-scored-no-blank";
 
+/// Marks bare elements emitted by an itemless uppercase scored explicit list
+/// (`[[UL_]]...[[/ul]]`) or an empty scored explicit list bridge
+/// (`[[ul_]][[/ul]]`) so inline formatting can cross from an adjacent native
+/// list (REFCORR226 #571/#573). Unwrapped by `inline_format`.
+pub(crate) const WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER: &str =
+    "data-ftml-list-scored-bare-bridge";
+
+fn is_scored_no_blank_explicit_list(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::List {
+            wikidot_explicit_block: true,
+            attributes,
+            ..
+        } if attributes.get().contains_key(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER)
+    )
+}
+
+fn is_scored_bare_bridge(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::Container(container)
+            if container.ctype() == ContainerType::Span
+                && container
+                    .attributes()
+                    .get()
+                    .contains_key(WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER)
+    )
+}
+
 fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Element<'t>>) {
     for index in 0..elements.len() {
-        let next_is_scored_no_blank = matches!(
+        let current_is_native = matches!(
+            &elements[index],
+            Element::List {
+                wikidot_explicit_block: false,
+                ..
+            }
+        );
+        let current_is_scored = is_scored_no_blank_explicit_list(&elements[index]);
+        let next_is_native = matches!(
             elements.get(index + 1),
             Some(Element::List {
-                wikidot_explicit_block: true,
-                attributes,
+                wikidot_explicit_block: false,
                 ..
-            }) if attributes.get().contains_key(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER)
+            })
         );
-        if next_is_scored_no_blank
-            && matches!(
-                &elements[index],
-                Element::List {
-                    wikidot_explicit_block: false,
-                    ..
-                }
-            )
+        if (current_is_native
+            && elements
+                .get(index + 1)
+                .is_some_and(is_scored_no_blank_explicit_list))
+            || (current_is_scored && next_is_native)
         {
             let (head, tail) = elements.split_at_mut(index + 1);
             let mut segments = segment_vecs_mut(&mut head[index]);
             segments.extend(segment_vecs_mut(&mut tail[0]));
             normalize_segments(&mut segments, 1);
+        } else if current_is_native
+            && elements.get(index + 1).is_some_and(is_scored_bare_bridge)
+        {
+            let bridge_empty = matches!(
+                &elements[index + 1],
+                Element::Container(container) if container.elements().is_empty()
+            );
+            if bridge_empty
+                && matches!(
+                    elements.get(index + 2),
+                    Some(Element::List {
+                        wikidot_explicit_block: false,
+                        ..
+                    })
+                )
+            {
+                let (head, rest) = elements.split_at_mut(index + 2);
+                let mut segments = segment_vecs_mut(&mut head[index]);
+                segments.extend(segment_vecs_mut(&mut rest[0]));
+                normalize_segments(&mut segments, 1);
+            } else if !bridge_empty {
+                let (head, tail) = elements.split_at_mut(index + 1);
+                let mut segments = segment_vecs_mut(&mut head[index]);
+                if let Element::Container(container) = &mut tail[0] {
+                    segments.push(container.elements_mut());
+                }
+                normalize_segments(&mut segments, 1);
+            }
         }
     }
-    for element in elements.iter_mut() {
-        if let Element::List { attributes, .. } = element {
-            attributes.remove(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER);
+    let has_bridge = elements.iter().any(is_scored_bare_bridge);
+    if has_bridge {
+        let mut unwrapped = Vec::with_capacity(elements.len());
+        for mut element in mem::take(elements) {
+            if let Element::List { attributes, .. } = &mut element {
+                attributes.remove(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER);
+                unwrapped.push(element);
+            } else if is_scored_bare_bridge(&element) {
+                if let Element::Container(mut container) = element {
+                    unwrapped.append(container.elements_mut());
+                }
+            } else {
+                unwrapped.push(element);
+            }
+        }
+        *elements = unwrapped;
+    } else {
+        for element in elements.iter_mut() {
+            if let Element::List { attributes, .. } = element {
+                attributes.remove(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER);
+            }
         }
     }
 }

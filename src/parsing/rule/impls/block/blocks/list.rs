@@ -1418,6 +1418,37 @@ fn parse_list_block_impl<'r, 't>(
         }
         push_wikidot_mid_list_paragraph(&mut literal_elements, &mut tail);
         preserved_math_tail_paragraph = true;
+    } else if wikidot
+        && !nested
+        && partial_count > 0
+        && matches!(items.last(), Some(ListItem::Elements { .. }))
+        && segment_starts_with_literal_li(&literal_elements)
+        && wikidot_after_list_is_adjacent_split_lead_explicit_list(
+            parser.full_text().inner().get(list_end..).unwrap_or(""),
+        )
+        && let Some(dl_idx) = literal_elements
+            .iter()
+            .rposition(|el| matches!(el, Element::DefinitionList(_)))
+        && dl_idx + 1 < literal_elements.len()
+        && literal_elements[dl_idx + 1..].iter().all(|el| {
+            el.paragraph_safe()
+                || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+        })
+        && literal_elements[dl_idx + 1..].iter().any(|el| {
+            !el.is_whitespace()
+                && !matches!(el, Element::LineBreak | Element::LineBreaks(_))
+        })
+    {
+        let mut tail = literal_elements.split_off(dl_idx + 1);
+        while tail
+            .first()
+            .is_some_and(|el| matches!(el, Element::LineBreak | Element::LineBreaks(_)))
+        {
+            tail.remove(0);
+        }
+        trim_trailing_horizontal_ws(&mut tail);
+        push_wikidot_mid_list_paragraph(&mut literal_elements, &mut tail);
+        preserved_math_tail_paragraph = true;
     }
     if wikidot {
         strip_wikidot_clearfloat_line_breaks(&mut literal_elements);
@@ -3140,6 +3171,99 @@ fn strip_wikidot_clearfloat_line_breaks(elements: &mut Vec<Element<'_>>) {
             index += 1;
         }
     }
+}
+
+fn wikidot_after_list_is_adjacent_split_lead_explicit_list(rest: &str) -> bool {
+    let s = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+        .unwrap_or(rest);
+    if s.starts_with('\n') || s.starts_with("\r\n") {
+        return false;
+    }
+    let s = s.trim_start_matches([' ', '\t']);
+    let Some(after_open) = s.strip_prefix("[[") else {
+        return false;
+    };
+    let Some(close_idx) = after_open.find("]]") else {
+        return false;
+    };
+    let tag_inner = &after_open[..close_idx];
+    if tag_inner.contains('\n') {
+        return false;
+    }
+    let list_tag = tag_inner
+        .trim()
+        .to_ascii_lowercase()
+        .split_ascii_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_owned();
+    if !matches!(list_tag.as_str(), "ul" | "ol" | "ul_" | "ol_") {
+        return false;
+    }
+    let mut body = &after_open[close_idx + 2..];
+    body = body
+        .strip_prefix("\r\n")
+        .or_else(|| body.strip_prefix('\n'))
+        .unwrap_or(body);
+    let body = body.trim_start_matches([' ', '\t']);
+    let Some(after_li_open) = body.strip_prefix("[[") else {
+        return false;
+    };
+    let Some(li_close_idx) = after_li_open.find("]]") else {
+        return false;
+    };
+    let li_tag_inner = &after_li_open[..li_close_idx];
+    if li_tag_inner.contains('\n') {
+        return false;
+    }
+    let li_tag = li_tag_inner
+        .trim()
+        .to_ascii_lowercase()
+        .split_ascii_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_owned();
+    if li_tag != "li" {
+        return false;
+    }
+    let li_body = &after_li_open[li_close_idx + 2..];
+    let li_body = li_body
+        .strip_prefix("\r\n")
+        .or_else(|| li_body.strip_prefix('\n'))
+        .unwrap_or(li_body);
+    let mut seen_lead = false;
+    for raw_line in li_body.split('\n') {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("[[/li")
+            || lower.starts_with("[[/ul")
+            || lower.starts_with("[[/ol")
+        {
+            break;
+        }
+        if lower.contains("[[code") {
+            return false;
+        }
+        if trimmed.is_empty() {
+            continue;
+        }
+        let plus_count = line.bytes().take_while(|&b| b == b'+').count();
+        let is_heading = (1..=6).contains(&plus_count)
+            && line
+                .as_bytes()
+                .get(plus_count)
+                .is_some_and(|&b| b == b' ' || b == b'\t');
+        let hr_trimmed = line.trim_end_matches([' ', '\t']);
+        let is_hr = hr_trimmed.len() >= 4 && hr_trimmed.bytes().all(|b| b == b'-');
+        if is_heading || is_hr {
+            return seen_lead;
+        }
+        seen_lead = true;
+    }
+    false
 }
 
 fn wikidot_after_list_is_eof_or_break_block(rest: &str) -> bool {
@@ -10030,31 +10154,30 @@ Alpha
         };
 
         // All 16 live-verified cases from conformance/refcorr196 (#453-#456).
-        // #454 (4/4) and #456 (4/4) plus i455-ctrl-no-ifexpr match live Wikidot.
+        // #453 (4/4), #454 (4/4), and #456 (4/4) plus i455-ctrl-no-ifexpr match live Wikidot.
         // Deferred (out-of-ownership):
-        // - #453 (4 cases): definition_list.rs suppresses `: dt : dd` after `[[li_]]`.
         // - #455 (3 ifexpr cases): preproc/mod.rs runs parser_functions before
         //   whitespace collapse, erasing the post-ifexpr 3rd newline.
         let cases: [(&str, &str, &str); 16] = [
             (
                 "i453-live-witness",
                 "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li]]\n----\n: dt2 : dd2\ntrailing prose\n[[/li]]\n[[li_]]\n: dt3 : dd3\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\n: dt4 : dd4\n+ Heading in li\n: dt5 : dd5\n[[/li]]\n[[/ol]]",
-                "<ul>\n<li>: dt1 : dd1<br /></li>\n<li><hr><dl>\n<dt>dt2</dt>\n<dd>dd2</dd>\n</dl>\ntrailing prose<br />\n[[li_]]<br />\n: dt3 : dd3<br />\n[[/li]]</li>\n</ul><ol>\n<li>: dt4 : dd4<h1 id=\"toc0\"><span>Heading in li</span></h1><dl>\n<dt>dt5</dt>\n<dd>dd5</dd>\n</dl>\n</li>\n</ol><br />\n",
+                "<ul>\n<li>: dt1 : dd1<br /></li>\n<li><hr><dl>\n<dt>dt2</dt>\n<dd>dd2</dd>\n</dl>\ntrailing prose<br />\n[[li_]]<br />\n<dl>\n<dt>dt3</dt>\n<dd>dd3</dd>\n</dl>\n\n<p>[[/li]]</p>\n</li>\n</ul><ol>\n<li>: dt4 : dd4<h1 id=\"toc0\"><span>Heading in li</span></h1><dl>\n<dt>dt5</dt>\n<dd>dd5</dd>\n</dl>\n</li>\n</ol><br />\n",
             ),
             (
                 "i453-var-min-heading",
                 "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li_]]\n: dt2 : dd2\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\nlead\n+ H\n[[/li]]\n[[/ol]]",
-                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n: dt2 : dd2<br />\n[[/li]]</li>\n</ul><ol>\n<li>lead<h1 id=\"toc0\"><span>H</span></h1></li>\n</ol><br />\n",
+                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n<dl>\n<dt>dt2</dt>\n<dd>dd2</dd>\n</dl>\n\n<p>[[/li]]</p>\n</li>\n</ul><ol>\n<li>lead<h1 id=\"toc0\"><span>H</span></h1></li>\n</ol><br />\n",
             ),
             (
                 "i453-var-horiz-in-ol",
                 "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li_]]\n: dt2 : dd2\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\nlead\n----\nafter\n[[/li]]\n[[/ol]]",
-                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n: dt2 : dd2<br />\n[[/li]]</li>\n</ul><ol>\n<li>lead<hr>after<br /></li>\n</ol><br />\n",
+                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n<dl>\n<dt>dt2</dt>\n<dd>dd2</dd>\n</dl>\n\n<p>[[/li]]</p>\n</li>\n</ul><ol>\n<li>lead<hr>after<br /></li>\n</ol><br />\n",
             ),
             (
                 "i453-ctrl-no-split-ol",
                 "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li_]]\n: dt2 : dd2\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\nplain item\n[[/li]]\n[[/ol]]",
-                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n: dt2 : dd2<br />\n[[/li]]</li>\n</ul><ol>\n<li>plain item<br /></li>\n</ol><br />\n",
+                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n<dl>\n<dt>dt2</dt>\n<dd>dd2</dd>\n</dl>\n[[/li]]</li>\n</ul><ol>\n<li>plain item<br /></li>\n</ol><br />\n",
             ),
             (
                 "i454-live-witness",

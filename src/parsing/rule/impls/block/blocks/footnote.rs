@@ -2435,9 +2435,28 @@ fn wikidot_empty_bof_footnoteblock_trailing_ws_break(
         && (tail.starts_with("]]")
             || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
     {
+        if wikidot_contains_closed_explicit_table(after_nl) {
+            return Some(true);
+        }
         return Some(false);
     }
     Some(true)
+}
+
+fn wikidot_contains_closed_explicit_table(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let mut cursor = 0;
+    while let Some(rel) = lower[cursor..].find("[[table") {
+        let pos = cursor + rel + 7;
+        let tail = &lower[pos..];
+        if tail.starts_with("]]")
+            || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        {
+            return lower[pos..].contains("[[/table]]");
+        }
+        cursor = pos;
+    }
+    false
 }
 
 fn wikidot_footnote_block_followed_by_scored_list(

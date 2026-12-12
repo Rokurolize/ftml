@@ -912,7 +912,11 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
         if let Some(Element::Container(container)) = self.finished.get(paragraph_index)
-            && paragraph_is_only_quote_residue(container)
+            && (paragraph_is_only_quote_residue(container)
+                || (!container.elements().is_empty()
+                    && container.elements().iter().all(|el| {
+                        matches!(el, Element::FootnoteBlock { .. } | Element::LineBreak)
+                    })))
         {
             return;
         }

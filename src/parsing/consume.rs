@@ -820,6 +820,11 @@ where
         | WikidotBlockKind::AlignLeft
         | WikidotBlockKind::AlignJustify => WikidotBlockCloseKind::Align {
             head: pair.head_byte,
+            crossed_blockquote: wikidot_flat_align_crossed_blockquote(
+                parser.full_text().inner(),
+                pair.head_byte,
+                closer_byte,
+            ),
         },
         _ => return None,
     })
@@ -859,6 +864,92 @@ fn wikidot_flat_align_head_in_quote_row(source: &str, head_byte: usize) -> bool 
         rest = trimmed;
     }
     rest.is_empty()
+}
+
+fn wikidot_line_quote_depth(line: &str) -> usize {
+    let mut depth = 0usize;
+    let mut rest = line;
+    while let Some(after) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = after;
+    }
+    if depth > 0 && (rest.is_empty() || rest.starts_with(' ')) {
+        depth
+    } else {
+        0
+    }
+}
+
+fn wikidot_flat_align_crossed_blockquote(
+    source: &str,
+    head_byte: usize,
+    closer_byte: usize,
+) -> bool {
+    let head_byte = head_byte.min(source.len());
+    let closer_byte = closer_byte.min(source.len());
+    if closer_byte <= head_byte {
+        return false;
+    }
+    let head_line_start = source[..head_byte]
+        .rfind('\n')
+        .map_or(0, |offset| offset + 1);
+    let head_line_end = source[head_line_start..]
+        .find('\n')
+        .map_or(source.len(), |offset| head_line_start + offset);
+    let head_depth = wikidot_line_quote_depth(&source[head_line_start..head_line_end]);
+    if head_depth == 0 {
+        return false;
+    }
+    let closer_line_end = source[closer_byte..]
+        .find('\n')
+        .map_or(source.len(), |offset| closer_byte + offset);
+    head_line_end < closer_line_end
+        && source[head_line_end + 1..closer_line_end]
+            .split('\n')
+            .any(|line| wikidot_line_quote_depth(line) < head_depth)
+}
+
+fn wikidot_plain_span_close_scored_span_sep<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<bool>
+where
+    'r: 't,
+{
+    if !matches!(
+        parser.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) {
+        return None;
+    }
+    let mut probe = parser.clone();
+    let mut newlines = 0usize;
+    loop {
+        match probe.current().token {
+            Token::LineBreak => newlines += 1,
+            Token::ParagraphBreak => newlines += 2,
+            Token::Whitespace => {}
+            _ => break,
+        }
+        if probe.step().is_err() {
+            return None;
+        }
+    }
+    if newlines == 0 || probe.current().token != Token::LeftBlock {
+        return None;
+    }
+    let source = parser.full_text().inner();
+    let head = &source[probe.current().span.end.min(source.len())..];
+    let name_end = head
+        .find(|character: char| character.is_whitespace() || character == ']')
+        .unwrap_or(head.len());
+    let base = head[..name_end].strip_suffix('_')?;
+    if !base.eq_ignore_ascii_case("span") {
+        return None;
+    }
+    let _ = crate::parsing::rule::impls::RULE_BLOCK
+        .try_consume(&mut probe)
+        .ok()?;
+    Some(newlines >= 2)
 }
 
 fn wikidot_render_interior_close_kind_at<'r, 't>(
@@ -1568,7 +1659,7 @@ where
     {
         Element::Text(close_source_cow.clone())
     } else if let Some(kind) = wikidot_flat_close_kind_at_byte(parser, start) {
-        if let WikidotBlockCloseKind::Align { head } = &kind
+        if let WikidotBlockCloseKind::Align { head, .. } = &kind
             && parser.wikidot_in_scored_div_direct_body()
             && wikidot_flat_align_head_in_quote_row(parser.full_text().inner(), *head)
         {
@@ -1661,6 +1752,16 @@ where
     let mut output = vec![element];
     if residual_close_bracket || fused_residual {
         output.push(text!("]"));
+    } else if !scored_close
+        && normalized.eq_ignore_ascii_case("span")
+        && !closes_scored_span
+        && let Some(blank) = wikidot_plain_span_close_scored_span_sep(parser)
+    {
+        output.push(if blank {
+            Element::Text(Cow::Borrowed("\n\n"))
+        } else {
+            Element::LineBreak
+        });
     }
     match crossed_tail {
         Some(crate::preproc::WikidotCrossedCloseSentinel::Break) => {

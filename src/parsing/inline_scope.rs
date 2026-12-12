@@ -216,6 +216,7 @@ struct ActiveScope<'t> {
     kind: ScopeKind,
     scored: bool,
     definition_term_nested: bool,
+    empty_raw_remaining_units: Option<usize>,
     content: ScopeContentState,
     lifecycle: ScopeLifecycle,
     loose: LooseScopeState,
@@ -286,6 +287,7 @@ struct ActiveScopes<'t> {
     nested_scored_anchor_closers: usize,
     nested_scored_inner_anchor_closers: usize,
     nested_scored_anchor_crossed_block: bool,
+    early_closed_size_closers: usize,
     scored_anchor_after_list_position: Option<usize>,
     pending_loose_lead: Option<LooseLeadKind>,
 }
@@ -332,6 +334,7 @@ impl<'t> ActiveScopes<'t> {
             kind,
             scored,
             definition_term_nested: false,
+            empty_raw_remaining_units: None,
             content: ScopeContentState::default(),
             lifecycle: ScopeLifecycle::default(),
             loose: LooseScopeState {
@@ -898,6 +901,27 @@ impl<'t> ActiveScopes<'t> {
             IstEntry::Scope { position, .. } => !killed.contains(position),
             IstEntry::Inline { .. } => true,
         });
+    }
+
+    fn advance_size_empty_raw_unit(&mut self) {
+        let mut expired = Vec::new();
+        let mut cursor = self.active_tail;
+        while let Some(position) = cursor {
+            let scope = &mut self.scopes[position];
+            cursor = scope.previous_active;
+            if scope.kind == ScopeKind::Size
+                && let Some(remaining) = scope.empty_raw_remaining_units.as_mut()
+            {
+                *remaining = remaining.saturating_sub(1);
+                if *remaining == 0 {
+                    expired.push(position);
+                }
+            }
+        }
+        for position in expired {
+            self.kill_scope(position);
+            self.early_closed_size_closers += 1;
+        }
     }
 
     fn kill_scope(&mut self, position: usize) {
@@ -4909,6 +4933,7 @@ struct SequenceEffects {
     scored_span_closed_anywhere: bool,
     scored_span_content_after: bool,
     scored_span_at_end: bool,
+    plain_span_closed_at_end: bool,
     scored_inner_anchor_closed: bool,
     scored_inner_anchor_content_after: bool,
     scored_inner_anchor_join_at_end: bool,
@@ -4920,6 +4945,7 @@ struct ParagraphGroup<'t> {
     attributes: AttributeMap<'t>,
     elements: Vec<Element<'t>>,
     ends_with_scored_span: bool,
+    ends_with_plain_span_close: bool,
     /// The group is terminated by an advanced table, whose rule inserts a
     /// blank line in front of itself, so the run is wrapped the way live's
     /// Paragraph rule wraps a chunk that has a blank line after it.
@@ -5051,7 +5077,10 @@ fn split_scored_anchor_after_blank_anchor<'t>(elements: &mut Vec<Element<'t>>) {
             {
                 let mut points = Vec::new();
                 let mut anchor_scored_stack: Vec<bool> = Vec::new();
+                let mut span_scored_stack: Vec<bool> = Vec::new();
                 let mut prev_unscored_anchor_close = false;
+                let mut prev_unscored_span_close = false;
+                let mut prev_unscored_span_blank: Option<usize> = None;
                 for (pos, item) in container.elements().iter().enumerate() {
                     match item {
                         Element::Partial(PartialElement::InlineAnchorOpen(
@@ -5065,19 +5094,50 @@ fn split_scored_anchor_after_blank_anchor<'t>(elements: &mut Vec<Element<'t>>) {
                                 WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
                             );
                             if scored && after_blank && prev_unscored_anchor_close {
-                                points.push(pos);
+                                points.push((pos, None));
                             }
                             anchor_scored_stack.push(scored);
                             prev_unscored_anchor_close = false;
+                            prev_unscored_span_close = false;
+                            prev_unscored_span_blank = None;
                         }
                         Element::Partial(PartialElement::InlineAnchorClose(_)) => {
                             let closed_scored =
                                 anchor_scored_stack.pop().unwrap_or(false);
                             prev_unscored_anchor_close = !closed_scored;
+                            prev_unscored_span_close = false;
+                            prev_unscored_span_blank = None;
+                        }
+                        Element::Partial(PartialElement::InlineSpanOpen(
+                            attributes,
+                            ..,
+                        )) => {
+                            let scored =
+                                attributes.get().contains_key("data-ftml-score-span");
+                            if scored && prev_unscored_span_blank.is_some() {
+                                points.push((pos, prev_unscored_span_blank));
+                            }
+                            span_scored_stack.push(scored);
+                            prev_unscored_anchor_close = false;
+                            prev_unscored_span_close = false;
+                            prev_unscored_span_blank = None;
+                        }
+                        Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                            let closed_scored = span_scored_stack.pop().unwrap_or(false);
+                            prev_unscored_span_close = !closed_scored;
+                            prev_unscored_span_blank = None;
+                            prev_unscored_anchor_close = false;
+                        }
+                        Element::Text(text) if text == "\n\n" => {
+                            if prev_unscored_span_close {
+                                prev_unscored_span_blank = Some(pos);
+                            }
                         }
                         Element::Text(text) if text.trim().is_empty() => {}
                         _ => {
                             prev_unscored_anchor_close = false;
+                            prev_unscored_span_close = false;
+                            prev_unscored_span_blank = None;
                         }
                     }
                 }
@@ -5095,8 +5155,13 @@ fn split_scored_anchor_after_blank_anchor<'t>(elements: &mut Vec<Element<'t>>) {
         let attributes = container.attributes().clone();
         let mut remaining = mem::take(container.elements_mut());
         let mut chunks = Vec::with_capacity(split_points.len() + 1);
-        for point in split_points.into_iter().rev() {
+        for (point, drop_sep) in split_points.into_iter().rev() {
             let tail = remaining.split_off(point);
+            if let Some(sep_pos) = drop_sep
+                && sep_pos < remaining.len()
+            {
+                remaining.remove(sep_pos);
+            }
             chunks.push(Element::Container(Container::new(
                 ContainerType::Paragraph,
                 tail,
@@ -5183,6 +5248,8 @@ fn lower_root_sequence<'t>(
         // Sptail post-list tail evidence, captured before the pending flush
         // below takes `pending` and appends to `output`.
         let pending_had_content = pending_tail_has_content(pending.as_slice());
+        let pending_has_visible_size_content =
+            pending.iter().any(element_has_visible_size_content);
         let pending_has_no_scope_close = !pending.iter().any(is_scope_close_partial);
         let pending_trailing_blank = pending.last().is_some_and(|tail| {
             matches!(tail, Element::Text(text) if text.trim().is_empty() && text.contains('\n'))
@@ -5206,6 +5273,9 @@ fn lower_root_sequence<'t>(
         let loose_split_paragraph = pending_flush.loose_split_paragraph;
         if pending_flush.flushed {
             previous_scored_close = false;
+            if pending_has_visible_size_content {
+                active.advance_size_empty_raw_unit();
+            }
         }
         // Sptail second-list gates: the pending tail was just flushed above;
         // the armed marks still hold the previous list's tail shape (the
@@ -5567,7 +5637,17 @@ fn lower_root_sequence<'t>(
                 )
                 && matches!(
                     iter.peek(),
-                    Some(Element::Container(next)) if next.ctype() == ContainerType::Div
+                    Some(Element::Container(next))
+                        if matches!(
+                            next.ctype(),
+                            ContainerType::Div | ContainerType::Blockquote
+                        )
+                );
+            let scored_anchor_empty_before_blockquote = scored_anchor_empty_before_div
+                && matches!(
+                    iter.peek(),
+                    Some(Element::Container(next))
+                        if next.ctype() == ContainerType::Blockquote
                 );
             if scored_anchor_empty_before_div
                 && let Some(position) = active.anchor_position()
@@ -5575,6 +5655,10 @@ fn lower_root_sequence<'t>(
             {
                 active.pop_istack_through_anchor();
                 active.kill_from(position);
+                if scored_anchor_empty_before_blockquote {
+                    active.nested_scored_anchor_closers += 1;
+                    active.nested_scored_anchor_crossed_block = true;
+                }
                 trim_break_after_scored_anchor_div = true;
             }
             let scored_anchor_after_anchor = effects.scored_anchor_opened_at_start
@@ -5582,8 +5666,15 @@ fn lower_root_sequence<'t>(
                 && paragraph_group.as_ref().is_some_and(|group| {
                     matches!(group.elements.last(), Some(Element::Anchor { .. }))
                 });
+            let scored_span_after_span = effects.scored_span_opened_at_start
+                && !effects.scored_anchor_opened_at_start
+                && !previous_scored_close
+                && paragraph_group
+                    .as_ref()
+                    .is_some_and(|group| group.ends_with_plain_span_close);
             let joins_previous = !is_centered_paragraph
                 && !scored_anchor_after_anchor
+                && !scored_span_after_span
                 && (previous_scored_close
                     || effects.scored_span_opened_at_start
                     || effects.scored_span_closed_at_start);
@@ -5625,9 +5716,13 @@ fn lower_root_sequence<'t>(
                                 ..
                             })
                         ));
+            let scored_close_at_start_bare = effects.scored_span_closed_at_start
+                && paragraph_group.is_none()
+                && container.elements().is_empty();
             let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
                 wrapped: is_centered_paragraph
                     || (!scored_anchor_empty_before_div
+                        && !scored_close_at_start_bare
                         && !scored_span_follows_horizontal_rule
                         && !scored_anchor_follows_footnote_block
                         && !empty_footnote_tail_bare
@@ -5652,8 +5747,13 @@ fn lower_root_sequence<'t>(
                 attributes: paragraph_attributes,
                 elements: Vec::new(),
                 ends_with_scored_span: false,
+                ends_with_plain_span_close: false,
                 ends_at_advanced_table: false,
             });
+            let paragraph_has_visible_size_content = container
+                .elements()
+                .iter()
+                .any(element_has_visible_size_content);
             group.elements.append(container.elements_mut());
             if group.elements.is_empty()
                 && let Some(id_spans) = trailing_aligned_image_id_spans
@@ -5670,8 +5770,12 @@ fn lower_root_sequence<'t>(
                     .insert(WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, Cow::Borrowed(""));
             }
             group.ends_with_scored_span = effects.scored_span_at_end;
+            group.ends_with_plain_span_close = effects.plain_span_closed_at_end;
             previous_scored_close =
                 effects.scored_span_at_end || effects.scored_inner_anchor_join_at_end;
+            if paragraph_has_visible_size_content {
+                active.advance_size_empty_raw_unit();
+            }
             previous_heading_collapsible_tail = collapsible_heading_tail
                 || collapsible_heading_tail_paragraph
                 || heading_line_ended;
@@ -5776,6 +5880,9 @@ fn lower_root_sequence<'t>(
         if trim_break_after_scored_anchor_div {
             trim_break_after_scored_anchor_div = false;
             *trim_next_break = true;
+        }
+        if current_is_aligned_image {
+            active.advance_size_empty_raw_unit();
         }
         previous_scored_close = false;
         previous_heading_collapsible_tail = false;
@@ -7047,6 +7154,7 @@ fn flush_paragraph_group<'t>(
         mut elements,
         ends_with_scored_span,
         ends_at_advanced_table,
+        ..
     }) = paragraph_group.take()
     else {
         return;
@@ -7223,6 +7331,7 @@ fn lower_sequence<'t>(
     let mut last_run_outer_scope = RunMergeState::default();
     let mut preserve_space_before_footnote = false;
     let mut opened_unscored_in_sequence = false;
+    let mut prev_plain_span_close = false;
 
     let mut source = mem::take(elements).into_iter().peekable();
     while let Some(mut element) = source.next() {
@@ -7264,6 +7373,26 @@ fn lower_sequence<'t>(
             )
         {
             effects.scored_inner_anchor_content_after = true;
+        }
+        if effects.plain_span_closed_at_end
+            && !matches!(
+                element,
+                Element::LineBreak
+                    | Element::LineBreaks(_)
+                    | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+            )
+        {
+            effects.plain_span_closed_at_end = false;
+        }
+        if prev_plain_span_close
+            && !matches!(
+                element,
+                Element::LineBreak
+                    | Element::LineBreaks(_)
+                    | Element::Partial(PartialElement::InlineSpanOpen(..))
+            )
+        {
+            prev_plain_span_close = false;
         }
         if mem::take(&mut active.leading_space_moves_out) {
             let floor = active.innermost_scope_keeping_leading_space();
@@ -7329,8 +7458,11 @@ fn lower_sequence<'t>(
                     && sequence_ends_with_space(&output, &run);
             continue;
         }
-        if let Element::Partial(PartialElement::InlineSizeOpen(style, head_source)) =
-            element
+        if let Element::Partial(PartialElement::InlineSizeOpen(
+            style,
+            head_source,
+            empty_raw_units,
+        )) = element
         {
             let at_start = output.is_empty() && run.is_empty();
             flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
@@ -7359,6 +7491,9 @@ fn lower_sequence<'t>(
                     },
                     false,
                 );
+                if let Some(tail) = active.active_tail {
+                    active.scopes[tail].empty_raw_remaining_units = empty_raw_units;
+                }
                 active.record_open_instance(current);
                 emit_align_led_loose_opener_breaks(
                     &output,
@@ -7439,7 +7574,9 @@ fn lower_sequence<'t>(
                 if !keep_empty_space {
                     trim_trailing_space(&mut output);
                 }
-                if resolved.is_some() || active.has_active_scope() {
+                if resolved.is_none() && active.early_closed_size_closers > 0 {
+                    active.early_closed_size_closers -= 1;
+                } else if resolved.is_some() || active.has_active_scope() {
                     active.tidy_close(InlineTag::Span);
                 }
                 if (trailing_space || hoisted_trailing_space)
@@ -7514,7 +7651,12 @@ fn lower_sequence<'t>(
             let _ = attributes
                 .remove(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE)
                 .is_some();
-            if scored {
+            let keep_breaks_after_plain_span = prev_plain_span_close
+                && run.iter().all(|item| {
+                    matches!(item, Element::LineBreak | Element::LineBreaks(_))
+                });
+            prev_plain_span_close = false;
+            if scored && !keep_breaks_after_plain_span {
                 while matches!(
                     run.last(),
                     Some(Element::LineBreak | Element::LineBreaks(_))
@@ -7746,6 +7888,9 @@ fn lower_sequence<'t>(
                 effects.scored_span_closed_at_start |= closed_at_start;
                 effects.scored_span_content_after = false;
                 *trim_next_break = true;
+            } else {
+                effects.plain_span_closed_at_end = true;
+                prev_plain_span_close = true;
             }
             preserve_space_before_footnote |= preserve_empty_owner_space;
             if let Some(attributes) = empty_id_attributes {
@@ -10893,6 +11038,27 @@ fn element_has_real_content(element: &Element<'_>) -> bool {
         Element::Color { elements, .. } => elements.iter().any(element_has_real_content),
         Element::Anchor { elements, .. } => elements.iter().any(element_has_real_content),
         Element::Partial(_) => false,
+        _ => true,
+    }
+}
+
+fn element_has_visible_size_content(element: &Element<'_>) -> bool {
+    match element {
+        Element::Text(text) => !text.trim().is_empty(),
+        Element::LineBreak
+        | Element::LineBreaks(_)
+        | Element::Partial(_)
+        | Element::Delayed(_) => false,
+        Element::Container(container) => container
+            .elements()
+            .iter()
+            .any(element_has_visible_size_content),
+        Element::Color { elements, .. } => {
+            elements.iter().any(element_has_visible_size_content)
+        }
+        Element::Anchor { elements, .. } => {
+            elements.iter().any(element_has_visible_size_content)
+        }
         _ => true,
     }
 }
@@ -14516,6 +14682,7 @@ mod tests {
                     Element::Partial(PartialElement::InlineSizeOpen(
                         cow!("170%"),
                         cow!(""),
+                        None,
                     )),
                     text!("partial body"),
                     Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
@@ -14563,6 +14730,7 @@ mod tests {
             elements.push(Element::Partial(PartialElement::InlineSizeOpen(
                 cow!("font-size: larger;"),
                 cow!(""),
+                None,
             )));
         }
         elements.push(text!("bounded"));
@@ -14588,6 +14756,7 @@ mod tests {
                 Element::Partial(PartialElement::InlineSizeOpen(
                     cow!("font-size:0%;"),
                     cow!(""),
+                    None,
                 )),
                 text!("literal"),
                 text!(" "),
@@ -14622,9 +14791,13 @@ mod tests {
         let mut elements = Vec::new();
         for kind in &kinds {
             match kind {
-                ScopeKind::Size => elements.push(Element::Partial(
-                    PartialElement::InlineSizeOpen(cow!("font-size: larger;"), cow!("")),
-                )),
+                ScopeKind::Size => {
+                    elements.push(Element::Partial(PartialElement::InlineSizeOpen(
+                        cow!("font-size: larger;"),
+                        cow!(""),
+                        None,
+                    )))
+                }
                 ScopeKind::Span => elements.push(Element::Partial(
                     PartialElement::InlineSpanOpen(AttributeMap::new(), cow!(""), false),
                 )),
@@ -14665,6 +14838,7 @@ mod tests {
             elements.push(Element::Partial(PartialElement::InlineSizeOpen(
                 cow!("font-size: larger;"),
                 cow!(""),
+                None,
             )));
         }
         elements.push(text!("unmatched"));
@@ -15275,5 +15449,75 @@ mod tests {
                 "{R}<p>pub</p></div><br />\n{S150}before<br /></span>{C}{S150}{BR2}</span><p>{S150}first</span></p></div>{S150}<br />\nmiddle{BR2}</span>{C}{S150}{BR2}</span><p>{S150}second</span></p></div>{S150}<br /></span>"
             ),
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr181_scored_anchor_blockquote_and_plain_span_before_scored_span() {
+        const A: &str = "<a href=\"https://example.com/scored\">";
+        const SA: &str = "[[a_ href=\"https://example.com/scored\"]]";
+        for (src, want) in [
+            (
+                format!("{SA}\n> quote line 1\n[[/a]]"),
+                format!("{A}</a><blockquote><p>quote line 1</p></blockquote>"),
+            ),
+            (
+                format!("{SA}\n> quote line 1\n> quote line 2\n[[/a]]"),
+                format!("{A}</a><blockquote><p>quote line 1<br />\nquote line 2</p></blockquote>"),
+            ),
+            (
+                format!("{SA}\n> outer\n>> inner\n[[/a]]"),
+                format!("{A}</a><blockquote><p>outer</p><blockquote><p>inner</p></blockquote></blockquote>"),
+            ),
+            (
+                format!("{SA}\nlead\n> quote line 1\n[[/a]]"),
+                format!("<p>{A}lead</a></p><blockquote>{A}</a><p>quote line 1</p></blockquote>"),
+            ),
+            (
+                format!("{SA}\n> quote line 1\ntail\n[[/a]]"),
+                format!("{A}</a><blockquote><p>quote line 1</p></blockquote>\ntail"),
+            ),
+            (
+                format!("{SA}\n> quote line 1\n[[/a]]\n\nafter"),
+                format!("{A}</a><blockquote><p>quote line 1</p></blockquote>\nafter"),
+            ),
+            (
+                format!("{SA}\nplain line 1\n[[/a]]"),
+                format!("{A}plain line 1</a>"),
+            ),
+            (
+                "[[span class=\"a\"]]p1[[/span]]\n\n[[span_ class=\"b\"]]p2[[/span]]".into(),
+                "<p><span class=\"a\">p1</span></p><span class=\"b\">p2</span>".into(),
+            ),
+            (
+                "[[span class=\"a\"]]p1\n\np2[[/span]]\n\n[[span_ class=\"b\"]]p3[[/span]]".into(),
+                "<p><span class=\"a\">p1</span></p><p><span class=\"a\">p2</span></p><span class=\"b\">p3</span>".into(),
+            ),
+            (
+                "[[span class=\"a\"]]p1[[/span]]\n[[span_ class=\"b\"]]p2[[/span]]".into(),
+                "<span class=\"a\">p1</span><br />\n<span class=\"b\">p2</span>".into(),
+            ),
+            (
+                "lead [[span class=\"a\"]]p1[[/span]]\n\n[[span_ class=\"b\"]]p2[[/span]]".into(),
+                "<p>lead <span class=\"a\">p1</span></p><span class=\"b\">p2</span>".into(),
+            ),
+            (
+                "first\n\n[[span_ class=\"s\"]]second[[/span]]".into(),
+                "first<span class=\"s\">second</span>".into(),
+            ),
+            (
+                "[[span class=\"a\"]]p1[[/span]] tail\n\n[[span_ class=\"b\"]]p2[[/span]]".into(),
+                "<span class=\"a\">p1</span> tail<span class=\"b\">p2</span>".into(),
+            ),
+            (
+                "[[span_ class=\"a\"]]p1[[/span]]\n\n[[span_ class=\"b\"]]p2[[/span]]".into(),
+                "<span class=\"a\">p1</span><span class=\"b\">p2</span>".into(),
+            ),
+            (
+                "[[a href=\"https://example.com\"]]p1[[/a]]\n\n[[span_ class=\"b\"]]p2[[/span]]".into(),
+                "<a href=\"https://example.com\">p1</a><span class=\"b\">p2</span>".into(),
+            ),
+        ] {
+            assert_eq!(render_wikidot(&src), want, "input: {src:?}");
+        }
     }
 }

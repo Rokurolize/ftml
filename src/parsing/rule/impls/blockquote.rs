@@ -5265,4 +5265,91 @@ mod tests {
             assert_eq!(render(input), *expected, "case {case_id}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr52_align_crossing_across_blockquote_break_parity() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "cd01-quoted-open-break-quoted-close",
+                "PROBE-cd01\n\n> [[=]]\n> first\n> last\n\n> [[/=]]\n[[div class=\"blockquote\"]]\nnext\n[[/div]]",
+                "<p>PROBE-cd01</p><blockquote><div style=\"text-align: center;\"><p>first<br />\nlast</p></div></blockquote><div class=\"blockquote\"><p>next</p></div>",
+            ),
+            (
+                "cd05-left-align-crossing",
+                "PROBE-cd05\n\n> [[<]]\n> first\n\n> [[/<]]\nafter",
+                "<p>PROBE-cd05</p><blockquote><div style=\"text-align: left;\"><p>first</p></div></blockquote><p>after</p>",
+            ),
+            (
+                "cd07-crossing-no-following-div",
+                "PROBE-cd07\n\n> [[=]]\n> first\n\n> [[/=]]\nafter",
+                "<p>PROBE-cd07</p><blockquote><div style=\"text-align: center;\"><p>first</p></div></blockquote><p>after</p>",
+            ),
+            (
+                "ctrl-right-align-crossing",
+                "> [[>]]\n> first\n\n> [[/>]]\nafter",
+                "<blockquote><div style=\"text-align: right;\"><p>first</p></div></blockquote><p>after</p>",
+            ),
+            (
+                "ctrl-justify-align-crossing",
+                "> [[==]]\n> first\n\n> [[/==]]\nafter",
+                "<blockquote><div style=\"text-align: justify;\"><p>first</p></div></blockquote><p>after</p>",
+            ),
+            (
+                "ctrl-cd02-same-run",
+                "> [[=]]\n> first\n> [[/=]]\nafter",
+                "<blockquote><div style=\"text-align: center;\"><p>first</p></div></blockquote><p>after</p>",
+            ),
+            (
+                "ctrl-cd03-unquoted-open-quoted-close",
+                "[[=]]\nfirst\n> [[/=]]\nafter",
+                "<div style=\"text-align: center;\"><p>first</p></div><p>after</p>",
+            ),
+            (
+                "ctrl-cd08-spaced-nested-stays-literal",
+                "> > [[=]]\n> > first\n\n> > [[/=]]\nafter",
+                "<blockquote><p>&gt; [[=]]<br />\n&gt; first</p></blockquote><blockquote><p>&gt; [[/=]]</p></blockquote><p>after</p>",
+            ),
+            (
+                "ctrl-tight-nested-crossing",
+                ">> [[=]]\n>> first\n\n>> [[/=]]\nafter",
+                "<blockquote><blockquote><div style=\"text-align: center;\"><p>first</p></div></blockquote></blockquote><p>after</p>",
+            ),
+            (
+                "ctrl-double-space-prefix-stays-literal",
+                ">  [[=]]\n> first\n\n>  [[/=]]\nafter",
+                "<blockquote><p>[[=]]<br />\nfirst</p></blockquote><blockquote><p>[[/=]]</p></blockquote><p>after</p>",
+            ),
+            (
+                "ctrl-mid-unquoted-paragraph",
+                "> [[=]]\n> first\n\nmiddle\n\n> [[/=]]\nafter",
+                "<blockquote><div style=\"text-align: center;\"><p>first</p></div></blockquote><p>middle</p><p>after</p>",
+            ),
+            (
+                "ctrl-second-quote-has-text",
+                "> [[=]]\n> first\n\n> second\n> [[/=]]\nafter",
+                "<blockquote><div style=\"text-align: center;\"><p>first</p></div></blockquote><blockquote><p>second</p></blockquote><p>after</p>",
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {case_id}");
+        }
+    }
 }

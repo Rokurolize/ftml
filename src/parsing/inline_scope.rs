@@ -1,7 +1,8 @@
 use crate::tree::{
     AnchorTarget, AttributeMap, Bibliography, BibliographyList, BibliographyScopeWrapper,
     Container, ContainerType, Element, Heading, HeadingReopen, InlineFormatKind,
-    ListItem, PartialElement, TabViewItem, TableType, WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER,
+    LinkLabel, LinkLocation, LinkType, ListItem, Module, PartialElement, TabViewItem,
+    TableType, WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER,
     WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER,
     WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER, WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER,
     WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
@@ -1469,6 +1470,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     merge_wikidot_crossed_html_paragraphs(elements);
     flatten_crossing_inline_containers(elements);
     if scan_tree_features(elements) & TREE_FEAT_ANCHOR_OPEN != 0 {
+        collapse_empty_anchor_multiplicity(elements);
         flatten_anchor_crossing_inline_containers(elements);
     }
     build_wikidot_block_frames(elements, true, row_suffix);
@@ -1538,6 +1540,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
     row_suffix: bool,
 ) {
     flatten_crossing_inline_containers(elements);
+    collapse_empty_anchor_multiplicity(elements);
     flatten_anchor_crossing_inline_containers(elements);
     // A collapsible shell still open at the end of a footnote body never
     // received its close (the close was spent crossing a table splice),
@@ -2299,9 +2302,15 @@ fn flatten_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
                 let kind = format_kind_of(container.ctype())
                     .expect("flatten candidate has a format kind");
                 let children = mem::take(container.elements_mut());
-                output.push(Element::Partial(PartialElement::InlineFormatOpen(kind)));
-                output.extend(children);
-                output.push(Element::Partial(PartialElement::InlineFormatClose(kind)));
+                if kind == InlineFormatKind::Bold && is_lone_empty_anchor_open(&children)
+                {
+                    output.extend(children);
+                } else {
+                    output.push(Element::Partial(PartialElement::InlineFormatOpen(kind)));
+                    output.extend(children);
+                    output
+                        .push(Element::Partial(PartialElement::InlineFormatClose(kind)));
+                }
             }
             Element::Color {
                 color,
@@ -2320,6 +2329,135 @@ fn flatten_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
         }
     }
     *elements = output;
+}
+
+fn is_bare_empty_anchor_attributes(attributes: &AttributeMap<'_>) -> bool {
+    attributes
+        .get()
+        .iter()
+        .all(|(key, value)| key == "href" && value.is_empty())
+}
+
+fn is_bare_empty_anchor_open(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::Partial(PartialElement::InlineAnchorOpen(attributes, None))
+            if is_bare_empty_anchor_attributes(attributes)
+    )
+}
+
+fn is_lone_empty_anchor_open(children: &[Element<'_>]) -> bool {
+    children.len() == 1 && is_bare_empty_anchor_open(&children[0])
+}
+
+fn match_empty_anchor_close_token(items: &[Element<'_>], start: usize) -> Option<usize> {
+    if matches!(
+        items.get(start),
+        Some(Element::Partial(PartialElement::InlineAnchorClose(_)))
+    ) {
+        return Some(start + 1);
+    }
+    let mut matched = 0usize;
+    let mut idx = start;
+    while let Some(Element::Text(text)) = items.get(idx) {
+        let target = &b"[[/a]]"[matched..];
+        let bytes = text.as_bytes();
+        if bytes.len() > target.len()
+            || !bytes
+                .iter()
+                .zip(target.iter())
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        {
+            return None;
+        }
+        matched += bytes.len();
+        idx += 1;
+        if matched == 6 {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn collapse_empty_anchor_multiplicity<'t>(elements: &mut Vec<Element<'t>>) {
+    for element in elements.iter_mut() {
+        let mut visit = |children: &mut Vec<Element<'t>>| {
+            collapse_empty_anchor_multiplicity(children);
+        };
+        visit_children_mut(element, &mut visit);
+    }
+    if !elements.iter().any(is_bare_empty_anchor_open) {
+        return;
+    }
+    let items = mem::take(elements);
+    let mut output = Vec::with_capacity(items.len());
+    let mut i = 0usize;
+    while i < items.len() {
+        if !is_bare_empty_anchor_open(&items[i]) {
+            i += 1;
+            continue;
+        }
+        let mut openers = 0usize;
+        let mut scan = i;
+        while scan < items.len() && is_bare_empty_anchor_open(&items[scan]) {
+            openers += 1;
+            scan += 1;
+            let mut ws = scan;
+            while ws < items.len() && matches!(items[ws], Element::LineBreak) {
+                ws += 1;
+            }
+            if ws < items.len() && is_bare_empty_anchor_open(&items[ws]) {
+                scan = ws;
+            } else {
+                scan = ws;
+                break;
+            }
+        }
+        if openers >= 2 {
+            let mut closes = 0usize;
+            let mut close_scan = scan;
+            while let Some(next_pos) = match_empty_anchor_close_token(&items, close_scan)
+            {
+                closes += 1;
+                close_scan = next_pos;
+                let ws_start = close_scan;
+                while close_scan < items.len()
+                    && matches!(items[close_scan], Element::LineBreak)
+                {
+                    close_scan += 1;
+                }
+                if match_empty_anchor_close_token(&items, close_scan).is_none() {
+                    close_scan = ws_start;
+                    break;
+                }
+            }
+            if closes > 0 {
+                let mut iter = items.into_iter();
+                for _ in 0..i {
+                    if let Some(item) = iter.next() {
+                        output.push(item);
+                    }
+                }
+                for _ in i..close_scan {
+                    let _ = iter.next();
+                }
+                for _ in 0..openers {
+                    output.push(Element::Anchor {
+                        elements: Vec::new(),
+                        attributes: AttributeMap::new(),
+                        target: None,
+                    });
+                }
+                let mut rest: Vec<Element<'t>> = iter.collect();
+                collapse_empty_anchor_multiplicity(&mut rest);
+                output.extend(rest);
+                *elements = output;
+                return;
+            }
+        }
+        i += 1;
+    }
+    *elements = items;
 }
 
 fn flatten_anchor_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
@@ -5297,6 +5435,7 @@ fn lower_root_sequence<'t>(
                         Element::HorizontalRule
                             | Element::ClearFloat(_)
                             | Element::Module(_)
+                            | Element::Style(_)
                     ) || element.is_content_separator()
                 });
             let follows_table = matches!(
@@ -6749,6 +6888,7 @@ fn lower_sequence<'t>(
     let mut effects = SequenceEffects::default();
     let mut last_run_outer_scope = RunMergeState::default();
     let mut preserve_space_before_footnote = false;
+    let mut opened_unscored_in_sequence = false;
 
     let mut source = mem::take(elements).into_iter().peekable();
     while let Some(mut element) = source.next() {
@@ -7078,8 +7218,11 @@ fn lower_sequence<'t>(
                 }
                 active.record_open_instance(current);
                 if scored {
-                    effects.scored_span_opened_at_start |= at_start;
+                    effects.scored_span_opened_at_start |=
+                        at_start && !opened_unscored_in_sequence;
                     *trim_next_break = true;
+                } else {
+                    opened_unscored_in_sequence = true;
                 }
             } else if !scored && !head_source.is_empty() {
                 run.push(Element::Text(head_source));
@@ -7384,9 +7527,13 @@ fn lower_sequence<'t>(
                         active.scored_anchor_after_list_position =
                             active.anchor_position();
                     }
-                    effects.scored_span_opened_at_start |= at_start;
-                    effects.scored_anchor_opened_at_start |= at_start;
+                    effects.scored_span_opened_at_start |=
+                        at_start && !opened_unscored_in_sequence;
+                    effects.scored_anchor_opened_at_start |=
+                        at_start && !opened_unscored_in_sequence;
                     *trim_next_break = true;
+                } else {
+                    opened_unscored_in_sequence = true;
                 }
             } else {
                 flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
@@ -7920,6 +8067,7 @@ fn lower_sequence<'t>(
                 Element::Code(_)
                     | Element::Math { .. }
                     | Element::Module(_)
+                    | Element::Style(_)
                     | Element::TableOfContents { .. }
             )
             || matches!(
@@ -8112,6 +8260,7 @@ fn lower_sequence<'t>(
                     Element::Container(container)
                         if container.ctype() == ContainerType::Paragraph
                 );
+                let mut skip_lower_children = false;
                 if block_boundary {
                     if !segment {
                         active.drop_anchor_scopes();
@@ -8159,7 +8308,21 @@ fn lower_sequence<'t>(
                                 active.kill_from(position);
                             }
                         }
-                        if matches!(element, Element::Module(_)) {
+                        if is_wikidot_embed_no_match_error_block(&element)
+                            && let Some(position) = active.anchor_position()
+                        {
+                            active.kill_from(position);
+                        }
+                        if rewrite_unknown_module_under_anchor(
+                            &mut element,
+                            active,
+                            trim_next_break,
+                        ) {
+                            skip_lower_children = true;
+                        } else if matches!(
+                            element,
+                            Element::Module(_) | Element::Style(_)
+                        ) {
                             *trim_next_break = true;
                             if active.has_anchor_scope()
                                 && let Some(position) = active.anchor_position()
@@ -8254,15 +8417,17 @@ fn lower_sequence<'t>(
                         && source
                             .peek()
                             .is_some_and(is_wikidot_reopen_collapsible_frame));
-                lower_children(
-                    &mut element,
-                    valid,
-                    ordinal,
-                    active,
-                    trim_next_break,
-                    segment,
-                    bib,
-                );
+                if !skip_lower_children {
+                    lower_children(
+                        &mut element,
+                        valid,
+                        ordinal,
+                        active,
+                        trim_next_break,
+                        segment,
+                        bib,
+                    );
+                }
                 child_hoisted_trailing_space =
                     root_parts.is_some() && active.hoisted_trailing_space_out;
                 if root_parts.is_some() && active.preserved_trailing_space_in_inline {
@@ -9589,6 +9754,7 @@ fn parent_is_block_segment(element: &Element<'_>) -> bool {
         | Element::Code(_)
         | Element::Math { .. }
         | Element::Module(_)
+        | Element::Style(_)
         | Element::DefinitionList(_) => true,
         Element::Partial(partial) => matches!(
             partial,
@@ -10034,6 +10200,117 @@ fn top_up_closed_copy_breaks(element: &mut Element<'_>, target: usize) {
     for _ in breaks..target {
         elements.push(Element::LineBreak);
     }
+}
+
+fn is_wikidot_embed_no_match_error_block(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    container.ctype() == ContainerType::Div
+        && container
+            .attributes()
+            .get()
+            .get("class")
+            .is_some_and(|class| class.as_ref() == "error-block")
+        && matches!(
+            container.elements(),
+            [Element::Text(text)]
+                if text.as_ref() == "Sorry, no match for the embedded content."
+        )
+}
+
+fn unknown_module_error_block_name<'t>(element: &Element<'t>) -> Option<Cow<'t, str>> {
+    match element {
+        Element::Module(Module::Runtime { name, .. })
+            if !Module::is_wikidot_standard_runtime_name(name) =>
+        {
+            Some(name.clone())
+        }
+        Element::Container(container)
+            if container.ctype() == ContainerType::Div
+                && container
+                    .attributes()
+                    .get()
+                    .get("class")
+                    .is_some_and(|class| class.as_ref() == "error-block") =>
+        {
+            let [
+                Element::Text(prefix),
+                Element::Container(em),
+                Element::Text(mid),
+                Element::Link {
+                    link: LinkLocation::Url(url),
+                    ..
+                },
+                Element::Text(suffix),
+            ] = container.elements()
+            else {
+                return None;
+            };
+            if prefix.as_ref() != "[[module "
+                || em.ctype() != ContainerType::Italics
+                || mid.as_ref() != "]] No such module, please "
+                || url.as_ref() != "https://www.wikidot.com/doc:modules"
+                || suffix.as_ref() != " and fix this page."
+            {
+                return None;
+            }
+            match em.elements() {
+                [Element::Text(name)] => Some(name.clone()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn rewrite_unknown_module_under_anchor<'t>(
+    element: &mut Element<'t>,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+) -> bool {
+    let Some(position) = active.anchor_position() else {
+        return false;
+    };
+    let Some(name) = unknown_module_error_block_name(element) else {
+        return false;
+    };
+    if matches!(element, Element::Module(_)) {
+        *trim_next_break = true;
+    }
+    let anchor_wrapper = active.scopes[position].wrapper.clone();
+    let emphasized_name = Element::Container(Container::new(
+        ContainerType::Italics,
+        vec![Element::Text(name)],
+        AttributeMap::new(),
+    ));
+    let linked_prefix = anchor_wrapper.wrap(vec![
+        Element::Text(Cow::Borrowed("[[module ")),
+        emphasized_name,
+        Element::Text(Cow::Borrowed("]] No such module, please")),
+    ]);
+    let empty_anchor = anchor_wrapper.wrap(Vec::new());
+    let documentation_link = Element::Link {
+        ltype: LinkType::Direct,
+        link: LinkLocation::Url(Cow::Borrowed("https://www.wikidot.com/doc:modules")),
+        label: LinkLabel::Text(Cow::Borrowed("check available modules")),
+        target: Some(AnchorTarget::NewTab),
+    };
+    let mut attributes = AttributeMap::new();
+    attributes.insert("class", Cow::Borrowed("error-block"));
+    *element = Element::Container(Container::new(
+        ContainerType::Div,
+        vec![
+            linked_prefix,
+            empty_anchor,
+            Element::Text(Cow::Borrowed(" ")),
+            documentation_link,
+            Element::Text(Cow::Borrowed(" and fix this page.")),
+        ],
+        attributes,
+    ));
+    active.kill_from(position);
+    true
 }
 
 fn close_live_anchor<'t>(
@@ -10775,7 +11052,9 @@ fn lower_wikidot_heading_barrier<'t>(
     let next_is_reopen_heading_image = active.heading.next_is_reopen_heading_image;
     for position in active.active_positions() {
         if position != wrapper
-            && active.scopes[position].wrapper.tag() == InlineTag::Span
+            && (active.scopes[position].wrapper.tag() == InlineTag::Span
+                || (position > wrapper
+                    && active.scopes[position].wrapper.tag() == InlineTag::Anchor))
             && !(next_is_reopen_heading_image && position > wrapper)
             && !(next_is_reopen_collapsible
                 && position < wrapper
@@ -10800,6 +11079,22 @@ fn lower_wikidot_heading_barrier<'t>(
         active.heading.wrapper = previous_wrapper.or(Some(wrapper));
     }
 
+    if let [
+        Element::Anchor {
+            elements: anchor_children,
+            ..
+        },
+    ] = label.as_mut_slice()
+        && matches!(
+            anchor_children.as_slice(),
+            [Element::Container(span)]
+                if span.ctype() == ContainerType::Span
+                    && span.attributes().get().is_empty()
+                    && span.elements().is_empty()
+        )
+    {
+        anchor_children.clear();
+    }
     label.append(&mut elements);
     *container.elements_mut() = label;
 }
@@ -11058,19 +11353,28 @@ fn lower_children<'t>(
         if segment {
             active.pend_all();
             let mut kill = Vec::new();
+            let mut opened_inner_anchor = false;
             for position in active.active_positions() {
                 let scope = &active.scopes[position];
+                let opened_inside = !entry_positions.contains(&position);
                 if scope.wrapper.tag() == InlineTag::Span {
-                    let opened_inside = !entry_positions.contains(&position);
                     let produced = opened_inside
                         || tree_contains_wrapper(container.elements(), &scope.wrapper);
                     if produced {
                         kill.push(position);
                     }
+                } else if opened_inside && scope.wrapper.tag() == InlineTag::Anchor {
+                    kill.push(position);
+                    opened_inner_anchor = true;
                 }
             }
             for position in kill {
                 active.kill_scope(position);
+            }
+            if opened_inner_anchor && !scope_crosses_heading {
+                let wrapper = active.push_heading_wrapper();
+                active.ensure_scope_in_istack(wrapper);
+                active.heading.wrapper = Some(wrapper);
             }
         }
         if had_elements && container.elements().is_empty() {
@@ -11080,7 +11384,29 @@ fn lower_children<'t>(
             );
         }
         if scope_crosses_heading && !container.elements().is_empty() {
-            insert_wikidot_heading_label_span(container.elements_mut());
+            let empty_anchor_only = matches!(
+                container.elements(),
+                [Element::Anchor { elements, .. }]
+                    if elements.iter().all(|item| {
+                        matches!(
+                            item,
+                            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                        )
+                    })
+            );
+            if empty_anchor_only {
+                if let [Element::Anchor { elements, .. }] =
+                    container.elements_mut().as_mut_slice()
+                {
+                    elements.clear();
+                }
+                container.attributes_mut().insert(
+                    crate::tree::WIKIDOT_HEADING_BARRIER_MARKER,
+                    Cow::Borrowed(""),
+                );
+            } else {
+                insert_wikidot_heading_label_span(container.elements_mut());
+            }
             *trim_next_break = true;
         }
         return true;
@@ -14306,6 +14632,124 @@ mod tests {
                 "[[a_ href=\"/start\"]]\n[[a_ href=\"/start\"]][[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]\n[[/a]] y[[/a]]"
             ),
             "<p><a href=\"/start\"></a><a href=\"/start\"></a></p><table>\n<tr>\n<td>x</td>\n</tr>\n</table>\ny"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr41_heading_anchor_cross_lines_and_list_close() {
+        assert_eq!(
+            render_wikidot(
+                "+ [[a href=\"/target\" style=\"display: contents\"]]one\n+ two[[/a]]"
+            ),
+            "<h1 id=\"toc0\"><span><a style=\"display: contents\" href=\"/target\">one</a></span></h1><h1 id=\"toc1\"><span><span>two</span></span></h1>"
+        );
+        assert_eq!(
+            render_wikidot("+ [[a href=\"/target\"]]one\n+ two\n+ three[[/a]]"),
+            "<h1 id=\"toc0\"><span><a href=\"/target\">one</a></span></h1><h1 id=\"toc1\"><span><span>two</span></span></h1><h1 id=\"toc2\"><span>three</span></h1>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "* [[a href=\"/target\" style=\"display: contents\"]]\n+ [[/a]]"
+            ),
+            "<ul>\n<li><a style=\"display: contents\" href=\"/target\"></a></li>\n</ul><h1 id=\"toc0\"><a style=\"display: contents\" href=\"/target\"></a></h1>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"/target\" style=\"display: contents\"]]\n+ heading\n[[/a]]"
+            ),
+            "<p><a style=\"display: contents\" href=\"/target\"></a></p><h1 id=\"toc0\"><a style=\"display: contents\" href=\"/target\"><span>heading</span></a></h1><p><a style=\"display: contents\" href=\"/target\"></a></p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr54_unscored_anchor_with_scored_span_starts_new_paragraph() {
+        assert_eq!(
+            render_wikidot(
+                "shape A2-anchor-at-root\n\n[[a href=\"https://example.com/x\" style=\"color: white;\"]]\n[[span_ style=\"display: inline-block; width: 100%;\"]]\nanchor body\n[[/span]]\n[[/a]]"
+            ),
+            "<p>shape A2-anchor-at-root</p><p><a style=\"color: white;\" href=\"https://example.com/x\"><span style=\"display: inline-block; width: 100%;\">anchor body</span></a></p>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "shape A4-anchor-after-paragraph\n\nplain paragraph\n\n[[a href=\"https://example.com/x\" style=\"color: white;\"]]\n[[span_ style=\"display: inline-block; width: 100%;\"]]\nanchor body\n[[/span]]\n[[/a]]"
+            ),
+            "<p>shape A4-anchor-after-paragraph</p><p>plain paragraph</p><p><a style=\"color: white;\" href=\"https://example.com/x\"><span style=\"display: inline-block; width: 100%;\">anchor body</span></a></p>"
+        );
+        assert_eq!(
+            render_wikidot("[[a href=\"x\"]]p1\n\n[[span_]]body[[/span]][[/a]]"),
+            "<p><a href=\"x\">p1<span>body</span></a></p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr61_and_64_anchor_crossing_opaque_embed_and_modules() {
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"/target\" style=\"display: contents\"]]\n[[embed]]body[[/embed]]\n[[/a]]"
+            ),
+            "<p><a style=\"display: contents\" href=\"/target\"><br /></a></p>\n<div class=\"error-block\">Sorry, no match for the embedded content.</div><br />\n"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"/target\"]]A6-before\n[[embed]]body[[/embed]]\nA6-after[[/a]]"
+            ),
+            "<p><a href=\"/target\">A6-before<br /></a></p>\n<div class=\"error-block\">Sorry, no match for the embedded content.</div><br />\nA6-after"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"/target\"]]M3-before\n[[module NoSuchModule]]\nM3-after[[/a]]"
+            ),
+            "<p><a href=\"/target\">M3-before</a></p>\n<div class=\"error-block\"><a href=\"/target\">[[module <em>NoSuchModule</em>]] No such module, please</a><a href=\"/target\"></a> <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div><p>M3-after</p>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"/target\"]]\n[[module NoSuchModule]]\n[[module NoSuchModule]]\n[[/a]]"
+            ),
+            "<p><a href=\"/target\"></a></p>\n<div class=\"error-block\"><a href=\"/target\">[[module <em>NoSuchModule</em>]] No such module, please</a><a href=\"/target\"></a> <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div><div class=\"error-block\">[[module <em>NoSuchModule</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"/target\"]]before\n[[module css]]\n.probe { color: red; }\n[[/module]]\nafter[[/a]]"
+            ),
+            "<p><a href=\"/target\">before</a></p><p>after</p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr74_empty_anchor_multiplicity_and_bold_anchor_open() {
+        assert_eq!(
+            render_wikidot("[[a]]\n[[a]]\n[[/a]]\n[[/a]]"),
+            "<p><a href=\"\"></a><a href=\"\"></a></p>"
+        );
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let page_info = PageInfo::dummy();
+        let mut source = "[[a]]\n[[a]]\n[[/a]]\n[[/a]]\n[[/a]]".to_owned();
+        crate::preprocess(&mut source);
+        let tokens = crate::tokenize(&source);
+        let parsed = crate::parse(&tokens, &page_info, &settings);
+        let surplus_html = crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            parsed.value(),
+            &page_info,
+            &settings,
+        )
+        .body;
+        assert_eq!(surplus_html, "<p><a href=\"\"></a><a href=\"\"></a></p>");
+        assert_eq!(
+            render_wikidot("[[a href=\"/1\"]]\n[[a href=\"/2\"]]\n[[/a]]\n[[/a]]"),
+            "<p><a href=\"/1\"><br /></a> <a href=\"/2\"><br /></a><br /></p>"
+        );
+        assert_eq!(
+            render_wikidot("**[[a]]**z[[/a]]"),
+            "<p><a href=\"\">z</a></p>"
+        );
+        assert_eq!(
+            render_wikidot("**[[a href=\"/x\"]]**z[[/a]]"),
+            "<p><strong><a href=\"/x\">z</a></strong></p>"
+        );
+        assert_eq!(
+            render_wikidot("//[[a]]//z[[/a]]"),
+            "<p><em><a href=\"\">z</a></em></p>"
         );
     }
 }

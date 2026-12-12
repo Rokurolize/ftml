@@ -840,14 +840,14 @@ fn wikidot_scored_div_body_suppresses_block(
     block_kind: BlockKind,
     opener_start: usize,
 ) -> bool {
-    if matches!(
-        block_kind,
-        BlockKind::AlignLeft
-            | BlockKind::AlignRight
-            | BlockKind::AlignCenter
-            | BlockKind::AlignJustify
-    ) {
-        return parser.wikidot_in_scored_div_direct_body();
+    if let Some(close_name) = match block_kind {
+        BlockKind::AlignLeft => Some("<"),
+        BlockKind::AlignRight => Some(">"),
+        BlockKind::AlignCenter => Some("="),
+        BlockKind::AlignJustify => Some("=="),
+        _ => None,
+    } {
+        return parser.wikidot_scored_div_suppresses_align_at(opener_start, close_name);
     }
     if matches!(
         block_kind,

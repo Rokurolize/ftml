@@ -4660,4 +4660,152 @@ mod refcorr137_i244_html_tests {
             assert_eq!(render_wikidot(input), *expected, "refcorr178 case {id}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr43_scored_div_nested_alignment_combo() {
+        let input = "\
+[[div_ class=\"x-w9-combo\"]]
+W9-COMBO one
+
+[[collapsible show=\"+W9-COMBO\" hide=\"close\"]]
+
+[[div class=\"cover\"]]
+@@ @@
+[[/div]]
+
+[[div_ class=\"fadein-txt\"]]
+
+[[size 0px]]\u{3000}[[/size]]
+
+= W9-COMBO center
+[[=]]
+W9-COMBO centered one
+
+W9-COMBO centered two
+[[/=]]
+= W9-COMBO center again
+
+W9-COMBO hidden text
+
+[[size 0px]]\u{3000}[[/size]]
+
+[[/div]]
+
+[[/collapsible]]
+[[/div]]";
+        let html = render_wikidot(input);
+        assert!(
+            html.contains(
+                "<div style=\"text-align: center;\"><p>W9-COMBO centered one</p><p>W9-COMBO centered two</p></div>"
+            ),
+            "expected nested align block inside scored div: {html}"
+        );
+        assert!(!html.contains("[[=]]"), "align opener leaked: {html}");
+        assert!(!html.contains("[[/=]]"), "align closer leaked: {html}");
+
+        // refcorr43/scoredcss shape: CSS module preceding scored-div nested alignment
+        let css_input = format!(
+            "[[module css]]\n.x-probe {{ color: black; }}\n[[/module]]\n\n{input}"
+        );
+        let css_html = render_wikidot(&css_input);
+        assert!(
+            css_html.contains(
+                "<div style=\"text-align: center;\"><p>W9-COMBO centered one</p><p>W9-COMBO centered two</p></div>"
+            ),
+            "expected nested align block after css module: {css_html}"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr59_scored_div_align_close_bare_matrix() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "B1-outer-center-blank-bare",
+                "[[div_ class=\"b1outer\"]]\nlead B1\n\n[[=]]\n-\n[[/=]]\n\nbare-B1-continuation\n[[/div]]",
+                "<div class=\"b1outer\">lead B1\n<div style=\"text-align: center;\"><p>-</p></div>\nbare-B1-continuation</div>",
+            ),
+            (
+                "B2-outer-center-noblank-bare",
+                "[[div_ class=\"b2outer\"]]\nlead B2\n\n[[=]]\n-\n[[/=]]\nbare-B2-continuation\n[[/div]]",
+                "<div class=\"b2outer\">lead B2\n<div style=\"text-align: center;\"><p>-</p></div><br />\nbare-B2-continuation</div>",
+            ),
+            (
+                "B4-outer-right-blank-bare",
+                "[[div_ class=\"b4outer\"]]\nlead B4\n\n[[>]]\n-\n[[/>]]\n\nbare-B4-continuation\n[[/div]]",
+                "<div class=\"b4outer\">lead B4\n<div style=\"text-align: right;\"><p>-</p></div>\nbare-B4-continuation</div>",
+            ),
+            (
+                "B6-outer-center-blank-emphasis",
+                "[[div_ class=\"b6outer\"]]\nlead B6\n\n[[=]]\n-\n[[/=]]\n\n//bare-B6-emphasis//\n[[/div]]",
+                "<div class=\"b6outer\">lead B6\n<div style=\"text-align: center;\"><p>-</p></div>\n<em>bare-B6-emphasis</em></div>",
+            ),
+            (
+                "B7-outer-center-blank-plain-lines",
+                "[[div_ class=\"b7outer\"]]\nlead B7\n\n[[=]]\n-\n[[/=]]\n\nbare-B7-one\nbare-B7-two\n[[/div]]",
+                "<div class=\"b7outer\">lead B7\n<div style=\"text-align: center;\"><p>-</p></div>\nbare-B7-one<br />\nbare-B7-two</div>",
+            ),
+            (
+                "B8-outer-center-blank-after-para",
+                "[[div_ class=\"b8outer\"]]\nlead B8\n\n[[=]]\n-\n[[/=]]\n\nbare-B8-continuation\n\nfollowing-B8-paragraph\n[[/div]]",
+                "<div class=\"b8outer\">lead B8\n<div style=\"text-align: center;\"><p>-</p></div>\n<p>bare-B8-continuation</p>\nfollowing-B8-paragraph</div>",
+            ),
+            (
+                "round2-cjk-inline-tail",
+                "[[div_ class=\"fancyborder\"]]\n\u{4eb2}\u{7231}\u{7684}\u{6bcd}\u{4eb2}\u{ff0c}\n\u{8bf4}\u{5230}\u{5e95}\u{ff0c}\u{4f60}\u{600e}\u{80fd}\u{4e0d}\u{8d70}\u{ff1f}\n\n[[=]]\n-\n[[/=]]\n\n\u{6211}\u{5fc5}\u{987b}\u{95ee}\u{4f60}\u{ff0c}//\u{65cf}\u{4eba}//\u{4e0d}\u{5b89}\u{7684}//\u{5c16}\u{5578}//\u{ff1f}\n\u{6211}\u{8981}\u{5f97}\u{5230}\u{7b54}\u{6848}\u{3002}\n[[/div]]",
+                "<div class=\"fancyborder\">\u{4eb2}\u{7231}\u{7684}\u{6bcd}\u{4eb2}\u{ff0c}<br />\n\u{8bf4}\u{5230}\u{5e95}\u{ff0c}\u{4f60}\u{600e}\u{80fd}\u{4e0d}\u{8d70}\u{ff1f}\n<div style=\"text-align: center;\"><p>-</p></div>\n\u{6211}\u{5fc5}\u{987b}\u{95ee}\u{4f60}\u{ff0c}<em>\u{65cf}\u{4eba}</em>\u{4e0d}\u{5b89}\u{7684}<em>\u{5c16}\u{5578}</em>\u{ff1f}<br />\n\u{6211}\u{8981}\u{5f97}\u{5230}\u{7b54}\u{6848}\u{3002}</div>",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render_wikidot(input), *expected, "refcorr59 case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_scored_div_align_boundary_controls() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "first-line-suppressed",
+                "[[div_ class=\"a\"]]\n[[=]]\nhi\n[[/=]]\ntail\n[[/div]]",
+                "<div class=\"a\">[[=]]<br />\nhi<br />\n[[/=]]<br />\ntail</div>",
+            ),
+            (
+                "first-line-after-blank-suppressed",
+                "[[div_ class=\"a\"]]\n\n[[=]]\nhi\n[[/=]]\ntail\n[[/div]]",
+                "<div class=\"a\">[[=]]<br />\nhi<br />\n[[/=]]<br />\ntail</div>",
+            ),
+            (
+                "last-line-closer-suppressed",
+                "[[div_ class=\"a\"]]\nlead\n[[=]]\nhi\n[[/=]]\n[[/div]]",
+                "<div class=\"a\">lead<br />\n[[=]]<br />\nhi<br />\n[[/=]]</div>",
+            ),
+            (
+                "last-line-closer-trailing-blank-suppressed",
+                "[[div_ class=\"a\"]]\nlead\n[[=]]\nhi\n[[/=]]\n\n[[/div]]",
+                "<div class=\"a\">lead<br />\n[[=]]<br />\nhi<br />\n[[/=]]</div>",
+            ),
+            (
+                "last-line-closer-trailing-space-suppressed",
+                "[[div_ class=\"a\"]]\nlead\n[[=]]\nhi\n[[/=]]\n \n[[/div]]",
+                "<div class=\"a\">lead<br />\n[[=]]<br />\nhi<br />\n[[/=]]</div>",
+            ),
+            (
+                "all-four-alignments-middle",
+                "[[div_ class=\"a\"]]\nlead\n[[<]]\nl\n[[/<]]\n[[>]]\nr\n[[/>]]\n[[=]]\nc\n[[/=]]\n[[==]]\nj\n[[/==]]\ntail\n[[/div]]",
+                "<div class=\"a\">lead<br />\n<div style=\"text-align: left;\"><p>l</p></div><br />\n<div style=\"text-align: right;\"><p>r</p></div><br />\n<div style=\"text-align: center;\"><p>c</p></div><br />\n<div style=\"text-align: justify;\"><p>j</p></div><br />\ntail</div>",
+            ),
+            (
+                "nested-align-outer-at-end-suppresses-only-outer",
+                "[[div_ class=\"a\"]]\nlead\n[[=]]\nouter\n[[>]]\ninner\n[[/>]]\n[[/=]]\n[[/div]]",
+                "<div class=\"a\">lead<br />\n[[=]]<br />\nouter<br />\n<div style=\"text-align: right;\"><p>inner</p></div><br />\n[[/=]]</div>",
+            ),
+            (
+                "quote-row-align-literal-pool-5585",
+                "[[div_ class=\"a\"]]\n> [[=]]\nbare\n[[/=]]\n[[/div]]",
+                "<div class=\"a\"><blockquote><p>[[=]]</p></blockquote>\nbare<br />\n[[/=]]</div>",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render_wikidot(input), *expected, "control case {id}");
+        }
+    }
 }

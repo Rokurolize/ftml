@@ -3777,6 +3777,10 @@ fn parse_cell<'r, 't>(
         if legacy {
             unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
             if let Some(body_source) = cell_body_source {
+                normalize_wikidot_cell_lead_before_scored_list(
+                    &mut elements,
+                    body_source,
+                );
                 restore_nested_table_cell_seams(&mut elements, body_source);
             }
         }
@@ -3837,6 +3841,87 @@ fn parse_cell<'r, 't>(
 
 fn column_span_one() -> NonZeroU32 {
     NonZeroU32::MIN
+}
+
+fn normalize_wikidot_cell_lead_before_scored_list<'t>(
+    elements: &mut Vec<Element<'t>>,
+    body_source: &str,
+) {
+    if body_source.starts_with('\n') || body_source.starts_with("\r\n") {
+        return;
+    }
+    let Some(nl_pos) = body_source.find('\n') else {
+        return;
+    };
+    let first_line = body_source[..nl_pos].trim_end_matches('\r');
+    if first_line.is_empty() || first_line == "--" {
+        return;
+    }
+    let after_first = body_source[nl_pos + 1..].trim_start_matches([' ', '\t']);
+    let lower = after_first.to_ascii_lowercase();
+    if !(lower.starts_with("[[ul_") || lower.starts_with("[[ol_"))
+        || !lower.get(5..).is_some_and(|tail| {
+            tail.starts_with("]]")
+                || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        })
+    {
+        return;
+    }
+    let Some(list_idx) = elements
+        .iter()
+        .position(|el| matches!(el, Element::List { .. }))
+    else {
+        return;
+    };
+    if list_idx == 0 {
+        return;
+    }
+    let list_has_para = match &elements[list_idx] {
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            crate::tree::ListItem::Elements { elements, .. } => {
+                elements.iter().any(|el| {
+                    matches!(
+                        el,
+                        Element::Container(c) if c.ctype() == ContainerType::Paragraph
+                    )
+                })
+            }
+            _ => false,
+        }),
+        _ => false,
+    };
+    if list_idx == 1
+        && let Element::Container(container) = &mut elements[0]
+        && container.ctype() == ContainerType::Paragraph
+    {
+        while matches!(container.elements().last(), Some(Element::LineBreak)) {
+            container.elements_mut().pop();
+        }
+        if !list_has_para {
+            let Element::Container(container) = elements.remove(0) else {
+                unreachable!();
+            };
+            let lead: Vec<Element<'t>> = container.into();
+            elements.splice(0..0, lead);
+        }
+        return;
+    }
+    let mut lead: Vec<Element<'t>> = elements.drain(..list_idx).collect();
+    while matches!(lead.last(), Some(Element::LineBreak)) {
+        lead.pop();
+    }
+    if list_has_para {
+        elements.insert(
+            0,
+            Element::Container(Container::new(
+                ContainerType::Paragraph,
+                lead,
+                AttributeMap::new(),
+            )),
+        );
+    } else {
+        elements.splice(0..0, lead);
+    }
 }
 
 struct BoundedU32DecimalLexeme<'a> {

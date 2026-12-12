@@ -158,6 +158,17 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
             unreachable!("first element was checked above");
         };
         let mut first: Vec<Element> = container.into();
+        if matches!(
+            elements.first(),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        ) && wikidot_footnote_body_source(parser.full_text().inner(), opener_start)
+            .is_some_and(wikidot_footnote_has_blank_before_unscored_list)
+        {
+            shield_wikidot_em_dash_text(&mut first);
+        }
         first.append(&mut elements);
         elements = first;
     }
@@ -612,11 +623,61 @@ fn count_leading_scored_closer_collapsed_blanks(body: &str) -> usize {
                 }
                 i = end;
                 continue;
+            } else if j < bytes.len()
+                && wikidot_ends_with_closed_explicit_list(&trimmed[..i])
+            {
+                closer_count += 1;
             }
         }
         i += 1;
     }
     closer_count
+}
+
+fn wikidot_ends_with_closed_explicit_list(before: &str) -> bool {
+    let lower = before.trim_end_matches([' ', '\t']).to_ascii_lowercase();
+    lower.ends_with("[[/ul]]") || lower.ends_with("[[/ol]]")
+}
+
+fn wikidot_footnote_has_blank_before_unscored_list(body: &str) -> bool {
+    let trimmed = wikidot_footnote_trimmed_body(body);
+    let bytes = trimmed.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            let mut j = i + 1;
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'\n' {
+                let after = trimmed[j + 1..].trim_start_matches([' ', '\t']);
+                let lower = after.to_ascii_lowercase();
+                if (lower.starts_with("[[ul") || lower.starts_with("[[ol"))
+                    && !lower.starts_with("[[ul_")
+                    && !lower.starts_with("[[ol_")
+                    && let Some(tail) = lower.get(4..)
+                    && (tail.starts_with("]]")
+                        || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+                {
+                    return true;
+                }
+                return false;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn shield_wikidot_em_dash_text<'t>(elements: &mut [Element<'t>]) {
+    for element in elements {
+        if let Element::Text(text) = element
+            && (text.contains("--") || text.contains('\u{2014}'))
+        {
+            let replaced = text.replace("--", "\u{2014}");
+            *element = Element::LiteralText(Cow::Owned(replaced));
+        }
+    }
 }
 
 fn wikidot_blank_inside_explicit_list(before: &str, after: &str) -> bool {
@@ -705,6 +766,10 @@ fn wikidot_starts_with_closed_scored_inline(after: &str) -> bool {
         ("span", t)
     } else if let Some(t) = lower.strip_prefix("[[a_") {
         ("a", t)
+    } else if let Some(t) = lower.strip_prefix("[[ul_") {
+        ("ul", t)
+    } else if let Some(t) = lower.strip_prefix("[[ol_") {
+        ("ol", t)
     } else {
         return false;
     };
@@ -2091,7 +2156,16 @@ fn parse_footnote_block<'r, 't>(
         && wikidot_footnote_block_has_leading_ws_prefix(parser, opener_start);
     let trailing_ws_newline = parser.settings().layout.legacy()
         && !inline_suffix
-        && wikidot_footnote_block_has_trailing_ws_before_newline(parser, opener_start);
+        && wikidot_footnote_block_has_trailing_ws_before_newline(parser, opener_start)
+        && !wikidot_footnote_block_followed_by_scored_list(parser, opener_start);
+    let nonempty_trailing_ws_before_unscored_list = trailing_ws_newline
+        && !inline_prefix
+        && (parser.footnote_count() > 0
+            || wikidot_source_has_footnote_after(
+                parser.full_text().inner(),
+                opener_start,
+            ))
+        && wikidot_footnote_block_followed_by_unscored_list(parser, opener_start);
     let empty_mid_doc_trailing_ws = trailing_ws_newline
         && !inline_prefix
         && !wikidot_footnote_block_preceded_by_bof_or_blank_line(parser, opener_start)
@@ -2123,7 +2197,8 @@ fn parse_footnote_block<'r, 't>(
         title,
         hide,
         wikidot_wrappers: Vec::new(),
-        wikidot_inline_suffix: inline_suffix || trailing_ws_newline,
+        wikidot_inline_suffix: inline_suffix
+            || (trailing_ws_newline && !nonempty_trailing_ws_before_unscored_list),
         wikidot_inline_prefix: inline_prefix || leading_ws_prefix,
         wikidot_tail_attached: tail_attached,
     };
@@ -2141,6 +2216,11 @@ fn parse_footnote_block<'r, 't>(
             }
         } else if let Some(paragraph_safe) = empty_bof_trailing_ws_break {
             ok!(paragraph_safe; vec![element, Element::LineBreak])
+        } else if nonempty_trailing_ws_before_unscored_list {
+            ok!(false; vec![
+                element,
+                Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            ])
         } else {
             ok!(inline_prose; element)
         }
@@ -2358,6 +2438,71 @@ fn wikidot_empty_bof_footnoteblock_trailing_ws_break(
         return Some(false);
     }
     Some(true)
+}
+
+fn wikidot_footnote_block_followed_by_scored_list(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let Some(rel_end) = source[opener_start..].find("]]") else {
+        return false;
+    };
+    let after = &source[opener_start + rel_end + 2..];
+    let rest = after.trim_start_matches([' ', '\t']);
+    let Some(after_nl) = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let mut cursor = after_nl;
+    loop {
+        let trimmed_h = cursor.trim_start_matches([' ', '\t']);
+        if let Some(next) = trimmed_h
+            .strip_prefix("\r\n")
+            .or_else(|| trimmed_h.strip_prefix('\n'))
+        {
+            cursor = next;
+        } else {
+            break;
+        }
+    }
+    let lower = cursor.to_ascii_lowercase();
+    (lower.starts_with("[[ul_") || lower.starts_with("[[ol_"))
+        && lower.get(5..).is_some_and(|tail| {
+            tail.starts_with("]]")
+                || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        })
+}
+
+fn wikidot_footnote_block_followed_by_unscored_list(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let Some(rel_end) = source[opener_start..].find("]]") else {
+        return false;
+    };
+    let after = &source[opener_start + rel_end + 2..];
+    let rest = after.trim_start_matches([' ', '\t']);
+    let Some(after_nl) = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let next_line_end = after_nl.find('\n').unwrap_or(after_nl.len());
+    let next_lower = after_nl[..next_line_end]
+        .trim_matches([' ', '\t', '\r'])
+        .to_ascii_lowercase();
+    (next_lower.starts_with("[[ul") || next_lower.starts_with("[[ol"))
+        && !next_lower.starts_with("[[ul_")
+        && !next_lower.starts_with("[[ol_")
+        && next_lower.get(4..).is_some_and(|tail| {
+            tail.starts_with("]]")
+                || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        })
 }
 
 fn wikidot_footnote_block_preceded_by_block_line(

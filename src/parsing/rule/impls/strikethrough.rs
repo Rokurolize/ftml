@@ -24,7 +24,9 @@ use super::inline_delimiter::{
     validate_and_clean_inline_format, validate_reachable_close,
 };
 use super::prelude::*;
+use crate::parsing::ParseSuccess;
 use crate::parsing::collect::is_table_column_token;
+use crate::tree::Container;
 
 pub const RULE_STRIKETHROUGH_DASH: Rule = Rule {
     name: "strikethrough-dash",
@@ -348,7 +350,7 @@ fn try_consume_strikethrough<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    validate_reachable_close(
+    if let Err(err) = validate_reachable_close(
         parser,
         if vtff_run.is_some() {
             Token::TripleDash
@@ -358,7 +360,16 @@ fn try_consume_strikethrough<'r, 't>(
         None,
         ReachableCloseMode::Standard,
         vtff_run.as_ref().map(VtffDashRunClose::triple),
-    )?;
+    ) {
+        if token == Token::DoubleDash
+            && parser.settings().layout.legacy()
+            && vtff_run.is_none()
+            && let Some(result) = try_consume_wikidot_strike_across_scored_list(parser)
+        {
+            return Ok(result);
+        }
+        return Err(err);
+    }
     if token == Token::DoubleDash {
         assert_unpadded_open(parser, token)?;
     } else {
@@ -444,6 +455,126 @@ fn try_consume_strikethrough<'r, 't>(
         None => elements,
     };
     ok!(paragraph_safe; elements, errors)
+}
+
+fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<ParseSuccess<'r, 't, Elements<'t>>> {
+    if !parser.start_of_line() {
+        return None;
+    }
+    let mut probe = parser.clone();
+    assert_unpadded_open(&mut probe, Token::DoubleDash).ok()?;
+    let open_collected = collect_container(
+        &mut probe,
+        RULE_STRIKETHROUGH_DASH,
+        ContainerType::Strikethrough,
+        &[ParseCondition::current(Token::ParagraphBreak)],
+        &[
+            ParseCondition::current(Token::DoubleDash),
+            ParseCondition::current(Token::InputEnd),
+        ],
+        None,
+    )
+    .ok()?;
+    let (open_elements, mut errors, _) = open_collected.into();
+    let open_strike = match open_elements {
+        Elements::Single(element) => element,
+        _ => return None,
+    };
+    if let Element::Container(ref container) = open_strike
+        && container.elements().is_empty()
+    {
+        return None;
+    }
+
+    if probe.current().token != Token::LeftBlock {
+        return None;
+    }
+    let list_start = probe.current().span.start;
+    let source_after = probe.full_text().inner().get(list_start..)?;
+    let lower = source_after.to_ascii_lowercase();
+    let tag = if lower.starts_with("[[ul_") {
+        "ul"
+    } else if lower.starts_with("[[ol_") {
+        "ol"
+    } else {
+        return None;
+    };
+    let tail = lower.get(5..)?;
+    if !(tail.starts_with("]]")
+        || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+    {
+        return None;
+    }
+    let close_pat = format!("[[/{tag}]]");
+    let close_pos = lower.find(&close_pat)?;
+    if source_after[..close_pos].contains("\n\n") {
+        return None;
+    }
+
+    let list_parsed = super::block::RULE_BLOCK.try_consume(&mut probe).ok()?;
+    let (list_elements, list_errors, _) = list_parsed.into();
+    errors.extend(list_errors);
+    let mut list_el = match list_elements {
+        Elements::Single(el @ Element::List { .. }) => el,
+        _ => return None,
+    };
+    if probe.current().token != Token::ParagraphBreak {
+        return None;
+    }
+    probe.step().ok()?;
+    if matches!(
+        probe.current().token,
+        Token::DoubleDash | Token::Whitespace | Token::ParagraphBreak | Token::InputEnd
+    ) {
+        return None;
+    }
+    let close_collected = collect_container(
+        &mut probe,
+        RULE_STRIKETHROUGH_DASH,
+        ContainerType::Strikethrough,
+        &[ParseCondition::current(Token::DoubleDash)],
+        &[
+            ParseCondition::token_pair(Token::Whitespace, Token::DoubleDash),
+            ParseCondition::current(Token::ParagraphBreak),
+            ParseCondition::current(Token::InputEnd),
+        ],
+        None,
+    )
+    .ok()?;
+    let (close_elements, close_errors, _) = close_collected.into();
+    errors.extend(close_errors);
+    let close_strike = match close_elements {
+        Elements::Single(element) => element,
+        _ => return None,
+    };
+
+    if let Element::List { items, .. } = &mut list_el {
+        for item in items.iter_mut() {
+            if let crate::tree::ListItem::Elements { elements, .. } = item
+                && !elements.is_empty()
+            {
+                let inner = std::mem::take(elements);
+                elements.push(Element::Container(Container::new(
+                    ContainerType::Strikethrough,
+                    inner,
+                    AttributeMap::new(),
+                )));
+            }
+        }
+    }
+    let open_para = Element::Container(Container::new(
+        ContainerType::Paragraph,
+        vec![open_strike],
+        AttributeMap::new(),
+    ));
+    parser.update(&probe);
+    Some(ParseSuccess::new(
+        Elements::Multiple(vec![open_para, list_el, close_strike]),
+        errors,
+        false,
+    ))
 }
 
 #[cfg(test)]

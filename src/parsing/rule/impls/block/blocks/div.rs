@@ -2691,6 +2691,17 @@ fn parse_fn<'r, 't>(
         {
             return Ok(parsed);
         }
+        if !flag_score
+            && let Some(parsed) = try_parse_self_contained_wikidot_unscored_flat_div(
+                parser,
+                opener_start,
+                body_start,
+                pair,
+                &mut arguments,
+            )?
+        {
+            return Ok(parsed);
+        }
         let mut list_line_marker: Option<&'t str> = None;
         if parser.wikidot_byte_on_list_item_line(opener_start) {
             list_line_marker = consume_wikidot_list_line_div_head(parser, flag_score)?;
@@ -3541,6 +3552,126 @@ where
     if in_simple_table_cell {
         attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
     }
+    let element =
+        Element::Container(Container::new(ContainerType::Div, elements, attributes));
+    parser.update(&sub);
+    Ok(Some(ParseSuccess::new(element.into(), errors, false)))
+}
+
+fn try_parse_self_contained_wikidot_unscored_flat_div<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    opener_start: usize,
+    body_start: BlockBodyStart,
+    pair: crate::parsing::parser::block_pairs::WikidotBlockPair,
+    arguments: &mut Arguments<'t>,
+) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    if body_start != BlockBodyStart::NextPhysicalLine
+        || parser.in_wikidot_simple_table_cell()
+        || parser.discarding_hidden_body()
+        || parser.wikidot_byte_on_list_item_line(opener_start)
+        || parser.wikidot_pair_closer_on_heading_line(&pair)
+        || parser.native_blockquote_depth().is_some()
+        || parser.in_native_blockquote_line()
+        || parser.in_note()
+        || parser.wikidot_note_pair_encloses(opener_start)
+        || parser.wikidot_flat_pair_open_at(opener_start)
+    {
+        return Ok(None);
+    }
+    let Some(body_slice) = source.get(parser.current().span.start..pair.closer_byte)
+    else {
+        return Ok(None);
+    };
+    if find_ascii_case_insensitive(body_slice, "[[a_").is_none() {
+        return Ok(None);
+    }
+    let closer_line_start = source[..pair.closer_byte]
+        .rfind('\n')
+        .map_or(0, |offset| offset + 1);
+    if !source[closer_line_start..pair.closer_byte]
+        .chars()
+        .all(|ch| matches!(ch, ' ' | '\t'))
+        || !source[pair.closer_byte..]
+            .get(..8)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+    {
+        return Ok(None);
+    }
+    if parser
+        .wikidot_block_pairs_closed_between(opener_start + 1, pair.closer_byte)
+        .iter()
+        .any(|(_, inner)| inner.head_byte <= opener_start)
+        || parser
+            .wikidot_block_pairs_closed_between(pair.closer_byte + 1, source.len())
+            .iter()
+            .any(|(_, outer)| {
+                outer.head_byte > opener_start && outer.head_byte < pair.closer_byte
+            })
+    {
+        return Ok(None);
+    }
+    let mut sub = parser.clone();
+    sub.enter_wikidot_div_body();
+    let rule = sub.rule();
+    let closer_byte = pair.closer_byte;
+    let collected = crate::parsing::paragraph::gather_paragraphs(
+        &mut sub,
+        rule,
+        Some(move |p: &mut Parser<'r, 't>| {
+            Ok(p.current().span.start >= closer_byte
+                || p.current().token == Token::InputEnd)
+        }),
+    );
+    sub.leave_wikidot_div_body();
+    let Ok(body) = collected else {
+        return Ok(None);
+    };
+    while sub.current().span.start < closer_byte
+        && matches!(
+            sub.current().token,
+            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+        )
+    {
+        if sub.step().is_err() {
+            return Ok(None);
+        }
+    }
+    if sub.current().span.start != closer_byte {
+        return Ok(None);
+    }
+    let Ok(name) = sub.get_end_block() else {
+        return Ok(None);
+    };
+    if !name.eq_ignore_ascii_case("div") {
+        return Ok(None);
+    }
+    if sub.current().token == Token::LineBreak {
+        sub.step()?;
+    }
+    let (mut elements, errors, _) = body.into();
+    let has_unwrapped_before_heading = !matches!(
+        elements.first(),
+        Some(Element::Container(container))
+            if container.ctype() == ContainerType::Paragraph
+    ) && elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if matches!(container.ctype(), ContainerType::Header(_))
+        )
+    });
+    if !has_unwrapped_before_heading {
+        return Ok(None);
+    }
+    let trailing_raw =
+        crate::parsing::consume::wikidot_trailing_raw_shape(source, closer_byte);
+    normalize_wikidot_div_elements(&mut elements, false, trailing_raw);
+    let mut attributes = wikidot_div_head_attributes(&sub, arguments);
+    arguments.insert_explicit_empty_marker(&mut attributes);
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
     parser.update(&sub);

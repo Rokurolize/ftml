@@ -1530,6 +1530,15 @@ struct HeadRead {
     has_args: bool,
 }
 
+enum ScoredAliasSwallow {
+    Accepted(usize),
+    Pass2Absorbed {
+        close_tail: usize,
+        swallowed_close: usize,
+        swallowed_close_end: usize,
+    },
+}
+
 impl<'a, 't> Scanner<'a, 't> {
     fn read_head(&self, start: usize, end: bool) -> Option<HeadRead> {
         let first = self.tokens.get(start)?;
@@ -2085,7 +2094,7 @@ impl<'a, 't> Scanner<'a, 't> {
         head: &HeadRead,
         end: usize,
         events: &[Event],
-    ) -> Option<usize> {
+    ) -> Option<ScoredAliasSwallow> {
         if self.bare_head(head) {
             return None;
         }
@@ -2117,20 +2126,135 @@ impl<'a, 't> Scanner<'a, 't> {
         };
         let mut pos = alias_head.head_end;
         let mut closed_alias = false;
+        let mut swallowed_div_in_alias: Option<(usize, usize)> = None;
         while pos < end {
-            if self.tokens[pos].token == Token::LeftBlockEnd
-                && let Some(end_head) = self.read_head(pos, true)
-                && close_names
-                    .iter()
-                    .any(|expected| end_head.name.eq_ignore_ascii_case(expected))
-            {
-                pos = end_head.head_end;
-                closed_alias = true;
-                break;
+            match self.tokens[pos].token {
+                Token::LeftBlockEnd => {
+                    if let Some(end_head) = self.read_head(pos, true) {
+                        if close_names
+                            .iter()
+                            .any(|expected| end_head.name.eq_ignore_ascii_case(expected))
+                        {
+                            pos = end_head.head_end;
+                            closed_alias = true;
+                            break;
+                        }
+                        if end_head.name.eq_ignore_ascii_case("div")
+                            && swallowed_div_in_alias.is_none()
+                        {
+                            swallowed_div_in_alias = Some((pos, end_head.head_end));
+                            pos = end_head.head_end;
+                            continue;
+                        }
+                    }
+                    pos += 1;
+                }
+                Token::LeftBlock => {
+                    if let Some(nested) = self.read_head(pos, false)
+                        && nested.name.eq_ignore_ascii_case("div")
+                    {
+                        return None;
+                    }
+                    pos += 1;
+                }
+                _ => pos += 1,
             }
-            pos += 1;
         }
         if !closed_alias {
+            return None;
+        }
+        // REFCORR213 (#507): when `[[/div]]` was collapsed inside the scored
+        // alias body and a `]] *\n`-terminated tag (e.g. `[[/tab]]\n`) follows
+        // the alias closer, `Div`'s DOTALL opener swallows `[[/div]]` mid-tail.
+        if let Some((swallowed_close, swallowed_close_end)) = swallowed_div_in_alias {
+            let mut tail = pos;
+            while tail < end && self.tokens[tail].token == Token::Whitespace {
+                tail += 1;
+            }
+            if tail < end && self.tokens[tail].token == Token::LineBreak {
+                tail += 1;
+            }
+            let mut close_tail = None;
+            let mut scan_tail = tail;
+            while scan_tail < end {
+                match self.tokens[scan_tail].token {
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => break,
+                    Token::LeftBlock => {
+                        if let Some(nested) = self.read_head(scan_tail, false)
+                            && nested.name.eq_ignore_ascii_case("div")
+                        {
+                            return None;
+                        }
+                        scan_tail += 1;
+                    }
+                    Token::LeftBlockEnd => {
+                        if self
+                            .read_kind_closer(scan_tail, WikidotBlockKind::Div)
+                            .is_some()
+                        {
+                            return None;
+                        }
+                        scan_tail += 1;
+                    }
+                    Token::RightBlock => {
+                        let mut after_rb = scan_tail + 1;
+                        while after_rb < end
+                            && self.tokens[after_rb].token == Token::Whitespace
+                        {
+                            after_rb += 1;
+                        }
+                        if after_rb < end
+                            && matches!(
+                                self.tokens[after_rb].token,
+                                Token::LineBreak | Token::ParagraphBreak
+                            )
+                        {
+                            close_tail = Some(after_rb + 1);
+                            break;
+                        }
+                        scan_tail += 1;
+                    }
+                    _ => scan_tail += 1,
+                }
+            }
+            let close_tail = close_tail?;
+            if close_tail >= end {
+                return None;
+            }
+            let open_depth = events
+                .iter()
+                .filter(|ev| ev.kind == WikidotBlockKind::Div)
+                .fold(0usize, |depth, ev| {
+                    if ev.is_close {
+                        depth.saturating_sub(1)
+                    } else {
+                        depth + 1
+                    }
+                });
+            let needed_closers = open_depth + 1;
+            let mut found_closers = 0usize;
+            let mut scan = close_tail;
+            while scan < end && found_closers < needed_closers {
+                if self.tokens[scan].token == Token::LeftBlockEnd
+                    && let Some(close_head) =
+                        self.read_kind_closer(scan, WikidotBlockKind::Div)
+                {
+                    found_closers += 1;
+                    scan = close_head.head_end;
+                    continue;
+                }
+                scan += 1;
+            }
+            if found_closers >= needed_closers {
+                return Some(ScoredAliasSwallow::Accepted(close_tail));
+            }
+            if open_depth > 0 && found_closers >= 1 {
+                return Some(ScoredAliasSwallow::Pass2Absorbed {
+                    close_tail,
+                    swallowed_close,
+                    swallowed_close_end,
+                });
+            }
             return None;
         }
         let mut after_first_close = None;
@@ -2222,7 +2346,8 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             scan += 1;
         }
-        (found_closers >= needed_closers).then_some(close_tail)
+        (found_closers >= needed_closers)
+            .then_some(ScoredAliasSwallow::Accepted(close_tail))
     }
 
     fn head_valid(
@@ -3560,7 +3685,9 @@ impl<'a, 't> Scanner<'a, 't> {
                 if self.tabview_banned(i) || !self.tabview_line_prefix_clean(i) {
                     return head.head_end;
                 }
-                if let Some(measure) = self.measure_tabview(i, &head, end, depth) {
+                if let Some(measure) = self.measure_tabview(i, &head, end, depth)
+                    && !self.tabview_measure_swallows_tab_close(&measure, end, events)
+                {
                     let next = measure.end;
                     self.apply_tabview_measure(measure, depth, events);
                     next
@@ -3593,9 +3720,30 @@ impl<'a, 't> Scanner<'a, 't> {
                     && !self.on_heading_line(i)
                     && !self.in_bibliography_body(i)
                     && !self.footnote_literal_div_head(&head)
-                    && let Some(body_start_idx) =
+                    && let Some(swallow) =
                         self.scored_alias_swallowed_close_end(&head, end, events)
                 {
+                    let body_start_idx = match swallow {
+                        ScoredAliasSwallow::Accepted(idx) => idx,
+                        ScoredAliasSwallow::Pass2Absorbed {
+                            close_tail,
+                            swallowed_close,
+                            swallowed_close_end,
+                        } => {
+                            events.push(Event {
+                                kind,
+                                scored: false,
+                                head: 0,
+                                head_end: 0,
+                                closer: swallowed_close,
+                                closer_end: swallowed_close_end,
+                                is_close: true,
+                                exhibited: false,
+                                body_start_byte: 0,
+                            });
+                            close_tail
+                        }
+                    };
                     events.push(Event {
                         kind,
                         scored: head.flag_score,
@@ -3807,6 +3955,45 @@ impl<'a, 't> Scanner<'a, 't> {
                 .bib_ranges
                 .iter()
                 .any(|(start, end)| *start < head_index && head_index < *end)
+    }
+
+    /// REFCORR213 (#507): `Div` runs before `TabView` in live Wikidot, so if a
+    /// `[[div ...]]` inside a tab body swallows the tab's `[[/tab]]\n` via a
+    /// scored-alias mid-tail swallow, the tab closer is destroyed before
+    /// `TabView` runs and the `[[tabview]]` cannot form.
+    fn tabview_measure_swallows_tab_close(
+        &self,
+        measure: &Measure,
+        end: usize,
+        events: &[Event],
+    ) -> bool {
+        for &(child_start, child_end) in &measure.children {
+            let mut pos = child_start;
+            while pos < child_end {
+                if self.tokens[pos].token == Token::LeftBlock
+                    && let Some(div_head) = self.read_head(pos, false)
+                    && self.classify(&div_head) == Some(BlockKind::Div)
+                    && !self.head_valid(WikidotBlockKind::Div, &div_head, pos)
+                    && !self.on_heading_line(pos)
+                    && !self.in_bibliography_body(pos)
+                    && !self.footnote_literal_div_head(&div_head)
+                    && let Some(swallow) =
+                        self.scored_alias_swallowed_close_end(&div_head, end, events)
+                {
+                    let close_tail = match swallow {
+                        ScoredAliasSwallow::Accepted(idx)
+                        | ScoredAliasSwallow::Pass2Absorbed {
+                            close_tail: idx, ..
+                        } => idx,
+                    };
+                    if close_tail > child_end {
+                        return true;
+                    }
+                }
+                pos += 1;
+            }
+        }
+        false
     }
 
     fn raw_name_is(&self, start: usize, expected: &str) -> bool {

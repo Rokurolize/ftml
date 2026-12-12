@@ -2683,6 +2683,7 @@ fn build_blockquote_element(
     let mut blank_after_open_anchor = false;
     let mut has_retained_empty_quote = false;
     let mut prev_row_prose_break = false;
+    let mut prev_row_div_break = false;
     let skip_empty_spaced_before_scored_anchor: Vec<bool> = if wikidot {
         let mut flags = vec![false; list.len()];
         let mut next_is_scored_anchor = false;
@@ -2808,10 +2809,28 @@ fn build_blockquote_element(
                 let row_is_prose_break = !row.kind.is_empty_spaced()
                     && row.paragraph_safe
                     && matches!(row.elements.last(), Some(Element::LineBreak));
+                let row_is_div_break = !row.kind.is_empty_spaced()
+                    && matches!(row.elements.last(), Some(Element::LineBreak))
+                    && (row_ends_with_formed_div(&row.elements)
+                        || row
+                            .elements
+                            .iter()
+                            .rev()
+                            .find(|element| **element != Element::LineBreak)
+                            .is_some_and(|element| {
+                                matches!(
+                                    element,
+                                    Element::Partial(PartialElement::WikidotBlockClose(
+                                        crate::tree::WikidotBlockCloseKind::Div { .. }
+                                    ))
+                                )
+                            }));
                 if wikidot && row_scored_explicit_list && prev_row_prose_break {
                     stack.pop_line_break();
                     stack.push_element(text!("\n"), true);
                     stack.mark_current_unwrapped();
+                } else if wikidot && row_scored_explicit_list && prev_row_div_break {
+                    stack.pop_line_break();
                 }
                 let wrap_fused_leading =
                     wikidot && quote_row_fused_explicit_list(&row.elements);
@@ -2820,9 +2839,11 @@ fn build_blockquote_element(
                     stack.mark_current_unwrapped();
                 }
                 prev_row_prose_break = row_is_prose_break;
+                prev_row_div_break = row_is_div_break;
             }
             DepthItem::List(_, list) => {
                 prev_row_prose_break = false;
+                prev_row_div_break = false;
                 let keep_break = keep_trailing_break
                     || nested_list_first_row_follows_paired_close(&list);
                 keep_trailing_break = false;

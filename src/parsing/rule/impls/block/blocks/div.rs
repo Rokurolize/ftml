@@ -4601,4 +4601,63 @@ mod refcorr137_i244_html_tests {
             "<p>x<br />\n[[div]]a[[/div]]<br />\ny</p>"
         );
     }
+
+    #[test]
+    fn wikidot_refcorr178_adjacent_div_and_scored_explicit_list() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "i389-w61-s3-min-05-bq-div-scored-ul-scored",
+                "> [[div_]]\n> in div\n> [[/div]]\n> [[ul_]]\n> [[li]]l1[[/li]]\n> [[/ul]]",
+                "<blockquote><div>in div</div><ul>\n<li>l1</li>\n</ul></blockquote>",
+            ),
+            (
+                "i389-w62-s4-02-toplevel-div-scored-ul-scored",
+                "[[div_]]\nin div\n[[/div]]\n[[ul_]]\n[[li]]l1[[/li]]\n[[/ul]]",
+                "<div>in div</div><ul>\n<li>l1</li>\n</ul>",
+            ),
+            (
+                "i389-w62-s4-03-bq-div-unscored-ul-scored",
+                "> [[div]]\n> in div\n> [[/div]]\n> [[ul_]]\n> [[li]]l1[[/li]]\n> [[/ul]]",
+                "<blockquote><div><p>in div</p></div><ul>\n<li>l1</li>\n</ul></blockquote>",
+            ),
+            (
+                "i389-w62-s4-04-toplevel-div-unscored-ul-scored",
+                "[[div]]\nin div\n[[/div]]\n[[ul_]]\n[[li]]l1[[/li]]\n[[/ul]]",
+                "<div><p>in div</p></div><ul>\n<li>l1</li>\n</ul>",
+            ),
+            (
+                "i389-w62-s4-07-bq-div-scored-ol-scored",
+                "> [[div_]]\n> in div\n> [[/div]]\n> [[ol_]]\n> [[li]]l1[[/li]]\n> [[/ol]]",
+                "<blockquote><div>in div</div><ol>\n<li>l1</li>\n</ol></blockquote>",
+            ),
+            (
+                "ctrl-i389-w62-s4-05-bq-div-scored-ul-unscored",
+                "> [[div_]]\n> in div\n> [[/div]]\n> [[ul]]\n> [[li]]l1[[/li]]\n> [[/ul]]",
+                "<blockquote><div>in div</div><br />\n<ul>\n<li>l1</li>\n</ul><br /></blockquote>",
+            ),
+            (
+                "ctrl-i389-w62-s4-06-toplevel-div-scored-ul-unscored",
+                "[[div_]]\nin div\n[[/div]]\n[[ul]]\n[[li]]l1[[/li]]\n[[/ul]]",
+                "<div>in div</div><br />\n<ul>\n<li>l1</li>\n</ul><br />\n",
+            ),
+            (
+                "ctrl-i389-w62-s4-08-bq-div-scored-blank-ul-scored",
+                "> [[div_]]\n> in div\n> [[/div]]\n> \n> [[ul_]]\n> [[li]]l1[[/li]]\n> [[/ul]]",
+                "<blockquote><div>in div</div><ul>\n<li>l1</li>\n</ul></blockquote>",
+            ),
+            (
+                "ctrl-i389-w62-s4-09-bq-div-scored-after-text",
+                "> [[div_]]\n> in div\n> [[/div]]\n> after",
+                "<blockquote><div>in div</div><br />\nafter</blockquote>",
+            ),
+            (
+                "ctrl-i389-w62-s4-10-bq-div-scored-native-list",
+                "> [[div_]]\n> in div\n> [[/div]]\n> * item",
+                "<blockquote><div>in div</div><ul>\n<li>item</li>\n</ul></blockquote>",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render_wikidot(input), *expected, "refcorr178 case {id}");
+        }
+    }
 }

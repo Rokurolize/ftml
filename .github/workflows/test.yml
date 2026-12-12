@@ -86,11 +86,13 @@ jobs:
       - name: Run the full test suite
         env:
           RUSTC_WRAPPER: sccache
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: cargo nextest run --tests
 
       - name: Run the doc tests
         env:
           RUSTC_WRAPPER: sccache
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: cargo test --doc
 
   docs:
@@ -108,11 +110,6 @@ jobs:
           rustup toolchain install "$channel"
           rustup default "$channel"
           rustup show active-toolchain
-
-      - name: Install mold linker
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes mold
 
       - name: Start sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -147,11 +144,6 @@ jobs:
           rustup toolchain install "$channel" --component clippy
           rustup default "$channel"
           rustup show active-toolchain
-
-      - name: Install mold linker
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes mold
 
       - name: Start sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11

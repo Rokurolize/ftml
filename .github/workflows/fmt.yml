@@ -74,6 +74,8 @@ jobs:
 
       - name: Run selected verification checks
         if: steps.select.outputs.selected == '1'
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: python3 scripts/run_selected_verification.py --paths-file /tmp/pr-changed-files.txt
 
   pr-evidence:

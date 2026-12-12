@@ -241,7 +241,7 @@ pub(crate) fn percent_encode_non_ascii(value: &str) -> Cow<'_, str> {
         WIKIDOT_LITERAL_EM_DASH_SENTINEL, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
     };
 
-    if value.bytes().all(|byte| byte < 0x7f) {
+    if value.bytes().all(|byte| byte < 0x7f && byte != 0x1b) {
         return Cow::Borrowed(value);
     }
 
@@ -261,7 +261,7 @@ pub(crate) fn percent_encode_non_ascii(value: &str) -> Cow<'_, str> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut encoded = String::with_capacity(normalized.len());
     for byte in normalized.bytes() {
-        if byte < 0x7f {
+        if byte < 0x7f && byte != 0x1b {
             encoded.push(char::from(byte));
         } else {
             encoded.push('%');
@@ -463,4 +463,6 @@ fn test_normalize_href() {
     test!("some-page#target" => "/some-page#target");
     test!("system:some-page" => "/system:some-page");
     test!("system:some-page#target" => "/system:some-page#target");
+    test!("http://example.com/a\u{1b}b" => "http://example.com/a%1Bb");
+    test!("http://example.com/a\u{7f}b" => "http://example.com/a%7Fb");
 }

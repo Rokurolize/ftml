@@ -2685,11 +2685,20 @@ fn wikidot_pre_concatlines_block_continuation_barriers(source: &str) -> Vec<usiz
                     if !spaced_head {
                         continue;
                     }
+                    let head_limit = if name.eq_ignore_ascii_case("iframe") {
+                        let ws = rest
+                            .bytes()
+                            .take_while(|b| matches!(b, b' ' | b'\t'))
+                            .count();
+                        name_end + ws
+                    } else {
+                        name_end
+                    };
                     let first_join =
                         joins.partition_point(|(boundary, _)| *boundary <= open);
                     for (boundary, newline) in &joins[first_join..] {
                         crate::work::record_work(1);
-                        if *boundary > name_end {
+                        if *boundary > head_limit {
                             break;
                         }
                         barriers.push(*newline);
@@ -3088,7 +3097,16 @@ fn join_continued_lines(
                     || crosses_angle_raw
                     || (crosses_pre_concatlines_block && !in_html_body)
                 {
-                    buffer.push('\u{001f}');
+                    if crosses_pre_concatlines_block && !in_html_body {
+                        let trim_end = buffer.trim_end_matches([' ', '\t']).len();
+                        if trim_end < buffer.len() {
+                            buffer.insert(trim_end, '\u{001f}');
+                        } else {
+                            buffer.push('\u{001f}');
+                        }
+                    } else {
+                        buffer.push('\u{001f}');
+                    }
                 } else if wikidot_compatibility && text[index + 1..].starts_with("[!--") {
                     buffer.push(character);
                 } else if wikidot_compatibility
@@ -3207,6 +3225,20 @@ fn wikidot_truncate_iframe_url_continuations(text: &mut String) {
             crate::work::record_work(1);
             index += 1;
         }
+        if ![
+            "http://",
+            "https://",
+            "ftp://",
+            "gopher://",
+            "news://",
+            "mailto:",
+            "mms://",
+        ]
+        .iter()
+        .any(|scheme| text[index..].starts_with(scheme))
+        {
+            continue;
+        }
         let mut first_continuation = None::<usize>;
         while index < bytes.len() {
             crate::work::record_work(1);
@@ -3322,6 +3354,7 @@ fn wikidot_continued_div_opener(text: &str) -> bool {
     let line = text.split_once('\n').map_or(text, |(line, _)| line);
     let marker = line.trim_matches([' ', '\t']);
     WIKIDOT_CONTINUED_DIV_OPENER.is_match(marker)
+        && !marker[2..marker.len() - 2].contains("]]")
 }
 
 fn wikidot_continued_div_has_close(text: &str) -> bool {
@@ -4165,5 +4198,70 @@ fn wikidot_refcorr108_109_ufffd_raw_ctrl_and_tab_size_parity() {
     assert_eq!(
         render("[[size 120%\t]]x[[/size]]"),
         "<p><span style=\"font-size:120%;\">x</span></p>",
+    );
+}
+
+#[test]
+fn wikidot_continuation_singleline_div_and_iframe_parity() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let info = PageInfo::dummy();
+    let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |source: &str| {
+        let mut text = source.to_owned();
+        super::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
+        Render::render(&HtmlRender, &tree, &info, &legacy).body
+    };
+
+    for (name, source, expected) in [
+        (
+            "refcorr183::i410-min-singleline-div",
+            "a\\\n[[div class=\"d\"]]x[[/div]]",
+            "<p>a[[div class=&quot;d&quot;]]x[[/div]]</p>",
+        ),
+        (
+            "refcorr183::i410-min-singleline-div-scored",
+            "a\\\n[[div_ class=\"d_\"]]x[[/div]]",
+            "<p>a[[div_ class=&quot;d_&quot;]]x[[/div]]</p>",
+        ),
+        (
+            "refcorr183::i410-var-style-singleline-div",
+            "a\\\n[[div style=\"color:red\"]]x[[/div]]",
+            "<p>a[[div style=&quot;color:red&quot;]]x[[/div]]</p>",
+        ),
+        (
+            "refcorr183::i410-var-div-then-span-on-line",
+            "a\\\n[[div class=\"d\"]][[span]]x[[/span]]",
+            "<p>a[[div class=&quot;d&quot;]]<span>x</span></p>",
+        ),
+        (
+            "control-unclosed-standalone-div",
+            "a\\\n[[div class=\"d\"]]",
+            "<p>a [[div class=&quot;d&quot;]]</p>",
+        ),
+        (
+            "refcorr115::ao4-z2-concat-vs-iframe",
+            "[[iframe \\\nhttps://example.com]]",
+            "<p>[[iframe <a href=\"https://example.com\">https://example.com</a>]]</p>",
+        ),
+    ] {
+        assert_eq!(render(source).trim(), expected, "{name}");
+    }
+
+    let multiline_div = render("a\\\n[[div class=\"d\"]]\nx\n[[/div]]");
+    assert!(
+        multiline_div.contains("<div class=\"d\">"),
+        "multiline div control must remain a block: {multiline_div}"
+    );
+    let attr_iframe = render("[[iframe https://example.com \\\nwidth=\"100\"]]");
+    assert!(
+        attr_iframe.contains("<iframe "),
+        "attribute-line continuation inside iframe must still render iframe: {attr_iframe}"
     );
 }

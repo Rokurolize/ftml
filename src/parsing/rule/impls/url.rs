@@ -691,6 +691,13 @@ where
             parser.step()?;
             continue;
         }
+        if !bracket_fallback
+            && wikidot_literal_scored_closer_at(parser, source, token.span.start)
+        {
+            end = token.span.end;
+            parser.step()?;
+            continue;
+        }
         let bracket_pair_follows = !preceded_by_left_bracket
             && parser.current().span.start == end
             && wikidot_url_bracket_bold_pair_follows(parser);
@@ -1153,6 +1160,33 @@ fn wikidot_wrapper_final_body_close(
     (parser.in_wikidot_span_body() && name.eq_ignore_ascii_case("span"))
         || (parser.in_wikidot_anchor_body() && name.eq_ignore_ascii_case("a"))
         || (parser.in_wikidot_size_body() && name.eq_ignore_ascii_case("size"))
+}
+
+fn wikidot_literal_scored_closer_at<'r, 't>(
+    parser: &Parser<'r, 't>,
+    source: &str,
+    end: usize,
+) -> bool
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy()
+        || parser.current().token != Token::LeftBlockEnd
+        || parser.current().span.start != end
+        || parser.at_body_end_boundary()
+        || wikidot_wrapper_final_body_close(parser, source, end)
+    {
+        return false;
+    }
+    let Some(rest) = source[end..].strip_prefix("[[/") else {
+        return false;
+    };
+    let Some((name, _)) = rest.split_once("]]") else {
+        return false;
+    };
+    name.len() > 1
+        && name.ends_with('_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn wikidot_url_bold_pair_closes(parser: &Parser<'_, '_>) -> bool {
@@ -1958,5 +1992,41 @@ mod tests {
             render("http://example.com/ab"),
             "<p><a href=\"http://example.com/ab\">http://example.com/ab</a></p>",
         );
+    }
+
+    #[test]
+    fn wikidot_bare_url_absorbs_unmatched_scored_closer_and_stops_at_real_closers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        for (name, source, expected) in [
+            (
+                "refcorr108::ak-061",
+                "@<--http://x.com[[/SPAN_]]--",
+                "<p>@&lt;<span style=\"text-decoration: line-through;\"><a href=\"http://x.com[[/SPAN_\">http://x.com[[/SPAN_</a>]]</span></p>",
+            ),
+            (
+                "unmatched-scored-div-closer",
+                "http://x.com[[/div_]]",
+                "<p><a href=\"http://x.com[[/div_\">http://x.com[[/div_</a>]]</p>",
+            ),
+            (
+                "control-real-span-closer",
+                "[[span]]http://x.com[[/span]]",
+                "<p><span><a href=\"http://x.com\">http://x.com</a></span></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{name}");
+        }
     }
 }

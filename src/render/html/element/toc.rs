@@ -556,7 +556,9 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<h1><span>Unnumbered</span></h1>"), "{html}");
-        assert!(!html.contains("id=\"toc1\""), "{html}");
+        // Reconciled with live-verified REFCORR194 #431: empty numbered headings emit
+        // `<hN id="tocN"></hN>` in `#page-content` while `+* ` remains omitted.
+        assert!(html.contains("<h1 id=\"toc1\"></h1>"), "{html}");
         assert!(
             html.contains("<h2 id=\"toc2\"><span>H2</span></h2>"),
             "{html}"
@@ -574,13 +576,13 @@ mod tests {
             ),
             "{h2_shift}"
         );
+        assert!(h2_shift.contains("<h2 id=\"toc0\"></h2>"), "{h2_shift}");
         assert!(
             h2_shift.contains("<h3 id=\"toc1\"><span>H3</span></h3>"),
             "{h2_shift}"
         );
-        assert!(!h2_shift.contains("<h2"), "{h2_shift}");
 
-        assert_eq!(render_wikidot("++ "), "");
+        assert_eq!(render_wikidot("++ "), "<h2 id=\"toc0\"></h2>");
 
         let notoc_ctrl = render_wikidot("[[toc]]\n\n+ H1\n+* \n++ H2");
         assert!(

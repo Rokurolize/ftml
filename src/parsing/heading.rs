@@ -1,74 +1,28 @@
 use crate::parsing::inline_scope::visit_children_mut;
 use crate::tree::{
-    AttributeMap, Container, ContainerType, Element, Heading,
-    WIKIDOT_HEADING_BARRIER_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
+    AttributeMap, ContainerType, Element, WIKIDOT_HEADING_BARRIER_MARKER,
+    WIKIDOT_HEADING_REOPEN_MARKER,
 };
-use std::borrow::Cow;
-
-pub(crate) const WIKIDOT_EMPTY_TOC_HEADING_MARKER: &str =
-    "data-ftml-wikidot-empty-toc-heading";
-
-#[derive(Default)]
-struct WikidotHeadingTocState {
-    toc_index: usize,
-    shifted: bool,
-}
 
 pub(crate) fn normalize_wikidot_headings<'t>(elements: &mut Vec<Element<'t>>) {
-    let mut state = WikidotHeadingTocState::default();
-    normalize_wikidot_headings_with_state(elements, &mut state);
-}
-
-fn normalize_wikidot_headings_with_state<'t>(
-    elements: &mut Vec<Element<'t>>,
-    state: &mut WikidotHeadingTocState,
-) {
     elements.retain_mut(|element| {
         if let Element::Container(container) = element
             && let ContainerType::Header(heading) = container.ctype()
+            && !heading.has_toc
+            && !container.attributes().get().contains_key("id")
+            && !container
+                .attributes()
+                .get()
+                .contains_key(WIKIDOT_HEADING_REOPEN_MARKER)
+            && !container
+                .attributes()
+                .get()
+                .contains_key(WIKIDOT_HEADING_BARRIER_MARKER)
+            && heading_elements_are_empty(container.elements())
         {
-            if heading.has_toc {
-                if container
-                    .attributes()
-                    .get()
-                    .contains_key(WIKIDOT_EMPTY_TOC_HEADING_MARKER)
-                {
-                    state.toc_index += 1;
-                    state.shifted = true;
-                    return false;
-                }
-                let toc_index = state.toc_index;
-                state.toc_index += 1;
-                if state.shifted && !container.attributes().get().contains_key("id") {
-                    let mut attributes = container.attributes().clone();
-                    attributes.insert("id", Cow::Owned(format!("toc{toc_index}")));
-                    let children = std::mem::take(container.elements_mut());
-                    *container = Container::new(
-                        ContainerType::Header(Heading {
-                            level: heading.level,
-                            has_toc: false,
-                        }),
-                        children,
-                        attributes,
-                    );
-                }
-            } else if !container.attributes().get().contains_key("id")
-                && !container
-                    .attributes()
-                    .get()
-                    .contains_key(WIKIDOT_HEADING_REOPEN_MARKER)
-                && !container
-                    .attributes()
-                    .get()
-                    .contains_key(WIKIDOT_HEADING_BARRIER_MARKER)
-                && heading_elements_are_empty(container.elements())
-            {
-                return false;
-            }
+            return false;
         }
-        visit_children_mut(element, &mut |children| {
-            normalize_wikidot_headings_with_state(children, state);
-        });
+        visit_children_mut(element, &mut normalize_wikidot_headings);
         true
     });
 }

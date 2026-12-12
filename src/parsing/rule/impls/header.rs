@@ -250,14 +250,12 @@ fn consume_header_once<'r, 't>(
     {
         if heading.has_toc {
             parser.push_table_of_contents_entry(heading.level, &[]);
-            let mut attributes = AttributeMap::new();
-            attributes.insert(
-                crate::parsing::heading::WIKIDOT_EMPTY_TOC_HEADING_MARKER,
-                cow!(""),
-            );
-            let placeholder =
-                Element::Container(Container::new(ctype, Vec::new(), attributes));
-            return ok!(false; Elements::Single(placeholder), all_errors);
+            let empty_heading = Element::Container(Container::new(
+                ctype,
+                Vec::new(),
+                AttributeMap::new(),
+            ));
+            return ok!(false; Elements::Single(empty_heading), all_errors);
         }
         parser.mark_wikidot_empty_list_marker_boundary();
         return ok!(true; Elements::None, all_errors);
@@ -1208,7 +1206,10 @@ mod tests {
 
         // #2726: empty heading lines between paragraphs keep surrounding <p> wrappers.
         assert_eq!(render("+*\n++* \nx"), "<p>+*</p><p>x</p>");
-        assert_eq!(render("+\n++\n+++ \nx"), "<p>+<br />\n++</p><p>x</p>");
+        assert_eq!(
+            render("+\n++\n+++ \nx"),
+            "<p>+<br />\n++</p><h3 id=\"toc0\"></h3><p>x</p>"
+        );
     }
 
     #[test]
@@ -1227,10 +1228,9 @@ mod tests {
             HtmlRender.render(&tree, &page_info, &settings).body
         };
 
-        // Control passes; the 5 empty numbered heading cases are deferred because emitting
-        // `<hN id="tocN"></hN>` conflicts with out-of-ownership `src/render/html/element/toc.rs`
-        // (`refcorr128_i207_empty_numbered_headings_allocate_toc_ids_and_entries`) and
-        // `src/parsing/heading.rs`.
+        // REFCORR194 #431: empty numbered headings (`+ `) emit `<hN id="tocN"></hN>` in
+        // `#page-content` and `<a href="#tocN"></a>` in `[[toc]]`, while empty unnumbered
+        // headings (`+* `) remain omitted.
         let cases: &[(&str, &str, &str)] = &[
             (
                 "i431-ctrl-empty-notoc",
@@ -1240,22 +1240,22 @@ mod tests {
             (
                 "i431-empty-h1-between-headings",
                 "+ A\n+ \n+ B",
-                "<h1 id=\"toc0\"><span>A</span></h1><h1 id=\"toc2\"><span>B</span></h1>",
+                "<h1 id=\"toc0\"><span>A</span></h1><h1 id=\"toc1\"></h1><h1 id=\"toc2\"><span>B</span></h1>",
             ),
             (
                 "i431-empty-h1-after-bare-plus",
                 "+\n+ \n+ H",
-                "<p>+</p><h1 id=\"toc1\"><span>H</span></h1>",
+                "<p>+</p><h1 id=\"toc0\"></h1><h1 id=\"toc1\"><span>H</span></h1>",
             ),
             (
                 "i431-empty-h1-between-paragraphs",
                 "before\n+ \nafter",
-                "<p>before</p><p>after</p>",
+                "<p>before</p><h1 id=\"toc0\"></h1><p>after</p>",
             ),
             (
                 "i431-empty-h1-in-div",
                 "[[div class=\"case-ak-001\"]]\n+ \n _\n[[/div]]",
-                "<div class=\"case-ak-001\"><p><br /></p></div>",
+                "<div class=\"case-ak-001\"><h1 id=\"toc0\"></h1><p><br /></p></div>",
             ),
         ];
         for (id, input, expected) in cases {
@@ -1267,7 +1267,7 @@ mod tests {
                 && toc_html.contains("<a href=\"#toc1\"></a>")
                 && toc_html.contains("<a href=\"#toc2\">B</a>")
                 && toc_html.ends_with(
-                    "<h1 id=\"toc0\"><span>A</span></h1><h1 id=\"toc2\"><span>B</span></h1>"
+                    "<h1 id=\"toc0\"><span>A</span></h1><h1 id=\"toc1\"></h1><h1 id=\"toc2\"><span>B</span></h1>"
                 ),
             "case i431-empty-h1-with-toc: {toc_html}"
         );

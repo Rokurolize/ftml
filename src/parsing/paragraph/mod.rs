@@ -511,6 +511,12 @@ where
         }
 
         if parser.settings().layout.legacy()
+            && consume_wikidot_pipe_swallowed_list_close(parser)?
+        {
+            continue;
+        }
+
+        if parser.settings().layout.legacy()
             && matches!(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak
@@ -586,6 +592,7 @@ where
         let comment_started_line = comment && parser.start_of_line();
         let empty_quote_control =
             parser.current().token == Token::Quote && parser.start_of_line();
+        let rule_start = parser.current().span.start;
         let is_left_block = parser.current().token == Token::LeftBlock;
         let explicit_list_score = if is_left_block {
             wikidot_explicit_list_score(parser)
@@ -1140,7 +1147,17 @@ where
                     && ends_with_explicit_list
                     && close_condition_fn.is_none()
                 {
-                    stack.mark_wikidot_scored_explicit_list_lead();
+                    if wikidot_scored_explicit_list_has_internal_blank(
+                        parser
+                            .full_text()
+                            .inner()
+                            .get(rule_start..parser.current().span.start)
+                            .unwrap_or(""),
+                    ) {
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else {
+                        stack.mark_wikidot_scored_explicit_list_lead();
+                    }
                 }
                 if let Some(counts) = split_batch {
                     let elements = match elements {
@@ -1659,6 +1676,93 @@ where
     }
     let lead = raw.len() - raw.trim_start_matches([' ', '\t']).len();
     Some(line_start + lead + line.len())
+}
+
+#[derive(Clone, Copy)]
+struct WikidotPipeSwallowedListClose {
+    source_len: usize,
+    close_start: usize,
+    close_end: usize,
+}
+
+thread_local! {
+    static WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE: std::cell::Cell<
+        Option<WikidotPipeSwallowedListClose>,
+    > = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn set_wikidot_pipe_swallowed_list_close(
+    source_len: usize,
+    close_start: usize,
+    close_end: usize,
+) {
+    WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE.with(|cell| {
+        cell.set(Some(WikidotPipeSwallowedListClose {
+            source_len,
+            close_start,
+            close_end,
+        }));
+    });
+}
+
+fn consume_wikidot_pipe_swallowed_list_close(
+    parser: &mut Parser<'_, '_>,
+) -> Result<bool, ParseError> {
+    if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
+        return Ok(false);
+    }
+    let source_len = parser.full_text().inner().len();
+    let Some(state) = WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE.with(|cell| cell.get()) else {
+        return Ok(false);
+    };
+    if state.source_len != source_len {
+        WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE.with(|cell| cell.set(None));
+        return Ok(false);
+    }
+    let matches_here = parser.current().span.start == state.close_start
+        || (parser.current().token == Token::LineBreak
+            && parser
+                .look_ahead(0)
+                .is_some_and(|tok| tok.span.start == state.close_start));
+    if !matches_here {
+        return Ok(false);
+    }
+    WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE.with(|cell| cell.set(None));
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < state.close_end
+    {
+        parser.step()?;
+    }
+    Ok(true)
+}
+
+fn wikidot_scored_explicit_list_has_internal_blank(list_source: &str) -> bool {
+    let Some(head_close) = list_source.find("]]") else {
+        return false;
+    };
+    let rest = &list_source[head_close + 2..];
+    let lower = rest.to_ascii_lowercase();
+    let body_end = lower
+        .rfind("[[/ul]]")
+        .or_else(|| lower.rfind("[[/ol]]"))
+        .unwrap_or(rest.len());
+    let body = rest[..body_end].trim_matches([' ', '\t', '\r', '\n']);
+    let mut saw_content = false;
+    let mut saw_blank = false;
+    for line in body.split('\n') {
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        if trimmed.is_empty() {
+            if saw_content {
+                saw_blank = true;
+            }
+        } else {
+            if saw_blank {
+                return true;
+            }
+            saw_content = true;
+        }
+    }
+    false
 }
 
 fn wikidot_explicit_list_score<'r, 't>(parser: &Parser<'r, 't>) -> Option<bool>

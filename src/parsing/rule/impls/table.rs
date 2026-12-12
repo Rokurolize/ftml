@@ -585,6 +585,140 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+enum WikidotPipeScoredListAction {
+    RejectTableEof,
+    SwallowWholeListAndLine(usize),
+    SwallowPrefixUntil {
+        resume_at: usize,
+        close_start: usize,
+        close_end: usize,
+    },
+}
+
+fn find_matching_scored_explicit_list_close(
+    source: &str,
+    open_start: usize,
+) -> Option<(usize, usize, usize)> {
+    let rest = source.get(open_start..)?;
+    let after_open = rest.strip_prefix("[[")?;
+    let name_trimmed = after_open.trim_start_matches([' ', '\t']);
+    let name_len = name_trimmed
+        .bytes()
+        .take_while(|b| b.is_ascii_alphabetic() || *b == b'_')
+        .count();
+    let name = &name_trimmed[..name_len];
+    let base = name.strip_suffix('_')?;
+    let kind = if base.eq_ignore_ascii_case("ul") {
+        "ul"
+    } else if base.eq_ignore_ascii_case("ol") {
+        "ol"
+    } else {
+        return None;
+    };
+    let head_close_rel = after_open.find("]]")?;
+    let body_start = open_start + 2 + head_close_rel + 2;
+    let lower = source.to_ascii_lowercase();
+    let open_prefix_a = format!("[[{kind}");
+    let close_tag = format!("[[/{kind}]]");
+    let mut depth = 1usize;
+    let mut pos = body_start;
+    while let Some(rel) = lower[pos..].find("[[") {
+        let idx = pos + rel;
+        let slice = &lower[idx..];
+        if slice.starts_with(&close_tag) {
+            depth -= 1;
+            if depth == 0 {
+                return Some((body_start, idx, idx + close_tag.len()));
+            }
+            pos = idx + close_tag.len();
+            continue;
+        }
+        if slice.starts_with(&open_prefix_a) {
+            let next_byte = slice.as_bytes().get(open_prefix_a.len()).copied();
+            if matches!(next_byte, Some(b']' | b' ' | b'\t' | b'_'))
+                && slice.find("]]").is_some()
+            {
+                depth += 1;
+            }
+        }
+        pos = idx + 2;
+    }
+    None
+}
+
+fn wikidot_scored_list_math_loose_break(
+    source: &str,
+    body_start: usize,
+    close_start: usize,
+) -> Option<usize> {
+    let body = source.get(body_start..close_start)?;
+    let lower = body.to_ascii_lowercase();
+    let mut search = 0usize;
+    while let Some(rel) = lower[search..].find("[[/li]]") {
+        let li_close_start = search + rel;
+        let li_close_end = li_close_start + "[[/li]]".len();
+        let before = body[..li_close_start].trim_end_matches([' ', '\t', '\r', '\n']);
+        if before.to_ascii_lowercase().ends_with("[[/math]]") {
+            let after = &body[li_close_end..];
+            let after_nl = after.trim_start_matches([' ', '\t', '\r']);
+            if let Some(after_first_nl) = after_nl.strip_prefix('\n') {
+                let tail = after_first_nl.trim_start_matches([' ', '\t', '\r', '\n']);
+                let tail_lower = tail.to_ascii_lowercase();
+                if !tail.is_empty()
+                    && !tail_lower.starts_with("[[li]]")
+                    && !tail_lower.starts_with("[[li ")
+                    && (tail_lower.contains("[[code") || tail.contains("\n\n"))
+                {
+                    let resume_rel = body.len() - tail.len();
+                    return Some(body_start + resume_rel);
+                }
+            }
+        }
+        search = li_close_end;
+    }
+    None
+}
+
+fn wikidot_pipe_table_scored_explicit_list(
+    source: &str,
+    table_start: usize,
+    after_table: usize,
+) -> Option<WikidotPipeScoredListAction> {
+    let after_slice = source.get(after_table..)?;
+    let ws_len = after_slice
+        .bytes()
+        .take_while(|b| matches!(*b, b' ' | b'\t' | b'\r' | b'\n'))
+        .count();
+    let list_open_start = after_table + ws_len;
+    if !source[table_start..list_open_start].contains('\n') {
+        return None;
+    }
+    let (body_start, close_start, close_end) =
+        find_matching_scored_explicit_list_close(source, list_open_start)?;
+    if let Some(resume_at) =
+        wikidot_scored_list_math_loose_break(source, body_start, close_start)
+    {
+        return Some(WikidotPipeScoredListAction::SwallowPrefixUntil {
+            resume_at,
+            close_start,
+            close_end,
+        });
+    }
+    let rest = source.get(close_end..).unwrap_or("");
+    if rest.trim().is_empty() {
+        return Some(WikidotPipeScoredListAction::RejectTableEof);
+    }
+    let lead_ws = rest
+        .bytes()
+        .take_while(|b| matches!(*b, b' ' | b'\t' | b'\r' | b'\n'))
+        .count();
+    let after_lead = &rest[lead_ws..];
+    let line_len = after_lead.find('\n').unwrap_or(after_lead.len());
+    Some(WikidotPipeScoredListAction::SwallowWholeListAndLine(
+        close_end + lead_ws + line_len,
+    ))
+}
+
 pub(crate) fn push_wikidot_explicit_list_scored(scored: bool) {
     WIKIDOT_EXPLICIT_LIST_SCORED_STACK.with(|stack| stack.borrow_mut().push(scored));
 }
@@ -1938,8 +2072,55 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let preserve_break = wikidot_simple_table_preserves_break(parser);
+    let table_start = parser.current().span.start;
+    let saved_for_scored_list = if parser.settings().layout.legacy()
+        && parser.native_blockquote_depth().is_none()
+        && parser.accepts_partial() != crate::tree::AcceptsPartial::ListItem
+    {
+        Some(parser.clone())
+    } else {
+        None
+    };
     let success = try_consume_inner(parser)?;
     if matches!(success.item, Elements::Single(Element::Table(_))) {
+        if let Some(saved) = saved_for_scored_list {
+            let source = parser.full_text().inner();
+            let after_table = parser.current().span.start;
+            if let Some(action) =
+                wikidot_pipe_table_scored_explicit_list(source, table_start, after_table)
+            {
+                match action {
+                    WikidotPipeScoredListAction::RejectTableEof => {
+                        parser.update(&saved);
+                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    }
+                    WikidotPipeScoredListAction::SwallowWholeListAndLine(end_byte) => {
+                        while parser.current().token != Token::InputEnd
+                            && parser.current().span.start < end_byte
+                        {
+                            parser.step()?;
+                        }
+                    }
+                    WikidotPipeScoredListAction::SwallowPrefixUntil {
+                        resume_at,
+                        close_start,
+                        close_end,
+                    } => {
+                        let source_len = source.len();
+                        while parser.current().token != Token::InputEnd
+                            && parser.current().span.start < resume_at
+                        {
+                            parser.step()?;
+                        }
+                        crate::parsing::paragraph::set_wikidot_pipe_swallowed_list_close(
+                            source_len,
+                            close_start,
+                            close_end,
+                        );
+                    }
+                }
+            }
+        }
         swallow_wikidot_mid_list_table_tail(parser)?;
     }
     if !preserve_break {

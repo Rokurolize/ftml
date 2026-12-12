@@ -540,7 +540,7 @@ where
         return Ok(None);
     };
     let raw_label = &source[label_start..close];
-    if wikidot_label_region_has_owner_opener(&source[label_start..close]) {
+    if wikidot_label_region_has_owner_opener(source, label_start, close) {
         return Ok(None);
     }
     // Live: an enclosing body's closer inside the label region (tab, cell,
@@ -622,7 +622,37 @@ where
     false
 }
 
-fn wikidot_label_region_has_owner_opener(region: &str) -> bool {
+fn wikidot_has_span_closer_after(source: &str, after: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut offset = after;
+    while let Some(found) = source[offset..].find("[[/") {
+        let name_start = offset + found + "[[/".len();
+        if bytes
+            .get(name_start..name_start + "span".len())
+            .is_some_and(|slice| slice.eq_ignore_ascii_case(b"span"))
+        {
+            let mut rest = name_start + "span".len();
+            while matches!(bytes.get(rest), Some(b' ' | b'\t')) {
+                rest += 1;
+            }
+            if bytes
+                .get(rest..)
+                .is_some_and(|tail| tail.starts_with(b"]]"))
+            {
+                return true;
+            }
+        }
+        offset = name_start;
+    }
+    false
+}
+
+fn wikidot_label_region_has_owner_opener(
+    source: &str,
+    region_start: usize,
+    region_end: usize,
+) -> bool {
+    let region = &source[region_start..region_end];
     let bytes = region.as_bytes();
     let mut offset = 0;
     while let Some(found) = region[offset..].find("[[") {
@@ -639,9 +669,13 @@ fn wikidot_label_region_has_owner_opener(region: &str) -> bool {
             .map_or(bytes.len(), |pos| name_start + pos);
         let name = &region[name_start..name_end];
         let name = name.strip_suffix('_').unwrap_or(name);
-        if matches!(
+        if name.eq_ignore_ascii_case("span") {
+            if wikidot_has_span_closer_after(source, region_end) {
+                return true;
+            }
+        } else if matches!(
             name.to_ascii_lowercase().as_str(),
-            "footnote" | "span" | "size" | "a" | "eref" | "date" | "user" | "image"
+            "footnote" | "size" | "a" | "eref" | "date" | "user" | "image"
         ) {
             return true;
         }
@@ -1809,6 +1843,12 @@ where
     let mut label_from = first_end;
     while let Some(head_start) = wikidot_adjacent_link_div_head_after(source, label_from)
     {
+        if parser
+            .wikidot_block_pair_at_head_byte(head_start)
+            .is_some_and(|pair| pair.kind == WikidotBlockKind::Div)
+        {
+            return Ok(None);
+        }
         let bytes = source.as_bytes();
         let mut run_end = head_start;
         while run_end < bytes.len()
@@ -4553,5 +4593,52 @@ mod refcorr157_i300_tests {
     fn i300_crossed_div_unscored_ul_emits_two_breaks() {
         let html = render_wikidot("[[div]]\n[[ul]]\n[[li]]x[[/div]]\n[[/li]]\n[[/ul]]");
         assert_eq!(html, "<div><ul>\n<li>x</li>\n</ul></div><br />\n<br />\n");
+    }
+
+    #[test]
+    fn refcorr52_vb04_stray_div_before_paired_attributed_div_stays_literal() {
+        let html = render_wikidot("[[/div]] [[div class=\"x\"]]\nx\n[[/div]]");
+        assert!(
+            html.contains("[[/div]]"),
+            "expected literal stray div closer: {html}"
+        );
+        assert!(
+            html.contains("<div class=\"x\">") && html.contains("<p>x</p></div>"),
+            "expected paired attributed div to open cleanly: {html}"
+        );
+        assert!(
+            !html.contains("<a "),
+            "paired attributed div must not be swallowed into a fake link: {html}"
+        );
+    }
+
+    #[test]
+    fn refcorr51_s18_stray_div_before_unpaired_attributed_div_forms_link() {
+        let html = render_wikidot("[[/div]] [[div class=\"x\"]]b");
+        assert_eq!(
+            html,
+            "<p>[<a href=\"/div]][[div\">class=&quot;x&quot;</a>]b</p>"
+        );
+    }
+
+    #[test]
+    fn refcorr51_s07_stray_span_before_unclosed_span_forms_link() {
+        let html = render_wikidot("[[/span]] [[span]]b");
+        assert_eq!(html, "<p>[<a href=\"/span]]\">[[span</a>]b</p>");
+    }
+
+    #[test]
+    fn refcorr51_s07_stray_span_before_closed_span_stays_literal() {
+        let html = render_wikidot("[[/span]] [[span]]a[[/span]]");
+        assert_eq!(html, "<p>[[/span]] <span>a</span></p>");
+    }
+
+    #[test]
+    fn refcorr51_s07_stray_span_before_unclosed_attributed_span_forms_link() {
+        let html = render_wikidot("[[/span]] [[span class=\"x\"]]b");
+        assert_eq!(
+            html,
+            "<p>[<a href=\"/span]]\">[[span class=&quot;x&quot;</a>]b</p>"
+        );
     }
 }

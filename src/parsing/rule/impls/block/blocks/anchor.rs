@@ -84,8 +84,168 @@ fn wikidot_newlines_after_anchor_close(
     ends_with_anchor_close.then_some(newlines)
 }
 
+fn wikidot_accurate_anchor_shielded(
+    parser: &Parser<'_, '_>,
+) -> Option<(
+    crate::preproc::LiteralRegionIndex,
+    Vec<std::ops::Range<usize>>,
+)> {
+    let source = parser.full_text().inner();
+    if !source.to_ascii_lowercase().contains("[[module") {
+        return None;
+    }
+    let base = crate::preproc::LiteralRegionIndex::for_parser_functions(source);
+    let mut mod_ranges = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut offset = 0usize;
+    let bytes = source.as_bytes();
+    while offset < source.len() {
+        let line_end = source[offset..]
+            .find('\n')
+            .map_or(source.len(), |rel| offset + rel + 1);
+        let has_newline = line_end > offset && bytes[line_end - 1] == b'\n';
+        let line_body = if has_newline {
+            source[offset..line_end - 1]
+                .strip_suffix('\r')
+                .unwrap_or(&source[offset..line_end - 1])
+        } else {
+            source[offset..line_end]
+                .strip_suffix('\r')
+                .unwrap_or(&source[offset..line_end])
+        };
+        if !base.contains(offset) {
+            if line_body
+                .get(.."[[/module]]".len())
+                .is_some_and(|head| head.eq_ignore_ascii_case("[[/module]]"))
+            {
+                if let Some(&body_start) = stack.last()
+                    && offset > body_start
+                {
+                    stack.pop();
+                    if !source[body_start..offset].trim().is_empty() {
+                        mod_ranges.push(body_start..offset);
+                    }
+                }
+            } else if has_newline
+                && line_body
+                    .get(.."[[module".len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case("[[module"))
+                && line_body
+                    .as_bytes()
+                    .get("[[module".len())
+                    .is_some_and(|b| b.is_ascii_whitespace())
+                && line_body.trim_end_matches([' ', '\t']).ends_with("]]")
+            {
+                stack.push(line_end);
+            }
+        }
+        offset = line_end;
+    }
+    Some((base, mod_ranges))
+}
+
+fn wikidot_anchor_pos_is_shielded(
+    parser: &Parser<'_, '_>,
+    accurate: &Option<(
+        crate::preproc::LiteralRegionIndex,
+        Vec<std::ops::Range<usize>>,
+    )>,
+    offset: usize,
+) -> bool {
+    if !parser.wikidot_anchor_shielded_region_contains(offset) {
+        return false;
+    }
+    match accurate {
+        None => true,
+        Some((base, mod_ranges)) => {
+            base.contains(offset)
+                || mod_ranges.iter().any(|range| range.contains(&offset))
+        }
+    }
+}
+
+fn wikidot_unshielded_anchor_has_closer(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let Some(accurate) = wikidot_accurate_anchor_shielded(parser) else {
+        return false;
+    };
+    let accurate = Some(accurate);
+    let source = parser.full_text().inner();
+    let mut remaining = 0usize;
+    let mut pos = opener_start.min(source.len());
+    while let Some(rel) = source.get(pos..).and_then(|s| s.find("[[/")) {
+        let marker_start = pos + rel;
+        let start = marker_start + 3;
+        let Some(rest) = source.get(start..) else {
+            break;
+        };
+        let Some(close_rel) = rest.find("]]") else {
+            break;
+        };
+        let name = rest[..close_rel].trim();
+        if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
+            && !wikidot_anchor_pos_is_shielded(parser, &accurate, marker_start)
+        {
+            remaining += 1;
+        }
+        pos = start + close_rel + 2;
+    }
+    let end = opener_start.min(source.len());
+    let prefix = &source[..end];
+    let mut depth_before = 0usize;
+    let mut search = 0usize;
+    while let Some(rel) = prefix[search..].find("[[") {
+        let idx = search + rel;
+        if idx + 2 >= end {
+            break;
+        }
+        if prefix.as_bytes().get(idx + 2) == Some(&b'/') {
+            let name_start = idx + 3;
+            let Some(tail) = prefix.get(name_start..) else {
+                break;
+            };
+            let Some(close_rel) = tail.find("]]") else {
+                break;
+            };
+            let name = tail[..close_rel].trim();
+            if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
+                && !wikidot_anchor_pos_is_shielded(parser, &accurate, idx)
+            {
+                depth_before = depth_before.saturating_sub(1);
+            }
+            search = name_start + close_rel + 2;
+            continue;
+        }
+        let Some(after) = prefix.get(idx + 2..) else {
+            break;
+        };
+        let Some(head_rel) = after.find("]]") else {
+            break;
+        };
+        let first = after[..head_rel]
+            .split(|c: char| c.is_whitespace() || c == ']')
+            .next()
+            .unwrap_or("");
+        let anchor_name = first.strip_suffix('_').unwrap_or(first);
+        if (anchor_name.eq_ignore_ascii_case("a")
+            || anchor_name.eq_ignore_ascii_case("anchor"))
+            && !wikidot_anchor_pos_is_shielded(parser, &accurate, idx)
+        {
+            depth_before += 1;
+            search = idx + 2 + head_rel + 2;
+            continue;
+        }
+        search = idx + 2;
+    }
+    remaining > depth_before
+}
+
 fn anchor_closers_eaten_by_code_token(parser: &Parser<'_, '_>, from: usize) -> bool {
     let source = parser.full_text().inner();
+    let mut accurate = None;
+    let mut accurate_loaded = false;
     let mut saw_closer = false;
     let mut pos = from.min(source.len());
     while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
@@ -101,6 +261,13 @@ fn anchor_closers_eaten_by_code_token(parser: &Parser<'_, '_>, from: usize) -> b
         if name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor") {
             saw_closer = true;
             if !parser.wikidot_anchor_shielded_region_contains(start) {
+                return false;
+            }
+            if !accurate_loaded {
+                accurate = wikidot_accurate_anchor_shielded(parser);
+                accurate_loaded = true;
+            }
+            if !wikidot_anchor_pos_is_shielded(parser, &accurate, start) {
                 return false;
             }
         }
@@ -362,7 +529,10 @@ fn parse_fn<'r, 't>(
             parser,
             opener_start,
         );
-        if remaining <= depth_before {
+        if remaining <= depth_before
+            && !(parser.settings().layout.legacy()
+                && wikidot_unshielded_anchor_has_closer(parser, opener_start))
+        {
             return Err(
                 parser.make_err(ParseErrorKind::AnchorBlockWithInsufficientClosers)
             );
@@ -1849,5 +2019,36 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn wikidot_refcorr61_opaque_module_close_unknown() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut input = String::from(
+            "L-MC1-UNKNOWN-CONTROL\n\n[[module NoSuchModule]]\n\n----\n\n\
+             L-MC2-PROPER-WRAP-CONTROL\n\n[[a href=\"/target\"]]before\n\
+             [[module NoSuchModule]]\nafter[[/a]]\n\n----\n\n\
+             L-MC3-TEXT-CONTROL\n\nplain before\n[[module NoSuchModule]]\n\
+             plain after\n\n----\n\nL-MC4-UNKNOWN-CLOSE-INSIDE\n\n\
+             [[a href=\"/target\"]]before\n[[module NoSuchModule]]\n\
+             inside-before [[/a]] inside-after\n[[/module]]\ntrailing text",
+        );
+        crate::preprocess(&mut input);
+        let tokens = crate::tokenize(&input);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let err = "<div class=\"error-block\">[[module <em>NoSuchModule</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div>";
+        let wrapped_err = "<div class=\"error-block\"><a href=\"/target\">[[module <em>NoSuchModule</em>]] No such module, please</a><a href=\"/target\"></a> <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div>";
+        assert_eq!(
+            html,
+            format!(
+                "<p>L-MC1-UNKNOWN-CONTROL</p>{err}<hr>\
+                 <p>L-MC2-PROPER-WRAP-CONTROL</p><p><a href=\"/target\">before</a></p>\n\
+                 {wrapped_err}<p>after</p><hr>\
+                 <p>L-MC3-TEXT-CONTROL</p><p>plain before</p>{err}<p>plain after</p><hr>\
+                 <p>L-MC4-UNKNOWN-CLOSE-INSIDE</p><p>[[a href=&quot;/target&quot;]]before</p>{err}<p>trailing text</p>"
+            )
+        );
     }
 }

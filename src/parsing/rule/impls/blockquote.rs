@@ -5549,4 +5549,60 @@ mod tests {
             assert_eq!(render(input), *expected, "case {case_id}");
         }
     }
+
+    #[test]
+    fn wikidot_refcorr108_ak098_wrapped_and_blank_empty_list() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut input = source.to_owned();
+            crate::preprocess(&mut input);
+            let tokenization = crate::tokenize(&input);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "refcorr108-ak098-bare",
+                "> [[ol]]\n[[/ol]]",
+                "<ul>\n<li style=\"list-style: none\"><br />\n\n",
+            ),
+            (
+                "refcorr108-ak098-wrapped",
+                "[[div class=\"case-test\"]]\n> [[ol]]\n[[/ol]]\n[[/div]]",
+                "<div class=\"case-test\"></div>",
+            ),
+            (
+                "refcorr108-ctrl-bq-empty-ol-blank",
+                "> [[ol]]\n\n[[/ol]]",
+                "<ul>\n<li style=\"list-style: none\"><br />\n\n",
+            ),
+            (
+                "refcorr108-bq-empty-ul-wrapped",
+                "[[div class=\"case-test\"]]\n> [[ul]]\n[[/ul]]\n[[/div]]",
+                "<div class=\"case-test\"></div>",
+            ),
+            (
+                "refcorr108-bq-empty-ul-blank",
+                "> [[ul]]\n\n[[/ul]]",
+                "<br />\n",
+            ),
+            (
+                "refcorr108-ctrl-bq-ol-x",
+                "> [[ol]]x[[/ol]]",
+                "<blockquote><ol>\n<li style=\"list-style: none\">x</li>\n</ol><br /></blockquote>",
+            ),
+            (
+                "refcorr108-ctrl-bq-ul-li",
+                "> [[ul]][[li]]x[[/li]][[/ul]]",
+                "<blockquote><ul>\n<li>x</li>\n</ul><br /></blockquote>",
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {case_id}");
+        }
+    }
 }

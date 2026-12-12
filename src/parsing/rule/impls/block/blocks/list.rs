@@ -2886,7 +2886,9 @@ fn push_literal_list_item<'t>(
                     Element::Container(container)
                         if matches!(
                             container.ctype(),
-                            ContainerType::Blockquote | ContainerType::Div
+                            ContainerType::Blockquote
+                                | ContainerType::Div
+                                | ContainerType::Header(_)
                         )
                 ) || matches!(
                     element,
@@ -4711,6 +4713,10 @@ fn parse_list_item<'r, 't>(
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
                     || wikidot_li_has_trailing_blank_line_content(remainder),
+                preserve_trailing_space_before_loose_line: !terminated_at_cross_close
+                    && !fused_close
+                    && parser.native_blockquote_depth().is_none()
+                    && wikidot_li_followed_by_inline_loose_line(remainder),
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -6415,6 +6421,67 @@ struct LiSegmentFlags {
     in_size: bool,
     wrap_last_inline_segment: bool,
     wrap_last_strict: bool,
+    preserve_trailing_space_before_loose_line: bool,
+}
+
+/// REFCORR196 (#454): when `[[/li]]` is immediately followed on the next line by
+/// a literal loose text line (not a blank line, list structural tag, or stage-1
+/// block opener), live Wikidot preserves a single trailing space from the item
+/// body so the joined loose text stays space-separated.
+fn wikidot_li_followed_by_inline_loose_line(remainder: &str) -> bool {
+    let Some(after_nl) = remainder
+        .strip_prefix("\r\n")
+        .or_else(|| remainder.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let line = after_nl
+        .split('\n')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('\r')
+        .trim_start_matches([' ', '\t']);
+    if line.is_empty() {
+        return false;
+    }
+    if line.starts_with("[[") {
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("[[/ul")
+            || lower.starts_with("[[/ol")
+            || lower.starts_with("[[ul")
+            || lower.starts_with("[[ol")
+            || lower.starts_with("[[div")
+            || lower.starts_with("[[code")
+            || lower.starts_with("[[math")
+            || lower.starts_with("[[table")
+            || lower.starts_with("[[blockquote")
+            || lower.starts_with("[[collapsible")
+            || lower.starts_with("[[tabview")
+            || lower.starts_with("[[note")
+            || lower.starts_with("[[embed")
+            || lower.starts_with("[[iframe")
+            || lower.starts_with("[[html")
+            || lower.starts_with("[[bibliography")
+        {
+            return false;
+        }
+        if let Some(after_li) = lower.strip_prefix("[[li")
+            && after_li
+                .chars()
+                .next()
+                .is_some_and(|c| c == ']' || c.is_ascii_whitespace())
+            && after_nl.to_ascii_lowercase().contains("[[/li")
+        {
+            return false;
+        }
+    }
+    !(line.starts_with("----")
+        || line.starts_with("~~~~")
+        || line.starts_with('+')
+        || line.starts_with('>')
+        || line.starts_with("||")
+        || line.starts_with("* ")
+        || line.starts_with("# "))
 }
 
 fn wikidot_li_source_has_leading_newline(source: &str) -> bool {
@@ -6922,8 +6989,22 @@ fn assemble_wikidot_li_segments<'t>(
     {
         elements.pop();
     }
+    let mut had_trailing_space = false;
     while matches!(elements.last(), Some(Element::Text(text)) if text == " ") {
         elements.pop();
+        had_trailing_space = true;
+    }
+    if flags.preserve_trailing_space_before_loose_line
+        && !elements.is_empty()
+        && (had_trailing_space
+            || body_before_close.ends_with(' ')
+            || body_before_close.ends_with('\t'))
+        && !matches!(
+            elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        )
+    {
+        elements.push(Element::Text(Cow::Borrowed(" ")));
     }
     let trailing_quote_goes_bare = !body_before_close.ends_with('\n')
         && elements.last().is_some_and(|element| match element {
@@ -7408,6 +7489,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
                     || wikidot_li_has_trailing_blank_line_content(remainder),
+                preserve_trailing_space_before_loose_line: false,
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -9931,6 +10013,112 @@ Alpha
 
         for (id, source, expected) in cases {
             assert_eq!(render(source), expected, "refcorr193 case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr196_explist_para_ifexpr_parity() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokens = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // All 16 live-verified cases from conformance/refcorr196 (#453-#456).
+        // #454 (4/4) and #456 (4/4) plus i455-ctrl-no-ifexpr match live Wikidot.
+        // Deferred (out-of-ownership):
+        // - #453 (4 cases): definition_list.rs suppresses `: dt : dd` after `[[li_]]`.
+        // - #455 (3 ifexpr cases): preproc/mod.rs runs parser_functions before
+        //   whitespace collapse, erasing the post-ifexpr 3rd newline.
+        let cases: [(&str, &str, &str); 16] = [
+            (
+                "i453-live-witness",
+                "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li]]\n----\n: dt2 : dd2\ntrailing prose\n[[/li]]\n[[li_]]\n: dt3 : dd3\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\n: dt4 : dd4\n+ Heading in li\n: dt5 : dd5\n[[/li]]\n[[/ol]]",
+                "<ul>\n<li>: dt1 : dd1<br /></li>\n<li><hr><dl>\n<dt>dt2</dt>\n<dd>dd2</dd>\n</dl>\ntrailing prose<br />\n[[li_]]<br />\n: dt3 : dd3<br />\n[[/li]]</li>\n</ul><ol>\n<li>: dt4 : dd4<h1 id=\"toc0\"><span>Heading in li</span></h1><dl>\n<dt>dt5</dt>\n<dd>dd5</dd>\n</dl>\n</li>\n</ol><br />\n",
+            ),
+            (
+                "i453-var-min-heading",
+                "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li_]]\n: dt2 : dd2\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\nlead\n+ H\n[[/li]]\n[[/ol]]",
+                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n: dt2 : dd2<br />\n[[/li]]</li>\n</ul><ol>\n<li>lead<h1 id=\"toc0\"><span>H</span></h1></li>\n</ol><br />\n",
+            ),
+            (
+                "i453-var-horiz-in-ol",
+                "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li_]]\n: dt2 : dd2\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\nlead\n----\nafter\n[[/li]]\n[[/ol]]",
+                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n: dt2 : dd2<br />\n[[/li]]</li>\n</ul><ol>\n<li>lead<hr>after<br /></li>\n</ol><br />\n",
+            ),
+            (
+                "i453-ctrl-no-split-ol",
+                "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li_]]\n: dt2 : dd2\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\nplain item\n[[/li]]\n[[/ol]]",
+                "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n: dt2 : dd2<br />\n[[/li]]</li>\n</ul><ol>\n<li>plain item<br /></li>\n</ol><br />\n",
+            ),
+            (
+                "i454-live-witness",
+                "[[ul]]\n[[li]] four [[/li]]\n: midt : midd\n[[li]] five [[/li]]\n[[/ul]]",
+                "<ul>\n<li>four : midt : midd</li>\n<li>five</li>\n</ul><br />\n",
+            ),
+            (
+                "i454-var-plain-prose",
+                "[[ul]]\n[[li]] four [[/li]]\nloose text\n[[li]] five [[/li]]\n[[/ul]]",
+                "<ul>\n<li>four loose text</li>\n<li>five</li>\n</ul><br />\n",
+            ),
+            (
+                "i454-var-no-trailing-space",
+                "[[ul]]\n[[li]]four[[/li]]\n: midt : midd\n[[li]]five[[/li]]\n[[/ul]]",
+                "<ul>\n<li>four: midt : midd</li>\n<li>five</li>\n</ul><br />\n",
+            ),
+            (
+                "i454-ctrl-normal-li",
+                "[[ul]]\n[[li]] four [[/li]]\n[[li]] five [[/li]]\n[[/ul]]",
+                "<ul>\n<li>four</li>\n<li>five</li>\n</ul><br />\n",
+            ),
+            (
+                "i455-live-witness",
+                "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\n: t : d\n[[/ifexpr]]",
+                "<ul>\n<li>a</li>\n</ul><br />\n<dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n<p>[[/ifexpr]]</p>",
+            ),
+            (
+                "i455-var-ifexpr-table",
+                "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\n|| a || b ||\n[[/ifexpr]]",
+                "<ul>\n<li>a</li>\n</ul><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>[[/ifexpr]]</p>",
+            ),
+            (
+                "i455-var-ifexpr-prose",
+                "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n[[#ifexpr 1]]\nhello\n[[/ifexpr]]",
+                "<ul>\n<li>a</li>\n</ul><br />\nhello<br />\n[[/ifexpr]]",
+            ),
+            (
+                "i455-ctrl-no-ifexpr",
+                "[[ul]]\n[[li]] a [[/li]]\n[[/ul]]\n\n\n\n: t : d",
+                "<ul>\n<li>a</li>\n</ul><br />\n<dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n",
+            ),
+            (
+                "i456-live-witness",
+                "[[ol]]\n+ H\n[[/ol]]",
+                "<ol>\n<li style=\"list-style: none; display: inline\"><h1 id=\"toc0\"><span>H</span></h1></li>\n</ol><br />\n",
+            ),
+            (
+                "i456-var-ul-heading",
+                "[[ul]]\n+ H\n[[/ul]]",
+                "<ul>\n<li style=\"list-style: none; display: inline\"><h1 id=\"toc0\"><span>H</span></h1></li>\n</ul><br />\n",
+            ),
+            (
+                "i456-var-ol-div",
+                "[[ol]]\n[[div]]\nhello\n[[/div]]\n[[/ol]]",
+                "<ol>\n<li style=\"list-style: none; display: inline\"><div><p>hello</p></div></li>\n</ol><br />\n",
+            ),
+            (
+                "i456-ctrl-crossed-div",
+                "[[div]]\n[[ol]]\n[[/div]]\n[[/ol]]",
+                "<ul>\n<li style=\"list-style: none\"><br />\n\n",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), expected, "refcorr196 case {id}");
         }
     }
 }

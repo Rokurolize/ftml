@@ -585,6 +585,14 @@ fn brace_span_covers(
     false
 }
 
+fn line_has_wikidot_quote_prefix(source: &str, byte: usize) -> bool {
+    let prefix = line_prefix_before(source, byte);
+    let Some(rest) = prefix.strip_suffix(' ') else {
+        return false;
+    };
+    !rest.is_empty() && rest.bytes().all(|b| b == b'>')
+}
+
 fn line_prefix_before(source: &str, byte: usize) -> &str {
     let line_start = source[..byte.min(source.len())]
         .rfind('\n')
@@ -2671,6 +2679,20 @@ impl<'a, 't> Scanner<'a, 't> {
                 group_start = group_end;
             }
         }
+        let line_runs = self
+            .output
+            .pairs
+            .iter()
+            .any(|pair| {
+                matches!(
+                    pair.kind,
+                    WikidotBlockKind::AlignCenter
+                        | WikidotBlockKind::AlignRight
+                        | WikidotBlockKind::AlignLeft
+                        | WikidotBlockKind::AlignJustify
+                )
+            })
+            .then(|| compute_wikidot_line_runs(self.source));
         for a in 0..self.output.pairs.len() {
             let (a_start, a_end) = ranges[a];
             let mut flat = flat_flags[a];
@@ -2699,6 +2721,24 @@ impl<'a, 't> Scanner<'a, 't> {
                     let pair = &self.output.pairs[a];
                     pair.head < *start && *start < pair.closer && pair.closer < *end
                 });
+            }
+            if !flat && let Some(runs) = line_runs.as_ref() {
+                let pair = &self.output.pairs[a];
+                if matches!(
+                    pair.kind,
+                    WikidotBlockKind::AlignCenter
+                        | WikidotBlockKind::AlignRight
+                        | WikidotBlockKind::AlignLeft
+                        | WikidotBlockKind::AlignJustify
+                ) && line_has_wikidot_quote_prefix(self.source, pair.head_byte)
+                    && let (Some(head_run), Some(closer_run)) = (
+                        runs.quote_run_id(pair.head_byte),
+                        runs.quote_run_id(pair.closer_byte),
+                    )
+                    && head_run != closer_run
+                {
+                    flat = true;
+                }
             }
             if std::env::var("FTML_DBG_PAIRS").is_ok() {
                 let pair = &self.output.pairs[a];
@@ -6516,6 +6556,58 @@ mod tests {
         assert_eq!(
             table_pairs(plain),
             vec![("[[table]] ".len(), plain.len() - "[[/table]]".len(),)]
+        );
+    }
+
+    #[test]
+    fn align_pair_across_quote_runs_marks_flat_for_tight_quote_prefix() {
+        let info = PageInfo::dummy();
+        let align_flat = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let pairs = compute_wikidot_block_pairs(
+                tokenization.tokens(),
+                tokenization.full_text().inner(),
+                &info,
+            );
+            pairs
+                .pairs()
+                .iter()
+                .filter(|pair| {
+                    matches!(
+                        pair.kind,
+                        WikidotBlockKind::AlignCenter
+                            | WikidotBlockKind::AlignRight
+                            | WikidotBlockKind::AlignLeft
+                            | WikidotBlockKind::AlignJustify
+                    )
+                })
+                .map(|pair| (pair.kind, pair.flat))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            align_flat("> [[=]]\n> first\n\n> [[/=]]\nafter"),
+            vec![(WikidotBlockKind::AlignCenter, true)],
+        );
+        assert_eq!(
+            align_flat("> [[<]]\n> first\n\n> [[/<]]\nafter"),
+            vec![(WikidotBlockKind::AlignLeft, true)],
+        );
+        assert_eq!(
+            align_flat(">> [[=]]\n>> first\n\n>> [[/=]]\nafter"),
+            vec![(WikidotBlockKind::AlignCenter, true)],
+        );
+        assert_eq!(
+            align_flat("> [[=]]\n> first\n> [[/=]]\nafter"),
+            vec![(WikidotBlockKind::AlignCenter, false)],
+        );
+        assert_eq!(
+            align_flat("> > [[=]]\n> > first\n\n> > [[/=]]\nafter"),
+            vec![(WikidotBlockKind::AlignCenter, false)],
+        );
+        assert_eq!(
+            align_flat(">  [[=]]\n> first\n\n>  [[/=]]\nafter"),
+            vec![(WikidotBlockKind::AlignCenter, false)],
         );
     }
 }

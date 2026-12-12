@@ -12182,6 +12182,9 @@ fn lower_children<'t>(
                 },
             );
             saw_empty_inline_owner = effects.saw_empty_inline_owner;
+            if is_paragraph && effects.scored_span_closed_anywhere {
+                strip_trailing_run_before_newline_tail(children);
+            }
         }
         let retain = if is_paragraph {
             saw_empty_inline_owner

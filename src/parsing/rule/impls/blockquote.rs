@@ -88,6 +88,7 @@ struct QuoteRowBoundary {
     residual_block: bool,
     quoted_close_paragraph_follower: bool,
     scored_explicit_list: bool,
+    colon_line_vanished: bool,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -1440,13 +1441,15 @@ fn try_consume_fn<'r, 't>(
                         })
                 });
         let empty_list_marker_boundary = parser.take_wikidot_empty_list_marker_boundary();
+        let colon_line_vanished = parser.take_wikidot_colon_line_vanished();
         let retained_empty_quote = parser.settings().layout.legacy()
             && empty_list_marker_boundary
             && elements.is_empty();
         let row_is_empty = elements.is_empty()
             && errors.len() == errors_before
             && !complete_empty_raw_line
-            && !control_only_row;
+            && !control_only_row
+            && !colon_line_vanished;
         let mut absorbed_unquoted_footnote = false;
         if parser.settings().layout.legacy() && starts_footnote(parser) {
             let mut candidate = parser.clone_with_rule(RULE_BLOCKQUOTE);
@@ -2018,6 +2021,7 @@ fn try_consume_fn<'r, 't>(
                 residual_block,
                 quoted_close_paragraph_follower,
                 scored_explicit_list: scored_explicit_list_row,
+                colon_line_vanished,
             },
             tail: QuoteRowTail {
                 keep_trailing_break,
@@ -2460,7 +2464,11 @@ fn next_line_break_end(parser: &Parser<'_, '_>) -> usize {
 
 fn is_wikidot_multiline_inline_token(element: &Element<'_>) -> bool {
     match element {
-        Element::Link { .. } | Element::Footnote(_) | Element::User { .. } => true,
+        Element::Link { .. }
+        | Element::Footnote(_)
+        | Element::User { .. }
+        | Element::Raw(_)
+        | Element::AngleRaw(_) => true,
         Element::Container(container)
             if matches!(
                 container.ctype(),
@@ -2544,6 +2552,8 @@ fn collect_native_blockquote_line<'r, 't>(
             return ok!(paragraph_safe; native_quote_line(elements, layout, layout_live, escaped_units, crossed_multiline_inline, false), errors);
         }
 
+        let started_at_raw =
+            matches!(parser.current().token, Token::Raw | Token::LeftRaw);
         let success = consume(parser)?;
         let ParseSuccess {
             item,
@@ -2561,7 +2571,7 @@ fn collect_native_blockquote_line<'r, 't>(
         };
         let consumed_multiline_inline_token = parser.settings().layout.legacy()
             && chunk_safe
-            && chunk.iter().any(is_wikidot_multiline_inline_token);
+            && (started_at_raw || chunk.iter().any(is_wikidot_multiline_inline_token));
         merge_quote_line_chunk(
             &mut layout,
             &mut layout_live,
@@ -2736,6 +2746,14 @@ fn build_blockquote_element(
     for (idx, item) in list.into_iter().enumerate() {
         match item {
             DepthItem::Item(mut row) => {
+                if wikidot && row.boundary.colon_line_vanished && row.elements.is_empty()
+                {
+                    stack.end_wikidot_colon_line_vanished();
+                    keep_trailing_break = true;
+                    prev_row_prose_break = false;
+                    prev_row_div_break = false;
+                    continue;
+                }
                 if wikidot
                     && row.kind.is_empty_spaced()
                     && !open_quote_anchor
@@ -5357,6 +5375,97 @@ mod tests {
                 "ctrl-second-quote-has-text",
                 "> [[=]]\n> first\n\n> second\n> [[/=]]\nafter",
                 "<blockquote><div style=\"text-align: center;\"><p>first</p></div></blockquote><blockquote><p>second</p></blockquote><p>after</p>",
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr37_and_refcorr57_degenerate_deflist_in_blockquote() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            ("refcorr37-d7-quote-only-term", "> : term", ""),
+            (
+                "refcorr37-d8-quote-term-context",
+                "> normal\n> : term",
+                "<blockquote>normal<br /></blockquote>",
+            ),
+            (
+                "refcorr57-t4-colon-in-blockquote",
+                "> first T4\n> : | second T4\n> third T4\n\nafter T4",
+                "<blockquote>first T4<br />\n<p>third T4</p></blockquote><p>after T4</p>",
+            ),
+            (
+                "refcorr57-t5-blockquote-break-before-signature",
+                "> first T5\n> : )\n> signature T5\n\nafter T5",
+                "<blockquote>first T5<br />\n<p>signature T5</p></blockquote><p>after T5</p>",
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), *expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr59_crossline_raw_in_blockquote() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let spaces_32 = " ".repeat(32);
+        let entities_32 = "&#32;".repeat(32);
+        let e1_input = format!("> @@{spaces_32}\n@@(05/02/2022)\n> tail E1");
+        let e1_expected = format!(
+            "<blockquote><p><span style=\"white-space: pre-wrap;\">{entities_32}</span> (05/02/2022)<br />\ntail E1</p></blockquote>"
+        );
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "refcorr59-e1-crossline-spaces-inside-quote",
+                &e1_input,
+                &e1_expected,
+            ),
+            (
+                "refcorr59-e3-crossline-one-space-inside-quote",
+                "> @@ \n@@(05/02/2022)\n> tail E3",
+                "<blockquote><p><span style=\"white-space: pre-wrap;\">&#32;</span> (05/02/2022)<br />\ntail E3</p></blockquote>",
+            ),
+            (
+                "refcorr59-e4-crossline-no-space-inside-quote",
+                "> @@\n@@(05/02/2022)\n> tail E4",
+                "<blockquote><p>(05/02/2022)<br />\ntail E4</p></blockquote>",
             ),
         ];
 

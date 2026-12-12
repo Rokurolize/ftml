@@ -3889,7 +3889,10 @@ fn normalize_wikidot_cell_lead_before_scored_list<'t>(
             _ => false,
         }),
         _ => false,
-    };
+    } || matches!(
+        elements.get(list_idx + 1),
+        Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
+    );
     if list_idx == 1
         && let Element::Container(container) = &mut elements[0]
         && container.ctype() == ContainerType::Paragraph

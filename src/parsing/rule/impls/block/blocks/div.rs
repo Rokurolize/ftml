@@ -1639,6 +1639,7 @@ fn skip_trailing_head_space<'r, 't>(
 enum ScoredAliasDivHead {
     LiteralHead(String),
     AbsorbSiblingDiv,
+    AbsorbFlatDiv,
 }
 
 fn try_consume_wikidot_div_scored_alias_head<'r, 't>(
@@ -1662,6 +1663,39 @@ where
     // div's body, keeping the outer div's attributes and closing at the
     // sibling's `[[/div]]`.
     if outer_in_head && scan.get_body_text(block).is_ok() {
+        let alias_body_start = gap_end.current().span.start;
+        let alias_end_byte = scan.current().span.start;
+        let alias_body_has_div_close = parser
+            .full_text()
+            .inner()
+            .get(alias_body_start..alias_end_byte)
+            .is_some_and(|raw| {
+                let lower = raw.to_ascii_lowercase();
+                lower.contains("[[/div]]") && !lower.contains("[[div")
+            });
+        if alias_body_has_div_close
+            && let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start)
+            && pair.body_start_byte > alias_end_byte
+        {
+            let mut close_tail = scan.clone();
+            while close_tail.current().token != Token::InputEnd
+                && close_tail.current().span.start < pair.body_start_byte
+            {
+                if close_tail.step().is_err() {
+                    break;
+                }
+            }
+            if close_tail.current().span.start == pair.body_start_byte {
+                if pair.flat {
+                    parser.update(&close_tail);
+                    return Ok(Some(ScoredAliasDivHead::AbsorbFlatDiv));
+                }
+                if wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV) {
+                    parser.update(&close_tail);
+                    return Ok(Some(ScoredAliasDivHead::AbsorbSiblingDiv));
+                }
+            }
+        }
         let mut after_alias = scan.clone();
         let mut found_div_close = false;
         loop {
@@ -2296,6 +2330,17 @@ fn parse_fn<'r, 't>(
         match outcome {
             ScoredAliasDivHead::LiteralHead(head_literal) => {
                 return ok!(Element::Text(head_literal.into()));
+            }
+            ScoredAliasDivHead::AbsorbFlatDiv => {
+                let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
+                arguments.insert_explicit_empty_marker(&mut attributes);
+                let shell = WikidotBlockShell::Div {
+                    head: opener_start,
+                    attributes,
+                    scored: flag_score,
+                    outer_close_eof: false,
+                };
+                return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
             }
             ScoredAliasDivHead::AbsorbSiblingDiv => {
                 parser.enter_wikidot_div_body();
@@ -4996,34 +5041,29 @@ W9-COMBO hidden text
                 "[[div_ class=\"shell\"]]\n[[div class=\"in\"]]\n[[span_ class=\"in2\"]]\nmix\n[[/div]]\n[[/span]]\ntail\n[[/div]]",
                 "<div class=\"shell\">[[div class=&quot;in&quot;]]<span class=\"in2\">mix</span></div>\ntail<br />\n[[/div]]",
             ),
-        ];
-        for (id, input, expected) in parity_cases {
-            assert_eq!(render_wikidot(input), *expected, "refcorr213 case {id}");
-        }
-
-        let deferred_507_cases: &[(&str, &str)] = &[
             (
                 "507-witness",
                 "[[div_ class=\"shell\"]]\n[[tabview]]\n[[tab Crossed]]\n[[div class=\"in\"]]\n[[span_ class=\"in2\"]]\nmix\n[[/div]]\n[[/span]]\n[[/tab]]\n[[/tabview]]\n[[/div]]",
+                "<div class=\"shell\">[[tabview]]<br />\n[[tab Crossed]]<div class=\"in\"><p>[[/tabview]]</p></div>",
             ),
             (
                 "507-var-unscored-outer",
                 "[[div class=\"shell\"]]\n[[div class=\"in\"]]\n[[span_ class=\"in2\"]]\nmix\n[[/div]]\n[[/span]]\n[[/tab]]\ntail\n[[/div]]",
+                "<div class=\"shell\"><div class=\"in\"><p>tail</p></div>",
             ),
             (
                 "507-var-anchor-collapse",
                 "[[div_ class=\"shell\"]]\n[[div class=\"in\"]]\n[[a_ href=\"#x\"]]\nmix\n[[/div]]\n[[/a]]\n[[/note]]\ntail\n[[/div]]",
+                "<div class=\"shell\"><div class=\"in\"><p>tail</p></div>",
             ),
             (
                 "507-ctrl-enough-closers",
                 "[[div_ class=\"shell\"]]\n[[div class=\"in\"]]\n[[span_ class=\"in2\"]]\nmix\n[[/div]]\n[[/span]]\n[[/tab]]\nbody\n[[/div]]\n[[/div]]",
+                "<div class=\"shell\"><div class=\"in\"><p>body</p></div></div>",
             ),
         ];
-        for (id, input) in deferred_507_cases {
-            assert!(
-                !render_wikidot(input).is_empty(),
-                "refcorr213 deferred case {id}"
-            );
+        for (id, input, expected) in parity_cases {
+            assert_eq!(render_wikidot(input), *expected, "refcorr213 case {id}");
         }
     }
 }

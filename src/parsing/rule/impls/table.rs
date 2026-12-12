@@ -2269,6 +2269,15 @@ fn try_consume_inner<'r, 't>(
                 let current_closer =
                     Parser::wikidot_simple_table_closer_bit(parser.current().token);
                 if pending_inline_closers & current_closer != 0 {
+                    if parser.settings().layout.legacy()
+                        && parser.current().token == Token::Subscript
+                        && elements.is_empty()
+                        && pending_inline_scopes.edge_lead
+                    {
+                        elements.push(Element::Text(Cow::Borrowed(",,")));
+                        parser.step()?;
+                        continue;
+                    }
                     let (spans, sizes, anchors) =
                         close_wikidot_inline_scopes(&mut elements);
                     early_closed_spans += spans;
@@ -3967,6 +3976,12 @@ mod tests {
                 "i220-ctrl-local-strike",
                 "|| --a-- || b ||",
                 "<table class=\"wiki-content-table\">\n<tr>\n<td><span style=\"text-decoration: line-through;\">a</span></td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            // refcorr44::f1cellraw F1G: leading-space cell-edge `,,` cannot close pending subscript
+            (
+                "refcorr44-f1cellraw-f1g",
+                "|| @@,,x''@@ || ,,x'' || \n|| @@,,y''@@ || ,,y,, || ",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td><span style=\"white-space: pre-wrap;\">,,x''</span></td>\n<td><sub>x''</sub></td>\n</tr>\n<tr>\n<td><span style=\"white-space: pre-wrap;\">,,y''</span></td>\n<td>,,y</td>\n</tr>\n</table>",
             ),
             // refcorr131 #221 & refcorr144 #221 controls
             (

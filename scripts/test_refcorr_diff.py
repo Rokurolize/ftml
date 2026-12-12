@@ -1,0 +1,120 @@
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from scripts.refcorr_diff import (
+    DEFAULT_MIN_MODERN_SUITE,
+    discover_modern_suites,
+    normalize_html,
+)
+
+
+class DiscoverModernSuitesTest(unittest.TestCase):
+    SAMPLE_TREE = "\n".join(
+        [
+            "conformance/refcorr55/cases.jsonl",
+            "conformance/refcorr55/expected.json",
+            "conformance/refcorr123/cases.jsonl",
+            "conformance/refcorr123/expected.json",
+            "conformance/refcorr124/cases.jsonl",
+            "conformance/refcorr124/expected.json",
+            "conformance/refcorr220/cases.jsonl",
+            "conformance/refcorr220/expected.json",
+            "conformance/refcorr221/cases.jsonl",
+        ]
+    )
+
+    def test_default_skips_legacy_suites_below_124(self):
+        with mock.patch("subprocess.check_output", return_value=self.SAMPLE_TREE):
+            self.assertEqual(
+                discover_modern_suites(Path("/tmp/repo"), "origin/main"),
+                ["refcorr124", "refcorr220"],
+            )
+        self.assertEqual(DEFAULT_MIN_MODERN_SUITE, 124)
+
+    def test_custom_min_suite_and_all_suites(self):
+        with mock.patch("subprocess.check_output", return_value=self.SAMPLE_TREE):
+            self.assertEqual(
+                discover_modern_suites(Path("/tmp/repo"), "origin/main", min_suite=0),
+                ["refcorr55", "refcorr123", "refcorr124", "refcorr220"],
+            )
+            self.assertEqual(
+                discover_modern_suites(Path("/tmp/repo"), "origin/main", min_suite=200),
+                ["refcorr220"],
+            )
+
+
+class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):
+    def test_self_closing_hr_and_img(self):
+        self.assertEqual(
+            normalize_html('<div><hr><img src="a.png" alt="a" class="image"></div>'),
+            normalize_html('<div>\n<hr />\n<img src="a.png" alt="a" class="image" /></div>'),
+        )
+
+    def test_newpage_class_and_apostrophe_entity(self):
+        self.assertEqual(
+            normalize_html('<p><a href="/foo:bar">bar</a></p>'),
+            normalize_html('<p><a class="newpage" href="/foo:bar">bar</a></p>'),
+        )
+        self.assertEqual(
+            normalize_html("<p><a onclick=\"fn(event, &#39;+a&#39;)\">T</a></p>"),
+            normalize_html("<p><a onclick=\"fn(event, '+a')\">T</a></p>"),
+        )
+        self.assertEqual(
+            normalize_html('<p><a href="/x" target="_blank">t</a></p>'),
+            normalize_html('<p><a target="_blank" href="/x">t</a></p>'),
+        )
+
+    def test_gallery_box_id_and_cdn_script(self):
+        ftml = (
+            '<div class="gallery-box" id="gallery-box-813496"></div>\n'
+            '<script type="text/javascript" src="https://d3g0gp89917ko0.cloudfront.net/v--1e049c54eb7c/common--javascript/lightbox-jquery.js"></script>\n'
+            '<script type="text/javascript">\njQuery(\'#gallery-box-813496 a.with-lb\').lightBox();\n</script>'
+        )
+        php = (
+            '<div class="gallery-box" id="gallery-box-0"></div>\n'
+            '<script type="text/javascript" src="/common--javascript/lightbox-jquery.js"></script>\n'
+            '<script type="text/javascript">\njQuery(\'#gallery-box-0 a.with-lb\').lightBox();\n</script>'
+        )
+        self.assertEqual(normalize_html(ftml), normalize_html(php))
+
+    def test_tabview_hash_and_yui_scripts(self):
+        ftml = (
+            '<ul>\n<li>x</li>\n</ul><br />\n'
+            '<div id="wiki-tabview-cb1b29f812e5161287fa4c26392f9b9a" class="yui-navset"></div>'
+        )
+        php = (
+            '<ul>\n<li>x</li>\n</ul>\n<br />\n'
+            '<script type="text/javascript" src="/common--javascript/yahooui/tabview-min.js"></script>\n'
+            '<div id="wiki-tabview-0" class="yui-navset"></div>\n'
+            '<script type="text/javascript">\n//<![CDATA[\n'
+            'OZONE.dom.onDomReady(function(){\n'
+            'var tabView0 = new YAHOO.widget.TabView(\'wiki-tabview-0\');\n'
+            '}, "dummy-ondomready-block");\n//]]>\n</script>'
+        )
+        self.assertEqual(normalize_html(ftml), normalize_html(php))
+
+    def test_printuser_offline_url_and_uid(self):
+        ftml = (
+            '<span class="printuser"><a href="/user:info/lubomir" '
+            'onclick="WIKIDOT.page.listeners.userInfo(0); return false;">lubomir</a></span>'
+        )
+        php = (
+            '<span class="printuser"><a href="https://www.wikidot.com/user:info/lubomir" '
+            'onclick="WIKIDOT.page.listeners.userInfo(4496200); return false;">lubomir</a></span>'
+        )
+        self.assertEqual(normalize_html(ftml), normalize_html(php))
+
+    def test_heading_and_hr_newlines_without_hiding_structural_diffs(self):
+        self.assertEqual(
+            normalize_html('<h1><span>A</span></h1><p>b</p>'),
+            normalize_html('<h1><span>A</span></h1>\n<p>b</p>'),
+        )
+        self.assertNotEqual(
+            normalize_html('<div class="inner"><p>hello</p><hr></div>'),
+            normalize_html('<div class="inner">hello\n<hr /></div>'),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

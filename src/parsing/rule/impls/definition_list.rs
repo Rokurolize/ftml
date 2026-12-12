@@ -602,6 +602,55 @@ fn parse_item<'r, 't>(
     }
 }
 
+fn wikidot_scored_explicit_list_tail_follows(source: &str, pos: usize) -> bool {
+    let rest = &source[pos..];
+    let lower = rest.to_ascii_lowercase();
+    let mut depth = 0usize;
+    let mut cursor = 0usize;
+    let bytes = lower.as_bytes();
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'['
+            && bytes.get(cursor + 1) == Some(&b'[')
+            && let Some(close_rel) = lower[cursor + 2..].find("]]")
+        {
+            let inner = lower[cursor + 2..cursor + 2 + close_rel].trim();
+            let word = inner.split_ascii_whitespace().next().unwrap_or("");
+            let after_tag = cursor + 2 + close_rel + 2;
+            let closing = word.starts_with('/');
+            let base = word.trim_start_matches('/').trim_end_matches('_');
+            if base == "ul" || base == "ol" {
+                if closing {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        let after = &rest[after_tag..];
+                        let trimmed = after.trim_start_matches([' ', '\t']);
+                        if !trimmed.is_empty()
+                            && !trimmed.starts_with('\n')
+                            && !trimmed.starts_with('\r')
+                        {
+                            return true;
+                        }
+                        if let Some(after_nl) = trimmed
+                            .strip_prefix("\r\n")
+                            .or_else(|| trimmed.strip_prefix('\n'))
+                        {
+                            let next_line = after_nl.split('\n').next().unwrap_or("");
+                            return !next_line.trim_matches([' ', '\t', '\r']).is_empty();
+                        }
+                        return false;
+                    }
+                } else {
+                    depth += 1;
+                }
+            }
+            cursor = after_tag;
+            continue;
+        }
+        cursor += 1;
+    }
+    false
+}
+
 fn wikidot_followed_by_scored_explicit_list<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
@@ -1634,6 +1683,42 @@ where
         && !parser.full_text().inner()[..last.span.start].ends_with([' ', '\t'])
         && wikidot_next_line_is_plain_deflist_prose(parser)
     {
+        parser.clear_start_of_line();
+        let step =
+            collect_consume_keep_split(parser, RULE_DEFINITION_LIST, &close, &[], None)?;
+        let (extra, next_last, extra_escape) = step.chain(errors, paragraph_safe);
+        value_elements.extend(extra);
+        if let Some(extra_escape) = extra_escape {
+            value_elements.extend(split_escape_layout(extra_escape).elements);
+        }
+        last = next_last;
+    }
+    while last.token == Token::LineBreak
+        && wikidot_followed_by_scored_explicit_list(parser)
+        && wikidot_scored_explicit_list_tail_follows(
+            parser.full_text().inner(),
+            parser.current().span.start,
+        )
+    {
+        let Ok(list_success) = super::block::RULE_BLOCK.try_consume(parser) else {
+            break;
+        };
+        let (list_elements, list_errors, _) = list_success.into();
+        errors.extend(list_errors);
+        match list_elements {
+            Elements::None => {}
+            Elements::Single(element) => value_elements.push(element),
+            Elements::Multiple(elements) => value_elements.extend(elements),
+        }
+        if parser.current().token == Token::LineBreak {
+            last = parser.current();
+            parser.step()?;
+        }
+        if parser.current().token == Token::InputEnd
+            || parser.current().token == Token::ParagraphBreak
+        {
+            break;
+        }
         parser.clear_start_of_line();
         let step =
             collect_consume_keep_split(parser, RULE_DEFINITION_LIST, &close, &[], None)?;

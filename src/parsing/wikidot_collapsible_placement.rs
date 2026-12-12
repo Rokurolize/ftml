@@ -803,6 +803,16 @@ fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
             index += 1;
             continue;
         };
+        if index > 0
+            && let Element::Text(lead) = &mut elements[index - 1]
+            && lead.ends_with([' ', '\t'])
+        {
+            let trimmed = lead.trim_end_matches([' ', '\t']);
+            let mut updated = String::with_capacity(trimmed.len() + 1);
+            updated.push_str(trimmed);
+            updated.push('\n');
+            *lead = std::borrow::Cow::Owned(updated);
+        }
         let newline = matches!(
             elements.get(index + 1),
             Some(Element::Text(text)) if text.as_ref() == "\n"
@@ -1331,7 +1341,7 @@ mod tests {
             "{html}",
         );
         assert!(
-            html.ends_with("</div></div></div>\n tail</blockquote>"),
+            html.ends_with("</div></div></div>\ntail</blockquote>"),
             "{html}",
         );
     }

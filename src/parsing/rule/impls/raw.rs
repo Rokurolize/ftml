@@ -355,6 +355,45 @@ where
     ok!(Elements::None)
 }
 
+fn wikidot_bof_scored_anchor_leading_empty_raw(
+    source: &str,
+    opener_start: usize,
+    run_end: usize,
+) -> bool {
+    let Some(before) = source.get(..opener_start) else {
+        return false;
+    };
+    let Some(after) = source.get(run_end..) else {
+        return false;
+    };
+    let ws_len = after
+        .bytes()
+        .take_while(|&b| matches!(b, b' ' | b'\t'))
+        .count();
+    if ws_len == 0 || matches!(after.as_bytes().get(ws_len), None | Some(b'\n' | b'\r')) {
+        return false;
+    }
+    let trimmed = before.trim_start_matches([' ', '\t', '\r', '\n']);
+    let Some(head_rest) = trimmed.get(4..).filter(|_| {
+        trimmed
+            .get(..4)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[a_"))
+    }) else {
+        return false;
+    };
+    if !matches!(head_rest.as_bytes().first(), Some(b' ' | b'\t' | b']')) {
+        return false;
+    }
+    let Some(close_rel) = head_rest.find("]]") else {
+        return false;
+    };
+    let between = &head_rest[close_rel + 2..];
+    between.contains('\n')
+        && between
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
 fn wikidot_raw_has_preceding_content(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -617,6 +656,13 @@ fn try_consume_fn<'r, 't>(
             }
             let residue = run_len - 4;
             if residue == 0 {
+                if wikidot_bof_scored_anchor_leading_empty_raw(
+                    source,
+                    opener_start,
+                    run_end,
+                ) {
+                    return ok!(Elements::None);
+                }
                 return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
             }
             return ok!(Element::Text(Cow::Owned("@".repeat(residue))));

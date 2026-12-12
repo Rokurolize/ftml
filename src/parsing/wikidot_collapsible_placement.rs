@@ -1347,9 +1347,6 @@ mod tests {
         let bottom_hide = render_wikidot(
             "+ [[collapsible hideLocation=\"bottom\"]]x[[/collapsible]]\n\nAFTER",
         );
-        assert!(
-            bottom_hide.ends_with("</div><p><span>AFTER</span></p>"),
-            "{bottom_hide}",
-        );
+        assert!(bottom_hide.ends_with("</div><p>AFTER</p>"), "{bottom_hide}",);
     }
 }

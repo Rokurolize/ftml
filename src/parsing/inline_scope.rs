@@ -220,6 +220,8 @@ struct ActiveScope<'t> {
     content: ScopeContentState,
     lifecycle: ScopeLifecycle,
     loose: LooseScopeState,
+    block_balance0: usize,
+    crossed_enclosing_block: bool,
     origin: usize,
     previous_active: Option<usize>,
     next_active: Option<usize>,
@@ -290,6 +292,7 @@ struct ActiveScopes<'t> {
     early_closed_size_closers: usize,
     scored_anchor_after_list_position: Option<usize>,
     pending_loose_lead: Option<LooseLeadKind>,
+    enclosing_block_depth: usize,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -341,6 +344,8 @@ impl<'t> ActiveScopes<'t> {
                 lead: loose_lead,
                 ..LooseScopeState::default()
             },
+            block_balance0: self.enclosing_block_depth,
+            crossed_enclosing_block: false,
             origin,
             previous_active,
             next_active: None,
@@ -378,6 +383,30 @@ impl<'t> ActiveScopes<'t> {
 
     fn end_watch(&mut self) -> Vec<InlineTag> {
         self.watches.pop().map(|(_, tags)| tags).unwrap_or_default()
+    }
+
+    fn mark_crossed_enclosing_block(&mut self) {
+        let mut position = self.active_tail;
+        while let Some(current) = position {
+            let scope = &mut self.scopes[current];
+            if self.enclosing_block_depth < scope.block_balance0 {
+                scope.crossed_enclosing_block = true;
+            }
+            position = scope.previous_active;
+        }
+    }
+
+    fn all_span_or_size_crossed_enclosing_block(&self) -> bool {
+        let mut found = false;
+        for scope in self.iter_active_rev() {
+            if matches!(scope.kind, ScopeKind::Span | ScopeKind::Size) {
+                found = true;
+                if !scope.crossed_enclosing_block {
+                    return false;
+                }
+            }
+        }
+        found
     }
 
     fn unlink(&mut self, position: usize) {
@@ -3369,6 +3398,7 @@ enum PreListFlowBlock {
     /// A blockquote block: live p-wraps the pre-list run when the blockquote
     /// live (quoted-plain residual family).
     BlockquoteVisible(bool),
+    Math,
     /// Any other flow block: live p-wraps only when visible inline content
     /// (text) precedes it in the same item.
     Other,
@@ -3378,10 +3408,11 @@ enum PreListFlowBlock {
 }
 
 impl PreListFlowBlock {
-    fn verdict(&self, seen_inline: bool) -> bool {
+    fn verdict(&self, seen_inline: bool, has_inline_scope: bool) -> bool {
         match self {
             PreListFlowBlock::Align => true,
             PreListFlowBlock::BlockquoteVisible(visible) => *visible && seen_inline,
+            PreListFlowBlock::Math => seen_inline && has_inline_scope,
             PreListFlowBlock::Other => seen_inline,
             PreListFlowBlock::Table => false,
         }
@@ -3391,7 +3422,7 @@ impl PreListFlowBlock {
 fn pre_list_flow_block(element: &Element<'_>) -> Option<PreListFlowBlock> {
     match element {
         Element::Table(_) | Element::TabView(_) => Some(PreListFlowBlock::Table),
-        Element::Math { .. } => Some(PreListFlowBlock::Other),
+        Element::Math { .. } => Some(PreListFlowBlock::Math),
         Element::WikidotBlockFrame { .. } => Some(PreListFlowBlock::Other),
         Element::Collapsible { .. } => Some(PreListFlowBlock::Other),
         Element::List {
@@ -3453,9 +3484,10 @@ fn container_subtree_has_visible_content(elements: &[Element<'_>]) -> bool {
 fn first_flow_block_verdict(
     element: &Element<'_>,
     seen_inline: &mut bool,
+    has_inline_scope: bool,
 ) -> Option<bool> {
     if let Some(block) = pre_list_flow_block(element) {
-        return Some(block.verdict(*seen_inline));
+        return Some(block.verdict(*seen_inline, has_inline_scope));
     }
     match element {
         Element::LineBreak | Element::LineBreaks(_) => {}
@@ -3469,7 +3501,8 @@ fn first_flow_block_verdict(
             visit_children(element, &mut |children| {
                 for child in children {
                     if verdict.is_none()
-                        && let Some(result) = first_flow_block_verdict(child, seen_inline)
+                        && let Some(result) =
+                            first_flow_block_verdict(child, seen_inline, has_inline_scope)
                     {
                         verdict = Some(result);
                     }
@@ -3481,10 +3514,12 @@ fn first_flow_block_verdict(
     None
 }
 
-fn item_pre_list_head_wraps(elements: &[Element<'_>]) -> bool {
+fn item_pre_list_head_wraps(elements: &[Element<'_>], has_inline_scope: bool) -> bool {
     let mut seen_inline = false;
     for element in elements {
-        if let Some(verdict) = first_flow_block_verdict(element, &mut seen_inline) {
+        if let Some(verdict) =
+            first_flow_block_verdict(element, &mut seen_inline, has_inline_scope)
+        {
             return verdict;
         }
     }
@@ -3497,7 +3532,7 @@ fn item_pre_list_head_wraps(elements: &[Element<'_>]) -> bool {
 /// carrying visible content. A leading table/tabview keeps the run bare,
 /// and so does any item whose first block is not one of those shapes (the
 /// native-list poison keeps the current bare behavior).
-fn crossed_pre_list_head_should_wrap(list: &Element<'_>) -> bool {
+fn crossed_pre_list_head_should_wrap(list: &Element<'_>, has_inline_scope: bool) -> bool {
     let Element::List {
         items,
         wikidot_explicit_block: true,
@@ -3522,9 +3557,11 @@ fn crossed_pre_list_head_should_wrap(list: &Element<'_>) -> bool {
         return true;
     }
     items.iter().any(|item| match item {
-        ListItem::Elements { elements, .. } => item_pre_list_head_wraps(elements),
+        ListItem::Elements { elements, .. } => {
+            item_pre_list_head_wraps(elements, has_inline_scope)
+        }
         ListItem::SubList { element } => {
-            item_pre_list_head_wraps(std::slice::from_ref(element))
+            item_pre_list_head_wraps(std::slice::from_ref(element), has_inline_scope)
         }
     })
 }
@@ -5848,6 +5885,38 @@ fn lower_root_sequence<'t>(
                 .is_some_and(is_wikidot_reopened_heading_image_div);
         active.heading.in_reopen_heading_image =
             is_wikidot_reopened_heading_image_div(&element);
+        if active.has_active_scope()
+            && matches!(
+                output.last(),
+                Some(Element::Container(prev))
+                    if prev.ctype() == ContainerType::Paragraph
+                        && prev
+                            .attributes()
+                            .get()
+                            .contains_key(WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER)
+            )
+            && let Element::Collapsible { elements, .. } = &mut element
+            && !matches!(
+                elements.first(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+        {
+            elements.insert(
+                0,
+                Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            );
+        }
+        let is_bottom_hide_link = matches!(
+            &element,
+            Element::WikidotBlockFrame {
+                attributes,
+                collapsible_link: Some(_),
+                ..
+            } if attributes
+                .get()
+                .get("class")
+                .is_some_and(|c| c.as_ref() == "collapsible-block-unfolded-link")
+        );
         let mut sequence = vec![element];
         lower_sequence(
             &mut sequence,
@@ -5877,6 +5946,12 @@ fn lower_root_sequence<'t>(
         let scope_continues =
             scope_before.is_some() && scope_before == active.outer_active_position();
         append_root_sequence(&mut output, &mut sequence, scope_continues);
+        if previous_heading_collapsible_tail
+            && is_bottom_hide_link
+            && let Some(wrapper) = active.heading.wrapper.take()
+        {
+            active.kill_scope(wrapper);
+        }
         if trim_break_after_scored_anchor_div {
             trim_break_after_scored_anchor_div = false;
             *trim_next_break = true;
@@ -6460,8 +6535,10 @@ fn flush_root_pending<'t>(
     // (a rejected crossed pair's head) and whether the crossed list warrants
     // a head wrap, independent of each other.
     let pending_is_marker_run = pending_starts_with_format_marker(pending);
+    let has_inline_scope =
+        active.has_active_scope() || pending.iter().any(contains_inline_scope_control);
     let crossed_head_warrants = next.is_some_and(|next| {
-        crossed_pre_list_head_should_wrap(next)
+        crossed_pre_list_head_should_wrap(next, has_inline_scope)
             && !subtree_contains_quoted_native_list(next)
     });
     let wrap_crossed_head = crossed_head_warrants && pending_is_marker_run;
@@ -11590,7 +11667,7 @@ fn lower_wikidot_heading_barrier<'t>(
         active.heading.wrapper = previous_wrapper;
     } else {
         active.ensure_scope_in_istack(wrapper);
-        active.heading.wrapper = previous_wrapper.or(Some(wrapper));
+        active.heading.wrapper = Some(wrapper);
     }
 
     if let [
@@ -11984,6 +12061,32 @@ fn lower_children<'t>(
         }
         _ => outer_drop_empty_inline_owner_paragraph,
     };
+    if let Element::Container(container) = element
+        && container.ctype() == ContainerType::Align(Alignment::Center)
+        && active.all_span_or_size_crossed_enclosing_block()
+        && matches!(
+            container.elements().first(),
+            Some(Element::LineBreaks(count)) if count.get() == 2
+        )
+    {
+        container.elements_mut().remove(0);
+    }
+    let is_enclosing_block = matches!(element, Element::Collapsible { .. })
+        || matches!(
+            element,
+            Element::Container(container) if container.ctype() == ContainerType::Div
+        )
+        || matches!(
+            element,
+            Element::WikidotBlockFrame { attributes, .. }
+                if !attributes
+                    .get()
+                    .get("style")
+                    .is_some_and(|style| style.contains("text-align:"))
+        );
+    if is_enclosing_block {
+        active.enclosing_block_depth += 1;
+    }
     let mut retained_empty_children = Vec::new();
     let mut visit = |children: &mut Vec<Element<'t>>| {
         lowered = true;
@@ -12120,6 +12223,10 @@ fn lower_children<'t>(
             outer_drop_empty_inline_owner_paragraph;
     };
     visit_children_mut(element, &mut visit);
+    if is_enclosing_block {
+        active.enclosing_block_depth -= 1;
+        active.mark_crossed_enclosing_block();
+    }
     if let Element::Container(container) = element
         && container.ctype() == ContainerType::Paragraph
         && retained_empty_children.first().copied().unwrap_or(false)
@@ -15519,5 +15626,72 @@ mod tests {
         ] {
             assert_eq!(render_wikidot(&src), want, "input: {src:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr102_divalign_math_and_refcorr47_heading_span_parity() {
+        const C: &str = "<div style=\"text-align: center;\">";
+        const S120: &str = "<span style=\"font-size:120%;\">";
+        for (src, want) in [
+            (
+                "[[div]]\n[[span]]x\n[[/div]]\n\n[[=]]\nA\n[[/=]]\n\n[[=]]\n> B\n[[/=]]\n\n[[/span]]",
+                format!(
+                    "<div><p><span>x</span></p></div>{C}<p><span>A</span></p></div>{C}<blockquote><p><span>B</span></p></blockquote></div>"
+                ),
+            ),
+            (
+                "[[collapsible show=\"s\" hide=\"h\"]]\n[[size 120%]]x\n[[/collapsible]]\n\n[[=]]\nA\n[[/=]]\n\n[[=]]\n> B\n[[/=]]\n\n[[/size]]",
+                format!(
+                    "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">s</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">h</a></div><div class=\"collapsible-block-content\"><p>{S120}x</span></p></div></div></div>{C}<p>{S120}A</span></p></div>{C}<blockquote><p>{S120}B</span></p></blockquote></div>"
+                ),
+            ),
+            (
+                "[[div]]\n[[=]]\n[[span]]A\n[[/=]]\n[[/div]]\n\n[[=]]\n> B\n[[/=]]\n\n[[/span]]",
+                format!(
+                    "<div>{C}<p><span>A</span></p></div></div>{C}<blockquote><p><span>B</span></p></blockquote></div>"
+                ),
+            ),
+            (
+                "[[=]]\n[[size 85%]]\nlead\n[[/=]]\n* item\n[[=]]\nmid\n[[/=]]\n[[/size]]",
+                format!(
+                    "{C}<p><span style=\"font-size:85%;\"><br />\nlead</span></p></div><ul>\n<li><span style=\"font-size:85%;\">item</span></li>\n</ul>{C}<span style=\"font-size:85%;\"><br />\n<br /></span><p><span style=\"font-size:85%;\">mid</span></p></div><span style=\"font-size:85%;\"><br /></span>"
+                ),
+            ),
+            (
+                "**[[ul]]\n[[li]]\na\n\n[[math]]\nm\n[[/math]]\n[[/li]]\n[[/ul]]**",
+                "**<ul>\n<li>a<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} m \\end{equation}</div></li>\n</ul>\n**".into(),
+            ),
+        ] {
+            assert_eq!(render_wikidot(src), want, "input: {src:?}");
+        }
+
+        let heading_chain = render_wikidot(
+            "P1\n\n+ [[collapsible]][[/collapsible]]\n\nP2\n\n+ [[collapsible]]x[[/collapsible]]\n\nP3",
+        );
+        assert!(
+            heading_chain.contains("<p><span>P2</span></p>"),
+            "{heading_chain}"
+        );
+        assert!(heading_chain.ends_with("<p>P3</p>"), "{heading_chain}");
+
+        let centered_under_span = render_wikidot(
+            "+ [[collapsible]][[/collapsible]]\n\n= [[collapsible]]\nline1\n[[/collapsible]]",
+        );
+        assert!(
+            centered_under_span.contains(
+                "<div class=\"collapsible-block-content\"><span><br />\n<br /></span><p><span>line1</span></p></div>"
+            ),
+            "{centered_under_span}",
+        );
+
+        let bottom_hide = render_wikidot(
+            "+ [[collapsible hideLocation=\"bottom\"]]x[[/collapsible]]\n\nP10\n\n= [[collapsible hideLocation=\"both\"]]x[[/collapsible]]",
+        );
+        assert!(
+            bottom_hide.contains(
+                "<p>P10</p><p style=\"text-align: center;\"></p><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">"
+            ),
+            "{bottom_hide}",
+        );
     }
 }

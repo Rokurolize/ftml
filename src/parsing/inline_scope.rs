@@ -1749,8 +1749,8 @@ fn block_chunk_prefix_frame_resets_item<'t>(element: &Element<'t>) -> bool {
                 | ContainerType::Align(_)
                 | ContainerType::Header(_)
         ),
-        Element::Table(_)
-        | Element::TabView(_)
+        Element::Table(_) => false,
+        Element::TabView(_)
         | Element::Collapsible { .. }
         | Element::WikidotBlockFrame { .. }
         | Element::DefinitionList(_)
@@ -1797,6 +1797,8 @@ fn rewrite_block_chunk_prefix<'t>(
                         if container.ctype() == ContainerType::Paragraph
                 ) {
                     BlockChunkCtx::Paragraph
+                } else if matches!(element, Element::Table(_)) {
+                    BlockChunkCtx::Item
                 } else if block_chunk_prefix_frame_resets_item(element) {
                     BlockChunkCtx::Block
                 } else {

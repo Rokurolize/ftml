@@ -876,6 +876,12 @@ pub(crate) const WIKIDOT_LIST_SCORED_NO_BLANK_MARKER: &str =
 pub(crate) const WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER: &str =
     "data-ftml-list-scored-bare-bridge";
 
+/// Marks a root explicit `[[ol]]` at EOF preceded mid-line (without whitespace)
+/// by a `##color|` prefix so `inline_format` unwraps the lead paragraph after
+/// pairing the color span into the list (REFCORR235 #616). Stripped by `inline_format`.
+pub(crate) const WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER: &str =
+    "data-ftml-list-bare-color-lead-eof";
+
 pub(crate) fn split_wikidot_inline_marker_text<'t>(text: &'t str) -> Vec<Element<'t>> {
     const TOKENS: [&str; 8] = ["**", "//", "__", "--", "^^", ",,", "{{", "}}"];
     let mut out = Vec::new();
@@ -6563,6 +6569,7 @@ fn discard_range(elements: &mut [Option<Element<'_>>], range: Range<usize>) {
 }
 
 pub(crate) fn lower_wikidot_root_dash_runs(elements: &mut Vec<Element<'_>>) {
+    unwrap_wikidot_bare_color_ol_lead_paragraphs(elements);
     if !elements
         .iter()
         .any(|element| dash_run_len(element).is_some())
@@ -6577,6 +6584,35 @@ pub(crate) fn lower_wikidot_root_dash_runs(elements: &mut Vec<Element<'_>>) {
         }
     }
     *elements = output;
+}
+
+fn unwrap_wikidot_bare_color_ol_lead_paragraphs(elements: &mut Vec<Element<'_>>) {
+    let mut unwrap_indices = Vec::new();
+    for index in 0..elements.len() {
+        let Element::List { attributes, .. } = &mut elements[index] else {
+            continue;
+        };
+        if attributes
+            .remove(WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER)
+            .is_some()
+            && index > 0
+            && matches!(
+                &elements[index - 1],
+                Element::Container(paragraph)
+                    if paragraph.ctype() == ContainerType::Paragraph
+                        && paragraph.attributes().get().is_empty()
+            )
+        {
+            unwrap_indices.push(index - 1);
+        }
+    }
+    for index in unwrap_indices.into_iter().rev() {
+        if let Element::Container(mut paragraph) = elements.remove(index) {
+            let mut inner = Vec::new();
+            inner.append(paragraph.elements_mut());
+            elements.splice(index..index, inner);
+        }
+    }
 }
 
 fn lower_dash_runs(elements: &mut Vec<Element<'_>>) {

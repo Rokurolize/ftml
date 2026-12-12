@@ -728,13 +728,35 @@ fn parse_list_block_impl<'r, 't>(
                 }
                 let segment = segment_result?;
                 let (segment_elements, segment_errors, _) = segment.into();
+                let had_loose_after_last_item = elements
+                    .iter()
+                    .rposition(|element| {
+                        matches!(element, Element::Partial(PartialElement::ListItem(_)))
+                    })
+                    .is_some_and(|last_item_idx| {
+                        elements[last_item_idx + 1..]
+                            .iter()
+                            .any(|element| !element.is_whitespace())
+                    });
                 if segment_elements
                     .iter()
                     .any(|element| !element.is_whitespace())
                 {
                     never_close_had_tail = true;
                     if blank_after_swallowed_close && !flag_score {
-                        never_close_swallowed_break = true;
+                        if had_loose_after_last_item {
+                            if !matches!(
+                                elements.last(),
+                                Some(Element::LineBreak | Element::LineBreaks(_))
+                            ) && !matches!(
+                                segment_elements.first(),
+                                Some(Element::LineBreak | Element::LineBreaks(_))
+                            ) {
+                                elements.push(Element::LineBreak);
+                            }
+                        } else {
+                            never_close_swallowed_break = true;
+                        }
                     }
                 }
                 let moved = parser.current().span.start != before;
@@ -920,6 +942,7 @@ fn parse_list_block_impl<'r, 't>(
     };
     let mut nested_explicit_list_idx = 0usize;
     let mut borrowed_split_no_append = false;
+    let mut never_close_loose_prefix: Vec<Element<'t>> = Vec::new();
 
     for (element_idx, element) in elements.into_iter().enumerate() {
         if borrowed_closer_splits.contains(&element_idx) {
@@ -1023,6 +1046,21 @@ fn parse_list_block_impl<'r, 't>(
                             item_elements.append(&mut literal_elements);
                         }
                     }
+                } else if never_close_unclosed
+                    && !nested
+                    && !parser.in_footnote()
+                    && !parser.in_wikidot_advanced_table_cell_body()
+                    && items.is_empty()
+                    && partial_count == 0
+                    && literal_elements.iter().any(|el| !el.is_whitespace())
+                {
+                    while literal_elements.first().is_some_and(Element::is_whitespace) {
+                        literal_elements.remove(0);
+                    }
+                    while literal_elements.last().is_some_and(Element::is_whitespace) {
+                        literal_elements.pop();
+                    }
+                    never_close_loose_prefix.append(&mut literal_elements);
                 } else {
                     push_literal_list_item(
                         &mut items,
@@ -1992,6 +2030,20 @@ fn parse_list_block_impl<'r, 't>(
             || crossed_explicit_table_unclosed
             || crossed_blockquote_ul_unclosed,
     };
+    let never_close_prefix_output: Vec<Element<'t>> =
+        if !never_close_loose_prefix.is_empty() {
+            if never_close_had_tail {
+                vec![Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    never_close_loose_prefix,
+                    AttributeMap::new(),
+                ))]
+            } else {
+                never_close_loose_prefix
+            }
+        } else {
+            Vec::new()
+        };
     if never_close_unclosed
         && let Element::List {
             items,
@@ -1999,7 +2051,10 @@ fn parse_list_block_impl<'r, 't>(
             ..
         } = &mut element
     {
-        if !parser.in_footnote() && !parser.in_wikidot_advanced_table_cell_body() {
+        if !parser.in_footnote()
+            && !parser.in_wikidot_advanced_table_cell_body()
+            && !(never_close_had_tail && !never_close_prefix_output.is_empty())
+        {
             *wikidot_unclosed = true;
         }
         if !never_close_had_tail
@@ -2029,6 +2084,24 @@ fn parse_list_block_impl<'r, 't>(
         && let Element::List { attributes, .. } = &mut element
     {
         attributes.insert(WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER, Cow::Borrowed(""));
+    }
+    if wikidot
+        && !nested
+        && list_type == ListType::Numbered
+        && !parser.in_footnote()
+        && !parser.in_wikidot_advanced_table_cell_body()
+        && parser.body_end_boundaries_is_empty()
+        && wikidot_has_midline_color_lead_at_eof(
+            parser.full_text().inner(),
+            opener_start,
+            list_end,
+        )
+        && let Element::List { attributes, .. } = &mut element
+    {
+        attributes.insert(
+            crate::parsing::inline_format::WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER,
+            Cow::Borrowed(""),
+        );
     }
     if wikidot
         && flag_score
@@ -2316,7 +2389,8 @@ fn parse_list_block_impl<'r, 't>(
         && !parser.wikidot_cross_list_terminated_body()
     {
         maybe_stamp_post_list_blank_gap(parser, &mut element, list_end);
-        let mut output = vec![element];
+        let mut output = never_close_prefix_output;
+        output.push(element);
         if let Some(split_tail) = never_close_split_tail {
             output.extend(split_tail);
         }
@@ -2512,13 +2586,39 @@ fn parse_list_block_impl<'r, 't>(
             output.extend(trailing);
             return success_elements_with_paragraph_safety(false, output, errors);
         }
-        if let Some(split_tail) = never_close_split_tail {
-            let mut output = vec![element];
-            output.extend(split_tail);
+        if !never_close_prefix_output.is_empty() || never_close_split_tail.is_some() {
+            let mut output = never_close_prefix_output;
+            output.push(element);
+            if let Some(split_tail) = never_close_split_tail {
+                output.extend(split_tail);
+            }
             return success_elements_with_paragraph_safety(false, output, errors);
         }
         success_elements_with_paragraph_safety(false, element, errors)
     }
+}
+
+fn wikidot_has_midline_color_lead_at_eof(
+    source: &str,
+    opener_start: usize,
+    list_end: usize,
+) -> bool {
+    let Some(before) = source.get(..opener_start) else {
+        return false;
+    };
+    let Some(&prev_byte) = before.as_bytes().last() else {
+        return false;
+    };
+    if matches!(prev_byte, b'\n' | b' ' | b'\t') {
+        return false;
+    }
+    let line_start = before.rfind('\n').map_or(0, |pos| pos + 1);
+    let line_lead = &before[line_start..];
+    if line_lead.trim().is_empty() || !line_lead.contains("##") {
+        return false;
+    }
+    let rest = source.get(list_end..).unwrap_or("");
+    rest.bytes().all(|b| matches!(b, b'\n' | b'\r'))
 }
 
 fn split_wikidot_never_close_nested_list<'t>(
@@ -12203,6 +12303,95 @@ Alpha
                 "i608-ctrl-lower-ul-unclosed-ol-scored-native",
                 "[[ul class=\"outer\"]]\n[[li]]Outer\n[[ol_ style=\"color:red\"]]\n[[li_]]Sub\n* Native\n[[/li_]]\n[[li]]Next[[/li]]\n[[/ol_]]\n[[/li]]\n[[/ul]]",
                 "<ul class=\"outer\">\n<li>Outer<br />\n[[ol_ style=&quot;color:red&quot;]]<br />\n[[li_]]Sub\n<ul>\n<li>Native</li>\n</ul>\n[[/li_]]<br />\n[[li]]Next[[/li]]<br />\n[[/ol_]]<br /></li>\n</ul><br />\n",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr235_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "i616-witness-color-ol-eof",
+                "##green|After[[ol]]\n[[li]]Inside##[[/li]]\n[[/ol]]",
+                "<span style=\"color: green\">After</span><ol>\n<li><span style=\"color: green\">Inside</span></li>\n</ol><br />\n",
+            ),
+            (
+                "i616-witness-ul-scored-then-color-ol",
+                "[[ul_]]\n[[li]]A[[/li]]\n[[/ul]]\n##green|After[[ol]]\n[[li]]Inside##[[/li]]\n[[/ol]]",
+                "<ul>\n<li>A</li>\n</ul><span style=\"color: green\">After</span><ol>\n<li><span style=\"color: green\">Inside</span></li>\n</ol><br />\n",
+            ),
+            (
+                "i616-var-hex-color-ol-eof",
+                "###ff0088|HexLead[[ol]]\n[[li]]HexBody##[[/li]]\n[[/ol]]",
+                "<span style=\"color: #ff0088\">HexLead</span><ol>\n<li><span style=\"color: #ff0088\">HexBody</span></li>\n</ol><br />\n",
+            ),
+            (
+                "i616-var-ol-scored-then-color-ul",
+                "[[ol_]]\n[[li]]One[[/li]]\n[[/ol]]\n##blue|Lead[[ul]]\n[[li]]Body##[[/li]]\n[[/ul]]",
+                "<ol>\n<li>One</li>\n</ol><span style=\"color: blue\">Lead</span><ul>\n<li><span style=\"color: blue\">Body</span></li>\n</ul><br />\n",
+            ),
+            (
+                "i616-ctrl-plain-ol-eof",
+                "After [[ol]]\n[[li]]Inside[[/li]]\n[[/ol]]",
+                "After<ol>\n<li>Inside</li>\n</ol><br />\n",
+            ),
+            (
+                "i617-witness-ul-loose-prefix-eof",
+                "[[Ul]]\nLoose\n[[Li]]Item[[/Li]]\n[[/Ul]]",
+                "Loose<ul>\n<li>Item<br />\n",
+            ),
+            (
+                "i617-witness-ul-loose-prefix-tail",
+                "[[Ul]]\nLoose\n[[Li]]Item[[/Li]]\n[[/Ul]]\n\nTail",
+                "<p>Loose</p><ul>\n<li>Item<br />\nTail</li>\n</ul>",
+            ),
+            (
+                "i617-witness-ul-loose-before-and-after",
+                "[[Ul class=\"loose\"]]\nLoose before first Li\n[[Li style=\"font-weight:bold\"]]Middle item[[/Li]]\nLoose after Li\n[[/Ul]]\n\nTrailing paragraph",
+                "<p>Loose before first Li</p><ul>\n<li style=\"font-weight:bold\">Middle itemLoose after Li<br />\nTrailing paragraph</li>\n</ul>",
+            ),
+            (
+                "i617-var-ol-loose-prefix-eof",
+                "[[Ol]]\nLoose ol\n[[Li]]Item[[/Li]]\n[[/Ol]]",
+                "Loose ol<ul>\n<li>Item<br />\n",
+            ),
+            (
+                "i617-var-upper-ul-loose-prefix-two-li",
+                "[[UL]]\nIntro\n[[LI]]One[[/LI]]\n[[LI]]Two[[/LI]]\n[[/UL]]\n\nEnd",
+                "<p>Intro</p><ul>\n<li>One</li>\n<li>Two<br />\nEnd</li>\n</ul>",
+            ),
+            (
+                "i617-ctrl-lower-ul-loose-prefix",
+                "[[ul]]\nLoose\n[[li]]Item[[/li]]\n[[/ul]]",
+                "<ul>\n<li style=\"list-style: none\">Loose</li>\n<li>Item</li>\n</ul><br />\n",
+            ),
+            (
+                "i618-witness-scored-ol-pipe-tail",
+                "[[ol_]]\n[[li]]First\n\nSecond\n||~ K ||\n|| 1 ||\n\nThird[[/li]]\n[[/ol]]\nTail",
+                "<ol>\n<li>FirstSecond<br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>K</th>\n</tr>\n<tr>\n<td>1</td>\n</tr>\n</table>\n<p>Third</p>\n</li>\n</ol>\nTail",
+            ),
+            (
+                "i618-witness-scored-ol-pipe-eof",
+                "[[ol_]]\n[[li]]First\n\nSecond\n||~ K ||\n|| 1 ||\n\nThird[[/li]]\n[[/ol]]",
+                "<ol>\n<li>FirstSecond<br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>K</th>\n</tr>\n<tr>\n<td>1</td>\n</tr>\n</table>Third</li>\n</ol>",
+            ),
+            (
+                "i618-var-scored-ul-pipe-eof",
+                "[[ul_]]\n[[li]]Alpha\n\nBeta\n||~ H ||~ I ||\n|| a || b ||\n\nGamma[[/li]]\n[[/ul]]",
+                "<ul>\n<li>AlphaBeta<br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>H</th>\n<th>I</th>\n</tr>\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>Gamma</li>\n</ul>",
+            ),
+            (
+                "i618-var-scored-ol-footnote-pipe-tail",
+                "[[ol_ style=\"padding-left:20px\"]]\n[[li]]First para[[footnote]]Fn in scored ol_[[/footnote]]\n\nSecond para\n||~ K ||~ V ||\n|| 1 || 2 ||\n\nThird para after pipe table[[/li]]\n[[/ol]]\nTrailing line after ol_\n\n[[footnoteblock]]",
+                "<ol style=\"padding-left:20px\">\n<li>First para<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>Second para<br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>K</th>\n<th>V</th>\n</tr>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</table>\n<p>Third para after pipe table</p>\n</li>\n</ol>\nTrailing line after ol_\n<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. Fn in scored ol_</div></div>",
+            ),
+            (
+                "i618-ctrl-scored-ol-three-paras",
+                "[[ol_]]\n[[li]]First\n\nSecond\n\nThird[[/li]]\n[[/ol]]",
+                "<ol>\n<li>First\n<p>Second</p>\nThird</li>\n</ol>",
             ),
         ];
         for (id, source, expected) in cases {

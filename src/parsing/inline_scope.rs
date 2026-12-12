@@ -5672,31 +5672,40 @@ fn lower_root_sequence<'t>(
                             )
                         })
                 )
-                && matches!(
-                    iter.peek(),
-                    Some(Element::Container(next))
-                        if matches!(
-                            next.ctype(),
-                            ContainerType::Div | ContainerType::Blockquote
+                && iter.peek().is_some_and(|next| {
+                    matches!(next, Element::Code(_))
+                        || matches!(
+                            next,
+                            Element::Container(next)
+                                if matches!(
+                                    next.ctype(),
+                                    ContainerType::Div | ContainerType::Blockquote
+                                )
                         )
-                );
+                });
             let scored_anchor_empty_before_blockquote = scored_anchor_empty_before_div
                 && matches!(
                     iter.peek(),
                     Some(Element::Container(next))
                         if next.ctype() == ContainerType::Blockquote
                 );
+            let scored_anchor_empty_before_code = scored_anchor_empty_before_div
+                && matches!(iter.peek(), Some(Element::Code(_)));
             if scored_anchor_empty_before_div
                 && let Some(position) = active.anchor_position()
                 && active.scope_is_scored(position)
             {
                 active.pop_istack_through_anchor();
                 active.kill_from(position);
-                if scored_anchor_empty_before_blockquote {
+                if scored_anchor_empty_before_blockquote
+                    || scored_anchor_empty_before_code
+                {
                     active.nested_scored_anchor_closers += 1;
                     active.nested_scored_anchor_crossed_block = true;
                 }
-                trim_break_after_scored_anchor_div = true;
+                if !scored_anchor_empty_before_code {
+                    trim_break_after_scored_anchor_div = true;
+                }
             }
             let scored_anchor_after_anchor = effects.scored_anchor_opened_at_start
                 && !previous_scored_close
@@ -11722,7 +11731,29 @@ fn frame_children_need_root_tail_assembly(
         // the root pass, whose list separator synthesis assumes no enclosing
         // scope: with an outer span/size scope open the legacy frame path
         // stays (its output matches live there).
-        || (!outer_span_size_open && frame_has_post_list_blank_tail(elements))
+        || (!outer_span_size_open
+            && (frame_has_post_list_blank_tail(elements)
+                || frame_has_empty_scored_anchor_before_code(elements)))
+}
+
+fn frame_has_empty_scored_anchor_before_code(children: &[Element<'_>]) -> bool {
+    children.windows(2).any(|pair| {
+        matches!(
+            pair,
+            [Element::Container(paragraph), Element::Code(_)]
+                if paragraph.ctype() == ContainerType::Paragraph
+                    && matches!(
+                        paragraph.elements(),
+                        [
+                            Element::Partial(PartialElement::InlineAnchorOpen(attributes, _)),
+                            rest @ ..,
+                        ] if attributes.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+                            && rest
+                                .iter()
+                                .all(|e| matches!(e, Element::LineBreak | Element::LineBreaks(_)))
+                    )
+        )
+    })
 }
 
 /// Whether a frame body holds a plain (unmarked) post-list blank tail: an
@@ -15693,5 +15724,67 @@ mod tests {
             ),
             "{bottom_hide}",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr191_scored_anchor_before_code() {
+        const A: &str = "<a href=\"http://example.com\"></a>";
+        const ADC: &str =
+            "<a style=\"display: contents\" href=\"http://example.com\"></a>";
+        const CODE: &str = "<div class=\"code\">\n<pre><code>x</code></pre></div>";
+        const CODE_A: &str = "<div class=\"code\">\n<a href=\"http://example.com\"></a><pre><code>x</code></pre></div>";
+        const COL_HEAD: &str = "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">W</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\">";
+        const COL_TAIL: &str = "</div></div></div>";
+        for (id, input, want) in [
+            (
+                "i426-min-06-root-scored-a-code",
+                "[[a_ href=\"http://example.com\"]]\n[[code]]\nx\n[[/code]]\n[[/a]]",
+                format!("{A}{CODE}"),
+            ),
+            (
+                "i426-min-07-collapsible-scored-a-code",
+                "[[collapsible show=\"W\" hide=\"H\"]]\n[[a_ href=\"http://example.com\"]]\n[[code]]\nx\n[[/code]]\n[[/a]]\n[[/collapsible]]",
+                format!("{COL_HEAD}{A}{CODE}{COL_TAIL}"),
+            ),
+            (
+                "i426-var-01-scored-a-display-contents-code",
+                "[[a_ href=\"http://example.com\" style=\"display: contents\"]]\n[[code]]\nx\n[[/code]]\n[[/a]]",
+                format!("{ADC}{CODE}"),
+            ),
+            (
+                "i426-var-02-scored-a-code-trailing-text",
+                "[[a_ href=\"http://example.com\"]]\n[[code]]\nx\n[[/code]]\nafter[[/a]]",
+                format!("{A}{CODE}<br />\nafter"),
+            ),
+            (
+                "i426-var-03-scored-a-blank-line-code",
+                "[[a_ href=\"http://example.com\"]]\n\n[[code]]\nx\n[[/code]]\n[[/a]]",
+                format!("{A}{CODE}"),
+            ),
+            (
+                "i426-var-04-scored-a-after-different-link-para",
+                "[[a href=\"http://other.com\"]]prev[[/a]]\n\n[[a_ href=\"http://example.com\"]]\n[[code]]\nx\n[[/code]]\n[[/a]]",
+                format!("<p><a href=\"http://other.com\">prev</a></p>{A}{CODE}"),
+            ),
+            (
+                "i426-ctrl-01-scored-a-before-and-after-text",
+                "[[a_ href=\"http://example.com\"]]before\n[[code]]\nx\n[[/code]]\nafter[[/a]]",
+                format!(
+                    "<p><a href=\"http://example.com\">before</a></p>{CODE_A}<br />\nafter"
+                ),
+            ),
+            (
+                "i426-ctrl-02-unscored-a-root-code",
+                "[[a href=\"http://example.com\"]]\n[[code]]\nx\n[[/code]]\n[[/a]]",
+                format!("<p>{A}</p>{CODE_A}<br />\n"),
+            ),
+            (
+                "i426-ctrl-03-unscored-a-collapsible-code",
+                "[[collapsible show=\"W\" hide=\"H\"]]\n[[a href=\"http://example.com\"]]\n[[code]]\nx\n[[/code]]\n[[/a]]\n[[/collapsible]]",
+                format!("{COL_HEAD}<p>{A}</p>{CODE_A}<br />\n{COL_TAIL}"),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
     }
 }

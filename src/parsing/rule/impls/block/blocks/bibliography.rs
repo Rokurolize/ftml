@@ -823,12 +823,13 @@ fn find_adjacent_following_scored_list_body(source: &str, after: usize) -> Optio
 fn find_adjacent_preceding_scored_list_body(source: &str, before: usize) -> Option<&str> {
     let prefix = source.get(..before)?;
     let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
-    let kind = if trimmed.len() >= 7
-        && trimmed[trimmed.len() - 7..].eq_ignore_ascii_case("[[/ul]]")
+    let trimmed_bytes = trimmed.as_bytes();
+    let kind = if trimmed_bytes.len() >= 7
+        && trimmed_bytes[trimmed_bytes.len() - 7..].eq_ignore_ascii_case(b"[[/ul]]")
     {
         "ul"
-    } else if trimmed.len() >= 7
-        && trimmed[trimmed.len() - 7..].eq_ignore_ascii_case("[[/ol]]")
+    } else if trimmed_bytes.len() >= 7
+        && trimmed_bytes[trimmed_bytes.len() - 7..].eq_ignore_ascii_case(b"[[/ol]]")
     {
         "ol"
     } else {

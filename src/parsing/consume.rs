@@ -3471,15 +3471,18 @@ where
         return false;
     };
     before = before.trim_end_matches([' ', '\t', '\r', '\n']);
-    if before.len() >= 7 && before[before.len() - 7..].eq_ignore_ascii_case("[[/li]]") {
+    if before.len() >= 7
+        && before.as_bytes()[before.len() - 7..].eq_ignore_ascii_case(b"[[/li]]")
+    {
         before = before[..before.len() - 7].trim_end_matches([' ', '\t', '\r', '\n']);
     }
     let (breach_pos, opener_prefix) = if before.len() >= 8
-        && before[before.len() - 8..].eq_ignore_ascii_case("[[/div]]")
+        && before.as_bytes()[before.len() - 8..].eq_ignore_ascii_case(b"[[/div]]")
     {
         (before.len() - 8, "[[div")
     } else if before.len() >= 16
-        && before[before.len() - 16..].eq_ignore_ascii_case("[[/collapsible]]")
+        && before.as_bytes()[before.len() - 16..]
+            .eq_ignore_ascii_case(b"[[/collapsible]]")
     {
         (before.len() - 16, "[[collapsible")
     } else {
@@ -4878,6 +4881,32 @@ mod refcorr157_i300_tests {
             ),
         ] {
             assert_eq!(render_wikidot(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn wikidot_multibyte_utf8_suffix_and_prefix_checks_do_not_panic() {
+        for source in [
+            // note.rs: `[[note]]\n[[あ...` where byte 5 is a char boundary and byte 4 is mid-char
+            "[[note]]\n[[あ[[/a]]\n[[/note]]",
+            "[[note]]\n[[あいうえお\n[[/note]]",
+            // bibliography.rs: CJK prose before `[[bibliography]]` where len - 7 is mid-char
+            "日本語のテキスト。\n[[bibliography]]\n: ref : 参考文献\n[[/bibliography]]",
+            // table.rs: CJK prose in trailing row / block closer checks (len - 9 / len - 10)
+            "[[table]][[row]][[cell]]日本語のテキスト[[/cell]][[/row]][[row]]日本語のテキスト[[/row]][[/table]]",
+            "[[table]][[row]]日本語のテキスト[[/row]][[/table]]",
+            // footnote.rs: `[[` followed by CJK crossing byte 8
+            "[[footnote]]前文[[あいうえおかきく[[/footnote]]",
+            // blockquote.rs: CJK text inside hoisted explicit-li checks
+            "> [[li]]日本語のテキスト\n> 次行",
+            // consume.rs: CJK prose before list/div/collapsible breach checks (len - 7 / 8 / 16)
+            "[[ul]][[li]]日本語のテキスト[[/div]]\n[[/li]][[/ul]]",
+            "[[collapsible show=\"開く\" hide=\"閉じる\"]]日本語のテキスト[[/collapsible]]\n[[/li]]",
+            // link_triple.rs: multibyte triple-link slug normalization
+            "[[[あいうえお:日本語ページ]]]",
+        ] {
+            let rendered = render_wikidot(source);
+            assert!(!rendered.is_empty(), "empty render for {source}");
         }
     }
 }

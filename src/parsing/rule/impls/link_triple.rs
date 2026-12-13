@@ -971,7 +971,7 @@ fn truncate_triple_slug(mut slug: String) -> String {
 
 fn normalize_triple_slug_multi(text: &str) -> String {
     let mut folded = slug_fold(slug_trailing_trim(text));
-    if folded.len() >= 9 && folded[..9].eq_ignore_ascii_case("_default:") {
+    if folded.len() >= 9 && folded.as_bytes()[..9].eq_ignore_ascii_case(b"_default:") {
         folded = folded[9..].to_owned();
     }
     let mut folded = slug_collapse_start(&folded);

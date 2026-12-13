@@ -2297,6 +2297,20 @@ fn parse_footnote_block<'r, 't>(
                 element,
                 Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
             ])
+        } else if parser.settings().layout.legacy()
+            && !inline_prose
+            && parser.wikidot_break_join_head(opener_start)
+            && parser.footnote_count() == 0
+            && !wikidot_source_has_footnote_after(
+                parser.full_text().inner(),
+                opener_start,
+            )
+            && !matches!(
+                parser.current().token,
+                Token::InputEnd | Token::ParagraphBreak
+            )
+        {
+            ok!(true; vec![element, Element::LineBreak])
         } else {
             ok!(inline_prose; element)
         }
@@ -3719,6 +3733,18 @@ mod trailing_underscore_tests {
         assert_eq!(
             render("[[footnoteblock]] \n: t : d"),
             "<br />\n<dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n"
+        );
+    }
+
+    #[test]
+    fn wikidot_underscore_break_before_empty_footnoteblock_keeps_paragraph() {
+        assert_eq!(
+            render(" _\n[[footnoteblock]]\n----x"),
+            "<p><br />\n<br />\n&#8212;&#8212;x</p>"
+        );
+        assert_eq!(
+            render("a _\n[[footnoteblock]]\ntext"),
+            "<p>a<br />\n<br />\ntext</p>"
         );
     }
 }

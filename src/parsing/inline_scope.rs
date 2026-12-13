@@ -296,6 +296,8 @@ struct ActiveScopes<'t> {
     nested_scored_anchor_closers: usize,
     nested_scored_inner_anchor_closers: usize,
     nested_scored_anchor_crossed_block: bool,
+    killed_scored_anchor_closers: usize,
+    in_blockquote_children: bool,
     early_closed_size_closers: usize,
     scored_anchor_after_list_position: Option<usize>,
     pending_loose_lead: Option<LooseLeadKind>,
@@ -7525,6 +7527,39 @@ struct LowerSeqFlags {
     after_table: bool,
 }
 
+fn paragraph_ends_with_unmatched_close(elements: &[Element<'_>]) -> Option<ScopeKind> {
+    let kind = match elements.last()? {
+        Element::Partial(PartialElement::InlineAnchorClose(_)) => ScopeKind::Anchor,
+        Element::Partial(PartialElement::InlineSpanClose(_)) => ScopeKind::Span,
+        _ => return None,
+    };
+    let mut depth: isize = 0;
+    for el in elements {
+        match (kind, el) {
+            (
+                ScopeKind::Anchor,
+                Element::Partial(PartialElement::InlineAnchorOpen(..)),
+            ) => {
+                depth += 1;
+            }
+            (
+                ScopeKind::Anchor,
+                Element::Partial(PartialElement::InlineAnchorClose(_)),
+            ) => {
+                depth -= 1;
+            }
+            (ScopeKind::Span, Element::Partial(PartialElement::InlineSpanOpen(..))) => {
+                depth += 1;
+            }
+            (ScopeKind::Span, Element::Partial(PartialElement::InlineSpanClose(_))) => {
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    (depth < 0).then_some(kind)
+}
+
 fn lower_sequence<'t>(
     elements: &mut Vec<Element<'t>>,
     valid: &BTreeSet<usize>,
@@ -8465,6 +8500,9 @@ fn lower_sequence<'t>(
                     }
                 }
                 let mut outer_scored_block_close = false;
+                if resolved.is_none() && active.killed_scored_anchor_closers > 0 {
+                    active.killed_scored_anchor_closers -= 1;
+                }
                 if resolved.is_none() && active.nested_scored_anchor_closers > 0 {
                     active.nested_scored_anchor_closers -= 1;
                     if active.nested_scored_anchor_crossed_block {
@@ -8953,6 +8991,55 @@ fn lower_sequence<'t>(
                     active.drop_anchor_scopes();
                 }
             } else {
+                if active.in_blockquote_children
+                    && let Element::Container(mut container) = element
+                {
+                    let unwrap_scored_close = container.ctype()
+                        == ContainerType::Paragraph
+                        && match paragraph_ends_with_unmatched_close(container.elements())
+                        {
+                            Some(ScopeKind::Anchor) => {
+                                active
+                                    .anchor_position()
+                                    .is_some_and(|p| active.scope_is_scored(p))
+                                    || active.nested_scored_anchor_closers > 0
+                                    || active.killed_scored_anchor_closers > 0
+                            }
+                            Some(ScopeKind::Span) => active
+                                .iter_active_rev()
+                                .any(|s| s.kind == ScopeKind::Span && s.scored),
+                            _ => false,
+                        };
+                    if unwrap_scored_close {
+                        flush_run(
+                            &mut output,
+                            &mut run,
+                            active,
+                            &mut last_run_outer_scope,
+                        );
+                        let prev_bq = active.in_blockquote_children;
+                        active.in_blockquote_children = false;
+                        lower_sequence(
+                            container.elements_mut(),
+                            valid,
+                            ordinal,
+                            active,
+                            trim_next_break,
+                            bib,
+                            LowerSeqFlags {
+                                root_structural_boundary: false,
+                                segment,
+                                bare_root: false,
+                                after_collapsible: false,
+                                after_table: false,
+                            },
+                        );
+                        active.in_blockquote_children = prev_bq;
+                        output.append(container.elements_mut());
+                        continue;
+                    }
+                    element = Element::Container(container);
+                }
                 let block_boundary = is_block_boundary(&element);
                 // 62(b) defect 2 (align-div-in-item): a break-only scope segment
                 // at a paragraph/block→block boundary is owned by block assembly.
@@ -11157,8 +11244,12 @@ fn close_live_anchor<'t>(
     if active.scope_is_pending(position) {
         return;
     }
+    let was_scored = active.scope_is_scored(position);
     emit_segment_copies(output, run, active, last_run_outer_scope);
     active.kill_from(position);
+    if was_scored {
+        active.killed_scored_anchor_closers += 1;
+    }
 }
 
 fn wikidot_code_is_highlighted(language: Option<&str>) -> bool {
@@ -12354,6 +12445,10 @@ fn lower_children<'t>(
         element,
         Element::Container(container) if container.ctype() == ContainerType::Paragraph
     );
+    let is_blockquote_container = matches!(
+        element,
+        Element::Container(container) if container.ctype() == ContainerType::Blockquote
+    );
     let outer_drop_empty_inline_owner_paragraph =
         active.drop_empty_inline_owner_paragraph;
     let next_drop_empty_inline_owner_paragraph = match element {
@@ -12425,6 +12520,8 @@ fn lower_children<'t>(
         active.heading.barrier_pended = false;
         let mut saw_empty_inline_owner = false;
         active.drop_empty_inline_owner_paragraph = next_drop_empty_inline_owner_paragraph;
+        let outer_in_blockquote_children = active.in_blockquote_children;
+        active.in_blockquote_children = is_blockquote_container;
         if root_tail_vehicle
             && frame_children_need_root_tail_assembly(
                 children,
@@ -12464,6 +12561,7 @@ fn lower_children<'t>(
                 && all_whitespace_text(children)
         };
         retained_empty_children.push(retain);
+        active.in_blockquote_children = outer_in_blockquote_children;
         let barrier_pended_here =
             mem::replace(&mut active.heading.barrier_pended, barrier_pended_outer);
         if truncate_at_entry && barrier_pended_here {
@@ -17025,6 +17123,44 @@ mod tests {
                 "rc245-14",
                 "before_\n[[a_ href=\"https://example.com\"]]x[[/a]]",
                 format!("before_<a href=\"{EX}\">x</a>"),
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr286_scored_inline_close_unwraps_blockquote_paragraph() {
+        for (id, input, want) in [
+            (
+                "rc286-01",
+                "> [[a_ href=\"/b2\"]]a1\n>> a2[[/a]]",
+                "<blockquote><a href=\"/b2\">a1</a><blockquote>a2</blockquote></blockquote>",
+            ),
+            (
+                "rc286-03",
+                ">> [[a_ href=\"/b2\"]]a1\n> a2[[/a]]",
+                "<blockquote><blockquote><a href=\"/b2\">a1</a></blockquote><a href=\"/b2\">a2</a></blockquote>",
+            ),
+            (
+                "rc286-05",
+                "> pre [[a_ href=\"/b2\"]]a1\n>> a2[[/a]]",
+                "<blockquote><p>pre <a href=\"/b2\">a1</a></p><blockquote><a href=\"/b2\">a2</a></blockquote></blockquote>",
+            ),
+            (
+                "rc286-07",
+                "> [[span_]]s1\n>> s2[[/span]]",
+                "<blockquote><span>s1</span><blockquote><span>s2</span></blockquote></blockquote>",
+            ),
+            (
+                "rc286-08",
+                "[[a_ href=\"/e7\"]]pre\n> q1[[/a]]\nafter",
+                "<p><a href=\"/e7\">pre</a></p><blockquote><a href=\"/e7\">q1</a></blockquote><p>after</p>",
+            ),
+            (
+                "rc286-10",
+                "[[a_ href=\"/e7\"]]pre\n>> q1[[/a]]\nafter",
+                "<p><a href=\"/e7\">pre</a></p><blockquote><a href=\"/e7\"></a><blockquote>q1</blockquote></blockquote><p>after</p>",
             ),
         ] {
             assert_eq!(render_wikidot(input), want, "case: {id}");

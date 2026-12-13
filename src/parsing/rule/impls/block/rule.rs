@@ -297,6 +297,18 @@ where
     if label.is_empty() && !empty_double_fallback {
         return None;
     }
+    if (is_scheme || target.starts_with('/'))
+        && (label.contains("[[$")
+            || crate::parsing::rule::impls::link_single::wikidot_described_link_swallows_math_closer(
+                parser,
+                start,
+                target,
+                label,
+                if close_len >= 2 { "]" } else { "" },
+            ))
+    {
+        return None;
+    }
 
     let element_label = if empty_double_fallback {
         Cow::Borrowed(" ")

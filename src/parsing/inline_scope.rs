@@ -7230,7 +7230,12 @@ fn flush_root_pending<'t>(
             // fw92: a bare-marker run before a non-warranting explicit list
             // stays bare on live (`span-table-cross-div-noscopeclose`);
             // ordinary content still wraps here as before.
+            let bare_anchor_after_table_before_deflist =
+                matches!(output.last(), Some(Element::Table(_)))
+                    && matches!(next, Some(Element::DefinitionList(_)))
+                    && active.anchor_position().is_some();
             let wraps = sequence_has_content(&sequence)
+                && !bare_anchor_after_table_before_deflist
                 && !(at_explicit_list && pending_is_marker_run && !crossed_head_warrants);
             if wraps {
                 sequence = vec![Element::Container(Container::new(
@@ -12728,9 +12733,10 @@ fn lower_children<'t>(
             active.heading.wrapper_dying = false;
         }
         let scope_crosses_heading = active.has_active_scope();
+        let started_in_anchor = active.anchor_position().is_some();
         let entry_positions = active.active_positions();
         let had_elements = !container.elements().is_empty();
-        lower_sequence(
+        let heading_effects = lower_sequence(
             container.elements_mut(),
             valid,
             ordinal,
@@ -12800,9 +12806,28 @@ fn lower_children<'t>(
                         )
                     })
             );
-            if empty_anchor_only {
-                if let [Element::Anchor { elements, .. }] =
-                    container.elements_mut().as_mut_slice()
+            let scored_anchor_killed_outer = started_in_anchor
+                && active.anchor_position().is_none()
+                && heading_effects.scored_span_closed_anywhere
+                && matches!(
+                    container.elements().first(),
+                    Some(Element::Anchor { elements, .. })
+                        if elements.iter().all(|item| {
+                            matches!(
+                                item,
+                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                            )
+                        })
+                );
+            if empty_anchor_only || scored_anchor_killed_outer {
+                if let Some(Element::Anchor { elements, .. }) =
+                    container.elements_mut().first_mut()
+                    && elements.iter().all(|item| {
+                        matches!(
+                            item,
+                            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                        )
+                    })
                 {
                     elements.clear();
                 }
@@ -18297,6 +18322,18 @@ para",
                 "[[=]]\nm\n[[/=]]\n[[size 110%]]\n[[code]]\nx = 1\n[[/code]]\n[[/size]]"
             ),
             "<div style=\"text-align: center;\"><p>m</p></div><br />\n<span style=\"font-size:110%;\"><br />\n<br /></span><div class=\"code\">\n<pre><span style=\"font-size:110%;\"><code>x = 1</code></span></pre></div><span style=\"font-size:110%;\"><br /></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a]][[table]][[row]][[cell]]c[[/cell]][[/row]][[/table]]\n\n[[a]]x\n: k : v\n[[/a]]\npost[[/a]]"
+            ),
+            "<p><a href=\"\"></a></p><table>\n<tr>\n<td>c</td>\n</tr>\n</table><a href=\"\"></a><a href=\"\">x<br /></a><dl>\n<dt>k</dt>\n<dd>v</dd>\n</dl>\n<p><br />\npost</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"#a1\"]]\n+* h1\n++* [[a_ href=\"#k\"]]sa[[/a]]\n[[/a]]"
+            ),
+            "<p><a href=\"#a1\"></a></p><h1><a href=\"#a1\"><span>h1</span></a></h1><h2><a href=\"#a1\"></a><a href=\"#k\">sa</a></h2>",
         );
     }
 }

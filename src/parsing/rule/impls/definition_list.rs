@@ -126,6 +126,7 @@ fn parse_definition_list<'r, 't>(
     let mut residue_vanished = false;
     let mut residue_span_close = None;
     let mut residue_collapsible_body = None;
+    let mut trailing_after_dl: Vec<Element<'t>> = Vec::new();
 
     loop {
         if parser.settings().layout.legacy() && starts_definition_item(parser) {
@@ -149,6 +150,7 @@ fn parse_definition_list<'r, 't>(
             &mut escape,
             &mut residue_span_close,
             &mut residue_collapsible_body,
+            &mut trailing_after_dl,
         ) {
             Ok(success) => success.chain(&mut errors, &mut paragraph_safe),
             Err(error) => {
@@ -165,6 +167,7 @@ fn parse_definition_list<'r, 't>(
             Some((item, _)) => {
                 items.push(item);
                 if escape.is_some()
+                    || !trailing_after_dl.is_empty()
                     || (!starts_definition_item(parser)
                         && !starts_wikidot_bibliography_item(parser))
                 {
@@ -232,6 +235,7 @@ fn parse_definition_list<'r, 't>(
                 }
             }
         }
+        flushed.append(&mut trailing_after_dl);
         if flushed.is_empty() {
             ok!(Element::DefinitionList(items))
         } else {
@@ -499,6 +503,7 @@ fn scan_item<'r, 't>(
     escape: &mut Option<SplitEscapeLayout<'t>>,
     residue_span_close: &mut Option<Element<'t>>,
     residue_collapsible_body: &mut Option<Vec<Element<'t>>>,
+    trailing_after_dl: &mut Vec<Element<'t>>,
 ) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>>
 where
     'r: 't,
@@ -659,14 +664,15 @@ where
             should_break = true;
         }
     }
+    let ends_with_scored_alias = consumed_trailing_scored_anchor_close
+        || crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
+            &value_elements,
+        );
     if parser.settings().layout.legacy()
         && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
         && !in_wikidot_bibliography_body(parser)
         && !parser.bibliography_split_tail()
-        && (consumed_trailing_scored_anchor_close
-            || crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
-                &value_elements,
-            )
+        && (ends_with_scored_alias
             || (value_elements
                 .iter()
                 .any(|el| matches!(el, Element::Anchor { .. }))
@@ -711,6 +717,9 @@ where
             ) {
                 let _ = probe.step();
             }
+            if probe.current().token == Token::LineBreak {
+                let _ = probe.step();
+            }
             parser.update(&probe);
             let (cf_elements, cf_errors, _) = cf_success.into();
             errors.extend(cf_errors);
@@ -724,6 +733,29 @@ where
             let (hr_elements, hr_errors, _) = hr_success.into();
             errors.extend(hr_errors);
             value_elements.extend(hr_elements);
+            should_break = true;
+        } else if ends_with_scored_alias
+            && !has_unclosed_inline_anchor_open(&value_elements)
+            && probe.current().token == Token::Heading
+            && let Ok(heading_success) =
+                super::header::RULE_HEADER.try_consume(&mut probe)
+        {
+            if probe.current().token == Token::LineBreak {
+                let _ = probe.step();
+            }
+            parser.update(&probe);
+            let (heading_elements, heading_errors, _) = heading_success.into();
+            errors.extend(heading_errors);
+            match heading_elements {
+                Elements::None => {}
+                Elements::Single(el) => value_elements.push(el),
+                Elements::Multiple(mut list) => {
+                    if !list.is_empty() {
+                        value_elements.push(list.remove(0));
+                        trailing_after_dl.extend(list);
+                    }
+                }
+            }
             should_break = true;
         }
     }
@@ -746,11 +778,13 @@ fn parse_item<'r, 't>(
     let mut residue_span_close = None;
     let mut residue_collapsible_body = None;
 
+    let mut trailing_after_dl = Vec::new();
     let item = scan_item(
         parser,
         &mut None,
         &mut residue_span_close,
         &mut residue_collapsible_body,
+        &mut trailing_after_dl,
     )?
     .chain(&mut errors, &mut paragraph_safe);
     match item {
@@ -1909,6 +1943,22 @@ fn trim_wikidot_spaces_around_aligned_images(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+fn has_unclosed_inline_anchor_open(elements: &[Element<'_>]) -> bool {
+    let mut depth = 0usize;
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::InlineAnchorOpen(..)) => {
+                depth += 1;
+            }
+            Element::Partial(PartialElement::InlineAnchorClose(_)) => {
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+    depth > 0
+}
+
 fn has_unclosed_scored_span_open(elements: &[Element<'_>]) -> bool {
     let mut scored_stack = Vec::new();
     for element in elements {
@@ -2706,6 +2756,26 @@ mod tests {
                 ": t1 : a\n[[a_ href=\"https://example.com\"]]\n[[a_ href=\"https://example.com\"]]sa1[[/a]] x\n[[/a]]\n\n~~~~"
             ),
             "<dl>\n<dt>t1</dt>\n<dd>a<a href=\"https://example.com\"></a><a href=\"https://example.com\">sa1</a> x<div style=\"clear:both; height: 0px; font-size: 1px\"></div></dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : [[a_]]x[[/a]]\n+* H\n: t2 : y"),
+            "<dl>\n<dt>t1</dt>\n<dd><a href=\"\">x</a><h1><span>H</span></h1></dd>\n<dt>t2</dt>\n<dd>y</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : [[a_]]x[[/a]]\n+* H1\n++* H2\n: t2 : y"),
+            "<dl>\n<dt>t1</dt>\n<dd><a href=\"\">x</a><h1><span>H1</span></h1></dd>\n</dl>\n<h2><span>H2</span></h2><dl>\n<dt>t2</dt>\n<dd>y</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : [[span_]]x[[/span]]\n\n+* H\n: t2 : y"),
+            "<dl>\n<dt>t1</dt>\n<dd><span>x</span><h1><span>H</span></h1></dd>\n<dt>t2</dt>\n<dd>y</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : [[span_]]x[[/span]]\n~~~~\n: t2 : y"),
+            "<dl>\n<dt>t1</dt>\n<dd><span>x</span><div style=\"clear:both; height: 0px; font-size: 1px\"></div></dd>\n<dt>t2</dt>\n<dd>y</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : [[a]][[a_]]x[[/a]]\n+* H[[/a]]\n: t2 : y"),
+            "<dl>\n<dt>t1</dt>\n<dd><a href=\"\"></a><a href=\"\">x</a></dd>\n</dl>\n<h1><span>H</span></h1><dl>\n<dt>t2</dt>\n<dd>y</dd>\n</dl>\n",
         );
     }
 }

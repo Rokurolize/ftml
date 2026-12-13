@@ -2648,6 +2648,34 @@ impl<'t> ParagraphStack<'t> {
             {
                 self.mark_next_unwrapped_after_block();
             }
+            // REFCORR322 (#940) + REFCORR321 (#938): a scored `[[a_]]` starting
+            // a run after `----`, `~~~~`, a heading, or a blockquote stays bare
+            // even inside scoped containers and table cells.
+            if self.wikidot
+                && !self.current_run.unwrapped
+                && !self.wikidot_current_has_run_content()
+                && matches!(
+                    &element,
+                    Element::Partial(PartialElement::InlineAnchorOpen(attributes, ..))
+                        if attributes.get().contains_key(
+                            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                        )
+                )
+                && self.finished.last().is_some_and(|last| {
+                    matches!(last, Element::HorizontalRule | Element::ClearFloat(_))
+                        || matches!(
+                            last,
+                            Element::Container(container)
+                                if matches!(
+                                    container.ctype(),
+                                    ContainerType::Header(_) | ContainerType::Blockquote
+                                )
+                        )
+                })
+            {
+                self.current_run.unwrapped = true;
+                self.current_run.complete_raw_run_after_block = true;
+            }
             self.current.push(element);
         } else {
             // An inline format that literalises around the explicit list it
@@ -4561,6 +4589,77 @@ mod tests {
                 "[[a_ href=\"https://example.com\"]]\n[[ul_]][[li]][[a href=\"https://example.org\"]]x[[/a]][[/li]]\n\ntail1[[/ul]]\n[[/a]]\n\npara",
                 "<p><a href=\"https://example.com\"></a></p><ul>",
                 "</a><ul>",
+            ),
+        ] {
+            let html = render(src);
+            assert!(html.contains(needle), "input={src:?}\nhtml={html}");
+            assert!(!html.contains(forbidden), "input={src:?}\nhtml={html}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr321_322_scored_anchor_after_block_in_container_parity() {
+        let render = |input: &str| {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let tokens = crate::tokenize(input);
+            let (tree, _errors) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        for (src, needle, forbidden) in [
+            (
+                "[[>]]\n----\n[[a_ href=\"https://example.com/1\"]]a1[[/a]] tail\n[[/>]]",
+                "<hr><a href=\"https://example.com/1\">a1</a> tail</div>",
+                "<p><a href=\"https://example.com/1\">",
+            ),
+            (
+                "[[=]]\n~~~~\n[[a_ href=\"https://example.com/1\"]]a1[[/a]] tail\n[[/=]]",
+                "font-size: 1px\"></div><a href=\"https://example.com/1\">a1</a> tail</div>",
+                "<p><a href=\"https://example.com/1\">",
+            ),
+            (
+                "[[<]]\n++ H2\n[[a_ href=\"https://example.com/1\"]]a1[[/a]] tail\n[[/<]]",
+                "<span>H2</span></h2><a href=\"https://example.com/1\">a1</a> tail</div>",
+                "<p><a href=\"https://example.com/1\">",
+            ),
+            (
+                "[[div]]\n> q1\n[[a_ href=\"https://example.com/1\"]]a1[[/a]] tail\n[[/div]]",
+                "</blockquote><a href=\"https://example.com/1\">a1</a> tail</div>",
+                "<p><a href=\"https://example.com/1\">",
+            ),
+            (
+                "[[>]]\n----\n\n[[a_ href=\"https://example.com/1\"]]a1[[/a]] tail\n[[/>]]",
+                "<hr><a href=\"https://example.com/1\">a1</a> tail</div>",
+                "<p><a href=\"https://example.com/1\">",
+            ),
+            (
+                "[[div]]\n----\n[[a_ href=\"https://example.com/1\"]]a1[[/a]]\n\npara\n[[/div]]",
+                "<hr><a href=\"https://example.com/1\">a1</a><p>para</p></div>",
+                "</a> <p>para</p>",
+            ),
+            (
+                "[[>]]\n----\nlead [[a_ href=\"https://example.com/1\"]]a1[[/a]]\n[[/>]]",
+                "<hr><p>lead <a href=\"https://example.com/1\">a1</a></p></div>",
+                "<hr>lead ",
+            ),
+            (
+                "[[table]]\n[[row]]\n[[cell]]\n> q1\n[[a_ href=\"https://example.com\"]]lk[[/a]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "</blockquote><a href=\"https://example.com\">lk</a></td>",
+                "<p><a href=\"https://example.com\">lk</a></p>",
+            ),
+            (
+                "[[table]]\n[[row]]\n[[cell]]\n++ H2\n[[a_ href=\"https://example.com\"]]lk[[/a]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<span>H2</span></h2><a href=\"https://example.com\">lk</a></td>",
+                "<p><a href=\"https://example.com\">lk</a></p>",
             ),
         ] {
             let html = render(src);

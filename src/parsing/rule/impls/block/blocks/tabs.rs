@@ -788,6 +788,39 @@ where
     }
 }
 
+fn wikidot_quote_prev_line_closes_scored_anchor(
+    source: &str,
+    opener_start: usize,
+    depth: usize,
+) -> bool {
+    let prefix = source.get(..opener_start).unwrap_or("");
+    let Some(cur_nl) = prefix.rfind('\n') else {
+        return false;
+    };
+    let prev_prefix = &prefix[..cur_nl];
+    let prev_start = prev_prefix.rfind('\n').map_or(0, |off| off + 1);
+    let prev_line = prev_prefix[prev_start..].trim_end_matches('\r');
+    let prev_depth = prev_line.bytes().take_while(|&b| b == b'>').count();
+    if prev_depth != depth {
+        return false;
+    }
+    let body = prev_line[prev_depth..].trim_end_matches([' ', '\t']);
+    let bytes = body.as_bytes();
+    if bytes.len() < 6 || !bytes[bytes.len() - 6..].eq_ignore_ascii_case(b"[[/a]]") {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    let Some(open_pos) = lower.rfind("[[a_").or_else(|| lower.rfind("[[*a_")) else {
+        return false;
+    };
+    let after_open = if lower[open_pos..].starts_with("[[*a_") {
+        open_pos + 5
+    } else {
+        open_pos + 4
+    };
+    matches!(bytes.get(after_open), Some(b']' | b' ' | b'\t'))
+}
+
 fn parse_tabview<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -801,8 +834,13 @@ fn parse_tabview<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && parser.native_blockquote_depth().is_some()
-        && !wikidot_quote_opener_at_row_start(parser.full_text().inner(), opener_start)
+        && let Some(bq_depth) = parser.native_blockquote_depth()
+        && (!wikidot_quote_opener_at_row_start(parser.full_text().inner(), opener_start)
+            || wikidot_quote_prev_line_closes_scored_anchor(
+                parser.full_text().inner(),
+                opener_start,
+                bq_depth,
+            ))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -3610,5 +3648,39 @@ mod tests {
                 "{name}: expected {expected_fragment:?} in {html:?}",
             );
         }
+    }
+
+    #[test]
+    fn wikidot_quote_scored_anchor_suppresses_following_tabview() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source =
+            "> [[a_ href=\"https://example.com\"]]lk[[/a]]\n> [[tabview]]\n> [[tab T1]]\n> t\n> [[/tab]]\n> [[/tabview]]"
+                .to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(
+            html,
+            "<blockquote><a href=\"https://example.com\">lk</a>[[tabview]]<br />\n[[tab T1]]<br />\nt<br />\n[[/tab]]<br />\n[[/tabview]]</blockquote>"
+        );
+    }
+
+    #[test]
+    fn wikidot_advanced_table_cell_wraps_lead_before_paragraph_list() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source =
+            "[[table]]\n[[row]]\n[[cell]]\nlead\n[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]"
+                .to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(
+            html,
+            "<table>\n<tr>\n<td><p>lead</p><ul>\n<li>a\n<p>b</p>\n</li>\n</ul></td>\n</tr>\n</table>"
+        );
     }
 }

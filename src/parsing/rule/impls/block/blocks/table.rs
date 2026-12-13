@@ -409,7 +409,8 @@ fn record_active_span(
 fn strip_trailing_block_closer<'a>(slice: &'a str, closer: &str) -> &'a str {
     let trimmed = slice.trim_end_matches([' ', '\t', '\n', '\r']);
     if trimmed.len() >= closer.len()
-        && trimmed[trimmed.len() - closer.len()..].eq_ignore_ascii_case(closer)
+        && trimmed.as_bytes()[trimmed.len() - closer.len()..]
+            .eq_ignore_ascii_case(closer.as_bytes())
     {
         &trimmed[..trimmed.len() - closer.len()]
     } else {
@@ -559,10 +560,10 @@ fn find_trailing_row_opener(text: &str, mut from: usize) -> Option<(usize, usize
 }
 
 fn trailing_row_body_ends_with_cell_closer(body: &str) -> bool {
-    let trimmed = body.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let trimmed = body.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS).as_bytes();
     let len = trimmed.len();
-    (len >= 9 && trimmed[len - 9..].eq_ignore_ascii_case("[[/cell]]"))
-        || (len >= 10 && trimmed[len - 10..].eq_ignore_ascii_case("[[/hcell]]"))
+    (len >= 9 && trimmed[len - 9..].eq_ignore_ascii_case(b"[[/cell]]"))
+        || (len >= 10 && trimmed[len - 10..].eq_ignore_ascii_case(b"[[/hcell]]"))
 }
 
 fn is_trailing_invalid_row_tail(tail: &[Element<'_>]) -> bool {

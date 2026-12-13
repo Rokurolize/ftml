@@ -80,11 +80,10 @@ fn wikidot_note_head_eaten_by_scored_anchor(
     else {
         return false;
     };
-    let Some(prefix) = after_nl.get(..5) else {
-        return false;
-    };
-    if !prefix[..4].eq_ignore_ascii_case("[[a_")
-        || !matches!(prefix.as_bytes()[4], b']' | b' ' | b'\t')
+    let after_bytes = after_nl.as_bytes();
+    if after_bytes.len() < 5
+        || !after_bytes[..4].eq_ignore_ascii_case(b"[[a_")
+        || !matches!(after_bytes[4], b']' | b' ' | b'\t')
     {
         return false;
     }

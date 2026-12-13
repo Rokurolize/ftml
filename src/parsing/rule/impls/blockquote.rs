@@ -892,15 +892,16 @@ fn migrated_break_follower_after_blank_line(
 /// break instead.
 fn parse_hoisted_explicit_li_text(text: &str) -> Option<String> {
     let trimmed = text.trim();
-    if trimmed.len() < 13 || !trimmed[..4].eq_ignore_ascii_case("[[li") {
+    let trimmed_bytes = trimmed.as_bytes();
+    if trimmed_bytes.len() < 13 || !trimmed_bytes[..4].eq_ignore_ascii_case(b"[[li") {
         return None;
     }
-    let after_li = trimmed.as_bytes()[4];
+    let after_li = trimmed_bytes[4];
     if after_li != b']' && !after_li.is_ascii_whitespace() {
         return None;
     }
     let open_end = trimmed.find("]]")? + 2;
-    if !trimmed[trimmed.len() - 7..].eq_ignore_ascii_case("[[/li]]") {
+    if !trimmed_bytes[trimmed_bytes.len() - 7..].eq_ignore_ascii_case(b"[[/li]]") {
         return None;
     }
     let inner = &trimmed[open_end..trimmed.len() - 7];

@@ -2565,7 +2565,7 @@ fn wikidot_source_has_footnote_after(source: &str, opener_start: usize) -> bool 
     while let Some(pos) = rest.find("[[") {
         let after = &rest[pos + 2..];
         if after.len() >= 8
-            && after[..8].eq_ignore_ascii_case("footnote")
+            && after.as_bytes()[..8].eq_ignore_ascii_case(b"footnote")
             && after
                 .as_bytes()
                 .get(8)

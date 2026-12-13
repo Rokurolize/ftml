@@ -3040,6 +3040,66 @@ where
     }
 }
 
+#[inline(never)]
+fn wikidot_table_cell_closer_swallowed_by_pipe_anchor(
+    source: &str,
+    opener_start: usize,
+    source_end: usize,
+) -> bool {
+    let Some(slice) = source.get(opener_start..source_end) else {
+        return false;
+    };
+    let lower = slice.to_ascii_lowercase();
+    let mut search = 0usize;
+    while let Some(rel) = lower[search..]
+        .find("[[/cell]]")
+        .into_iter()
+        .chain(lower[search..].find("[[/hcell]]"))
+        .min()
+    {
+        let close_pos = search + rel;
+        search = close_pos + 9;
+        let before = &slice[..close_pos];
+        let Some(before_nl) = before.strip_suffix('\n') else {
+            continue;
+        };
+        let before_nl = before_nl.strip_suffix('\r').unwrap_or(before_nl);
+        let anchor_line_start = before_nl.rfind('\n').map_or(0, |i| i + 1);
+        let anchor_line = before_nl[anchor_line_start..].trim_matches([' ', '\t', '\r']);
+        let anchor_lower = anchor_line.to_ascii_lowercase();
+        let is_single_line_scored_anchor = (anchor_lower.starts_with("[[a_")
+            || anchor_lower.starts_with("[[*a_"))
+            && anchor_lower.ends_with("[[/a]]");
+        if !is_single_line_scored_anchor || anchor_line_start == 0 {
+            continue;
+        }
+        let before_anchor = before_nl[..anchor_line_start - 1]
+            .strip_suffix('\r')
+            .unwrap_or(&before_nl[..anchor_line_start - 1]);
+        let prev_line_start = before_anchor.rfind('\n').map_or(0, |i| i + 1);
+        let prev_line = before_anchor[prev_line_start..].trim_start_matches([' ', '\t']);
+        if prev_line.starts_with("||") {
+            let glued_to_scored_prev = prev_line_start > 0 && {
+                let before_prev = before_anchor[..prev_line_start - 1]
+                    .strip_suffix('\r')
+                    .unwrap_or(&before_anchor[..prev_line_start - 1]);
+                let prev2_start = before_prev.rfind('\n').map_or(0, |i| i + 1);
+                let prev2 = before_prev[prev2_start..]
+                    .trim_matches([' ', '\t', '\r'])
+                    .to_ascii_lowercase();
+                (prev2.starts_with("[[a_")
+                    || prev2.starts_with("[[*a_")
+                    || prev2.starts_with("[[span_"))
+                    && (prev2.ends_with("[[/a]]") || prev2.ends_with("[[/span]]"))
+            };
+            if !glued_to_scored_prev {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn parse_table<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -3182,6 +3242,15 @@ fn parse_table_inner<'r, 't>(
     // literal text and the reference renders on its own. A body that opens
     // with a footnote reference therefore never forms a legacy table.
     if legacy && table_body_opens_with_footnote(&parsed.elements) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if legacy
+        && wikidot_table_cell_closer_swallowed_by_pipe_anchor(
+            parser.full_text().inner(),
+            opener_start,
+            source_end,
+        )
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -8609,5 +8678,37 @@ stray[[/table]]
             crate::preprocess(&mut text);
             assert_eq!(render(&text), *expected, "case {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_advanced_table_cell_closer_swallowed_by_pipe_anchor() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]]\n[[cell]]\n||p1||p2||\n[[a_ href=\"https://example.com\"]]lk[[/a]]\n[[/cell]]\n[[/row]]\n[[/table]]"
+            ),
+            "[[table]]<br />\n[[row]]<br />\n[[cell]]<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>p1</td>\n<td>p2</td>\n</tr>\n</table><p>[[/row]]<br />\n[[/table]]</p>"
+        );
+        assert_eq!(
+            render(
+                "[[table]]\n[[row]]\n[[cell]]\n[[a_ href=\"https://example.com/1\"]]a1[[/a]]\n||p1||p2||\n[[a_ href=\"https://example.com/2\"]]a2[[/a]]\n[[/cell]]\n[[/row]]\n[[/table]]"
+            ),
+            "<table>\n<tr>\n<td><a href=\"https://example.com/1\">a1</a>||p1||p2||<a href=\"https://example.com/2\">a2</a></td>\n</tr>\n</table>"
+        );
     }
 }

@@ -718,6 +718,75 @@ fn is_trailing_cell_row_closers(source: &str, preceding_source: Option<&str>) ->
     matched_any
 }
 
+fn has_literal_table_opener(source: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    while index + 7 <= bytes.len() {
+        if bytes[index..index + 7].eq_ignore_ascii_case(b"[[table") {
+            let tail = &bytes[index + 7..];
+            if tail.first().is_some_and(|byte| byte.is_ascii_whitespace())
+                || tail.starts_with(b"]]")
+            {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
+fn strip_ascii_suffix_ignore_case<'a>(source: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = source.len().checked_sub(suffix.len())?;
+    let head = source.get(..split)?;
+    let tail = source.get(split..)?;
+    if tail.eq_ignore_ascii_case(suffix) {
+        Some(head)
+    } else {
+        None
+    }
+}
+
+/// REFCORR264 (#720): when an invalid inner `[[table]]...[[/row]]stray[[/table]]`
+/// inside an outer cell fails to parse and stays literal, the outer row/cell
+/// closes on the inner `[[/cell]][[/row]]`, leaving `stray[[/table]]` plus the
+/// outer `[[/cell]]`/`[[/hcell]][[/row]]` in `gap`. Live Wikidot still parses
+/// the outer table and fosters `gap` before `<table>`.
+fn is_nested_failed_table_trailing_gap(gap: &str) -> bool {
+    let rest = gap.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let Some(rest) = strip_ascii_suffix_ignore_case(rest, "[[/row]]") else {
+        return false;
+    };
+    let rest = rest.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let Some(rest) = strip_ascii_suffix_ignore_case(rest, "[[/cell]]")
+        .or_else(|| strip_ascii_suffix_ignore_case(rest, "[[/hcell]]"))
+    else {
+        return false;
+    };
+    let rest = rest.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    strip_ascii_suffix_ignore_case(rest, "[[/table]]").is_some()
+}
+
+/// REFCORR264 (#720): when an outer `[[table]]` closed early on an invalid
+/// inner table's `[[/table]]` after stray text (`stray[[/table]]`), check if
+/// the remaining source right after `source_end` starts with the outer
+/// `[[/cell]]`/`[[/hcell]]` + `[[/row]]` + `[[/table]]` closers and return
+/// the byte offset immediately after that outer `[[/table]]`.
+fn match_outer_nested_failed_table_close_end(
+    full_text: &str,
+    source_end: usize,
+) -> Option<usize> {
+    let tail = full_text.get(source_end..)?;
+    let rest = tail.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let rest = strip_ascii_prefix_ignore_case(rest, "[[/cell]]")
+        .or_else(|| strip_ascii_prefix_ignore_case(rest, "[[/hcell]]"))?;
+    let rest = rest.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let rest = strip_ascii_prefix_ignore_case(rest, "[[/row]]")?;
+    let rest = rest.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let rest = strip_ascii_prefix_ignore_case(rest, "[[/table]]")?;
+    let consumed = tail.len() - rest.len();
+    Some(source_end + consumed)
+}
+
 fn gap_starts_with_blank_line(gap_source: &str) -> bool {
     let mut newlines = 0usize;
     for byte in gap_source.bytes() {
@@ -972,9 +1041,18 @@ fn extract_table_rows<'r, 't>(
                         })
                         .or(preceding_source);
                     trim_inter_row_gap(&mut straddle_tail);
+                    let row_has_literal_table = row_spans.iter().any(|(start, end)| {
+                        parser
+                            .full_text()
+                            .inner()
+                            .get(*start..*end)
+                            .is_some_and(has_literal_table_opener)
+                    });
                     if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()
-                        && is_trailing_cell_row_closers(gap, table_preceding_source)
+                        && (is_trailing_cell_row_closers(gap, table_preceding_source)
+                            || (row_has_literal_table
+                                && is_nested_failed_table_trailing_gap(gap)))
                     {
                         residuals.clear();
                         foster.truncate(post_row_foster_start);
@@ -2584,7 +2662,7 @@ fn parse_table_inner<'r, 't>(
             return Err(error);
         }
     };
-    let source_end = parser.current().span.start;
+    let mut source_end = parser.current().span.start;
     if legacy && !has_explicit_closer(&probe, source_end, &["table"]) {
         if let Some(owner_start) = owner_start {
             parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
@@ -2615,6 +2693,36 @@ fn parse_table_inner<'r, 't>(
     let row_spans = row_spans_guard
         .map(TableSpanFrameGuard::finish)
         .unwrap_or_default();
+    if legacy
+        && !parser.in_wikidot_advanced_table_cell_body()
+        && let Some((_, last_end)) = row_spans.last().copied()
+    {
+        let full_text = parser.full_text().inner();
+        let first_row_has_table = row_spans.iter().any(|(start, end)| {
+            full_text
+                .get(*start..*end)
+                .is_some_and(has_literal_table_opener)
+        });
+        let pre_close_gap_non_empty = full_text
+            .get(last_end..source_end)
+            .map(|slice| {
+                strip_trailing_block_closer(slice, "[[/table]]")
+                    .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+            })
+            .is_some_and(|gap| !gap.is_empty());
+        if first_row_has_table
+            && pre_close_gap_non_empty
+            && let Some(outer_close_end) =
+                match_outer_nested_failed_table_close_end(full_text, source_end)
+        {
+            while parser.current().span.start < outer_close_end
+                && parser.current().token != Token::InputEnd
+            {
+                let _ = parser.step();
+            }
+            source_end = parser.current().span.start;
+        }
+    }
     let (attributes, mut rows, residuals, foster, mut errors) = match extract_table_rows(
         parser,
         parsed.elements,
@@ -3906,9 +4014,18 @@ fn normalize_wikidot_cell_lead_before_scored_list<'t>(
     elements: &mut Vec<Element<'t>>,
     body_source: &str,
 ) {
-    if body_source.starts_with('\n') || body_source.starts_with("\r\n") {
-        return;
-    }
+    let body_source = if let Some(rest) = body_source
+        .strip_prefix("\r\n")
+        .or_else(|| body_source.strip_prefix('\n'))
+    {
+        if has_literal_table_opener(rest.lines().next().unwrap_or("")) {
+            rest
+        } else {
+            return;
+        }
+    } else {
+        body_source
+    };
     let Some(nl_pos) = body_source.find('\n') else {
         return;
     };
@@ -4723,6 +4840,39 @@ mod tests {
 
     // Live-verified standalone capture (REFCORR260 / #710): live Wikidot rejects
     // quoted `[[table]]` whose closers drop below the opener's blockquote depth.
+    #[test]
+    fn wikidot_nested_failed_table_stray_tail_fosters_before_outer_table() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        let basic = render(
+            "[[table]][[row]][[cell]]\n[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]\n[[/cell]][[/row]][[/table]]",
+        );
+        assert_eq!(
+            basic,
+            "stray[[/table]]<br />\n[[/cell]][[/row]]\n<table>\n<tr>\n<td>[[table]][[row]][[cell]]inner</td>\n</tr>\n</table>"
+        );
+
+        let hcell = render(
+            "[[table class=\"outer\"]][[row]][[hcell]]\n[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]\n[[/hcell]][[/row]][[/table]]",
+        );
+        assert_eq!(
+            hcell,
+            "stray[[/table]]<br />\n[[/hcell]][[/row]]\n<table class=\"outer\">\n<tr>\n<td>[[table]][[row]][[cell]]inner</td>\n</tr>\n</table>"
+        );
+    }
+
     #[test]
     fn wikidot_quoted_explicit_table_with_unprefixed_or_shallower_close_stays_literal() {
         let source = "> [[table]]\n> [[row]]\n> [[cell]]A[[/cell]]\n[[/row]]\n[[/table]]";

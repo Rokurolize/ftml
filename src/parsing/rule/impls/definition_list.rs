@@ -1784,6 +1784,12 @@ fn wikidot_divalign_opener_len(trimmed: &str) -> Option<usize> {
 // REFCORR212 (#504): a multiline scored `[[span_]]\n...\n[[/span]]` on a
 // `: term : ` line closes inside `<dd>` and also absorbs a following `: ` item
 // (even across a blank line) as literal continuation text.
+fn line_starts_with_wikidot_blockquote(line: &str) -> bool {
+    let stripped = line.trim_start_matches('>');
+    stripped.len() < line.len()
+        && matches!(stripped.as_bytes().first(), Some(b' ' | b'\t'))
+}
+
 fn wikidot_scored_span_closes_before_blank_line(rest: &str) -> bool {
     let lower = rest.to_ascii_lowercase();
     let Some(close_pos) = lower.find("[[/span]]") else {
@@ -1793,6 +1799,9 @@ fn wikidot_scored_span_closes_before_blank_line(rest: &str) -> bool {
     !before_close.contains("\n\n")
         && !before_close.contains("\r\n\r\n")
         && !before_close.contains("[[span")
+        && !before_close
+            .lines()
+            .any(line_starts_with_wikidot_blockquote)
 }
 
 fn absorb_wikidot_scored_span_prose_continuation<'r, 't>(
@@ -2372,6 +2381,27 @@ mod tests {
             format!(
                 "<dl>\n<dt>term</dt>\n<dd>def{empty_coll}</dd>\n</dl>\n<p>body</p>\ntail"
             ),
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr288_scored_span_stops_before_blockquote_line() {
+        use crate::render::{Render, html::HtmlRender};
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = input.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render(": t1 : [[span_]]v1\n> q1[[/span]]\nafter"),
+            "<dl>\n<dt>t1</dt>\n<dd><span>v1</span></dd>\n</dl>\n<blockquote><span>q1</span></blockquote><p>after</p>",
         );
     }
 }

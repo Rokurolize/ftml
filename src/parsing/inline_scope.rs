@@ -8502,6 +8502,7 @@ fn lower_sequence<'t>(
                 let mut outer_scored_block_close = false;
                 if resolved.is_none() && active.killed_scored_anchor_closers > 0 {
                     active.killed_scored_anchor_closers -= 1;
+                    outer_scored_block_close = true;
                 }
                 if resolved.is_none() && active.nested_scored_anchor_closers > 0 {
                     active.nested_scored_anchor_closers -= 1;
@@ -9190,6 +9191,25 @@ fn lower_sequence<'t>(
                 } else if is_paragraph && segment {
                     if !matches!(output.last(), Some(Element::Table(_))) {
                         active.sync_chain_to_istack();
+                    }
+                    if active.in_blockquote_children
+                        && matches!(
+                            output.last(),
+                            Some(Element::Container(prev_bq))
+                                if prev_bq.ctype() == ContainerType::Blockquote
+                                    && matches!(
+                                        prev_bq.elements().last(),
+                                        Some(Element::Anchor { elements, .. })
+                                            if !elements.is_empty()
+                                    )
+                        )
+                        && let Some(position) = active.anchor_position()
+                        && active.scope_is_scored(position)
+                        && active.scope_is_pending(position)
+                    {
+                        output.append(&mut active.copies_from(position));
+                        active.kill_from(position);
+                        active.killed_scored_anchor_closers += 1;
                     }
                     close_live_anchor(
                         &mut output,
@@ -12561,6 +12581,36 @@ fn lower_children<'t>(
                 && all_whitespace_text(children)
         };
         retained_empty_children.push(retain);
+        if is_blockquote_container
+            && outer_in_blockquote_children
+            && let Some(position) = active.anchor_position()
+        {
+            let scored_nested_bq_drop = active.scope_is_scored(position)
+                && matches!(
+                    children.last(),
+                    Some(Element::Container(inner_bq))
+                        if inner_bq.ctype() == ContainerType::Blockquote
+                            && matches!(
+                                inner_bq.elements().last(),
+                                Some(Element::Anchor { elements, .. })
+                                    if !elements.is_empty()
+                            )
+                );
+            let unscored_trailing_break_drop = !active.scope_is_scored(position)
+                && matches!(
+                    children.last(),
+                    Some(Element::Container(p))
+                        if p.ctype() == ContainerType::Paragraph
+                            && matches!(
+                                p.elements().last(),
+                                Some(Element::Anchor { elements, .. })
+                                    if matches!(elements.last(), Some(Element::LineBreak))
+                            )
+                );
+            if scored_nested_bq_drop || unscored_trailing_break_drop {
+                children.append(&mut active.copies_from(position));
+            }
+        }
         active.in_blockquote_children = outer_in_blockquote_children;
         let barrier_pended_here =
             mem::replace(&mut active.heading.barrier_pended, barrier_pended_outer);
@@ -17161,6 +17211,59 @@ mod tests {
                 "rc286-10",
                 "[[a_ href=\"/e7\"]]pre\n>> q1[[/a]]\nafter",
                 "<p><a href=\"/e7\">pre</a></p><blockquote><a href=\"/e7\"></a><blockquote>q1</blockquote></blockquote><p>after</p>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr288_293_blockquote_anchor_depth_drop_and_continuation() {
+        for (id, input, want) in [
+            (
+                "rc288-01",
+                ">> [[a_ href=\"/a2\"]]d2\n> d1[[/a]]\n> tail",
+                "<blockquote><blockquote><a href=\"/a2\">d2</a></blockquote><a href=\"/a2\"></a><p>d1tail</p></blockquote>",
+            ),
+            (
+                "rc288-02",
+                ">>> [[a_ href=\"/a2\"]]d3\n>> d2[[/a]]\n>> tail",
+                "<blockquote><blockquote><blockquote><a href=\"/a2\">d3</a></blockquote><a href=\"/a2\"></a><p>d2tail</p></blockquote></blockquote>",
+            ),
+            (
+                "rc288-03",
+                "> [[a_ href=\"/a2\"]]d1\n>> d2[[/a]]\n>> tail",
+                "<blockquote><a href=\"/a2\">d1</a><blockquote><p>d2tail</p></blockquote></blockquote>",
+            ),
+            (
+                "rc288-04",
+                ">> [[a_ href=\"/a2\"]]d2\n> d1[[/a]]\n> tail\nafter",
+                "<blockquote><blockquote><a href=\"/a2\">d2</a></blockquote><a href=\"/a2\"></a><p>d1tail</p></blockquote><p>after</p>",
+            ),
+            (
+                "rc293-01",
+                ">>> [[a_ href=\"/m1\"]]d3\n> d1\n>> d2[[/a]]\n>> tail",
+                "<blockquote><blockquote><blockquote><a href=\"/m1\">d3</a></blockquote><a href=\"/m1\"></a></blockquote><p><a href=\"/m1\">d1</a></p><blockquote><a href=\"/m1\"></a><p>d2tail</p></blockquote></blockquote>",
+            ),
+            (
+                "rc293-02",
+                ">>> [[a_ href=\"/m1\"]]d3\n>> d2\n> d1[[/a]]\n> tail",
+                "<blockquote><blockquote><blockquote><a href=\"/m1\">d3</a></blockquote><a href=\"/m1\"></a><p>d2</p></blockquote><p>d1tail</p></blockquote>",
+            ),
+            (
+                "rc293-08",
+                ">> [[a_ href=\"/a1\"]]d2 _\n> d1[[/a]]\n> tail",
+                "<blockquote><blockquote><a href=\"/a1\">d2<br /></a></blockquote><a href=\"/a1\"></a><p>d1tail</p></blockquote>",
+            ),
+            (
+                "rc293-09",
+                ">>> [[a_ href=\"/a1\"]]d3 _\n>> d2[[/a]]\n>> tail",
+                "<blockquote><blockquote><blockquote><a href=\"/a1\">d3<br /></a></blockquote><a href=\"/a1\"></a><p>d2tail</p></blockquote></blockquote>",
+            ),
+            (
+                "rc293-10",
+                ">> [[a href=\"/a1\"]]d2 _\n> d1[[/a]]\n> tail",
+                "<blockquote><blockquote><p><a href=\"/a1\">d2<br /></a></p><a href=\"/a1\"></a></blockquote><p><a href=\"/a1\">d1</a><br />\ntail</p></blockquote>",
             ),
         ] {
             assert_eq!(render_wikidot(input), want, "case: {id}");

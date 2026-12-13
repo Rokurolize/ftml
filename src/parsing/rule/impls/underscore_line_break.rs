@@ -36,6 +36,12 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    let start_pos = parser.current().span.start;
+    let at_bof_ws_only = parser.settings().layout.legacy()
+        && parser.native_blockquote_depth().is_none()
+        && parser.full_text().inner()[..start_pos]
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0));
     let mut after_consumed_block_space = false;
     match parser.next_two_tokens() {
         (Token::Whitespace, Some(Token::Underscore)) => {
@@ -135,7 +141,18 @@ fn try_consume_fn<'r, 't>(
         && !paragraph_break
         && pre_break_line_rule_at_current(parser);
 
-    if parser.settings().layout.legacy()
+    let bof_before_pre_break = at_bof_ws_only
+        && !after_consumed_block_space
+        && !paragraph_break
+        && !list_item_context
+        && matches!(
+            parser.current().token,
+            Token::Quote | Token::Heading | Token::TripleDash
+        );
+
+    if bof_before_pre_break {
+        ok!(false; Element::LineBreaks(NonZeroU32::new(2).unwrap()))
+    } else if parser.settings().layout.legacy()
         && ((paragraph_break && !wikidot_paragraph_break_followed_by_block(parser))
             || consumed_block_space_before_pre_break
             || matches!(
@@ -953,5 +970,20 @@ mod tests {
             fb_head.contains("</div><br />\n<br />\n<br />\n<h1"),
             "footnoteblock underscore break before heading should emit three breaks: {fb_head}"
         );
+    }
+
+    #[test]
+    fn wikidot_bof_underscore_break_before_pre_break_blocks() {
+        assert_eq!(render(" _\n----"), "<br />\n<br />\n<hr>");
+        assert_eq!(render("[[footnoteblock]] _\n----"), "<br />\n<br />\n<hr>");
+        assert_eq!(
+            render(" _\n+ H1"),
+            "<br />\n<br />\n<h1 id=\"toc0\"><span>H1</span></h1>"
+        );
+        assert_eq!(
+            render("[[footnoteblock]] _\n> quote"),
+            "<br />\n<br />\n<blockquote><p>quote</p></blockquote>"
+        );
+        assert_eq!(render(" _\nhello"), "<p><br />\nhello</p>");
     }
 }

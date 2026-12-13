@@ -223,13 +223,17 @@ fn try_consume_after_open<'r, 't>(
         false
     };
     parser.set_color_flag(legacy && !table_owned);
+    let mut swallowed_tail = None;
     let body_result = if table_owned {
         collect_consume_before(parser, RULE_COLOR, close, &invalid, None)
     } else if legacy {
         match swallowed_url_close {
-            Some(url_start) => {
-                collect_color_body_swallowed_url_close(parser, RULE_COLOR, url_start)
-            }
+            Some(url_start) => collect_color_body_swallowed_url_close(
+                parser,
+                RULE_COLOR,
+                url_start,
+                &mut swallowed_tail,
+            ),
             None => collect_color_body_skipping_empty_close(
                 parser, RULE_COLOR, close, &invalid,
             ),
@@ -358,6 +362,9 @@ fn try_consume_after_open<'r, 't>(
             output.push(text!(" "));
         }
     }
+    if let Some(tail) = swallowed_tail {
+        output.push(Element::Text(Cow::Owned(tail)));
+    }
     if let Some(tail) = split_tail {
         output.extend(tail);
         output.push(text!("##"));
@@ -485,7 +492,12 @@ fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
     while index < total {
         let token = token_at(index);
         match token.token {
-            Token::ParagraphBreak | Token::InputEnd | Token::Color => return None,
+            Token::ParagraphBreak | Token::InputEnd => return None,
+            Token::Color => {
+                if index > 0 {
+                    return None;
+                }
+            }
             Token::Url | Token::UrlStar => {
                 if token.slice.ends_with("##") {
                     return Some(token.span.start);
@@ -524,6 +536,7 @@ fn collect_color_body_swallowed_url_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     _rule: Rule,
     url_start: usize,
+    swallowed_tail: &mut Option<String>,
 ) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken<'t>)> {
     let mut elements = Vec::new();
     let mut errors = Vec::new();
@@ -551,7 +564,7 @@ fn collect_color_body_swallowed_url_close<'r, 't>(
             Elements::Multiple(step) => elements.extend(step),
         }
         if at_url {
-            strip_swallowed_color_close(&mut elements);
+            *swallowed_tail = strip_swallowed_color_close(&mut elements);
             break current;
         }
     };
@@ -562,17 +575,19 @@ fn collect_color_body_swallowed_url_close<'r, 't>(
     ))
 }
 
-fn strip_swallowed_color_close(elements: &mut Vec<Element<'_>>) {
-    if let Some(Element::Text(text)) = elements.last_mut()
-        && let Some(stripped) = text.strip_suffix("##")
-    {
-        let stripped = stripped.to_owned();
-        if stripped.is_empty() {
-            elements.pop();
-        } else {
-            *text = Cow::Owned(stripped);
-        }
+fn strip_swallowed_color_close(elements: &mut Vec<Element<'_>>) -> Option<String> {
+    let Some(Element::Text(text)) = elements.last_mut() else {
+        return None;
+    };
+    let close_pos = text.find("##")?;
+    let before = text[..close_pos].to_owned();
+    let after = text[close_pos + 2..].to_owned();
+    if before.is_empty() {
+        elements.pop();
+    } else {
+        *text = Cow::Owned(before);
     }
+    (!after.is_empty()).then_some(after)
 }
 
 fn ws_color_space_survives(
@@ -1069,6 +1084,31 @@ mod tests {
             (
                 "##red|\n[[code]]\nx\n[[/code]]\n##",
                 "<p>##red|</p><div class=\"code\">\n<pre><code>x</code></pre></div><br />\n##",
+            ),
+        ] {
+            let (html, _errors) = render_wikidot(source);
+            assert_eq!(html, expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_color_swallowed_url_close_nested_and_extra_hashes() {
+        for (source, expected) in [
+            (
+                "##blue|https://example.com/a###",
+                "<p><span style=\"color: blue\"><a href=\"https://example.com/a\">https://example.com/a</a></span>#</p>",
+            ),
+            (
+                "##blue|https://example.com/a####",
+                "<p><span style=\"color: blue\"><a href=\"https://example.com/a\">https://example.com/a</a></span>##</p>",
+            ),
+            (
+                "##blue|##red|https://example.com####",
+                "<p><span style=\"color: blue\">##red|<a href=\"https://example.com\">https://example.com</a></span>##</p>",
+            ),
+            (
+                "##blue|##red|[/local lbl] https://example.com####",
+                "<p><span style=\"color: blue\">##red|<a href=\"/local\">lbl</a> <a href=\"https://example.com\">https://example.com</a></span>##</p>",
             ),
         ] {
             let (html, _errors) = render_wikidot(source);

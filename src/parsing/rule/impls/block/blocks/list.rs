@@ -231,6 +231,21 @@ fn wikidot_rest_starts_with_container_close(parser: &Parser<'_, '_>, pos: usize)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/collapsible]]")))
 }
 
+fn wikidot_rest_starts_with_immediate_bare_close(
+    parser: &Parser<'_, '_>,
+    pos: usize,
+) -> bool {
+    let Some(rest) = parser.full_text().inner().get(pos..) else {
+        return false;
+    };
+    let trimmed = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    wikidot_rest_starts_with_container_close(parser, pos)
+        || (parser.body_end_boundary_accepts("tab")
+            && trimmed
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/tab]]")))
+}
+
 fn wikidot_after_scored_close_has_single_nl_prose(after_list: &str) -> bool {
     let rest = after_list.trim_start_matches([' ', '\t']);
     let Some(after_nl) = rest
@@ -1546,7 +1561,8 @@ fn parse_list_block_impl<'r, 't>(
                     && !parser.in_wikidot_size_body()
                     && has_literal_li_close_text(&literal_elements)
                     && (wikidot_after_scored_close_has_trailing_prose(after_list)
-                        || wikidot_after_scored_close_has_blank_line_prose(after_list))
+                        || wikidot_after_scored_close_has_blank_line_prose(after_list)
+                        || parser.in_wikidot_advanced_table_cell_body())
                 {
                     BareRunEdge::First
                 } else {
@@ -1602,6 +1618,7 @@ fn parse_list_block_impl<'r, 't>(
         literal_elements.insert(0, Element::LineBreak);
     }
     let mut preserved_math_tail_paragraph = false;
+    let mut loose_tail_merged = false;
     let scored_trailing_space_blank = wikidot
         && flag_score
         && !nested
@@ -1614,9 +1631,19 @@ fn parse_list_block_impl<'r, 't>(
         && flag_score
         && !nested
         && (parser.in_wikidot_span_body() || parser.in_wikidot_scored_span_body());
+    let scored_container_loose_tail = wikidot
+        && flag_score
+        && !nested
+        && !parser.body_end_boundaries_is_empty()
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_scored_span_body()
+        && !parser.in_wikidot_size_body();
     let nested_scored_two_run_tail = wikidot && flag_score && nested;
     if wikidot
-        && (((!flag_score || scored_trailing_space_blank || scored_span_tail_merge)
+        && (((!flag_score
+            || scored_trailing_space_blank
+            || scored_span_tail_merge
+            || scored_container_loose_tail)
             && !nested)
             || nested_scored_two_run_tail)
         && partial_count > 0
@@ -1685,16 +1712,38 @@ fn parse_list_block_impl<'r, 't>(
                     && let Some(Element::Container(container)) = item_elements.last_mut()
                 {
                     container.elements_mut().extend(first_run);
+                    let remaining: Vec<_> = seg_iter.collect();
+                    let last_run_idx = remaining
+                        .iter()
+                        .rposition(|seg| matches!(seg, WikidotBlankSegment::Run { .. }));
+                    let wrap_final_run = if !flag_score {
+                        !parser.body_end_boundaries_is_empty()
+                    } else if scored_container_loose_tail {
+                        parser.in_wikidot_advanced_table_cell_body()
+                            || !wikidot_rest_starts_with_immediate_bare_close(
+                                parser, list_end,
+                            )
+                    } else {
+                        false
+                    };
                     let mut rebuilt = Vec::new();
-                    for seg in seg_iter {
+                    for (idx, seg) in remaining.into_iter().enumerate() {
                         match seg {
-                            WikidotBlankSegment::Run { elements: run, .. } => {
-                                rebuilt.extend(run);
+                            WikidotBlankSegment::Run { mut elements, .. } => {
+                                if Some(idx) != last_run_idx || wrap_final_run {
+                                    push_wikidot_mid_list_paragraph(
+                                        &mut rebuilt,
+                                        &mut elements,
+                                    );
+                                } else {
+                                    rebuilt.extend(elements);
+                                }
                             }
                             WikidotBlankSegment::Other(other) => rebuilt.push(*other),
                         }
                     }
                     literal_elements = rebuilt;
+                    loose_tail_merged = true;
                 }
             }
         }
@@ -2198,6 +2247,13 @@ fn parse_list_block_impl<'r, 't>(
         && wikidot_after_scored_close_has_footnote_blank_content(
             parser.full_text().inner().get(list_end..).unwrap_or(""),
         );
+    let scored_trailing_blank_prose = wikidot
+        && flag_score
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_size_body()
+        && wikidot_after_scored_close_has_blank_line_prose(
+            parser.full_text().inner().get(list_end..).unwrap_or(""),
+        );
     if wikidot
         && flag_score
         && !scored_trailing_space_blank
@@ -2205,6 +2261,7 @@ fn parse_list_block_impl<'r, 't>(
         && !scored_trailing_pipe_blank
         && !scored_trailing_footnote_blank
         && !preserved_math_tail_paragraph
+        && !loose_tail_merged
         && !parser.body_end_boundary_accepts("note")
         && !parser.body_end_boundary_accepts("collapsible")
         && !parser.in_wikidot_advanced_table_cell_body()
@@ -2213,7 +2270,11 @@ fn parse_list_block_impl<'r, 't>(
         && !parser.in_wikidot_size_body()
         && !(never_close_unclosed && items.len() > 1)
     {
+        let item_count = items.len();
         for &idx in &partial_item_indices {
+            if scored_trailing_blank_prose && idx + 1 < item_count {
+                continue;
+            }
             if let Some(ListItem::Elements { elements, .. }) = items.get_mut(idx) {
                 unwrap_wikidot_scored_li_paragraphs(elements);
             }
@@ -5526,6 +5587,14 @@ fn wikidot_after_scored_close_has_blank_line_prose(after: &str) -> bool {
     for line in rest.split('\n') {
         let trimmed = line.trim_matches([' ', '\t', '\r']);
         if !trimmed.is_empty() {
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.starts_with("[[table]")
+                || lower.starts_with("[[table ")
+                || lower.starts_with("[[blockquote]")
+                || lower.starts_with("[[blockquote ")
+            {
+                return true;
+            }
             return !trimmed.starts_with('>')
                 && !trimmed.starts_with('*')
                 && !trimmed.starts_with('#')
@@ -13177,6 +13246,70 @@ Alpha
                 "rc284_11_scored_ol_noli_break_toplevel_ctrl",
                 "[[ol_]][[li_]]a _\nb[[/li]]\n\ntail1[[/ol]]\n\npara",
                 "<ol>\n<li style=\"list-style: none\">[[li_]]a<br />\nb[[/li]]\n<p>tail1</p>\n</li>\n</ol>\npara",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_wave152_list_parity_sweep() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc264_09_nested_scored_ol_three_run_loose_tail",
+                "[[ul]]\n[[li]]outer\n[[ol_]]\n[[li]]\ninner1\n\ninner2\n[[/li]]\nlooseA\n\nlooseB\n\nlooseC\n[[/ol]]\n[[/li]]\n[[/ul]]",
+                "<ul>\n<li>outer\n<ol>\n<li>inner1\n<p>inner2<br />\nlooseA</p>\n\n<p>looseB</p>\nlooseC</li>\n</ol>\n</li>\n</ul><br />\n",
+            ),
+            (
+                "rc264_10_scored_ol_div_immediate_close_loose_tail",
+                "[[div class=\"w\"]]\n[[ol_]]\n[[li]]\ninner1\n\ninner2\n[[/li]]\nlooseA\n\nlooseB\n[[/ol]]\n[[/div]]",
+                "<div class=\"w\"><ol>\n<li>inner1\n<p>inner2<br />\nlooseA</p>\nlooseB</li>\n</ol></div>",
+            ),
+            (
+                "rc264_12_scored_ul_div_three_run_loose_tail",
+                "[[div class=\"w\"]]\n[[ul_]]\n[[li]]\ninner1\n\ninner2\n[[/li]]\nlooseA\n\nlooseB\n\nlooseC\n[[/ul]]\n[[/div]]",
+                "<div class=\"w\"><ul>\n<li>inner1\n<p>inner2<br />\nlooseA</p>\n\n<p>looseB</p>\nlooseC</li>\n</ul></div>",
+            ),
+            (
+                "rc267_07_scored_ul_cell_loose_tail_wraps_final",
+                "[[table]][[row]][[cell]]\n[[ul_]]\n[[li]]\na\n\nb\n[[/li]]\nloose1\n\nloose2\n[[/ul]]\n[[/cell]][[/row]][[/table]]",
+                "<table>\n<tr>\n<td>\n<ul>\n<li>a\n<p>b<br />\nloose1</p>\n\n<p>loose2</p>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc267_09_scored_ol_div_after_loose_tail_wraps_final",
+                "[[div class=\"w\"]]\n[[ol_]]\n[[li]]\na\n\nb\n[[/li]]\nloose1\n\nloose2\n[[/ol]]\nafter\n[[/div]]",
+                "<div class=\"w\"><ol>\n<li>a\n<p>b<br />\nloose1</p>\n\n<p>loose2</p>\n</li>\n</ol>\nafter</div>",
+            ),
+            (
+                "rc267_15_unscored_ul_div_three_run_loose_tail",
+                "[[div class=\"w\"]]\n[[ul]]\n[[li]]\na\n\nb\n[[/li]]\nloose1\n\nloose2\n\nloose3\n[[/ul]]\n[[/div]]",
+                "<div class=\"w\"><ul>\n<li>a\n<p>b<br />\nloose1</p>\n\n<p>loose2</p>\n\n<p>loose3</p>\n</li>\n</ul></div>",
+            ),
+            (
+                "rc269_15_scored_ol_note_immediate_close_loose_tail",
+                "[[note]]\n[[ol_]]\n[[li]]\na\n\nb\n[[/li]]\nloose1\n\nloose2\n[[/ol]]\n[[/note]]",
+                "<div class=\"wiki-note\"><ol>\n<li>a\n<p>b<br />\nloose1</p>\nloose2</li>\n</ol></div>",
+            ),
+            (
+                "rc269_16_scored_ol_divalign_loose_tail_wraps_final",
+                "[[=]]\n[[ol_]]\n[[li]]\na\n\nb\n[[/li]]\nloose1\n\nloose2\n[[/ol]]\n[[/=]]",
+                "<div style=\"text-align: center;\"><ol>\n<li>a\n<p>b<br />\nloose1</p>\n\n<p>loose2</p>\n</li>\n</ol></div>",
+            ),
+            (
+                "rc280_07_scored_ol_noli_before_blockquote_and_table",
+                "[[ol_]][[li_]]a _\nb[[/li]]\n\ntail1[[/ol]]\n\n[[blockquote]]bq1[[/blockquote]]\n\n[[ol_]][[li_]]c _\nd[[/li]]\n\ntail2[[/ol]]\n\n[[table]][[row]][[cell]]t1[[/cell]][[/row]][[/table]]",
+                "<ol>\n<li style=\"list-style: none\">[[li_]]a<br />\nb[[/li]]\n<p>tail1</p>\n</li>\n</ol>\n[[blockquote]]bq1[[/blockquote]]<ol>\n<li style=\"list-style: none\">[[li_]]c<br />\nd[[/li]]\n<p>tail2</p>\n</li>\n</ol><table>\n<tr>\n<td>t1</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc287_01_scored_ul_nonfinal_li_blank_para",
+                "[[ul_]][[li]]p1\n\np2[[/li]][[li]]p3[[/li]][[/ul]]\n\npara",
+                "<ul>\n<li>p1\n<p>p2</p>\n</li>\n<li>p3</li>\n</ul>\npara",
+            ),
+            (
+                "rc287_05_scored_ol_noli_break_in_cell_para",
+                "[[table]][[row]][[cell]]\n[[ol_]][[li_]]a _\nb[[/li]]\n\ntail1[[/ol]]\n[[/cell]][[/row]][[/table]]\n\npara",
+                "<table>\n<tr>\n<td>\n<ol>\n<li style=\"list-style: none\">[[li_]]a<br />\nb[[/li]]\n<p>tail1</p>\n</li>\n</ol>\n</td>\n</tr>\n</table><p>para</p>",
             ),
         ];
         for (id, source, expected) in cases {

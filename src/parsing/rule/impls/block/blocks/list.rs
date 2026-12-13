@@ -459,6 +459,16 @@ fn parse_list_block_impl<'r, 't>(
     }
 
     let arguments = parser.get_head_map_wikidot(block_rule, in_head)?;
+    let had_nl_after_open = parser
+        .full_text()
+        .inner()
+        .get(opener_start..)
+        .and_then(|s| s.find("]]").map(|i| &s[i + 2..]))
+        .is_some_and(|after| {
+            after
+                .trim_start_matches([' ', '\t', '\r'])
+                .starts_with('\n')
+        });
     let mut attributes = arguments.to_attribute_map(parser.settings());
     if wikidot {
         super::super::arguments::retain_wikidot_html_attributes(&mut attributes);
@@ -2538,6 +2548,11 @@ fn parse_list_block_impl<'r, 't>(
         if !parser.in_footnote()
             && !parser.in_wikidot_advanced_table_cell_body()
             && !(never_close_had_post_close_tail && !never_close_prefix_output.is_empty())
+            && !(!nested
+                && never_close_had_post_close_tail
+                && !never_close_absorbed_scored
+                && !had_nl_after_open
+                && partial_count > 0)
         {
             *wikidot_unclosed = true;
         }

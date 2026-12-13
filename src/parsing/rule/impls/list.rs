@@ -1273,17 +1273,48 @@ where
             && ParagraphStack::wikidot_run_ends_with_scored_alias(&elements);
         let absorb_lead =
             !absorb_close && wikidot_scored_alias_open_at_list_next_line(&sub_parser);
+        let absorb_open_anchor = !trailing_space_before_break
+            && !absorb_close
+            && !absorb_lead
+            && wikidot_run_ends_with_scored_anchor_open(&elements)
+            && !wikidot_scored_anchor_trailer_is_block_stop(&sub_parser);
         let absorb_after_anchor = absorbed_scored_anchor_close
             && !wikidot_scored_anchor_trailer_is_block_stop(&sub_parser);
-        if absorb_lead || absorb_close || absorb_after_anchor {
+        if absorb_lead || absorb_close || absorb_after_anchor || absorb_open_anchor {
             ends_run |= absorb_wikidot_scored_alias_line(
                 &mut sub_parser,
                 &mut elements,
                 &mut item_errors,
                 &mut item_paragraph_safe,
                 absorb_lead,
-                absorb_after_anchor,
+                absorb_after_anchor || absorb_open_anchor,
             )?;
+            if sub_parser.in_wikidot_anchor_body()
+                && wikidot_innermost_anchor_before_is_scored(
+                    sub_parser.full_text().inner(),
+                    sub_parser.current().span.start,
+                )
+            {
+                let mut close_probe = sub_parser.clone();
+                let mut close_els = Vec::new();
+                if absorb_scored_anchor_close_line(&mut close_probe, &mut close_els)?
+                    && close_probe.current().token != Token::InputEnd
+                {
+                    sub_parser.update(&close_probe);
+                    elements.extend(close_els);
+                    ends_run = true;
+                    if !wikidot_scored_anchor_trailer_is_block_stop(&sub_parser) {
+                        ends_run |= absorb_wikidot_scored_alias_line(
+                            &mut sub_parser,
+                            &mut elements,
+                            &mut item_errors,
+                            &mut item_paragraph_safe,
+                            false,
+                            true,
+                        )?;
+                    }
+                }
+            }
         }
     }
 
@@ -2140,6 +2171,29 @@ fn consume_matching_quote_prefix<'r, 't>(
     Ok(true)
 }
 
+#[inline(never)]
+fn wikidot_run_ends_with_scored_anchor_open(elements: &[Element<'_>]) -> bool {
+    let mut rest = elements;
+    while let Some((last, head)) = rest.split_last() {
+        let skip = match last {
+            Element::LineBreak | Element::LineBreaks(_) => true,
+            Element::Delayed(delayed) => delayed.is_suppression_seam(),
+            _ => false,
+        };
+        if !skip {
+            break;
+        }
+        rest = head;
+    }
+    matches!(
+        rest.last(),
+        Some(Element::Partial(PartialElement::InlineAnchorOpen(attributes, ..)))
+            if attributes
+                .get()
+                .contains_key(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+    )
+}
+
 fn wikidot_scored_alias_open_at_list_next_line<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
@@ -2204,7 +2258,7 @@ where
             && !lead
             && !forced
             && prev_ends_scored
-            && parser.current().token == Token::Quote
+            && matches!(parser.current().token, Token::Quote | Token::Heading)
         {
             break;
         }
@@ -2230,7 +2284,13 @@ where
             if !consume_matching_quote_prefix(parser, depth)? {
                 break;
             }
-        } else {
+        } else if !matches!(
+            parser.current().token,
+            Token::TripleDash
+                | Token::ClearFloatBoth
+                | Token::ClearFloatLeft
+                | Token::ClearFloatRight
+        ) {
             parser.clear_start_of_line();
         }
         while parser.current().token == Token::Whitespace {
@@ -3346,5 +3406,107 @@ mod tests {
             render("* [[embed]]\n[[/embed]]\n* b"),
             "<ul>\n<li><div class=\"error-block\">Sorry, no match for the embedded content.</div>\n<ul>\n<li>b</li>\n</ul>"
         );
+    }
+
+    #[test]
+    fn wikidot_wave209_list_parity_sweep() {
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess(&mut text);
+            let tokens = crate::tokenize(&text);
+            let page = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let (tree, _) = crate::parse(&tokens, &page, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page, &settings)
+                .body
+        };
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "refcorr294/01",
+                "[[UL]][[LI]]a[[/LI]][[LI]]b[[/LI]][[/UL]]\n\npara",
+                "<ul>\n<li>a</li>\n<li>b<br />\npara</li>\n</ul>",
+            ),
+            (
+                "refcorr294/02",
+                "[[UL style=\"color:red\"]][[LI style=\"color:blue\"]]a[[/LI]][[LI]]b[[/LI]][[/UL]]\n\npara",
+                "<ul>\n<li style=\"color:blue\">a</li>\n<li>b<br />\npara</li>\n</ul>",
+            ),
+            (
+                "refcorr294/03",
+                "[[OL]][[LI]]a[[/LI]][[LI]]b[[/LI]][[/OL]]\n\npara",
+                "<ul>\n<li>a</li>\n<li>b<br />\npara</li>\n</ul>",
+            ),
+            (
+                "refcorr294/04",
+                "[[UL_]][[LI]]a[[/LI]][[LI]]b[[/LI]][[/UL]]\n\npara",
+                "<ul>\n<li>a</li>\n<li>bpara</li>\n</ul>",
+            ),
+            (
+                "refcorr294/05",
+                "[[UL]][[LI]]a[[/LI]][[LI]]b[[/LI]][[/UL]]\npara",
+                "<ul>\n<li>a</li>\n<li>bpara</li>\n</ul>",
+            ),
+            (
+                "refcorr294/06_eof_ctrl",
+                "[[UL]][[LI]]a[[/LI]][[LI]]b[[/LI]][[/UL]]",
+                "<ul>\n<li>a</li>\n<li>b<br />\n",
+            ),
+            (
+                "refcorr240/14_ctrl",
+                "[[Ul]][[Li]]u[[/Li]][[/Ul]]\nmid\n[[Ol_]][[Li]]o[[/Li]][[/Ol]]",
+                "<ul>\n<li>umid</li>\n<li>o\n",
+            ),
+            (
+                "refcorr310/03",
+                "# a [[a_ href=\"https://example.com\"]]b[[/a]]\n\n~~~~",
+                "<ol>\n<li>a <a href=\"https://example.com\">b</a><div style=\"clear:both; height: 0px; font-size: 1px\"></div></li>\n</ol>",
+            ),
+            (
+                "refcorr310/04",
+                "* a [[a_ href=\"https://example.com\"]]b[[/a]]\n\n----",
+                "<ul>\n<li>a <a href=\"https://example.com\">b</a><hr></li>\n</ul>",
+            ),
+            (
+                "refcorr310/10",
+                "# a\n[[a_ href=\"https://example.com\"]]\n[[a_ href=\"https://example.com\"]]b[[/a]] x\n[[/a]]\n\n~~~~",
+                "<ol>\n<li>a<a href=\"https://example.com\"></a><a href=\"https://example.com\">b</a> x<div style=\"clear:both; height: 0px; font-size: 1px\"></div></li>\n</ol>",
+            ),
+            (
+                "refcorr312/06",
+                "* item 1\\\n[[a_ href=\"https://example.com\"]]\nin-a\n[[/a]]\n\n[[code]]\nline 1\n[[/code]]",
+                "<ul>\n<li>item 1<a href=\"https://example.com\">in-a</a><div class=\"code\">\n<pre><code>line 1</code></pre></div></li>\n</ul>",
+            ),
+            (
+                "refcorr312/07",
+                "# item 1\\\n[[a_ href=\"https://example.com\"]]\nin-a\n[[/a]]\n\n[[code]]\nline 1\n[[/code]]",
+                "<ol>\n<li>item 1<a href=\"https://example.com\">in-a</a><div class=\"code\">\n<pre><code>line 1</code></pre></div></li>\n</ol>",
+            ),
+            (
+                "refcorr312/08",
+                "* item 1\\\n[[a_ href=\"https://example.com\"]]\nin-a\n[[/a]]\n[[code]]\nline 1\n[[/code]]",
+                "<ul>\n<li>item 1<a href=\"https://example.com\">in-a</a><div class=\"code\">\n<pre><code>line 1</code></pre></div></li>\n</ul>",
+            ),
+            (
+                "refcorr312/09",
+                "* first\n* second\\\n[[a_ href=\"https://example.com\"]]\nin-a\n[[/a]]\n\n[[code]]\nline 1\n[[/code]]",
+                "<ul>\n<li>first</li>\n<li>second<a href=\"https://example.com\">in-a</a><div class=\"code\">\n<pre><code>line 1</code></pre></div></li>\n</ul>",
+            ),
+            (
+                "refcorr308/02_ctrl",
+                "* **bold**\n\n[[a_ href=\"https://example.com\"]]\n [[a href=\"https://example.com\"]]lk[[/a]]\n[[/a]]",
+                "<ul>\n<li><strong>bold</strong><a href=\"https://example.com\"></a><a href=\"https://example.com\">lk</a></li>\n</ul>",
+            ),
+            (
+                "refcorr328/14",
+                "* item1 [[a]][[a_]]x[[/a]]\n+* H[[/a]]\n* item2",
+                "<ul>\n<li>item1 <a href=\"\"></a><a href=\"\">x</a></li>\n</ul><h1><span>H</span></h1><ul>\n<li>item2</li>\n</ul>",
+            ),
+        ];
+        for &(label, input, expected) in cases {
+            assert_eq!(render(input), expected, "case {label}");
+        }
     }
 }

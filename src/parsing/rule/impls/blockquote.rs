@@ -2570,6 +2570,61 @@ fn try_consume_fn<'r, 't>(
         }
     }
     if escaped_segments.is_empty() {
+        if wikidot
+            && parser.native_blockquote_depth().is_none()
+            && migrated_break_dropped_before_following_line(parser)
+            && let Some(unquoted_ol) = {
+                let text = parser.full_text().inner();
+                let pos = parser.current().span.start.min(text.len());
+                let before = text[..pos].strip_suffix('\n').unwrap_or("");
+                let mut lines = before.rsplit('\n');
+                let prev1 = lines.next().unwrap_or("");
+                let prev2 = lines.next().unwrap_or("");
+                let prev1_trim = prev1.trim();
+                let prev1_unquoted = !prev1.trim_start().starts_with('>');
+                let prev2_quoted = prev2.trim_start().starts_with('>');
+                if prev1_unquoted && prev2_quoted {
+                    if prev1_trim.eq_ignore_ascii_case("[[/ol]]") {
+                        Some(true)
+                    } else if prev1_trim.eq_ignore_ascii_case("[[/ul]]") {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        {
+            let text = parser.full_text().inner();
+            let pos = parser.current().span.start.min(text.len());
+            let rest = &text[pos..];
+            if !rest.contains('\n') {
+                let mut tail_elements = Vec::new();
+                while parser.current().token != Token::InputEnd {
+                    tail_elements.push(Element::Text(cow!(parser.current().slice)));
+                    parser.step()?;
+                }
+                if unquoted_ol {
+                    let mut item_attributes = AttributeMap::new();
+                    item_attributes.insert("style", cow!("list-style: none"));
+                    elements.push(Element::List {
+                        ltype: ListType::Bullet,
+                        items: vec![ListItem::Elements {
+                            elements: tail_elements,
+                            attributes: item_attributes,
+                        }],
+                        attributes: AttributeMap::new(),
+                        wikidot_explicit_block: false,
+                        wikidot_marker_head_spawn: false,
+                        wikidot_unclosed: true,
+                    });
+                } else {
+                    elements.extend(tail_elements);
+                }
+                return ok!(false; elements, errors);
+            }
+        }
         if append_unquoted_close_break
             && !(append_from_list_boundary
                 && migrated_break_dropped_before_following_line(parser))
@@ -7139,6 +7194,18 @@ mod tests {
                 ">> [[ol]]\n>> [[li]]x\n> [[/li]]\n> mid1\n> \n> mid2\n[[/ol]]\nafter"
             ),
             "<blockquote><blockquote><ol>\n<li>x</li>\n</ol></blockquote><p>mid1</p><p>mid2</p></blockquote><ul>\n<li style=\"list-style: none\">after \n",
+        );
+        assert_eq!(
+            render("> [[ul]]\n> [[li]]one[[/li]]\n[[/ul]]\nafter"),
+            "<blockquote><ul>\n<li>one</li>\n</ul></blockquote>\nafter",
+        );
+        assert_eq!(
+            render(">> [[ol]]\n>> [[li]]x\n> [[/li]]\n[[/ol]]\nafter"),
+            "<blockquote><blockquote><ol>\n<li>x</li>\n</ol></blockquote></blockquote><ul>\n<li style=\"list-style: none\">after\n",
+        );
+        assert_eq!(
+            render(">> [[ul]]\n>> [[li]]x\n> [[/li]]\n[[/ul]]\nafter"),
+            "<blockquote><blockquote><ul>\n<li>x</li>\n</ul></blockquote></blockquote>\nafter",
         );
     }
 }

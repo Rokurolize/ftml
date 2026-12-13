@@ -1636,6 +1636,50 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
         splice_wikidot_foster(elements);
     }
     rewrite_block_chunk_prefix(elements, BlockChunkCtx::Block);
+    if features & TREE_FEAT_EXPLICIT_LIST != 0 && features & TREE_FEAT_SPAN != 0 {
+        for idx in 0..elements.len().saturating_sub(1) {
+            let next_list_starts_with_same_span = match (
+                &elements[idx],
+                &elements[idx + 1],
+            ) {
+                (
+                    Element::Container(span),
+                    Element::List {
+                        wikidot_explicit_block: true,
+                        items,
+                        ..
+                    },
+                ) if span.ctype() == ContainerType::Span => {
+                    matches!(
+                        items.first(),
+                        Some(ListItem::Elements { elements: li_elems, attributes: li_attrs })
+                        if li_attrs.get().get("style").is_none()
+                            && matches!(
+                                li_elems.first(),
+                                Some(Element::Container(li_span))
+                                    if li_span.ctype() == ContainerType::Span
+                                        && li_span.attributes() == span.attributes()
+                            )
+                    )
+                }
+                _ => false,
+            };
+            if next_list_starts_with_same_span
+                && let Element::Container(span) = &mut elements[idx]
+            {
+                let span_elems = span.elements_mut();
+                if matches!(span_elems.last(), Some(Element::LineBreak))
+                    && span_elems.len() >= 2
+                    && !matches!(
+                        span_elems[span_elems.len() - 2],
+                        Element::LineBreak | Element::LineBreaks(_)
+                    )
+                {
+                    span_elems.pop();
+                }
+            }
+        }
+    }
     if features & TREE_FEAT_COLLAPSIBLE != 0 {
         repair_wikidot_crossed_div_collapsible_whitespace(elements);
     }
@@ -13233,21 +13277,99 @@ fn split_scored_span_blank_line_list_items<'t>(
                     if let Some(is_scored) = active_scored
                         && tail_start < elements.len()
                     {
-                        let has_loose_tail = elements[tail_start..]
-                            .windows(2)
-                            .any(|w| matches!(w, [Element::Text(_), Element::Text(_)]));
-                        if !is_scored || nested || has_loose_tail {
-                            let tail = elements.split_off(tail_start);
+                        let later_breaks: Vec<usize> = elements[tail_start..]
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, el)| {
+                                matches!(el, Element::LineBreak).then_some(tail_start + i)
+                            })
+                            .collect();
+                        if !outer_scored_span
+                            && final_span_depth > 0
+                            && !later_breaks.is_empty()
+                        {
+                            let rest = elements.split_off(tail_start);
                             if !already_double_break {
                                 elements.push(Element::LineBreak);
                             }
-                            elements.push(Element::Container(Container::new(
-                                ContainerType::Paragraph,
-                                tail,
-                                AttributeMap::new(),
-                            )));
-                        } else if !already_double_break {
-                            elements.insert(pos + 1, Element::LineBreak);
+                            let mut segments: Vec<Vec<Element<'t>>> = Vec::new();
+                            let mut current: Vec<Element<'t>> = Vec::new();
+                            for el in rest {
+                                if matches!(el, Element::LineBreak) {
+                                    if !current.is_empty() {
+                                        segments.push(std::mem::take(&mut current));
+                                    }
+                                } else {
+                                    current.push(el);
+                                }
+                            }
+                            if !current.is_empty() {
+                                segments.push(current);
+                            }
+                            let seg_count = segments.len();
+                            for (idx, seg) in segments.into_iter().enumerate() {
+                                if idx + 1 < seg_count {
+                                    elements.push(Element::Container(Container::new(
+                                        ContainerType::Paragraph,
+                                        seg,
+                                        AttributeMap::new(),
+                                    )));
+                                } else {
+                                    elements.extend(seg);
+                                }
+                            }
+                        } else {
+                            let has_loose_tail =
+                                elements[tail_start..].windows(2).any(|w| {
+                                    matches!(w, [Element::Text(_), Element::Text(_)])
+                                });
+                            if !is_scored || nested || has_loose_tail {
+                                let tail = elements.split_off(tail_start);
+                                if !already_double_break {
+                                    elements.push(Element::LineBreak);
+                                }
+                                elements.push(Element::Container(Container::new(
+                                    ContainerType::Paragraph,
+                                    tail,
+                                    AttributeMap::new(),
+                                )));
+                            } else if !already_double_break {
+                                elements.insert(pos + 1, Element::LineBreak);
+                            }
+                        }
+                    }
+                }
+                if attributes
+                    .get()
+                    .contains_key(WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER)
+                    && let Some(Element::Container(last_para)) = elements.last_mut()
+                    && last_para.ctype() == ContainerType::Paragraph
+                {
+                    let para_elems = last_para.elements_mut();
+                    let mut span_depth: usize = 0;
+                    let mut last_break_in_span: Option<usize> = None;
+                    for (idx, el) in para_elems.iter().enumerate() {
+                        match el {
+                            Element::Partial(PartialElement::InlineSpanOpen(..)) => {
+                                span_depth += 1;
+                            }
+                            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                                span_depth = span_depth.saturating_sub(1);
+                            }
+                            Element::LineBreak if span_depth > 0 => {
+                                last_break_in_span = Some(idx);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if span_depth > 0
+                        && let Some(brk) = last_break_in_span
+                        && brk + 1 < para_elems.len()
+                    {
+                        let mut tail = para_elems.split_off(brk);
+                        tail.remove(0); // drop the separating LineBreak
+                        if !tail.is_empty() {
+                            elements.extend(tail);
                         }
                     }
                 }
@@ -17697,6 +17819,24 @@ para",
                 "[[span_]]lead\n[[ul_]]\n[[li]]a[[/span]][[/li]]\n[[li]][[span]]b\n\nc[[/li]]\n[[/ul]]\ntail[[/span]]"
             ),
             "<p><span>lead</span></p><ul>\n<li><span>a</span></li>\n<li><span>b<br />\n<br /></span>\n<p><span>c</span></p>\n</li>\n</ul><span>tail</span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]][[span]]a[[/li]]\n[[li]]b\n\nc[[/span]] [[span_]]d\n\ne[[/li]]\n[[/ul]]\ntail[[/span]]"
+            ),
+            "<ul>\n<li><span>a</span></li>\n<li><span>b<br />\n<br /></span>\n<p><span>c</span> <span>d</span></p>\n<span>e</span></li>\n</ul><span>tail</span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]][[span_]]a\n\nb\n\nc[[/li]]\n[[/ul]]\ntail[[/span]]"
+            ),
+            "<ul>\n<li><span>a<br />\n<br /></span>\n<p><span>b</span></p>\n<span>c</span></li>\n</ul><span>tail</span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[span_ style=\"color:red\"]]lead\n[[ul_]]\n[[li]]a[[/span]][[/li]]\n[[li]]b[[/li]]\n[[/ul]]"
+            ),
+            "<span style=\"color:red\">lead</span><ul>\n<li><span style=\"color:red\">a</span></li>\n<li>b</li>\n</ul>",
         );
     }
 }

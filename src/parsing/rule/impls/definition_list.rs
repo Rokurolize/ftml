@@ -599,24 +599,70 @@ where
     {
         should_break = true;
     }
+    let mut consumed_trailing_scored_anchor_close = false;
     if parser.settings().layout.legacy()
         && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
         && !in_wikidot_bibliography_body(parser)
         && !parser.bibliography_split_tail()
-        && (crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
-            &value_elements,
-        ) || (value_elements
-            .iter()
-            .any(|el| matches!(el, Element::Anchor { .. }))
-            && parser
-                .full_text()
-                .inner()
-                .get(..parser.current().span.start)
-                .is_some_and(|prefix| {
-                    prefix
-                        .trim_end_matches([' ', '\t', '\r', '\n'])
-                        .ends_with("[[/a]]")
-                })))
+        && value_elements.iter().any(|el| {
+            matches!(
+                el,
+                Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                    if attrs.get().contains_key("data-ftml-score-anchor")
+            )
+        })
+    {
+        let mut close_probe = parser.clone();
+        while matches!(
+            close_probe.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::Whitespace
+        ) {
+            if close_probe.step().is_err() {
+                break;
+            }
+        }
+        if close_probe
+            .full_text()
+            .inner()
+            .get(close_probe.current().span.start..)
+            .is_some_and(|rest| {
+                rest.get(..6)
+                    .is_some_and(|head| head.eq_ignore_ascii_case("[[/a]]"))
+            })
+            && let Ok(close_success) = crate::parsing::consume::consume(&mut close_probe)
+            && matches!(
+                close_probe.current().token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            )
+        {
+            parser.update(&close_probe);
+            let (close_elements, close_errors, _) = close_success.into();
+            errors.extend(close_errors);
+            value_elements.extend(close_elements);
+            consumed_trailing_scored_anchor_close = true;
+            should_break = true;
+        }
+    }
+    if parser.settings().layout.legacy()
+        && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
+        && !in_wikidot_bibliography_body(parser)
+        && !parser.bibliography_split_tail()
+        && (consumed_trailing_scored_anchor_close
+            || crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
+                &value_elements,
+            )
+            || (value_elements
+                .iter()
+                .any(|el| matches!(el, Element::Anchor { .. }))
+                && parser
+                    .full_text()
+                    .inner()
+                    .get(..parser.current().span.start)
+                    .is_some_and(|prefix| {
+                        prefix
+                            .trim_end_matches([' ', '\t', '\r', '\n'])
+                            .ends_with("[[/a]]")
+                    })))
     {
         let mut probe = parser.clone();
         while matches!(
@@ -2528,6 +2574,18 @@ mod tests {
         assert_eq!(
             render(": t1 : [[a_ href=\"https://example.com\"]]sa1[[/a]]\n\n----"),
             "<dl>\n<dt>t1</dt>\n<dd><a href=\"https://example.com\">sa1</a><hr></dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(
+                ": t1 : a\n[[a_ href=\"https://example.com\"]]\n[[a_ href=\"https://example.com\"]]sa1[[/a]] x\n[[/a]]\n[[div]]\ny\n[[/div]]"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>a<a href=\"https://example.com\"></a><a href=\"https://example.com\">sa1</a> x</dd>\n</dl>\n<p>y</p>",
+        );
+        assert_eq!(
+            render(
+                ": t1 : a\n[[a_ href=\"https://example.com\"]]\n[[a_ href=\"https://example.com\"]]sa1[[/a]] x\n[[/a]]\n\n~~~~"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>a<a href=\"https://example.com\"></a><a href=\"https://example.com\">sa1</a> x<div style=\"clear:both; height: 0px; font-size: 1px\"></div></dd>\n</dl>\n",
         );
     }
 }

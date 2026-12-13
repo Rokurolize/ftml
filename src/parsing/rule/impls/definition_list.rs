@@ -90,7 +90,16 @@ fn parse_definition_list<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    if parser.wikidot_scored_div_first_line_suppresses_at(parser.current().span.start) {
+    if parser.wikidot_scored_div_first_line_suppresses_at(parser.current().span.start)
+        || (parser.settings().layout.legacy()
+            && (wikidot_heading_scored_anchor_close_suppresses_at(
+                parser.full_text().inner(),
+                parser.current().span.start,
+            ) || wikidot_deflist_scored_anchor_hr_eof_suppresses_at(
+                parser.full_text().inner(),
+                parser.current().span.start,
+            )))
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -586,6 +595,7 @@ where
     };
 
     let mut should_break = matches!(last.token, Token::ParagraphBreak | Token::InputEnd);
+    let before_scored_alias_pos = parser.current().span.start;
     if parser.settings().layout.legacy()
         && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
         && super::list::absorb_wikidot_scored_alias_line(
@@ -597,6 +607,12 @@ where
             false,
         )?
     {
+        degrade_wikidot_deflist_post_hr_tail(
+            parser.full_text().inner(),
+            before_scored_alias_pos,
+            parser.current().span.start,
+            &mut value_elements,
+        );
         should_break = true;
     }
     let mut consumed_trailing_scored_anchor_close = false;
@@ -2173,6 +2189,110 @@ fn enable_test_logging() {
         let _ = log::set_logger(&TEST_LOGGER);
         log::set_max_level(log::LevelFilter::Trace);
     });
+}
+
+#[inline(never)]
+fn wikidot_deflist_scored_anchor_hr_eof_suppresses_at(source: &str, pos: usize) -> bool {
+    let Some(rest) = source.get(pos..) else {
+        return false;
+    };
+    let mut lines = rest.split('\n').map(|line| line.trim_end_matches('\r'));
+    let Some(_def_line) = lines.next() else {
+        return false;
+    };
+    let Some(open_line) = lines.next() else {
+        return false;
+    };
+    let open_bytes = open_line.as_bytes();
+    if open_bytes.len() < 5
+        || !open_bytes[..4].eq_ignore_ascii_case(b"[[a_")
+        || !matches!(open_bytes[4], b' ' | b'\t' | b']')
+    {
+        return false;
+    }
+    let Some(hr_line) = lines.next() else {
+        return false;
+    };
+    let hr_trimmed = hr_line.trim();
+    if hr_trimmed.len() < 4 || !hr_trimmed.bytes().all(|b| b == b'-') {
+        return false;
+    }
+    let Some(close_line) = lines.next() else {
+        return false;
+    };
+    if !close_line.trim().eq_ignore_ascii_case("[[/a]]") {
+        return false;
+    }
+    lines.all(|line| line.trim().is_empty())
+}
+
+#[inline(never)]
+fn degrade_wikidot_deflist_post_hr_tail<'t>(
+    source: &'t str,
+    start: usize,
+    end: usize,
+    value_elements: &mut Vec<Element<'t>>,
+) {
+    if value_elements.len() < 2
+        || !matches!(
+            value_elements[value_elements.len() - 2],
+            Element::HorizontalRule
+        )
+        || !matches!(
+            value_elements.last(),
+            Some(
+                Element::DefinitionList(_)
+                    | Element::List {
+                        wikidot_explicit_block: false,
+                        ..
+                    }
+            )
+        )
+    {
+        return;
+    }
+    let Some(slice) = source.get(start..end) else {
+        return;
+    };
+    let lower = slice.to_ascii_lowercase();
+    let Some(close_idx) = lower.rfind("[[/a]]") else {
+        return;
+    };
+    let tail = slice[close_idx + 6..].trim_matches(['\r', '\n']);
+    if tail.is_empty() || tail.contains('\n') {
+        return;
+    }
+    value_elements.pop();
+    value_elements.push(Element::Text(std::borrow::Cow::Borrowed(tail)));
+}
+
+fn wikidot_heading_scored_anchor_close_suppresses_at(source: &str, pos: usize) -> bool {
+    let prefix = source.get(..pos).unwrap_or("");
+    let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
+    let trimmed_bytes = trimmed.as_bytes();
+    if trimmed_bytes.len() < 6
+        || !trimmed_bytes[trimmed_bytes.len() - 6..].eq_ignore_ascii_case(b"[[/a]]")
+    {
+        return false;
+    }
+    let before_close = &trimmed[..trimmed.len() - 6];
+    let lower = before_close.to_ascii_lowercase();
+    let Some(open_pos) = lower.rfind("[[a_") else {
+        return false;
+    };
+    let before_open = &before_close[..open_pos];
+    let line_start = before_open.rfind('\n').map_or(0, |idx| idx + 1);
+    let open_line = &before_open[line_start..];
+    if open_line.starts_with('+') {
+        return true;
+    }
+    if open_line.trim().is_empty() && line_start > 0 {
+        let prev = before_open[..line_start].trim_end_matches(['\r', '\n']);
+        let prev_start = prev.rfind('\n').map_or(0, |idx| idx + 1);
+        let prev_line = &prev[prev_start..];
+        return prev_line.starts_with('+') && prev_line.trim_end().ends_with('\\');
+    }
+    false
 }
 
 #[cfg(test)]

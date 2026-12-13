@@ -2450,7 +2450,7 @@ fn try_consume_fn<'r, 't>(
                     .all(|element| quote_residue_text(element, true)),
                 _ => false,
             };
-        let row = NativeQuoteRow {
+        let mut row = NativeQuoteRow {
             elements,
             paragraph_safe,
             paragraph_split,
@@ -2479,6 +2479,24 @@ fn try_consume_fn<'r, 't>(
         } else {
             if first_row_depth.is_none() {
                 first_row_depth = Some(depth);
+            }
+            if parser.settings().layout.legacy()
+                && depth >= 2
+                && parser
+                    .full_text()
+                    .inner()
+                    .get(content_start..parser.current().span.start)
+                    .is_some_and(|raw| raw.to_ascii_lowercase().contains("[[a_"))
+                && let Some(pos) = row.elements.iter().position(|el| {
+                    matches!(el, Element::Partial(PartialElement::InlineAnchorOpen(..)))
+                })
+                && pos > 0
+                && !matches!(
+                    &row.elements[pos - 1],
+                    Element::Text(t) if t.ends_with([' ', '\t'])
+                )
+            {
+                row.elements.insert(pos, text!(" "));
             }
             depths.push((depth - 1, (), row));
             if let Some(close_depth) = shallower_list_close_break_depth {
@@ -7206,6 +7224,10 @@ mod tests {
         assert_eq!(
             render(">> [[ul]]\n>> [[li]]x\n> [[/li]]\n[[/ul]]\nafter"),
             "<blockquote><blockquote><ul>\n<li>x</li>\n</ul></blockquote></blockquote>\nafter",
+        );
+        assert_eq!(
+            render(">> a\\\n[[a_ href=\"https://example.com\"]]\nb\n[[/a]]"),
+            "<blockquote><blockquote>a <a href=\"https://example.com\"></a></blockquote></blockquote><a href=\"https://example.com\">b</a>",
         );
     }
 }

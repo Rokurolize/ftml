@@ -5472,6 +5472,33 @@ fn lower_root_sequence<'t>(
             && active
                 .iter_active_rev()
                 .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
+        let pending_closes_scored_anchor_after_blockquote =
+            matches!(
+                output.last(),
+                Some(Element::Container(container))
+                    if container.ctype() == ContainerType::Blockquote
+            ) && pending.iter().any(|el| {
+                matches!(
+                    el,
+                    Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                        if attrs.get().contains_key("data-ftml-score-anchor")
+                )
+            }) && pending.iter().any(|el| {
+                matches!(el, Element::Partial(PartialElement::InlineAnchorClose(_)))
+            });
+        let pending_closes_scored_anchor_after_footnote = matches!(
+            output.as_slice(),
+            [.., Element::Anchor { .. }, Element::FootnoteBlock { .. }]
+        ) && pending.iter().all(|el| {
+            matches!(
+                el,
+                Element::LineBreak
+                    | Element::LineBreaks(_)
+                    | Element::Partial(PartialElement::InlineAnchorClose(_))
+            ) || matches!(el, Element::Text(text) if text.trim().is_empty())
+        }) && pending.iter().any(
+            |el| matches!(el, Element::Partial(PartialElement::InlineAnchorClose(_))),
+        );
         let pending_flush = flush_root_pending(
             &mut output,
             &mut paragraph_group,
@@ -5489,10 +5516,13 @@ fn lower_root_sequence<'t>(
         let loose_split_paragraph = pending_flush.loose_split_paragraph;
         if pending_flush.flushed {
             previous_scored_close = false;
-            bare_scored_span_close_after_list = pending_closes_scored_span_after_list
+            bare_scored_span_close_after_list = (pending_closes_scored_span_after_list
                 && !active
                     .iter_active_rev()
-                    .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
+                    .any(|scope| scope.kind == ScopeKind::Span && scope.scored))
+                || ((pending_closes_scored_anchor_after_blockquote
+                    || pending_closes_scored_anchor_after_footnote)
+                    && !active.has_anchor_scope());
             if pending_has_visible_size_content {
                 active.advance_size_empty_raw_unit();
             }
@@ -5971,6 +6001,13 @@ fn lower_root_sequence<'t>(
                     Some(Element::Container(container))
                         if container.ctype() == ContainerType::Div
                 );
+            let scored_anchor_follows_heading = effects.scored_anchor_opened_at_start
+                && paragraph_group.is_none()
+                && matches!(
+                    output.last(),
+                    Some(Element::Container(container))
+                        if matches!(container.ctype(), ContainerType::Header(_))
+                );
             let scored_anchor_follows_footnote_block_ws_break = effects
                 .scored_anchor_opened_at_start
                 && paragraph_group.is_none()
@@ -6023,6 +6060,7 @@ fn lower_root_sequence<'t>(
                         && !scored_close_at_start_bare
                         && !scored_span_follows_horizontal_rule
                         && !scored_span_follows_div
+                        && !scored_anchor_follows_heading
                         && !scored_anchor_follows_footnote_block
                         && !empty_footnote_tail_bare
                         && !collapsible_heading_tail
@@ -6244,6 +6282,36 @@ fn lower_root_sequence<'t>(
         active.heading.in_reopen_heading_image = previous_in_reopen_image;
         if is_explicit_block_list {
             fold_scope_break_unit(&mut output, &mut sequence);
+        }
+        if matches!(
+            output.last(),
+            Some(
+                Element::DefinitionList(_)
+                    | Element::List {
+                        wikidot_explicit_block: false,
+                        ..
+                    }
+            )
+        ) && scope_before.is_some_and(|pos| {
+            active.scopes[pos].kind == ScopeKind::Anchor && active.scopes[pos].scored
+        }) && sequence.len() == 1
+            && matches!(
+                &sequence[0],
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Blockquote
+                        && matches!(
+                            container.elements(),
+                            [
+                                Element::Anchor { elements, .. },
+                                Element::Container(paragraph),
+                            ] if elements.is_empty()
+                                && paragraph.ctype() == ContainerType::Paragraph
+                        )
+            )
+            && let Element::Container(mut container) = sequence.pop().unwrap()
+        {
+            let paragraph = container.elements_mut().pop().unwrap();
+            sequence.push(paragraph);
         }
         record_loose_scope_block(active, block_kind.0, block_kind.1);
         let scope_continues =
@@ -9016,6 +9084,9 @@ fn lower_sequence<'t>(
                 active.apply_subtree_istack(&mut element);
             }
             if active.has_anchor_scope() && wikidot_inline_closes_anchor(&element) {
+                let closed_scored_anchor = active
+                    .anchor_position()
+                    .is_some_and(|position| active.scope_is_scored(position));
                 let closed = wikidot_close_anchor_scope(
                     &mut output,
                     &mut run,
@@ -9023,6 +9094,9 @@ fn lower_sequence<'t>(
                     &mut last_run_outer_scope,
                     false,
                 );
+                if closed && closed_scored_anchor {
+                    active.nested_scored_anchor_closers += 1;
+                }
                 if closed && let Element::Footnote(reference) = &mut element {
                     reference.broke_anchor = true;
                 }
@@ -15360,6 +15434,16 @@ fn form_wikidot_frame_paragraphs<'t>(children: &mut Vec<Element<'t>>) {
     if !qualifies {
         return;
     }
+    if matches!(
+        children.get(stretch_end),
+        Some(Element::Container(container))
+            if matches!(container.ctype(), ContainerType::Header(_))
+    ) && matches!(
+        children[..stretch_end],
+        [.., Element::LineBreak, Element::LineBreak] | [.., Element::LineBreaks(_)]
+    ) {
+        return;
+    }
     fn flush<'t>(run: &mut Vec<Element<'t>>, out: &mut Vec<Element<'t>>) {
         if run.iter().all(is_break) {
             out.append(run);
@@ -17966,6 +18050,54 @@ para",
         assert_eq!(
             render_wikidot("> a\\\n[[a_ href=\"https://example.com\"]]\n> b\n[[/a]]"),
             "<blockquote><p>a<a href=\"https://example.com\">b</a></p></blockquote>",
+        );
+    }
+
+    #[test]
+    fn wikidot_wave192_slot4_parity_sweep6() {
+        assert_eq!(
+            render_wikidot("[[div]]\nP _\n+* H1\n[[/div]]"),
+            "<div>P<br />\n<br />\n<h1><span>H1</span></h1></div>",
+        );
+        assert_eq!(
+            render_wikidot("[[note]]\nP _\n+* H1\n[[/note]]"),
+            "<div class=\"wiki-note\">P<br />\n<br />\n<h1><span>H1</span></h1></div>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[div]]\nx\n[[/div]]\\\n----\n\n[[a_ href=\"https://example.com\"]]\n[!-- c --] [[button edit text=\"e\"]]\n[[/a]]"
+            ),
+            "<div><p>x</p></div>\n&#8212;&#8212;<a href=\"https://example.com\"></a><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">e</a>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "+* Head A\\\n[[a_ href=\"https://example.com\"]]\nbody\n[[/a]]\n\n: t1 : d1\n: t2 : d2"
+            ),
+            "<h1><span>Head A<a href=\"https://example.com\"></a></span></h1><span>body: t1 : d1<br /></span><dl>\n<dt><span>t2</span></dt>\n<dd><span>d2</span></dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                ": t1 : d1\n[[a_ href=\"https://example.com\"]]\n----\n[[/a]]"
+            ),
+            ": t1 : d1<a href=\"https://example.com\"></a><hr>",
+        );
+        assert_eq!(
+            render_wikidot(
+                ": t1 : d1\n[[a_ href=\"https://example.com\"]]\n----\n[[/a]]\n: t2 : d2"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>d1<a href=\"https://example.com\"></a><hr>: t2 : d2</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                ": t1 : d1\n[[a_ href=\"https://example.com\"]]\n----\n[[/a]]\n\n* li1"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>d1<a href=\"https://example.com\"></a><hr>* li1</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "> q1\n[[a_ href=\"https://example.com\"]]\nplain\n[[/a]]\n\nend"
+            ),
+            "<blockquote><p>q1</p></blockquote><a href=\"https://example.com\">plain</a>end",
         );
     }
 }

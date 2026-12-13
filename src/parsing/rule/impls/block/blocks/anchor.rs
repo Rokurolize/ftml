@@ -873,7 +873,7 @@ fn wikidot_span_contains_named_block_opener(span: &str, names: &[&str]) -> bool 
     let mut pos = 0usize;
     while let Some(rel) = span[pos..].find("[[") {
         let after = &span[pos + rel + 2..];
-        let lower_len = after.len().min(16);
+        let lower_len = after.floor_char_boundary(after.len().min(16));
         let head = after[..lower_len].to_ascii_lowercase();
         for &name in names {
             if let Some(rest) = head.strip_prefix(name)
@@ -1536,7 +1536,10 @@ fn wikidot_immediately_follows_scored_anchor_close(before: &str) -> bool {
     let Some(close_start) = before.len().checked_sub(6) else {
         return false;
     };
-    if !before[close_start..].eq_ignore_ascii_case("[[/a]]") {
+    if !before
+        .get(close_start..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/a]]"))
+    {
         return false;
     }
     let Some(open_pos) = before[..close_start].rfind("[[") else {
@@ -1595,12 +1598,13 @@ fn wikidot_scored_anchor_followed_by_bare_block(source: &str, body_start: usize)
     }
     let trimmed = line.trim_start_matches([' ', '\t']);
     let starts_tag = |tag: &str| {
-        trimmed.len() > tag.len()
-            && trimmed[..tag.len()].eq_ignore_ascii_case(tag)
-            && matches!(
-                trimmed.as_bytes()[tag.len()],
-                b' ' | b'\t' | b']' | b'\r' | b'\n'
-            )
+        trimmed
+            .get(..tag.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(tag))
+            && trimmed
+                .as_bytes()
+                .get(tag.len())
+                .is_some_and(|&b| matches!(b, b' ' | b'\t' | b']' | b'\r' | b'\n'))
     };
     let starts_standalone_block_head = |tag: &str| {
         starts_tag(tag)
@@ -1630,7 +1634,7 @@ fn wikidot_line_starts_block(after_nl: &str) -> bool {
         return false;
     }
     let inner = trimmed[2..].strip_prefix('/').unwrap_or(&trimmed[2..]);
-    let lower_len = inner.len().min(16);
+    let lower_len = inner.floor_char_boundary(inner.len().min(16));
     let head = inner[..lower_len].to_ascii_lowercase();
     for name in [
         "div",
@@ -1872,10 +1876,12 @@ fn is_wikidot_single_note_block_body(body: &str) -> bool {
     let Some(close_start) = after_nl.len().checked_sub(9) else {
         return false;
     };
-    after_nl[close_start..].eq_ignore_ascii_case("[[/note]]")
-        && !after_nl[..close_start]
-            .to_ascii_lowercase()
-            .contains("[[/note]]")
+    after_nl
+        .get(close_start..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/note]]"))
+        && after_nl
+            .get(..close_start)
+            .is_some_and(|head| !head.to_ascii_lowercase().contains("[[/note]]"))
 }
 
 fn wikidot_starts_with_scored_anchor_or_span(text: &str) -> bool {
@@ -5859,6 +5865,42 @@ mod tests {
 
         for &(name, input, expected) in cases {
             assert_eq!(render(input), expected, "case: {name}");
+        }
+    }
+
+    #[test]
+    fn utf8_multibyte_anchor_helpers_do_not_panic() {
+        assert!(!super::wikidot_span_contains_named_block_opener(
+            "[[ああああああ]]",
+            &["div", "note"]
+        ));
+        assert!(!super::wikidot_immediately_follows_scored_anchor_close(
+            "あいうx"
+        ));
+        assert!(!super::wikidot_immediately_follows_scored_anchor_close(
+            "😀😀x"
+        ));
+        assert!(!super::wikidot_scored_anchor_followed_by_bare_block(
+            "[[a_ href=\"#x\"]]link[[/a]]\nあいうえお",
+            16
+        ));
+        assert!(!super::wikidot_line_starts_block("[[ああああああ]]"));
+        assert!(!super::is_wikidot_single_note_block_body(
+            "[[note]]\nあいうえx"
+        ));
+
+        let inputs = [
+            "あいうx[[a_ href=\"#x\"]]リンク[[/a]]\nあいうえお",
+            "[[a_ href=\"#x\"]]\n[[note]]\nあいうえx\n[[/a]]",
+            "[[a_ href=\"#x\"]]リンク[[/a]]\n[[ああああああ]]",
+            "😀😀x[[a_ href=\"#x\"]]😀😀[[/a]]\n😀😀😀",
+        ];
+        for input in inputs {
+            let html = render(input);
+            assert!(
+                !html.is_empty(),
+                "expected non-empty HTML for UTF-8 input: {input}"
+            );
         }
     }
 }

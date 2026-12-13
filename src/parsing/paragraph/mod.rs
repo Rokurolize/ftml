@@ -2119,11 +2119,11 @@ fn wikidot_note_head_eaten_by_scored_anchor(source: &str, opener_start: usize) -
     else {
         return false;
     };
-    let Some(prefix) = after_nl.get(..5) else {
+    let Some(prefix) = after_nl.get(..4) else {
         return false;
     };
-    if !prefix[..4].eq_ignore_ascii_case("[[a_")
-        || !matches!(prefix.as_bytes()[4], b']' | b' ' | b'\t')
+    if !prefix.eq_ignore_ascii_case("[[a_")
+        || !matches!(after_nl.as_bytes().get(4), Some(b']' | b' ' | b'\t'))
     {
         return false;
     }
@@ -2131,13 +2131,11 @@ fn wikidot_note_head_eaten_by_scored_anchor(source: &str, opener_start: usize) -
 }
 
 fn wikidot_scored_explicit_list_span_end(text: &str) -> Option<usize> {
-    let head = text.get(..6)?;
-    if !(head[..5].eq_ignore_ascii_case("[[ul_")
-        || head[..5].eq_ignore_ascii_case("[[ol_"))
-    {
+    let head = text.get(..5)?;
+    if !(head.eq_ignore_ascii_case("[[ul_") || head.eq_ignore_ascii_case("[[ol_")) {
         return None;
     }
-    if !matches!(head.as_bytes()[5], b']' | b' ' | b'\t') {
+    if !matches!(text.as_bytes().get(5), Some(b']' | b' ' | b'\t')) {
         return None;
     }
     let lower = text.to_ascii_lowercase();
@@ -4029,5 +4027,23 @@ mod tests {
             };
             assert_eq!(actual, expected, "{name}");
         }
+    }
+
+    #[test]
+    fn utf8_multibyte_paragraph_helpers_do_not_panic() {
+        // Byte 5 is a char boundary ("aaあ" = 2 + 3 bytes), while byte 4 is mid-char.
+        assert!(!wikidot_note_head_eaten_by_scored_anchor(
+            "[[note]]\naaあ",
+            0
+        ));
+        assert!(!wikidot_note_head_eaten_by_scored_anchor(
+            "[[note]]\na😀",
+            0
+        ));
+        // Byte 6 is a char boundary ("aaaあ" = 3 + 3 bytes), while byte 5 is mid-char.
+        assert!(wikidot_scored_explicit_list_span_end("aaaあ").is_none());
+        assert!(wikidot_scored_explicit_list_span_end("aa😀").is_none());
+        let html = render_wikidot("[[note]]\naaあ\n[[/note]]\n\naaaあ");
+        assert!(html.contains("aaあ"));
     }
 }

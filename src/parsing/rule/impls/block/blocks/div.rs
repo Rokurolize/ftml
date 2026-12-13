@@ -3640,8 +3640,9 @@ where
             Token::LeftBlock => {
                 let start = scan.current().span.start;
                 let tail = &scan.full_text().inner()[start..];
-                if tail.len() >= 6
-                    && tail[..6].eq_ignore_ascii_case("[[div_")
+                if tail
+                    .get(..6)
+                    .is_some_and(|head| head.eq_ignore_ascii_case("[[div_"))
                     && tail.as_bytes().get(6).is_some_and(|byte| {
                         matches!(byte, b']' | b' ' | b'\t' | b'\r' | b'\n')
                     })
@@ -5703,6 +5704,19 @@ W9-COMBO hidden text
         ];
         for (id, input, expected) in parity_cases {
             assert_eq!(render_wikidot(input), *expected, "refcorr213 case {id}");
+        }
+    }
+
+    #[test]
+    fn utf8_multibyte_scored_div_scan_does_not_panic() {
+        // "[[aaあ]]" has byte 6 inside 'あ' (bytes 4..7).
+        let inputs = [
+            "[[div_]]\n[[aaあ]]\n[[/div]]",
+            "[[div_]]\n[[a😀]]\n[[/div]]",
+        ];
+        for input in inputs {
+            let html = render_wikidot(input);
+            assert!(html.contains("<div>"), "expected div render for: {input}");
         }
     }
 }

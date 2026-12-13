@@ -194,10 +194,14 @@ fn parse_fn<'r, 't>(
     let legacy_own_line = parser.settings().layout.legacy()
         && opener_start > 0
         && source[..opener_start].ends_with('\n');
+    let after_continued_line =
+        legacy_own_line && source[..opener_start].ends_with("\u{001f}\n");
     let inline_boundary = legacy_own_line
         && !html.is_empty()
         && (wikidot_html_contains_non_iftags_closer(&html)
-            || wikidot_preceding_line_opens_inline_scope(source, opener_start));
+            || wikidot_preceding_line_opens_inline_scope(source, opener_start)
+            || parser.wikidot_break_join_head(opener_start)
+            || after_continued_line);
     if inline_boundary {
         attributes.insert_raw(
             Cow::Borrowed(crate::tree::WIKIDOT_HTML_LINE_BOUNDARY_MARKER),
@@ -242,6 +246,16 @@ fn parse_fn<'r, 't>(
         if source[..opener_start].ends_with('\n')
             && (inline_boundary || (html.is_empty() && prev_line_ends_footnote))
         {
+            if parser.wikidot_break_join_head(opener_start) || after_continued_line {
+                return success_elements_with_paragraph_safety(
+                    true,
+                    vec![
+                        Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()),
+                        element,
+                    ],
+                    Vec::new(),
+                );
+            }
             return success_elements_with_paragraph_safety(
                 true,
                 vec![Element::LineBreak, element],
@@ -1140,5 +1154,30 @@ mod tests {
         );
         let ctrl = render("[[div]]\n[[html]][[/div]][[/html]]");
         assert!(ctrl.starts_with("<p>[[div]]<br />\n<iframe "), "{ctrl}");
+    }
+
+    #[test]
+    fn wikidot_html_block_after_line_continuation_and_underscore_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokens = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+        let cont = render("foo \\\n[[html]]\n<b>h</b>\n[[/html]]");
+        assert!(
+            cont.starts_with("<p>foo<br />\n<iframe "),
+            "line continuation before [[html]] keeps single <br /> in paragraph: {cont}"
+        );
+        let und = render("foo _\n[[html]]\n<b>h</b>\n[[/html]]");
+        assert!(
+            und.starts_with("<p>foo<br />\n<br />\n<iframe "),
+            "underscore break before [[html]] emits double <br /> in paragraph: {und}"
+        );
     }
 }

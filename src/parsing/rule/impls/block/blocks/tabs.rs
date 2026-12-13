@@ -833,12 +833,7 @@ fn parse_tabview<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    if parser.settings().layout.legacy() && opener_start >= 3 && {
-        let bytes = parser.full_text().inner().as_bytes();
-        bytes[opener_start - 1] == b'\n'
-            && bytes[opener_start - 2] == b'_'
-            && matches!(bytes[opener_start - 3], b' ' | b'\t')
-    } {
+    if parser.settings().layout.legacy() && parser.wikidot_break_join_head(opener_start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -3706,6 +3701,41 @@ mod tests {
         assert!(
             !html.contains("yui-navset") && html.contains("[[tabview]]"),
             "tabview after underscore line break must remain literal: {html}"
+        );
+
+        let mut heading_src = "+* Hidden \\
+~~~~> _
+[[tabview]]
+[[tab T]]
+body
+[[/tab]]
+[[/tabview]]"
+            .to_owned();
+        crate::preprocess_for_layout(&mut heading_src, settings.layout);
+        let tokens = crate::tokenize(&heading_src);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let heading_html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            heading_html.contains("yui-navset"),
+            "tabview after heading ending with trailing underscore must parse: {heading_html}"
+        );
+
+        let mut math_src = "[[math]]
+a+b
+[[/math]] _
+[[tabview]]
+[[tab T]]
+body
+[[/tab]]
+[[/tabview]]"
+            .to_owned();
+        crate::preprocess_for_layout(&mut math_src, settings.layout);
+        let tokens = crate::tokenize(&math_src);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let math_html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            math_html.contains("yui-navset"),
+            "tabview after math closer + space + underscore must parse: {math_html}"
         );
     }
 }

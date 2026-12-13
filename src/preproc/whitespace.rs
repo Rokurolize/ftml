@@ -2938,6 +2938,25 @@ fn wikidot_angle_raw_continuation_barriers(source: &str) -> Vec<usize> {
     barriers
 }
 
+fn buffer_current_line_is_wikidot_heading(buffer: &str) -> bool {
+    let line_start = buffer.rfind('\n').map_or(0, |idx| idx + 1);
+    let line = &buffer[line_start..];
+    let pluses = line.bytes().take_while(|&b| b == b'+').count();
+    if !(1..=6).contains(&pluses) {
+        return false;
+    }
+    let rest = &line[pluses..];
+    let rest = rest.strip_prefix('*').unwrap_or(rest);
+    rest.starts_with([' ', '\t'])
+}
+
+fn buffer_current_line_is_wikidot_block_closer(buffer: &str, closer: &str) -> bool {
+    let line_start = buffer.rfind('\n').map_or(0, |idx| idx + 1);
+    buffer[line_start..]
+        .trim_matches([' ', '\t'])
+        .eq_ignore_ascii_case(closer)
+}
+
 fn join_continued_lines(
     text: &mut String,
     buffer: &mut String,
@@ -3070,8 +3089,9 @@ fn join_continued_lines(
             let continued_code_opener = code_ranges
                 .get(code_range_index)
                 .is_some_and(|range| range.start == index + 1);
-            let continued_div_opener =
-                wikidot_compatibility && wikidot_continued_div_opener(&text[index + 1..]);
+            let continued_div_opener = wikidot_compatibility
+                && !buffer_current_line_is_wikidot_heading(buffer)
+                && wikidot_continued_div_opener(&text[index + 1..]);
             if wikidot_compatibility
                 && wikidot_continuation_before_double_at_close(text, index)
             {
@@ -3116,7 +3136,9 @@ fn join_continued_lines(
             {
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));
-                buffer.push('\u{001f}');
+                if !buffer_current_line_is_wikidot_heading(buffer) {
+                    buffer.push('\u{001f}');
+                }
                 buffer.push(character);
             } else if wikidot_compatibility
                 && (wikidot_continued_literal_block_opener(&text[index + 1..])
@@ -3127,6 +3149,11 @@ fn join_continued_lines(
             {
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));
+                if continued_code_opener
+                    && buffer_current_line_is_wikidot_block_closer(buffer, "[[/math]]")
+                {
+                    buffer.push('\u{001f}');
+                }
                 buffer.push(character);
             } else {
                 let removed = buffer.pop();
@@ -4326,5 +4353,49 @@ fn wikidot_continuation_before_footnote_and_non_nesting_math() {
     assert!(
         math_out.contains("\\begin{align} x [[/math]]\\ [[math]] y \\end{align}"),
         "continued math blocks must not nest: {math_out}"
+    );
+}
+
+#[test]
+fn wikidot_heading_continuation_before_div_and_html_and_math_before_code() {
+    let render = |source: &str| {
+        use crate::render::Render;
+        let mut text = source.to_string();
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokens = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body
+    };
+    assert_eq!(
+        render("+* Head 1\\\n[[div_]]\nbody\n[[/div]]\n\nafter"),
+        "<h1><span>Head 1[[div_]]</span></h1><p>body<br />\n[[/div]]</p><p>after</p>"
+    );
+    assert_eq!(
+        render("++* Subhead\\\n[[div class=\"x\"]]\nbody\n[[/div]]"),
+        "<h2><span>Subhead[[div class=&quot;x&quot;]]</span></h2><p>body<br />\n[[/div]]</p>"
+    );
+    assert_eq!(
+        render("+* Head 1 \\\n[[div_]]\nbody\n[[/div]]"),
+        "<h1><span>Head 1 [[div_]]</span></h1><p>body<br />\n[[/div]]</p>"
+    );
+    let html_after_head = render("+ Head\\\n[[html]]\n<b>x</b>\n[[/html]]");
+    assert!(
+        html_after_head.contains("</h1>\n<p><iframe ")
+            || html_after_head.contains("</h1><p><iframe "),
+        "heading continuation before html block should not insert leading <br />: {html_after_head}"
+    );
+    let math_before_code =
+        render("[[math e1]]\nx^2\n[[/math]]\\\n[[code]]\ncode\n[[/code]]");
+    assert!(
+        math_before_code.contains("<p>[[math e1]]<br />\nx^2<br />\n[[/math]]</p>")
+            && math_before_code.contains("<div class=\"code\">"),
+        "math closer continued into code block should keep math literal: {math_before_code}"
     );
 }

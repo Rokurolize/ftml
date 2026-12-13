@@ -130,8 +130,14 @@ fn try_consume_fn<'r, 't>(
         }
     }
 
+    let consumed_block_space_before_pre_break = parser.settings().layout.legacy()
+        && after_consumed_block_space
+        && !paragraph_break
+        && pre_break_line_rule_at_current(parser);
+
     if parser.settings().layout.legacy()
         && ((paragraph_break && !wikidot_paragraph_break_followed_by_block(parser))
+            || consumed_block_space_before_pre_break
             || matches!(
                 strip_outcome,
                 QuotePrefixStrip::ReachedEnd | QuotePrefixStrip::BeforeUnwrappedPreBreak
@@ -926,6 +932,26 @@ mod tests {
             blank
                 .starts_with("<p>a<br /></p><div class=\"image-container aligncenter\">"),
             "blank line after underscore break before aligned image emits single <br />: {blank}"
+        );
+    }
+
+    #[test]
+    fn wikidot_toc_and_footnoteblock_underscore_before_pre_break_blocks() {
+        let toc_head = render("[[f>toc]] _\n+ Head");
+        assert!(
+            toc_head.contains("</div><br />\n<br />\n<h1"),
+            "f>toc underscore break before heading should emit two breaks: {toc_head}"
+        );
+        let toc_hr = render("[[toc]] _\n----");
+        assert!(
+            toc_hr.contains("</table><br />\n<br />\n<hr"),
+            "toc underscore break before hr should emit two breaks: {toc_hr}"
+        );
+        let fb_head =
+            render("a[[footnote]]f[[/footnote]]\n\n[[footnoteblock]] _\n+ Head");
+        assert!(
+            fb_head.contains("</div><br />\n<br />\n<br />\n<h1"),
+            "footnoteblock underscore break before heading should emit three breaks: {fb_head}"
         );
     }
 }

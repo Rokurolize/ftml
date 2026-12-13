@@ -248,9 +248,9 @@ where
 
     pub fn push_str(&mut self, s: &str) {
         use crate::preproc::typography::{
-            WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_LITERAL_EM_DASH_SENTINEL,
-            WIKIDOT_RIGHT_GUILLEMET_SENTINEL, WIKIDOT_STRIPPED_FFFD_SENTINEL,
-            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+            WIKIDOT_STRIPPED_FFFD_SENTINEL, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+            wikidot_literal_typography_from_sentinel,
         };
 
         if self.invisible() {
@@ -258,21 +258,24 @@ where
             for _ in 0..chars {
                 self.output.push(' ');
             }
-        } else if s.contains([
-            WIKIDOT_LEFT_GUILLEMET_SENTINEL,
-            WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
-            WIKIDOT_LITERAL_EM_DASH_SENTINEL,
-            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-            WIKIDOT_STRIPPED_FFFD_SENTINEL,
-        ]) {
+        } else if s.chars().any(|ch| {
+            matches!(
+                ch,
+                WIKIDOT_LEFT_GUILLEMET_SENTINEL
+                    | WIKIDOT_RIGHT_GUILLEMET_SENTINEL
+                    | WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL
+                    | WIKIDOT_STRIPPED_FFFD_SENTINEL
+            ) || wikidot_literal_typography_from_sentinel(ch).is_some()
+        }) {
             for ch in s.chars() {
                 match ch {
                     WIKIDOT_LEFT_GUILLEMET_SENTINEL => self.output.push('«'),
                     WIKIDOT_RIGHT_GUILLEMET_SENTINEL => self.output.push('»'),
-                    WIKIDOT_LITERAL_EM_DASH_SENTINEL => self.output.push('—'),
                     WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => self.output.push('\u{a0}'),
                     WIKIDOT_STRIPPED_FFFD_SENTINEL => {}
-                    _ => self.output.push(ch),
+                    _ => self
+                        .output
+                        .push(wikidot_literal_typography_from_sentinel(ch).unwrap_or(ch)),
                 }
             }
         } else {

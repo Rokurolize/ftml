@@ -19,9 +19,12 @@
  */
 
 use crate::preproc::typography::{
-    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_LITERAL_BDQUO_SENTINEL,
+    WIKIDOT_LITERAL_ELLIPSIS_SENTINEL, WIKIDOT_LITERAL_EM_DASH_SENTINEL,
+    WIKIDOT_LITERAL_LDQUO_SENTINEL, WIKIDOT_LITERAL_LSQUO_SENTINEL,
+    WIKIDOT_LITERAL_RDQUO_SENTINEL, WIKIDOT_LITERAL_RSQUO_SENTINEL,
     WIKIDOT_RIGHT_GUILLEMET_SENTINEL, WIKIDOT_STRIPPED_FFFD_SENTINEL,
-    WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+    WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, restore_wikidot_literal_typography_sentinels,
 };
 
 pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
@@ -51,15 +54,16 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
     if start < s.len() {
         buffer.push_str(&s[start..]);
     }
-    if buffer[buffer_start..].contains([
-        '\u{a0}',
-        WIKIDOT_LITERAL_EM_DASH_SENTINEL,
-        WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-        WIKIDOT_STRIPPED_FFFD_SENTINEL,
-    ]) {
-        let escaped = buffer[buffer_start..]
+    let restored = restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..]);
+    if matches!(restored, std::borrow::Cow::Owned(_))
+        || restored.contains([
+            '\u{a0}',
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+            WIKIDOT_STRIPPED_FFFD_SENTINEL,
+        ])
+    {
+        let escaped = restored
             .replace('\u{a0}', "&nbsp;")
-            .replace(WIKIDOT_LITERAL_EM_DASH_SENTINEL, "\u{2014}")
             .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
             .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
         buffer.truncate(buffer_start);
@@ -92,15 +96,16 @@ pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
     if start < s.len() {
         buffer.push_str(&s[start..]);
     }
-    if buffer[buffer_start..].contains([
-        '\u{a0}',
-        WIKIDOT_LITERAL_EM_DASH_SENTINEL,
-        WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-        WIKIDOT_STRIPPED_FFFD_SENTINEL,
-    ]) {
-        let escaped = buffer[buffer_start..]
+    let restored = restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..]);
+    if matches!(restored, std::borrow::Cow::Owned(_))
+        || restored.contains([
+            '\u{a0}',
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+            WIKIDOT_STRIPPED_FFFD_SENTINEL,
+        ])
+    {
+        let escaped = restored
             .replace('\u{a0}', "&nbsp;")
-            .replace(WIKIDOT_LITERAL_EM_DASH_SENTINEL, "\u{2014}")
             .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
             .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
         buffer.truncate(buffer_start);
@@ -118,6 +123,7 @@ fn escape_with_apostrophe_mode(
     apostrophe: &'static str,
     preserve_nul: bool,
 ) {
+    let buffer_start = buffer.len();
     let mut start = 0;
 
     for (index, byte) in s.bytes().enumerate() {
@@ -141,6 +147,12 @@ fn escape_with_apostrophe_mode(
 
     if start < s.len() {
         buffer.push_str(&s[start..]);
+    }
+    if let std::borrow::Cow::Owned(restored) =
+        restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
+    {
+        buffer.truncate(buffer_start);
+        buffer.push_str(&restored);
     }
 }
 
@@ -177,6 +189,12 @@ fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: 
             WIKIDOT_LEFT_GUILLEMET_SENTINEL => "&#171;",
             WIKIDOT_RIGHT_GUILLEMET_SENTINEL => "&#187;",
             WIKIDOT_LITERAL_EM_DASH_SENTINEL => "\u{2014}",
+            WIKIDOT_LITERAL_LSQUO_SENTINEL => "\u{2018}",
+            WIKIDOT_LITERAL_RSQUO_SENTINEL => "\u{2019}",
+            WIKIDOT_LITERAL_LDQUO_SENTINEL => "\u{201c}",
+            WIKIDOT_LITERAL_RDQUO_SENTINEL => "\u{201d}",
+            WIKIDOT_LITERAL_BDQUO_SENTINEL => "\u{201e}",
+            WIKIDOT_LITERAL_ELLIPSIS_SENTINEL => "\u{2026}",
             WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => "&#160;",
             WIKIDOT_STRIPPED_FFFD_SENTINEL => "",
             '\u{a0}' => "&nbsp;",
@@ -207,12 +225,10 @@ pub fn escape_wikidot_attribute(buffer: &mut String, s: &str) {
     let buffer_start = buffer.len();
     escape_with_apostrophe(buffer, s, "'");
     if buffer[buffer_start..].contains([
-        WIKIDOT_LITERAL_EM_DASH_SENTINEL,
         WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
         WIKIDOT_STRIPPED_FFFD_SENTINEL,
     ]) {
         let escaped = buffer[buffer_start..]
-            .replace(WIKIDOT_LITERAL_EM_DASH_SENTINEL, "\u{2014}")
             .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
             .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
         buffer.truncate(buffer_start);
@@ -256,6 +272,12 @@ fn escape_wikidot_text_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
             WIKIDOT_LEFT_GUILLEMET_SENTINEL => "&#171;",
             WIKIDOT_RIGHT_GUILLEMET_SENTINEL => "&#187;",
             WIKIDOT_LITERAL_EM_DASH_SENTINEL => "\u{2014}",
+            WIKIDOT_LITERAL_LSQUO_SENTINEL => "\u{2018}",
+            WIKIDOT_LITERAL_RSQUO_SENTINEL => "\u{2019}",
+            WIKIDOT_LITERAL_LDQUO_SENTINEL => "\u{201c}",
+            WIKIDOT_LITERAL_RDQUO_SENTINEL => "\u{201d}",
+            WIKIDOT_LITERAL_BDQUO_SENTINEL => "\u{201e}",
+            WIKIDOT_LITERAL_ELLIPSIS_SENTINEL => "\u{2026}",
             WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => "&#160;",
             WIKIDOT_STRIPPED_FFFD_SENTINEL => "",
             '\u{a0}' => "&nbsp;",
@@ -334,6 +356,11 @@ fn test() {
     test_wikidot_text!("\u{fdd3}", "&#160;");
     test_wikidot_text!("\u{2014}", "&#8212;");
     test_wikidot_text!("\u{fdd2}", "\u{2014}");
+    test_wikidot_text!(
+        "\u{fdd6}\u{fdd7}\u{fdd8}\u{fdd9}\u{fdda}\u{fddb}",
+        "\u{2018}\u{2019}\u{201c}\u{201d}\u{201e}\u{2026}"
+    );
+    test!("a\u{fdd2}\u{fddb}b", "a\u{2014}\u{2026}b");
     test_wikidot_text!("\u{2018}", "&#8216;");
     test_wikidot_text!("\u{2019}", "&#8217;");
     test_wikidot_text!("\u{201c}", "&#8220;");

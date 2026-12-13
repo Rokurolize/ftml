@@ -393,6 +393,11 @@ fn render_wikidot_code(
     label_spans: &[AttributeMap],
     format_wrappers: &[crate::tree::InlineFormatKind],
 ) {
+    let contents =
+        crate::preproc::typography::restore_wikidot_literal_typography_sentinels(
+            contents,
+        );
+    let contents = contents.as_ref();
     ctx.html()
         .div()
         .attr(attr!("class" => "code"))

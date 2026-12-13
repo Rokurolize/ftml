@@ -680,11 +680,23 @@ fn wikidot_blockquote_table_scored_inline_swallow(
     Some((last_swallow_end, unclosed_levels))
 }
 
+enum WikidotPipeAnchorSwallow {
+    SkipTo {
+        resume_byte: usize,
+        cut_closer: Option<usize>,
+    },
+    StripBlockquote {
+        bq_start: usize,
+        bq_end: usize,
+    },
+}
+
+#[inline(never)]
 fn wikidot_pipe_table_scored_anchor_swallow(
     source: &str,
     table_start: usize,
     after_table: usize,
-) -> Option<(usize, Option<usize>)> {
+) -> Option<WikidotPipeAnchorSwallow> {
     let mut anchor_start = after_table;
     if let Some(rest) = source.get(anchor_start..) {
         if rest.starts_with("\r\n") {
@@ -714,18 +726,113 @@ fn wikidot_pipe_table_scored_anchor_swallow(
     }
     let line_len = rest.find('\n').unwrap_or(rest.len());
     let line = &rest[..line_len];
-    if !line[after_open..].contains("]]") {
-        return None;
-    }
+    let head_close_rel = line[after_open..].find("]]")?;
+    let head_end = anchor_start + after_open + head_close_rel + 2;
     let closer_byte = wikidot_flat_scope_closer_byte(source, anchor_start, b"a")?;
     let line_end = anchor_start + line_len;
-    let resume_byte = if line_end < source.len() {
+    let mut resume_byte = if line_end < source.len() {
         line_end + 1
     } else {
         line_end
     };
-    let cut_closer = (closer_byte >= line_end).then_some(closer_byte);
-    Some((resume_byte, cut_closer))
+    if closer_byte < line_end {
+        // Single-line scored anchor `[[a_ ...]]lk[[/a]]` right before `[[/cell]]`/`[[/hcell]]`:
+        // PHP Table swallows the joined cell closer line too.
+        if let Some(next_rest) = source.get(resume_byte..) {
+            let next_len = next_rest.find('\n').unwrap_or(next_rest.len());
+            let next_trimmed = next_rest[..next_len].trim_matches([' ', '\t', '\r']);
+            if next_trimmed.eq_ignore_ascii_case("[[/cell]]")
+                || next_trimmed.eq_ignore_ascii_case("[[/hcell]]")
+            {
+                let after_cell = resume_byte + next_len;
+                resume_byte = if after_cell < source.len() {
+                    after_cell + 1
+                } else {
+                    after_cell
+                };
+            }
+        }
+        return Some(WikidotPipeAnchorSwallow::SkipTo {
+            resume_byte,
+            cut_closer: None,
+        });
+    }
+    // Multi-line scored anchor where opener is alone on its line and body has no
+    // internal newlines (e.g. `[[a_ ...]]\nunder-tbl\n[[/a]]`): PHP strips the
+    // newlines around the scored opener/closer, joining the anchor and the next
+    // line onto the pipe-table line.
+    let head_tail_empty = source
+        .get(head_end..line_end)
+        .is_some_and(|t| t.trim_matches([' ', '\t', '\r']).is_empty());
+    let body_single_line = source
+        .get(resume_byte..closer_byte)
+        .map(|b| b.trim_matches(['\r', '\n']))
+        .is_some_and(|b| !b.is_empty() && !b.contains('\n'));
+    if head_tail_empty && body_single_line {
+        let after_close = closer_byte + "[[/a]]".len();
+        let tail = source.get(after_close..).unwrap_or("");
+        let mut idx = 0usize;
+        let tbytes = tail.as_bytes();
+        while idx < tbytes.len() && matches!(tbytes[idx], b' ' | b'\t' | b'\r') {
+            idx += 1;
+        }
+        let mut nls = 0usize;
+        while nls < 2 && idx < tbytes.len() && tbytes[idx] == b'\n' {
+            idx += 1;
+            nls += 1;
+            if idx < tbytes.len() && tbytes[idx] == b'\r' {
+                idx += 1;
+            }
+        }
+        let next_start = after_close + idx;
+        if nls > 0 && next_start < source.len() {
+            let next_rest = &source[next_start..];
+            let is_bq_line = next_rest.starts_with("> ")
+                || next_rest.starts_with(">\t")
+                || next_rest == ">"
+                || next_rest.starts_with(">\n")
+                || next_rest.starts_with(">\r\n");
+            if is_bq_line {
+                let mut cur = next_start;
+                while cur < source.len() {
+                    let rem = &source[cur..];
+                    if !(rem.starts_with("> ")
+                        || rem.starts_with(">\t")
+                        || rem == ">"
+                        || rem.starts_with(">\n")
+                        || rem.starts_with(">\r\n"))
+                    {
+                        break;
+                    }
+                    let ll = rem.find('\n').unwrap_or(rem.len());
+                    cur += if cur + ll < source.len() { ll + 1 } else { ll };
+                }
+                return Some(WikidotPipeAnchorSwallow::StripBlockquote {
+                    bq_start: next_start,
+                    bq_end: cur,
+                });
+            }
+            let next_len = next_rest.find('\n').unwrap_or(next_rest.len());
+            let mut after_next = next_start + next_len;
+            while after_next < source.len()
+                && matches!(source.as_bytes()[after_next], b'\r' | b'\n')
+            {
+                after_next += 1;
+            }
+            return Some(WikidotPipeAnchorSwallow::SkipTo {
+                resume_byte: after_next,
+                cut_closer: None,
+            });
+        }
+        return Some(WikidotPipeAnchorSwallow::SkipTo {
+            resume_byte: source.len(),
+            cut_closer: None,
+        });
+    }
+    Some(WikidotPipeAnchorSwallow::SkipTo {
+        resume_byte,
+        cut_closer: Some(closer_byte),
+    })
 }
 
 fn finish_simple_table<'r, 't>(
@@ -767,7 +874,10 @@ enum WikidotPipeScoredListAction {
     SwallowLiBlankTail {
         resume_at: usize,
         li_close_start: usize,
+        li_close_end: usize,
+        close_start: usize,
         close_end: usize,
+        ordered: bool,
     },
     EmbedListAndJoinPipeRow {
         list_open_start: usize,
@@ -863,11 +973,10 @@ fn wikidot_scored_list_li_blank_break(
     source: &str,
     body_start: usize,
     close_start: usize,
-) -> Option<(usize, usize)> {
+) -> Option<(usize, usize, usize)> {
     let body = source.get(body_start..close_start)?;
     let lower = body.to_ascii_lowercase();
     let mut search = 0usize;
-    let mut result = None;
     while let Some(rel) = lower[search..].find("[[li") {
         let li_open = search + rel;
         let after_name = lower.as_bytes().get(li_open + 4).copied();
@@ -883,18 +992,23 @@ fn wikidot_scored_list_li_blank_break(
             break;
         };
         let li_close_start = li_body_start + li_close_rel;
+        let li_close_end = li_close_start + "[[/li]]".len();
         let li_body = &body[li_body_start..li_close_start];
-        if let Some(blank_rel) = li_body.rfind("\n\n") {
+        if let Some(blank_rel) = li_body.find("\n\n") {
             let after_blank = &li_body[blank_rel + 2..];
             let trimmed = after_blank.trim_start_matches(['\r', '\n']);
             if !trimmed.trim().is_empty() {
                 let resume_rel = li_close_start - trimmed.len();
-                result = Some((body_start + resume_rel, body_start + li_close_start));
+                return Some((
+                    body_start + resume_rel,
+                    body_start + li_close_start,
+                    body_start + li_close_end,
+                ));
             }
         }
-        search = li_close_start + "[[/li]]".len();
+        search = li_close_end;
     }
-    result
+    None
 }
 
 fn wikidot_pipe_table_scored_explicit_list(
@@ -922,13 +1036,19 @@ fn wikidot_pipe_table_scored_explicit_list(
             close_end,
         });
     }
-    if let Some((resume_at, li_close_start)) =
+    if let Some((resume_at, li_close_start, li_close_end)) =
         wikidot_scored_list_li_blank_break(source, body_start, close_start)
     {
+        let ordered = source
+            .get(list_open_start..list_open_start + 4)
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[ol"));
         return Some(WikidotPipeScoredListAction::SwallowLiBlankTail {
             resume_at,
             li_close_start,
+            li_close_end,
+            close_start,
             close_end,
+            ordered,
         });
     }
     let rest = source.get(close_end..).unwrap_or("");
@@ -2340,6 +2460,216 @@ fn end_of_source_list(text: &str, mut index: usize) -> usize {
     index
 }
 
+#[inline(never)]
+fn wikidot_build_stripped_bq_paragraph<'t>(
+    source: &'t str,
+    bq_start: usize,
+    bq_end: usize,
+) -> Option<Element<'t>> {
+    let slice = source.get(bq_start..bq_end)?;
+    let mut elements = Vec::new();
+    for line in slice.lines() {
+        let content = line
+            .strip_prefix("> ")
+            .or_else(|| line.strip_prefix(">\t"))
+            .or_else(|| line.strip_prefix('>'))
+            .unwrap_or(line);
+        if !elements.is_empty() {
+            elements.push(Element::LineBreak);
+        }
+        if !content.is_empty() {
+            elements.push(text!(content));
+        }
+    }
+    if elements.is_empty() {
+        return None;
+    }
+    Some(Element::Container(Container::new(
+        ContainerType::Paragraph,
+        elements,
+        AttributeMap::new(),
+    )))
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    success: crate::parsing::ParseSuccess<'r, 't, Elements<'t>>,
+    resume_at: usize,
+    li_close_start: usize,
+    li_close_end: usize,
+    close_start: usize,
+    close_end: usize,
+    ordered: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < resume_at
+    {
+        parser.step()?;
+    }
+    let (table_item, mut errors, _) = success.into();
+    let mut out = Vec::new();
+    match table_item {
+        Elements::None => {}
+        Elements::Single(el) => out.push(el),
+        Elements::Multiple(els) => out.extend(els),
+    }
+    let mut tail_elements = Vec::new();
+    let mut saw_nested_table = false;
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < li_close_start
+    {
+        if parser.current().token == Token::TableColumn
+            && let Ok(nested_table) = try_consume_inner(parser)
+        {
+            let (nested_item, nested_errors, _) = nested_table.into();
+            errors.extend(nested_errors);
+            out.append(&mut tail_elements);
+            match nested_item {
+                Elements::None => {}
+                Elements::Single(el) => out.push(el),
+                Elements::Multiple(els) => out.extend(els),
+            }
+            saw_nested_table = true;
+            continue;
+        }
+        if parser.current().token == Token::ParagraphBreak {
+            parser.step()?;
+            continue;
+        }
+        if parser.current().token == Token::LineBreak {
+            tail_elements.push(Element::LineBreak);
+            parser.step()?;
+            continue;
+        }
+        let pos = parser.current().span.start;
+        if let Ok(consumed) = crate::parsing::consume::consume(parser)
+            && parser.current().span.start > pos
+            && parser.current().span.start <= li_close_start
+        {
+            let (item, item_errors, _) = consumed.into();
+            errors.extend(item_errors);
+            match item {
+                Elements::None => {}
+                Elements::Single(el) => tail_elements.push(el),
+                Elements::Multiple(els) => tail_elements.extend(els),
+            }
+            continue;
+        }
+        let slice = parser.current().slice;
+        if !slice.is_empty() {
+            tail_elements.push(text!(slice));
+        }
+        parser.step()?;
+    }
+    let source = parser.full_text().inner();
+    let has_remaining_lis = source
+        .get(li_close_end..close_start)
+        .is_some_and(|rem| rem.to_ascii_lowercase().contains("[[li"));
+    let has_trailing_after_list = source
+        .get(close_end..)
+        .is_some_and(|rest| !rest.trim().is_empty());
+    if !tail_elements.is_empty() {
+        if has_remaining_lis && has_trailing_after_list && !saw_nested_table {
+            out.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                tail_elements,
+                AttributeMap::new(),
+            )));
+        } else {
+            out.append(&mut tail_elements);
+        }
+    }
+    if has_remaining_lis {
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < li_close_end
+        {
+            parser.step()?;
+        }
+        let mut items = Vec::new();
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < close_start
+        {
+            let cur = parser.current().span.start;
+            let rem = source.get(cur..close_start).unwrap_or("");
+            let rem_lower = rem.to_ascii_lowercase();
+            let Some(rel_open) = rem_lower.find("[[li") else {
+                break;
+            };
+            let Some(rel_head_end) = rem_lower[rel_open..].find("]]") else {
+                break;
+            };
+            let item_body_start = cur + rel_open + rel_head_end + 2;
+            let Some(rel_close) =
+                rem_lower[rel_open + rel_head_end + 2..].find("[[/li]]")
+            else {
+                break;
+            };
+            let item_close_start = item_body_start + rel_close;
+            let item_close_end = item_close_start + "[[/li]]".len();
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < item_body_start
+            {
+                parser.step()?;
+            }
+            let mut item_els = Vec::new();
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < item_close_start
+            {
+                let pos = parser.current().span.start;
+                if let Ok(consumed) = crate::parsing::consume::consume(parser)
+                    && parser.current().span.start > pos
+                    && parser.current().span.start <= item_close_start
+                {
+                    let (item, item_errors, _) = consumed.into();
+                    errors.extend(item_errors);
+                    match item {
+                        Elements::None => {}
+                        Elements::Single(el) => item_els.push(el),
+                        Elements::Multiple(els) => item_els.extend(els),
+                    }
+                    continue;
+                }
+                let slice = parser.current().slice;
+                if !slice.is_empty() {
+                    item_els.push(text!(slice));
+                }
+                parser.step()?;
+            }
+            items.push(crate::tree::ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: item_els,
+            });
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < item_close_end
+            {
+                parser.step()?;
+            }
+        }
+        if !items.is_empty() {
+            out.push(Element::List {
+                ltype: if ordered {
+                    crate::tree::ListType::Numbered
+                } else {
+                    crate::tree::ListType::Bullet
+                },
+                items,
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: true,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            });
+        }
+    }
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < close_end
+    {
+        parser.step()?;
+    }
+    ok!(false; out, errors)
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -2424,39 +2754,21 @@ fn try_consume_fn<'r, 't>(
                     WikidotPipeScoredListAction::SwallowLiBlankTail {
                         resume_at,
                         li_close_start,
+                        li_close_end,
+                        close_start,
                         close_end,
+                        ordered,
                     } => {
-                        while parser.current().token != Token::InputEnd
-                            && parser.current().span.start < resume_at
-                        {
-                            parser.step()?;
-                        }
-                        let (table_item, errors, _) = success.into();
-                        let mut out = Vec::new();
-                        match table_item {
-                            Elements::None => {}
-                            Elements::Single(el) => out.push(el),
-                            Elements::Multiple(els) => out.extend(els),
-                        }
-                        while parser.current().token != Token::InputEnd
-                            && parser.current().span.start < li_close_start
-                        {
-                            if parser.current().token == Token::LineBreak {
-                                out.push(Element::LineBreak);
-                            } else {
-                                let slice = parser.current().slice;
-                                if !slice.is_empty() {
-                                    out.push(text!(slice));
-                                }
-                            }
-                            parser.step()?;
-                        }
-                        while parser.current().token != Token::InputEnd
-                            && parser.current().span.start < close_end
-                        {
-                            parser.step()?;
-                        }
-                        return ok!(false; out, errors);
+                        return finish_wikidot_swallow_li_blank_tail(
+                            parser,
+                            success,
+                            resume_at,
+                            li_close_start,
+                            li_close_end,
+                            close_start,
+                            close_end,
+                            ordered,
+                        );
                     }
                     WikidotPipeScoredListAction::EmbedListAndJoinPipeRow {
                         list_open_start,
@@ -2562,19 +2874,53 @@ fn try_consume_fn<'r, 't>(
             && parser.native_blockquote_depth().is_none()
             && parser.accepts_partial() != crate::tree::AcceptsPartial::ListItem
             && parser.current().token != Token::ParagraphBreak
-            && let Some((resume_byte, cut_closer)) =
-                wikidot_pipe_table_scored_anchor_swallow(
-                    parser.full_text().inner(),
-                    table_start,
-                    parser.current().span.start,
-                )
+            && let Some(swallow) = wikidot_pipe_table_scored_anchor_swallow(
+                parser.full_text().inner(),
+                table_start,
+                parser.current().span.start,
+            )
         {
-            while parser.current().token != Token::InputEnd
-                && parser.current().span.start < resume_byte
-            {
-                parser.step()?;
-            }
-            if let Some(closer_byte) = cut_closer {
+            let cut_closer_span = match swallow {
+                WikidotPipeAnchorSwallow::SkipTo {
+                    resume_byte,
+                    cut_closer,
+                } => {
+                    while parser.current().token != Token::InputEnd
+                        && parser.current().span.start < resume_byte
+                    {
+                        parser.step()?;
+                    }
+                    cut_closer.map(|c| (resume_byte, c))
+                }
+                WikidotPipeAnchorSwallow::StripBlockquote { bq_start, bq_end } => {
+                    let bq_para = wikidot_build_stripped_bq_paragraph(
+                        parser.full_text().inner(),
+                        bq_start,
+                        bq_end,
+                    );
+                    while parser.current().token != Token::InputEnd
+                        && parser.current().span.start < bq_end
+                    {
+                        parser.step()?;
+                    }
+                    let (table_item, errors, flag) = success.into();
+                    let mut combined = match table_item {
+                        Elements::None => Vec::new(),
+                        Elements::Single(el) => vec![el],
+                        Elements::Multiple(els) => els,
+                    };
+                    if let Some(para) = bq_para {
+                        combined.push(para);
+                    }
+                    success = crate::parsing::ParseSuccess::new(
+                        Elements::Multiple(combined),
+                        errors,
+                        flag,
+                    );
+                    None
+                }
+            };
+            if let Some((resume_byte, closer_byte)) = cut_closer_span {
                 parser.push_wikidot_cut_scope_closer(closer_byte);
                 let tail_has_no_blank = parser
                     .full_text()
@@ -4909,6 +5255,40 @@ mod tests {
         assert!(
             html.contains("<br />\n<table class=\"wiki-content-table\">"),
             "table after tabview closer should keep line break: {html}"
+        );
+    }
+
+    #[test]
+    fn wikidot_pipe_table_multiline_scored_anchor_and_scored_list_blank_tail() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        assert_eq!(
+            render(
+                "|| x || y ||\n[[a_ href=\"https://example.com\"]]\nunder-tbl\n[[/a]]\n----\npara"
+            ),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>x</td>\n<td>y</td>\n</tr>\n</table><p>para</p>"
+        );
+        assert_eq!(
+            render(
+                "|| x || y ||\n[[a_ href=\"https://example.com\"]]\nunder-tbl\n[[/a]]\n> q1\n> q2"
+            ),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>x</td>\n<td>y</td>\n</tr>\n</table><p>q1<br />\nq2</p>"
+        );
+        assert_eq!(
+            render("|| a || b ||\n\n[[ul_]][[li]]x\n\ny[[/li]][[li]]z[[/li]][[/ul]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\ny<ul>\n<li>z</li>\n</ul>"
+        );
+        assert_eq!(
+            render("|| a || b ||\n\n[[ul_]][[li]]p\n\n|| c || d ||\n\nq[[/li]][[/ul]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>\nq"
         );
     }
 }

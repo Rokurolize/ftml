@@ -916,6 +916,10 @@ fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> Folded
 /// `WDStringUtils::toUnixName` does (REFCORR275 #768). Multi-category targets
 /// follow their own derived rule (`normalize_triple_slug_multi`).
 fn normalize_triple_slug(text: &str) -> String {
+    normalize_triple_slug_inner(text, false)
+}
+
+fn normalize_triple_slug_inner(text: &str, had_leading_colon: bool) -> String {
     let stripped = text.trim_start_matches('\u{1b}');
     let text = if stripped.len() != text.len()
         && stripped
@@ -930,9 +934,22 @@ fn normalize_triple_slug(text: &str) -> String {
         return truncate_triple_slug(normalize_triple_slug_multi(text));
     }
 
+    let starts_with_default = !had_leading_colon
+        && text
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("_default:"));
     let text = collapse_colon_runs(text);
     let mut slug = to_unix_name_slug(&text);
-    strip_default_category(&mut slug);
+    // REFCORR279 (#783): when leading colons, punctuation, or non-ASCII before
+    // `_default:` are stripped by `to_unix_name_slug`, live Wikidot collapses
+    // an exposed `_default:_` to `_default` rather than `_`.
+    if let Some(tail) = slug.strip_prefix("_default:") {
+        if !starts_with_default && (tail.is_empty() || tail == "_") {
+            slug.truncate("_default".len());
+        } else {
+            slug.replace_range(..9, "");
+        }
+    }
     truncate_triple_slug(slug)
 }
 
@@ -957,11 +974,15 @@ fn to_unix_name_slug(text: &str) -> String {
     if purified == "_" {
         return purified;
     }
+    // REFCORR277 (#775): chained trailing `:_` segments collapse rather than
+    // recursively preserving each `:_`.
     if let Some(prefix_raw) = purified.strip_suffix(":_")
         && !prefix_raw.is_empty()
+        && prefix_raw != "_"
+        && !prefix_raw.ends_with(":_")
     {
         let prefix = to_unix_name_slug(prefix_raw);
-        if !prefix.is_empty() && prefix != "_" {
+        if !prefix.is_empty() && prefix != "_" && !prefix.ends_with(":_") {
             return format!("{prefix}:_");
         }
     }
@@ -1251,8 +1272,9 @@ fn collapse_whitespace_runs(text: &str) -> String {
 /// raw for later percent-encoding; it is never transliterated. Spaces in the
 /// fragment are percent-encoded up front, matching live triple-link hrefs.
 fn triple_page_ref(target: &str) -> PageRef {
-    let target = target.trim_start_matches(':');
-    let (page, extra) = match target.split_once('#') {
+    let trimmed = target.trim_start_matches(':');
+    let had_leading_colon = trimmed.len() != target.len();
+    let (page, extra) = match trimmed.split_once('#') {
         Some((page, anchor)) => (
             page,
             Some(format!(
@@ -1260,11 +1282,11 @@ fn triple_page_ref(target: &str) -> PageRef {
                 collapse_whitespace_runs(anchor).replace(' ', "%20")
             )),
         ),
-        None => (target, None),
+        None => (trimmed, None),
     };
     PageRef {
         site: None,
-        page: normalize_triple_slug(page),
+        page: normalize_triple_slug_inner(page, had_leading_colon),
         extra,
     }
 }
@@ -1299,16 +1321,6 @@ fn collapse_colon_runs(text: &str) -> String {
         }
     }
     collapsed
-}
-
-fn strip_default_category(text: &mut String) {
-    const PREFIX: &str = "_default:";
-    if text
-        .get(..PREFIX.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
-    {
-        text.replace_range(..PREFIX.len(), "");
-    }
 }
 
 fn parse_link_location<'r, 't>(
@@ -2116,6 +2128,71 @@ mod wikidot_tests {
                 "[[[_default:_hidden]]]",
                 r#"<p><a href="/_hidden">_hidden</a></p>"#,
             ),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr277_and_refcorr279_transliteration_and_leading_colon_default_parity()
+     {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            // REFCORR277 (#773): Cyrillic hard/soft signs delete to empty string.
+            (
+                "[[[объект-день-семья]]]",
+                r#"<p><a href="/obekt-den-sema">объект-день-семья</a></p>"#,
+            ),
+            (
+                "[[[ёжщъьяхїє]]]",
+                r#"<p><a href="/ezsahie">ёжщъьяхїє</a></p>"#,
+            ),
+            (
+                "[[[ОБЪЕКТ-ДЕНЬ-СЕМЬЯ]]]",
+                r#"<p><a href="/obekt-den-sema">ОБЪЕКТ-ДЕНЬ-СЕМЬЯ</a></p>"#,
+            ),
+            (
+                "[[[ъьЪЬ]]]",
+                r#"<p><a class="newpage" href="/">ъьЪЬ</a></p>"#,
+            ),
+            // REFCORR277 (#775): chained trailing `:_` segments collapse.
+            ("[[[a:_:_]]]", r#"<p><a href="/a">_:_</a></p>"#),
+            ("[[[a:b:_:_]]]", r#"<p><a href="/a:b">b:_:_</a></p>"#),
+            // REFCORR279 (#783): leading colon/punctuation before `_default:`.
+            (
+                "[[[:_default:a]]]",
+                r#"<p><a href="/a">:_default:a</a></p>"#,
+            ),
+            (
+                "[[[::_default:a]]]",
+                r#"<p><a href="/a">::_default:a</a></p>"#,
+            ),
+            ("[[[-_default:a]]]", r#"<p><a href="/a">a</a></p>"#),
+            ("[[[日本語_default:a]]]", r#"<p><a href="/a">a</a></p>"#),
+            (
+                "[[[日本語:_default:a]]]",
+                r#"<p><a href="/a">_default:a</a></p>"#,
+            ),
+            (
+                "[[[:_default:_]]]",
+                r#"<p><a href="/_default">:_default:_</a></p>"#,
+            ),
+            ("[[[-_default:_]]]", r#"<p><a href="/_default">_</a></p>"#),
+            (
+                "[[[:_default:_hidden]]]",
+                r#"<p><a href="/_hidden">:_default:_hidden</a></p>"#,
+            ),
+            ("[[[_default:_]]]", r#"<p><a href="/_">_</a></p>"#),
         ] {
             assert_eq!(render(source), expected, "{source:?}");
         }

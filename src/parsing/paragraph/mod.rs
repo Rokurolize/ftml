@@ -1646,8 +1646,561 @@ fn finish_gather_paragraphs<'r, 't>(
         lower_wikidot_cross_blockquote_anchors(&mut result.item);
         lower_wikidot_deflist_div_breaks(&mut result.item);
         lower_wikidot_table_scored_inline_swallow(&mut result.item, false);
+        lower_wikidot_blockquote_scored_anchor_joins(&mut result.item, false);
     }
     Ok(result)
+}
+
+fn is_wikidot_scored_anchor_open(elem: &Element<'_>) -> bool {
+    matches!(
+        elem,
+        Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+            if attrs
+                .get()
+                .contains_key(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+    )
+}
+
+fn find_wikidot_scored_anchor_close(
+    elements: &[Element<'_>],
+    open_idx: usize,
+) -> Option<usize> {
+    if open_idx >= elements.len() || !is_wikidot_scored_anchor_open(&elements[open_idx]) {
+        return None;
+    }
+    for (off, elem) in elements[open_idx + 1..].iter().enumerate() {
+        if is_block_like_element(elem) {
+            return None;
+        }
+        if matches!(elem, Element::Partial(PartialElement::InlineAnchorClose(_))) {
+            return Some(open_idx + 1 + off);
+        }
+    }
+    None
+}
+
+fn ends_with_wikidot_scored_anchor(elements: &[Element<'_>]) -> bool {
+    let Some(Element::Partial(PartialElement::InlineAnchorClose(_))) = elements.last()
+    else {
+        return false;
+    };
+    for elem in elements[..elements.len() - 1].iter().rev() {
+        if is_block_like_element(elem)
+            || matches!(elem, Element::Partial(PartialElement::InlineAnchorClose(_)))
+        {
+            return false;
+        }
+        if matches!(
+            elem,
+            Element::Partial(PartialElement::InlineAnchorOpen(_, _))
+        ) {
+            return is_wikidot_scored_anchor_open(elem);
+        }
+    }
+    false
+}
+
+fn starts_with_wikidot_scored_anchor(elements: &[Element<'_>]) -> bool {
+    if elements.first().is_some_and(is_wikidot_scored_anchor_open) {
+        return true;
+    }
+    if elements.len() == 1
+        && let Element::Container(p) = &elements[0]
+        && p.ctype() == ContainerType::Paragraph
+    {
+        return p
+            .elements()
+            .first()
+            .is_some_and(is_wikidot_scored_anchor_open);
+    }
+    false
+}
+
+fn strip_wikidot_scored_inline_markers(elements: &mut Vec<Element<'_>>) {
+    let mut out = Vec::with_capacity(elements.len());
+    for mut elem in elements.drain(..) {
+        let stripped = match &mut elem {
+            Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)) => attrs
+                .remove(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+                .is_some(),
+            Element::Partial(PartialElement::InlineSpanOpen(attrs, _, _)) => {
+                attrs.remove("data-ftml-score-span").is_some()
+            }
+            _ => false,
+        };
+        if stripped {
+            while matches!(
+                out.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                out.pop();
+            }
+        }
+        out.push(elem);
+    }
+    *elements = out;
+}
+
+fn trim_wikidot_scored_div_anchor_newlines<'t>(elements: &mut [Element<'t>]) {
+    for elem in elements {
+        if let Element::Text(text) = elem {
+            let trimmed = text.trim_matches('\n');
+            if trimmed.len() != text.len() {
+                *text = std::borrow::Cow::Owned(trimmed.to_string());
+            }
+        }
+    }
+}
+
+fn unwrap_single_paragraph<'t>(mut elements: Vec<Element<'t>>) -> Vec<Element<'t>> {
+    if elements.len() == 1
+        && matches!(
+            &elements[0],
+            Element::Container(p) if p.ctype() == ContainerType::Paragraph
+        )
+        && let Element::Container(mut p) = elements.remove(0)
+    {
+        return std::mem::take(p.elements_mut());
+    }
+    elements
+}
+
+fn align_literal_tags(alignment: crate::tree::Alignment) -> (&'static str, &'static str) {
+    match alignment {
+        crate::tree::Alignment::Center => ("[[=]]", "[[/=]]"),
+        crate::tree::Alignment::Right => ("[[>]]", "[[/>]]"),
+        crate::tree::Alignment::Left => ("[[<]]", "[[/<]]"),
+        crate::tree::Alignment::Justify => ("[[==]]", "[[/==]]"),
+    }
+}
+
+/// #868-#875 (`refcorr300` / `refcorr301`): Inside a legacy Wikidot blockquote,
+/// scored `[[a_]]` triggers `bq_scored_join` across deflist/list continuations,
+/// collapses `[[note]]`/`[[div]]`/`[[div_]]`/`[[=]]` opener newlines when
+/// immediately followed by scored `[[a_]]`, scopes scored `[[a_]]` inside nested
+/// `<div>`, and dissolves following align/tabview/native-list/deflist blocks
+/// onto the scored anchor line (wrapping in `<p>` when preceded by inline text).
+fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
+    elements: &mut Vec<Element<'t>>,
+    in_blockquote: bool,
+) {
+    for elem in elements.iter_mut() {
+        if let Element::Container(c) = elem {
+            match c.ctype() {
+                ContainerType::Blockquote => {
+                    lower_wikidot_blockquote_scored_anchor_joins(c.elements_mut(), true);
+                }
+                ContainerType::Div if in_blockquote => {
+                    let inner = c.elements_mut();
+                    if !starts_with_wikidot_scored_anchor(inner)
+                        && inner.iter().any(is_wikidot_scored_anchor_open)
+                        && !inner.iter().any(|e| {
+                            is_block_like_element(e)
+                                && !matches!(
+                                    e,
+                                    Element::Container(p)
+                                        if p.ctype() == ContainerType::Paragraph
+                                )
+                        })
+                    {
+                        let mut flat = Vec::new();
+                        for mut item in inner.drain(..) {
+                            if let Element::Container(ref mut p) = item
+                                && p.ctype() == ContainerType::Paragraph
+                            {
+                                flat.extend(std::mem::take(p.elements_mut()));
+                            } else {
+                                flat.push(item);
+                            }
+                        }
+                        strip_wikidot_scored_inline_markers(&mut flat);
+                        inner.push(Element::Container(Container::new(
+                            ContainerType::Paragraph,
+                            flat,
+                            AttributeMap::new(),
+                        )));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !in_blockquote {
+        return;
+    }
+
+    let mut i = 0;
+    while i < elements.len() {
+        // 1. DefinitionList + scored anchor / Paragraph continuation (rc300-01/02/05/08).
+        if matches!(&elements[i], Element::DefinitionList(items) if !items.is_empty()) {
+            if i + 1 < elements.len()
+                && let Some(close_idx) = find_wikidot_scored_anchor_close(elements, i + 1)
+            {
+                let anchor: Vec<_> = elements.drain(i + 1..=close_idx).collect();
+                if let Element::DefinitionList(items) = &mut elements[i]
+                    && let Some(last) = items.last_mut()
+                {
+                    last.value_elements.extend(anchor);
+                }
+                continue;
+            }
+            let dl_ends_scored = matches!(
+                &elements[i],
+                Element::DefinitionList(items)
+                    if items
+                        .last()
+                        .is_some_and(|item| ends_with_wikidot_scored_anchor(&item.value_elements))
+            );
+            if dl_ends_scored
+                && i + 1 < elements.len()
+                && matches!(
+                    &elements[i + 1],
+                    Element::Container(p) if p.ctype() == ContainerType::Paragraph
+                )
+                && let Element::Container(mut p) = elements.remove(i + 1)
+            {
+                if let Element::DefinitionList(items) = &mut elements[i]
+                    && let Some(last) = items.last_mut()
+                {
+                    last.value_elements.extend(std::mem::take(p.elements_mut()));
+                }
+                continue;
+            }
+        }
+
+        // 2. Native List + scored anchor / Paragraph + same-type List (rc300-03/04/07).
+        if let Element::List {
+            ltype,
+            items,
+            wikidot_explicit_block: false,
+            ..
+        } = &elements[i]
+            && matches!(items.last(), Some(crate::tree::ListItem::Elements { .. }))
+        {
+            let ltype = *ltype;
+            if i + 1 < elements.len()
+                && let Some(close_idx) = find_wikidot_scored_anchor_close(elements, i + 1)
+            {
+                let anchor: Vec<_> = elements.drain(i + 1..=close_idx).collect();
+                if let Element::List { items, .. } = &mut elements[i]
+                    && let Some(crate::tree::ListItem::Elements {
+                        elements: li_elems,
+                        ..
+                    }) = items.last_mut()
+                {
+                    li_elems.extend(anchor);
+                }
+                continue;
+            }
+            let list_ends_scored = matches!(
+                items.last(),
+                Some(crate::tree::ListItem::Elements { elements: li_elems, .. })
+                    if ends_with_wikidot_scored_anchor(li_elems)
+            );
+            if list_ends_scored
+                && i + 1 < elements.len()
+                && matches!(
+                    &elements[i + 1],
+                    Element::Container(p) if p.ctype() == ContainerType::Paragraph
+                )
+                && let Element::Container(mut p) = elements.remove(i + 1)
+            {
+                if let Element::List { items, .. } = &mut elements[i]
+                    && let Some(crate::tree::ListItem::Elements {
+                        elements: li_elems,
+                        ..
+                    }) = items.last_mut()
+                {
+                    li_elems.extend(std::mem::take(p.elements_mut()));
+                }
+                if i + 1 < elements.len()
+                    && matches!(
+                        &elements[i + 1],
+                        Element::List {
+                            ltype: lt2,
+                            wikidot_explicit_block: false,
+                            ..
+                        } if *lt2 == ltype
+                    )
+                    && let Element::List {
+                        items: more_items, ..
+                    } = elements.remove(i + 1)
+                    && let Element::List { items, .. } = &mut elements[i]
+                {
+                    items.extend(more_items);
+                }
+                continue;
+            }
+        }
+
+        // 3. `[[note]]` starting with scored anchor collapses literal inside `<p>` (rc300-11/12).
+        if let Element::Container(note) = &elements[i]
+            && note.ctype() == ContainerType::Note
+            && note.attributes().get().is_empty()
+            && starts_with_wikidot_scored_anchor(note.elements())
+            && let Element::Container(mut note) = elements.remove(i)
+        {
+            let inner = unwrap_single_paragraph(std::mem::take(note.elements_mut()));
+            let mut p_elems = Vec::with_capacity(inner.len() + 4);
+            p_elems.push(Element::Text(std::borrow::Cow::Borrowed("[[note]]")));
+            p_elems.extend(inner);
+            p_elems.push(Element::Text(std::borrow::Cow::Borrowed("[[/note]]")));
+            if i < elements.len() {
+                if matches!(&elements[i], Element::LineBreak) {
+                    p_elems.push(elements.remove(i));
+                    while i < elements.len() && !is_block_like_element(&elements[i]) {
+                        p_elems.push(elements.remove(i));
+                    }
+                } else if matches!(
+                    &elements[i],
+                    Element::Container(p) if p.ctype() == ContainerType::Paragraph
+                ) && let Element::Container(mut p) = elements.remove(i)
+                {
+                    p_elems.push(Element::LineBreak);
+                    p_elems.extend(std::mem::take(p.elements_mut()));
+                } else if !is_block_like_element(&elements[i]) {
+                    p_elems.push(Element::LineBreak);
+                    while i < elements.len() && !is_block_like_element(&elements[i]) {
+                        p_elems.push(elements.remove(i));
+                    }
+                }
+            }
+            strip_wikidot_scored_inline_markers(&mut p_elems);
+            elements.insert(
+                i,
+                Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    p_elems,
+                    AttributeMap::new(),
+                )),
+            );
+            i += 1;
+            continue;
+        }
+
+        // 4. `[[div]]`/`[[div_]]`/`[[=]]`/`[[>]]`/`[[<]]`/`[[==]]` starting with
+        // scored anchor collapses opener newline and stays literal (rc301-01/02/11).
+        if let Element::Container(c) = &elements[i]
+            && starts_with_wikidot_scored_anchor(c.elements())
+        {
+            let literal_tags = match c.ctype() {
+                ContainerType::Div => {
+                    let is_scored_div = c
+                        .attributes()
+                        .get()
+                        .contains_key(crate::tree::WIKIDOT_SCORED_DIV_MARKER);
+                    let only_internal_attrs =
+                        c.attributes().get().len() == usize::from(is_scored_div);
+                    if only_internal_attrs {
+                        Some((
+                            if is_scored_div { "[[div_]]" } else { "[[div]]" },
+                            "[[/div]]",
+                            is_scored_div,
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                ContainerType::Align(alignment) => {
+                    let (open, close) = align_literal_tags(alignment);
+                    Some((open, close, false))
+                }
+                _ => None,
+            };
+            if let Some((open_tag, close_tag, trim_newlines)) = literal_tags
+                && let Element::Container(mut c) = elements.remove(i)
+            {
+                let mut inner = unwrap_single_paragraph(std::mem::take(c.elements_mut()));
+                if trim_newlines {
+                    trim_wikidot_scored_div_anchor_newlines(&mut inner);
+                }
+                let mut replacement = Vec::with_capacity(inner.len() + 2);
+                replacement.push(Element::Text(std::borrow::Cow::Borrowed(open_tag)));
+                replacement.extend(inner);
+                replacement.push(Element::Text(std::borrow::Cow::Borrowed(close_tag)));
+                let inserted = replacement.len();
+                elements.splice(i..i, replacement);
+                i += inserted;
+                continue;
+            }
+        }
+
+        // 5. Scored anchor followed by Table(Advanced), Align, TabView, native List,
+        // or DefinitionList (rc300-15, rc301-09/10/12/13/14/15/16).
+        if let Some(close_idx) = find_wikidot_scored_anchor_close(elements, i)
+            && close_idx + 1 < elements.len()
+        {
+            let mut prefix_start = i;
+            while prefix_start > 0 && !is_block_like_element(&elements[prefix_start - 1])
+            {
+                prefix_start -= 1;
+            }
+            let has_inline_prefix = prefix_start < i
+                && elements[prefix_start..i]
+                    .iter()
+                    .any(|e| !matches!(e, Element::LineBreak));
+
+            let has_intervening_lb = close_idx + 2 < elements.len()
+                && matches!(elements[close_idx + 1], Element::LineBreak);
+            let next_idx = if has_intervening_lb {
+                close_idx + 2
+            } else {
+                close_idx + 1
+            };
+            let is_adv_table = matches!(
+                &elements[next_idx],
+                Element::Table(t) if t.table_type == crate::tree::TableType::Advanced
+            );
+            if is_adv_table && has_inline_prefix {
+                if has_intervening_lb {
+                    elements.remove(close_idx + 1);
+                }
+                let mut p_elems: Vec<_> =
+                    elements.drain(prefix_start..=close_idx).collect();
+                strip_wikidot_scored_inline_markers(&mut p_elems);
+                elements.insert(
+                    prefix_start,
+                    Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        p_elems,
+                        AttributeMap::new(),
+                    )),
+                );
+                i = prefix_start + 1;
+                continue;
+            }
+
+            let dissolved_tail: Option<Vec<Element<'t>>> = match &elements[next_idx] {
+                Element::Container(c)
+                    if matches!(c.ctype(), ContainerType::Align(_))
+                        && !starts_with_wikidot_scored_anchor(c.elements()) =>
+                {
+                    let ContainerType::Align(alignment) = c.ctype() else {
+                        unreachable!();
+                    };
+                    let (open_tag, close_tag) = align_literal_tags(alignment);
+                    let Element::Container(mut c) = elements.remove(next_idx) else {
+                        unreachable!();
+                    };
+                    let inner = unwrap_single_paragraph(std::mem::take(c.elements_mut()));
+                    let mut out = Vec::with_capacity(inner.len() + 4);
+                    out.push(Element::Text(std::borrow::Cow::Borrowed(open_tag)));
+                    out.push(Element::LineBreak);
+                    out.extend(inner);
+                    out.push(Element::LineBreak);
+                    out.push(Element::Text(std::borrow::Cow::Borrowed(close_tag)));
+                    Some(out)
+                }
+                Element::TabView(_) => {
+                    let Element::TabView(tabs) = elements.remove(next_idx) else {
+                        unreachable!();
+                    };
+                    let mut out = Vec::new();
+                    out.push(Element::Text(std::borrow::Cow::Borrowed("[[tabview]]")));
+                    out.push(Element::LineBreak);
+                    for item in tabs {
+                        match item {
+                            crate::tree::TabViewItem::Tab(tab)
+                            | crate::tree::TabViewItem::Remote(tab) => {
+                                out.push(Element::Text(std::borrow::Cow::Owned(
+                                    format!("[[tab {}]]", tab.label),
+                                )));
+                                out.push(Element::LineBreak);
+                                out.extend(unwrap_single_paragraph(tab.elements));
+                                out.push(Element::LineBreak);
+                                out.push(Element::Text(std::borrow::Cow::Borrowed(
+                                    "[[/tab]]",
+                                )));
+                                out.push(Element::LineBreak);
+                            }
+                            crate::tree::TabViewItem::Content(elems) => {
+                                out.extend(elems);
+                                out.push(Element::LineBreak);
+                            }
+                        }
+                    }
+                    out.push(Element::Text(std::borrow::Cow::Borrowed("[[/tabview]]")));
+                    Some(out)
+                }
+                Element::List {
+                    wikidot_explicit_block: false,
+                    ..
+                } => {
+                    let Element::List { ltype, items, .. } = elements.remove(next_idx)
+                    else {
+                        unreachable!();
+                    };
+                    let marker = match ltype {
+                        crate::tree::ListType::Bullet
+                        | crate::tree::ListType::Generic => "* ",
+                        crate::tree::ListType::Numbered => "# ",
+                    };
+                    let mut out = Vec::new();
+                    for (idx, item) in items.into_iter().enumerate() {
+                        if idx > 0 {
+                            out.push(Element::LineBreak);
+                        }
+                        if let crate::tree::ListItem::Elements {
+                            elements: li_elems,
+                            ..
+                        } = item
+                        {
+                            out.push(Element::Text(std::borrow::Cow::Borrowed(marker)));
+                            out.extend(li_elems);
+                        }
+                    }
+                    Some(out)
+                }
+                Element::DefinitionList(_) => {
+                    let Element::DefinitionList(items) = elements.remove(next_idx) else {
+                        unreachable!();
+                    };
+                    let mut out = Vec::new();
+                    for (idx, item) in items.into_iter().enumerate() {
+                        if idx > 0 {
+                            out.push(Element::LineBreak);
+                        }
+                        out.push(Element::Text(std::borrow::Cow::Borrowed(": ")));
+                        out.extend(item.key_elements);
+                        out.push(Element::Text(std::borrow::Cow::Borrowed(" : ")));
+                        out.extend(item.value_elements);
+                    }
+                    Some(out)
+                }
+                _ => None,
+            };
+
+            if let Some(tail) = dissolved_tail {
+                if has_intervening_lb {
+                    elements.remove(close_idx + 1);
+                }
+                if has_inline_prefix {
+                    let mut p_elems: Vec<_> =
+                        elements.drain(prefix_start..=close_idx).collect();
+                    p_elems.extend(tail);
+                    strip_wikidot_scored_inline_markers(&mut p_elems);
+                    elements.insert(
+                        prefix_start,
+                        Element::Container(Container::new(
+                            ContainerType::Paragraph,
+                            p_elems,
+                            AttributeMap::new(),
+                        )),
+                    );
+                    i = prefix_start + 1;
+                } else {
+                    let inserted = tail.len();
+                    let insert_at = close_idx + 1;
+                    elements.splice(insert_at..insert_at, tail);
+                    i = insert_at + inserted;
+                }
+                continue;
+            }
+        }
+
+        i += 1;
+    }
 }
 
 /// #859 (`refcorr297` / `refcorr298`): When a simple `||` pipe table is
@@ -4979,5 +5532,44 @@ mod tests {
             rc293_04.contains("<p><a href=\"/m4\">c1</a></p><blockquote><a href=\"/m4\">q1</a></blockquote>"),
             "rc293-04: {rc293_04}"
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr300_and_refcorr301_blockquote_scored_anchor_joins() {
+        let cases = [
+            (
+                "rc300-01",
+                "> : t : [[a_ href=\"/u\"]]k[[/a]]\n> n",
+                "<blockquote><dl>\n<dt>t</dt>\n<dd><a href=\"/u\">k</a>n</dd>\n</dl>\n</blockquote>",
+            ),
+            (
+                "rc300-03",
+                "> * a [[a_ href=\"/u\"]]k[[/a]]\n> n\n>\n> * b",
+                "<blockquote><ul>\n<li>a <a href=\"/u\">k</a>n</li>\n<li>b</li>\n</ul></blockquote>",
+            ),
+            (
+                "rc300-11",
+                "> [[note]]\n> [[a_ href=\"/u\"]]k[[/a]]\n> [[/note]]",
+                "<blockquote><p>[[note]]<a href=\"/u\">k</a>[[/note]]</p></blockquote>",
+            ),
+            (
+                "rc301-02",
+                "> [[div_]]\n> [[a_ href=\"/u\"]]k[[/a]]\n> [[/div]]\n> [[a_ href=\"/u\"]]a[[/a]]",
+                "<blockquote>[[div_]]<a href=\"/u\">k</a>[[/div]]<a href=\"/u\">a</a></blockquote>",
+            ),
+            (
+                "rc301-08",
+                "> [[div]]\n> b\n>\n> [[a_ href=\"/u\"]]k[[/a]]\n> [[/div]]",
+                "<blockquote><div><p>b<a href=\"/u\">k</a></p></div></blockquote>",
+            ),
+            (
+                "rc301-14",
+                "> p\n> [[a_ href=\"/u\"]]k[[/a]]\n> * i",
+                "<blockquote><p>p<a href=\"/u\">k</a>* i</p></blockquote>",
+            ),
+        ];
+        for (name, src, expected) in cases {
+            assert_eq!(render_wikidot_allowing_errors(src), expected, "{name}");
+        }
     }
 }

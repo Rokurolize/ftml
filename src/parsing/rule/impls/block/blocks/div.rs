@@ -3313,6 +3313,36 @@ where
         elements.push(Element::Text(Cow::Borrowed("")));
     }
     if parser.settings().layout.legacy() && flag_score {
+        if parser.native_blockquote_depth().is_some()
+            && !fused_close
+            && hoisted.is_none()
+            && row_suffix.is_empty()
+            && attributes.get().is_empty()
+            && matches!(
+                elements.first(),
+                Some(Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)))
+                    if attrs.get().contains_key(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE
+                    )
+            )
+        {
+            let mut output = Vec::with_capacity(elements.len() + 2);
+            output.push(text!("[[div_]]"));
+            for mut item in elements {
+                if let Element::Text(ref mut t) = item {
+                    let trimmed = t.trim_matches('\n');
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if trimmed.len() != t.len() {
+                        *t = Cow::Owned(trimmed.to_string());
+                    }
+                }
+                output.push(item);
+            }
+            output.push(text!("[[/div]]"));
+            return ok!(true; output, errors);
+        }
         attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
     }
     let element =

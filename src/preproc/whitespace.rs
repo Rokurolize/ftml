@@ -3178,7 +3178,10 @@ fn join_continued_lines(
                     } else {
                         buffer.push('\u{001f}');
                     }
-                } else if wikidot_compatibility && text[index + 1..].starts_with("[!--") {
+                } else if wikidot_compatibility
+                    && text[index + 1..].starts_with("[!--")
+                    && text[index + 1 + "[!--".len()..].contains("--]")
+                {
                     buffer.push(character);
                 } else if wikidot_compatibility
                     && let Some(split) =
@@ -3216,7 +3219,9 @@ fn wikidot_continued_block_at_column_zero(text: &str) -> bool {
 }
 
 fn wikidot_continued_literal_block_opener(text: &str) -> bool {
-    let line = text.split_once('\n').map_or(text, |(line, _)| line);
+    let Some((line, after)) = text.split_once('\n') else {
+        return false;
+    };
     let marker = line.trim_matches([' ', '\t']);
     let Some(head) = marker
         .strip_prefix("[[")
@@ -3228,9 +3233,23 @@ fn wikidot_continued_literal_block_opener(text: &str) -> bool {
         return false;
     }
     let mut parts = head.split_whitespace();
-    parts.next().is_some_and(|name| {
-        name.eq_ignore_ascii_case("code") || name.eq_ignore_ascii_case("math")
-    })
+    let Some(name) = parts.next() else {
+        return false;
+    };
+    if name.eq_ignore_ascii_case("code") {
+        after.lines().any(|l| {
+            let trimmed = l.trim_start_matches([' ', '\t']);
+            trimmed
+                .get(..9)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/code]]"))
+        })
+    } else if name.eq_ignore_ascii_case("math") {
+        after
+            .lines()
+            .any(|l| l.trim().eq_ignore_ascii_case("[[/math]]"))
+    } else {
+        false
+    }
 }
 
 fn wikidot_continued_math_opener_with_body(text: &str) -> bool {
@@ -4397,5 +4416,34 @@ fn wikidot_heading_continuation_before_div_and_html_and_math_before_code() {
         math_before_code.contains("<p>[[math e1]]<br />\nx^2<br />\n[[/math]]</p>")
             && math_before_code.contains("<div class=\"code\">"),
         "math closer continued into code block should keep math literal: {math_before_code}"
+    );
+}
+
+#[test]
+fn wikidot_unclosed_comment_code_and_math_continuations_join() {
+    let render = |source: &str| {
+        use crate::render::Render;
+        let mut text = source.to_string();
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokens = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body
+    };
+    assert_eq!(render("a\\\n[!-- uncl"), "<p>a[!&#8212; uncl</p>");
+    assert_eq!(render("a\\\n[!-- c --]\nb"), "<p>ab</p>");
+    assert_eq!(
+        render("---- \\\n[[code]]\nuncl"),
+        "<p>&#8212;&#8212; [[code]]<br />\nuncl</p>"
+    );
+    assert_eq!(
+        render("+ Head\\\n[[math]]\nuncl"),
+        "<h1 id=\"toc0\"><span>Head[[math]]</span></h1><p>uncl</p>"
     );
 }

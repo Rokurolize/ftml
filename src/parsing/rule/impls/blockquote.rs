@@ -2187,6 +2187,24 @@ fn try_consume_fn<'r, 't>(
         let li_auto_list_row = parser.settings().layout.legacy()
             && li_auto_close
             && parser.current().token == Token::Quote
+            && {
+                let source = parser.full_text().inner();
+                let pos = parser.current().span.start;
+                source[pos..]
+                    .lines()
+                    .find_map(|line| {
+                        let (depth, body) = crate::preproc::quote_depth_and_body(line);
+                        let body_trim = body.trim();
+                        if body_trim.eq_ignore_ascii_case("[[/ol]]")
+                            || body_trim.eq_ignore_ascii_case("[[/ul]]")
+                        {
+                            Some(depth > 0)
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(true)
+            }
             && matches!(
                 elements.iter().rev().find(|element| {
                     !matches!(element, Element::LineBreak | Element::LineBreaks(_))
@@ -7086,6 +7104,41 @@ mod tests {
         assert_eq!(
             render("> prev\n> [[a_ href=\"https://example.com\"]]lk2[[/a]]\n> : t2 : d2"),
             "<blockquote><p>prev<a href=\"https://example.com\">lk2</a>: t2 : d2</p></blockquote>",
+        );
+    }
+
+    #[test]
+    fn wikidot_nested_bq_explicit_list_step_down_prose() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |source: &str| {
+            let mut text = source.to_string();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokens = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render(">> [[ol]]\n>> [[li]]x\n> [[/li]]\n> mid\n[[/ol]]\nafter"),
+            "<blockquote><blockquote><ol>\n<li>x</li>\n</ol></blockquote><p>mid</p></blockquote><ul>\n<li style=\"list-style: none\">after \n",
+        );
+        assert_eq!(
+            render(">> [[ul]]\n>> [[li]]x\n> [[/li]]\n> mid\n[[/ul]]\nafter"),
+            "<blockquote><blockquote><ul>\n<li>x</li>\n</ul></blockquote><p>mid</p></blockquote>\nafter",
+        );
+        assert_eq!(
+            render(
+                ">> [[ol]]\n>> [[li]]x\n> [[/li]]\n> mid1\n> \n> mid2\n[[/ol]]\nafter"
+            ),
+            "<blockquote><blockquote><ol>\n<li>x</li>\n</ol></blockquote><p>mid1</p><p>mid2</p></blockquote><ul>\n<li style=\"list-style: none\">after \n",
         );
     }
 }

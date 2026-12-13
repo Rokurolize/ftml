@@ -1294,8 +1294,18 @@ fn wikidot_skip_orphan_closers_after_bibliography_body<'r, 't>(
         while matches!(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::Whitespace
-        ) && parser.step().is_ok()
-        {}
+        ) {
+            if parser.current().token == Token::Whitespace
+                && parser
+                    .look_ahead(0)
+                    .is_some_and(|next| next.token == Token::Underscore)
+            {
+                return;
+            }
+            if parser.step().is_err() {
+                break;
+            }
+        }
         if parser.current().token != Token::LeftBlockEnd {
             return;
         }
@@ -1784,6 +1794,27 @@ mod tests {
         assert!(
             tight.contains("class=\"bibitems\""),
             "adjacent [[footnoteblock]][[bibliography]] still parses: {tight}"
+        );
+    }
+
+    #[test]
+    fn wikidot_bibliography_closer_preserves_following_underscore_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = "[[bibliography]]\n: k1 : x\n[[/bibliography]]\n _\na".to_owned();
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            &tree,
+            &page_info,
+            &settings,
+        )
+        .body;
+        assert!(
+            html.ends_with("</div><p><br />\na</p>"),
+            "underscore break after [[/bibliography]] should not lose its leading space: {html}"
         );
     }
 }

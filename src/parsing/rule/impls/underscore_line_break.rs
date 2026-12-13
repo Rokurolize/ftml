@@ -146,16 +146,22 @@ fn try_consume_fn<'r, 't>(
         && !list_item_context
         && wikidot_next_is_bibliography_block(parser);
 
+    let bof_or_empty_fnb_before_bib = next_is_bibliography
+        && !after_consumed_block_space
+        && !paragraph_break
+        && !list_item_context
+        && (at_bof_ws_only
+            || wikidot_preceded_only_by_empty_footnoteblock(parser, start_pos));
+
     let bof_before_pre_break = at_bof_ws_only
         && !after_consumed_block_space
         && !paragraph_break
         && !list_item_context
-        && (matches!(
-            parser.current().token,
-            Token::Quote | Token::Heading | Token::TripleDash
-        ) || next_is_bibliography);
+        && (parser.current().token == Token::Quote
+            || wikidot_current_is_valid_heading(parser)
+            || wikidot_current_is_valid_hr(parser));
 
-    if bof_before_pre_break {
+    if bof_before_pre_break || bof_or_empty_fnb_before_bib {
         ok!(false; Element::LineBreaks(NonZeroU32::new(2).unwrap()))
     } else if parser.settings().layout.legacy()
         && ((paragraph_break && !wikidot_paragraph_break_followed_by_block(parser))
@@ -384,6 +390,59 @@ fn list_next_line_is_pre_break_rule(parser: &Parser<'_, '_>) -> bool {
         }
         _ => false,
     }
+}
+
+#[inline(never)]
+fn wikidot_preceded_only_by_empty_footnoteblock(
+    parser: &Parser<'_, '_>,
+    start_pos: usize,
+) -> bool {
+    if parser.native_blockquote_depth().is_some() || parser.footnote_count() > 0 {
+        return false;
+    }
+    let trimmed = parser.full_text().inner()[..start_pos].trim();
+    let Some(rest) = trimmed.strip_prefix("[[") else {
+        return false;
+    };
+    let Some(inner) = rest.strip_suffix("]]") else {
+        return false;
+    };
+    !inner.contains("]]")
+        && inner
+            .get(.."footnoteblock".len())
+            .is_some_and(|head| head.eq_ignore_ascii_case("footnoteblock"))
+        && inner
+            .as_bytes()
+            .get("footnoteblock".len())
+            .is_none_or(|byte| matches!(byte, b' ' | b'\t'))
+}
+
+#[inline(never)]
+fn wikidot_current_is_valid_heading(parser: &Parser<'_, '_>) -> bool {
+    if parser.current().token != Token::Heading {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let rest = &source[parser.current().span.start..];
+    let pluses = rest.bytes().take_while(|byte| *byte == b'+').count();
+    if !(1..=6).contains(&pluses) {
+        return false;
+    }
+    let suffix = &rest[pluses..];
+    let suffix = suffix.strip_prefix('*').unwrap_or(suffix);
+    suffix.starts_with([' ', '\t'])
+}
+
+#[inline(never)]
+fn wikidot_current_is_valid_hr(parser: &Parser<'_, '_>) -> bool {
+    parser.current().token == Token::TripleDash
+        && parser.current().slice.len() >= 4
+        && parser.look_ahead(0).is_some_and(|token| {
+            matches!(
+                token.token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            )
+        })
 }
 
 fn pre_break_line_rule_at_current(parser: &Parser<'_, '_>) -> bool {
@@ -1019,6 +1078,31 @@ mod tests {
         assert!(
             bibcite.contains("</a><br />\n<br /></p><div class=\"bibitems\">"),
             "bibcite underscore break before bibliography should emit two breaks: {bibcite}"
+        );
+    }
+
+    #[test]
+    fn wikidot_bof_underscore_break_validates_heading_hr_and_empty_footnoteblock_bib() {
+        let render_any = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        assert_eq!(
+            render_any(" _\n+** bold**\n---"),
+            "<p><br />\n+** bold**<br />\n&#8212;-</p>"
+        );
+        assert_eq!(render(" _\n----x"), "<p><br />\n&#8212;&#8212;x</p>");
+        let fnb_bib =
+            render("[[footnoteblock]]\n _\n[[bibliography]]\n: a : A\n[[/bibliography]]");
+        assert!(
+            fnb_bib.starts_with("<br />\n<br />\n<div class=\"bibitems\">"),
+            "empty footnoteblock + underscore break before bibliography should be bare: {fnb_bib}"
         );
     }
 }

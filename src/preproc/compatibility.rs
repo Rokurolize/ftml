@@ -877,6 +877,28 @@ fn elide_empty_wikidot_footnote_block(text: &mut String) {
         && first_footnoteblock_range(&text[end..]).is_none()
     {
         let after_trimmed = after.trim_start_matches([' ', '\t']);
+        if before.trim().is_empty()
+            && (after_trimmed
+                .get(.."[[code".len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[code"))
+                && after_trimmed
+                    .as_bytes()
+                    .get("[[code".len())
+                    .is_none_or(|byte| {
+                        matches!(byte, b']' | b' ' | b'\t' | b'\r' | b'\n')
+                    })
+                || after_trimmed
+                    .get(.."[[math".len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[math"))
+                    && after_trimmed
+                        .as_bytes()
+                        .get("[[math".len())
+                        .is_none_or(|byte| {
+                            matches!(byte, b']' | b' ' | b'\t' | b'\r' | b'\n')
+                        }))
+        {
+            return;
+        }
         let indent_barrier =
             start == 0
                 && after.starts_with([' ', '\t'])
@@ -5367,6 +5389,41 @@ mod tests {
             !math_same_line_html.contains("<iframe")
                 && math_same_line_html.contains("<p>[[html]]<br />"),
             "same-line [[html]] after [[/math]] stays literal: {math_same_line_html}"
+        );
+    }
+
+    #[test]
+    fn wikidot_empty_footnoteblock_before_code_and_math_stays_literal() {
+        let render = |input: &str| {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        assert_eq!(
+            render(r#"[[footnoteblock title=""]][[code]]inline[[/code]]"#),
+            "<p>[[code]]inline[[/code]]</p>"
+        );
+        assert_eq!(
+            render("[[footnoteblock]] [[code]]inline[[/code]]"),
+            "<p>[[code]]inline[[/code]]</p>"
+        );
+        let math = render("[[footnoteblock]][[math]]\nx\n[[/math]]");
+        assert!(
+            !math.contains("math-equation") && math.contains("<p>[[math]]<br />"),
+            "same-line [[math]] after empty [[footnoteblock]] stays literal: {math}"
         );
     }
 }

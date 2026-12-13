@@ -791,6 +791,9 @@ where
         || wikidot_wrapper_final_body_close(parser, source, end)
         || parser.at_body_end_boundary()
         || non_ascii_space_boundary
+        || (parser.current().token == Token::LeftLink
+            && parser.current().span.start == end
+            && wikidot_closed_wikilink_at(source, end))
         || crate::parsing::token::wikidot_trailing_format_pair(source.as_bytes(), end);
     let mut trailing = Vec::new();
     if parser.settings().layout.legacy()
@@ -986,6 +989,18 @@ fn wikidot_bibliography_marker_suffix(url: &str) -> Option<&'static str> {
         .find(|marker| url.ends_with(marker))
 }
 
+#[inline(never)]
+fn wikidot_closed_wikilink_at(source: &str, start: usize) -> bool {
+    let Some(rest) = source
+        .get(start..)
+        .and_then(|tail| tail.strip_prefix("[[["))
+    else {
+        return false;
+    };
+    let line = rest.split(['\r', '\n']).next().unwrap_or("");
+    line.find("]]]").is_some_and(|close| close > 0)
+}
+
 fn strip_wikidot_url_punctuation(url: &mut Cow<'_, str>, trailing: &mut Vec<char>) {
     while let Some(last) = url.chars().next_back() {
         if !matches!(
@@ -1007,7 +1022,9 @@ fn strip_wikidot_url_punctuation(url: &mut Cow<'_, str>, trailing: &mut Vec<char
                 | '#'
                 | '\u{1b}'
                 | '\u{7f}'
-        ) && (last.is_ascii() || last.is_whitespace())
+        ) && (last.is_ascii()
+            || (last.is_whitespace()
+                && !trailing.iter().any(|c| !c.is_ascii() && !c.is_whitespace())))
         {
             break;
         }
@@ -2137,5 +2154,33 @@ mod tests {
         ] {
             assert_eq!(render(source), expected, "{source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_url_strips_non_ascii_ws_and_sheds_before_closed_wikilink() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        assert_eq!(
+            render("https://example.com/a;--全角\u{3000}スペース"),
+            "<p><a href=\"https://example.com/a\">https://example.com/a</a>;&#8212;全角\u{3000}スペース</p>"
+        );
+        assert_eq!(
+            render("https://example.com/a(b)--[[[cat:page|Label]]]"),
+            "<p><a href=\"https://example.com/a(b\">https://example.com/a(b</a>)&#8212;<a href=\"/cat:page\">Label</a></p>"
+        );
     }
 }

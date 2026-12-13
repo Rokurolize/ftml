@@ -2676,9 +2676,9 @@ fn has_shed_body_with_invisible_tail(value: &str) -> bool {
 
 fn is_script_shed_text(value: &str) -> bool {
     !value.is_empty()
-        && value
-            .chars()
-            .all(|c| is_shed_char(c) || (!c.is_ascii() && !c.is_whitespace()))
+        && value.chars().all(|c| is_shed_char(c) || !c.is_ascii())
+        && (!value.chars().any(|c| !c.is_ascii() && c.is_whitespace())
+            || value.chars().any(|c| !c.is_ascii() && !c.is_whitespace()))
 }
 
 #[inline]

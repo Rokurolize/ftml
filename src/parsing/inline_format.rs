@@ -6665,21 +6665,7 @@ fn lower_dash_runs(elements: &mut Vec<Element<'_>>) {
             continue;
         };
         let invisible_tail = has_shed_body_with_invisible_tail(value);
-        let dash_shed = !value.is_empty()
-            && value.chars().all(|c| {
-                is_shed_char(c)
-                    || matches!(
-                        c,
-                        '\u{2026}'
-                            | '\u{201c}'
-                            | '\u{201d}'
-                            | '\u{2018}'
-                            | '\u{2019}'
-                            | '\u{201e}'
-                            | '\u{00ab}'
-                            | '\u{00bb}'
-                    )
-            });
+        let dash_shed = is_script_shed_text(value);
         if (!dash_shed && !invisible_tail) || !value.contains("--") {
             output.push(element);
             continue;
@@ -7198,5 +7184,25 @@ mod tests {
             dash_run.contains("&#8230;&#8221;&#8212;-</p>"),
             "triple dash after shed ellipsis and quote should normalize: {dash_run}"
         );
+    }
+
+    #[test]
+    fn wikidot_url_shed_dash_runs_before_non_ascii_lower() {
+        for (src, expected) in [
+            (
+                "https://example.com/u----Ελληνικά",
+                "</a>&#8212;&#8212;Ελληνικά</p>",
+            ),
+            ("https://example.com/u----…", "</a>&#8212;&#8212;…</p>"),
+            ("https://example.com/u--日本語", "</a>&#8212;日本語</p>"),
+            (
+                "https://example.com/u---Кириллица",
+                "</a>&#8212;-Кириллица</p>",
+            ),
+            ("**ftp://example.com/f--🚀", "</a>&#8212;🚀</p>"),
+        ] {
+            let html = render_wikidot_html(src);
+            assert!(html.contains(expected), "{src} -> {html}");
+        }
     }
 }

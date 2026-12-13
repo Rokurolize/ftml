@@ -556,9 +556,7 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<h1><span>Unnumbered</span></h1>"), "{html}");
-        // Reconciled with live-verified REFCORR194 #431: empty numbered headings emit
-        // `<hN id="tocN"></hN>` in `#page-content` while `+* ` remains omitted.
-        assert!(html.contains("<h1 id=\"toc1\"></h1>"), "{html}");
+        assert!(!html.contains("<h1 id=\"toc1\">"), "{html}");
         assert!(
             html.contains("<h2 id=\"toc2\"><span>H2</span></h2>"),
             "{html}"
@@ -576,13 +574,27 @@ mod tests {
             ),
             "{h2_shift}"
         );
-        assert!(h2_shift.contains("<h2 id=\"toc0\"></h2>"), "{h2_shift}");
+        assert!(!h2_shift.contains("<h2 id=\"toc0\">"), "{h2_shift}");
         assert!(
             h2_shift.contains("<h3 id=\"toc1\"><span>H3</span></h3>"),
             "{h2_shift}"
         );
 
-        assert_eq!(render_wikidot("++ "), "<h2 id=\"toc0\"></h2>");
+        assert_eq!(render_wikidot("++ "), "");
+
+        assert_eq!(
+            render_wikidot("+ A\n+ \n+ B"),
+            "<h1 id=\"toc0\"><span>A</span></h1><h1 id=\"toc1\"></h1><h1 id=\"toc2\"><span>B</span></h1>"
+        );
+        assert_eq!(
+            render_wikidot("+ \n++ Title"),
+            "<h1 id=\"toc0\"></h1><h2 id=\"toc1\"><span>Title</span></h2>"
+        );
+        assert_eq!(render_wikidot("+ "), "<h1 id=\"toc0\"></h1>");
+        assert_eq!(
+            render_wikidot("before\n+ \nafter"),
+            "<p>before</p><h1 id=\"toc0\"></h1><p>after</p>"
+        );
 
         let notoc_ctrl = render_wikidot("[[toc]]\n\n+ H1\n+* \n++ H2");
         assert!(

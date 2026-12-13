@@ -371,6 +371,7 @@ pub struct ParagraphStack<'t> {
     keep_lone_break_before_list: bool,
     next_paragraph_leading_br: NextParagraphLeadingBr,
     wikidot_row_suffix_break: bool,
+    wikidot_last_was_scored_div_native_list: bool,
 
     finished: Vec<Element<'t>>,
 
@@ -1567,12 +1568,33 @@ impl<'t> ParagraphStack<'t> {
             })
     }
 
+    #[inline(never)]
+    fn wikidot_container_ends_with_native_list(element: &Element<'_>) -> bool {
+        let Element::Container(container) = element else {
+            return false;
+        };
+        if container.ctype() != ContainerType::Div {
+            return false;
+        }
+        matches!(
+            container.elements().last(),
+            Some(Element::List {
+                wikidot_explicit_block: false,
+                ..
+            })
+        )
+    }
+
     fn wikidot_handle_post_list_block_follower(
         &mut self,
         element: &mut Element<'_>,
         attached: bool,
     ) {
-        let _ = Self::take_wikidot_scored_div_marker(element);
+        let is_scored_div = Self::take_wikidot_scored_div_marker(element);
+        if self.wikidot {
+            self.wikidot_last_was_scored_div_native_list =
+                is_scored_div && Self::wikidot_container_ends_with_native_list(element);
+        }
         if !self.wikidot
             || (!self.wikidot_bare_after_explicit_list && !self.explicit_pre.candidate)
         {
@@ -2795,6 +2817,14 @@ impl<'t> ParagraphStack<'t> {
             if is_explicit_list
                 && self.wikidot
                 && !paragraph_break_separated
+                && self.wikidot_last_was_scored_div_native_list
+                && self.current.as_slice() == [Element::LineBreak]
+            {
+                self.current.pop();
+            }
+            if is_explicit_list
+                && self.wikidot
+                && !paragraph_break_separated
                 && !self.current.is_empty()
                 && Self::wikidot_elements_are_only_anchor_open(&self.current, true)
                 && !Self::wikidot_explicit_list_has_anchor(&element)
@@ -3852,6 +3882,7 @@ impl<'t> ParagraphStack<'t> {
     }
 
     pub(crate) fn mark_paragraph_break(&mut self) {
+        self.wikidot_last_was_scored_div_native_list = false;
         self.paragraph_break_since_element = true;
     }
 
@@ -4666,5 +4697,38 @@ mod tests {
             assert!(html.contains(needle), "input={src:?}\nhtml={html}");
             assert!(!html.contains(forbidden), "input={src:?}\nhtml={html}");
         }
+    }
+
+    #[test]
+    fn wikidot_scored_div_native_list_drops_gap_break_before_explicit_list() {
+        let render = |src: &str| {
+            let mut text = src.to_string();
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            crate::preprocess(&mut text);
+            let tokens = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        let scored =
+            render("[[div_]]\n* a\n* b\n[[/div]]\n[[ol]][[li]]c[[/li]][[/ol]]\n\npara");
+        assert!(scored.contains("</div><ol>"), "scored={scored}");
+        assert!(!scored.contains("</div><br />"), "scored={scored}");
+
+        let unscored =
+            render("[[div]]\n* a\n[[/div]]\n[[ol]][[li]]b[[/li]][[/ol]]\n\npara");
+        assert!(
+            unscored.contains("</div><br />\n<ol>"),
+            "unscored={unscored}"
+        );
     }
 }

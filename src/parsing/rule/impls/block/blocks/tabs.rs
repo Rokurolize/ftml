@@ -833,6 +833,15 @@ fn parse_tabview<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    if parser.settings().layout.legacy() && opener_start >= 3 && {
+        let bytes = parser.full_text().inner().as_bytes();
+        bytes[opener_start - 1] == b'\n'
+            && bytes[opener_start - 2] == b'_'
+            && matches!(bytes[opener_start - 3], b' ' | b'\t')
+    } {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     if parser.settings().layout.legacy()
         && let Some(bq_depth) = parser.native_blockquote_depth()
         && (!wikidot_quote_opener_at_row_start(parser.full_text().inner(), opener_start)
@@ -3681,6 +3690,22 @@ mod tests {
         assert_eq!(
             html,
             "<table>\n<tr>\n<td><p>lead</p><ul>\n<li>a\n<p>b</p>\n</li>\n</ul></td>\n</tr>\n</table>"
+        );
+    }
+
+    #[test]
+    fn wikidot_tabview_after_underscore_line_break_stays_literal() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source =
+            "a _\n[[tabview]]\n[[tab A]]\nt\n[[/tab]]\n[[/tabview]]".to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            !html.contains("yui-navset") && html.contains("[[tabview]]"),
+            "tabview after underscore line break must remain literal: {html}"
         );
     }
 }

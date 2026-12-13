@@ -1004,6 +1004,31 @@ fn scan_url_body_impl(
     let mut raw_alt_checked = false;
     while end < bytes.len() {
         let character = char_at(bytes, end)?;
+        if has(bytes, end, b"((bibcite")
+            && bytes
+                .get(end + "((bibcite".len())
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+        {
+            let mut probe = end + "((bibcite".len() + 1;
+            let mut has_non_ws = false;
+            let mut closed = false;
+            while probe < bytes.len() {
+                if matches!(bytes[probe], b'\n' | b'\r') {
+                    break;
+                }
+                if has(bytes, probe, b"))") {
+                    closed = has_non_ws;
+                    break;
+                }
+                if !matches!(bytes[probe], b' ' | b'\t') {
+                    has_non_ws = true;
+                }
+                probe += 1;
+            }
+            if closed {
+                break;
+            }
+        }
         if !raw_alt_checked && has(bytes, end, b"@<") {
             raw_alt_checked = true;
             let mut probe = end + 2;

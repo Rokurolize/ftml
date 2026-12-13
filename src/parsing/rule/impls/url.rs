@@ -782,6 +782,7 @@ where
         || following_block == WikidotFollowingBlock::Boundary
         || stopped_before_inline_link
         || stopped_before_rawold
+        || wikidot_bibcite_starts_here(source, end)
         || wikidot_wrapper_final_body_close(parser, source, end)
         || parser.at_body_end_boundary()
         || non_ascii_space_boundary
@@ -1235,6 +1236,7 @@ fn wikidot_automatic_url_end(
             || (!bracket_fallback
                 && (source[end..].starts_with("[[")
                     || source[end..].starts_with("]]")
+                    || wikidot_bibcite_starts_here(source, end)
                     || (source[end..].starts_with("||")
                         && !wikidot_pipe_run_continues(source, end))))
             || (bracket_pair_follows
@@ -1246,6 +1248,25 @@ fn wikidot_automatic_url_end(
         end += character.len_utf8();
     }
     end
+}
+
+fn wikidot_bibcite_starts_here(source: &str, start: usize) -> bool {
+    let rest = &source[start..];
+    let Some(after_prefix) = rest.strip_prefix("((bibcite") else {
+        return false;
+    };
+    let Some(first) = after_prefix.as_bytes().first() else {
+        return false;
+    };
+    if !matches!(first, b' ' | b'\t') {
+        return false;
+    }
+    let line_end = after_prefix
+        .find(['\r', '\n'])
+        .unwrap_or(after_prefix.len());
+    let line = &after_prefix[..line_end];
+    line.find("))")
+        .is_some_and(|close| !line[..close].trim().is_empty())
 }
 
 fn wikidot_pipe_run_continues(source: &str, start: usize) -> bool {
@@ -2028,5 +2049,23 @@ mod tests {
         ] {
             assert_eq!(render(source), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn wikidot_bare_url_stops_before_bibcite_and_trims_non_ascii() {
+        use crate::render::Render;
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = "https://example.com/p\\\n日本語((bibcite k1))……".to_owned();
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body;
+        assert!(
+            html.contains(r#"<a href="https://example.com/p">https://example.com/p</a>日本語<span class="error-inline">"#),
+            "bare URL should stop before bibcite and trim trailing CJK: {html}"
+        );
     }
 }

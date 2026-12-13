@@ -47,13 +47,24 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
         return true;
     }
     let trimmed = prefix.trim_end_matches([' ', '\t']);
-    trimmed
-        .get(trimmed.len().saturating_sub("[[/math]]".len())..)
-        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]"))
-        || (trimmed.starts_with("[[footnoteblock")
-            && trimmed
-                .strip_suffix("]]")
-                .is_some_and(|inner| !inner.contains("]]")))
+    (prefix.len() > trimmed.len()
+        && trimmed
+            .get(trimmed.len().saturating_sub("[[/math]]".len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]")))
+        || prefix
+            .strip_suffix("]]")
+            .and_then(|before_close| before_close.rfind("[["))
+            .is_some_and(|open_pos| {
+                let head = &prefix[open_pos + 2..prefix.len() - 2];
+                !head.contains("]]")
+                    && head
+                        .get(.."footnoteblock".len())
+                        .is_some_and(|name| name.eq_ignore_ascii_case("footnoteblock"))
+                    && head
+                        .as_bytes()
+                        .get("footnoteblock".len())
+                        .is_none_or(|byte| matches!(byte, b' ' | b'\t'))
+            })
 }
 
 fn wikidot_toc_greedy_head_end(parser: &Parser<'_, '_>) -> Option<usize> {
@@ -191,6 +202,28 @@ fn parse_fn<'r, 't>(
     {
         return ok!(vec![element, clear_float]);
     }
+    if parser.settings().layout.legacy()
+        && crate::parsing::collect::is_table_column_token(parser.current().token)
+        && parser.full_text().inner()[..parser.current().span.start].ends_with("]]")
+    {
+        let mut table_probe = parser.clone();
+        if let Ok(table) = (crate::parsing::rule::impls::table::RULE_TABLE.try_consume_fn)(
+            &mut table_probe,
+        ) {
+            parser.update(&table_probe);
+            let mut items = vec![element];
+            match table.item {
+                Elements::None => {}
+                Elements::Single(item) => items.push(item),
+                Elements::Multiple(more) => items.extend(more),
+            }
+            return Ok(ParseSuccess::new(
+                Elements::Multiple(items),
+                table.errors,
+                false,
+            ));
+        }
+    }
     success_elements_with_paragraph_safety(false, element, Vec::new())
 }
 
@@ -303,6 +336,37 @@ mod tests {
         assert_eq!(
             attributes.get().get("id").map(|value| value.as_ref()),
             Some("u-contents")
+        );
+    }
+
+    #[test]
+    fn wikidot_toc_suffix_table_and_unclosed_math_guard() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+        let adjacent = render("[[f<toc]]||~ h || c ||");
+        assert!(
+            adjacent.contains("id=\"toc\"") && adjacent.contains("<th>h</th>"),
+            "adjacent simple table after toc should parse: {adjacent}"
+        );
+        let spaced = render("[[toc]] || a || b ||");
+        assert!(
+            spaced.contains("id=\"toc\"") && spaced.contains("<p>|| a || b ||</p>"),
+            "spaced simple table after toc must remain literal: {spaced}"
+        );
+        let unclosed_math = render("[[math eq1]]\nx=1\n[[/math]]\\\n[[toc]]");
+        assert!(
+            !unclosed_math.contains("id=\"toc\"")
+                && unclosed_math.contains("[[/math]][[toc]]"),
+            "toc fused to unclosed math closer must remain literal: {unclosed_math}"
         );
     }
 }

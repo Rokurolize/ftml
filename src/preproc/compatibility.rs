@@ -797,12 +797,20 @@ pub(super) fn inject_wikidot_footnote_block_lines(text: &mut String) {
     let list_item_line = is_wikidot_list_item_line(trimmed);
     let nested_list_line = line.len() > trimmed.len()
         && (trimmed.starts_with('*') || trimmed.starts_with('#'));
-    let mut split_after = table_line;
+    let toc_suffix = suffix.strip_prefix("[[").is_some_and(|rest| {
+        rest.get(..3)
+            .is_some_and(|head| head.eq_ignore_ascii_case("toc"))
+            || rest.get(..5).is_some_and(|head| {
+                head.eq_ignore_ascii_case("f<toc") || head.eq_ignore_ascii_case("f>toc")
+            })
+    });
+    let mut split_after = table_line || toc_suffix;
     if !definition_line
         && !table_line
         && !quote_line
         && !list_item_line
         && !nested_list_line
+        && !toc_suffix
     {
         return;
     }
@@ -810,9 +818,13 @@ pub(super) fn inject_wikidot_footnote_block_lines(text: &mut String) {
         split_after = true;
     }
 
+    let split_before =
+        definition_line || table_line || quote_line || list_item_line || nested_list_line;
     let mut output = String::with_capacity(text.len() + 2);
     output.push_str(&text[..start]);
-    output.push('\n');
+    if split_before {
+        output.push('\n');
+    }
     output.push_str(&text[start..end]);
     if split_after {
         output.push('\n');
@@ -844,6 +856,9 @@ fn elide_empty_wikidot_footnote_block(text: &mut String) {
     if before
         .rfind("[[")
         .is_some_and(|open| !before[open..].contains("]]"))
+        || before
+            .get(before.len().saturating_sub("[[/math]]".len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]"))
     {
         return;
     }
@@ -5204,5 +5219,34 @@ mod tests {
             .render(&tree, &page_info, &settings)
             .body;
         assert_eq!(html, "<p>Before</p><p>After</p>");
+    }
+
+    #[test]
+    fn wikidot_footnoteblock_toc_split_and_math_closer_guard() {
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+        let toc_after = render("p[[footnote]]f[[/footnote]] [[footnoteblock]][[f<toc]]");
+        assert!(
+            toc_after.contains("<div id=\"toc\" class=\"floatleft\">")
+                && !toc_after.starts_with("<p>"),
+            "adjacent toc after footnoteblock should parse without wrapping lead: {toc_after}"
+        );
+        let math_fnb = render("[[math eq1]]\nx=1\n[[/math]][[footnoteblock]]");
+        assert!(
+            !math_fnb.contains("math-equation") && math_fnb.contains("[[/math]]"),
+            "empty footnoteblock fused to math closer must not close math: {math_fnb}"
+        );
     }
 }

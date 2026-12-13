@@ -6,7 +6,7 @@ This repository is Rokurolize's fork of [scpwiki/ftml](https://github.com/scpwik
 
 ## Toolchain and build
 
-- **Rust toolchain**: Uses `stable` with `clippy`, `rustfmt`, and `rust-src` in `rust-toolchain.toml` (`edition = "2024"`, `rust-version = "1.95.0"` in `Cargo.toml`; `cargo +nightly fuzz` in `.github/workflows/wikidot-robustness.yml` still uses nightly). On `x86_64-unknown-linux-gnu`, `.cargo/config.toml` configures `clang` with the `mold` linker and pins the local build cache to `target/`.
+- **Rust toolchain**: Uses `stable` with `clippy`, `rustfmt`, and `rust-src` in `rust-toolchain.toml` (`edition = "2024"`, `rust-version = "1.95.0"` in `Cargo.toml`; `cargo +nightly fuzz` in `.github/workflows/wikidot-robustness.yml` still uses nightly). `.cargo/config.toml` pins the local build cache to `target/`; linker selection is host/user configuration, not repository configuration.
 - **Crate types and targets**: Builds as `["cdylib", "lib"]`, supporting both host targets and `wasm32-unknown-unknown`.
 - **Cargo features**: `default = ["html", "mathml"]`. Optional features are `html` (HTML rendering via `lightningcss`), `mathml` (LaTeX-to-MathML rendering via `latex2mathml`, implies `html`), and `test-support`.
 - **Profiles**: `[profile.dev]` disables debug info (`debug = false`) to keep local artifacts bounded; use `--profile debugging` when full debug symbols are needed.

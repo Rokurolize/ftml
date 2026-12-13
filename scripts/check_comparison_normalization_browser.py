@@ -244,8 +244,8 @@ def extract_browser_results(dumped_html: str) -> list[dict]:
 
 
 def run_browser(chrome: Path, pairs: list[dict]) -> list[dict]:
-    with tempfile.TemporaryDirectory() as directory:
-        directory = Path(directory)
+    with tempfile.TemporaryDirectory() as directory_name:
+        directory = Path(directory_name)
         document = directory / "normalization.html"
         document.write_text(browser_document(pairs), encoding="utf-8")
         user_data = directory / "chrome-profile"

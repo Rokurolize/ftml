@@ -3,7 +3,6 @@
 import argparse
 from collections import Counter
 import json
-import os
 import re
 import subprocess
 import sys
@@ -227,7 +226,9 @@ def instruction_reference_violations(files, root):
     return violations
 
 
-def lint_change_set(rows, files, prose_inputs=(), root=Path.cwd()):
+def lint_change_set(rows, files, prose_inputs=(), root=None):
+    if root is None:
+        root = Path.cwd()
     violations = []
     removed_counts = Counter(line.lstrip() for entry in files for line in entry.get("removed", ()))
     for row in rows:

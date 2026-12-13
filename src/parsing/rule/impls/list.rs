@@ -405,6 +405,38 @@ fn try_consume_fn<'r, 't>(
     if escaped_elements.is_empty()
         && run_leaf_body.is_none()
         && parser.settings().layout.legacy()
+        && parser.native_blockquote_depth().is_none()
+        && parser.body_end_boundaries_is_empty()
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_scored_span_body()
+        && !parser.in_wikidot_size_body()
+        && parser.current().token == Token::InputEnd
+        && !parser.full_text().inner().ends_with('\n')
+        && depths.last().is_some_and(|(_, _, els)| {
+            matches!(
+                els.last(),
+                Some(
+                    Element::Anchor { .. }
+                        | Element::Partial(PartialElement::InlineAnchorClose(_))
+                )
+            ) && ParagraphStack::wikidot_run_ends_with_scored_alias(els)
+        })
+        && !parser
+            .full_text()
+            .inner()
+            .get(entry_parser.current().span.start..)
+            .is_some_and(|tail| {
+                let trimmed = tail.trim_end_matches(['\r', '\n']);
+                trimmed.len() >= 12
+                    && trimmed[trimmed.len() - 12..].eq_ignore_ascii_case("[[/a]][[/a]]")
+            })
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if escaped_elements.is_empty()
+        && run_leaf_body.is_none()
+        && parser.settings().layout.legacy()
         && starts_footnote(parser)
     {
         let only_item = depths.len() == 1;
@@ -1227,10 +1259,20 @@ where
                 let line = line.trim_end_matches(['\r', '\n']);
                 line.ends_with(' ') || line.ends_with('\t')
             });
+        let ends_with_nested_anchor_close = sub_parser
+            .full_text()
+            .inner()
+            .get(content_start..content_end)
+            .is_some_and(|line| {
+                let trimmed = line.trim_end_matches(['\r', '\n']);
+                trimmed.len() >= 12
+                    && trimmed[trimmed.len() - 12..].eq_ignore_ascii_case("[[/a]][[/a]]")
+            });
         let absorb_close = !trailing_space_before_break
+            && !ends_with_nested_anchor_close
             && ParagraphStack::wikidot_run_ends_with_scored_alias(&elements);
-        let absorb_lead = !absorb_close
-            && crate::parsing::paragraph::wikidot_scored_alias_open_here(&sub_parser);
+        let absorb_lead =
+            !absorb_close && wikidot_scored_alias_open_at_list_next_line(&sub_parser);
         let absorb_after_anchor = absorbed_scored_anchor_close
             && !wikidot_scored_anchor_trailer_is_block_stop(&sub_parser);
         if absorb_lead || absorb_close || absorb_after_anchor {
@@ -2072,6 +2114,46 @@ fn advance_wikidot_quoted_list_continuation<'r, 't>(
     Ok(true)
 }
 
+fn consume_matching_quote_prefix<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    required_depth: usize,
+) -> Result<bool, ParseError> {
+    let mut probe = parser.clone();
+    if probe.current().token != Token::Quote
+        || probe.current().slice.len() != required_depth
+    {
+        return Ok(false);
+    }
+    probe.step()?;
+    if probe.current().token != Token::Whitespace {
+        return Ok(false);
+    }
+    probe.get_optional_space()?;
+    if matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+    ) {
+        return Ok(false);
+    }
+    parser.update(&probe);
+    parser.clear_start_of_line();
+    Ok(true)
+}
+
+fn wikidot_scored_alias_open_at_list_next_line<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    if let Some(depth) = parser.native_blockquote_depth() {
+        let mut probe = parser.clone();
+        if !consume_matching_quote_prefix(&mut probe, depth).unwrap_or(false) {
+            return false;
+        }
+        return crate::parsing::paragraph::wikidot_scored_alias_open_here(&probe);
+    }
+    crate::parsing::paragraph::wikidot_scored_alias_open_here(parser)
+}
+
 /// Live Wikidot removes the line break that follows a paired scored inline
 /// close, so the next source line joins the current list item as inline text.
 /// The line-start rules do not fire on the joined line: a * or # there is
@@ -2101,9 +2183,16 @@ where
         if parser.current().token == Token::InputEnd {
             break;
         }
+        let quote_depth = parser.native_blockquote_depth();
         if !lead && !forced && !prev_ends_scored {
             let mut probe = parser.clone();
-            probe.clear_start_of_line();
+            if let Some(depth) = quote_depth {
+                if !consume_matching_quote_prefix(&mut probe, depth)? {
+                    break;
+                }
+            } else {
+                probe.clear_start_of_line();
+            }
             while probe.current().token == Token::Whitespace {
                 probe.step()?;
             }
@@ -2111,13 +2200,23 @@ where
                 break;
             }
         }
-        if !lead && !forced && prev_ends_scored && parser.current().token == Token::Quote
+        if quote_depth.is_none()
+            && !lead
+            && !forced
+            && prev_ends_scored
+            && parser.current().token == Token::Quote
         {
             break;
         }
         if lead {
             let mut probe = parser.clone();
-            probe.clear_start_of_line();
+            if let Some(depth) = quote_depth {
+                if !consume_matching_quote_prefix(&mut probe, depth)? {
+                    break;
+                }
+            } else {
+                probe.clear_start_of_line();
+            }
             while probe.current().token == Token::Whitespace {
                 probe.step()?;
             }
@@ -2127,7 +2226,13 @@ where
                 break;
             }
         }
-        parser.clear_start_of_line();
+        if let Some(depth) = quote_depth {
+            if !consume_matching_quote_prefix(parser, depth)? {
+                break;
+            }
+        } else {
+            parser.clear_start_of_line();
+        }
         while parser.current().token == Token::Whitespace {
             parser.step()?;
         }

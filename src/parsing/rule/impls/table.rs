@@ -2664,6 +2664,62 @@ fn try_consume_inner_with<'r, 't>(
                         if elements.is_empty()
                             && !cells.is_empty()
                             && parser.settings().layout.legacy()
+                            && wikidot_underscore_break_follows(parser)
+                            && let Some(block_kind) =
+                                wikidot_underscore_break_swallowed_block(parser) =>
+                    {
+                        push_row(&mut rows, &mut cells);
+                        parser.step_n(3)?;
+                        match block_kind {
+                            WikidotUnderscoreSwallowedBlock::Collapsible => {
+                                let mut probe = parser.clone();
+                                if let Ok(consumed) = consume(&mut probe) {
+                                    let mut dummy_pb = false;
+                                    let items =
+                                        consumed.chain(&mut errors, &mut dummy_pb);
+                                    if let Ok(body) =
+                                        simple_table_row_block_interior(items)
+                                    {
+                                        parser.update(&probe);
+                                        return finish_simple_table_then(
+                                            rows, body, errors,
+                                        );
+                                    }
+                                }
+                                while !matches!(
+                                    parser.current().token,
+                                    Token::LineBreak
+                                        | Token::ParagraphBreak
+                                        | Token::InputEnd
+                                ) {
+                                    parser.step()?;
+                                }
+                                if parser.current().token == Token::LineBreak {
+                                    parser.step()?;
+                                }
+                                return finish_simple_table(rows, errors);
+                            }
+                            WikidotUnderscoreSwallowedBlock::TabView => {
+                                while !matches!(
+                                    parser.current().token,
+                                    Token::LineBreak
+                                        | Token::ParagraphBreak
+                                        | Token::InputEnd
+                                ) {
+                                    parser.step()?;
+                                }
+                                if parser.current().token == Token::LineBreak {
+                                    parser.step()?;
+                                }
+                                return finish_simple_table(rows, errors);
+                            }
+                        }
+                    }
+
+                    (Token::Whitespace, Some(Token::Underscore))
+                        if elements.is_empty()
+                            && !cells.is_empty()
+                            && parser.settings().layout.legacy()
                             && wikidot_underscore_break_joins_row(parser) =>
                     {
                         parser.step_n(3)?;
@@ -2678,15 +2734,20 @@ fn try_consume_inner_with<'r, 't>(
                         if elements.is_empty()
                             && !wikidot_underscore_break_follows(parser) =>
                     {
-                        if matches!(next, Token::DoubleDash | Token::Subscript)
-                            || (parser.settings().layout.legacy()
-                                && matches!(
-                                    next,
-                                    Token::Bold
-                                        | Token::Italics
-                                        | Token::Underline
-                                        | Token::Superscript
-                                ))
+                        let has_marker_space =
+                            cell_start.header || cell_start.align.is_some();
+                        let extra_lead_space =
+                            !has_marker_space || parser.current().slice.len() > 1;
+                        if extra_lead_space
+                            && (matches!(next, Token::DoubleDash | Token::Subscript)
+                                || (parser.settings().layout.legacy()
+                                    && matches!(
+                                        next,
+                                        Token::Bold
+                                            | Token::Italics
+                                            | Token::Underline
+                                            | Token::Superscript
+                                    )))
                         {
                             pending_inline_scopes.edge_lead = true;
                         }
@@ -3451,6 +3512,33 @@ fn wikidot_underscore_break_follows(parser: &Parser<'_, '_>) -> bool {
 /// signs are followed by whitespace or the line ends; plus-led plain text
 /// such as `+13 more` is ordinary cell content that the continuation joins
 /// into the cell instead.
+enum WikidotUnderscoreSwallowedBlock {
+    Collapsible,
+    TabView,
+}
+
+fn wikidot_underscore_break_swallowed_block<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<WikidotUnderscoreSwallowedBlock>
+where
+    'r: 't,
+{
+    let next_line = parser.look_ahead(2)?;
+    if next_line.token != Token::LeftBlock {
+        return None;
+    }
+    let mut probe = parser.clone();
+    probe.step_n(3).ok()?;
+    let head = probe.get_block_name(false).ok()?;
+    if head.name.eq_ignore_ascii_case("collapsible") {
+        Some(WikidotUnderscoreSwallowedBlock::Collapsible)
+    } else if head.name.eq_ignore_ascii_case("tabview") {
+        Some(WikidotUnderscoreSwallowedBlock::TabView)
+    } else {
+        None
+    }
+}
+
 fn wikidot_underscore_break_releases_row<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
@@ -4415,6 +4503,45 @@ mod tests {
             (
                 "|| a || _\n[[math]]\nx\n[[/math]]",
                 "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn wikidot_simple_table_header_single_space_and_underscore_collapsible_tabview() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "||~ --- ||~ --a-- ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th><span style=\"text-decoration: line-through;\">-</span></th>\n<th>a&#8212;</th>\n</tr>\n</table>",
+            ),
+            (
+                "||~  --- ||~  --a-- ||",
+                "<table class=\"wiki-content-table\">\n<tr>\n<th><span style=\"text-decoration: line-through;\">-</span></th>\n<th>&#8212;a</th>\n</tr>\n</table>",
+            ),
+            (
+                "|| a || _\n[[collapsible]]\nbody\n[[/collapsible]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>body</p>",
+            ),
+            (
+                "|| a || _\n[[collapsible]]body[[/collapsible]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>body</p>",
+            ),
+            (
+                "|| a || _\n[[tabview]]\n[[tab T1]]\nbody\n[[/tab]]\n[[/tabview]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[tab T1]]<br />\nbody<br />\n[[/tab]]<br />\n[[/tabview]]</p>",
             ),
         ] {
             assert_eq!(render(source), expected, "{source}");

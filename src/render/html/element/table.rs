@@ -36,12 +36,25 @@ pub fn render_table(ctx: &mut HtmlContext, table: &Table) {
         (Layout::Wikijump, TableType::Advanced) => "wj-table wj-table-advanced",
     };
 
+    let mut stripped_attributes = None;
+    let table_attr_map = if table
+        .attributes
+        .get()
+        .contains_key(crate::tree::WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER)
+    {
+        let mut cloned = table.attributes.clone();
+        cloned.remove(crate::tree::WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER);
+        stripped_attributes.insert(cloned)
+    } else {
+        &table.attributes
+    };
+
     let table_attributes = if table_class.is_empty() {
-        attr!(;; &table.attributes)
+        attr!(;; table_attr_map)
     } else {
         attr!(
             "class" => table_class;;
-            &table.attributes,
+            table_attr_map,
         )
     };
 

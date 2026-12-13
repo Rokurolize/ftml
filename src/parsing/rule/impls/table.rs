@@ -562,6 +562,124 @@ impl<'a, 't> CellState<'a, 't> {
     }
 }
 
+fn split_native_quote_line(line: &str) -> (usize, &str) {
+    let depth = line.bytes().take_while(|&b| b == b'>').count();
+    if depth == 0 {
+        return (0, line);
+    }
+    let rest = &line[depth..];
+    match rest.as_bytes().first() {
+        None => (depth, ""),
+        Some(b' ' | b'\t') => (depth, &rest[1..]),
+        _ => (0, line),
+    }
+}
+
+fn is_single_line_scored_inline(body: &str, allow_div: bool) -> bool {
+    let trimmed = body.trim_end_matches([' ', '\t']);
+    let bytes = trimmed.as_bytes();
+    let (after_open, close_tag): (usize, &[u8]) = if bytes.len() >= 5
+        && bytes[..5].eq_ignore_ascii_case(b"[[*a_")
+    {
+        (5, b"[[/a]]")
+    } else if bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(b"[[a_") {
+        (4, b"[[/a]]")
+    } else if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"[[span_") {
+        (7, b"[[/span]]")
+    } else if allow_div && bytes.len() >= 6 && bytes[..6].eq_ignore_ascii_case(b"[[div_")
+    {
+        (6, b"[[/div]]")
+    } else {
+        return false;
+    };
+    if !matches!(bytes.get(after_open), Some(b']' | b' ' | b'\t')) {
+        return false;
+    }
+    if !trimmed[after_open..].contains("]]") {
+        return false;
+    }
+    bytes.len() >= close_tag.len()
+        && bytes[bytes.len() - close_tag.len()..].eq_ignore_ascii_case(close_tag)
+}
+
+fn wikidot_blockquote_table_scored_inline_swallow(
+    source: &str,
+    after_table: usize,
+    depth: usize,
+) -> Option<(usize, usize)> {
+    let mut cursor = after_table;
+    if let Some(rest) = source.get(cursor..) {
+        if rest.starts_with("\r\n") {
+            cursor += 2;
+        } else if rest.starts_with('\n') {
+            cursor += 1;
+        }
+    }
+    let next_line = |pos: usize| -> Option<(&str, usize, usize)> {
+        if pos >= source.len() {
+            return None;
+        }
+        let rest = &source[pos..];
+        let rel_nl = rest.find('\n');
+        let line_end = rel_nl.map_or(source.len(), |off| pos + off);
+        let next_pos = rel_nl.map_or(source.len(), |off| pos + off + 1);
+        let line = source[pos..line_end].trim_end_matches('\r');
+        Some((line, line_end, next_pos))
+    };
+
+    // Skip any empty quote lines at the active depth before the scored inline.
+    while let Some((line, _line_end, next_pos)) = next_line(cursor) {
+        let (d, body) = split_native_quote_line(line);
+        if d == depth && body.trim().is_empty() {
+            cursor = next_pos;
+            continue;
+        }
+        break;
+    }
+
+    let (first_line, first_end, mut next_pos) = next_line(cursor)?;
+    let (first_d, first_body) = split_native_quote_line(first_line);
+    if first_d != depth || !is_single_line_scored_inline(first_body, false) {
+        return None;
+    }
+
+    let mut last_swallow_end = first_end;
+    let mut saw_plain_tail = false;
+    let mut next_depth = 0usize;
+
+    while let Some((line, line_end, after_line)) = next_line(next_pos) {
+        let (d, body) = split_native_quote_line(line);
+        if d > depth {
+            return None;
+        }
+        if d < depth {
+            next_depth = d;
+            break;
+        }
+        if body.trim().is_empty() || is_single_line_scored_inline(body, true) {
+            if saw_plain_tail {
+                return None;
+            }
+            last_swallow_end = line_end;
+            next_pos = after_line;
+            continue;
+        }
+        if saw_plain_tail {
+            return None;
+        }
+        saw_plain_tail = true;
+        last_swallow_end = line_end;
+        next_pos = after_line;
+    }
+
+    let unclosed_levels = if saw_plain_tail {
+        0
+    } else {
+        depth.saturating_sub(next_depth)
+    };
+    Some((last_swallow_end, unclosed_levels))
+}
+
 fn wikidot_pipe_table_scored_anchor_swallow(
     source: &str,
     table_start: usize,
@@ -2410,6 +2528,32 @@ fn try_consume_fn<'r, 't>(
             if joined_any {
                 let (table_item, errors, _) = success.into();
                 return ok!(false; table_item, errors);
+            }
+        }
+        if parser.settings().layout.legacy()
+            && let Some(bq_depth) = parser.native_blockquote_depth()
+            && parser.accepts_partial() != crate::tree::AcceptsPartial::ListItem
+            && let Some((swallow_end, unclosed_levels)) =
+                wikidot_blockquote_table_scored_inline_swallow(
+                    parser.full_text().inner(),
+                    parser.current().span.start,
+                    bq_depth,
+                )
+        {
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < swallow_end
+            {
+                parser.step()?;
+            }
+            if unclosed_levels > 0 {
+                let (mut table_item, errors, flag) = success.into();
+                if let Elements::Single(Element::Table(ref mut table)) = table_item {
+                    table.attributes.insert(
+                        crate::tree::WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER,
+                        Cow::Owned(unclosed_levels.to_string()),
+                    );
+                }
+                success = crate::parsing::ParseSuccess::new(table_item, errors, flag);
             }
         }
         if parser.settings().layout.legacy()
@@ -4648,6 +4792,40 @@ mod tests {
             (
                 "|| a || _\n[[tabview]]\n[[tab T1]]\nbody\n[[/tab]]\n[[/tabview]]",
                 "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[tab T1]]<br />\nbody<br />\n[[/tab]]<br />\n[[/tabview]]</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn wikidot_blockquote_pipe_table_scored_inline_swallow() {
+        fn render(source: &str) -> String {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        }
+        for (source, expected) in [
+            (
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "> outer\n>> || a || b ||\n>> [[a_ href=\"https://example.com\"]]lk[[/a]]",
+                "<blockquote><p>outer</p><blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",
+            ),
+            (
+                "> outer\n>> || a || b ||\n>> [[a_ href=\"https://example.com\"]]lk[[/a]]\n> back",
+                "<blockquote><p>outer</p><blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>back</p></blockquote>",
+            ),
+            (
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n> \n> \n> after_sp",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></blockquote>",
             ),
         ] {
             assert_eq!(render(source), expected, "{source}");

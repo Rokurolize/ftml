@@ -39,6 +39,10 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
         return;
     }
 
+    if render_wikidot_unclosed_blockquote(ctx, container) {
+        return;
+    }
+
     if render_plain_div_chain(ctx, container) {
         return;
     }
@@ -61,6 +65,36 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
 /// A tab panel that live renders as a bare div in a later quote segment of a
 /// split tabview: `<div id="wiki-tab-0-N" style="display:none">…</div>`. The
 /// parser marks the container; the marker never reaches output.
+fn wikidot_unclosed_blockquote_levels(elements: &[Element]) -> usize {
+    match elements.last() {
+        Some(Element::Table(table)) => table
+            .attributes
+            .get()
+            .get(crate::tree::WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER)
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0),
+        Some(Element::Container(child)) if child.ctype() == ContainerType::Blockquote => {
+            wikidot_unclosed_blockquote_levels(child.elements()).saturating_sub(1)
+        }
+        _ => 0,
+    }
+}
+
+fn render_wikidot_unclosed_blockquote(
+    ctx: &mut HtmlContext,
+    container: &Container,
+) -> bool {
+    if !ctx.layout().legacy() || container.ctype() != ContainerType::Blockquote {
+        return false;
+    }
+    if wikidot_unclosed_blockquote_levels(container.elements()) == 0 {
+        return false;
+    }
+    ctx.push_raw_str("<blockquote>");
+    render_elements(ctx, container.elements());
+    true
+}
+
 fn render_wikidot_split_tab_panel(ctx: &mut HtmlContext, container: &Container) -> bool {
     if container.ctype() != ContainerType::Div {
         return false;

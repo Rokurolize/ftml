@@ -599,6 +599,107 @@ fn tabview_tail_element<'t>(mut tail: Vec<Element<'t>>) -> Element<'t> {
     Element::Container(Container::new(ContainerType::Div, tail, attributes))
 }
 
+fn wikidot_tab_starts_with_scored_anchor(source: &str, start: usize) -> bool {
+    let rest = source
+        .get(start..)
+        .unwrap_or("")
+        .trim_start_matches([' ', '\t', '\r', '\n']);
+    let bytes = rest.as_bytes();
+    bytes.len() >= 5
+        && bytes[0] == b'['
+        && bytes[1] == b'['
+        && bytes[2].eq_ignore_ascii_case(&b'a')
+        && bytes[3] == b'_'
+        && matches!(bytes[4], b' ' | b'\t' | b'\r' | b'\n' | b']')
+}
+
+fn wikidot_tab_scored_anchor_unwraps_before(element: &Element<'_>) -> bool {
+    match element {
+        Element::Collapsible { .. } | Element::Code(_) | Element::HorizontalRule => true,
+        Element::Container(container) => matches!(
+            container.ctype(),
+            ContainerType::Note
+                | ContainerType::Div
+                | ContainerType::Header(_)
+                | ContainerType::Blockquote
+        ),
+        _ => false,
+    }
+}
+
+fn is_single_scored_anchor_elements(items: &[Element<'_>]) -> bool {
+    if matches!(items, [Element::Anchor { .. }]) {
+        return true;
+    }
+    if items.len() < 2 {
+        return false;
+    }
+    let first_scored_open = matches!(
+        items.first(),
+        Some(Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)))
+            if attrs
+                .get()
+                .contains_key(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+    );
+    let last_close = matches!(
+        items.last(),
+        Some(Element::Partial(PartialElement::InlineAnchorClose(_)))
+    );
+    if !first_scored_open || !last_close {
+        return false;
+    }
+    let mut depth = 0usize;
+    for (idx, item) in items.iter().enumerate() {
+        match item {
+            Element::Partial(PartialElement::InlineAnchorOpen(..)) => depth += 1,
+            Element::Partial(PartialElement::InlineAnchorClose(_)) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && idx + 1 != items.len() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+fn normalize_wikidot_tab_leading_scored_anchor<'t>(
+    source: &str,
+    tab_body_start: usize,
+    elements: &mut Vec<Element<'t>>,
+) {
+    if elements.len() < 2
+        || !wikidot_tab_starts_with_scored_anchor(source, tab_body_start)
+    {
+        return;
+    }
+    let first_is_single_anchor_para = matches!(
+        elements.first(),
+        Some(Element::Container(container))
+            if container.ctype() == ContainerType::Paragraph
+                && is_single_scored_anchor_elements(container.elements())
+    );
+    if !first_is_single_anchor_para {
+        return;
+    }
+    if wikidot_tab_scored_anchor_unwraps_before(&elements[1]) {
+        if let Element::Container(container) = elements.remove(0) {
+            let inner = Vec::<Element<'t>>::from(container);
+            elements.splice(0..0, inner);
+        }
+    } else if matches!(
+        &elements[1],
+        Element::Container(container) if container.ctype() == ContainerType::Paragraph
+    ) && let Element::Container(first) = elements.remove(0)
+    {
+        let inner = Vec::<Element<'t>>::from(first);
+        if let Some(Element::Container(second)) = elements.first_mut() {
+            second.elements_mut().splice(0..0, inner);
+        }
+    }
+}
+
 fn eject_collapsible_row_suffix_paragraph<'t>(
     elements: &mut Vec<Element<'t>>,
 ) -> Option<Vec<Element<'t>>> {
@@ -2843,6 +2944,7 @@ fn parse_tab<'r, 't>(
     {
         parser.mark_virtual_start_of_line();
     }
+    let tab_body_start = parser.current().span.start;
     let previous_soft_ended = parser.take_wikidot_body_soft_ended();
     let body = if legacy && TABVIEW_YIELD_ON_TABLE_CELL.with(Cell::get) {
         parser.push_body_end_boundary(BLOCK_TAB.accepts_names, true);
@@ -2954,6 +3056,11 @@ fn parse_tab<'r, 't>(
     }
     if legacy {
         trim_wikidot_trailing_explicit_list_break(&mut elements);
+        normalize_wikidot_tab_leading_scored_anchor(
+            parser.full_text().inner(),
+            tab_body_start,
+            &mut elements,
+        );
     }
     let row_cut = if legacy {
         parser.wikidot_row_suffix_cut()
@@ -3430,5 +3537,78 @@ mod tests {
             ),
             "bibcite with prose before tabview must stay unwrapped: {with_text_html:?}",
         );
+    }
+
+    #[test]
+    fn wikidot_tab_leading_scored_anchor_unwraps_or_merges_by_follower() {
+        for (name, body, expected_fragment) in [
+            (
+                "collapsible-nl",
+                "[[a_ href=\"#x\"]]x[[/a]]\n[[collapsible]]\nin\n[[/collapsible]]",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><div class=\"collapsible-block\">",
+            ),
+            (
+                "collapsible-blank",
+                "[[a_ href=\"#x\"]]x[[/a]]\n\n[[collapsible]]\nin\n[[/collapsible]]",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><div class=\"collapsible-block\">",
+            ),
+            (
+                "note",
+                "[[a_ href=\"#x\"]]x[[/a]]\n[[note]]\nin\n[[/note]]",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><div class=\"wiki-note\">",
+            ),
+            (
+                "code",
+                "[[a_ href=\"#x\"]]x[[/a]]\n[[code]]\nx\n[[/code]]",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><div class=\"code\">",
+            ),
+            (
+                "div",
+                "[[a_ href=\"#x\"]]x[[/a]]\n[[div]]\nin\n[[/div]]",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><div><p>in</p></div></div>",
+            ),
+            (
+                "hr",
+                "[[a_ href=\"#x\"]]x[[/a]]\n----",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><hr></div>",
+            ),
+            (
+                "heading",
+                "[[a_ href=\"#x\"]]x[[/a]]\n+* H",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><h1><span>H</span></h1></div>",
+            ),
+            (
+                "blockquote",
+                "[[a_ href=\"#x\"]]x[[/a]]\n> q",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><blockquote><p>q</p></blockquote></div>",
+            ),
+            (
+                "blank-para-merge",
+                "[[a_ href=\"#x\"]]x[[/a]]\n\npara",
+                "<div id=\"wiki-tab-0-0\"><p><a href=\"#x\">x</a>para</p></div>",
+            ),
+            (
+                "ctrl-table-keeps-p",
+                "[[a_ href=\"#x\"]]x[[/a]]\n[[table]]\n[[row]][[cell]]c[[/cell]][[/row]]\n[[/table]]",
+                "<div id=\"wiki-tab-0-0\"><p><a href=\"#x\">x</a></p><table>",
+            ),
+            (
+                "ctrl-ul-keeps-p",
+                "[[a_ href=\"#x\"]]x[[/a]]\n[[ul]]\n[[li]]i[[/li]]\n[[/ul]]",
+                "<div id=\"wiki-tab-0-0\"><p><a href=\"#x\">x</a></p><ul>",
+            ),
+            (
+                "ctrl-unscored-anchor-keeps-p",
+                "[[a href=\"#x\"]]x[[/a]]\n----",
+                "<div id=\"wiki-tab-0-0\"><p><a href=\"#x\">x</a></p><hr></div>",
+            ),
+        ] {
+            let input = format!("[[tabview]]\n[[tab T]]\n{body}\n[[/tab]]\n[[/tabview]]");
+            let (html, _) = render_wikidot(&input);
+            assert!(
+                html.contains(expected_fragment),
+                "{name}: expected {expected_fragment:?} in {html:?}",
+            );
+        }
     }
 }

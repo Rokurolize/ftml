@@ -81,13 +81,19 @@ fn wikidot_note_head_eaten_by_scored_anchor(
         return false;
     };
     let after_bytes = after_nl.as_bytes();
-    if after_bytes.len() < 5
-        || !after_bytes[..4].eq_ignore_ascii_case(b"[[a_")
-        || !matches!(after_bytes[4], b']' | b' ' | b'\t')
+    if after_bytes.len() >= 5
+        && after_bytes[..4].eq_ignore_ascii_case(b"[[a_")
+        && matches!(after_bytes[4], b']' | b' ' | b'\t')
     {
-        return false;
+        return after_nl.to_ascii_lowercase().contains("[[/a]]");
     }
-    after_nl.to_ascii_lowercase().contains("[[/a]]")
+    if after_bytes.len() >= 8
+        && after_bytes[..7].eq_ignore_ascii_case(b"[[span_")
+        && matches!(after_bytes[7], b']' | b' ' | b'\t')
+    {
+        return after_nl.to_ascii_lowercase().contains("[[/span]]");
+    }
+    false
 }
 
 fn wikidot_crossed_note_no_li_list(
@@ -312,10 +318,12 @@ fn parse_note_block<'r, 't>(
         arguments.to_attribute_map(parser.settings()),
     ));
 
-    if let Some((sibling_list, extra_errors)) = crossed_sibling_li_list {
+    if let Some((sibling_elements, extra_errors)) = crossed_sibling_li_list {
         let mut errors = errors;
         errors.extend(extra_errors);
-        return ok!(false; vec![element, sibling_list], errors);
+        let mut output = vec![element];
+        output.extend(sibling_elements);
+        return ok!(false; output, errors);
     }
 
     if legacy && let Some((list_name, scored)) = crossed_no_li_list {
@@ -436,11 +444,13 @@ fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
     true
 }
 
+pub(super) type CrossedSiblingLiOutcome<'t> = (Vec<Element<'t>>, Vec<ParseError>);
+
 pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     block_name: &'static str,
     body_elements: &[Element<'t>],
-) -> Result<Option<(Element<'t>, Vec<ParseError>)>, ParseError> {
+) -> Result<Option<CrossedSiblingLiOutcome<'t>>, ParseError> {
     if !matches!(
         body_elements.last(),
         Some(Element::List {
@@ -502,19 +512,22 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         });
     }
 
-    if items.is_empty() {
+    let blank_tail_without_siblings =
+        items.is_empty() && probe.current().token == Token::ParagraphBreak;
+    if items.is_empty() && !blank_tail_without_siblings {
         return Ok(None);
     }
 
     let mut tail_elements = Vec::new();
-    let mut matched_list_close = false;
+    let mut matched_list_close = None;
     while probe.current().token != Token::InputEnd {
         let mut end_probe = probe.clone();
-        if end_probe.get_end_block().is_ok_and(|end| {
-            end.eq_ignore_ascii_case("ol") || end.eq_ignore_ascii_case("ul")
-        }) {
+        if let Ok(end) = end_probe.get_end_block()
+            && (end.eq_ignore_ascii_case("ol") || end.eq_ignore_ascii_case("ul"))
+        {
+            let closed_ol = end.eq_ignore_ascii_case("ol");
             probe.update(&end_probe);
-            matched_list_close = true;
+            matched_list_close = Some(closed_ol);
             break;
         }
         if matches!(
@@ -532,7 +545,10 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
             break;
         }
     }
-    if !matched_list_close {
+    let Some(closed_ol) = matched_list_close else {
+        return Ok(None);
+    };
+    if blank_tail_without_siblings && tail_elements.is_empty() {
         return Ok(None);
     }
 
@@ -546,7 +562,37 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         return Ok(None);
     }
 
+    let closer_text = match block_name {
+        "note" => "[[/note]]",
+        "collapsible" => "[[/collapsible]]",
+        _ => return Ok(None),
+    };
     parser.update(&probe);
+
+    if blank_tail_without_siblings {
+        if !closed_ol {
+            tail_elements.push(text!(closer_text));
+            return Ok(Some((tail_elements, errors)));
+        }
+        let mut none_attrs = AttributeMap::new();
+        none_attrs.insert_raw(
+            std::borrow::Cow::Borrowed("style"),
+            std::borrow::Cow::Borrowed("list-style: none"),
+        );
+        tail_elements.push(Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![ListItem::Elements {
+                attributes: none_attrs,
+                elements: vec![text!(closer_text)],
+            }],
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        });
+        return Ok(Some((tail_elements, errors)));
+    }
+
     if !tail_elements.is_empty()
         && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
     {
@@ -558,25 +604,20 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         std::borrow::Cow::Borrowed("style"),
         std::borrow::Cow::Borrowed("list-style: none"),
     );
-    let closer_text = match block_name {
-        "note" => "[[/note]]",
-        "collapsible" => "[[/collapsible]]",
-        _ => return Ok(None),
-    };
     items.push(ListItem::Elements {
         attributes: none_attrs,
         elements: vec![text!(closer_text)],
     });
 
     Ok(Some((
-        Element::List {
+        vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
             items,
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
-        },
+        }],
         errors,
     )))
 }
@@ -768,6 +809,19 @@ mod tests {
         assert_eq!(
             html,
             "<div class=\"wiki-note\"><ol>\n<li>[[note]]n1</li>\n</ol></div><ul>\n<li>i2</li>\n<li style=\"list-style: none\">[[/note]]</li>\n</ul><p>para</p>",
+        );
+        let (html, _) = render(
+            "[[note]]\n[[span_]]sp1[[/span]]\n[[/note]]",
+            Layout::Wikidot,
+        );
+        assert_eq!(html, "<p>[[note]]<span>sp1</span>[[/note]]</p>");
+        let (html, _) = render(
+            "[[collapsible show=\"+a\" hide=\"-a\"]]\n[[ol]][[li]][[collapsible show=\"+b\" hide=\"-b\"]]c1[[/collapsible]][[/li]]\n\ntail1[[/ol]]\n[[/collapsible]]\n\npara",
+            Layout::Wikidot,
+        );
+        assert!(
+            html.ends_with("tail1<ul>\n<li style=\"list-style: none\">[[/collapsible]]</li>\n</ul><p>para</p>"),
+            "{html}"
         );
     }
 }

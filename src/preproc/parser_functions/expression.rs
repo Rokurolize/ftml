@@ -320,37 +320,47 @@ impl ExpressionParser<'_> {
                 value = Value::Number(value.number() * right.number());
             } else if self.consume("/") {
                 self.operation()?;
-                let divisor = self.operator_rhs("/", Self::parse_power)?.number();
-                if divisor == 0.0 {
-                    match self.options.zero_operator_policy {
-                        WikidotZeroOperatorPolicy::RuntimeError => {
-                            return Err(ExpressionError::DivisionByZero);
-                        }
-                        WikidotZeroOperatorPolicy::ReplaceOperationWithZero => {
-                            value = Value::Number(0.0);
-                        }
-                    }
+                let right = self.operator_rhs("/", Self::parse_power)?;
+                if matches!(right, Value::Null | Value::Boolean(false)) {
+                    value = Value::Boolean(false);
                 } else {
-                    value = Value::Number(value.number() / divisor);
+                    let divisor = right.number();
+                    if divisor == 0.0 {
+                        match self.options.zero_operator_policy {
+                            WikidotZeroOperatorPolicy::RuntimeError => {
+                                return Err(ExpressionError::DivisionByZero);
+                            }
+                            WikidotZeroOperatorPolicy::ReplaceOperationWithZero => {
+                                value = Value::Number(0.0);
+                            }
+                        }
+                    } else {
+                        value = Value::Number(value.number() / divisor);
+                    }
                 }
             } else if self.consume("%") {
                 self.operation()?;
-                let raw_divisor = self.operator_rhs("%", Self::parse_power)?.number();
-                if raw_divisor == 0.0 {
-                    match self.options.zero_operator_policy {
-                        WikidotZeroOperatorPolicy::RuntimeError => {
-                            return Err(ExpressionError::RemainderByZero);
-                        }
-                        WikidotZeroOperatorPolicy::ReplaceOperationWithZero => {
-                            value = Value::Number(0.0);
-                        }
-                    }
+                let right = self.operator_rhs("%", Self::parse_power)?;
+                if matches!(right, Value::Null | Value::Boolean(false)) {
+                    value = Value::Boolean(false);
                 } else {
-                    let divisor = raw_divisor.trunc();
-                    if divisor == 0.0 {
-                        value = Value::Boolean(false);
+                    let raw_divisor = right.number();
+                    if raw_divisor == 0.0 {
+                        match self.options.zero_operator_policy {
+                            WikidotZeroOperatorPolicy::RuntimeError => {
+                                return Err(ExpressionError::RemainderByZero);
+                            }
+                            WikidotZeroOperatorPolicy::ReplaceOperationWithZero => {
+                                value = Value::Number(0.0);
+                            }
+                        }
                     } else {
-                        value = Value::Number(value.number().trunc() % divisor);
+                        let divisor = raw_divisor.trunc();
+                        if divisor == 0.0 {
+                            value = Value::Boolean(false);
+                        } else {
+                            value = Value::Number(value.number().trunc() % divisor);
+                        }
                     }
                 }
             } else if self.starts_implicit_multiplication(prev_is_rparen) {
@@ -376,13 +386,22 @@ impl ExpressionParser<'_> {
     fn parse_unary(&mut self) -> Result<Value, ExpressionError> {
         if self.consume("+") {
             self.operation()?;
-            Ok(Value::Number(self.unary_operand("+")?.number()))
+            match self.unary_operand("+")? {
+                Value::Null => Ok(Value::Null),
+                operand => Ok(Value::Number(operand.number())),
+            }
         } else if self.consume("-") {
             self.operation()?;
-            Ok(Value::Number(-self.unary_operand("-")?.number()))
+            match self.unary_operand("-")? {
+                Value::Null => Ok(Value::Null),
+                operand => Ok(Value::Number(-operand.number())),
+            }
         } else if self.consume("!") {
             self.operation()?;
-            Ok(Value::Number(f64::from(!truthy(self.unary_operand("!")?))))
+            match self.unary_operand("!")? {
+                Value::Null => Ok(Value::Null),
+                operand => Ok(Value::Number(f64::from(!truthy(operand)))),
+            }
         } else {
             self.parse_primary()
         }
@@ -1155,6 +1174,76 @@ mod tests {
         assert_eq!(
             err.runtime_message().as_deref(),
             Some("run-time error: too many values in the stack"),
+        );
+    }
+
+    #[test]
+    fn refcorr285_null_unary_propagation_and_falsy_divisors() {
+        // Live-backed REFCORR285 (#807): unary operators propagate null instead of
+        // coercing to 0/1, and division/modulo by null or false returns false
+        // instead of raising division/rest-division by zero.
+        let options = WikidotParserFunctionOptions::default();
+
+        for expression in [
+            "!null", "+null", "-null", "!!null", "!+null", "!-null", "+-null", "---null",
+        ] {
+            assert_eq!(
+                evaluate(expression, options),
+                Ok(Value::Null),
+                "{expression}"
+            );
+            assert_eq!(format_value(evaluate(expression, options).unwrap()), "");
+        }
+
+        assert_eq!(evaluate("1 + !null", options), number(1.0));
+        assert_eq!(
+            evaluate("(!null) == null", options),
+            Ok(Value::Boolean(true))
+        );
+        assert_eq!(
+            evaluate("(!null) == false", options),
+            Ok(Value::Boolean(true))
+        );
+        assert_eq!(
+            evaluate("(!null) == true", options),
+            Ok(Value::Boolean(false))
+        );
+
+        for expression in [
+            "1 / null",
+            "1 / false",
+            "0 / null",
+            "null / null",
+            "5 / (1 == 2)",
+            "5 / (!null)",
+            "1 % null",
+            "1 % false",
+            "0 % null",
+            "5 % (1 == 2)",
+            "5 % (!null)",
+        ] {
+            assert_eq!(
+                evaluate(expression, options),
+                Ok(Value::Boolean(false)),
+                "{expression}",
+            );
+        }
+
+        assert_eq!(
+            evaluate("1 / 0", options),
+            Err(ExpressionError::DivisionByZero)
+        );
+        assert_eq!(
+            evaluate("1 / 0.0", options),
+            Err(ExpressionError::DivisionByZero)
+        );
+        assert_eq!(
+            evaluate("1 % 0", options),
+            Err(ExpressionError::RemainderByZero)
+        );
+        assert_eq!(
+            evaluate("1 % 0.0", options),
+            Err(ExpressionError::RemainderByZero)
         );
     }
 }

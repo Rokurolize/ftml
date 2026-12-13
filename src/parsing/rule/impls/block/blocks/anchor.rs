@@ -600,6 +600,18 @@ fn wikidot_classify_unscored_anchor_nested_scored_split(
     if lead.contains("\n\n") || wikidot_span_contains_block_opener(lead) {
         return None;
     }
+    let single_scored_inner_inline_tail_before_blank = openers.len() == 1
+        && openers[0].2
+        && lead == "\n"
+        && source[closers[0].1..closers[1].0].starts_with('\n')
+        && source[closers[0].1..closers[1].0].ends_with('\n')
+        && source[closers[1].1..]
+            .strip_prefix("\n\n")
+            .is_some_and(|after| {
+                !after.is_empty()
+                    && !after.starts_with('\n')
+                    && !wikidot_line_starts_block(after)
+            });
     for (idx, &(_, open_end, _)) in openers.iter().enumerate() {
         let seg_end = if idx + 1 < openers.len() {
             openers[idx + 1].0
@@ -614,7 +626,8 @@ fn wikidot_classify_unscored_anchor_nested_scored_split(
             && source[closers[0].1..closers[1].0].ends_with('\n');
         if (idx + 1 == openers.len()
             && !seg.ends_with('\n')
-            && !single_scored_inner_with_tail)
+            && !single_scored_inner_with_tail
+            && !single_scored_inner_inline_tail_before_blank)
             || seg.contains("\n\n")
             || wikidot_span_contains_block_opener(seg)
         {
@@ -639,6 +652,7 @@ fn wikidot_classify_unscored_anchor_nested_scored_split(
             && (wikidot_span_ends_with_block_line(last_tail)
                 || wikidot_line_starts_block(last_tail.trim_start_matches('\n')));
     if !innermost_scored_block_tail
+        && !single_scored_inner_inline_tail_before_blank
         && !source[outer_close_end..]
             .trim_matches([' ', '\t', '\r', '\n'])
             .is_empty()
@@ -1936,8 +1950,7 @@ fn parse_fn<'r, 't>(
         }
         let skip_leading_ws = if flag_score {
             let before = &parser.full_text().inner()[..opener_start];
-            (before.ends_with('\n') && !before.ends_with("\n\n"))
-                || wikidot_immediately_follows_scored_anchor_close(before)
+            !before.ends_with("\n\n")
         } else {
             follows_separator_or_line_start(&parser.full_text().inner()[..opener_start])
         };
@@ -2066,27 +2079,6 @@ fn trim_leading_separator(elements: &mut Vec<Element<'_>>) {
             return;
         }
     }
-}
-
-fn wikidot_immediately_follows_scored_anchor_close(before: &str) -> bool {
-    let Some(close_start) = before.len().checked_sub(6) else {
-        return false;
-    };
-    if !before
-        .get(close_start..)
-        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/a]]"))
-    {
-        return false;
-    }
-    let Some(open_pos) = before[..close_start].rfind("[[") else {
-        return false;
-    };
-    let head = &before[open_pos + 2..];
-    head.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("a_"))
-        && head
-            .as_bytes()
-            .get(2)
-            .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'\n' | b']'))
 }
 
 fn wikidot_prefix_has_unclosed_tab_or_collapsible(prefix: &str) -> bool {
@@ -3888,6 +3880,20 @@ fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         return ok!(false; Elements::Multiple(result), errors);
     }
     out.extend(tail_elements);
+    if innermost_scored
+        && openers.len() == 1
+        && parser.current().token == Token::ParagraphBreak
+    {
+        let after_blank = &parser.full_text().inner()[parser.current().span.end..];
+        if !after_blank.is_empty()
+            && !after_blank.starts_with('\n')
+            && !wikidot_line_starts_block(after_blank)
+        {
+            parser.step()?;
+            parser.clear_start_of_line();
+            return ok!(true; Elements::Multiple(out), errors);
+        }
+    }
     ok!(!innermost_scored; Elements::Multiple(out), errors)
 }
 
@@ -6991,12 +6997,6 @@ mod tests {
             "[[ああああああ]]",
             &["div", "note"]
         ));
-        assert!(!super::wikidot_immediately_follows_scored_anchor_close(
-            "あいうx"
-        ));
-        assert!(!super::wikidot_immediately_follows_scored_anchor_close(
-            "😀😀x"
-        ));
         assert!(!super::wikidot_scored_anchor_followed_by_bare_block(
             "[[a_ href=\"#x\"]]link[[/a]]\nあいうえお",
             16
@@ -7128,6 +7128,36 @@ mod tests {
                 "rc307_10_scored_anchor_blank_comment_lead_space",
                 "foo\n\n[[a_ href=\"#1\"]]\n[!-- c --] x\n[[/a]]",
                 "foo<a href=\"#1\">x</a>",
+            ),
+            (
+                "rc303_06_continued_demoted_div_with_scored_anchor",
+                "foo\\\n[[div]]\n[[a_ href=\"#1\"]]bar[[/a]]\n[[/div]]",
+                "<p>foo[[div]]<a href=\"#1\">bar</a>[[/div]]</p>",
+            ),
+            (
+                "rc303_07_outer_div_continued_demoted_div_with_scored_anchor",
+                "[[div]]\nfoo\\\n[[div]]\n[[a_ href=\"#1\"]]bar[[/a]]\n[[/div]]",
+                "<div><p>foo[[div]]<a href=\"#1\">bar</a></p></div>",
+            ),
+            (
+                "rc308_03_scored_anchor_nested_unscored_leading_space",
+                "foo[[a_ href=\"#1\"]] [[a href=\"#2\"]]lk[[/a]][[/a]]",
+                "<p>foo<a href=\"#1\"></a><a href=\"#2\">lk</a></p>",
+            ),
+            (
+                "rc308_12_scored_anchor_same_line_leading_space",
+                "foo[[a_ href=\"#1\"]] x[[/a]]",
+                "foo<a href=\"#1\">x</a>",
+            ),
+            (
+                "rc308_14_scored_anchor_same_line_leading_tab",
+                "foo[[a_ href=\"#1\"]]\tx[[/a]]",
+                "foo<a href=\"#1\">x</a>",
+            ),
+            (
+                "rc309_11_unscored_anchor_nested_scored_inline_tail_before_blank",
+                "[[a href=\"#1\"]]\n[[a_ href=\"#2\"]]in[[/a]]\ntail\n[[/a]]\n\nbar",
+                "<p><a href=\"#1\"></a><a href=\"#2\">in</a><br />\ntailbar</p>",
             ),
         ];
         for &(name, input, expected) in cases {

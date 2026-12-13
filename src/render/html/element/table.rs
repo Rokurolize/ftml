@@ -76,6 +76,52 @@ pub fn render_table(ctx: &mut HtmlContext, table: &Table) {
     });
 }
 
+fn list_items_contain_paragraph(items: &[crate::tree::ListItem]) -> bool {
+    items.iter().any(|item| match item {
+        crate::tree::ListItem::Elements { elements, .. } => elements.iter().any(|el| {
+            matches!(
+                el,
+                Element::Container(c) if c.ctype() == crate::tree::ContainerType::Paragraph
+            )
+        }),
+        crate::tree::ListItem::SubList { element } => matches!(
+            element.as_ref(),
+            Element::List { items, .. } if list_items_contain_paragraph(items)
+        ),
+    })
+}
+
+fn render_wikidot_advanced_cell_elements(
+    ctx: &mut HtmlContext,
+    elements: &[Element],
+) -> bool {
+    let Some(list_idx) = elements
+        .iter()
+        .position(|el| matches!(el, Element::List { .. }))
+    else {
+        return false;
+    };
+    if list_idx < 2 || !matches!(elements[list_idx - 1], Element::LineBreak) {
+        return false;
+    }
+    let lead = &elements[..list_idx - 1];
+    if lead.is_empty() || lead.iter().any(cell_content_is_block) {
+        return false;
+    }
+    let Element::List { items, .. } = &elements[list_idx] else {
+        unreachable!();
+    };
+    if !list_items_contain_paragraph(items) {
+        return false;
+    }
+    ctx.html().tag("p").contents(lead);
+    super::container::render_contents_dropping_final_break_newline(
+        ctx,
+        &elements[list_idx..],
+    );
+    true
+}
+
 fn cell_content_is_block(element: &Element) -> bool {
     match element {
         Element::List { .. } | Element::Table(_) => true,
@@ -146,9 +192,13 @@ fn render_rows(
                             ctx.push_raw('\n');
                         }
                         if layout.legacy() {
-                            super::container::render_contents_dropping_final_break_newline(
-                                ctx, elements,
-                            );
+                            if table.table_type != TableType::Advanced
+                                || !render_wikidot_advanced_cell_elements(ctx, elements)
+                            {
+                                super::container::render_contents_dropping_final_break_newline(
+                                    ctx, elements,
+                                );
+                            }
                         } else {
                             render_elements(ctx, elements);
                         }

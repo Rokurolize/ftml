@@ -106,6 +106,22 @@ impl LiteralRegionIndex {
     }
 
     pub(crate) fn for_typography(source: &str) -> Self {
+        let code_candidates: std::collections::BTreeMap<_, _> =
+            crate::wikidot_code::candidates(source)
+                .into_iter()
+                .filter(|(start, _)| {
+                    *start == 0 || source.as_bytes()[*start - 1] == b'\n'
+                })
+                .collect();
+        let mut ranges = Self::build(source, &code_candidates, true, false).ranges;
+        collect_module_body_ranges(source, &mut ranges);
+        collect_rawold_ranges(source, &mut ranges);
+        Self {
+            ranges: crate::preproc::merge_sorted_ranges(ranges),
+        }
+    }
+
+    pub(crate) fn for_typography_conditionals(source: &str) -> Self {
         let code_candidates = crate::wikidot_code::candidates(source);
         let mut ranges = Self::build(source, &code_candidates, false, false).ranges;
         collect_module_body_ranges(source, &mut ranges);
@@ -484,6 +500,10 @@ fn collect_closed_wikidot_literal_blocks(
             offset += line_len;
             continue;
         };
+        if require_code_terminator && close == "[[/code]]" && logical_start > offset {
+            offset += line_len;
+            continue;
+        }
 
         match literal_block_close(
             source,
@@ -1702,5 +1722,21 @@ mod tests {
         let cancelled = "[[iftags zz]]@@@@x[[/iftags]]y@@";
         let cancelled_index = LiteralRegionIndex::for_parser_functions(cancelled);
         assert!(!cancelled_index.contains(cancelled.find("[[/iftags]]").unwrap()));
+    }
+
+    #[test]
+    fn typography_ignores_invalid_code_openers_and_closers() {
+        for source in [
+            "[[code type=\"txt\"]]\n<<a -- b>>\n[[/code]]**",
+            "[[code type=\"txt\"]]\n<<a -- b>>\n[[/code]]##",
+            "  [[code type=\"txt\"]]\n<<a -- b>>\n[[/code]]",
+            "> [[code type=\"txt\"]]\n> <<a -- b>>\n> [[/code]]",
+        ] {
+            let index = LiteralRegionIndex::for_typography(source);
+            assert!(
+                !index.contains(source.find("<<a").unwrap()),
+                "invalid code block should not shield typography in {source:?}",
+            );
+        }
     }
 }

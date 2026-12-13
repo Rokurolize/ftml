@@ -2643,6 +2643,7 @@ fn is_shed_char(c: char) -> bool {
             | '`'
             | '|'
             | '#'
+            | crate::preproc::typography::WIKIDOT_LEFT_GUILLEMET_SENTINEL
             | crate::preproc::typography::WIKIDOT_RIGHT_GUILLEMET_SENTINEL
     )
 }
@@ -6664,7 +6665,22 @@ fn lower_dash_runs(elements: &mut Vec<Element<'_>>) {
             continue;
         };
         let invisible_tail = has_shed_body_with_invisible_tail(value);
-        if (!is_shed_text(value) && !invisible_tail) || !value.contains("--") {
+        let dash_shed = !value.is_empty()
+            && value.chars().all(|c| {
+                is_shed_char(c)
+                    || matches!(
+                        c,
+                        '\u{2026}'
+                            | '\u{201c}'
+                            | '\u{201d}'
+                            | '\u{2018}'
+                            | '\u{2019}'
+                            | '\u{201e}'
+                            | '\u{00ab}'
+                            | '\u{00bb}'
+                    )
+            });
+        if (!dash_shed && !invisible_tail) || !value.contains("--") {
             output.push(element);
             continue;
         }
@@ -7164,6 +7180,23 @@ mod tests {
                 "<sup><a href=\"https://example.com/p\">https://example.com/p</a></sup>"
             ) && !sup_empty.contains("^^^^"),
             "empty adjacent superscript tail should elide: {sup_empty}"
+        );
+    }
+
+    #[test]
+    fn wikidot_url_shed_left_guillemet_and_typography_dash_run() {
+        let guillemet = render_wikidot_html(
+            "{{[[[page-a | spaced label ]]] https://example.com/u<<}}",
+        );
+        assert!(
+            guillemet.contains("<tt><a") && guillemet.contains("&#171;</tt>"),
+            "left guillemet sentinel after URL should allow tt closer: {guillemet}"
+        );
+
+        let dash_run = render_wikidot_html("``https://example.com/u...''---");
+        assert!(
+            dash_run.contains("&#8230;&#8221;&#8212;-</p>"),
+            "triple dash after shed ellipsis and quote should normalize: {dash_run}"
         );
     }
 }

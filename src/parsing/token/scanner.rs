@@ -1139,7 +1139,33 @@ fn scan_email(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     let domain_start = local_end + 1;
-    let domain_end = scan_email_dotted(bytes, domain_start, is_email_label_byte);
+    let mut domain_end = scan_email_dotted(bytes, domain_start, is_email_label_byte);
+    if bytes
+        .get(domain_end..)
+        .is_some_and(|rest| rest.starts_with(b"://"))
+    {
+        for scheme in [&b"https"[..], &b"http"[..], &b"ftp"[..]] {
+            if domain_end >= domain_start + scheme.len()
+                && bytes[domain_end - scheme.len()..domain_end]
+                    .eq_ignore_ascii_case(scheme)
+            {
+                let scheme_start = domain_end - scheme.len();
+                if scheme_start > domain_start {
+                    match bytes[scheme_start - 1] {
+                        b'-' => {
+                            domain_end = scheme_start;
+                            break;
+                        }
+                        b'.' => {
+                            domain_end = scheme_start - 1;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
     let has_second_label = bytes[domain_start..domain_end].contains(&b'.');
     if domain_end == domain_start || !has_second_label {
         return None;
@@ -1388,5 +1414,24 @@ mod tests {
             }),
             "{kinds:?}",
         );
+    }
+
+    #[test]
+    fn email_does_not_swallow_delimiter_separated_url_scheme() {
+        let dash = Token::extract_all("user@example.com---https://example.com/u");
+        assert_eq!(dash[1].token, Token::Email);
+        assert_eq!(dash[1].slice, "user@example.com---");
+        assert_eq!(dash[2].token, Token::Url);
+        assert_eq!(dash[2].slice, "https://example.com/u");
+
+        let dot = Token::extract_all("user@example.com.https://example.com/u");
+        assert_eq!(dot[1].token, Token::Email);
+        assert_eq!(dot[1].slice, "user@example.com");
+        assert_eq!(dot[2].slice, ".");
+        assert_eq!(dot[3].token, Token::Url);
+
+        let glued = Token::extract_all("user@example.comhttps://example.com/u");
+        assert_eq!(glued[1].token, Token::Email);
+        assert_eq!(glued[1].slice, "user@example.comhttps");
     }
 }

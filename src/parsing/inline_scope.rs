@@ -294,6 +294,7 @@ struct ActiveScopes<'t> {
     hoisted_trailing_space_out: bool,
     preserved_trailing_space_in_inline: bool,
     nested_scored_anchor_closers: usize,
+    nested_scored_span_closers: usize,
     nested_scored_inner_anchor_closers: usize,
     nested_scored_anchor_crossed_block: bool,
     killed_scored_anchor_closers: usize,
@@ -1727,6 +1728,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
             bare_root: false,
             after_collapsible: false,
             after_table: false,
+            after_blockquote: false,
         },
     );
     eject_segment_trailing_space(elements);
@@ -1772,6 +1774,7 @@ pub(crate) fn lower_wikidot_bibliography_scopes<'t>(bibliography: &mut Bibliogra
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
+                after_blockquote: false,
             },
         );
         eject_segment_trailing_space(elements);
@@ -5836,15 +5839,14 @@ fn lower_root_sequence<'t>(
                         Some(Element::Collapsible { .. })
                     ),
                     after_table: matches!(output.last(), Some(Element::Table(_))),
+                    after_blockquote: matches!(output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
                 },
             );
             active.pend_all();
             let is_centered_paragraph = paragraph_attributes.get().contains_key("style");
-            let scored_anchor_empty_before_div = effects.scored_span_opened_at_start
-                && !effects.scored_span_closed_anywhere
-                && container.elements().len() == 1
+            let scored_anchor_empty_before_div = !effects.scored_span_closed_anywhere
                 && matches!(
-                    container.elements().first(),
+                    container.elements().last(),
                     Some(Element::Anchor { elements, .. })
                         if elements.iter().all(|item| {
                             matches!(
@@ -5853,34 +5855,38 @@ fn lower_root_sequence<'t>(
                             )
                         })
                 )
+                && active
+                    .anchor_position()
+                    .is_some_and(|position| active.scope_is_scored(position))
                 && iter.peek().is_some_and(|next| {
-                    matches!(next, Element::Code(_))
-                        || matches!(
-                            next,
-                            Element::Container(next)
-                                if matches!(
-                                    next.ctype(),
-                                    ContainerType::Div | ContainerType::Blockquote
-                                )
-                        )
+                    matches!(
+                        next,
+                        Element::Code(_)
+                            | Element::HorizontalRule
+                            | Element::ClearFloat(_)
+                    ) || matches!(
+                        next,
+                        Element::Container(next)
+                            if matches!(
+                                next.ctype(),
+                                ContainerType::Div | ContainerType::Blockquote
+                            )
+                    )
                 });
-            let scored_anchor_empty_before_blockquote = scored_anchor_empty_before_div
-                && matches!(
+            let scored_anchor_empty_before_non_div = scored_anchor_empty_before_div
+                && !matches!(
                     iter.peek(),
                     Some(Element::Container(next))
-                        if next.ctype() == ContainerType::Blockquote
+                        if next.ctype() == ContainerType::Div
                 );
             let scored_anchor_empty_before_code = scored_anchor_empty_before_div
                 && matches!(iter.peek(), Some(Element::Code(_)));
             if scored_anchor_empty_before_div
                 && let Some(position) = active.anchor_position()
-                && active.scope_is_scored(position)
             {
                 active.pop_istack_through_anchor();
                 active.kill_from(position);
-                if scored_anchor_empty_before_blockquote
-                    || scored_anchor_empty_before_code
-                {
+                if scored_anchor_empty_before_non_div {
                     active.nested_scored_anchor_closers += 1;
                     active.nested_scored_anchor_crossed_block = true;
                 }
@@ -6230,6 +6236,7 @@ fn lower_root_sequence<'t>(
                     Some(Element::Collapsible { .. })
                 ),
                 after_table: matches!(output.last(), Some(Element::Table(_))),
+                after_blockquote: matches!(output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
             },
         );
         active.heading.next_is_reopen_collapsible = previous_next_reopen;
@@ -6945,6 +6952,7 @@ fn flush_root_pending<'t>(
             bare_root: !table_foster_precedes,
             after_collapsible: matches!(output.last(), Some(Element::Collapsible { .. })),
             after_table: matches!(output.last(), Some(Element::Table(_))),
+            after_blockquote: matches!(output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
         },
     );
     active.pending_loose_lead = previous_pending_loose_lead;
@@ -7687,6 +7695,7 @@ struct LowerSeqFlags {
     bare_root: bool,
     after_collapsible: bool,
     after_table: bool,
+    after_blockquote: bool,
 }
 
 fn paragraph_ends_with_unmatched_close(elements: &[Element<'_>]) -> Option<ScopeKind> {
@@ -7737,6 +7746,7 @@ fn lower_sequence<'t>(
         bare_root,
         after_collapsible,
         after_table,
+        after_blockquote,
     } = flags;
     split_code_children_of_format_containers(elements);
     let mut output = Vec::with_capacity(elements.len());
@@ -8173,8 +8183,14 @@ fn lower_sequence<'t>(
                 }
                 continue;
             }
-            let scored =
-                resolved.is_some_and(|position| active.scope_is_scored(position));
+            let outer_scored_span_close =
+                resolved.is_none() && active.nested_scored_span_closers > 0;
+            if outer_scored_span_close {
+                active.nested_scored_span_closers -= 1;
+            }
+            let scored = resolved
+                .is_some_and(|position| active.scope_is_scored(position))
+                || outer_scored_span_close;
             let closed_at_start = output.is_empty() && run.is_empty();
             let empty = !resolved
                 .is_some_and(|position| active.scope_has_content(position))
@@ -8607,8 +8623,13 @@ fn lower_sequence<'t>(
                             ));
                     let crossed_table_scored_empty_close =
                         scored && active.scope_is_pending(position) && after_table;
+                    let crossed_blockquote_scored_empty_close = scored
+                        && active.scope_is_pending(position)
+                        && active.scope_has_content(position)
+                        && after_blockquote;
                     if !crossed_collapsible_empty_close
                         && !crossed_table_scored_empty_close
+                        && !crossed_blockquote_scored_empty_close
                         && (!active.scope_has_content(position)
                             || !active.scope_materialized(position))
                     {
@@ -9204,6 +9225,7 @@ fn lower_sequence<'t>(
                                 bare_root: false,
                                 after_collapsible: false,
                                 after_table: false,
+                                after_blockquote: false,
                             },
                         );
                         active.in_blockquote_children = prev_bq;
@@ -9724,6 +9746,7 @@ fn lower_bibliography_block<'t>(
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
+                after_blockquote: false,
             },
         );
         eject_segment_trailing_space(elements);
@@ -12067,6 +12090,7 @@ fn lower_cell_like_inner<'t>(
             bare_root: false,
             after_collapsible: false,
             after_table: false,
+            after_blockquote: false,
         },
     );
     if preserve_foster_residual_newline {
@@ -12156,6 +12180,7 @@ fn lower_wikidot_heading_barrier<'t>(
             bare_root: false,
             after_collapsible: false,
             after_table: false,
+            after_blockquote: false,
         },
     );
     let next_is_reopen_collapsible = active.heading.next_is_reopen_collapsible;
@@ -12192,6 +12217,7 @@ fn lower_wikidot_heading_barrier<'t>(
             bare_root: false,
             after_collapsible: false,
             after_table: false,
+            after_blockquote: false,
         },
     );
     active.wrap_suppression = outer_wrap_suppression;
@@ -12471,6 +12497,7 @@ fn lower_children<'t>(
                     bare_root: false,
                     after_collapsible: false,
                     after_table: false,
+                    after_blockquote: false,
                 },
             );
             active.wrap_suppression = outer_wrap_suppression;
@@ -12517,12 +12544,15 @@ fn lower_children<'t>(
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
+                after_blockquote: false,
             },
         );
         if segment {
             active.pend_all();
             let mut kill = Vec::new();
             let mut opened_inner_anchor = false;
+            let mut opened_inner_scored_span = 0usize;
+            let mut opened_inner_scored_anchor = 0usize;
             for position in active.active_positions() {
                 let scope = &active.scopes[position];
                 let opened_inside = !entry_positions.contains(&position);
@@ -12530,9 +12560,15 @@ fn lower_children<'t>(
                     let produced = opened_inside
                         || tree_contains_wrapper(container.elements(), &scope.wrapper);
                     if produced {
+                        if opened_inside && scope.scored {
+                            opened_inner_scored_span += 1;
+                        }
                         kill.push(position);
                     }
                 } else if opened_inside && scope.wrapper.tag() == InlineTag::Anchor {
+                    if scope.scored {
+                        opened_inner_scored_anchor += 1;
+                    }
                     kill.push(position);
                     opened_inner_anchor = true;
                 }
@@ -12540,6 +12576,8 @@ fn lower_children<'t>(
             for position in kill {
                 active.kill_scope(position);
             }
+            active.nested_scored_span_closers += opened_inner_scored_span;
+            active.nested_scored_anchor_closers += opened_inner_scored_anchor;
             if opened_inner_anchor && !scope_crosses_heading {
                 let wrapper = active.push_heading_wrapper();
                 active.ensure_scope_in_istack(wrapper);
@@ -12739,6 +12777,7 @@ fn lower_children<'t>(
                     bare_root: false,
                     after_collapsible: false,
                     after_table: false,
+                    after_blockquote: false,
                 },
             );
             saw_empty_inline_owner = effects.saw_empty_inline_owner;
@@ -17893,6 +17932,40 @@ para",
         assert_eq!(
             render_wikidot("> a [[a_ href=\"https://example.com\"]]\nb\n[[/a]]"),
             "<blockquote>a <a href=\"https://example.com\"></a></blockquote><a href=\"https://example.com\">b</a>",
+        );
+    }
+
+    #[test]
+    fn wikidot_heading_and_block_scored_scope_parity() {
+        assert_eq!(
+            render_wikidot("+* Head 1\\\n[[span_]]\nplain\n[[/span]]\n\n+* Head 2"),
+            "<h1><span>Head 1</span></h1>\nplain<h1><span>Head 2</span></h1>",
+        );
+        assert_eq!(
+            render_wikidot("+* Head 1\\\n[[span_]]\nplain\n[[/span]]\n\nbar"),
+            "<h1><span>Head 1</span></h1><p>plainbar</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "+* Head A\\\n[[a_ href=\"https://example.com\"]]\nbody\n[[/a]]"
+            ),
+            "<h1><span>Head A<a href=\"https://example.com\"></a></span></h1><span>body</span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "before\n[[a_ href=\"https://example.com\"]]\n----\nmid\n~~~~\n[[/a]]\n\nafter"
+            ),
+            "before<a href=\"https://example.com\"></a><hr><p>mid</p><div style=\"clear:both; height: 0px; font-size: 1px\"></div>after",
+        );
+        assert_eq!(
+            render_wikidot(
+                "before\n[[a_ href=\"https://example.com\"]]\n> quoted\n[[/a]]\n\nafter"
+            ),
+            "before<a href=\"https://example.com\"></a><blockquote><p>quoted</p></blockquote>\nafter",
+        );
+        assert_eq!(
+            render_wikidot("> a\\\n[[a_ href=\"https://example.com\"]]\n> b\n[[/a]]"),
+            "<blockquote><p>a<a href=\"https://example.com\">b</a></p></blockquote>",
         );
     }
 }

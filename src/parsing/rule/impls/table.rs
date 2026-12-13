@@ -3837,6 +3837,10 @@ where
                         || head.name.eq_ignore_ascii_case("html")
                         || head.name.eq_ignore_ascii_case("embed")
                         || head.name.eq_ignore_ascii_case("iframe")
+                        || head.name.eq_ignore_ascii_case("toc")
+                        || head.name.eq_ignore_ascii_case("f<toc")
+                        || head.name.eq_ignore_ascii_case("f>toc")
+                        || head.name.eq_ignore_ascii_case("bibliography")
                 })
         }
         _ => false,
@@ -4864,5 +4868,29 @@ mod tests {
         ] {
             assert_eq!(render(source), expected, "{source}");
         }
+    }
+
+    #[test]
+    fn wikidot_underscore_break_releases_toc_and_bibliography() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let mut text = source.to_string();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        let toc_out = render("|| a || b || _\n[[toc]]");
+        assert!(
+            toc_out.contains("</table>") && toc_out.contains("id=\"toc\""),
+            "toc should be released after table row underscore break: {toc_out}"
+        );
+        let bib_out =
+            render("|| a || b || _\n[[bibliography]]\n: k : v\n[[/bibliography]]");
+        assert!(
+            bib_out.contains("</table>") && bib_out.contains("class=\"bibitems\""),
+            "bibliography should be released after table row underscore break: {bib_out}"
+        );
     }
 }

@@ -830,6 +830,11 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
         if wikidot_space_after_marked_backslash_head(text, space_start..start) {
             continue;
         }
+        if text[..space_start].ends_with('\\')
+            && text[space_start..start].starts_with('\n')
+        {
+            continue;
+        }
         if (wikidot_line_end_required_closer(&text[..space_start])
             || (text[space_start..start].contains('\n')
                 && wikidot_line_end_required_module_opener(&text[..space_start])))
@@ -1318,10 +1323,14 @@ fn substitute_for_layout(text: &mut String, wikidot_compatibility: bool) {
         strip_wikidot_authored_raw_unit_separators(text);
     }
 
+    let had_wikidot_continuation = wikidot_compatibility && text.contains("\\\n");
     let date_head_continuations =
         join_continued_lines(text, &mut buffer, wikidot_compatibility);
 
     if wikidot_compatibility {
+        if had_wikidot_continuation && text.contains("[[footnote]]") {
+            remove_wikidot_space_before_footnote(text);
+        }
         invalidate_wikidot_continued_date_heads(text, &date_head_continuations);
         if STRIP_DOCUMENT_LEADING_WHITESPACE.get() {
             preserve_wikidot_document_indentation_barrier(text);
@@ -3312,7 +3321,7 @@ fn wikidot_math_body_ranges(source: &str) -> Vec<Range<usize>> {
     let code_ranges = crate::wikidot_code::active_ranges(source);
     let mut code_index = 0usize;
     let mut ranges = Vec::new();
-    let mut open: Option<(usize, usize)> = None;
+    let mut open: Option<usize> = None;
     let mut line_offset = 0usize;
 
     for line in source.split_inclusive('\n') {
@@ -3333,23 +3342,15 @@ fn wikidot_math_body_ranges(source: &str) -> Vec<Range<usize>> {
         }
 
         let marker = line.trim();
-        match &mut open {
+        match open {
             None if wikidot_standalone_math_opener(marker) => {
-                open = Some((line_offset, 0));
+                open = Some(line_offset);
             }
-            Some((body_start, depth)) => {
-                if marker.eq_ignore_ascii_case("[[/math]]") {
-                    if *depth == 0 {
-                        ranges.push(*body_start..line_start);
-                        open = None;
-                    } else {
-                        *depth -= 1;
-                    }
-                } else if wikidot_standalone_math_opener(marker) {
-                    *depth += 1;
-                }
+            Some(body_start) if marker.eq_ignore_ascii_case("[[/math]]") => {
+                ranges.push(body_start..line_start);
+                open = None;
             }
-            None => {}
+            _ => {}
         }
     }
 
@@ -4285,5 +4286,32 @@ fn wikidot_continuation_singleline_div_and_iframe_parity() {
     assert!(
         attr_iframe.contains("<iframe "),
         "attribute-line continuation inside iframe must still render iframe: {attr_iframe}"
+    );
+}
+
+#[test]
+fn wikidot_continuation_before_footnote_and_non_nesting_math() {
+    use crate::prelude::*;
+    use crate::render::html::HtmlRender;
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |source: &str| {
+        let mut text = source.to_string();
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    let fn_out = render("x\\\n[[footnote]]f[[/footnote]]");
+    assert!(
+        fn_out.contains("<p>x<sup class=\"footnoteref\">"),
+        "continuation before footnote should join and trim space: {fn_out}"
+    );
+    let math_out = render("[[math]]\nx\n[[/math]]\\\n[[math]]\ny\n[[/math]]");
+    assert!(
+        math_out.contains("\\begin{align} x [[/math]]\\ [[math]] y \\end{align}"),
+        "continued math blocks must not nest: {math_out}"
     );
 }

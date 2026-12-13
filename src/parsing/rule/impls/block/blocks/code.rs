@@ -704,4 +704,19 @@ mod tests {
             assert_eq!(render(source), expected, "{source:?}");
         }
     }
+
+    #[test]
+    fn wikidot_code_closer_followed_by_escaped_linebreak_does_not_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = "[[code]]\nx\n[[/code]]\\\n[[code]]\ny\n[[/code]]".to_string();
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(
+            html,
+            "<div class=\"code\">\n<pre><code>x\n[[/code]]\\\n[[code]]\ny</code></pre></div>"
+        );
+    }
 }

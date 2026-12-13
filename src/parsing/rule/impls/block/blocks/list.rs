@@ -2319,22 +2319,23 @@ fn parse_list_block_impl<'r, 't>(
         && !parser.in_footnote()
     {
         let after_list = parser.full_text().inner().get(list_end..).unwrap_or("");
-        let has_trailing_blank = wikidot_has_blank_line_then_content(after_list)
-            && after_list
-                .trim_start_matches([' ', '\t'])
-                .strip_prefix("\r\n")
-                .or_else(|| {
-                    after_list
-                        .trim_start_matches([' ', '\t'])
-                        .strip_prefix('\n')
-                })
-                .and_then(|rest| {
-                    rest.split('\n')
-                        .map(|l| l.trim_matches([' ', '\t', '\r']))
-                        .find(|l| !l.is_empty())
-                })
-                .is_some_and(|line| !line.starts_with("||"));
-        if !has_trailing_blank {
+        let allow_unwrap = after_list.trim().is_empty()
+            || (wikidot_has_blank_line_then_content(after_list)
+                && after_list
+                    .trim_start_matches([' ', '\t'])
+                    .strip_prefix("\r\n")
+                    .or_else(|| {
+                        after_list
+                            .trim_start_matches([' ', '\t'])
+                            .strip_prefix('\n')
+                    })
+                    .and_then(|rest| {
+                        rest.split('\n')
+                            .map(|l| l.trim_matches([' ', '\t', '\r']))
+                            .find(|l| !l.is_empty())
+                    })
+                    .is_some_and(|line| line.starts_with("||")));
+        if allow_unwrap {
             for pos in 0..partial_item_indices.len() {
                 let later_has_para = partial_item_indices[pos + 1..].iter().any(|&later_idx| {
                     matches!(
@@ -2357,6 +2358,7 @@ fn parse_list_block_impl<'r, 't>(
                         Some(Element::Container(c))
                             if c.ctype() == ContainerType::Paragraph
                                 && c.elements().iter().all(Element::paragraph_safe)
+                                && !matches!(c.elements().last(), Some(Element::LineBreak))
                     )
                     && elements[..elements.len() - 1]
                         .iter()

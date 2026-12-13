@@ -5266,6 +5266,7 @@ fn lower_root_sequence<'t>(
     let mut output = Vec::with_capacity(elements.len());
     let mut paragraph_group: Option<ParagraphGroup<'t>> = None;
     let mut previous_scored_close = false;
+    let mut bare_scored_span_close_after_list = false;
     let mut trim_break_after_scored_anchor_div = false;
     let mut previous_heading_collapsible_tail = false;
     let mut previous_was_aligned_image = false;
@@ -5325,6 +5326,21 @@ fn lower_root_sequence<'t>(
         });
         let post_list_position = output_ends_with_explicit_list(&output);
         let tail_scope_open = active.has_span_or_size_scope();
+        let pending_closes_scored_span_after_list = post_list_position
+            && pending.iter().all(|el| {
+                matches!(
+                    el,
+                    Element::LineBreak
+                        | Element::LineBreaks(_)
+                        | Element::Partial(PartialElement::InlineSpanClose(_))
+                ) || matches!(el, Element::Text(text) if text.trim().is_empty())
+            })
+            && pending.iter().any(|el| {
+                matches!(el, Element::Partial(PartialElement::InlineSpanClose(_)))
+            })
+            && active
+                .iter_active_rev()
+                .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
         let pending_flush = flush_root_pending(
             &mut output,
             &mut paragraph_group,
@@ -5342,6 +5358,10 @@ fn lower_root_sequence<'t>(
         let loose_split_paragraph = pending_flush.loose_split_paragraph;
         if pending_flush.flushed {
             previous_scored_close = false;
+            bare_scored_span_close_after_list = pending_closes_scored_span_after_list
+                && !active
+                    .iter_active_rev()
+                    .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
             if pending_has_visible_size_content {
                 active.advance_size_empty_raw_unit();
             }
@@ -5862,6 +5882,7 @@ fn lower_root_sequence<'t>(
             let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
                 wrapped: is_centered_paragraph
                     || (!scored_anchor_empty_before_div
+                        && !bare_scored_span_close_after_list
                         && !scored_anchor_before_footnote_block
                         && !scored_close_anchor_before_bibliography
                         && !scored_span_before_note
@@ -5917,6 +5938,7 @@ fn lower_root_sequence<'t>(
             group.ends_with_plain_span_close = effects.plain_span_closed_at_end;
             previous_scored_close =
                 effects.scored_span_at_end || effects.scored_inner_anchor_join_at_end;
+            bare_scored_span_close_after_list = false;
             if paragraph_has_visible_size_content {
                 active.advance_size_empty_raw_unit();
             }
@@ -6053,8 +6075,18 @@ fn lower_root_sequence<'t>(
                 .get("class")
                 .is_some_and(|c| c.as_ref() == "collapsible-block-unfolded-link")
         );
+        let is_bare_span_close_after_explicit_list = matches!(
+            &element,
+            Element::Partial(PartialElement::InlineSpanClose(_))
+        ) && matches!(
+            output.last(),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        );
         let mut sequence = vec![element];
-        lower_sequence(
+        let seq_effects = lower_sequence(
             &mut sequence,
             valid,
             ordinal,
@@ -6096,6 +6128,8 @@ fn lower_root_sequence<'t>(
             active.advance_size_empty_raw_unit();
         }
         previous_scored_close = false;
+        bare_scored_span_close_after_list =
+            is_bare_span_close_after_explicit_list && seq_effects.scored_span_at_end;
         previous_heading_collapsible_tail = false;
         previous_was_aligned_image = current_is_aligned_image;
     }
@@ -12509,6 +12543,10 @@ fn lower_children<'t>(
     if is_enclosing_block {
         active.enclosing_block_depth += 1;
     }
+    let had_span_or_size_scope = active.has_span_or_size_scope();
+    let has_scored_span_scope = active
+        .iter_active_rev()
+        .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
     let mut retained_empty_children = Vec::new();
     let mut visit = |children: &mut Vec<Element<'t>>| {
         lowered = true;
@@ -12706,7 +12744,25 @@ fn lower_children<'t>(
         active.drop_empty_inline_owner_paragraph =
             outer_drop_empty_inline_owner_paragraph;
     };
+    if has_scored_span_scope
+        && let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = element
+    {
+        split_scored_span_blank_line_list_items(items);
+    }
     visit_children_mut(element, &mut visit);
+    if had_span_or_size_scope
+        && let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = element
+    {
+        trim_explicit_list_middle_paragraph_span_breaks(items);
+    }
     if is_enclosing_block {
         active.enclosing_block_depth -= 1;
         active.mark_crossed_enclosing_block();
@@ -13012,6 +13068,94 @@ fn visit_children_mut_inner<'t>(
             | PartialElement::WikidotEquationNumber(..) => {}
         },
         _ => {}
+    }
+}
+
+fn split_scored_span_blank_line_list_items<'t>(items: &mut [ListItem<'t>]) {
+    for item in items.iter_mut() {
+        match item {
+            ListItem::Elements {
+                attributes,
+                elements,
+            } => {
+                if attributes
+                    .get()
+                    .contains_key(WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER)
+                    && !elements.iter().any(|element| {
+                        matches!(
+                            element,
+                            Element::Container(container)
+                                if container.ctype() == ContainerType::Paragraph
+                        )
+                    })
+                    && let Some(pos) = elements
+                        .iter()
+                        .position(|element| matches!(element, Element::LineBreak))
+                    && pos > 0
+                    && pos + 1 < elements.len()
+                {
+                    let tail = elements.split_off(pos + 1);
+                    elements.push(Element::LineBreak);
+                    elements.push(Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        tail,
+                        AttributeMap::new(),
+                    )));
+                }
+                for child in elements.iter_mut() {
+                    if let Element::List { items, .. } = child {
+                        split_scored_span_blank_line_list_items(items);
+                    }
+                }
+            }
+            ListItem::SubList { element } => {
+                if let Element::List { items, .. } = element.as_mut() {
+                    split_scored_span_blank_line_list_items(items);
+                }
+            }
+        }
+    }
+}
+
+fn trim_explicit_list_middle_paragraph_span_breaks<'t>(items: &mut [ListItem<'t>]) {
+    for item in items.iter_mut() {
+        match item {
+            ListItem::Elements { elements, .. } => {
+                for idx in 0..elements.len().saturating_sub(1) {
+                    let next_is_paragraph = matches!(
+                        &elements[idx + 1],
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Paragraph
+                    );
+                    if !next_is_paragraph {
+                        continue;
+                    }
+                    if let Element::Container(paragraph) = &mut elements[idx]
+                        && paragraph.ctype() == ContainerType::Paragraph
+                        && let Some(Element::Container(span)) =
+                            paragraph.elements_mut().last_mut()
+                        && span.ctype() == ContainerType::Span
+                    {
+                        while matches!(
+                            span.elements().last(),
+                            Some(Element::LineBreak | Element::LineBreaks(_))
+                        ) {
+                            span.elements_mut().pop();
+                        }
+                    }
+                }
+                for child in elements.iter_mut() {
+                    if let Element::List { items, .. } = child {
+                        trim_explicit_list_middle_paragraph_span_breaks(items);
+                    }
+                }
+            }
+            ListItem::SubList { element } => {
+                if let Element::List { items, .. } = element.as_mut() {
+                    trim_explicit_list_middle_paragraph_span_breaks(items);
+                }
+            }
+        }
     }
 }
 
@@ -17264,6 +17408,97 @@ mod tests {
                 "rc293-10",
                 ">> [[a href=\"/a1\"]]d2 _\n> d1[[/a]]\n> tail",
                 "<blockquote><blockquote><p><a href=\"/a1\">d2<br /></a></p><a href=\"/a1\"></a></blockquote><p><a href=\"/a1\">d1</a><br />\ntail</p></blockquote>",
+            ),
+        ] {
+            assert_eq!(render_wikidot(input), want, "case: {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr289_826_span_scored_list_blank_line_and_bare_tail() {
+        for (id, input, want) in [
+            (
+                "rc289-04",
+                "[[span]]
+[[ol_]][[li]]s1
+
+s2
+
+s3[[/li]]
+
+tail1[[/ol]]
+[[/span]]
+
+para",
+                "<ol>
+<li><span>s1<br />
+<br /></span>
+<p><span>s2</span></p>
+
+<p><span>s3tail1</span></p>
+</li>
+</ol><p>para</p>",
+            ),
+            (
+                "rc289-05",
+                "[[span_]]
+[[ul_]][[li]]s1
+
+s2[[/li]]
+tail1[[/ul]]
+[[/span]]
+
+para",
+                "<ul>
+<li><span>s1<br />
+<br /></span>
+<p><span>s2tail1</span></p>
+</li>
+</ul>
+para",
+            ),
+            (
+                "rc289-06",
+                "[[span_]]
+[[ol_]][[li]]s1[[ul]][[li]]n1
+
+n2[[/li]][[/ul]][[/li]]
+
+tail1[[/ol]]
+[[/span]]
+
+para",
+                "<ol>
+<li><span>s1</span>
+<ul>
+<li><span>n1<br />
+<br /></span>
+<p><span>n2</span></p>
+</li>
+</ul>
+<span>tail1</span></li>
+</ol>
+para",
+            ),
+            (
+                "rc289-07",
+                "[[span]]
+[[ol_]][[li]]s1
+
+s2
+
+s3[[/li]][[/ol]]
+[[/span]]
+
+para",
+                "<ol>
+<li><span>s1<br />
+<br /></span>
+<p><span>s2</span></p>
+
+<p><span>s3</span></p>
+</li>
+</ol><p>para</p>",
             ),
         ] {
             assert_eq!(render_wikidot(input), want, "case: {id}");

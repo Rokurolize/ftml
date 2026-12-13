@@ -952,7 +952,26 @@ fn parse_fn<'r, 't>(
         );
     }
 
+    let crossed_sibling_li_list = if parser.settings().layout.legacy()
+        && collected_suffix.is_empty()
+        && !fused_close
+        && let Element::Collapsible { elements, .. } = &element
+    {
+        super::note::try_consume_wikidot_crossed_ol_sibling_li(
+            parser,
+            "collapsible",
+            elements,
+        )?
+    } else {
+        None
+    };
+
     let mut output = vec![element];
+    if let Some((sibling_list, extra_errors)) = crossed_sibling_li_list {
+        errors.extend(extra_errors);
+        output.push(sibling_list);
+        return ok!(false; output, errors);
+    }
     output.extend(collected_suffix);
     if fused_close {
         output.push(text!("]"));
@@ -2126,6 +2145,17 @@ mod tests {
                 .contains("<p><span style=\"font-size:130%;\">inside tab</span></p>")
                 && rc02_html.ends_with("<br />\n<br />\n[[size 140%]]unclosed-at-eof"),
             "rc242-02 tail: {rc02_html}",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr289_827_crossed_collapsible_sibling_li_tail() {
+        let (html, _, _) = render(
+            "[[collapsible]]\n[[ol_]][[li]][[collapsible]]c1[[/collapsible]][[/li]][[li]]i2[[/li]]\n\ntail1[[/ol]]\n[[/collapsible]]\n\npara",
+        );
+        assert!(
+            html.contains("<ol>\n<li>[[collapsible]]c1</li>\n</ol></div></div></div><ul>\n<li>i2tail1</li>\n<li style=\"list-style: none\">[[/collapsible]]</li>\n</ul><p>para</p>"),
+            "rc289-09 html: {html}",
         );
     }
 }

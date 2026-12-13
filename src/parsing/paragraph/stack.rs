@@ -1178,6 +1178,77 @@ impl<'t> ParagraphStack<'t> {
         false
     }
 
+    fn wikidot_run_is_single_scored_anchor(elements: &[Element<'_>]) -> bool {
+        let is_ignorable = |element: &Element<'_>| match element {
+            Element::LineBreak | Element::LineBreaks(_) => true,
+            Element::Delayed(delayed) => delayed.is_suppression_seam(),
+            _ => false,
+        };
+        let mut rest = elements;
+        while let Some((first, tail)) = rest.split_first() {
+            if is_ignorable(first) {
+                rest = tail;
+            } else {
+                break;
+            }
+        }
+        while let Some((last, head)) = rest.split_last() {
+            if is_ignorable(last) {
+                rest = head;
+            } else {
+                break;
+            }
+        }
+        let (Some(first), Some(last)) = (rest.first(), rest.last()) else {
+            return false;
+        };
+        if rest.len() < 2 {
+            return false;
+        }
+        let Element::Partial(PartialElement::InlineAnchorOpen(attributes, ..)) = first
+        else {
+            return false;
+        };
+        if !attributes
+            .get()
+            .contains_key(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+            || !matches!(last, Element::Partial(PartialElement::InlineAnchorClose(_)))
+        {
+            return false;
+        }
+        !rest[1..rest.len() - 1].iter().any(|element| {
+            matches!(
+                element,
+                Element::Anchor { .. }
+                    | Element::Partial(
+                        PartialElement::InlineAnchorOpen(..)
+                            | PartialElement::InlineAnchorClose(_)
+                    )
+            )
+        })
+    }
+
+    fn wikidot_element_is_scored_anchor_bare_following_block(
+        element: &Element<'_>,
+    ) -> bool {
+        match element {
+            Element::HorizontalRule
+            | Element::ClearFloat(_)
+            | Element::Code(_)
+            | Element::Math { .. }
+            | Element::TableOfContents { .. }
+            | Element::Collapsible { .. } => true,
+            Element::Container(container) => matches!(
+                container.ctype(),
+                ContainerType::Header(_)
+                    | ContainerType::Note
+                    | ContainerType::Div
+                    | ContainerType::Blockquote
+            ),
+            _ => false,
+        }
+    }
+
     pub(crate) fn wikidot_element_is_scored_alias_open(element: &Element<'_>) -> bool {
         match element {
             Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
@@ -2616,6 +2687,33 @@ impl<'t> ParagraphStack<'t> {
                 }
                 self.current_run.unwrapped = true;
                 self.current_run.trim_unwrapped_trailing_line_break = false;
+            }
+            if self.wikidot
+                && Self::wikidot_element_is_scored_anchor_bare_following_block(&element)
+            {
+                if !paragraph_break_separated
+                    && !self.current.is_empty()
+                    && Self::wikidot_run_is_single_scored_anchor(&self.current)
+                {
+                    self.pop_line_break();
+                    self.current_run.unwrapped = true;
+                } else if paragraph_break_separated
+                    && self.current.is_empty()
+                    && matches!(
+                        self.finished.last(),
+                        Some(Element::Container(container))
+                            if container.ctype() == ContainerType::Paragraph
+                                && Self::wikidot_run_is_single_scored_anchor(
+                                    container.elements(),
+                                )
+                    )
+                    && let Some(Element::Container(container)) = self.finished.pop()
+                {
+                    let paragraph_index = self.finished.len();
+                    self.shift_wikidot_div_literal_run_before(paragraph_index);
+                    let elements: Vec<Element<'t>> = container.into();
+                    self.finished.extend(elements);
+                }
             }
             if !self.current_run.unwrapped
                 && Self::trailing_break_collapses_before(&element)
@@ -4169,6 +4267,67 @@ mod tests {
             ),
         ] {
             assert_eq!(render(src), want, "input: {src:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr252_255_scoped_scored_anchor_bare_block_parity() {
+        let render = |input: &str| {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let tokens = crate::tokenize(input);
+            let (tree, _errors) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        for (src, needle, forbidden) in [
+            (
+                "[[collapsible show=\"+a\" hide=\"-a\"]]\n[[a_ href=\"#c\"]]before hr[[/a]]\n----\n[[/collapsible]]",
+                "<div class=\"collapsible-block-content\"><a href=\"#c\">before hr</a><hr></div>",
+                "<p><a href=\"#c\">",
+            ),
+            (
+                "[[collapsible show=\"+a\" hide=\"-a\"]]\n[[a_ href=\"#c\"]]before div[[/a]]\n[[div]]\ninner\n[[/div]]\n[[/collapsible]]",
+                "<div class=\"collapsible-block-content\"><a href=\"#c\">before div</a><div><p>inner</p></div></div>",
+                "<p><a href=\"#c\">",
+            ),
+            (
+                "[[tabview]]\n[[tab T]]\n[[a_ href=\"#x\"]]x[[/a]]\n[[collapsible]]\nin\n[[/collapsible]]\n[[/tab]]\n[[/tabview]]",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><div class=\"collapsible-block\">",
+                "<p><a href=\"#x\">",
+            ),
+            (
+                "[[tabview]]\n[[tab T]]\n[[a_ href=\"#x\"]]x[[/a]]\n\n[[collapsible]]\nin\n[[/collapsible]]\n[[/tab]]\n[[/tabview]]",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><div class=\"collapsible-block\">",
+                "<p><a href=\"#x\">",
+            ),
+            (
+                "[[tabview]]\n[[tab T]]\n[[a_ href=\"#x\"]]x[[/a]]\n[[note]]\nin\n[[/note]]\n[[/tab]]\n[[/tabview]]",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">x</a><div class=\"wiki-note\"><p>in</p></div></div>",
+                "<p><a href=\"#x\">",
+            ),
+            (
+                "[[tabview]]\n[[tab T]]\n[[a_ href=\"#x\"]]x[[/a]]\n[[table]]\n[[row]][[cell]]c[[/cell]][[/row]]\n[[/table]]\n[[/tab]]\n[[/tabview]]",
+                "<div id=\"wiki-tab-0-0\"><p><a href=\"#x\">x</a></p><table>",
+                "<div id=\"wiki-tab-0-0\"><a href=\"#x\">",
+            ),
+            (
+                "[[a_ href=\"https://example.com/1\"]]Out [[a href=\"https://example.com/2\"]]In1[[/a]] [[a_ href=\"https://example.com/3\"]]In2[[/a]]\n[[/a]]\n[[div]]\nAfterDiv\n[[/div]]",
+                "<p><a href=\"https://example.com/1\">Out</a> <a href=\"https://example.com/2\">In1</a> <a href=\"https://example.com/3\">In2</a></p><div><p>AfterDiv</p></div>",
+                "In2</a><div>",
+            ),
+        ] {
+            let html = render(src);
+            assert!(html.contains(needle), "input={src:?}\nhtml={html}");
+            assert!(!html.contains(forbidden), "input={src:?}\nhtml={html}");
         }
     }
 }

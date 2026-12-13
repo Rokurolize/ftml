@@ -888,8 +888,9 @@ pub(crate) fn split_wikidot_inline_marker_text<'t>(text: &'t str) -> Vec<Element
     let mut pos = 0usize;
     let mut lit_start = 0usize;
     while pos + 2 <= text.len() {
-        let slice = &text[pos..pos + 2];
-        if TOKENS.contains(&slice) {
+        if let Some(slice) = text.get(pos..pos + 2)
+            && TOKENS.contains(&slice)
+        {
             if pos > lit_start {
                 out.push(Element::Text(Cow::Borrowed(&text[lit_start..pos])));
             }
@@ -7079,5 +7080,25 @@ mod tests {
         for (name, source, expected) in cases {
             assert_eq!(render_wikidot_html(source), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn split_wikidot_inline_marker_text_handles_multibyte_utf8() {
+        let pieces = split_wikidot_inline_marker_text("あ**漢**😀");
+        assert_eq!(
+            pieces,
+            vec![
+                Element::Text(Cow::Borrowed("あ")),
+                Element::Text(Cow::Borrowed("**")),
+                Element::Text(Cow::Borrowed("漢")),
+                Element::Text(Cow::Borrowed("**")),
+                Element::Text(Cow::Borrowed("😀")),
+            ]
+        );
+
+        let html = render_wikidot_html(
+            "Lead((bibcite k))\n[[ul_]]\n[[li]]項目[[/li]]\n[[/ul]]\n[[bibliography]]\n: k : ref\n[[/bibliography]]",
+        );
+        assert!(html.contains("項目"), "unexpected html: {html}");
     }
 }

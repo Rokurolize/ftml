@@ -85,7 +85,7 @@ fn parse_fn<'r, 't>(
         }
         let seam_positions = if in_head {
             seamed_head_end(parser).map(|head_end| (head_end, back))
-        } else if back >= opener_start + 2 && &source[back - 2..back] == "]]" {
+        } else if back >= opener_start + 2 && source.as_bytes()[..back].ends_with(b"]]") {
             Some((back, back - 2))
         } else {
             None

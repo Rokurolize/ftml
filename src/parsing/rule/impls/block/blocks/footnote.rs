@@ -1611,7 +1611,7 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
     while end > 0 && matches!(source.as_bytes()[end - 1], b' ' | b'\t') {
         end -= 1;
     }
-    if end < 2 || &source[end - 2..end] != "]]" {
+    if !source.as_bytes()[..end].ends_with(b"]]") {
         return None;
     }
     let lowered = source[..end].to_ascii_lowercase();

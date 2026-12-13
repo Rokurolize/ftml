@@ -1284,6 +1284,7 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let quote_start = parser.current().span.start;
+    let prev_bare_div_literal = parser.take_wikidot_bare_div_literal();
     let unwrap_list_scored_inline_blockquote = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_none()
         && wikidot_list_scored_inline_unwraps_blockquote(
@@ -2484,6 +2485,12 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    if parser.settings().layout.legacy() && !unwrap_list_scored_inline_blockquote {
+        let _ = parser.take_wikidot_bare_div_literal();
+    }
+    if prev_bare_div_literal {
+        parser.mark_wikidot_bare_div_literal();
+    }
     let depth_lists = process_depths((), depths);
     let wikidot = parser.settings().layout.legacy();
     let mut elements: Vec<Element> = depth_lists

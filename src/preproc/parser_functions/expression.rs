@@ -81,17 +81,29 @@ impl ExpressionError {
                 Some("run-time error: too many values in the stack".to_owned())
             }
             Self::SyntaxNear(tail) => {
-                // Live Wikidot reports only the first ten characters of
-                // the offending tail (measured on live pages: the tail
-                // `{$rainy} == (true)` is reported as `{$rainy} =`, and
-                // `{$minimal} == (true)` as `{$minimal}`).
-                let tail: String = tail.chars().take(10).collect();
+                // Live Wikidot uses PHP `substr($text, $i, 10)` (10 raw UTF-8
+                // bytes, not 10 Unicode scalar values) and strips ``/``.
+                let tail = format_syntax_near_tail(tail);
                 Some(format!("syntax error near `{tail}`"))
             }
             Self::DivisionByZero => Some("run-time error: division by zero".to_owned()),
             Self::RemainderByZero => {
                 Some("run-time error: rest-division by zero".to_owned())
             }
+        }
+    }
+
+    pub(super) fn runtime_message_with_marker(
+        &self,
+        truncated_utf8_marker: char,
+    ) -> Option<String> {
+        match self {
+            Self::SyntaxNear(tail) => {
+                let tail =
+                    format_syntax_near_tail_with_marker(tail, truncated_utf8_marker);
+                Some(format!("syntax error near `{tail}`"))
+            }
+            _ => self.runtime_message(),
         }
     }
 }
@@ -120,8 +132,10 @@ pub(super) fn evaluate(
     if expression.len() > MAX_EXPRESSION_BYTES {
         return Err(ExpressionError::ResourceLimit);
     }
-    if !expression.is_ascii() {
-        return Err(ExpressionError::SyntaxNear(expression.to_owned()));
+    if let Some(error_offset) = find_lexical_error_offset(expression) {
+        return Err(ExpressionError::SyntaxNear(
+            expression[error_offset..].to_owned(),
+        ));
     }
 
     let mut parser = ExpressionParser {
@@ -208,6 +222,87 @@ pub(super) fn evaluate(
         return Err(ExpressionError::TooManyValues);
     }
     Ok(result)
+}
+
+pub(crate) const WIKIDOT_TRUNCATED_UTF8_SENTINEL: char = '\u{fdd5}';
+
+pub(super) fn format_syntax_near_tail(tail: &str) -> String {
+    format_syntax_near_tail_with_marker(tail, '\u{fffd}')
+}
+
+pub(super) fn format_syntax_near_tail_with_marker(
+    tail: &str,
+    truncated_utf8_marker: char,
+) -> String {
+    let bytes = tail.as_bytes();
+    let limit = bytes.len().min(10);
+    let mut valid_end = limit;
+    while valid_end > 0 && !tail.is_char_boundary(valid_end) {
+        valid_end -= 1;
+    }
+    let mut out: String = tail[..valid_end]
+        .chars()
+        .filter(|character| !matches!(character, '\x0b' | '\x0c'))
+        .collect();
+    if valid_end < limit {
+        out.push(truncated_utf8_marker);
+    }
+    out
+}
+
+fn find_lexical_error_offset(expression: &str) -> Option<usize> {
+    let bytes = expression.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b' ' || b == b'\t' {
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_digit()
+            || (b == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
+        {
+            if b.is_ascii_digit() {
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if bytes.get(i) == Some(&b'.') {
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            } else {
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if i + 1 < bytes.len() {
+            let two = &bytes[i..i + 2];
+            if matches!(two, b"&&" | b"||" | b"==" | b"!=" | b"<=" | b">=") {
+                i += 2;
+                continue;
+            }
+        }
+        if b"+-*/%^<>!(),".contains(&b) {
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+            {
+                i += 1;
+            }
+            continue;
+        }
+        return Some(i);
+    }
+    None
 }
 
 fn syntax_tail(expression: &str, offset: usize) -> String {
@@ -1245,5 +1340,47 @@ mod tests {
             evaluate("1 % 0.0", options),
             Err(ExpressionError::RemainderByZero)
         );
+    }
+
+    #[test]
+    fn lexical_prescan_precedence_and_ten_byte_utf8_syntax_tail() {
+        let options = WikidotParserFunctionOptions::default();
+        for (expression, expected) in [
+            ("1 + 日本語", "syntax error near `日本語`"),
+            (
+                "1 \"あいうえおかきくけこさしすせそ\"",
+                "syntax error near `\"あいう`",
+            ),
+            (
+                "1 あいうえおかきくけこ",
+                "syntax error near `あいう\u{fffd}`",
+            ),
+            ("日本語 + 1", "syntax error near `日本語 `"),
+            ("(1 + 日本語)", "syntax error near `日本語)`"),
+            ("(1 + 日本語", "syntax error near `日本語`"),
+            ("abs(日本語)", "syntax error near `日本語)`"),
+            ("1/0 + 日本語", "syntax error near `日本語`"),
+            (") + 日本語", "syntax error near `日本語`"),
+            ("foo + 日本語", "syntax error near `日本語`"),
+            ("1 + 2 * 🎉🎊🎈", "syntax error near `🎉🎊\u{fffd}`"),
+            ("éééééé", "syntax error near `ééééé`"),
+            ("a + éééééé", "syntax error near `ééééé`"),
+            ("1/0 + @", "syntax error near `@`"),
+            (") + @", "syntax error near `@`"),
+            ("foo + @", "syntax error near `@`"),
+            ("(1 + @", "syntax error near `@`"),
+            ("1/0 + .", "syntax error near `.`"),
+            (", + 日本語", "syntax error near `日本語`"),
+            (", + @", "syntax error near `@`"),
+            ("1 + aあいうえお", "syntax error near `あいう\u{fffd}`"),
+            ("1 + 2あいうえお", "syntax error near `あいう\u{fffd}`"),
+        ] {
+            let error = evaluate(expression, options).expect_err(expression);
+            assert_eq!(
+                error.runtime_message().as_deref(),
+                Some(expected),
+                "{expression}",
+            );
+        }
     }
 }

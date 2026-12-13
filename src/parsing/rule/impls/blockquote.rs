@@ -1386,6 +1386,20 @@ fn try_consume_fn<'r, 't>(
         }
 
         if parser.settings().layout.legacy()
+            && try_consume_wikidot_scored_anchor_literal_row(
+                parser,
+                content_start,
+                physical_depth,
+                depth,
+                row_indent,
+                &mut depths,
+                &mut quote_run_active,
+            )?
+        {
+            continue;
+        }
+
+        if parser.settings().layout.legacy()
             && physical_depth >= 2
             && parser.current().token == Token::LeftBlock
             && try_consume_step_down_quoted_explicit_list(
@@ -2494,6 +2508,7 @@ fn try_consume_fn<'r, 't>(
     let wikidot = parser.settings().layout.legacy();
     if wikidot {
         normalize_wikidot_pipe_table_scored_inline_rows(&mut depths, &mut escaped_rows);
+        normalize_wikidot_scored_anchor_quote_rows(&mut depths);
     }
     let depth_lists = process_depths((), depths);
     let mut elements: Vec<Element> = depth_lists
@@ -3433,17 +3448,28 @@ fn unwrap_scored_alias_quote_paragraphs_inner(
     elements: Vec<Element<'_>>,
 ) -> Vec<Element<'_>> {
     let mut output = Vec::with_capacity(elements.len());
-    for element in elements {
+    let mut iter = elements.into_iter().peekable();
+    while let Some(element) = iter.next() {
         match element {
             Element::Container(mut container)
-                if container.ctype() == ContainerType::Paragraph
-                    && (container.elements().first().is_some_and(
-                        ParagraphStack::wikidot_element_is_scored_alias_open,
-                    ) || ParagraphStack::wikidot_run_ends_with_scored_alias(
-                        container.elements(),
-                    )) =>
+                if container.ctype() == ContainerType::Paragraph =>
             {
-                output.append(container.elements_mut());
+                let starts_scored = container
+                    .elements()
+                    .first()
+                    .is_some_and(ParagraphStack::wikidot_element_is_scored_alias_open);
+                let ends_scored = ParagraphStack::wikidot_run_ends_with_scored_alias(
+                    container.elements(),
+                );
+                let before_adv_table = matches!(
+                    iter.peek(),
+                    Some(Element::Table(t)) if t.table_type == crate::tree::TableType::Advanced
+                );
+                if starts_scored || (ends_scored && !before_adv_table) {
+                    output.append(container.elements_mut());
+                } else {
+                    output.push(Element::Container(container));
+                }
             }
             other => output.push(other),
         }
@@ -4497,6 +4523,412 @@ fn normalize_wikidot_pipe_table_scored_inline_rows<'t>(
         }
 
         i += 1;
+    }
+}
+
+fn try_consume_wikidot_scored_anchor_literal_row<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    content_start: usize,
+    physical_depth: usize,
+    depth: usize,
+    row_indent: usize,
+    depths: &mut Vec<(usize, (), NativeQuoteRow<'t>)>,
+    quote_run_active: &mut bool,
+) -> Result<bool, ParseError> {
+    let source = parser.full_text().inner();
+    let line_end = source[content_start..]
+        .find('\n')
+        .map_or(source.len(), |offset| content_start + offset);
+    let raw_line = source[content_start..line_end].trim_end_matches('\r');
+    let trimmed = raw_line.trim();
+
+    // Case 1 (REFCORR300 #870, REFCORR301 #873): a standalone [[note]],
+    // [[div]]/[[div_]], or [[=]]/[[>]]/[[<]]/[[==]] opener whose immediately
+    // following same-depth quote line starts with scored [[a_...]] loses its
+    // trailing newline in PHP Blockquote.php and stays literal.
+    if wikidot_is_scored_anchor_collapsible_opener(trimmed)
+        && wikidot_next_quote_line_starts_with_scored_anchor(
+            source,
+            line_end,
+            physical_depth,
+        )
+    {
+        while !matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+        ) {
+            parser.step()?;
+        }
+        let ended_at_para = parser.current().token == Token::ParagraphBreak;
+        if parser.current().token != Token::InputEnd {
+            parser.step()?;
+        }
+        if ended_at_para {
+            *quote_run_active = false;
+        }
+        depths.push((
+            depth - 1,
+            (),
+            NativeQuoteRow {
+                indent: row_indent,
+                ..NativeQuoteRow::content(
+                    vec![Element::Text(std::borrow::Cow::Borrowed(raw_line))],
+                    true,
+                )
+            },
+        ));
+        return Ok(true);
+    }
+
+    // Case 2 (REFCORR301 #875): when the previous same-depth quote row ended
+    // with a closed scored [[a_...]]...[[/a]] (not a pipe-table row), PHP's
+    // bq_scored_join strips the newline before the next line so align/tabview
+    // openers and native `* `/`# `/`: ` lines join literally onto `</a>`.
+    let prev_ended_scored_anchor = depths.last().is_some_and(|(prev_d, _, prev_row)| {
+        *prev_d + 1 == depth
+            && !wikidot_row_ends_with_simple_table(&prev_row.elements)
+            && wikidot_row_ends_with_scored_anchor(&prev_row.elements)
+    });
+    if !prev_ended_scored_anchor {
+        return Ok(false);
+    }
+
+    if wikidot_is_bq_scored_join_literal_block_opener(trimmed)
+        || wikidot_starts_with_native_list_or_deflist_marker(trimmed)
+    {
+        if let Some((_, _, prev_row)) = depths.last_mut()
+            && matches!(prev_row.elements.last(), Some(Element::LineBreak))
+        {
+            prev_row.elements.pop();
+        }
+        while !matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+        ) {
+            parser.step()?;
+        }
+        let ended_at_para = parser.current().token == Token::ParagraphBreak;
+        if parser.current().token != Token::InputEnd {
+            parser.step()?;
+        }
+        let keep_break = !ended_at_para
+            && parser.current().token == Token::Quote
+            && parser.current().slice.len() == physical_depth;
+        if ended_at_para {
+            *quote_run_active = false;
+        }
+        let mut elems = vec![Element::Text(std::borrow::Cow::Borrowed(raw_line))];
+        if keep_break {
+            elems.push(Element::LineBreak);
+        }
+        depths.push((
+            depth - 1,
+            (),
+            NativeQuoteRow {
+                indent: row_indent,
+                ..NativeQuoteRow::content(elems, true)
+            },
+        ));
+        return Ok(true);
+    }
+
+    Ok(false)
+}
+
+fn wikidot_is_scored_anchor_collapsible_opener(trimmed: &str) -> bool {
+    if trimmed.eq_ignore_ascii_case("[[note]]")
+        || matches!(trimmed, "[[=]]" | "[[>]]" | "[[<]]" | "[[==]]")
+    {
+        return true;
+    }
+    if trimmed.len() >= 7
+        && trimmed.ends_with("]]")
+        && !trimmed[2..trimmed.len() - 2].contains("]]")
+    {
+        let inner = &trimmed[2..trimmed.len() - 2];
+        let lower = inner.to_ascii_lowercase();
+        if lower == "div"
+            || lower == "div_"
+            || lower.starts_with("div ")
+            || lower.starts_with("div\t")
+            || lower.starts_with("div_ ")
+            || lower.starts_with("div_\t")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn wikidot_is_bq_scored_join_literal_block_opener(trimmed: &str) -> bool {
+    matches!(trimmed, "[[=]]" | "[[>]]" | "[[<]]" | "[[==]]")
+        || trimmed.eq_ignore_ascii_case("[[tabview]]")
+}
+
+fn wikidot_starts_with_native_list_or_deflist_marker(trimmed: &str) -> bool {
+    trimmed.starts_with("* ") || trimmed.starts_with("# ") || trimmed.starts_with(": ")
+}
+
+fn wikidot_next_quote_line_starts_with_scored_anchor(
+    source: &str,
+    line_end: usize,
+    physical_depth: usize,
+) -> bool {
+    if line_end >= source.len() {
+        return false;
+    }
+    let rest = &source[line_end + 1..];
+    let next_end = rest.find('\n').unwrap_or(rest.len());
+    let next_line = rest[..next_end].trim_end_matches('\r');
+    let (next_depth, next_body) = crate::preproc::quote_depth_and_body(next_line);
+    if next_depth != physical_depth {
+        return false;
+    }
+    let body = next_body.trim_start();
+    body.len() >= 6
+        && body[..4].eq_ignore_ascii_case("[[a_")
+        && matches!(body.as_bytes().get(4), Some(b']' | b' ' | b'\t'))
+}
+
+fn wikidot_elements_end_with_scored_anchor(elements: &[Element<'_>]) -> bool {
+    let end = elements
+        .iter()
+        .rposition(|el| !matches!(el, Element::LineBreak))
+        .unwrap_or(elements.len());
+    if end == elements.len() {
+        return false;
+    }
+    if !matches!(
+        elements[end],
+        Element::Partial(PartialElement::InlineAnchorClose(_))
+    ) {
+        return false;
+    }
+    elements[..end].iter().rev().any(|el| {
+        matches!(
+            el,
+            Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                if attrs.get().contains_key(
+                    crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                )
+        )
+    })
+}
+
+fn wikidot_row_ends_with_scored_anchor(elements: &[Element<'_>]) -> bool {
+    wikidot_elements_end_with_scored_anchor(elements)
+}
+
+fn wikidot_row_is_plain_inline_continuation(row: &NativeQuoteRow<'_>) -> bool {
+    !row.kind.is_empty_spaced()
+        && !row.kind.is_empty_space_padded()
+        && !row.elements.is_empty()
+        && !quote_row_opens_block(&row.elements)
+        && !row.elements.iter().any(|el| {
+            matches!(
+                el,
+                Element::List { .. }
+                    | Element::DefinitionList(_)
+                    | Element::Table(_)
+                    | Element::TabView(_)
+                    | Element::Collapsible { .. }
+                    | Element::Container(_)
+            )
+        })
+}
+
+fn wikidot_row_ends_with_list_or_deflist(elements: &[Element<'_>]) -> bool {
+    elements
+        .iter()
+        .rev()
+        .find(|el| !matches!(el, Element::LineBreak))
+        .is_some_and(|el| {
+            matches!(
+                el,
+                Element::DefinitionList(_)
+                    | Element::List {
+                        wikidot_explicit_block: false,
+                        ..
+                    }
+            )
+        })
+}
+
+fn wikidot_last_list_or_deflist_item_mut<'a, 't>(
+    elements: &'a mut [Element<'t>],
+) -> Option<&'a mut Vec<Element<'t>>> {
+    let last = elements
+        .iter_mut()
+        .rev()
+        .find(|el| !matches!(el, Element::LineBreak))?;
+    match last {
+        Element::DefinitionList(items) => {
+            items.last_mut().map(|item| &mut item.value_elements)
+        }
+        Element::List {
+            wikidot_explicit_block: false,
+            items,
+            ..
+        } => match items.last_mut()? {
+            ListItem::Elements { elements, .. } => Some(elements),
+            ListItem::SubList { .. } => None,
+        },
+        _ => None,
+    }
+}
+
+fn wikidot_row_is_advanced_table(elements: &[Element<'_>]) -> bool {
+    elements.iter().any(|el| {
+        matches!(
+            el,
+            Element::Table(table) if table.table_type == crate::tree::TableType::Advanced
+        )
+    })
+}
+
+fn normalize_wikidot_scored_anchor_quote_rows<'t>(
+    depths: &mut Vec<(usize, (), NativeQuoteRow<'t>)>,
+) {
+    // Pass 1 (REFCORR300 #868, #869): join scored-anchor continuations and
+    // following scored-anchor rows into preceding native List / DefinitionList
+    // items at the same quote depth.
+    let mut i = 0;
+    while i < depths.len() {
+        let d = depths[i].0;
+        if wikidot_row_ends_with_list_or_deflist(&depths[i].2.elements) {
+            // 1a: list/deflist item ends with scored [[a_]] followed by a plain
+            // continuation row (possibly across blank `>`/`> ` rows).
+            let item_ends_scored =
+                wikidot_last_list_or_deflist_item_mut(&mut depths[i].2.elements)
+                    .is_some_and(|item_elems| {
+                        wikidot_elements_end_with_scored_anchor(item_elems)
+                    });
+            if item_ends_scored {
+                let mut j = i + 1;
+                while j < depths.len()
+                    && depths[j].0 == d
+                    && (depths[j].2.kind.is_empty_spaced()
+                        || depths[j].2.kind.is_empty_space_padded())
+                {
+                    j += 1;
+                }
+                if j < depths.len()
+                    && depths[j].0 == d
+                    && wikidot_row_is_plain_inline_continuation(&depths[j].2)
+                {
+                    let mut cont_elems =
+                        depths.drain((i + 1)..=j).next_back().unwrap().2.elements;
+                    while matches!(cont_elems.last(), Some(Element::LineBreak)) {
+                        cont_elems.pop();
+                    }
+                    if let Some(target) =
+                        wikidot_last_list_or_deflist_item_mut(&mut depths[i].2.elements)
+                    {
+                        target.extend(cont_elems);
+                    }
+                    // If an empty `>` row now separates this list from another
+                    // native list of the same type (rc300-03), drop the empty
+                    // row so merge_adjacent_native_list_rows merges them.
+                    if i + 2 < depths.len()
+                        && depths[i + 1].0 == d
+                        && depths[i + 1].2.kind.is_empty_spaced()
+                        && depths[i + 2].0 == d
+                        && matches!(
+                            depths[i + 2].2.elements.first(),
+                            Some(Element::List {
+                                wikidot_explicit_block: false,
+                                ..
+                            })
+                        )
+                    {
+                        depths.remove(i + 1);
+                    }
+                    continue;
+                }
+            }
+
+            // 1b: list/deflist followed directly by a row starting with scored [[a_]]
+            // (rc300-07, rc300-08).
+            if i + 1 < depths.len()
+                && depths[i + 1].0 == d
+                && wikidot_row_starts_with_scored_anchor(&depths[i + 1].2.elements)
+            {
+                let mut next_elems = depths.remove(i + 1).2.elements;
+                while matches!(next_elems.last(), Some(Element::LineBreak)) {
+                    next_elems.pop();
+                }
+                if let Some(target) =
+                    wikidot_last_list_or_deflist_item_mut(&mut depths[i].2.elements)
+                {
+                    target.extend(next_elems);
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    // Pass 2 (REFCORR300 #870/#871, REFCORR301 #873/#874/#875):
+    // - Wrap bare inline+scored-anchor content inside a scoped `[[div]]` in a
+    //   blockquote (rc301-08).
+    // - Restore paragraph wrapping when a scored [[a_]] row is preceded by
+    //   non-scored inline content AND either followed by an advanced [[table]]
+    //   (rc300-15) or followed by a joined non-scored continuation row
+    //   (rc300-11, rc300-12, rc301-10, rc301-14, rc301-16).
+    for idx in 0..depths.len() {
+        let d = depths[idx].0;
+        for el in &mut depths[idx].2.elements {
+            if let Element::Container(container) = el
+                && container.ctype() == ContainerType::Div
+                && !container.elements().is_empty()
+                && !container.elements().iter().any(|child| {
+                    matches!(
+                        child,
+                        Element::Container(c) if c.ctype() == ContainerType::Paragraph
+                    ) || matches!(
+                        child,
+                        Element::List { .. }
+                            | Element::DefinitionList(_)
+                            | Element::Table(_)
+                            | Element::TabView(_)
+                            | Element::Collapsible { .. }
+                    )
+                })
+                && !wikidot_row_starts_with_scored_anchor(container.elements())
+                && wikidot_elements_end_with_scored_anchor(container.elements())
+            {
+                let inner = std::mem::take(container.elements_mut());
+                container
+                    .elements_mut()
+                    .push(Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        inner,
+                        AttributeMap::new(),
+                    )));
+            }
+        }
+
+        if !depths[idx].2.paragraph_safe
+            && wikidot_row_starts_with_scored_anchor(&depths[idx].2.elements)
+            && wikidot_row_ends_with_scored_anchor(&depths[idx].2.elements)
+            && idx > 0
+            && depths[idx - 1].0 == d
+            && depths[idx - 1].2.paragraph_safe
+            && wikidot_row_is_plain_inline_continuation(&depths[idx - 1].2)
+        {
+            let before_adv_table = idx + 1 < depths.len()
+                && depths[idx + 1].0 == d
+                && wikidot_row_is_advanced_table(&depths[idx + 1].2.elements);
+            let followed_by_joined_non_scored = idx + 1 < depths.len()
+                && depths[idx + 1].0 == d
+                && depths[idx + 1].2.paragraph_safe
+                && wikidot_row_is_plain_inline_continuation(&depths[idx + 1].2)
+                && !wikidot_row_ends_with_scored_anchor(&depths[idx + 1].2.elements)
+                && !matches!(depths[idx].2.elements.last(), Some(Element::LineBreak));
+            if before_adv_table || followed_by_joined_non_scored {
+                depths[idx].2.paragraph_safe = true;
+            }
+        }
     }
 }
 
@@ -6614,5 +7046,46 @@ mod tests {
         ] {
             assert_eq!(render(input), want, "case: {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr300_301_blockquote_scored_anchor_parity() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render("> : term : [[a_ href=\"https://example.com\"]]lk[[/a]]\n> next"),
+            "<blockquote><dl>\n<dt>term</dt>\n<dd><a href=\"https://example.com\">lk</a>next</dd>\n</dl>\n</blockquote>",
+        );
+        assert_eq!(
+            render(
+                "> [[note]]\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n> [[/note]]"
+            ),
+            "<blockquote><p>[[note]]<a href=\"https://example.com\">lk</a>[[/note]]</p></blockquote>",
+        );
+        assert_eq!(
+            render(
+                "> [[div]]\n> body\n>\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n> [[/div]]"
+            ),
+            "<blockquote><div><p>body<a href=\"https://example.com\">lk</a></p></div></blockquote>",
+        );
+        assert_eq!(
+            render("> prev\n> [[a_ href=\"https://example.com\"]]lk2[[/a]]\n> : t2 : d2"),
+            "<blockquote><p>prev<a href=\"https://example.com\">lk2</a>: t2 : d2</p></blockquote>",
+        );
     }
 }

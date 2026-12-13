@@ -5078,7 +5078,17 @@ fn wikidot_list_scored_inline_unwraps_blockquote(
         return false;
     }
     let before_open = before_nl[..open_pos].trim_end_matches(['\r', '\n']);
-    wikidot_prefix_joins_list_or_deflist(before_open)
+    if wikidot_prefix_joins_list_or_deflist(before_open) {
+        return true;
+    }
+    if open_prefix == "[[a_"
+        && let Some((_, body)) = between.split_once("]]")
+        && let Some(last_line) = body.trim_end_matches(['\r', '\n']).rsplit('\n').next()
+        && wikidot_line_starts_list_or_deflist(last_line)
+    {
+        return true;
+    }
+    false
 }
 
 fn wikidot_line_starts_list_or_deflist(line: &str) -> bool {
@@ -7228,6 +7238,14 @@ mod tests {
         assert_eq!(
             render(">> a\\\n[[a_ href=\"https://example.com\"]]\nb\n[[/a]]"),
             "<blockquote><blockquote>a <a href=\"https://example.com\"></a></blockquote></blockquote><a href=\"https://example.com\">b</a>",
+        );
+        assert_eq!(
+            render("> q1 [[a_ href=\"#a1\"]]\n> q2\n* li1\n[[/a]]\n> q3"),
+            "<blockquote><p>q1 <a href=\"#a1\">q2</a></p></blockquote><ul>\n<li><a href=\"#a1\">li1</a></li>\n</ul><p>q3</p>",
+        );
+        assert_eq!(
+            render("> q1 [[a_ href=\"#a1\"]]\n> q2\n# li1\n[[/a]]\n> q3"),
+            "<blockquote><p>q1 <a href=\"#a1\">q2</a></p></blockquote><ol>\n<li><a href=\"#a1\">li1</a></li>\n</ol><p>q3</p>",
         );
     }
 }

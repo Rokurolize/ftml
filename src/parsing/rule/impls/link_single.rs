@@ -94,27 +94,62 @@ fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
     try_consume_link(parser, RULE_LINK_SINGLE, None)
 }
 
+fn try_consume_wikidot_star_link_after_opener<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.current().slice == "#" {
+        return super::link_anchor::try_consume_wikidot_star_anchor(parser);
+    }
+    let mut attempt = parser.clone();
+    match try_consume_wikidot_link(&mut attempt, Some(AnchorTarget::NewTab)) {
+        Ok(success) => {
+            parser.update(&attempt);
+            Ok(success)
+        }
+        Err(error) => match super::url::wikidot_star_link_fallback(parser) {
+            Some(result) => result,
+            None => Err(error),
+        },
+    }
+}
+
 fn link_new_tab<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     assert_step(parser, Token::LeftBracketStar)?;
-    if parser.settings().layout.legacy() && parser.current().slice == "#" {
-        return super::link_anchor::try_consume_wikidot_star_anchor(parser);
-    }
     if parser.settings().layout.legacy() {
-        let mut attempt = parser.clone();
-        return match try_consume_wikidot_link(&mut attempt, Some(AnchorTarget::NewTab)) {
-            Ok(success) => {
-                parser.update(&attempt);
-                Ok(success)
-            }
-            Err(error) => match super::url::wikidot_star_link_fallback(parser) {
-                Some(result) => result,
-                None => Err(error),
-            },
-        };
+        return try_consume_wikidot_star_link_after_opener(parser);
     }
     try_consume_link(parser, RULE_LINK_SINGLE_NEW_TAB, Some(AnchorTarget::NewTab))
+}
+
+#[inline(never)]
+pub fn try_consume_wikidot_block_star_link<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<Option<Elements<'t>>, ParseError>
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy()
+        || parser.current().token != Token::LeftBlockStar
+    {
+        return Ok(None);
+    }
+
+    let mut attempt = parser.clone();
+    attempt.step()?;
+    let Ok(success) = try_consume_wikidot_star_link_after_opener(&mut attempt) else {
+        return Ok(None);
+    };
+    parser.update(&attempt);
+    let mut elements = Vec::new();
+    elements.push(text!("["));
+    match success.item {
+        Elements::None => {}
+        Elements::Single(element) => elements.push(element),
+        Elements::Multiple(list) => elements.extend(list),
+    }
+    Ok(Some(Elements::Multiple(elements)))
 }
 
 pub(super) fn wikidot_single_link_matches<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
@@ -3950,6 +3985,41 @@ mod tests {
             ),
         ] {
             assert_eq!(render(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_block_star_falls_back_to_new_tab_single_link() {
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            use crate::prelude::{Layout, PageInfo, WikitextMode, WikitextSettings};
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        for (source, expected) in [
+            (
+                "[[*https://example.com/b New]]",
+                r#"<p>[<a href="https://example.com/b" target="_blank">New</a>]</p>"#,
+            ),
+            (
+                "[[*https://example.com/b]]",
+                r#"<p>[[<a href="https://example.com/b" target="_blank">https://example.com/b</a>]]</p>"#,
+            ),
+            (
+                "[[*#anchor New]]",
+                r##"<p>[<a href="#anchor" target="_blank">New</a>]</p>"##,
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source}");
         }
     }
 }

@@ -31,7 +31,8 @@ use super::rule::{
     impls::{
         RULE_FALLBACK, RULE_RAWOLD, backtick_starts_rawold, glued_scheme_url_start,
         legacy_anchor_body_closer_is_owned, starts_own_line_rule,
-        starts_wikidot_only_scheme_url, try_consume_wikidot_end_block_link, url_elements,
+        starts_wikidot_only_scheme_url, try_consume_wikidot_block_star_link,
+        try_consume_wikidot_end_block_link, url_elements,
     },
 };
 use crate::tree::{
@@ -97,6 +98,23 @@ pub(crate) fn vertical_control_literal_span(
         })
         .collect();
     Some((close_index, literal))
+}
+
+#[inline(never)]
+fn try_consume_wikidot_block_anchor_or_star_fallback<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    current_token: Token,
+) -> Result<Option<Elements<'t>>, ParseError>
+where
+    'r: 't,
+{
+    match current_token {
+        Token::LeftBlockAnchor => {
+            try_consume_wikidot_parser_function_anchor_fallback(parser)
+        }
+        Token::LeftBlockStar => try_consume_wikidot_block_star_link(parser),
+        _ => Ok(None),
+    }
 }
 
 fn try_consume_wikidot_parser_function_anchor_fallback<'r, 't>(
@@ -4227,9 +4245,9 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
             parser.depth_decrement();
             return ok!(elements);
         }
-    } else if current_token == Token::LeftBlockAnchor
+    } else if matches!(current_token, Token::LeftBlockAnchor | Token::LeftBlockStar)
         && let Some(elements) =
-            try_consume_wikidot_parser_function_anchor_fallback(parser)?
+            try_consume_wikidot_block_anchor_or_star_fallback(parser, current_token)?
     {
         parser.depth_decrement();
         return ok!(elements);

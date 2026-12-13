@@ -1324,7 +1324,7 @@ fn substitute_wikidot_impl(text: &mut String, defer_conditionals: bool) {
 }
 
 fn conditional_deferral_spans(text: &str) -> Vec<Range<usize>> {
-    let literal_regions = LiteralRegionIndex::for_typography(text);
+    let literal_regions = LiteralRegionIndex::for_typography_conditionals(text);
     let lower = text.to_ascii_lowercase();
     let mut edges: Vec<usize> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();

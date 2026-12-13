@@ -141,20 +141,26 @@ fn try_consume_fn<'r, 't>(
         && !paragraph_break
         && pre_break_line_rule_at_current(parser);
 
+    let next_is_bibliography = parser.settings().layout.legacy()
+        && !paragraph_break
+        && !list_item_context
+        && wikidot_next_is_bibliography_block(parser);
+
     let bof_before_pre_break = at_bof_ws_only
         && !after_consumed_block_space
         && !paragraph_break
         && !list_item_context
-        && matches!(
+        && (matches!(
             parser.current().token,
             Token::Quote | Token::Heading | Token::TripleDash
-        );
+        ) || next_is_bibliography);
 
     if bof_before_pre_break {
         ok!(false; Element::LineBreaks(NonZeroU32::new(2).unwrap()))
     } else if parser.settings().layout.legacy()
         && ((paragraph_break && !wikidot_paragraph_break_followed_by_block(parser))
             || consumed_block_space_before_pre_break
+            || next_is_bibliography
             || matches!(
                 strip_outcome,
                 QuotePrefixStrip::ReachedEnd | QuotePrefixStrip::BeforeUnwrappedPreBreak
@@ -264,6 +270,20 @@ where
     probe
         .get_block_name(false)
         .is_ok_and(|head| is_wikidot_aligned_image_tag(&head.name))
+}
+
+#[inline(never)]
+fn wikidot_next_is_bibliography_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    if parser.current().token != Token::LeftBlock {
+        return false;
+    }
+    let mut probe = parser.clone();
+    probe
+        .get_block_name(false)
+        .is_ok_and(|head| head.name.eq_ignore_ascii_case("bibliography"))
 }
 
 fn is_wikidot_block_level_close_tag(name: &str) -> bool {
@@ -985,5 +1005,20 @@ mod tests {
             "<br />\n<br />\n<blockquote><p>quote</p></blockquote>"
         );
         assert_eq!(render(" _\nhello"), "<p><br />\nhello</p>");
+    }
+
+    #[test]
+    fn wikidot_underscore_break_before_bibliography() {
+        let bof = render(" _\n[[bibliography]]\n: a : A\n[[/bibliography]]");
+        assert!(
+            bof.starts_with("<br />\n<br />\n<div class=\"bibitems\">"),
+            "BOF underscore break before bibliography should emit two bare breaks: {bof}"
+        );
+        let bibcite =
+            render("((bibcite a)) _\n[[bibliography]]\n: a : A\n[[/bibliography]]");
+        assert!(
+            bibcite.contains("</a><br />\n<br /></p><div class=\"bibitems\">"),
+            "bibcite underscore break before bibliography should emit two breaks: {bibcite}"
+        );
     }
 }

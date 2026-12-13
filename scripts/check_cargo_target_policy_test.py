@@ -1,6 +1,4 @@
-import tempfile
 import unittest
-from pathlib import Path
 
 from scripts.check_cargo_target_policy import cargo_workflow_errors, check, shell_policy_errors
 

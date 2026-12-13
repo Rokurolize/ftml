@@ -18,11 +18,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install mold linker
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes mold
-
       - name: Install cargo-mutants
         run: cargo install cargo-mutants --locked
 

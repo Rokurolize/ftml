@@ -87,11 +87,12 @@ def main():
         ],
         capture_output=True,
         text=True,
+        check=False,
     )
     if result.returncode not in (0, 1) or not verdict_path.exists():
         raise SystemExit(f"differential runner failed: {result.stderr[-2000:]}")
     comparisons = json.loads(verdict_path.read_text(encoding="utf-8"))["comparisons"]
-    counts = {name: 0 for name in ("match", "mismatch", "runner-error", "not-applicable")}
+    counts = dict.fromkeys(("match", "mismatch", "runner-error", "not-applicable"), 0)
     changed = []
     for comparison in comparisons:
         case_id = comparison["case_id"]

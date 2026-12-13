@@ -21,6 +21,12 @@
 mod context;
 mod elements;
 
+#[cfg(feature = "html")]
+pub(crate) use self::elements::{
+    wikidot_obfuscated_email, wikidot_obfuscated_email_claimed,
+    wikidot_obfuscated_email_described,
+};
+
 use self::context::TextContext;
 use self::elements::render_elements;
 use crate::data::PageInfo;

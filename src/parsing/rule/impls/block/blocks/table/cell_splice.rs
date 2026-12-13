@@ -172,9 +172,18 @@ pub(super) fn extract_table_cells<'r, 't>(
                     trim_inter_row_gap(&mut straddle_tail);
                     if !straddle_tail.is_empty() {
                         let gap_source = if cells.len() < cell_spans.len() {
-                            let start = cell_spans[cells.len() - 1].1;
-                            let end = cell_spans[cells.len()].0;
-                            parser.full_text().inner().get(start..end)
+                            match (
+                                cells
+                                    .len()
+                                    .checked_sub(1)
+                                    .and_then(|idx| cell_spans.get(idx)),
+                                cell_spans.get(cells.len()),
+                            ) {
+                                (Some(&(_, start)), Some(&(end, _))) => {
+                                    parser.full_text().inner().get(start..end)
+                                }
+                                _ => None,
+                            }
                         } else {
                             None
                         };
@@ -414,15 +423,30 @@ pub(super) fn extract_table_cells<'r, 't>(
                     hoisted.push(Element::Text(text));
                     trim_inter_row_gap(&mut hoisted);
                     let gap_source = if cells.len() < cell_spans.len() {
-                        let start = cell_spans[cells.len() - 1].1;
-                        let end = cell_spans[cells.len()].0;
-                        parser.full_text().inner().get(start..end)
+                        match (
+                            cells
+                                .len()
+                                .checked_sub(1)
+                                .and_then(|idx| cell_spans.get(idx)),
+                            cell_spans.get(cells.len()),
+                        ) {
+                            (Some(&(_, start)), Some(&(end, _))) => {
+                                parser.full_text().inner().get(start..end)
+                            }
+                            _ => None,
+                        }
                     } else {
-                        cell_spans.get(cells.len() - 1).and_then(|&(_, start)| {
-                            parser.full_text().inner().get(start..row_source_end).map(
-                                |slice| strip_trailing_block_closer(slice, "[[/row]]"),
-                            )
-                        })
+                        cells
+                            .len()
+                            .checked_sub(1)
+                            .and_then(|idx| cell_spans.get(idx))
+                            .and_then(|&(_, start)| {
+                                parser.full_text().inner().get(start..row_source_end).map(
+                                    |slice| {
+                                        strip_trailing_block_closer(slice, "[[/row]]")
+                                    },
+                                )
+                            })
                     };
                     collapse_wikidot_tableadv_blank_lines(&mut hoisted, gap_source);
                     hoisted.push(Element::Text(Cow::Borrowed("\n")));

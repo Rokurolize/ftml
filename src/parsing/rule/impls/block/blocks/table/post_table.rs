@@ -172,8 +172,9 @@ pub(super) fn trim_inter_row_gap(tail: &mut Vec<Element<'_>>) {
 pub(super) fn strip_trailing_block_closer<'a>(slice: &'a str, closer: &str) -> &'a str {
     let trimmed = slice.trim_end_matches([' ', '\t', '\n', '\r']);
     if trimmed.len() >= closer.len()
-        && trimmed.as_bytes()[trimmed.len() - closer.len()..]
-            .eq_ignore_ascii_case(closer.as_bytes())
+        && trimmed
+            .get(trimmed.len() - closer.len()..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(closer))
     {
         trimmed
             .get(..trimmed.len() - closer.len())

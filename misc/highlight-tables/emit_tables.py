@@ -13,7 +13,6 @@ Usage: emit_tables.py --tables-dir DIR --out highlight_tables.rs
 import argparse
 import json
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -145,9 +144,9 @@ def main():
         disabled = set()
         for _cond, actions in (t.get('_conditions') or {}).items():
             for action in php_list(actions):
-                action = php_list(action)
-                if len(action) == 2 and action[1] is True:
-                    disabled.add(action[0])
+                converted_action = php_list(action)
+                if len(converted_action) == 2 and converted_action[1] is True:
+                    disabled.add(converted_action[0])
         out.append('        disabled: &[%s],' % ', '.join(rust_str(d) for d in sorted(disabled)))
         out.append('        ends: &[')
         for st in sorted(end.keys(), key=int):

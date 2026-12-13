@@ -138,6 +138,7 @@ impl<'t> AttributeMap<'t> {
         }
     }
 
+    #[cfg(any(feature = "html", test))]
     pub(crate) fn attribute_has_raw_nul(&self, attribute: &str) -> bool {
         self.raw_nul_attributes
             .iter()
@@ -192,6 +193,7 @@ impl<'t> AttributeMap<'t> {
         entries
     }
 
+    #[cfg(any(feature = "html", test))]
     pub(crate) fn ordered_keys(&self) -> impl Iterator<Item = &Cow<'t, str>> {
         self.order
             .iter()

@@ -267,6 +267,7 @@ pub(crate) fn percent_encode_non_ascii(value: &str) -> Cow<'_, str> {
     Cow::Owned(encoded)
 }
 
+#[cfg(any(feature = "html", test))]
 pub trait BuildSiteUrl {
     fn build_url(&self, site: &str, path: &str, extra: Option<&str>) -> String;
 }

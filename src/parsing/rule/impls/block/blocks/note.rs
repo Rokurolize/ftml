@@ -27,7 +27,7 @@ use super::{
     wikidot_eject_note_post_list_orphan_closer, wikidot_flat_pair_for_head,
 };
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
-use crate::tree::{PartialElement, WikidotBlockShell};
+use crate::tree::{AttributeMap, ListItem, ListType, PartialElement, WikidotBlockShell};
 
 pub const BLOCK_NOTE: BlockRule = BlockRule {
     kind: BlockKind::Note,
@@ -296,11 +296,27 @@ fn parse_note_block<'r, 't>(
         Vec::new()
     };
 
+    let crossed_sibling_li_list = if legacy
+        && crossed_no_li_list.is_none()
+        && row_suffix.is_empty()
+        && ejected.is_empty()
+    {
+        try_consume_wikidot_crossed_ol_sibling_li(parser, "note", &elements)?
+    } else {
+        None
+    };
+
     let element = Element::Container(Container::new(
         ContainerType::Note,
         elements,
         arguments.to_attribute_map(parser.settings()),
     ));
+
+    if let Some((sibling_list, extra_errors)) = crossed_sibling_li_list {
+        let mut errors = errors;
+        errors.extend(extra_errors);
+        return ok!(false; vec![element, sibling_list], errors);
+    }
 
     if legacy && let Some((list_name, scored)) = crossed_no_li_list {
         parser.wikidot_li_cross_clear();
@@ -394,6 +410,175 @@ fn parse_note_block<'r, 't>(
         output.extend(row_suffix);
         ok!(false; output, errors)
     }
+}
+
+fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
+    let mut head = parser.clone();
+    if head.current().token != Token::LeftBlock {
+        return false;
+    }
+    if head.step().is_err() {
+        return false;
+    }
+    if !head.current().slice.eq_ignore_ascii_case("li") {
+        return false;
+    }
+    if head.step().is_err() {
+        return false;
+    }
+    if head.current().token != Token::RightBlock {
+        return false;
+    }
+    if head.step().is_err() {
+        return false;
+    }
+    parser.update(&head);
+    true
+}
+
+pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
+    parser: &mut Parser<'r, 't>,
+    block_name: &'static str,
+    body_elements: &[Element<'t>],
+) -> Result<Option<(Element<'t>, Vec<ParseError>)>, ParseError> {
+    if !matches!(
+        body_elements.last(),
+        Some(Element::List {
+            wikidot_explicit_block: true,
+            ..
+        })
+    ) {
+        return Ok(None);
+    }
+
+    let mut probe = parser.clone();
+    if !probe
+        .get_end_block()
+        .is_ok_and(|end| end.eq_ignore_ascii_case("li"))
+    {
+        return Ok(None);
+    }
+
+    let mut errors = Vec::new();
+    let mut items: Vec<ListItem<'t>> = Vec::new();
+
+    loop {
+        let mut next_probe = probe.clone();
+        while next_probe.current().token == Token::LineBreak {
+            if next_probe.step().is_err() {
+                break;
+            }
+        }
+        if !consume_wikidot_li_open_head(&mut next_probe) {
+            break;
+        }
+        probe.update(&next_probe);
+        let mut item_elements = Vec::new();
+        let mut closed_li = false;
+        while probe.current().token != Token::InputEnd {
+            let mut end_probe = probe.clone();
+            if end_probe
+                .get_end_block()
+                .is_ok_and(|end| end.eq_ignore_ascii_case("li"))
+            {
+                probe.update(&end_probe);
+                closed_li = true;
+                break;
+            }
+            let before = probe.current().span.start;
+            let consumed = crate::parsing::consume::consume(&mut probe)?;
+            errors.extend(consumed.errors);
+            item_elements.extend(consumed.item);
+            if probe.current().span.start == before {
+                break;
+            }
+        }
+        if !closed_li {
+            return Ok(None);
+        }
+        items.push(ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: item_elements,
+        });
+    }
+
+    if items.is_empty() {
+        return Ok(None);
+    }
+
+    let mut tail_elements = Vec::new();
+    let mut matched_list_close = false;
+    while probe.current().token != Token::InputEnd {
+        let mut end_probe = probe.clone();
+        if end_probe.get_end_block().is_ok_and(|end| {
+            end.eq_ignore_ascii_case("ol") || end.eq_ignore_ascii_case("ul")
+        }) {
+            probe.update(&end_probe);
+            matched_list_close = true;
+            break;
+        }
+        if matches!(
+            probe.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            probe.step()?;
+            continue;
+        }
+        let before = probe.current().span.start;
+        let consumed = crate::parsing::consume::consume(&mut probe)?;
+        errors.extend(consumed.errors);
+        tail_elements.extend(consumed.item);
+        if probe.current().span.start == before {
+            break;
+        }
+    }
+    if !matched_list_close {
+        return Ok(None);
+    }
+
+    if probe.current().token == Token::LineBreak {
+        probe.step()?;
+    }
+    if !probe
+        .get_end_block()
+        .is_ok_and(|end| end.eq_ignore_ascii_case(block_name))
+    {
+        return Ok(None);
+    }
+
+    parser.update(&probe);
+    if !tail_elements.is_empty()
+        && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
+    {
+        elements.extend(tail_elements);
+    }
+
+    let mut none_attrs = AttributeMap::new();
+    none_attrs.insert_raw(
+        std::borrow::Cow::Borrowed("style"),
+        std::borrow::Cow::Borrowed("list-style: none"),
+    );
+    let closer_text = match block_name {
+        "note" => "[[/note]]",
+        "collapsible" => "[[/collapsible]]",
+        _ => return Ok(None),
+    };
+    items.push(ListItem::Elements {
+        attributes: none_attrs,
+        elements: vec![text!(closer_text)],
+    });
+
+    Ok(Some((
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        },
+        errors,
+    )))
 }
 
 #[cfg(test)]
@@ -562,6 +747,27 @@ mod tests {
         assert_eq!(
             html,
             "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]y[[/li]]</li>\n</ul></div>\nalpha",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr289_827_crossed_note_sibling_li_tail() {
+        let (html, _) = render(
+            "[[note]]\n[[ol_]][[li]][[note]]n1[[/note]][[/li]][[li]]i2[[/li]]\n\ntail1[[/ol]]\n[[/note]]\n\npara",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li>[[note]]n1</li>\n</ol></div><ul>\n<li>i2tail1</li>\n<li style=\"list-style: none\">[[/note]]</li>\n</ul><p>para</p>",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ol_]][[li]][[note]]n1[[/note]][[/li]][[li]]i2[[/li]][[/ol]]\n[[/note]]\n\npara",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li>[[note]]n1</li>\n</ol></div><ul>\n<li>i2</li>\n<li style=\"list-style: none\">[[/note]]</li>\n</ul><p>para</p>",
         );
     }
 }

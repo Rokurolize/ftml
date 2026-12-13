@@ -1260,14 +1260,10 @@ where
                     && ends_with_explicit_list
                     && close_condition_fn.is_none()
                 {
-                    let full_text = parser.full_text().inner();
-                    let after_start = parser.current().span.start;
-                    if wikidot_scored_explicit_list_has_internal_blank(
-                        full_text.get(rule_start..after_start).unwrap_or(""),
-                    ) || wikidot_scored_explicit_list_has_trailing_prose(
-                        full_text,
+                    if wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+                        parser.full_text().inner(),
                         rule_start,
-                        after_start,
+                        parser.current().span.start,
                     ) {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {
@@ -3887,7 +3883,10 @@ fn wikidot_scored_explicit_list_has_trailing_prose(
     }
     if next_line.starts_with("[[/") {
         let lower = next_line.to_ascii_lowercase();
-        if !lower.starts_with("[[/blockquote]]") {
+        if !lower.starts_with("[[/blockquote]]")
+            && !lower.starts_with("[[/cell]]")
+            && !lower.starts_with("[[/hcell]]")
+        {
             return false;
         }
     }
@@ -3904,6 +3903,8 @@ fn wikidot_scored_explicit_list_has_trailing_prose(
             || lower.starts_with("[[a ")
             || lower.starts_with("[[a]")
             || lower.starts_with("[[/blockquote]]")
+            || lower.starts_with("[[/cell]]")
+            || lower.starts_with("[[/hcell]]")
             || (lower.starts_with("[[a_")
                 && wikidot_after_scored_anchor_has_trailing_text(after_nl));
         if !is_inline {
@@ -3978,6 +3979,76 @@ fn wikidot_explicit_list_has_scored_anchor_trailing_text(
     let total_nls = consumed_trailing_nls + rest_leading_nls;
     (1..=2).contains(&total_nls)
         && wikidot_after_scored_anchor_has_trailing_text(&rest[rest_leading_nls..])
+}
+
+#[inline(never)]
+fn wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+    full_text: &str,
+    rule_start: usize,
+    after_start: usize,
+) -> bool {
+    match wikidot_explicit_list_anchor_wrapper_score(full_text, rule_start, after_start) {
+        Some(true) => false,
+        Some(false) => true,
+        None => {
+            wikidot_scored_explicit_list_has_internal_blank(
+                full_text.get(rule_start..after_start).unwrap_or(""),
+            ) || wikidot_scored_explicit_list_has_trailing_prose(
+                full_text,
+                rule_start,
+                after_start,
+            )
+        }
+    }
+}
+
+/// REFCORR274 (#764) & REFCORR278 (#781): when a scored explicit list
+/// (`[[ul_]]`/`[[ol_]]`) is wrapped directly inside an empty `[[a_ ...]]\n...\n[[/a]]`
+/// (scored) vs `[[a ...]]\n...\n[[/a]]` (unscored), live Wikidot leaves the
+/// scored `<a ...></a>` bare and wraps the unscored `<p><a ...></a></p>`.
+#[inline(never)]
+fn wikidot_explicit_list_anchor_wrapper_score(
+    full_text: &str,
+    rule_start: usize,
+    after_start: usize,
+) -> Option<bool> {
+    let before = full_text.get(..rule_start)?;
+    let before_nl = before
+        .strip_suffix("\r\n")
+        .or_else(|| before.strip_suffix('\n'))?;
+    let prev_line = before_nl
+        .rsplit('\n')
+        .next()
+        .unwrap_or(before_nl)
+        .trim_matches([' ', '\t', '\r']);
+    let lower = prev_line.to_ascii_lowercase();
+    if !(lower.ends_with("]]") && !lower.contains("[[/a]]")) {
+        return None;
+    }
+    let scored = if lower.starts_with("[[a_")
+        && matches!(lower.as_bytes().get(4), Some(b' ' | b'\t' | b']'))
+    {
+        true
+    } else if lower.starts_with("[[a")
+        && matches!(lower.as_bytes().get(3), Some(b' ' | b'\t' | b']'))
+    {
+        false
+    } else {
+        return None;
+    };
+    let rest = full_text
+        .get(after_start..)?
+        .trim_start_matches([' ', '\t', '\r', '\n']);
+    if !rest
+        .get(..6)
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[/a]]"))
+    {
+        return None;
+    }
+    if scored && !rest[6..].trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+        return None;
+    }
+    Some(scored)
 }
 
 fn wikidot_scored_explicit_list_has_internal_blank(list_source: &str) -> bool {

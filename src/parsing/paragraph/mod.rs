@@ -1432,6 +1432,11 @@ where
                     }
                 }
             }
+            if parser.settings().layout.legacy() {
+                maybe_push_wikidot_split_scored_anchor_list_break(
+                    parser, &mut stack, rule_start,
+                );
+            }
             if math_image_occupied {
                 stack.mark_next_unwrapped();
             }
@@ -1642,6 +1647,7 @@ fn finish_gather_paragraphs<'r, 't>(
 ) -> ParseResult<'r, 't, Vec<Element<'t>>> {
     let mut result = stack.into_result()?;
     if legacy {
+        lower_wikidot_unsplit_and_distant_scored_anchors(&mut result.item);
         merge_wikidot_scored_anchor_html_paragraphs(&mut result.item);
         lower_wikidot_cross_blockquote_anchors(&mut result.item);
         lower_wikidot_deflist_div_breaks(&mut result.item);
@@ -1651,7 +1657,170 @@ fn finish_gather_paragraphs<'r, 't>(
     Ok(result)
 }
 
+/// #879 (`rc302-09/10/11`) & #884 (`rc303-12`):
+/// - For an inner split scored `[[a_]]` wrapping an unsplit literal `[[a` opener,
+///   preserve the `<br />` after the first `[[/a]]`, strip the trailing `<br />`
+///   before the second `[[/a]]`, and unwrap the paragraph when at EOF (or glue
+///   across a single `\n` after the second `[[/a]]`).
+/// - For an unscored outer `[[a]]` with a scored inner `[[a_]]` whose distant
+///   closer lands in a later paragraph across `\n\n`, unwrap that trailing
+///   paragraph and drop its unmatched `InlineAnchorClose`.
+#[inline(never)]
+fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut saw_distant_scored_close = false;
+    let mut i = 0;
+    while i < elements.len() {
+        if let Element::Container(c) = &mut elements[i]
+            && c.ctype() == ContainerType::Paragraph
+        {
+            let p_elems = c.elements_mut();
+            let mut distant_idx = None;
+            for (idx, elem) in p_elems.iter_mut().enumerate() {
+                if let Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)) = elem
+                    && attrs.remove("data-ftml-distant-scored-close").is_some()
+                {
+                    saw_distant_scored_close = true;
+                    distant_idx = Some(idx);
+                }
+            }
+            if let Some(d_idx) = distant_idx
+                && p_elems[..d_idx].iter().any(is_anchor_open)
+                && !p_elems[..d_idx].iter().any(is_anchor_close)
+            {
+                let mut hoisted_space = false;
+                if d_idx > 0
+                    && let Element::Text(prev) = &mut p_elems[d_idx - 1]
+                {
+                    let trimmed = prev.trim_end_matches(' ');
+                    if trimmed.len() != prev.len() {
+                        hoisted_space = true;
+                        if trimmed.is_empty() {
+                            p_elems.remove(d_idx - 1);
+                        } else {
+                            let len = trimmed.len();
+                            prev.to_mut().truncate(len);
+                        }
+                    }
+                }
+                let insert_at = if hoisted_space
+                    && d_idx > 0
+                    && !matches!(p_elems.get(d_idx - 1), Some(Element::Text(_)))
+                {
+                    d_idx - 1
+                } else {
+                    d_idx
+                };
+                p_elems.insert(
+                    insert_at,
+                    Element::Partial(PartialElement::InlineAnchorClose(
+                        std::borrow::Cow::Borrowed("[[/a]]"),
+                    )),
+                );
+                if hoisted_space {
+                    p_elems.insert(
+                        insert_at + 1,
+                        Element::Text(std::borrow::Cow::Borrowed(" ")),
+                    );
+                }
+            }
+            if let Some(open_idx) = p_elems.iter().position(|e| {
+                matches!(
+                    e,
+                    Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                        if attrs.get().contains_key("data-ftml-unsplit-scored-anchor")
+                )
+            }) {
+                if let Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)) =
+                    &mut p_elems[open_idx]
+                {
+                    attrs.remove("data-ftml-unsplit-scored-anchor");
+                    attrs.remove(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                    );
+                }
+                let mut open_pos = open_idx;
+                if open_pos > 0 && matches!(p_elems[open_pos - 1], Element::LineBreak) {
+                    p_elems.remove(open_pos - 1);
+                    open_pos -= 1;
+                }
+                if open_pos > 0
+                    && p_elems[..open_pos].iter().any(is_anchor_open)
+                    && !p_elems[..open_pos].iter().any(is_anchor_close)
+                {
+                    p_elems.insert(
+                        open_pos,
+                        Element::Partial(PartialElement::InlineAnchorClose(
+                            std::borrow::Cow::Borrowed("[[/a]]"),
+                        )),
+                    );
+                    open_pos += 1;
+                }
+                if open_pos + 1 < p_elems.len()
+                    && matches!(p_elems[open_pos + 1], Element::LineBreak)
+                {
+                    p_elems.remove(open_pos + 1);
+                }
+                if let Some(first_rel) = p_elems[open_pos + 1..]
+                    .iter()
+                    .position(|e| is_anchor_close(e))
+                {
+                    let first_close = open_pos + 1 + first_rel;
+                    if let Some(second_rel) = p_elems[first_close + 1..]
+                        .iter()
+                        .position(|e| is_anchor_close(e))
+                    {
+                        let mut second_close = first_close + 1 + second_rel;
+                        if second_close > first_close + 1
+                            && matches!(p_elems[second_close - 1], Element::LineBreak)
+                        {
+                            p_elems.remove(second_close - 1);
+                            second_close -= 1;
+                        }
+                        if second_close + 1 == p_elems.len() {
+                            p_elems.remove(second_close);
+                            let Element::Container(mut para) = elements.remove(i) else {
+                                unreachable!();
+                            };
+                            let bare = std::mem::take(para.elements_mut());
+                            let inserted = bare.len();
+                            elements.splice(i..i, bare);
+                            i += inserted;
+                            continue;
+                        } else {
+                            p_elems.remove(second_close);
+                            if second_close < p_elems.len()
+                                && matches!(p_elems[second_close], Element::LineBreak)
+                            {
+                                p_elems.remove(second_close);
+                            }
+                        }
+                    }
+                }
+            } else if saw_distant_scored_close
+                && p_elems.last().is_some_and(is_anchor_close)
+                && !p_elems[..p_elems.len() - 1].iter().any(is_anchor_open)
+            {
+                p_elems.pop();
+                if matches!(p_elems.last(), Some(Element::LineBreak)) {
+                    p_elems.pop();
+                }
+                saw_distant_scored_close = false;
+                let Element::Container(mut para) = elements.remove(i) else {
+                    unreachable!();
+                };
+                let bare = std::mem::take(para.elements_mut());
+                let inserted = bare.len();
+                elements.splice(i..i, bare);
+                i += inserted;
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
 fn is_wikidot_scored_anchor_open(elem: &Element<'_>) -> bool {
+    // Helper above uses `wikidot_list_ends_with_split_scored_anchor_tail`.
     matches!(
         elem,
         Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
@@ -1659,6 +1828,64 @@ fn is_wikidot_scored_anchor_open(elem: &Element<'_>) -> bool {
                 .get()
                 .contains_key(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
     )
+}
+
+#[inline(never)]
+fn maybe_push_wikidot_split_scored_anchor_list_break<'r, 't>(
+    parser: &Parser<'r, 't>,
+    stack: &mut ParagraphStack<'t>,
+    rule_start: usize,
+) {
+    if matches!(
+        parser.current().token,
+        Token::InputEnd | Token::ParagraphBreak
+    ) {
+        return;
+    }
+    let source = parser.full_text().inner();
+    let cur_start = parser.current().span.start;
+    let Some(span) = source.get(rule_start..cur_start) else {
+        return;
+    };
+    if !(span.starts_with("* ") || span.starts_with("# ")) {
+        return;
+    }
+    let Some(trimmed_span) = span
+        .strip_suffix('\n')
+        .or_else(|| (parser.current().token == Token::LineBreak).then_some(span))
+    else {
+        return;
+    };
+    if wikidot_list_ends_with_split_scored_anchor_tail(trimmed_span)
+        && !source
+            .get(cur_start..)
+            .is_some_and(|rest| rest.starts_with("\n\n"))
+    {
+        stack.push_element(Element::LineBreak, true);
+    }
+}
+
+#[inline(never)]
+fn wikidot_list_ends_with_split_scored_anchor_tail(span: &str) -> bool {
+    let Some(before_close) = span.strip_suffix("[[/a]]") else {
+        return false;
+    };
+    let Some(tail_body) = before_close.strip_suffix('\n') else {
+        return false;
+    };
+    let Some(inner_close_pos) = tail_body.rfind("[[/a]]") else {
+        return false;
+    };
+    let tail = &tail_body[inner_close_pos + 6..];
+    if tail.trim().is_empty() || tail.contains("\n\n") {
+        return false;
+    }
+    let before_inner_close = &tail_body[..inner_close_pos];
+    let Some(outer_open_pos) = before_inner_close.rfind("[[a_") else {
+        return false;
+    };
+    let inside = &before_inner_close[outer_open_pos + 4..];
+    inside.contains("[[a ") || inside.contains("[[a]]")
 }
 
 fn find_wikidot_scored_anchor_close(
@@ -2011,6 +2238,7 @@ fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
             if let Some((open_tag, close_tag, trim_newlines)) = literal_tags
                 && let Element::Container(mut c) = elements.remove(i)
             {
+                let is_div = c.ctype() == ContainerType::Div;
                 let mut inner = unwrap_single_paragraph(std::mem::take(c.elements_mut()));
                 if trim_newlines {
                     trim_wikidot_scored_div_anchor_newlines(&mut inner);
@@ -2019,6 +2247,31 @@ fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 replacement.push(Element::Text(std::borrow::Cow::Borrowed(open_tag)));
                 replacement.extend(inner);
                 replacement.push(Element::Text(std::borrow::Cow::Borrowed(close_tag)));
+                if !in_blockquote
+                    && is_div
+                    && i > 0
+                    && ends_with_wikidot_scored_anchor(&elements[..i])
+                {
+                    let mut prefix_start = i;
+                    while prefix_start > 0
+                        && !is_block_like_element(&elements[prefix_start - 1])
+                    {
+                        prefix_start -= 1;
+                    }
+                    let mut p_elems: Vec<_> = elements.drain(prefix_start..i).collect();
+                    p_elems.extend(replacement);
+                    strip_wikidot_scored_inline_markers(&mut p_elems);
+                    elements.insert(
+                        prefix_start,
+                        Element::Container(Container::new(
+                            ContainerType::Paragraph,
+                            p_elems,
+                            AttributeMap::new(),
+                        )),
+                    );
+                    i = prefix_start + 1;
+                    continue;
+                }
                 let inserted = replacement.len();
                 elements.splice(i..i, replacement);
                 i += inserted;

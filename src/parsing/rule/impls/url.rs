@@ -692,7 +692,12 @@ where
             continue;
         }
         if !bracket_fallback
-            && wikidot_literal_scored_closer_at(parser, source, token.span.start)
+            && (wikidot_literal_scored_closer_at(parser, source, token.span.start)
+                || wikidot_literal_unmatched_double_bracket_at(
+                    parser,
+                    source,
+                    token.span.start,
+                ))
         {
             end = token.span.end;
             parser.step()?;
@@ -1188,6 +1193,31 @@ where
     name.len() > 1
         && name.ends_with('_')
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+#[inline(never)]
+fn wikidot_literal_unmatched_double_bracket_at<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    _source: &str,
+    end: usize,
+) -> bool
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy()
+        || parser.current().span.start != end
+        || parser.current().token != Token::LeftLink
+    {
+        return false;
+    }
+    let state = parser.get_mutable_state();
+    let mut probe = parser.clone();
+    let valid = super::link_triple::RULE_LINK_TRIPLE
+        .try_consume(&mut probe)
+        .is_ok();
+    drop(probe);
+    parser.reset_mutable_state(state);
+    !valid
 }
 
 fn wikidot_url_bold_pair_closes(parser: &Parser<'_, '_>) -> bool {
@@ -2067,5 +2097,45 @@ mod tests {
             html.contains(r#"<a href="https://example.com/p">https://example.com/p</a>日本語<span class="error-inline">"#),
             "bare URL should stop before bibcite and trim trailing CJK: {html}"
         );
+    }
+
+    #[test]
+    fn wikidot_bare_url_scans_unmatched_double_and_triple_brackets() {
+        use crate::render::Render;
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |input: &str| {
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+        for (source, expected) in [
+            (
+                "(https://example.com/a)[[[#anc|lbl]]]",
+                "<p>(<a href=\"https://example.com/a)[[[#anc|lbl\">https://example.com/a)[[[#anc|lbl</a>]]]</p>",
+            ),
+            (
+                "https://example.com/a[[[#anc|lbl]]]",
+                "<p><a href=\"https://example.com/a[[[#anc|lbl\">https://example.com/a[[[#anc|lbl</a>]]]</p>",
+            ),
+            (
+                "https://example.com[[[|lbl]]]",
+                "<p><a href=\"https://example.com[[[|lbl\">https://example.com[[[|lbl</a>]]]</p>",
+            ),
+            (
+                "https://example.com[[[page]]]",
+                "<p><a href=\"https://example.com\">https://example.com</a><a href=\"/page\">page</a></p>",
+            ),
+            (
+                "(https://example.com/a)[[[page]]]",
+                "<p>(<a href=\"https://example.com/a\">https://example.com/a</a>)<a href=\"/page\">page</a></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
     }
 }

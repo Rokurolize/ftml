@@ -809,14 +809,26 @@ fn parse_list_block_impl<'r, 't>(
                     parser.current().span.start,
                     block_rule,
                 );
-            if footnote_upper {
+            let div_upper = !close_upper_as_sibling
+                && !close_upper_in_cell_blank
+                && !close_upper_before_container
+                && !footnote_upper
+                && !nested
+                && flag_score
+                && parser.body_end_boundary_accepts("div")
+                && wikidot_rest_starts_with_blank_explicit_list(
+                    parser.full_text().inner(),
+                    parser.current().span.start,
+                );
+            if footnote_upper || div_upper {
+                let stop_block = if footnote_upper { "footnote" } else { "div" };
                 let saved_depth = parser.wikidot_li_pairing_depth();
                 parser.set_wikidot_li_pairing_depth(0);
                 while parser.current().token != Token::InputEnd {
                     if parser.current().token == Token::LeftBlockEnd
                         && parser.look_ahead(0).is_some_and(|next| {
                             next.token == Token::Identifier
-                                && next.slice.eq_ignore_ascii_case("footnote")
+                                && next.slice.eq_ignore_ascii_case(stop_block)
                         })
                     {
                         break;
@@ -862,6 +874,7 @@ fn parse_list_block_impl<'r, 't>(
                 && !close_upper_in_cell_blank
                 && !close_upper_before_container
                 && !footnote_upper
+                && !div_upper
                 && wikidot_source_ends_with_list_close(
                     parser.full_text().inner(),
                     parser.current().span.start,
@@ -948,6 +961,7 @@ fn parse_list_block_impl<'r, 't>(
             if !close_upper_as_sibling
                 && !close_upper_in_cell_blank
                 && !close_upper_before_container
+                && !div_upper
             {
                 never_close_unclosed = true;
                 list_end = parser.current().span.start;
@@ -1647,12 +1661,20 @@ fn parse_list_block_impl<'r, 't>(
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_scored_span_body()
         && !parser.in_wikidot_size_body();
+    let scored_root_two_run_tail = wikidot
+        && flag_score
+        && !nested
+        && parser.body_end_boundaries_is_empty()
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_scored_span_body()
+        && !parser.in_wikidot_size_body();
     let nested_scored_two_run_tail = wikidot && flag_score && nested;
     if wikidot
         && (((!flag_score
             || scored_trailing_space_blank
             || scored_span_tail_merge
-            || scored_container_loose_tail)
+            || scored_container_loose_tail
+            || scored_root_two_run_tail)
             && !nested)
             || nested_scored_two_run_tail)
         && partial_count > 0
@@ -1732,6 +1754,10 @@ fn parse_list_block_impl<'r, 't>(
                             || !wikidot_rest_starts_with_immediate_bare_close(
                                 parser, list_end,
                             )
+                    } else if scored_root_two_run_tail {
+                        wikidot_has_blank_line_then_content(
+                            parser.full_text().inner().get(list_end..).unwrap_or(""),
+                        )
                     } else {
                         false
                     };
@@ -2376,7 +2402,10 @@ fn parse_list_block_impl<'r, 't>(
     if wikidot
         && !nested
         && !never_close
-        && parser.body_end_boundaries_is_empty()
+        && (parser.body_end_boundaries_is_empty()
+            || (!flag_score
+                && (parser.body_end_boundary_accepts("div")
+                    || parser.body_end_boundary_accepts("tab"))))
         && parser
             .full_text()
             .inner()
@@ -5813,7 +5842,11 @@ fn wikidot_after_scored_close_has_blank_line_prose(after: &str) -> bool {
     else {
         return false;
     };
+    let mut offset = 0usize;
     for line in rest.split('\n') {
+        let line_end = offset + line.len();
+        let after_line = rest.get(line_end..).unwrap_or("");
+        offset = line_end + 1;
         let trimmed = line.trim_matches([' ', '\t', '\r']);
         if !trimmed.is_empty() {
             let lower = trimmed.to_ascii_lowercase();
@@ -5821,6 +5854,14 @@ fn wikidot_after_scored_close_has_blank_line_prose(after: &str) -> bool {
                 || lower.starts_with("[[table ")
                 || lower.starts_with("[[blockquote]")
                 || lower.starts_with("[[blockquote ")
+            {
+                return true;
+            }
+            if (lower.starts_with("[[ul]")
+                || lower.starts_with("[[ul_")
+                || lower.starts_with("[[ol]")
+                || lower.starts_with("[[ol_"))
+                && (after_line.contains("\n\n") || after_line.contains("\r\n\r\n"))
             {
                 return true;
             }
@@ -13608,6 +13649,55 @@ Alpha
                 "rc287_09_span_unscored_ul_li_blank_single_tail",
                 "[[span]]\n[[ul]][[li]]s1\n\ns2[[/li]]\n\ntail1[[/ul]]\n[[/span]]\n\npara",
                 "<p><span><br /></span></p><ul>\n<li><span>s1<br />\n<br /></span>\n<p><span>s2tail1</span></p>\n</li>\n</ul><p>para</p>",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_wave162_list_parity_sweep() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc250_09_div_scored_upper_ul_blank_nested_ul",
+                "[[div_]]\n[[Ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[ul_]]\n[[li]]b[[/li]]\n[[/ul]]\n[[/div]]",
+                "<div><ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul></div>",
+            ),
+            (
+                "rc250_11_div_scored_upper_ol_blank_nested_ol",
+                "[[div_]]\n[[Ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n\n[[ol_]]\n[[li]]b[[/li]]\n[[/ol]]\n[[/div]]",
+                "<div><ul>\n<li>a\n<ol>\n<li>b</li>\n</ol>\n</li>\n</ul></div>",
+            ),
+            (
+                "rc259_13_scored_ul_li_blank_two_run_tail_eof",
+                "[[ul_]]\n[[li]]one\n\ntwo[[/li]]\n\n[[li_]]three\n\nfour[[/li]]\n[[/ul]]",
+                "<ul>\n<li>one\n<p>two[[li_]]three</p>\nfour[[/li]]</li>\n</ul>",
+            ),
+            (
+                "rc259_16_scored_ul_li_blank_two_run_loose_eof",
+                "[[ul_]]\n[[li]]one\n\ntwo[[/li]]\n\nloose-a\n\nloose-b\n[[/ul]]",
+                "<ul>\n<li>one\n<p>twoloose-a</p>\nloose-b</li>\n</ul>",
+            ),
+            (
+                "rc259_17_scored_ul_li_blank_two_run_tail_para",
+                "[[ul_]]\n[[li]]one\n\ntwo[[/li]]\n\n[[li_]]three\n\nfour[[/li]]\n[[/ul]]\n\ntrailing-para",
+                "<ul>\n<li>one\n<p>two[[li_]]three</p>\n\n<p>four[[/li]]</p>\n</li>\n</ul>\ntrailing-para",
+            ),
+            (
+                "rc274_18_div_unscored_ol_table_li_blank_tail",
+                "[[div]]\n[[ol]][[li]][[table]][[row]][[cell]]c1[[/cell]][[/row]][[/table]][[/li]]\n\ntail[[/ol]]\n[[/div]]",
+                "<div><ol>\n<li><table>\n<tr>\n<td>c1</td>\n</tr>\n</table>\n<p>tail</p>\n</li>\n</ol></div>",
+            ),
+            (
+                "rc274_19_scored_ul_noli_blank_tail_before_ul_with_blank",
+                "[[ul_]][[li_]]line1 _\nline2[[/li]]\n\ntail[[/ul]]\n\n[[ul]][[li_]]line3 _\nline4[[/li]]\n\ntail2[[/ul]]",
+                "<ul>\n<li style=\"list-style: none\">[[li_]]line1<br />\nline2[[/li]]\n<p>tail</p>\n</li>\n</ul><ul>\n<li style=\"list-style: none\">[[li_]]line3<br />\nline4[[/li]]tail2</li>\n</ul><br />\n",
+            ),
+            (
+                "rc282_18_scored_ul_noli_blank_tail_before_scored_ul_blank",
+                "[[ul_]][[li_]]a _\nb[[/li]]\n\ntail1[[/ul]]\n\n[[ul_]][[li_]]c _\nd[[/li]]\n\ntail2[[/ul]]",
+                "<ul>\n<li style=\"list-style: none\">[[li_]]a<br />\nb[[/li]]\n<p>tail1</p>\n</li>\n</ul><ul>\n<li style=\"list-style: none\">[[li_]]c<br />\nd[[/li]]tail2</li>\n</ul>",
             ),
         ];
         for (id, source, expected) in cases {

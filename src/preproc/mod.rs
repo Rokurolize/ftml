@@ -264,6 +264,12 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
         compatibility::split_wikidot_bibliography_footnoteblock(text);
         typography::substitute_wikidot_deferring_conditionals(text);
         whitespace::filter_characters(text, true);
+        if text.contains(parser_functions::WIKIDOT_TRUNCATED_UTF8_SENTINEL) {
+            *text = text.replace(
+                parser_functions::WIKIDOT_TRUNCATED_UTF8_SENTINEL,
+                "\u{fffd}",
+            );
+        }
     } else {
         typography::substitute(text);
     }

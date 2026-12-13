@@ -21,7 +21,10 @@
 mod expression;
 mod literal;
 
-use self::expression::{ExpressionError, evaluate, format_value, truthy};
+pub(super) use self::expression::WIKIDOT_TRUNCATED_UTF8_SENTINEL;
+use self::expression::{
+    ExpressionError, evaluate, format_syntax_near_tail_with_marker, format_value, truthy,
+};
 pub(crate) use self::literal::{
     LiteralRegionIndex, collect_wikidot_module_body_ranges,
     wikidot_earlier_literal_ranges, wikidot_form_block_end,
@@ -313,12 +316,18 @@ fn resolve_function_pass(
             }
         }
 
+        let truncated_utf8_marker = if wikidot_html_barrier {
+            WIKIDOT_TRUNCATED_UTF8_SENTINEL
+        } else {
+            '\u{fffd}'
+        };
         let resolution = match candidate.kind {
             ParserFunctionKind::If | ParserFunctionKind::IfExpr => {
                 resolve_conditional_candidate(
                     source,
                     candidate,
                     options,
+                    truncated_utf8_marker,
                     &literal_regions,
                     &delimiter_index,
                     scan_budget,
@@ -328,6 +337,7 @@ fn resolve_function_pass(
                 source,
                 candidate,
                 options,
+                truncated_utf8_marker,
                 &literal_regions,
                 scan_budget,
             ),
@@ -474,6 +484,7 @@ fn resolve_conditional_candidate(
     source: &str,
     candidate: ParserFunctionCandidate,
     options: WikidotParserFunctionOptions,
+    truncated_utf8_marker: char,
     literal_regions: &LiteralRegionIndex,
     delimiter_index: &WikidotDelimiterIndex,
     scan_budget: &mut ConditionalScanBudget,
@@ -558,7 +569,7 @@ fn resolve_conditional_candidate(
             } else {
                 &source[candidate.body_start..parts.end - 2]
             };
-            match evaluate_ifexpr_condition(raw_expr, options) {
+            match evaluate_ifexpr_condition(raw_expr, options, truncated_utf8_marker) {
                 Some(result) => result,
                 None => return ScanResult::NotFound,
             }
@@ -681,6 +692,7 @@ fn is_safe_legacy_payload(payload: &str) -> bool {
 fn evaluate_ifexpr_condition(
     raw: &str,
     options: WikidotParserFunctionOptions,
+    truncated_utf8_marker: char,
 ) -> Option<Result<bool, String>> {
     let normalized: Cow<'_, str> = if raw.contains(" _\n") {
         Cow::Owned(raw.replace(" _\n", "\n"))
@@ -701,12 +713,17 @@ fn evaluate_ifexpr_condition(
             }
             _ => nl_pos,
         };
-        let excerpt: String = condition[err_pos..].chars().take(10).collect();
+        let excerpt = format_syntax_near_tail_with_marker(
+            &condition[err_pos..],
+            truncated_utf8_marker,
+        );
         return Some(Err(format!("syntax error near `{excerpt}`")));
     }
     match evaluate(condition, options) {
         Ok(value) => Some(Ok(truthy(value))),
-        Err(error) => error.runtime_message().map(Err),
+        Err(error) => error
+            .runtime_message_with_marker(truncated_utf8_marker)
+            .map(Err),
     }
 }
 
@@ -838,6 +855,7 @@ fn resolve_expression_candidate(
     source: &str,
     candidate: ParserFunctionCandidate,
     options: WikidotParserFunctionOptions,
+    truncated_utf8_marker: char,
     literal_regions: &LiteralRegionIndex,
     scan_budget: &mut ConditionalScanBudget,
 ) -> ScanResult<(usize, String)> {
@@ -873,15 +891,20 @@ fn resolve_expression_candidate(
             }
             _ => nl_pos,
         };
-        let excerpt: String = expression[err_pos..].chars().take(10).collect();
+        let excerpt = format_syntax_near_tail_with_marker(
+            &expression[err_pos..],
+            truncated_utf8_marker,
+        );
         format!("syntax error near `{excerpt}`")
     } else {
         match evaluate(expression, options) {
             Ok(value) => format_value(value),
-            Err(error) => match error.runtime_message() {
-                Some(message) => message,
-                None => return ScanResult::NotFound,
-            },
+            Err(error) => {
+                match error.runtime_message_with_marker(truncated_utf8_marker) {
+                    Some(message) => message,
+                    None => return ScanResult::NotFound,
+                }
+            }
         }
     };
     ScanResult::Found((close_start + 2, replacement))
@@ -1946,6 +1969,62 @@ mod tests {
             ("[!--[[#if |b --]", ""),
             ("[!--[[#expr 1 --]", ""),
             ("[!--[[#ifexpr |b --]x]", "<p>x]</p>"),
+        ] {
+            assert_eq!(render_wikidot(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn expr_and_ifexpr_preserve_utf8_truncation_marker_and_strip_authored_ufffd() {
+        fn render_wikidot(source: &str) -> String {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        }
+        for (source, expected) in [
+            ("[[#expr 1 + 日本語]]", "<p>syntax error near `日本語`</p>"),
+            (
+                "[[#expr 1 \"あいうえおかきくけこさしすせそ\"]]",
+                "<p>syntax error near `&quot;あいう`</p>",
+            ),
+            (
+                "[[#expr 1 あいうえおかきくけこ]]",
+                "<p>syntax error near `あいう\u{fffd}`</p>",
+            ),
+            (
+                "[[#expr 1 + 2 * 🎉🎊🎈]]",
+                "<p>syntax error near `🎉🎊\u{fffd}`</p>",
+            ),
+            (
+                "[[#expr 1 あいうえお\n+ 2]]",
+                "<p>syntax error near `あいう\u{fffd}`</p>",
+            ),
+            (
+                "[[#ifexpr 1 あいうえお\n+ 2 | yes | no]]",
+                "<p>syntax error near `あいう\u{fffd}`</p>",
+            ),
+            (
+                "[[#ifexpr 1/0 + @ | yes | no]]",
+                "<p>syntax error near `@`</p>",
+            ),
+            ("[[#expr 1 + \u{fffd}]]", "<p>syntax error near ``</p>"),
+            (
+                "[[#expr 1 + \u{fffd}abc]]",
+                "<p>syntax error near `abc`</p>",
+            ),
         ] {
             assert_eq!(render_wikidot(source), expected, "{source}");
         }

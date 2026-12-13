@@ -918,6 +918,116 @@ fn split_nested_failed_table_trailing_gap(gap: &str) -> Option<(&str, &str)> {
     Some((&gap[..split], &gap[split..]))
 }
 
+/// REFCORR292 (#841): check whether `source` is a `[[/cell]]`/`[[/hcell]]`
+/// followed by optional whitespace and `[[/row]]`.
+fn is_cell_row_closer_pair(source: &str) -> bool {
+    let trimmed = source.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let Some(after) = strip_ascii_prefix_ignore_case(trimmed, "[[/cell]]")
+        .or_else(|| strip_ascii_prefix_ignore_case(trimmed, "[[/hcell]]"))
+    else {
+        return false;
+    };
+    after
+        .trim_start_matches(WIKIDOT_ROW_TRIM_CHARS)
+        .eq_ignore_ascii_case("[[/row]]")
+}
+
+/// REFCORR292 (#841): when a stray `[[row]][[cell]]...[[/cell]][[/row]]` inside
+/// a cell (or trailing text before extra `[[/cell]][[/row]]`) closes the row
+/// early, accept arbitrary trailing text (without `[[table]]`, `[[/table]]`,
+/// `[[row]]`, or `[[/collapsible]]`) before a final `[[/(?:cell|hcell)]]\s*[[/row]]`,
+/// returning `(leading_text, closer_pair)`.
+fn split_trailing_text_before_cell_row_closer(gap: &str) -> Option<(&str, &str)> {
+    let rest = gap.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let rest = strip_ascii_suffix_ignore_case(rest, "[[/row]]")?;
+    let rest = rest.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let before_cell = strip_ascii_suffix_ignore_case(rest, "[[/cell]]")
+        .or_else(|| strip_ascii_suffix_ignore_case(rest, "[[/hcell]]"))?;
+    if before_cell.trim_matches(WIKIDOT_ROW_TRIM_CHARS).is_empty() {
+        return None;
+    }
+    if has_literal_table_opener(before_cell)
+        || find_ascii_ignore_case(before_cell, "[[/table]]").is_some()
+        || find_trailing_row_opener(before_cell, 0).is_some()
+        || find_ascii_ignore_case(before_cell, "[[/collapsible]]").is_some()
+    {
+        return None;
+    }
+    let split = before_cell.len();
+    Some((&gap[..split], &gap[split..]))
+}
+
+/// REFCORR292 (#841): unwrap paragraphs and strip the trailing `[[/row]]` (and
+/// optional `[[/cell]]`/`[[/hcell]]`) from `straddle_tail` so inline markup in
+/// the leading text (e.g. `**BoldAfter**`) stays parsed when fostered.
+fn strip_trailing_text_suffix(flat: &mut Vec<Element<'_>>, suffix: &str) -> bool {
+    let start = flat
+        .iter()
+        .rposition(|el| !matches!(el, Element::Text(_)))
+        .map_or(0, |idx| idx + 1);
+    if start >= flat.len() {
+        return false;
+    }
+    let mut combined = String::new();
+    for el in &flat[start..] {
+        if let Element::Text(t) = el {
+            combined.push_str(t);
+        }
+    }
+    let trimmed = combined.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let Some(before) = strip_ascii_suffix_ignore_case(trimmed, suffix) else {
+        return false;
+    };
+    let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS).to_owned();
+    flat.truncate(start);
+    if !before.is_empty() {
+        flat.push(Element::Text(Cow::Owned(before)));
+    }
+    true
+}
+
+fn extract_leading_elements_before_cell_row_closer<'t>(
+    straddle_tail: Vec<Element<'t>>,
+) -> Vec<Element<'t>> {
+    let mut flat = Vec::with_capacity(straddle_tail.len());
+    for item in straddle_tail {
+        match item {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                if !flat.is_empty() && !matches!(flat.last(), Some(Element::LineBreak)) {
+                    flat.push(Element::LineBreak);
+                }
+                let children: Vec<Element<'t>> = container.into();
+                flat.extend(children);
+            }
+            other => flat.push(other),
+        }
+    }
+    trim_inter_row_gap(&mut flat);
+    strip_trailing_text_suffix(&mut flat, "[[/row]]");
+    trim_inter_row_gap(&mut flat);
+    if !strip_trailing_text_suffix(&mut flat, "[[/cell]]") {
+        strip_trailing_text_suffix(&mut flat, "[[/hcell]]");
+    }
+    trim_inter_row_gap(&mut flat);
+    flat
+}
+
+/// REFCORR292 (#840): check whether the first stray `[[/cell]]`/`[[/hcell]]`
+/// closer in a nested row's trailing gap is followed by a blank line (`>= 2`
+/// newlines before the next closer) so consuming that first closer strips only
+/// one newline and preserves `<br />\n` before the remaining fostered closers.
+fn first_stray_cell_closer_followed_by_blank_line(gap: &str) -> bool {
+    let trimmed = gap.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let Some(after) = strip_ascii_prefix_ignore_case(trimmed, "[[/cell]]")
+        .or_else(|| strip_ascii_prefix_ignore_case(trimmed, "[[/hcell]]"))
+    else {
+        return false;
+    };
+    gap_starts_with_blank_line(after)
+}
+
 /// REFCORR264 (#720) + REFCORR267 (#729, #730): when an outer `[[table]]`
 /// closed early on an invalid inner table's `[[/table]]` after stray text
 /// (`stray[[/table]]`), check if the remaining source right after `source_end`
@@ -1308,6 +1418,46 @@ fn extract_table_rows<'r, 't>(
                             ejected.push(Element::Text(Cow::Owned(format!(
                                 "\n{tail_trimmed}"
                             ))));
+                        }
+                    } else if let Some(gap) = gap_source
+                        && let Some((leading_gap, closer_tail)) =
+                            split_trailing_text_before_cell_row_closer(gap)
+                    {
+                        residuals.clear();
+                        foster.truncate(post_row_foster_start);
+                        let mut leading_elements =
+                            extract_leading_elements_before_cell_row_closer(
+                                straddle_tail,
+                            );
+                        collapse_wikidot_tableadv_blank_lines(
+                            &mut leading_elements,
+                            Some(leading_gap),
+                        );
+                        if !parser.in_wikidot_advanced_table_cell_body() {
+                            if !leading_elements.is_empty() {
+                                foster.append(&mut leading_elements);
+                                foster.push(Element::LineBreak);
+                            }
+                            push_wikidot_trailing_gap_lines(
+                                closer_tail,
+                                &mut foster,
+                                &mut foster_has_inter_row,
+                                post_table_ejected.as_deref_mut(),
+                            );
+                        } else {
+                            if !leading_elements.is_empty() {
+                                foster.append(&mut leading_elements);
+                                foster.push(Element::Text(Cow::Borrowed("\n")));
+                                foster_has_inter_row = true;
+                            }
+                            let tail_trimmed = closer_tail.trim_matches(['\n', '\r']);
+                            if !tail_trimmed.is_empty()
+                                && let Some(ejected) = post_table_ejected
+                            {
+                                ejected.push(Element::Text(Cow::Owned(format!(
+                                    "\n{tail_trimmed}"
+                                ))));
+                            }
                         }
                     } else if !straddle_tail.is_empty()
                         && is_trailing_invalid_row_tail(&straddle_tail)
@@ -1870,6 +2020,19 @@ fn extract_table_cells<'r, 't>(
         // `<li>x</li>`).
         if let Some(cell) = cells.last_mut() {
             trim_spliced_li_close_break(&mut cell.elements);
+        }
+    }
+
+    if legacy && parser.in_wikidot_advanced_table_cell_body() && residuals.len() >= 2 {
+        let gap_source = cell_spans.last().and_then(|&(_, start)| {
+            parser
+                .full_text()
+                .inner()
+                .get(start..row_source_end)
+                .map(|slice| strip_trailing_block_closer(slice, "[[/row]]"))
+        });
+        if gap_source.is_some_and(first_stray_cell_closer_followed_by_blank_line) {
+            residuals[1] = Cow::Owned(format!("\n{}", residuals[1]));
         }
     }
 
@@ -3070,16 +3233,24 @@ fn parse_table_inner<'r, 't>(
         elements.extend(foster);
         if !residuals.is_empty() {
             let count = residuals.len();
-            let mut fostered = Vec::with_capacity(count * 2);
+            let mut fostered = Vec::with_capacity(count * 2 + 1);
             for (index, residual) in residuals.into_iter().enumerate() {
+                let had_leading_blank = residual.starts_with('\n');
+                let text = residual.trim_start_matches('\n');
                 if index > 0 {
                     fostered.push(Element::LineBreak);
+                    if had_leading_blank {
+                        fostered.push(Element::LineBreak);
+                    }
                 }
                 if index + 1 == count {
                     fostered.push(Element::Text(std::borrow::Cow::Owned(format!(
                         "{}\n",
-                        residual
+                        text
                     ))));
+                } else if had_leading_blank {
+                    fostered
+                        .push(Element::Text(std::borrow::Cow::Owned(text.to_owned())));
                 } else {
                     fostered.push(Element::Text(residual));
                 }
@@ -4548,11 +4719,7 @@ fn restore_nested_table_cell_seams<'t>(
 fn relocate_nested_failed_table_cell_residual<'t>(elements: &mut Vec<Element<'t>>) {
     let Some(res_idx) = elements.windows(2).position(|pair| {
         matches!(&pair[0], Element::Table(_))
-            && matches!(&pair[1], Element::Text(text) if {
-                let trimmed = text.trim_matches(['\n', '\r', ' ', '\t']);
-                trimmed.eq_ignore_ascii_case("[[/cell]][[/row]]")
-                    || trimmed.eq_ignore_ascii_case("[[/hcell]][[/row]]")
-            })
+            && matches!(&pair[1], Element::Text(text) if is_cell_row_closer_pair(text))
     }) else {
         return;
     };
@@ -4589,7 +4756,15 @@ fn relocate_nested_failed_table_cell_residual<'t>(elements: &mut Vec<Element<'t>
     } else {
         elements.push(Element::LineBreak);
     }
-    elements.push(Element::Text(Cow::Owned(residual)));
+    for (idx, line) in residual.split('\n').enumerate() {
+        if idx > 0 {
+            elements.push(Element::LineBreak);
+        }
+        let line = line.trim_end_matches('\r');
+        if !line.is_empty() {
+            elements.push(Element::Text(Cow::Owned(line.to_owned())));
+        }
+    }
 }
 
 /// REFCORR290 (#834) + REFCORR291 (#838): when a nested `[[table]]` inside an
@@ -8193,6 +8368,75 @@ stray[[/table]]
                 "rc291-15",
                 "[[table]]\n[[row]]\n[[cell]]Top[[/cell]]\n[[/cell]]\n[[/cell]]\n[[/row]]\n[[/table]]",
                 "[[/cell]]<br />\n[[/cell]]\n<table>\n<tr>\n<td>Top</td>\n</tr>\n</table>",
+            ),
+        ];
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr292_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc292-01",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]Inner[[/cell]]\n[[/cell]]\n\n[[/cell]]\n[[/row]]\n[[/table]]\nAfterBlank\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td><br />\n[[/cell]]\n<table>\n<tr>\n<td>Inner</td>\n</tr>\n</table>\nAfterBlank<br />\n[[/cell]]</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-02",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]Inner[[/cell]]\n[[/cell]]\n\n\n[[/cell]]\n[[/row]]\n[[/table]]\nAfterTriple\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td><br />\n[[/cell]]\n<table>\n<tr>\n<td>Inner</td>\n</tr>\n</table>\nAfterTriple<br />\n[[/cell]]</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-03",
+                "[[table]]\n[[row]]\n[[hcell]]\n[[table]]\n[[row]]\n[[hcell]]InnerH[[/hcell]]\n[[/hcell]]\n\n[[/hcell]]\n[[/row]]\n[[/table]]\nAfterBlankH\n[[/hcell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<th><br />\n[[/hcell]]\n<table>\n<tr>\n<th>InnerH</th>\n</tr>\n</table>\nAfterBlankH<br />\n[[/hcell]]</th>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-04",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]Inner[[/cell]]\n[[/cell]]\n[[/cell]]\n[[/row]]\n[[/table]]\nAfterSingle\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>[[/cell]]\n<table>\n<tr>\n<td>Inner</td>\n</tr>\n</table>\nAfterSingle<br />\n[[/cell]]</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-05",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]Inner[[/cell]]\n[[/cell]]\n\n[[/cell]]\n[[/cell]]\n[[/row]]\n[[/table]]\nAfterThree\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td><br />\n[[/cell]]<br />\n[[/cell]]\n<table>\n<tr>\n<td>Inner</td>\n</tr>\n</table>\nAfterThree<br />\n[[/cell]]</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-06",
+                "[[table]]\n[[row]]\n[[cell]]\nBeforeStrayRow\n[[row]][[cell]]StrayInCell[[/cell]][[/row]]\nAfterStrayRow\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "AfterStrayRow<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>BeforeStrayRow<br />\n[[row]][[cell]]StrayInCell</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-07",
+                "[[table]]\n[[row]]\n[[hcell]]\nBeforeStrayH\n[[row]][[hcell]]StrayHInCell[[/hcell]][[/row]]\nAfterStrayH\n[[/hcell]]\n[[/row]]\n[[/table]]",
+                "AfterStrayH<br />\n[[/hcell]]<br />\n[[/row]]\n<table>\n<tr>\n<th>BeforeStrayH<br />\n[[row]][[hcell]]StrayHInCell</th>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-08",
+                "[[table]]\n[[row]]\n[[cell]]\nBeforeBold\n[[row]][[cell]]InCell[[/cell]][[/row]]\n**BoldAfter**\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<strong>BoldAfter</strong><br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>BeforeBold<br />\n[[row]][[cell]]InCell</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-09",
+                "[[table]]\n[[row]]\n[[cell]]\nBeforeMulti\n[[row]][[cell]]InCell[[/cell]][[/row]]\nAfterLine1\nAfterLine2\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "AfterLine1<br />\nAfterLine2<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>BeforeMulti<br />\n[[row]][[cell]]InCell</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-10",
+                "[[table]]\n[[row]]\n[[cell]]NormalCell[[/cell]]\n[[/row]]\nLooseText\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "LooseText<br />\n[[/cell]]<br />\n[[/row]]\n<table>\n<tr>\n<td>NormalCell</td>\n</tr>\n</table>",
+            ),
+            (
+                "rc292-11",
+                "[[table]]\n[[row]]\n[[cell]]NormalCell[[/cell]]\n[[/row]]\nLooseText\n[[/row]]\n[[/table]]",
+                "<p>[[table]]<br />\n[[row]]<br />\n[[cell]]NormalCell[[/cell]]<br />\n[[/row]]<br />\nLooseText<br />\n[[/row]]<br />\n[[/table]]</p>",
+            ),
+            (
+                "rc292-12",
+                "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]\nInnerBefore\n[[row]][[cell]]InnerStray[[/cell]][[/row]]\nInnerAfter\n[[/cell]]\n[[/row]]\n[[/table]]\nOuterAfter\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<table>\n<tr>\n<td>InnerAfter\n<table>\n<tr>\n<td>InnerBefore<br />\n[[row]][[cell]]InnerStray</td>\n</tr>\n</table>\nOuterAfter<br />\n[[/cell]]<br />\n[[/row]]</td>\n</tr>\n</table>",
             ),
         ];
         for (id, source, expected) in cases {

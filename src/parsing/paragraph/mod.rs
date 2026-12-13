@@ -1645,8 +1645,175 @@ fn finish_gather_paragraphs<'r, 't>(
         merge_wikidot_scored_anchor_html_paragraphs(&mut result.item);
         lower_wikidot_cross_blockquote_anchors(&mut result.item);
         lower_wikidot_deflist_div_breaks(&mut result.item);
+        lower_wikidot_table_scored_inline_swallow(&mut result.item, false);
     }
     Ok(result)
+}
+
+/// #859 (`refcorr297` / `refcorr298`): When a simple `||` pipe table is
+/// immediately followed by a scored `[[a_]]` (or scored `[[span_]]` before a
+/// nested blockquote), live `Table.php` swallows the first line of the scored
+/// inline construct (plus any joined continuation or nested `<blockquote>`
+/// opener on that boundary).
+fn lower_wikidot_table_scored_inline_swallow<'t>(
+    elements: &mut Vec<Element<'t>>,
+    in_blockquote: bool,
+) -> Vec<Element<'t>> {
+    let mut hoisted_after_bq = Vec::new();
+    let mut i = 0;
+    while i < elements.len() {
+        if let Element::Container(bq) = &mut elements[i]
+            && bq.ctype() == ContainerType::Blockquote
+        {
+            let hoisted =
+                lower_wikidot_table_scored_inline_swallow(bq.elements_mut(), true);
+            if !hoisted.is_empty() {
+                let inserted = hoisted.len();
+                elements.splice(i + 1..i + 1, hoisted);
+                i += 1 + inserted;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if matches!(
+            &elements[i],
+            Element::Table(table) if table.table_type == crate::tree::TableType::Simple
+        ) && i + 1 < elements.len()
+        {
+            let start_idx = if matches!(elements[i + 1], Element::LineBreak)
+                && i + 2 < elements.len()
+            {
+                i + 2
+            } else {
+                i + 1
+            };
+            // Top-level multiline scored `[[a_]]` already lowered to a bare
+            // `Element::Anchor` directly after `Table(Simple)` (rc298-13).
+            let top_level_anchor_lb = if !in_blockquote
+                && let Element::Anchor {
+                    elements: anchor_elems,
+                    ..
+                } = &elements[start_idx]
+                && let Some(lb_idx) = anchor_elems
+                    .iter()
+                    .position(|e| matches!(e, Element::LineBreak))
+                && lb_idx + 1 < anchor_elems.len()
+            {
+                Some(lb_idx)
+            } else {
+                None
+            };
+            if let Some(lb_idx) = top_level_anchor_lb {
+                let Element::Anchor {
+                    elements: mut anchor_elems,
+                    ..
+                } = elements.remove(start_idx)
+                else {
+                    unreachable!();
+                };
+                if start_idx == i + 2 {
+                    elements.remove(i + 1);
+                }
+                let tail: Vec<_> = anchor_elems.drain(lb_idx + 1..).collect();
+                let tail_len = tail.len();
+                elements.splice(i + 1..i + 1, tail);
+                i += 1 + tail_len;
+                continue;
+            }
+            let is_scored_anchor = matches!(
+                &elements[start_idx],
+                Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                    if attrs.get().contains_key(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE
+                    )
+            );
+            let is_scored_span = matches!(
+                &elements[start_idx],
+                Element::Partial(PartialElement::InlineSpanOpen(attrs, _, _))
+                    if attrs.get().contains_key("data-ftml-score-span")
+            );
+            if is_scored_anchor || is_scored_span {
+                let close_idx = elements[start_idx + 1..].iter().enumerate().find_map(
+                    |(off, elem)| {
+                        if is_block_like_element(elem) {
+                            return Some(None);
+                        }
+                        let is_close = if is_scored_anchor {
+                            matches!(
+                                elem,
+                                Element::Partial(PartialElement::InlineAnchorClose(_))
+                            )
+                        } else {
+                            matches!(
+                                elem,
+                                Element::Partial(PartialElement::InlineSpanClose(_))
+                            )
+                        };
+                        if is_close {
+                            Some(Some(start_idx + 1 + off))
+                        } else {
+                            None
+                        }
+                    },
+                );
+                if let Some(Some(close_idx)) = close_idx {
+                    let first_lb = elements[start_idx + 1..close_idx]
+                        .iter()
+                        .position(|e| matches!(e, Element::LineBreak))
+                        .map(|off| start_idx + 1 + off);
+                    if is_scored_anchor
+                        && let Some(lb_idx) = first_lb
+                        && lb_idx + 1 < close_idx
+                    {
+                        // Multiline scored `[[a_]]` (rc298-10..13): swallow line 1
+                        // and leave remaining lines bare outside `<a>`.
+                        elements.remove(close_idx);
+                        elements.drain(i + 1..=lb_idx);
+                        i += 1;
+                        continue;
+                    }
+                    if in_blockquote
+                        && first_lb.is_none()
+                        && close_idx + 1 < elements.len()
+                    {
+                        if matches!(
+                            &elements[close_idx + 1],
+                            Element::Container(c) if c.ctype() == ContainerType::Blockquote
+                        ) {
+                            // Nested `>>` blockquote opener swallowed (rc298-01, 02, 16).
+                            elements.drain(i + 1..=close_idx);
+                            let Element::Container(inner_bq) = elements.remove(i + 1)
+                            else {
+                                unreachable!();
+                            };
+                            let inner_elems = Vec::<Element>::from(inner_bq);
+                            let inner_len = inner_elems.len();
+                            elements.splice(i + 1..i + 1, inner_elems);
+                            let after_inner = i + 1 + inner_len;
+                            if after_inner < elements.len() {
+                                hoisted_after_bq.extend(elements.drain(after_inner..));
+                            }
+                            break;
+                        }
+                        if is_scored_anchor
+                            && elements[close_idx + 1..]
+                                .iter()
+                                .all(|e| !is_block_like_element(e))
+                        {
+                            // Same-depth continuation or same-line tail swallowed
+                            // (rc297-07, rc297-11, rc298-04).
+                            elements.drain(i + 1..);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    hoisted_after_bq
 }
 
 /// #852 (`Div.php`): When a definition-list value opens an unscored `[[div]]`

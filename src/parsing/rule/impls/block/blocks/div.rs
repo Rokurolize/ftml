@@ -3335,6 +3335,25 @@ where
         return ok!(false; output, errors);
     }
     if parser.take_wikidot_crossed_list_break_sentinel()? {
+        if parser.settings().layout.legacy()
+            && !flag_score
+            && !fused_close
+            && hoisted.is_none()
+            && row_suffix.is_empty()
+            && let Some(crossed_tail) =
+                consume_wikidot_crossed_scored_list_nested_div_tail(
+                    parser,
+                    body_start_byte,
+                    closer_byte,
+                )?
+        {
+            let mut element = element;
+            wrap_wikidot_crossed_list_table_div_tail(&mut element);
+            let mut output = Vec::with_capacity(crossed_tail.len() + 1);
+            output.push(element);
+            output.extend(crossed_tail);
+            return ok!(false; output, errors);
+        }
         let mut output = vec![element];
         if let Some(rest) = hoisted {
             output.extend(rest);
@@ -3576,7 +3595,8 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
+    let effective_end = parser.current().span.start.min(closer_byte);
+    let Some(raw_body) = source.get(body_start_byte..effective_end) else {
         return Ok(None);
     };
     let lower_body = raw_body.to_ascii_lowercase();
@@ -3636,9 +3656,62 @@ where
         scan.step()?;
     }
     let mut collected = Vec::new();
+    let mut sibling_li_items: Vec<Vec<Element<'t>>> = Vec::new();
+    let mut tail_after_sibling_li: Vec<Element<'t>> = Vec::new();
     while scan.current().token != Token::InputEnd
         && scan.current().span.start <= target_close
     {
+        if list_name == "ol"
+            && collected.is_empty()
+            && scan.current().token == Token::LeftBlock
+            && source
+                .get(scan.current().span.start..)
+                .is_some_and(|s| s.len() >= 6 && s[..6].eq_ignore_ascii_case("[[li]]"))
+        {
+            let mut li_open = scan.clone();
+            let li_open_end = scan.current().span.start + 6;
+            while li_open.current().token != Token::InputEnd
+                && li_open.current().span.start < li_open_end
+            {
+                li_open.step()?;
+            }
+            if li_open.current().span.start == li_open_end {
+                let mut item_elems = Vec::new();
+                let mut closed_li = false;
+                while li_open.current().token != Token::InputEnd
+                    && li_open.current().span.start < target_close
+                {
+                    if li_open.current().token == Token::LeftBlockEnd {
+                        let mut li_end = li_open.clone();
+                        if li_end
+                            .get_end_block()
+                            .is_ok_and(|name| name.eq_ignore_ascii_case("li"))
+                        {
+                            li_open.update(&li_end);
+                            closed_li = true;
+                            break;
+                        }
+                    }
+                    let before_li = li_open.current().span.start;
+                    let (part, _, _) = consume(&mut li_open)?.into();
+                    item_elems.extend(part);
+                    if li_open.current().span.start <= before_li {
+                        break;
+                    }
+                }
+                if closed_li {
+                    sibling_li_items.push(item_elems);
+                    scan.update(&li_open);
+                    while matches!(
+                        scan.current().token,
+                        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+                    ) {
+                        scan.step()?;
+                    }
+                    continue;
+                }
+            }
+        }
         if scan.current().token == Token::LeftBlockEnd {
             let mut close = scan.clone();
             if close
@@ -3669,21 +3742,51 @@ where
                         let closer_end = trailing_close.current().span.start;
                         if let Some(raw_closer) = source.get(closer_start..closer_end) {
                             if list_name == "ol" {
-                                let mut item_attrs = AttributeMap::new();
-                                item_attrs.insert("style", cow!("list-style: none"));
-                                collected.push(Element::List {
-                                    ltype: crate::tree::ListType::Bullet,
-                                    items: vec![crate::tree::ListItem::Elements {
+                                let in_cell_close = trailing_close.current().token
+                                    == Token::LeftBlockEnd
+                                    && trailing_close.clone().get_end_block().is_ok_and(
+                                        |name| {
+                                            name.eq_ignore_ascii_case("cell")
+                                                || name.eq_ignore_ascii_case("hcell")
+                                        },
+                                    );
+                                if in_cell_close && sibling_li_items.is_empty() {
+                                    collected.push(text!(" "));
+                                    collected
+                                        .push(Element::Text(Cow::Borrowed(raw_closer)));
+                                } else {
+                                    let mut list_items = Vec::new();
+                                    if !sibling_li_items.is_empty() {
+                                        if let Some(last_li) = sibling_li_items.last_mut()
+                                        {
+                                            last_li.extend(tail_after_sibling_li);
+                                        }
+                                        for li_elems in sibling_li_items {
+                                            list_items.push(
+                                                crate::tree::ListItem::Elements {
+                                                    elements: li_elems,
+                                                    attributes: AttributeMap::new(),
+                                                },
+                                            );
+                                        }
+                                    }
+                                    let mut item_attrs = AttributeMap::new();
+                                    item_attrs.insert("style", cow!("list-style: none"));
+                                    list_items.push(crate::tree::ListItem::Elements {
                                         elements: vec![Element::Text(Cow::Borrowed(
                                             raw_closer,
                                         ))],
                                         attributes: item_attrs,
-                                    }],
-                                    attributes: AttributeMap::new(),
-                                    wikidot_explicit_block: false,
-                                    wikidot_marker_head_spawn: false,
-                                    wikidot_unclosed: false,
-                                });
+                                    });
+                                    collected.push(Element::List {
+                                        ltype: crate::tree::ListType::Bullet,
+                                        items: list_items,
+                                        attributes: AttributeMap::new(),
+                                        wikidot_explicit_block: false,
+                                        wikidot_marker_head_spawn: false,
+                                        wikidot_unclosed: false,
+                                    });
+                                }
                             } else {
                                 collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             }
@@ -3698,12 +3801,18 @@ where
         let before = scan.current().span.start;
         match scan.current().token {
             Token::LineBreak | Token::ParagraphBreak => {
-                collected.push(Element::LineBreak);
+                if sibling_li_items.is_empty() {
+                    collected.push(Element::LineBreak);
+                }
                 scan.step()?;
             }
             _ => {
                 let (part, _, _) = consume(&mut scan)?.into();
-                collected.extend(part);
+                if sibling_li_items.is_empty() {
+                    collected.extend(part);
+                } else {
+                    tail_after_sibling_li.extend(part);
+                }
             }
         }
         if scan.current().span.start <= before {
@@ -3756,25 +3865,28 @@ where
     let div_close_end = start_pos + list_close_rel + 7 + div_close_rel + 8;
     let mut scan = parser.clone();
     let mut drop_leading_li_blank = false;
-    if is_ol {
-        let mut probe = parser.clone();
-        while matches!(
-            probe.current().token,
-            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
-        ) {
-            probe.step()?;
-        }
-        if probe.current().token == Token::LeftBlockEnd
-            && probe
-                .get_end_block()
-                .is_ok_and(|name| name.eq_ignore_ascii_case("li"))
-            && probe.current().token == Token::ParagraphBreak
+    let mut probe = parser.clone();
+    while matches!(
+        probe.current().token,
+        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+    ) {
+        probe.step()?;
+    }
+    if probe.current().token == Token::LeftBlockEnd
+        && probe
+            .get_end_block()
+            .is_ok_and(|name| name.eq_ignore_ascii_case("li"))
+        && (probe.current().token == Token::ParagraphBreak
+            || (!is_ol
+                && !lower_body.contains("[[li_")
+                && probe.current().token == Token::LineBreak))
+    {
+        probe.step()?;
+        if probe.current().span.start < list_close_abs
+            && (is_ol || probe.current().token != Token::LeftBlock)
         {
-            probe.step()?;
-            if probe.current().span.start < list_close_abs {
-                scan.update(&probe);
-                drop_leading_li_blank = true;
-            }
+            scan.update(&probe);
+            drop_leading_li_blank = true;
         }
     }
     let mut prefix: Vec<Element<'t>> = Vec::new();
@@ -6024,6 +6136,94 @@ W9-COMBO hidden text
                 "rc282-08",
                 "[[div_]]\n[[ol]][[li]][[div_]]d1[[/div]][[/li]]\n\ntail1[[/ol]]\n[[/div]]\n\npara",
                 "<div><ol>\n<li>[[div_]]d1</li>\n</ol></div>\ntail1<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render_wikidot(input), expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn refcorr280_and_refcorr287_crossed_div_list_tails() {
+        let cases = [
+            (
+                "rc280-10",
+                "[[div_]]\n[[ul]][[li]][[div_]]d1[[/div]][[/li]]\n\ntail1[[/ul]]\n[[/div]]",
+                "<div><ul>\n<li>[[div_]]d1</li>\n</ul></div>\ntail1[[/div]]",
+            ),
+            (
+                "rc280-11",
+                "[[div_]]\n[[ul]][[li]][[div_]]d1[[/div]][[/li]]\ntail1[[/ul]]\n[[/div]]",
+                "<div><ul>\n<li>[[div_]]d1</li>\n</ul></div>\ntail1[[/div]]",
+            ),
+            (
+                "rc287-10",
+                "[[div]]\n[[ol_]][[li]][[div]]d1[[/div]][[/li]][[li]]i2[[/li]]\n\ntail1[[/ol]]\n[[/div]]\n\npara",
+                "<div><ol>\n<li>[[div]]d1</li>\n</ol></div><ul>\n<li>i2tail1</li>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
+            ),
+            (
+                "rc287-11",
+                "[[table]][[row]][[cell]][[div]]\n[[ol_]][[li]][[div]]d1[[/div]][[/li]]\n\ntail1[[/ol]]\n[[/div]][[/cell]][[/row]][[/table]]\n\npara",
+                "<table>\n<tr>\n<td><div><ol>\n<li>[[div]]d1</li>\n</ol></div>\ntail1 [[/div]]</td>\n</tr>\n</table><p>para</p>",
+            ),
+            (
+                "rc287-12",
+                "[[div]]\n[[ol_]][[li]][[div]]d1[[/div]][[/li]][[li]]i2[[/li]][[/ol]]\n[[/div]]\n\npara",
+                "<div><ol>\n<li>[[div]]d1</li>\n</ol></div><ul>\n<li>i2</li>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render_wikidot(input), expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn refcorr297_and_refcorr298_table_scored_inline_swallow() {
+        let cases = [
+            (
+                "rc297-07",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n> after",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></blockquote>",
+            ),
+            (
+                "rc297-11",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]] tail",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></blockquote>",
+            ),
+            (
+                "rc298-01",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n>> deeper",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>deeper</p></blockquote>",
+            ),
+            (
+                "rc298-02",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n>> deeper\n> back",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>deeper</p></blockquote><p>back</p>",
+            ),
+            (
+                "rc298-04",
+                "> || c || d ||\n> [[a_ href=\"https://example.com\"]]lk2[[/a]]\n>\n> after",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table></blockquote>",
+            ),
+            (
+                "rc298-10",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]line1\n> line2[[/a]]",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\nline2</blockquote>",
+            ),
+            (
+                "rc298-11",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]line1\n> line2\n> line3[[/a]]",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\nline2<br />\nline3</blockquote>",
+            ),
+            (
+                "rc298-12",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]line1\n> line2[[/a]]\n\n> next",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\nline2</blockquote><blockquote><p>next</p></blockquote>",
+            ),
+            (
+                "rc298-16",
+                "> || a || b ||\n> [[span_]]s1[[/span]]\n>> deeper",
+                "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>deeper</p></blockquote>",
             ),
         ];
         for (id, input, expected) in cases {

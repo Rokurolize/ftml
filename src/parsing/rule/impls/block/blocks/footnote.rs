@@ -1617,6 +1617,9 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
     let lowered = source[..end].to_ascii_lowercase();
     let opener = lowered.rfind("[[/footnote")?;
     let line_start = source[..opener].rfind('\n').map_or(0, |index| index + 1);
+    if line_start <= opener_start {
+        return None;
+    }
     let raw_prefix = &source[line_start..opener];
     let prefix = raw_prefix.trim_end_matches([' ', '\t']);
     let marker_count =
@@ -3443,6 +3446,42 @@ mod tests {
             let (html, errors) = render_wikidot(input);
             assert!(errors.is_empty(), "case {case_id}: {errors:#?}");
             assert_eq!(html, *expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_single_line_footnote_after_clear_float_prefix_does_not_duplicate_line() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        let cases = [
+            ("~~~~ a[[footnote]]fn[[/footnote]]", "1</a>. fn</div>"),
+            ("~~~~a[[footnote]]fn[[/footnote]]", "1</a>. fn</div>"),
+            ("~~~~< a[[footnote]]fn[[/footnote]]", "1</a>. fn</div>"),
+            ("~~~~> a[[footnote]]fn[[/footnote]]", "1</a>. fn</div>"),
+            ("~~~~ a[[footnote]][[/footnote]]", "1</a>.</div>"),
+        ];
+        for (source, expected_tail) in cases {
+            let html = render(source);
+            assert!(
+                html.contains(expected_tail),
+                "source={source:?} expected {expected_tail:?} in {html:?}"
+            );
+            assert!(
+                !html.contains("[[footnote]]"),
+                "source={source:?} duplicated opener in {html:?}"
+            );
         }
     }
 }

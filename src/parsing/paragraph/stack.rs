@@ -358,6 +358,7 @@ pub struct ParagraphStack<'t> {
     wikidot_advanced_table_cell: bool,
     wikidot_reopen_for_footnote: bool,
     wikidot_bare_after_explicit_list: bool,
+    wikidot_scored_list_lead: (u32, u32),
     wikidot_stash_br: StashBrState,
     wikidot_anchor_capture: Option<WikidotAnchorCapture<'t>>,
     explicit_pre: ExplicitPreState,
@@ -598,7 +599,13 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
         if !self.paragraph_break_since_element && !self.current.is_empty() {
-            self.current_run.unwrapped = true;
+            if Self::wikidot_elements_are_only_anchor_open(&self.current, false) {
+                return;
+            }
+            if !self.current_run.unwrapped {
+                self.current_run.unwrapped = true;
+                self.wikidot_scored_list_lead = (u32::MAX, 0);
+            }
             return;
         }
         if self.paragraph_break_since_element
@@ -1176,6 +1183,135 @@ impl<'t> ParagraphStack<'t> {
             }
         }
         false
+    }
+
+    fn wikidot_list_items_have_paragraph(items: &[ListItem<'_>]) -> bool {
+        items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => elements.iter().any(|el| {
+                matches!(
+                    el,
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Paragraph
+                )
+            }),
+            ListItem::SubList { element, .. } => {
+                Self::wikidot_explicit_list_has_paragraph(element)
+            }
+        })
+    }
+
+    fn wikidot_explicit_list_has_paragraph(element: &Element<'_>) -> bool {
+        matches!(
+            element,
+            Element::List {
+                wikidot_explicit_block: true,
+                items,
+                ..
+            } if Self::wikidot_list_items_have_paragraph(items)
+        )
+    }
+
+    fn wikidot_elements_are_only_anchor_open(
+        elements: &[Element<'_>],
+        scored: bool,
+    ) -> bool {
+        let mut saw_open = false;
+        for element in elements {
+            match element {
+                Element::Partial(PartialElement::InlineAnchorOpen(attributes, ..)) => {
+                    let is_scored = attributes.get().contains_key(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                    );
+                    if is_scored != scored || saw_open {
+                        return false;
+                    }
+                    saw_open = true;
+                }
+                Element::LineBreak | Element::LineBreaks(_) => {}
+                Element::Delayed(delayed) if delayed.is_suppression_seam() => {}
+                Element::Text(text) if text.trim().is_empty() => {}
+                _ => return false,
+            }
+        }
+        saw_open
+    }
+
+    fn wikidot_list_items_have_anchor(items: &[ListItem<'_>]) -> bool {
+        items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => elements.iter().any(|el| {
+                matches!(
+                    el,
+                    Element::Anchor { .. }
+                        | Element::Partial(
+                            PartialElement::InlineAnchorOpen(..)
+                                | PartialElement::InlineAnchorClose(_)
+                        )
+                )
+            }),
+            ListItem::SubList { element, .. } => {
+                Self::wikidot_explicit_list_has_anchor(element)
+            }
+        })
+    }
+
+    fn wikidot_explicit_list_has_anchor(element: &Element<'_>) -> bool {
+        matches!(
+            element,
+            Element::List {
+                wikidot_explicit_block: true,
+                items,
+                ..
+            } if Self::wikidot_list_items_have_anchor(items)
+        )
+    }
+
+    fn wikidot_slice_has_literal_table_opener(elements: &[Element<'_>]) -> bool {
+        let mut text = String::new();
+        for el in elements {
+            if let Element::Text(t) | Element::Raw(t) = el {
+                text.push_str(t);
+            }
+        }
+        let lower = text.to_ascii_lowercase();
+        lower.contains("[[table")
+            && (lower.contains("[[cell") || lower.contains("[[hcell"))
+    }
+
+    fn wikidot_starts_with_literal_block_open(element: &Element<'_>) -> bool {
+        matches!(
+            element,
+            Element::Text(text) | Element::Raw(text) if text.trim_start().starts_with("[[")
+        )
+    }
+
+    #[inline(never)]
+    fn wikidot_maybe_rewrap_scored_list_lead(
+        &mut self,
+        element: &Element<'_>,
+        paragraph_break_separated: bool,
+    ) {
+        let (start, end) = self.wikidot_scored_list_lead;
+        if end == 0 {
+            return;
+        }
+        self.wikidot_scored_list_lead = (0, 0);
+        let (start, end) = (start as usize, end as usize);
+        if !paragraph_break_separated
+            && Self::wikidot_starts_with_literal_block_open(element)
+            && start < end
+            && end <= self.finished.len()
+            && Self::wikidot_slice_has_literal_table_opener(&self.finished[start..end])
+        {
+            let elements: Vec<Element<'t>> = self.finished.drain(start..end).collect();
+            self.finished.insert(
+                start,
+                Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    elements,
+                    AttributeMap::new(),
+                )),
+            );
+        }
     }
 
     fn wikidot_run_is_single_scored_anchor(elements: &[Element<'_>]) -> bool {
@@ -2412,6 +2548,15 @@ impl<'t> ParagraphStack<'t> {
             self.current_run.unwrapped = true;
         } else if paragraph_safe {
             if self.wikidot
+                && self.wikidot_scored_list_lead.1 != 0
+                && Self::wikidot_element_has_run_content(&element)
+            {
+                self.wikidot_maybe_rewrap_scored_list_lead(
+                    &element,
+                    paragraph_break_separated,
+                );
+            }
+            if self.wikidot
                 && self.current.is_empty()
                 && self.next_element_started_line
                 && !paragraph_break_separated
@@ -2598,16 +2743,35 @@ impl<'t> ParagraphStack<'t> {
                     self.current.pop();
                 }
             }
+            if !matches!(element, Element::LineBreak)
+                && self.wikidot_scored_list_lead.1 != 0
+            {
+                self.wikidot_scored_list_lead = (0, 0);
+            }
             if is_explicit_list
                 && self.wikidot_advanced_table_cell
                 && !paragraph_break_separated
                 && !self.current.is_empty()
             {
-                if self.next_element_started_line
-                    && !matches!(self.current.last(), Some(Element::LineBreak))
-                {
-                    self.current.push(Element::LineBreak);
+                if Self::wikidot_explicit_list_has_paragraph(&element) {
+                    self.pop_line_break();
+                } else {
+                    if self.next_element_started_line
+                        && !matches!(self.current.last(), Some(Element::LineBreak))
+                    {
+                        self.current.push(Element::LineBreak);
+                    }
+                    self.current_run.unwrapped = true;
                 }
+            }
+            if is_explicit_list
+                && self.wikidot
+                && !paragraph_break_separated
+                && !self.current.is_empty()
+                && Self::wikidot_elements_are_only_anchor_open(&self.current, true)
+                && !Self::wikidot_explicit_list_has_anchor(&element)
+            {
+                self.pop_line_break();
                 self.current_run.unwrapped = true;
             }
             // d446-neighbors: a div/blockquote in an item leaves the pre-list
@@ -2720,7 +2884,25 @@ impl<'t> ParagraphStack<'t> {
             {
                 self.collapse_trailing_line_breaks();
             }
+            let scored_list_lead_marked = self.wikidot_scored_list_lead == (u32::MAX, 0);
+            let scored_list_lead_start = if is_explicit_list && scored_list_lead_marked {
+                Some(self.finished.len())
+            } else {
+                None
+            };
             self.end_paragraph();
+            if let Some(start) = scored_list_lead_start {
+                let end = self.finished.len();
+                self.wikidot_scored_list_lead = if end > start
+                    && let (Ok(s), Ok(e)) = (u32::try_from(start), u32::try_from(end))
+                {
+                    (s, e)
+                } else {
+                    (0, 0)
+                };
+            } else if !is_explicit_list && scored_list_lead_marked {
+                self.wikidot_scored_list_lead = (0, 0);
+            }
             self.wikidot_keep_chunk_trailing_space = false;
             if !invisible_block_line {
                 if element.paragraph_safe() {
@@ -4323,6 +4505,62 @@ mod tests {
                 "[[a_ href=\"https://example.com/1\"]]Out [[a href=\"https://example.com/2\"]]In1[[/a]] [[a_ href=\"https://example.com/3\"]]In2[[/a]]\n[[/a]]\n[[div]]\nAfterDiv\n[[/div]]",
                 "<p><a href=\"https://example.com/1\">Out</a> <a href=\"https://example.com/2\">In1</a> <a href=\"https://example.com/3\">In2</a></p><div><p>AfterDiv</p></div>",
                 "In2</a><div>",
+            ),
+        ] {
+            let html = render(src);
+            assert!(html.contains(needle), "input={src:?}\nhtml={html}");
+            assert!(!html.contains(forbidden), "input={src:?}\nhtml={html}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr254_259_261_274_278_explicit_list_lead_parity() {
+        let render = |input: &str| {
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let tokens = crate::tokenize(input);
+            let (tree, _errors) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        for (src, needle, forbidden) in [
+            (
+                "[[table]]\n[[row]]\n[[cell]]\nlead\n[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+                "<td><p>lead</p><ul>",
+                "<td>lead<br />",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n[[ul_]][[li]]A[[/li]][[/ul]]\n[[/cell]][[/row]]\nstray\n[[/table]]",
+                "<p>[[table]][[row]][[cell]]</p><ul>",
+                "[[cell]]<ul>",
+            ),
+            (
+                "[[table]]stray[[row]][[cell]]\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/cell]][[/row]][[/table]]",
+                "<p>[[table]]stray[[row]][[cell]]</p><ul>",
+                "[[cell]]<ul>",
+            ),
+            (
+                "[[a_ href=\"https://example.com\"]]\n[[ul_]][[li]]a[[/li]]\n\ntail[[/ul]]\n[[/a]]",
+                "<a href=\"https://example.com\"></a><ul>",
+                "<p><a href=\"https://example.com\"></a></p>",
+            ),
+            (
+                "[[a href=\"https://example.com\"]]\n[[ol_]][[li]]a[[/li]]\ntail[[/ol]]\n[[/a]]",
+                "<p><a href=\"https://example.com\"></a></p><ol>",
+                "</a><ol>",
+            ),
+            (
+                "[[a_ href=\"https://example.com\"]]\n[[ul_]][[li]][[a href=\"https://example.org\"]]x[[/a]][[/li]]\n\ntail1[[/ul]]\n[[/a]]\n\npara",
+                "<p><a href=\"https://example.com\"></a></p><ul>",
+                "</a><ul>",
             ),
         ] {
             let html = render(src);

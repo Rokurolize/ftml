@@ -586,10 +586,12 @@ where
             parser.current().token == Token::LineBreak && parser.current().slice == "\\";
         let complete_raw_line_break = parser.current().token == Token::LineBreak
             && stack.wikidot_complete_raw_line_occupied();
-        let continued_block_boundary = parser.current().token == Token::LineBreak
-            && parser.current().slice == "\\\n";
-        if continued_block_boundary && parser.settings().layout.legacy() {
-            stack.mark_wikidot_continued_block_boundary();
+        if parser.current().token == Token::LineBreak
+            && parser.current().slice == "\\\n"
+            && parser.settings().layout.legacy()
+            && wikidot_handle_continued_block_boundary(parser, &mut stack)
+        {
+            continue;
         }
         let terminal_spaced_underscore = parser.settings().layout.legacy()
             && parser.current().token == Token::Whitespace
@@ -3979,6 +3981,48 @@ fn wikidot_explicit_list_has_scored_anchor_trailing_text(
     let total_nls = consumed_trailing_nls + rest_leading_nls;
     (1..=2).contains(&total_nls)
         && wikidot_after_scored_anchor_has_trailing_text(&rest[rest_leading_nls..])
+}
+
+#[inline(never)]
+fn wikidot_handle_continued_block_boundary(
+    parser: &mut Parser<'_, '_>,
+    stack: &mut ParagraphStack<'_>,
+) -> bool {
+    if wikidot_continued_div_is_demoted(parser) && parser.step().is_ok() {
+        parser.clear_start_of_line();
+        return true;
+    }
+    stack.mark_wikidot_continued_block_boundary();
+    false
+}
+
+#[inline(never)]
+fn wikidot_continued_div_is_demoted(parser: &Parser<'_, '_>) -> bool {
+    let Some(after) = parser.full_text().inner().get(parser.current().span.end..) else {
+        return false;
+    };
+    let Some(nl) = after.find('\n') else {
+        return false;
+    };
+    let head = after[..nl].trim_end_matches([' ', '\t', '\r']);
+    if !head
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[div"))
+        || !matches!(head.as_bytes().get(5), Some(b' ' | b'\t' | b']'))
+        || !head.ends_with("]]")
+    {
+        return false;
+    }
+    let body = &after[nl + 1..];
+    let scored_child = (body
+        .get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("[[a_"))
+        && matches!(body.as_bytes().get(4), Some(b' ' | b'\t' | b']')))
+        || (body
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("[[span_"))
+            && matches!(body.as_bytes().get(7), Some(b' ' | b'\t' | b']')));
+    scored_child || !body.to_ascii_lowercase().contains("[[/div]]")
 }
 
 #[inline(never)]

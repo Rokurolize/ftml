@@ -12828,14 +12828,13 @@ fn lower_children<'t>(
         active.drop_empty_inline_owner_paragraph =
             outer_drop_empty_inline_owner_paragraph;
     };
-    if has_scored_span_scope
-        && let Element::List {
-            wikidot_explicit_block: true,
-            items,
-            ..
-        } = element
+    if let Element::List {
+        wikidot_explicit_block: true,
+        items,
+        ..
+    } = element
     {
-        split_scored_span_blank_line_list_items(items);
+        split_scored_span_blank_line_list_items(items, has_scored_span_scope, false);
     }
     visit_children_mut(element, &mut visit);
     if had_span_or_size_scope
@@ -13155,7 +13154,11 @@ fn visit_children_mut_inner<'t>(
     }
 }
 
-fn split_scored_span_blank_line_list_items<'t>(items: &mut [ListItem<'t>]) {
+fn split_scored_span_blank_line_list_items<'t>(
+    items: &mut [ListItem<'t>],
+    outer_scored_span: bool,
+    nested: bool,
+) {
     for item in items.iter_mut() {
         match item {
             ListItem::Elements {
@@ -13176,25 +13179,95 @@ fn split_scored_span_blank_line_list_items<'t>(items: &mut [ListItem<'t>]) {
                         .iter()
                         .position(|element| matches!(element, Element::LineBreak))
                     && pos > 0
-                    && pos + 1 < elements.len()
                 {
-                    let tail = elements.split_off(pos + 1);
-                    elements.push(Element::LineBreak);
-                    elements.push(Element::Container(Container::new(
-                        ContainerType::Paragraph,
-                        tail,
-                        AttributeMap::new(),
-                    )));
+                    let mut inner_span_stack: Vec<bool> = Vec::new();
+                    for element in &elements[..pos] {
+                        match element {
+                            Element::Partial(PartialElement::InlineSpanOpen(
+                                attrs,
+                                ..,
+                            )) => {
+                                inner_span_stack.push(
+                                    attrs.get().contains_key("data-ftml-score-span"),
+                                );
+                            }
+                            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                                inner_span_stack.pop();
+                            }
+                            _ => {}
+                        }
+                    }
+                    let has_prefix_content = elements[..pos].iter().any(|el| {
+                        !matches!(
+                            el,
+                            Element::Partial(PartialElement::InlineSpanOpen(..))
+                                | Element::Partial(PartialElement::InlineSpanClose(_))
+                        )
+                    });
+                    let mut final_span_depth: usize = 0;
+                    for element in elements.iter() {
+                        match element {
+                            Element::Partial(PartialElement::InlineSpanOpen(..)) => {
+                                final_span_depth += 1;
+                            }
+                            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                                final_span_depth = final_span_depth.saturating_sub(1);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let active_scored = if !has_prefix_content {
+                        None
+                    } else if let Some(&inner) = inner_span_stack.last() {
+                        (outer_scored_span || final_span_depth > 0).then_some(inner)
+                    } else {
+                        outer_scored_span.then_some(true)
+                    };
+                    let already_double_break =
+                        matches!(elements.get(pos + 1), Some(Element::LineBreak));
+                    let tail_start = if already_double_break {
+                        pos + 2
+                    } else {
+                        pos + 1
+                    };
+                    if let Some(is_scored) = active_scored
+                        && tail_start < elements.len()
+                    {
+                        let has_loose_tail = elements[tail_start..]
+                            .windows(2)
+                            .any(|w| matches!(w, [Element::Text(_), Element::Text(_)]));
+                        if !is_scored || nested || has_loose_tail {
+                            let tail = elements.split_off(tail_start);
+                            if !already_double_break {
+                                elements.push(Element::LineBreak);
+                            }
+                            elements.push(Element::Container(Container::new(
+                                ContainerType::Paragraph,
+                                tail,
+                                AttributeMap::new(),
+                            )));
+                        } else if !already_double_break {
+                            elements.insert(pos + 1, Element::LineBreak);
+                        }
+                    }
                 }
                 for child in elements.iter_mut() {
                     if let Element::List { items, .. } = child {
-                        split_scored_span_blank_line_list_items(items);
+                        split_scored_span_blank_line_list_items(
+                            items,
+                            outer_scored_span,
+                            true,
+                        );
                     }
                 }
             }
             ListItem::SubList { element } => {
                 if let Element::List { items, .. } = element.as_mut() {
-                    split_scored_span_blank_line_list_items(items);
+                    split_scored_span_blank_line_list_items(
+                        items,
+                        outer_scored_span,
+                        true,
+                    );
                 }
             }
         }
@@ -17596,6 +17669,34 @@ para",
                 "|| a || b ||\n[[a_ href=\"https://example.com\"]]line1\nline2[[/a]]"
             ),
             "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\nline2",
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_span_blank_line_list_item_parity() {
+        assert_eq!(
+            render_wikidot(
+                "[[span_ class=\"s\"]]\n[[ol_]]\n[[li]]\ninner1\n\ninner2\n[[/li]]\n[[/ol]]\n[[/span]]"
+            ),
+            "<ol>\n<li><span class=\"s\">inner1<br />\n<br />\ninner2<br /></span></li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]][[span_]]a\n\nb[[/li]]\n[[/ul]]\ntail[[/span]]"
+            ),
+            "<ul>\n<li><span>a<br />\n<br />\nb</span></li>\n</ul><span>tail</span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul_]]\n[[li]][[span]]b\n\nc[[/li]]\n[[/ul]]\ntail[[/span]]"
+            ),
+            "<ul>\n<li><span>b<br />\n<br /></span>\n<p><span>c</span></p>\n</li>\n</ul><span>tail</span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[span_]]lead\n[[ul_]]\n[[li]]a[[/span]][[/li]]\n[[li]][[span]]b\n\nc[[/li]]\n[[/ul]]\ntail[[/span]]"
+            ),
+            "<p><span>lead</span></p><ul>\n<li><span>a</span></li>\n<li><span>b<br />\n<br /></span>\n<p><span>c</span></p>\n</li>\n</ul><span>tail</span>",
         );
     }
 }

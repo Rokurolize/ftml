@@ -1827,6 +1827,42 @@ fn replace_right_angle_quotes(
     std::mem::swap(text, buffer);
 }
 
+fn wikidot_url_protected_angle_end(text: &str, start: usize, end: usize) -> usize {
+    let mut trimmed = end;
+    let mut saw_gt = false;
+    while let Some(ch) = text[start..trimmed].chars().next_back() {
+        crate::work::record_work(1);
+        if ch == '>' {
+            saw_gt = true;
+            trimmed -= 1;
+        } else if matches!(
+            ch,
+            ',' | '*'
+                | '-'
+                | '}'
+                | '{'
+                | '.'
+                | ';'
+                | ':'
+                | '!'
+                | ')'
+                | ']'
+                | '^'
+                | '`'
+                | '|'
+                | '#'
+                | '\u{1b}'
+                | '\u{7f}'
+        ) || (!ch.is_ascii() && !ch.is_whitespace())
+        {
+            trimmed -= ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if saw_gt { trimmed } else { end }
+}
+
 fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
     let mut ranges = LiteralRegionIndex::for_typography(text).ranges().to_vec();
     ranges.extend(wikidot_inline_math_ranges(text));
@@ -1838,11 +1874,8 @@ fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<
     for token in tokens {
         crate::work::record_work(1);
         if matches!(token.token, Token::Url | Token::UrlStar) {
-            let mut end = token.span.end;
-            while end > token.span.start && text.as_bytes()[end - 1] == b'>' {
-                crate::work::record_work(1);
-                end -= 1;
-            }
+            let end =
+                wikidot_url_protected_angle_end(text, token.span.start, token.span.end);
             ranges.push(token.span.start..end);
         }
     }
@@ -2841,5 +2874,39 @@ fn wikidot_unclosed_code_html_and_math_do_not_suppress_quotes_or_guillemets() {
     assert!(
         unclosed_code_then_math.contains("&#8220;c&#8221;"),
         "{unclosed_code_then_math}"
+    );
+}
+
+#[test]
+fn wikidot_url_trailing_guillemet_before_format_closer() {
+    let render_wikidot = |source: &str| {
+        use crate::render::Render;
+        let mut text = source.to_string();
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokens = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body
+    };
+    let mono = render_wikidot("{{https://example.com/u>>}}");
+    assert_eq!(
+        mono,
+        "<p><tt><a href=\"https://example.com/u\">https://example.com/u</a>&#187;</tt></p>"
+    );
+    let dot = render_wikidot("https://example.com/u>>.");
+    assert_eq!(
+        dot,
+        "<p><a href=\"https://example.com/u\">https://example.com/u</a>&#187;.</p>"
+    );
+    let inner_lt = render_wikidot("{{https://example.com/<<u>>}}");
+    assert!(
+        inner_lt.contains("<tt>") && inner_lt.contains("&#187;</tt>"),
+        "inner << stays protected while trailing >> converts: {inner_lt}"
     );
 }

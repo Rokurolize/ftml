@@ -3244,9 +3244,7 @@ fn wikidot_continued_literal_block_opener(text: &str) -> bool {
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/code]]"))
         })
     } else if name.eq_ignore_ascii_case("math") {
-        after
-            .lines()
-            .any(|l| l.trim().eq_ignore_ascii_case("[[/math]]"))
+        after.lines().any(wikidot_math_closer_line)
     } else {
         false
     }
@@ -3272,9 +3270,18 @@ fn wikidot_continued_math_opener_with_body(text: &str) -> bool {
     if marker[head_end + 2..].trim().is_empty() {
         return false;
     }
-    after
-        .lines()
-        .any(|line| line.trim().eq_ignore_ascii_case("[[/math]]"))
+    after.lines().any(wikidot_math_closer_line)
+}
+
+fn wikidot_math_closer_line(line: &str) -> bool {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    trimmed
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/math]]"))
+        && trimmed
+            .as_bytes()
+            .get(9)
+            .is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 fn wikidot_truncate_iframe_url_continuations(text: &mut String) {
@@ -3405,7 +3412,7 @@ fn wikidot_math_body_ranges(source: &str) -> Vec<Range<usize>> {
             None if wikidot_standalone_math_opener(marker) => {
                 open = Some(line_offset);
             }
-            Some(body_start) if marker.eq_ignore_ascii_case("[[/math]]") => {
+            Some(body_start) if wikidot_math_closer_line(line) => {
                 ranges.push(body_start..line_start);
                 open = None;
             }
@@ -4445,5 +4452,29 @@ fn wikidot_unclosed_comment_code_and_math_continuations_join() {
     assert_eq!(
         render("+ Head\\\n[[math]]\nuncl"),
         "<h1 id=\"toc0\"><span>Head[[math]]</span></h1><p>uncl</p>"
+    );
+}
+
+#[test]
+fn wikidot_continued_math_closer_with_trailing_text_stays_protected() {
+    let render = |source: &str| {
+        use crate::render::Render;
+        let mut text = source.to_string();
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokens = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        crate::render::html::HtmlRender
+            .render(&tree, &page_info, &settings)
+            .body
+    };
+    let html = render("a \\\n[[math e1]]\nx=1\n[[/math]] plain");
+    assert!(
+        html.contains("id=\"equation-1\"") && html.contains("<p>a</p>"),
+        "continued math with trailing text on closer should still form math block: {html}"
     );
 }

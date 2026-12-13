@@ -2643,6 +2643,7 @@ fn is_shed_char(c: char) -> bool {
             | '`'
             | '|'
             | '#'
+            | crate::preproc::typography::WIKIDOT_RIGHT_GUILLEMET_SENTINEL
     )
 }
 

@@ -1110,19 +1110,21 @@ fn parse_list_block_impl<'r, 't>(
             parser.full_text().inner(),
             opener_start,
         );
-    let (nested_explicit_scored_flags, has_crossed_collapsible) = if wikidot {
-        let body_slice = &parser.full_text().inner()[opener_start..list_end];
-        let inner_body = body_slice
-            .find("]]")
-            .map(|offset| &body_slice[offset + 2..])
-            .unwrap_or("");
-        (
-            wikidot_top_level_nested_list_scored_flags(inner_body),
-            wikidot_list_body_has_unclosed_collapsible(inner_body),
-        )
-    } else {
-        (Vec::new(), false)
-    };
+    let (nested_explicit_scored_flags, has_crossed_collapsible, top_li_leading_nl_flags) =
+        if wikidot {
+            let body_slice = &parser.full_text().inner()[opener_start..list_end];
+            let inner_body = body_slice
+                .find("]]")
+                .map(|offset| &body_slice[offset + 2..])
+                .unwrap_or("");
+            (
+                wikidot_top_level_nested_list_scored_flags(inner_body),
+                wikidot_list_body_has_unclosed_collapsible(inner_body),
+                wikidot_top_level_li_leading_nl_flags(inner_body),
+            )
+        } else {
+            (Vec::new(), false, Vec::new())
+        };
     let literal_item_options = LiteralListItemOptions {
         append_to_last: wikidot,
         outer_list_is_scored: flag_score,
@@ -2306,6 +2308,8 @@ fn parse_list_block_impl<'r, 't>(
         && wikidot_after_scored_close_has_blank_line_prose(
             parser.full_text().inner().get(list_end..).unwrap_or(""),
         );
+    let in_note_or_collapsible = parser.body_end_boundary_accepts("note")
+        || parser.body_end_boundary_accepts("collapsible");
     if wikidot
         && flag_score
         && !scored_trailing_space_blank
@@ -2314,8 +2318,6 @@ fn parse_list_block_impl<'r, 't>(
         && !scored_trailing_footnote_blank
         && !preserved_math_tail_paragraph
         && !loose_tail_merged
-        && !parser.body_end_boundary_accepts("note")
-        && !parser.body_end_boundary_accepts("collapsible")
         && !parser.in_wikidot_advanced_table_cell_body()
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_scored_span_body()
@@ -2327,12 +2329,27 @@ fn parse_list_block_impl<'r, 't>(
                 || wikidot_after_list_is_adjacent_blank_li_explicit_list(after_list)
         })
     {
+        let after_list = parser.full_text().inner().get(list_end..).unwrap_or("");
+        let root_pipe_tail_keep_para = !nested
+            && parser.body_end_boundaries_is_empty()
+            && (scored_trailing_blank_prose
+                || wikidot_after_scored_close_is_divalign_or_blank_list(after_list));
         let item_count = items.len();
-        for &idx in &partial_item_indices {
+        for (pos, &idx) in partial_item_indices.iter().enumerate() {
+            if in_note_or_collapsible
+                && top_li_leading_nl_flags.get(pos).copied().unwrap_or(false)
+            {
+                continue;
+            }
             if scored_trailing_blank_prose && idx + 1 < item_count {
                 continue;
             }
             if let Some(ListItem::Elements { elements, .. }) = items.get_mut(idx) {
+                if root_pipe_tail_keep_para
+                    && wikidot_li_has_simple_table_before_last_para(elements)
+                {
+                    continue;
+                }
                 unwrap_wikidot_scored_li_paragraphs(elements);
             }
         }
@@ -5730,6 +5747,94 @@ fn wikidot_nested_list_body_has_blank_li(body: &str) -> bool {
         pos = content_start + close_rel + 7;
     }
     false
+}
+
+#[inline(never)]
+fn wikidot_top_level_li_leading_nl_flags(source: &str) -> Vec<bool> {
+    let bytes = source.as_bytes();
+    let mut flags = Vec::new();
+    let mut list_depth = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = source[pos..].find("[[") {
+        let open = pos + rel;
+        if open + 4 >= bytes.len() {
+            break;
+        }
+        let mut cursor = open + 2;
+        let is_close = bytes.get(cursor) == Some(&b'/');
+        if is_close {
+            cursor += 1;
+        }
+        let name_start = cursor;
+        while bytes
+            .get(cursor)
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+        {
+            cursor += 1;
+        }
+        let raw_name = &source[name_start..cursor];
+        let base = raw_name.strip_suffix('_').unwrap_or(raw_name);
+        let Some(close_rel) = source[cursor..].find("]]") else {
+            break;
+        };
+        let tag_end = cursor + close_rel + 2;
+        if base.eq_ignore_ascii_case("ul") || base.eq_ignore_ascii_case("ol") {
+            if is_close {
+                list_depth = list_depth.saturating_sub(1);
+            } else {
+                list_depth += 1;
+            }
+        } else if !is_close && list_depth == 0 && base.eq_ignore_ascii_case("li") {
+            let after_tag = source[tag_end..].trim_start_matches([' ', '\t']);
+            flags.push(after_tag.starts_with('\n') || after_tag.starts_with("\r\n"));
+        }
+        pos = tag_end;
+    }
+    flags
+}
+
+#[inline(never)]
+fn wikidot_after_scored_close_is_divalign_or_blank_list(after: &str) -> bool {
+    let trimmed = after.trim_start_matches([' ', '\t']);
+    let Some(after_first_nl) = trimmed
+        .strip_prefix("\r\n")
+        .or_else(|| trimmed.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let line = after_first_nl.trim_start_matches([' ', '\t']);
+    if line.starts_with("[[=]]")
+        || line.starts_with("[[>]]")
+        || line.starts_with("[[<]]")
+        || line.starts_with("[[==]]")
+    {
+        return true;
+    }
+    let Some(after_blank) = line
+        .strip_prefix("\r\n")
+        .or_else(|| line.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    let next = after_blank.trim_start_matches([' ', '\t', '\r', '\n']);
+    let prefix = next.get(..4).unwrap_or("");
+    prefix.eq_ignore_ascii_case("[[ul") || prefix.eq_ignore_ascii_case("[[ol")
+}
+
+#[inline(never)]
+fn wikidot_li_has_simple_table_before_last_para(elements: &[Element<'_>]) -> bool {
+    let Some(Element::Container(last)) = elements.last() else {
+        return false;
+    };
+    if last.ctype() != ContainerType::Paragraph {
+        return false;
+    }
+    elements[..elements.len() - 1].iter().any(|el| {
+        matches!(
+            el,
+            Element::Table(table) if table.table_type == TableType::Simple
+        )
+    })
 }
 
 fn wikidot_top_level_nested_list_scored_flags(source: &str) -> Vec<(bool, bool)> {
@@ -13859,5 +13964,37 @@ Alpha
         for (id, source, expected) in cases {
             assert_eq!(render_wikidot(source), *expected, "case {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_scored_li_note_collapsible_and_root_pipe_tail_parity() {
+        let note_nonl = render_wikidot(
+            "[[note]]\n[[ol_]][[li]]head\n\n||a||b||\n\ntail[[/li]][[li]]i2[[/li]][[/ol]]\n[[/note]]",
+        );
+        assert!(
+            note_nonl.contains("</table>tail</li>"),
+            "note_nonl={note_nonl}"
+        );
+        assert!(!note_nonl.contains("<p>tail</p>"), "note_nonl={note_nonl}");
+
+        let note_nl = render_wikidot(
+            "[[note]]\n[[ol_]]\n[[li]]\nfirst\n\nsecond\n[[/li]]\n[[/ol]]\n[[/note]]",
+        );
+        assert!(note_nl.contains("<p>second<br /></p>"), "note_nl={note_nl}");
+
+        let root_divalign = render_wikidot(
+            "[[ul_]][[li]]head\n\n||a||b||\n\ntail[[/li]][[/ul]]\n[[>]]\nright\n[[/>]]",
+        );
+        assert!(
+            root_divalign.contains("</table>\n<p>tail</p>\n</li>"),
+            "root_divalign={root_divalign}"
+        );
+
+        let root_blank_para =
+            render_wikidot("[[ul_]][[li]]head\n\n||a||b||\n\ntail[[/li]][[/ul]]\n\npara");
+        assert!(
+            root_blank_para.contains("</table>\n<p>tail</p>\n</li>"),
+            "root_blank_para={root_blank_para}"
+        );
     }
 }

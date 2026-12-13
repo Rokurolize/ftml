@@ -2305,6 +2305,7 @@ struct WikidotNestedBlockLeadSplit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum WikidotScoredAnchorBlockKind {
     VoidBlockOnly,
+    VoidBlockBody,
     HeadingBody,
     TrailingBlankInline,
     ListBeforeBlockquoteInline,
@@ -2421,6 +2422,23 @@ fn wikidot_classify_scored_anchor_block_body(
     if is_wikidot_single_note_block_body(trimmed_end) {
         return Some(WikidotScoredAnchorBlockKind::VoidBlockOnly);
     }
+    if (opener_start == 0 || source.as_bytes().get(opener_start - 1) == Some(&b'\n'))
+        && !trimmed_end.is_empty()
+        && !trimmed_end.contains("\n\n")
+        && !trimmed_end.contains("[[")
+        && trimmed_end.split('\n').all(|line| {
+            let gt = line.bytes().take_while(|&b| b == b'>').count();
+            gt > 0 && line.as_bytes().get(gt) == Some(&b' ')
+        })
+    {
+        return Some(WikidotScoredAnchorBlockKind::VoidBlockOnly);
+    }
+    if trimmed_end.contains('\n')
+        && !trimmed_end.contains("\n\n")
+        && wikidot_is_void_block_mixed_body(trimmed_end)
+    {
+        return Some(WikidotScoredAnchorBlockKind::VoidBlockBody);
+    }
     let mut saw_heading = false;
     for line in trimmed_end.split('\n') {
         if line.is_empty() {
@@ -2443,6 +2461,33 @@ fn wikidot_classify_scored_anchor_block_body(
         }
     }
     saw_heading.then_some(WikidotScoredAnchorBlockKind::HeadingBody)
+}
+
+fn wikidot_is_void_block_mixed_body(trimmed_end: &str) -> bool {
+    let mut lines = trimmed_end.split('\n');
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    if !is_wikidot_void_block_line(first) {
+        return false;
+    }
+    for line in lines {
+        if line.is_empty() || is_wikidot_void_block_line(line) {
+            continue;
+        }
+        let ltrim = line.trim_start_matches([' ', '\t']);
+        if ltrim.starts_with('>')
+            || ltrim.starts_with("[[")
+            || ltrim.starts_with("||")
+            || ltrim.starts_with(": ")
+            || ltrim.starts_with("* ")
+            || ltrim.starts_with("# ")
+            || is_wikidot_heading_line(line)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_wikidot_single_note_block_body(body: &str) -> bool {
@@ -4561,6 +4606,15 @@ fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             }
             ok!(false; Elements::Multiple(out), errors)
         }
+        WikidotScoredAnchorBlockKind::VoidBlockBody => {
+            finish_wikidot_scored_anchor_void_block_body(
+                parser,
+                body_elements,
+                attributes,
+                target,
+                errors,
+            )
+        }
         WikidotScoredAnchorBlockKind::HeadingBody => {
             let first_is_heading = matches!(
                 body_elements.first(),
@@ -4678,6 +4732,97 @@ fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             unreachable!()
         }
     }
+}
+
+#[inline(never)]
+fn finish_wikidot_scored_anchor_void_block_body<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    body_elements: Vec<Element<'t>>,
+    attributes: AttributeMap<'t>,
+    target: Option<AnchorTarget>,
+    mut errors: Vec<ParseError>,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    let mut out = Vec::with_capacity(body_elements.len() + 3);
+    out.push(Element::Anchor {
+        elements: Vec::new(),
+        attributes,
+        target,
+    });
+    out.push(Element::Delayed(
+        crate::delayed::DelayedElement::typography_boundary(),
+    ));
+    let mut pending_inline: Vec<Element<'t>> = Vec::new();
+    for element in body_elements {
+        if matches!(element, Element::HorizontalRule | Element::ClearFloat(_)) {
+            while matches!(pending_inline.first(), Some(Element::LineBreak)) {
+                pending_inline.remove(0);
+            }
+            while matches!(pending_inline.last(), Some(Element::LineBreak)) {
+                pending_inline.pop();
+            }
+            if !pending_inline.is_empty() {
+                out.push(Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    std::mem::take(&mut pending_inline),
+                    AttributeMap::new(),
+                )));
+            }
+            out.push(element);
+        } else {
+            pending_inline.push(element);
+        }
+    }
+    while matches!(pending_inline.first(), Some(Element::LineBreak)) {
+        pending_inline.remove(0);
+    }
+    while matches!(pending_inline.last(), Some(Element::LineBreak)) {
+        pending_inline.pop();
+    }
+    parser.record_wikidot_a2_crossed_follower_bare(false);
+    if pending_inline.is_empty() {
+        if matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) && !wikidot_after_scored_anchor_is_block(parser)
+        {
+            parser.step()?;
+            parser.record_wikidot_crossed_ol_anchor_bare();
+        }
+    } else {
+        if matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) && !wikidot_after_scored_anchor_is_block(parser)
+        {
+            parser.step()?;
+            while !matches!(
+                parser.current().token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            ) {
+                let before = parser.current().span.start;
+                let (tail_elems, mut tail_errs, tail_safe) =
+                    crate::parsing::consume::consume(parser)?.into();
+                errors.append(&mut tail_errs);
+                if !tail_safe {
+                    pending_inline.extend(tail_elems);
+                    break;
+                }
+                pending_inline.extend(tail_elems);
+                if parser.current().span.start <= before {
+                    break;
+                }
+            }
+        }
+        out.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            pending_inline,
+            AttributeMap::new(),
+        )));
+    }
+    ok!(false; Elements::Multiple(out), errors)
 }
 
 fn trim_trailing_separator(elements: &mut Vec<Element<'_>>) {
@@ -7158,6 +7303,31 @@ mod tests {
                 "rc309_11_unscored_anchor_nested_scored_inline_tail_before_blank",
                 "[[a href=\"#1\"]]\n[[a_ href=\"#2\"]]in[[/a]]\ntail\n[[/a]]\n\nbar",
                 "<p><a href=\"#1\"></a><a href=\"#2\">in</a><br />\ntailbar</p>",
+            ),
+            (
+                "rc312_11_scored_anchor_hr_mid_clearfloat_after",
+                "before\n[[a_ href=\"https://example.com\"]]\n----\nmid\n~~~~\n[[/a]]\n\nafter",
+                "before<a href=\"https://example.com\"></a><hr><p>mid</p><div style=\"clear:both; height: 0px; font-size: 1px\"></div>after",
+            ),
+            (
+                "rc312_12_scored_anchor_hr_mid_joins_after",
+                "before\n[[a_ href=\"https://example.com\"]]\n----\nmid\n[[/a]]\n\nafter",
+                "before<a href=\"https://example.com\"></a><hr><p>midafter</p>",
+            ),
+            (
+                "rc312_13_scored_anchor_clearfloat_mid_hr_after",
+                "before\n[[a_ href=\"https://example.com\"]]\n~~~~\nmid\n----\n[[/a]]\n\nafter",
+                "before<a href=\"https://example.com\"></a><div style=\"clear:both; height: 0px; font-size: 1px\"></div><p>mid</p><hr>after",
+            ),
+            (
+                "rc312_14_scored_anchor_start_hr_mid_clearfloat_after",
+                "[[a_ href=\"https://example.com\"]]\n----\nmid\n~~~~\n[[/a]]\n\nafter",
+                "<a href=\"https://example.com\"></a><hr><p>mid</p><div style=\"clear:both; height: 0px; font-size: 1px\"></div>after",
+            ),
+            (
+                "rc312_15_scored_anchor_line_start_blockquote_after",
+                "before\n[[a_ href=\"https://example.com\"]]\n> quoted\n[[/a]]\n\nafter",
+                "before<a href=\"https://example.com\"></a><blockquote><p>quoted</p></blockquote>\nafter",
             ),
         ];
         for &(name, input, expected) in cases {

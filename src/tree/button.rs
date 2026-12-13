@@ -148,27 +148,49 @@ pub(crate) fn is_safe_standalone_button_style(style: &str) -> bool {
         if value.is_empty() {
             return false;
         }
-        let valid = if property.eq_ignore_ascii_case("background-image") {
-            safe_http_background(value)
-        } else if property.eq_ignore_ascii_case("background-repeat") {
-            value
+        let property_lower = property.to_ascii_lowercase();
+        let valid = match property_lower.as_str() {
+            "background-image" => safe_http_background(value),
+            "background-repeat" => value
                 .bytes()
-                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
-        } else if property.eq_ignore_ascii_case("background-position")
-            || property.eq_ignore_ascii_case("padding-right")
-            || property.eq_ignore_ascii_case("width")
-        {
-            safe_numeric_css(value)
-        } else if property.eq_ignore_ascii_case("color") {
-            value.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(
-                        byte,
-                        b' ' | b'#' | b'(' | b')' | b',' | b'.' | b'%' | b'+' | b'-'
-                    )
-            })
-        } else {
-            false
+                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-'),
+            "background-position"
+            | "padding"
+            | "padding-left"
+            | "padding-right"
+            | "padding-top"
+            | "padding-bottom"
+            | "margin"
+            | "margin-left"
+            | "margin-right"
+            | "margin-top"
+            | "margin-bottom"
+            | "width"
+            | "min-width"
+            | "max-width"
+            | "height"
+            | "min-height"
+            | "max-height"
+            | "line-height"
+            | "font-size"
+            | "border-radius"
+            | "border-width"
+            | "letter-spacing"
+            | "opacity"
+            | "z-index"
+            | "top"
+            | "right"
+            | "bottom"
+            | "left" => safe_numeric_css(value),
+            "font-weight" | "font-style" | "text-decoration" | "text-align"
+            | "text-transform" | "white-space" | "display" | "float" | "clear"
+            | "vertical-align" | "visibility" | "overflow" | "cursor" | "position"
+            | "box-sizing" => safe_keyword_css(value),
+            "color" | "background-color" | "border-color" | "border" | "border-top"
+            | "border-right" | "border-bottom" | "border-left" | "outline"
+            | "font-family" | "box-shadow" | "text-shadow" => safe_value_css(value),
+            "background" => safe_value_css(value) || safe_http_background(value),
+            _ => false,
         };
         if !valid {
             return false;
@@ -193,6 +215,23 @@ fn safe_numeric_css(value: &str) -> bool {
     })
 }
 
+fn safe_keyword_css(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'-'))
+}
+
+fn safe_value_css(value: &str) -> bool {
+    !value.to_ascii_lowercase().contains("url(")
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b' ' | b'#' | b'(' | b')' | b',' | b'.' | b'%' | b'+' | b'-' | b'/'
+                )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +250,23 @@ mod tests {
             "color:expression(alert(1))"
         ));
         assert!(!is_safe_standalone_button_style("behavior:url(x.htc)"));
+        assert!(is_safe_standalone_button_style(
+            "color:red; font-weight:bold;"
+        ));
+        assert!(is_safe_standalone_button_style(
+            "background-color: #f0f0f0; padding: 4px 8px; margin: 2px; border: 1px solid #ccc; border-radius: 3px; font-size: 90%; display: inline-block; text-decoration: none"
+        ));
+        assert!(is_safe_standalone_button_style(
+            "font-family: Arial, sans-serif; line-height: 1.5; height: 24px"
+        ));
+        assert!(!is_safe_standalone_button_style(
+            "background:url(data:text/html,foo)"
+        ));
+        assert!(!is_safe_standalone_button_style(
+            "background:url(relative.png)"
+        ));
+        assert!(!is_safe_standalone_button_style(
+            "-moz-binding:url(http://evil/x.xml#y)"
+        ));
     }
 }

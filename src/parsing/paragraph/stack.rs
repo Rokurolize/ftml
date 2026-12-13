@@ -1769,7 +1769,23 @@ impl<'t> ParagraphStack<'t> {
         if !matches!(self.current.last(), Some(Element::LineBreak)) {
             self.current.push(Element::LineBreak);
         }
-        self.current_run.unwrapped = true;
+        if !Self::wikidot_current_is_bibcite_only(&self.current) {
+            self.current_run.unwrapped = true;
+        }
+    }
+
+    fn wikidot_current_is_bibcite_only(elements: &[Element<'_>]) -> bool {
+        let mut saw_bibcite = false;
+        for element in elements {
+            match element {
+                Element::BibliographyCite { .. } => saw_bibcite = true,
+                Element::LineBreak | Element::LineBreaks(_) => {}
+                Element::Text(text) if text.trim().is_empty() => {}
+                Element::Delayed(delayed) if delayed.is_suppression_seam() => {}
+                _ => return false,
+            }
+        }
+        saw_bibcite
     }
 
     #[inline]

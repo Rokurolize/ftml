@@ -98,12 +98,16 @@ fn try_consume_fn<'r, 't>(
     if parser.settings().layout.legacy() && !quoted_list_continuation {
         strip_outcome = strip_same_depth_quote_prefix(parser)?;
         let stripped_quote = strip_outcome == QuotePrefixStrip::Stripped;
-        let quote_kept_sol = matches!(
-            strip_outcome,
-            QuotePrefixStrip::ReachedEnd
-                | QuotePrefixStrip::BeforeUnwrappedPreBreak
-                | QuotePrefixStrip::BeforeClearFloat
-        );
+        let exited_quote = parser.native_blockquote_depth().is_some()
+            && strip_outcome == QuotePrefixStrip::None
+            && parser.current().token != Token::Quote;
+        let quote_kept_sol = exited_quote
+            || matches!(
+                strip_outcome,
+                QuotePrefixStrip::ReachedEnd
+                    | QuotePrefixStrip::BeforeUnwrappedPreBreak
+                    | QuotePrefixStrip::BeforeClearFloat
+            );
         let line_start = parser.source_line_start_at(parser.current().span.start);
         if !paragraph_break {
             parser.mark_wikidot_break_join_head(line_start);
@@ -339,7 +343,7 @@ fn wikidot_heading_owns_underscore(parser: &Parser<'_, '_>) -> bool {
     let (_, prefix) =
         crate::preproc::quote_depth_and_body(&source[line_start..underscore]);
     let pluses = prefix.bytes().take_while(|byte| *byte == b'+').count();
-    if pluses == 0 {
+    if !(1..=6).contains(&pluses) {
         return false;
     }
     let suffix = &prefix[pluses..];
@@ -801,6 +805,38 @@ mod tests {
         assert_eq!(
             render("> alpha _\n>\t+ Heading"),
             "<blockquote><p>alpha<br />\n+ Heading</p></blockquote>",
+        );
+    }
+
+    #[test]
+    fn wikidot_seven_plus_lines_do_not_own_underscore_and_quote_exit_keeps_sol() {
+        assert_eq!(
+            render("+++++++ x _\nhello"),
+            "<p>+++++++ x<br />\nhello</p>",
+        );
+        assert_eq!(
+            render("+++++++* x _\nhello"),
+            "<p>+++++++* x<br />\nhello</p>",
+        );
+        assert_eq!(
+            render("+++++++ x _\n: k : v"),
+            "<p>+++++++ x<br />\n: k : v</p>",
+        );
+        assert_eq!(
+            render("> x _\n: k : v"),
+            "<blockquote>x<br />\n<br /></blockquote><dl>\n<dt>k</dt>\n<dd>v</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render("> x _\n|| a ||"),
+            "<blockquote>x<br />\n<br /></blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("> x _\n* item"),
+            "<blockquote>x<br />\n<br /></blockquote><ul>\n<li>item</li>\n</ul>",
+        );
+        assert_eq!(
+            render("> x _\n# item"),
+            "<blockquote>x<br />\n<br /></blockquote><ol>\n<li>item</li>\n</ol>",
         );
     }
 }

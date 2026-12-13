@@ -97,6 +97,34 @@ fn wikidot_control_only_marker_line(source: &str, marker_start: usize) -> bool {
         })
 }
 
+fn trim_leading_inline_spaces(run: &mut Vec<Element<'_>>) {
+    while let Some(Element::Text(text)) = run.first_mut() {
+        let trimmed = text.trim_start_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            run.remove(0);
+        } else {
+            if trimmed.len() != text.len() {
+                *text = std::borrow::Cow::Owned(trimmed.to_owned());
+            }
+            break;
+        }
+    }
+}
+
+fn trim_trailing_inline_spaces(run: &mut Vec<Element<'_>>) {
+    while let Some(Element::Text(text)) = run.last_mut() {
+        let trimmed = text.trim_end_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            run.pop();
+        } else {
+            if trimmed.len() != text.len() {
+                *text = std::borrow::Cow::Owned(trimmed.to_owned());
+            }
+            break;
+        }
+    }
+}
+
 fn split_wikidot_list_aligned_images(elements: &mut [Element<'_>]) {
     for element in elements {
         let Element::List { items, .. } = element else {
@@ -131,40 +159,33 @@ fn split_wikidot_list_aligned_images(elements: &mut [Element<'_>]) {
                     }
                 ) {
                     if !seen_aligned {
-                        while let Some(Element::Text(text)) = run.last_mut() {
-                            let trimmed = text.trim_end_matches([' ', '\t']);
-                            if trimmed.is_empty() {
-                                run.pop();
-                            } else {
-                                if trimmed.len() != text.len() {
-                                    *text = std::borrow::Cow::Owned(trimmed.to_owned());
-                                }
-                                break;
-                            }
-                        }
+                        trim_trailing_inline_spaces(&mut run);
                         out.append(&mut run);
                     } else {
+                        // Intermediate text between two aligned/floated images in a
+                        // native list item becomes its own paragraph (<p>mid</p>).
                         flush_aligned_image_paragraph(&mut run, &mut out);
                     }
                     out.push(el);
                     seen_aligned = true;
                 } else if matches!(el, Element::List { .. }) {
                     if seen_aligned {
-                        flush_aligned_image_paragraph(&mut run, &mut out);
-                    } else {
-                        out.append(&mut run);
+                        trim_leading_inline_spaces(&mut run);
                     }
+                    out.append(&mut run);
                     out.push(el);
                     seen_aligned = false;
                 } else {
                     run.push(el);
                 }
             }
+            // REFCORR263 (#717): trailing text after an aligned/floated image at
+            // the end of a native list item stays bare inside <li> rather than
+            // wrapping in <p>...</p>.
             if seen_aligned {
-                flush_aligned_image_paragraph(&mut run, &mut out);
-            } else {
-                out.append(&mut run);
+                trim_leading_inline_spaces(&mut run);
             }
+            out.append(&mut run);
             *elements = out;
         }
     }
@@ -174,17 +195,8 @@ fn flush_aligned_image_paragraph<'t>(
     run: &mut Vec<Element<'t>>,
     out: &mut Vec<Element<'t>>,
 ) {
-    while let Some(Element::Text(text)) = run.first_mut() {
-        let trimmed = text.trim_start_matches([' ', '\t']);
-        if trimmed.is_empty() {
-            run.remove(0);
-        } else {
-            if trimmed.len() != text.len() {
-                *text = std::borrow::Cow::Owned(trimmed.to_owned());
-            }
-            break;
-        }
-    }
+    trim_leading_inline_spaces(run);
+    trim_trailing_inline_spaces(run);
     if run.is_empty() {
         return;
     }
@@ -3117,10 +3129,15 @@ mod tests {
             let item =
                 render(&format!("* item [[{head} https://example.com/a.png]] text"));
             assert!(item.contains("<li>item\n<div "), "{head}: {item}");
-            assert!(
-                item.contains("</div>\n<p>text</p>\n</li>"),
-                "{head}: {item}"
-            );
+            assert!(item.contains("</div>\ntext</li>"), "{head}: {item}");
+            assert!(!item.contains("<p>text</p>"), "{head}: {item}");
+
+            let two = render(&format!(
+                "* [[{head} https://example.com/a.png]] mid [[f>image https://example.com/b.png]] end"
+            ));
+            assert!(two.contains("<li>\n<div "), "{head}: {two}");
+            assert!(two.contains("</div>\n<p>mid</p>\n<div "), "{head}: {two}");
+            assert!(two.contains("</div>\nend</li>"), "{head}: {two}");
         }
     }
 

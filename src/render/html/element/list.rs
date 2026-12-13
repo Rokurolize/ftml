@@ -137,6 +137,8 @@ pub fn render_list(
                     }
                     li.inner(|ctx| {
                         let mut index = 0;
+                        let mut prev_was_aligned_image = false;
+                        let mut prev_was_paragraph = false;
                         while index < elements.len() {
                             if ctx.layout().legacy()
                                 && render_scope_math_pair(ctx, elements, index)
@@ -177,14 +179,20 @@ pub fn render_list(
                                 }
                             );
                             if ctx.layout().legacy()
-                                && (nested_list || paragraph || (aligned_image && index > 0))
+                                && (nested_list
+                                    || (paragraph && !prev_was_aligned_image)
+                                    || (aligned_image && !prev_was_paragraph))
                             {
                                 ctx.push_raw('\n');
                             }
                             render_element(ctx, element);
-                            if ctx.layout().legacy() && (nested_list || paragraph) {
+                            if ctx.layout().legacy()
+                                && (nested_list || paragraph || (aligned_image && !is_last))
+                            {
                                 ctx.push_raw('\n');
                             }
+                            prev_was_aligned_image = aligned_image;
+                            prev_was_paragraph = paragraph;
                             index += 1;
                         }
                     });

@@ -178,6 +178,8 @@ where
         && attribute_owner == AdvancedTableElement::Cell;
     let body = {
         let prev_in_cell_body = parser.in_wikidot_advanced_table_cell_body();
+        let _cell_depth_guard =
+            advanced_cell_body.then(WikidotTableCellDepthGuard::enter);
         if advanced_cell_body {
             parser.set_in_wikidot_advanced_table_cell_body(true);
             parser.arm_wikidot_advanced_cell_paragraph();
@@ -746,6 +748,77 @@ fn strip_ascii_suffix_ignore_case<'a>(source: &'a str, suffix: &str) -> Option<&
     }
 }
 
+std::thread_local! {
+    static WIKIDOT_TABLE_CELL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct WikidotTableCellDepthGuard;
+
+impl WikidotTableCellDepthGuard {
+    fn enter() -> Self {
+        WIKIDOT_TABLE_CELL_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+
+impl Drop for WikidotTableCellDepthGuard {
+    fn drop(&mut self) {
+        WIKIDOT_TABLE_CELL_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+fn wikidot_table_cell_depth() -> usize {
+    WIKIDOT_TABLE_CELL_DEPTH.with(std::cell::Cell::get)
+}
+
+fn count_ascii_ignore_case(haystack: &str, needle: &str) -> usize {
+    let hay = haystack.as_bytes();
+    let ned = needle.as_bytes();
+    if ned.is_empty() || ned.len() > hay.len() {
+        return 0;
+    }
+    let mut count = 0usize;
+    let mut idx = 0usize;
+    while idx + ned.len() <= hay.len() {
+        if hay[idx..idx + ned.len()].eq_ignore_ascii_case(ned) {
+            count += 1;
+            idx += ned.len();
+        } else {
+            idx += 1;
+        }
+    }
+    count
+}
+
+fn has_enclosing_table_closers_after(
+    full_text: &str,
+    after_pos: usize,
+    cell_depth: usize,
+) -> bool {
+    if cell_depth == 0 {
+        return true;
+    }
+    let Some(tail) = full_text.get(after_pos..) else {
+        return false;
+    };
+    if count_ascii_ignore_case(tail, "[[/table]]") < cell_depth {
+        return false;
+    }
+    let Some(cell_close) = find_ascii_ignore_case(tail, "[[/cell]]")
+        .into_iter()
+        .chain(find_ascii_ignore_case(tail, "[[/hcell]]"))
+        .min()
+    else {
+        return false;
+    };
+    if has_table_structure_opener(&tail[..cell_close]) {
+        return false;
+    }
+    let after_cell = &tail[cell_close..];
+    find_ascii_ignore_case(after_cell, "[[/row]]").is_some()
+        && find_ascii_ignore_case(after_cell, "[[/table]]").is_some()
+}
+
 fn find_ascii_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
     let hay = haystack.as_bytes();
     let ned = needle.as_bytes();
@@ -1153,13 +1226,19 @@ fn extract_table_rows<'r, 't>(
                         );
                     } else if let Some(gap) = gap_source
                         && parser.in_wikidot_advanced_table_cell_body()
-                        && row_spans.iter().any(|(start, end)| {
+                        && (row_spans.iter().any(|(start, end)| {
                             parser
                                 .full_text()
                                 .inner()
                                 .get(*start..*end)
                                 .is_some_and(has_literal_table_opener)
-                        })
+                        }) || table_source_span.is_some_and(|(_, table_end)| {
+                            has_enclosing_table_closers_after(
+                                parser.full_text().inner(),
+                                table_end,
+                                wikidot_table_cell_depth(),
+                            )
+                        }))
                         && let Some((pre_gap, post_tail)) =
                             split_nested_failed_table_trailing_gap(gap)
                     {
@@ -2786,13 +2865,12 @@ fn parse_table_inner<'r, 't>(
         .unwrap_or_default();
     if legacy && let Some((_, last_end)) = row_spans.last().copied() {
         let full_text = parser.full_text().inner();
-        let can_recover_nested_failed_table = !parser
-            .in_wikidot_advanced_table_cell_body()
-            || row_spans.iter().any(|(start, end)| {
-                full_text
-                    .get(*start..*end)
-                    .is_some_and(has_literal_table_opener)
-            });
+        let cell_depth = wikidot_table_cell_depth();
+        let row_has_literal_table = row_spans.iter().any(|(start, end)| {
+            full_text
+                .get(*start..*end)
+                .is_some_and(has_literal_table_opener)
+        });
         let pre_close_gap_non_empty = full_text
             .get(last_end..source_end)
             .map(|slice| {
@@ -2800,10 +2878,16 @@ fn parse_table_inner<'r, 't>(
                     .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
             })
             .is_some_and(|gap| !gap.is_empty());
-        if can_recover_nested_failed_table
-            && pre_close_gap_non_empty
+        if pre_close_gap_non_empty
             && let Some(outer_close_end) =
                 match_outer_nested_failed_table_close_end(full_text, source_end)
+            && (!parser.in_wikidot_advanced_table_cell_body()
+                || row_has_literal_table
+                || has_enclosing_table_closers_after(
+                    full_text,
+                    outer_close_end,
+                    cell_depth,
+                ))
         {
             while parser.current().span.start < outer_close_end
                 && parser.current().token != Token::InputEnd
@@ -4045,6 +4129,7 @@ fn parse_cell<'r, 't>(
                 );
                 restore_nested_table_cell_seams(&mut elements, body_source);
             }
+            relocate_nested_failed_table_cell_residual(&mut elements);
         }
     }
 
@@ -4367,6 +4452,52 @@ fn restore_nested_table_cell_seams<'t>(
     {
         elements.push(make_break_only_paragraph());
     }
+}
+
+/// REFCORR269 (#741): when a nested failed table inside a cell ejected a
+/// trailing `[[/cell]][[/row]]` / `[[/hcell]][[/row]]` residual immediately
+/// after `Element::Table` and the cell continues with further content (e.g.
+/// `after`), move that residual to the end of the cell after `<br />` and
+/// unwrap the trailing paragraph so live Wikidot's bare-tail layout matches.
+fn relocate_nested_failed_table_cell_residual<'t>(elements: &mut Vec<Element<'t>>) {
+    let Some(res_idx) = elements.windows(2).position(|pair| {
+        matches!(&pair[0], Element::Table(_))
+            && matches!(&pair[1], Element::Text(text) if {
+                let trimmed = text.trim_matches(['\n', '\r', ' ', '\t']);
+                trimmed.eq_ignore_ascii_case("[[/cell]][[/row]]")
+                    || trimmed.eq_ignore_ascii_case("[[/hcell]][[/row]]")
+            })
+    }) else {
+        return;
+    };
+    let residual_pos = res_idx + 1;
+    if residual_pos + 1 >= elements.len() {
+        return;
+    }
+    let Element::Text(residual_raw) = elements.remove(residual_pos) else {
+        return;
+    };
+    let residual = residual_raw
+        .trim_matches(['\n', '\r', ' ', '\t'])
+        .to_owned();
+    let tail: Vec<Element<'t>> = elements.drain(residual_pos..).collect();
+    elements.push(Element::Text(Cow::Borrowed("\n")));
+    for (idx, item) in tail.into_iter().enumerate() {
+        if idx > 0 {
+            elements.push(Element::LineBreak);
+        }
+        match item {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                let children: Vec<Element<'t>> = container.into();
+                elements.extend(children);
+            }
+            other => elements.push(other),
+        }
+    }
+    elements.push(Element::LineBreak);
+    elements.push(Element::Text(Cow::Owned(residual)));
 }
 
 fn strip_cell_paragraph_boundaries(elements: &mut Vec<Element<'_>>) {
@@ -5022,6 +5153,63 @@ mod tests {
                 "[[table]][[row]][[cell]]\n[[table]][[row]][[cell]]\n[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]\n[[/cell]][[/row]][[/table]]\n[[/cell]][[/row]][[/table]]",
             ),
             "<table>\n<tr>\n<td>stray[[/table]]\n<table>\n<tr>\n<td>[[table]][[row]][[cell]]inner</td>\n</tr>\n</table>\n[[/cell]][[/row]]</td>\n</tr>\n</table>"
+        );
+    }
+
+    #[test]
+    fn wikidot_nested_failed_table_with_extra_outer_closers_refcorr269() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        // rc269-01: rejected [[table_]] prefix + inner [[table]]...stray[[/table]] + two outer closers
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]]\n[[table_]][[row_]][[cell_]]\n[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]\n[[/cell]][[/row]][[/table]]\n[[/cell]][[/row]][[/table]]",
+            ),
+            "<table>\n<tr>\n<td><p>[[table_]][[row_]][[cell_]]</p>\nstray[[/table]]\n<table>\n<tr>\n<td>inner</td>\n</tr>\n</table>\n[[/cell]][[/row]]</td>\n</tr>\n</table>"
+        );
+
+        // rc269-03: hcell variant
+        assert_eq!(
+            render(
+                "[[table]][[row]][[hcell]]\n[[table_]][[row_]][[hcell_]]\n[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]\n[[/hcell]][[/row]][[/table]]\n[[/hcell]][[/row]][[/table]]",
+            ),
+            "<table>\n<tr>\n<th><p>[[table_]][[row_]][[hcell_]]</p>\nstray[[/table]]\n<table>\n<tr>\n<td>inner</td>\n</tr>\n</table>\n[[/hcell]][[/row]]</th>\n</tr>\n</table>"
+        );
+
+        // rc269-04: plain paragraphs before inner [[table]] without [[table_]] prefix
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]]\nbefore\n\nafter\n[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]\n[[/cell]][[/row]][[/table]]\n[[/cell]][[/row]][[/table]]",
+            ),
+            "<table>\n<tr>\n<td><p>before</p><p>after</p>\nstray[[/table]]\n<table>\n<tr>\n<td>inner</td>\n</tr>\n</table>\n[[/cell]][[/row]]</td>\n</tr>\n</table>"
+        );
+
+        // rc269-05: outer table has a second row after the inner recovery
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]]\n[[table_]][[row_]][[cell_]]\n[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]\n[[/cell]][[/row]][[/table]]\n[[/cell]][[/row]][[row]][[cell]]row2[[/cell]][[/row]][[/table]]",
+            ),
+            "<table>\n<tr>\n<td><p>[[table_]][[row_]][[cell_]]</p>\nstray[[/table]]\n<table>\n<tr>\n<td>inner</td>\n</tr>\n</table>\n[[/cell]][[/row]]</td>\n</tr>\n<tr>\n<td>row2</td>\n</tr>\n</table>"
+        );
+
+        // rc269-06: trailing text after inner [[table]] relocates [[/cell]][[/row]] to cell end
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]]\n[[table_]][[row_]][[cell_]]\n[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]\n[[/cell]][[/row]][[/table]]\n\nafter\n[[/cell]][[/row]][[/table]]",
+            ),
+            "<table>\n<tr>\n<td><p>[[table_]][[row_]][[cell_]]</p>\nstray[[/table]]\n<table>\n<tr>\n<td>inner</td>\n</tr>\n</table>\nafter<br />\n[[/cell]][[/row]]</td>\n</tr>\n</table>"
         );
     }
 

@@ -2078,7 +2078,7 @@ fn advance_wikidot_quoted_list_continuation<'r, 't>(
 /// literal, not a new list item. `absorb_lead` additionally joins a line that
 /// opens with a paired scored alias opener (its own rule eats the break in
 /// front of it); afterwards the closer-side loop takes over.
-fn absorb_wikidot_scored_alias_line<'r, 't>(
+pub(crate) fn absorb_wikidot_scored_alias_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     elements: &mut Vec<Element<'t>>,
     errors: &mut Vec<ParseError>,
@@ -2096,23 +2096,42 @@ where
         let lead = absorb_lead && first;
         let forced = force_first && first;
         first = false;
-        if !lead
-            && !forced
-            && !ParagraphStack::wikidot_run_ends_with_scored_alias(elements)
+        let prev_ends_scored =
+            ParagraphStack::wikidot_run_ends_with_scored_alias(elements);
+        if parser.current().token == Token::InputEnd {
+            break;
+        }
+        if !lead && !forced && !prev_ends_scored {
+            let mut probe = parser.clone();
+            probe.clear_start_of_line();
+            while probe.current().token == Token::Whitespace {
+                probe.step()?;
+            }
+            if !crate::parsing::paragraph::wikidot_scored_alias_open_here(&probe) {
+                break;
+            }
+        }
+        if !lead && !forced && prev_ends_scored && parser.current().token == Token::Quote
         {
             break;
         }
-        if parser.current().token == Token::InputEnd {
-            break;
+        if lead {
+            let mut probe = parser.clone();
+            probe.clear_start_of_line();
+            while probe.current().token == Token::Whitespace {
+                probe.step()?;
+            }
+            if probe.current().token == Token::InputEnd
+                || !crate::parsing::paragraph::wikidot_scored_alias_open_here(&probe)
+            {
+                break;
+            }
         }
         parser.clear_start_of_line();
         while parser.current().token == Token::Whitespace {
             parser.step()?;
         }
         if parser.current().token == Token::InputEnd {
-            break;
-        }
-        if lead && !crate::parsing::paragraph::wikidot_scored_alias_open_here(parser) {
             break;
         }
         let close_conditions = [

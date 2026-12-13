@@ -4348,15 +4348,12 @@ fn wikidot_list_scored_inline_unwraps_blockquote(
         return false;
     }
     let before_open = before_nl[..open_pos].trim_end_matches(['\r', '\n']);
-    let list_line = before_open.rsplit('\n').next().unwrap_or(before_open);
-    let trimmed = list_line.trim_start_matches([' ', '\t']);
-    // REFCORR212 (#508): a scored `[[span_]]...[[/span]]` ending a `: term : def`
-    // Deflist line before `\n+> ` also collapses its trailing break into the
-    // blockquote opener on live Wikidot so libtidy prunes `<blockquote>`.
-    if open_prefix == "[[span_"
-        && trimmed.starts_with(": ")
-        && trimmed[2..].contains(" :")
-    {
+    wikidot_prefix_joins_list_or_deflist(before_open)
+}
+
+fn wikidot_line_starts_list_or_deflist(line: &str) -> bool {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    if trimmed.starts_with(": ") {
         return true;
     }
     let markers = trimmed
@@ -4364,6 +4361,85 @@ fn wikidot_list_scored_inline_unwraps_blockquote(
         .take_while(|byte| matches!(byte, b'*' | b'#'))
         .count();
     markers > 0 && trimmed.as_bytes().get(markers) == Some(&b' ')
+}
+
+// REFCORR283 (#802): check whether the line ending at `before_open` is a native
+// List (`*`/`#`) or Deflist (`: `) line, or joins onto one across intervening
+// scored `[[span_...]]...[[/span]]` blocks (which eat 1-2 adjacent newlines).
+fn wikidot_prefix_joins_list_or_deflist(before_open: &str) -> bool {
+    let list_line = before_open.rsplit('\n').next().unwrap_or(before_open);
+    if wikidot_line_starts_list_or_deflist(list_line) {
+        return true;
+    }
+    if !before_open.to_ascii_lowercase().contains("[[span_") {
+        return false;
+    }
+    let joined = strip_wikidot_scored_span_bridges(before_open);
+    let effective_line = joined.rsplit('\n').next().unwrap_or(&joined);
+    wikidot_line_starts_list_or_deflist(effective_line)
+}
+
+fn strip_wikidot_scored_span_bridges(source: &str) -> String {
+    let lower = source.to_ascii_lowercase();
+    let bytes = source.as_bytes();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("[[span_") {
+        let open = pos + rel;
+        let after_tag = open + "[[span_".len();
+        let Some(head_rel) = lower[after_tag..].find("]]") else {
+            break;
+        };
+        // Valid `[[span_]]` or `[[span_ ...]]` head (no extra identifier chars right after `_`).
+        if !matches!(
+            bytes.get(after_tag),
+            Some(b']' | b' ' | b'\t' | b'\r' | b'\n')
+        ) {
+            pos = after_tag;
+            continue;
+        }
+        let body_start = after_tag + head_rel + 2;
+        let Some(close_rel) = lower[body_start..].find("[[/span]]") else {
+            break;
+        };
+        let close_end = body_start + close_rel + "[[/span]]".len();
+
+        let mut span_start = open;
+        let mut lead_nls = 0usize;
+        while span_start > 0 && bytes[span_start - 1] == b'\n' && lead_nls < 2 {
+            span_start -= 1;
+            lead_nls += 1;
+        }
+        let mut span_end = close_end;
+        let mut trail_nls = 0usize;
+        while span_end < bytes.len() && bytes[span_end] == b'\n' && trail_nls < 2 {
+            span_end += 1;
+            trail_nls += 1;
+        }
+        if let Some(last) = ranges.last_mut()
+            && span_start <= last.1
+        {
+            last.1 = last.1.max(span_end);
+        } else {
+            ranges.push((span_start, span_end));
+        }
+        pos = close_end;
+    }
+    if ranges.is_empty() {
+        return source.to_owned();
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut cursor = 0usize;
+    for (start, end) in ranges {
+        if start > cursor {
+            out.push_str(&source[cursor..start]);
+        }
+        cursor = end;
+    }
+    if cursor < source.len() {
+        out.push_str(&source[cursor..]);
+    }
+    out
 }
 
 fn wikidot_row_starts_with_scored_explicit_list(
@@ -6202,6 +6278,57 @@ mod tests {
                 "bullet-double-space",
                 ">  *  ##red|1##",
                 r#"<blockquote><p>* <span style="color: red">1</span></p></blockquote>"#,
+            ),
+        ];
+
+        for (case_id, input, expected) in cases {
+            assert_eq!(render(input), expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr283_deflist_and_span_bridge_scored_anchor_unwraps_blockquote() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess(&mut source);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let cases = [
+            (
+                "rc283-01-deflist-next-line-scored-anchor",
+                ": T1 : V1\n[[a_ href=\"/z7\"]]A1[[/a]]\n> Q1",
+                "<dl>\n<dt>T1</dt>\n<dd>V1<a href=\"/z7\">A1</a></dd>\n</dl>\n<p>Q1</p>",
+            ),
+            (
+                "rc283-02-deflist-inline-scored-anchor",
+                ": T1 : V1[[a_ href=\"/z7\"]]A1[[/a]]\n> Q1",
+                "<dl>\n<dt>T1</dt>\n<dd>V1<a href=\"/z7\">A1</a></dd>\n</dl>\n<p>Q1</p>",
+            ),
+            (
+                "rc283-03-list-span-bridge-scored-anchor",
+                "* L1\n[[span_]]S1[[/span]]\nX\n[[a_ href=\"/z7\"]]A1[[/a]]\n> Q1",
+                "<ul>\n<li>L1<span>S1</span>X<a href=\"/z7\">A1</a></li>\n</ul><p>Q1</p>",
+            ),
+            (
+                "rc283-09-chained-span-bridges-utf8",
+                "* 項目\n[[span_]]S1[[/span]]\nX\n[[span_]]S2[[/span]]\nY\n[[a_ href=\"/z7\"]]A1[[/a]]\n> 引用",
+                "<ul>\n<li>項目<span>S1</span>X<span>S2</span>Y<a href=\"/z7\">A1</a></li>\n</ul><p>引用</p>",
+            ),
+            (
+                "rc283-10-deflist-blank-line-scored-anchor",
+                ": T1 : V1\n\n[[a_ href=\"/z7\"]]A1[[/a]]\n> Q1",
+                "<dl>\n<dt>T1</dt>\n<dd>V1<a href=\"/z7\">A1</a></dd>\n</dl>\n<p>Q1</p>",
+            ),
+            (
+                "rc283-12-control-unscored-anchor-keeps-blockquote",
+                ": T1 : V1\n[[a href=\"/z7\"]]A1[[/a]]\n> Q1",
+                "<dl>\n<dt>T1</dt>\n<dd>V1</dd>\n</dl>\n<p><a href=\"/z7\">A1</a></p><blockquote><p>Q1</p></blockquote>",
             ),
         ];
 

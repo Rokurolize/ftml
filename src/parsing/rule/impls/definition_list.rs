@@ -581,11 +581,24 @@ where
     if let Some(previous) = restore_line {
         parser.set_in_wikidot_definition_list_line(previous);
     }
-    let Some((key_elements, key_string, value_elements, last)) = parts else {
+    let Some((key_elements, key_string, mut value_elements, last)) = parts else {
         return ok!(false; None, errors);
     };
 
-    let should_break = matches!(last.token, Token::ParagraphBreak | Token::InputEnd);
+    let mut should_break = matches!(last.token, Token::ParagraphBreak | Token::InputEnd);
+    if parser.settings().layout.legacy()
+        && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
+        && super::list::absorb_wikidot_scored_alias_line(
+            parser,
+            &mut value_elements,
+            &mut errors,
+            &mut false,
+            true,
+            false,
+        )?
+    {
+        should_break = true;
+    }
 
     let item = DefinitionListItem {
         key_string,

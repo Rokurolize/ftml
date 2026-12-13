@@ -113,6 +113,14 @@ where
 
     if parser.settings().layout.legacy() && (single_bracket_closer || !valid_wikidot_name)
     {
+        // REFCORR281 (#792): Anchor.php leaves invalid-name `[[# ...]]` literal at
+        // pass 32, so earlier/later inline rules (`[[span]]`, `[[a]]`, `[[size]]`,
+        // `@@raw@@`, etc.) inside the body still parse in pass order instead of
+        // being swallowed into a `[<a href="javascript:;">...</a>]` fallback.
+        let raw_body = &parser.full_text().inner()[source_start + 3..closer.span.start];
+        if wikidot_invalid_anchor_yields_to_inner_markup(raw_body) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
         let without_leading = name.trim_start_matches([' ', '\t', '\r', '\n']);
         let has_leading = without_leading.len() != name.len();
         let label = without_leading.trim_end_matches([' ', '\t', '\r', '\n']);
@@ -153,6 +161,46 @@ where
     } else {
         ok!(anchor)
     }
+}
+
+fn wikidot_invalid_anchor_yields_to_inner_markup(raw_body: &str) -> bool {
+    if let Some(first_raw) = raw_body.find("@@")
+        && raw_body[first_raw + 2..].contains("@@")
+    {
+        return true;
+    }
+    let bytes = raw_body.as_bytes();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'[' && bytes[i + 1] == b'[' && bytes[i + 2].is_ascii_alphabetic()
+        {
+            let start = i + 2;
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            let tag = &raw_body[start..end];
+            if matches!(
+                tag.to_ascii_lowercase().as_str(),
+                "span"
+                    | "a"
+                    | "size"
+                    | "footnote"
+                    | "image"
+                    | "user"
+                    | "button"
+                    | "bibcite"
+                    | "eref"
+            ) && matches!(bytes.get(end), None | Some(b']' | b' ' | b'\t' | b'_'))
+            {
+                return true;
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn collapse_horizontal_spaces(text: &str) -> String {
@@ -397,6 +445,61 @@ mod tests {
                 "rc249-08",
                 ": [[# a : b]]] : def",
                 "<dl>\n<dt>[[# a</dt>\n<dd>b]]] : def</dd>\n</dl>\n",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr281_invalid_named_anchor_yields_to_inline_markup_and_close_bridge()
+    {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess(&mut source);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (id, source, expected) in [
+            (
+                "rc281-01-span",
+                "[[# [[span]]x[[/span]]]]",
+                "<p>[[# <span>x</span>]]</p>",
+            ),
+            (
+                "rc281-03-dangling-span-close-bridge",
+                "[[/span]] | [[# a b]]",
+                "<p>[<a href=\"/span]]\">| [[# a b</a>]</p>",
+            ),
+            (
+                "rc281-05-anchor",
+                "[[# [[a href=\"/x\"]]link[[/a]]]]",
+                "<p>[[# <a href=\"/x\">link</a>]]</p>",
+            ),
+            (
+                "rc281-06-size",
+                "[[# [[size 120%]]big[[/size]]]]",
+                "<p>[[# <span style=\"font-size:120%;\">big</span>]]</p>",
+            ),
+            (
+                "rc281-08-mixed-raw-and-comment",
+                "[[# **bold**]] | [[# @@raw@@]] | [[# [!-- c --] a]]",
+                "<p>[<a href=\"javascript:;\">**bold**</a>] | [[# <span style=\"white-space: pre-wrap;\">raw</span>]] | [ <a href=\"javascript:;\">a</a>]</p>",
+            ),
+            (
+                "rc281-13-zwsp-utf8-bridge",
+                "[[span\u{200b}]]x[[/span]] | [[# a\u{200b}b]]",
+                "<p>[[span\u{200b}]]x[<a href=\"/span]]\">| [[# a\u{200b}b</a>]</p>",
+            ),
+            (
+                "rc281-14-div-stays-url-fallback",
+                "[[# [[div]]inner[[/div]]]]",
+                "<p>[<a href=\"javascript:;\">[[div</a>]inner[[/div]]]]</p>",
             ),
         ] {
             assert_eq!(render(source), expected, "case {id}");

@@ -1384,6 +1384,43 @@ fn wikidot_dangling_span_close_feeds_labelled_token(
     !line_has_unmatched_wikidot_owner_opener(source, close_start, "span")
 }
 
+fn wikidot_dangling_span_close_bridges_invalid_anchor(
+    source: &str,
+    close_start: usize,
+) -> bool {
+    let marker_end = close_start + "[[/span]]".len();
+    if !source
+        .get(close_start..marker_end)
+        .is_some_and(|close| close.eq_ignore_ascii_case("[[/span]]"))
+    {
+        return false;
+    }
+    let Some(rest) = source.get(marker_end..) else {
+        return false;
+    };
+    if !rest.starts_with([' ', '\t']) {
+        return false;
+    }
+    let line = rest.split(['\r', '\n']).next().unwrap_or(rest);
+    let Some(anchor_pos) = line.find("[[#") else {
+        return false;
+    };
+    let after_hash = &line[anchor_pos + 3..];
+    if !after_hash.starts_with([' ', '\t']) {
+        return false;
+    }
+    let body_raw = after_hash.trim_start_matches([' ', '\t']);
+    let Some(close_pos) = body_raw.find("]]") else {
+        return false;
+    };
+    let body = &body_raw[..close_pos];
+    let valid_anchor = !body.is_empty()
+        && body
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.%".contains(c));
+    !valid_anchor && !line_has_unmatched_wikidot_owner_opener(source, close_start, "span")
+}
+
 fn try_consume_structural_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<Elements<'t>>, ParseError>
@@ -1656,10 +1693,13 @@ where
         && normalized.eq_ignore_ascii_case("span")
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_literal_alias_body()
-        && wikidot_dangling_span_close_feeds_labelled_token(
+        && (wikidot_dangling_span_close_feeds_labelled_token(
             parser.full_text().inner(),
             start,
-        )
+        ) || wikidot_dangling_span_close_bridges_invalid_anchor(
+            parser.full_text().inner(),
+            start,
+        ))
     {
         return Ok(None);
     }
@@ -2041,6 +2081,7 @@ where
         scan.current().token,
         Token::LeftBlock
             | Token::LeftBlockEnd
+            | Token::LeftBlockAnchor
             | Token::LeftLink
             | Token::LineBreak
             | Token::ParagraphBreak
@@ -2061,7 +2102,10 @@ where
     }
     // Live r10: a `[[[` link between the closes forms on its own and the
     // div stays literal — the bridge must not span across it.
-    if !matches!(scan.current().token, Token::LeftBlock | Token::LeftBlockEnd) {
+    if !matches!(
+        scan.current().token,
+        Token::LeftBlock | Token::LeftBlockEnd | Token::LeftBlockAnchor
+    ) {
         return Ok(None);
     }
     if parser.in_wikidot_size_body() && scan.current().token == Token::LeftBlockEnd {
@@ -2077,9 +2121,45 @@ where
     }
     let second_start = scan.current().span.start;
     let second_is_close = scan.current().token == Token::LeftBlockEnd;
+    let second_is_anchor = scan.current().token == Token::LeftBlockAnchor;
     let mut second_opener_name = None;
     let second_valid = if second_is_close {
         scan.get_end_block().is_ok()
+    } else if second_is_anchor {
+        // REFCORR281 (#792): invalid-name `[[# a b]]` stays literal at Anchor pass 32,
+        // so an earlier unmatched close `[[/span]]` bridges across it into a described URL.
+        scan.step()?;
+        if scan.current().token != Token::Whitespace {
+            false
+        } else {
+            let body_start = scan.current().span.end;
+            scan.step()?;
+            while !matches!(
+                scan.current().token,
+                Token::RightBlock
+                    | Token::LineBreak
+                    | Token::ParagraphBreak
+                    | Token::InputEnd
+                    | Token::RuntimeText
+            ) {
+                scan.step()?;
+            }
+            if scan.current().token == Token::RightBlock {
+                let body = &source[body_start..scan.current().span.start];
+                let valid_anchor = !body.is_empty()
+                    && body
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.%".contains(c));
+                if valid_anchor {
+                    false
+                } else {
+                    scan.step()?;
+                    true
+                }
+            } else {
+                false
+            }
+        }
     } else {
         match scan.get_block_name(false) {
             Ok(crate::parsing::rule::impls::block::BlockHeadName {

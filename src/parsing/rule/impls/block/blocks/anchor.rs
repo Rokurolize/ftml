@@ -1682,6 +1682,30 @@ fn parse_fn<'r, 't>(
                 parser, attributes, target, spec,
             );
         }
+        if flag_score
+            && !is_inner_split
+            && let Some(spec) =
+                wikidot_classify_scored_anchor_nested_unscored_native_list_split(
+                    source,
+                    body_source_start,
+                )
+        {
+            return parse_wikidot_scored_anchor_nested_unscored_native_list_split(
+                parser, attributes, target, spec,
+            );
+        }
+        if flag_score
+            && !is_inner_split
+            && let Some(spec) =
+                wikidot_classify_scored_anchor_nested_deflist_sibling_split(
+                    source,
+                    body_source_start,
+                )
+        {
+            return parse_wikidot_scored_anchor_nested_deflist_sibling_split(
+                parser, attributes, target, spec,
+            );
+        }
         if !flag_score
             && let Some((openers, closers)) =
                 wikidot_classify_unscored_anchor_native_list_scored_split(
@@ -4854,6 +4878,396 @@ fn parse_wikidot_scored_anchor_sibling_native_list_split<'r, 't>(
     ok!(false; Elements::Multiple(vec![para, list]), errors)
 }
 
+struct WikidotNestedUnscoredNativeListSpec {
+    inner_open: usize,
+    inner_close: usize,
+    second_item_start: usize,
+    outer_close_start: usize,
+}
+
+/// REFCORR332 (#968/#969): outer scored `[[a_]]` wrapping an unscored inner
+/// `[[a]]...[[/a]]` followed by `\n{1,2}(* |# )...\n(* |# )...[[/a]]` strips
+/// the 1–2 leading newlines after inner `[[/a]]` so the first list line joins
+/// inline onto `<p><a></a><a>...</a>* ...</p>` and subsequent list lines parse
+/// as a native list.
+#[inline(never)]
+fn wikidot_classify_scored_anchor_nested_unscored_native_list_split(
+    source: &str,
+    body_start: usize,
+) -> Option<WikidotNestedUnscoredNativeListSpec> {
+    let bytes = source.as_bytes();
+    let mut pos = body_start;
+    let mut tags: Vec<(usize, usize, bool, bool)> = Vec::new();
+    while pos + 6 <= source.len() && tags.len() < 3 {
+        if bytes[pos] == b'[' {
+            if let Some(end) = wikidot_anchor_opener_end(source, pos) {
+                let scored = bytes.get(pos + 3) == Some(&b'_');
+                tags.push((pos, end, true, scored));
+                pos = end;
+                continue;
+            }
+            if let Some(end) = wikidot_anchor_closer_end(source, pos) {
+                tags.push((pos, end, false, false));
+                pos = end;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    if tags.len() < 3 || !(tags[0].2 && !tags[0].3 && !tags[1].2 && !tags[2].2) {
+        return None;
+    }
+    let lead = &source[body_start..tags[0].0];
+    let inner = &source[tags[0].1..tags[1].0];
+    if lead.contains("\n\n")
+        || wikidot_span_contains_block_opener(lead)
+        || inner.contains("\n\n")
+        || wikidot_span_contains_block_opener(inner)
+    {
+        return None;
+    }
+    let tail = &source[tags[1].1..tags[2].0];
+    let (nl_len, after_nl) = if let Some(rest) = tail.strip_prefix("\n\n") {
+        (2usize, rest)
+    } else {
+        (1usize, tail.strip_prefix('\n')?)
+    };
+    if after_nl.starts_with('\n') {
+        return None;
+    }
+    if !(after_nl.starts_with("* ") || after_nl.starts_with("# ")) {
+        return None;
+    }
+    let first_item_nl = after_nl.find('\n')?;
+    let second_rel = first_item_nl + 1;
+    let rest_items = &after_nl[second_rel..];
+    if rest_items.is_empty()
+        || rest_items.ends_with('\n')
+        || rest_items.contains("\n\n")
+        || !rest_items
+            .split('\n')
+            .all(|line| line.starts_with("* ") || line.starts_with("# "))
+    {
+        return None;
+    }
+    Some(WikidotNestedUnscoredNativeListSpec {
+        inner_open: tags[0].0,
+        inner_close: tags[1].0,
+        second_item_start: tags[1].1 + nl_len + second_rel,
+        outer_close_start: tags[2].0,
+    })
+}
+
+#[inline(never)]
+fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    outer_attributes: AttributeMap<'t>,
+    outer_target: Option<AnchorTarget>,
+    spec: WikidotNestedUnscoredNativeListSpec,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let mut errors = Vec::new();
+    let mut para_elems = Vec::new();
+
+    let mut outer_elems = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < spec.inner_open
+    {
+        let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        outer_elems.extend(e);
+    }
+    para_elems.push(Element::Anchor {
+        elements: outer_elems,
+        attributes: outer_attributes,
+        target: outer_target,
+    });
+
+    let h1 = parser.get_block_name(false)?;
+    let a1 = parser.get_head_map_wikidot(&BLOCK_ANCHOR, h1.in_head)?;
+    let attrs1 = a1.to_wikidot_anchor_attribute_map(parser.settings());
+    let mut inner_elems = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < spec.inner_close
+    {
+        let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        inner_elems.extend(e);
+    }
+    let _ = parser.get_end_block()?;
+    para_elems.push(Element::Anchor {
+        elements: inner_elems,
+        attributes: attrs1,
+        target: None,
+    });
+
+    if matches!(
+        parser.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) {
+        parser.step()?;
+        parser.clear_start_of_line();
+    }
+    let first_line_end = spec.second_item_start - 1;
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < first_line_end
+    {
+        let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        para_elems.extend(e);
+    }
+    while matches!(
+        para_elems.last(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        para_elems.pop();
+    }
+    if parser.current().token == Token::LineBreak {
+        parser.step()?;
+    }
+
+    let mut out = vec![Element::Container(Container::new(
+        ContainerType::Paragraph,
+        para_elems,
+        AttributeMap::new(),
+    ))];
+    let mut current_ltype: Option<crate::tree::ListType> = None;
+    let mut current_items: Vec<crate::tree::ListItem<'t>> = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < spec.outer_close_start
+    {
+        let item_ltype = match parser.current().token {
+            Token::BulletItem => Some(crate::tree::ListType::Bullet),
+            Token::NumberedItem => Some(crate::tree::ListType::Numbered),
+            _ => None,
+        };
+        if let Some(ltype) = item_ltype {
+            if let Some(prev) = current_ltype
+                && prev != ltype
+                && !current_items.is_empty()
+            {
+                out.push(Element::List {
+                    ltype: prev,
+                    items: std::mem::take(&mut current_items),
+                    attributes: AttributeMap::new(),
+                    wikidot_explicit_block: false,
+                    wikidot_unclosed: false,
+                    wikidot_marker_head_spawn: false,
+                });
+            }
+            current_ltype = Some(ltype);
+            parser.step()?;
+            if parser.current().token == Token::Whitespace {
+                parser.step()?;
+            }
+            let mut item_elems = Vec::new();
+            while !matches!(
+                parser.current().token,
+                Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
+            ) && parser.current().span.start < spec.outer_close_start
+            {
+                let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
+                errors.extend(errs);
+                item_elems.extend(e);
+            }
+            if parser.current().token == Token::LineBreak
+                && parser.current().span.start < spec.outer_close_start
+            {
+                parser.step()?;
+            }
+            current_items.push(crate::tree::ListItem::Elements {
+                elements: item_elems,
+                attributes: AttributeMap::new(),
+            });
+        } else {
+            let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
+            errors.extend(errs);
+            out.extend(e);
+        }
+    }
+    if let Some(ltype) = current_ltype
+        && !current_items.is_empty()
+    {
+        out.push(Element::List {
+            ltype,
+            items: current_items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        });
+    }
+    let _ = parser.get_end_block()?;
+    ok!(false; Elements::Multiple(out), errors)
+}
+
+struct WikidotNestedDeflistSiblingSpec {
+    inner_open: usize,
+    inner_close: usize,
+    sib_open: usize,
+    sib_close: usize,
+}
+
+/// REFCORR332 (#968/#969): outer scored `[[a_]]` wrapping an unscored inner
+/// `[[a]]...\n: k : v\n[[/a]]` followed by `\n{1,2}[[a_?]]...[[/a]][[/a]]`
+/// strips the 1–2 newlines after inner `[[/a]]` so the sibling anchor glues
+/// directly onto the final `<dd>` of the definition list.
+#[inline(never)]
+fn wikidot_classify_scored_anchor_nested_deflist_sibling_split(
+    source: &str,
+    body_start: usize,
+) -> Option<WikidotNestedDeflistSiblingSpec> {
+    let bytes = source.as_bytes();
+    let mut pos = body_start;
+    let mut tags: Vec<(usize, usize, bool, bool)> = Vec::new();
+    while pos + 6 <= source.len() && tags.len() < 5 {
+        if bytes[pos] == b'[' {
+            if let Some(end) = wikidot_anchor_opener_end(source, pos) {
+                let scored = bytes.get(pos + 3) == Some(&b'_');
+                tags.push((pos, end, true, scored));
+                pos = end;
+                continue;
+            }
+            if let Some(end) = wikidot_anchor_closer_end(source, pos) {
+                tags.push((pos, end, false, false));
+                pos = end;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    if tags.len() < 5
+        || !(tags[0].2
+            && !tags[0].3
+            && !tags[1].2
+            && tags[2].2
+            && !tags[3].2
+            && !tags[4].2)
+    {
+        return None;
+    }
+    let lead = &source[body_start..tags[0].0];
+    let inner = &source[tags[0].1..tags[1].0];
+    let between = &source[tags[1].1..tags[2].0];
+    let sib = &source[tags[2].1..tags[3].0];
+    let after_sib = &source[tags[3].1..tags[4].0];
+    if lead.contains('\n')
+        || !after_sib.is_empty()
+        || !matches!(between, "\n" | "\n\n")
+        || sib.contains('\n')
+        || !inner.ends_with('\n')
+        || !inner.contains("\n:")
+    {
+        return None;
+    }
+    let last_line = inner.strip_suffix('\n')?.rsplit('\n').next()?;
+    let trimmed = last_line.trim_start_matches([' ', '\t']);
+    if !(trimmed.starts_with(':') && trimmed[1..].contains(": ")) {
+        return None;
+    }
+    Some(WikidotNestedDeflistSiblingSpec {
+        inner_open: tags[0].0,
+        inner_close: tags[1].0,
+        sib_open: tags[2].0,
+        sib_close: tags[3].0,
+    })
+}
+
+#[inline(never)]
+fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    outer_attributes: AttributeMap<'t>,
+    outer_target: Option<AnchorTarget>,
+    spec: WikidotNestedDeflistSiblingSpec,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let mut errors = Vec::new();
+    let mut outer_elems = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < spec.inner_open
+    {
+        let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        outer_elems.extend(e);
+    }
+    let outer_anchor = Element::Anchor {
+        elements: outer_elems,
+        attributes: outer_attributes,
+        target: outer_target,
+    };
+
+    let h1 = parser.get_block_name(false)?;
+    let a1 = parser.get_head_map_wikidot(&BLOCK_ANCHOR, h1.in_head)?;
+    let attrs1 = a1.to_wikidot_anchor_attribute_map(parser.settings());
+    let mut inner_all = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < spec.inner_close
+    {
+        let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        inner_all.extend(e);
+    }
+    let _ = parser.get_end_block()?;
+
+    while matches!(
+        parser.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) && parser.current().span.start < spec.sib_open
+    {
+        parser.step()?;
+    }
+
+    let h2 = parser.get_block_name(false)?;
+    let a2 = parser.get_head_map_wikidot(&BLOCK_ANCHOR, h2.in_head)?;
+    let attrs2 = a2.to_wikidot_anchor_attribute_map(parser.settings());
+    let mut sib_elems = Vec::new();
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < spec.sib_close
+    {
+        let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        sib_elems.extend(e);
+    }
+    let _ = parser.get_end_block()?;
+    let _ = parser.get_end_block()?;
+
+    let sib_anchor = Element::Anchor {
+        elements: sib_elems,
+        attributes: attrs2,
+        target: None,
+    };
+
+    let mut out = vec![outer_anchor];
+    if let Some(dl_pos) = inner_all
+        .iter()
+        .position(|e| matches!(e, Element::DefinitionList(_)))
+    {
+        let mut tail = inner_all.split_off(dl_pos);
+        if !matches!(inner_all.last(), Some(Element::LineBreak)) {
+            inner_all.push(Element::LineBreak);
+        }
+        out.push(Element::Anchor {
+            elements: inner_all,
+            attributes: attrs1,
+            target: None,
+        });
+        if let Some(Element::DefinitionList(items)) = tail.last_mut()
+            && let Some(last) = items.last_mut()
+        {
+            last.value_elements.push(sib_anchor);
+        } else {
+            tail.push(sib_anchor);
+        }
+        out.extend(tail);
+    } else {
+        out.push(Element::Anchor {
+            elements: inner_all,
+            attributes: attrs1,
+            target: None,
+        });
+        out.push(sib_anchor);
+    }
+    ok!(false; Elements::Multiple(out), errors)
+}
+
 fn parse_wikidot_scored_anchor_block_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
@@ -7787,6 +8201,50 @@ mod tests {
                 "rc327_14_deferred_outer_list_sibling_scored_preserves_third_item",
                 "[[a href=\"#a0\"]]\n* [[a href=\"#u\"]]ua[[/a]] [[a_ href=\"#k\"]]sa[[/a]]\n* item2\n* item3\n[[/a]]",
                 "<p><a href=\"#a0\"></a></p><ul>\n<li><a href=\"#a0\"></a><a href=\"#a0\"></a><a href=\"#u\">ua</a> <a href=\"#k\">sa</a>* item2</li>\n<li>item3</li>\n</ul>",
+            ),
+        ];
+        for &(name, input, expected) in cases {
+            assert_eq!(render(input), expected, "case: {name}");
+        }
+    }
+
+    #[test]
+    fn nested_anchor_table_blockquote_list_deflist_parity() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc328_16_unscored_outer_bq_scored_inner_nested_bq",
+                "[[a]]p1\n\n> [[a_ href=\"#y\"]]lk_[[/a]]\n>> ^^sup^^[[/a]]",
+                "<p><a href=\"\">p1</a></p><blockquote><a href=\"\"></a><a href=\"\"></a><a href=\"#y\">lk_</a><blockquote><sup>sup</sup></blockquote></blockquote>",
+            ),
+            (
+                "rc328_18_unscored_outer_bq_scored_inner_cont_line",
+                "[[a]]p1\n\n> [[a_]]x[[/a]]\n> q2[[/a]]",
+                "<p><a href=\"\">p1</a></p><blockquote><a href=\"\"></a><a href=\"\"></a><a href=\"\">x</a><br />\nq2</blockquote>",
+            ),
+            (
+                "rc330_08_scored_outer_dissolved_tabview_inner_anchor_no_br",
+                "[[a_]][[tabview]]\n[[tab A]]\n[[a href=\"#a\"]]lk[[/a]]\n[[/tab]]\n[[/tabview]]\n\ntrail[[/a]]",
+                "<p><a href=\"\">[[tabview]]<br />\n[[tab A]]<br /></a> <a href=\"#a\">lk</a>[[/tab]]<br />\n[[/tabview]]</p><p>trail</p>",
+            ),
+            (
+                "rc330_10_scored_outer_table_inner_anchor_trail_para",
+                "[[a_]][[table]][[row]][[cell]][[a href=\"#a\"]]lk[[/a]][[/cell]][[/row]][[/table]]\n\ntrail[[/a]]",
+                "<p><a href=\"\"></a></p><table>\n<tr>\n<td><a href=\"#a\">lk</a></td>\n</tr>\n</table><p>trail</p>",
+            ),
+            (
+                "rc330_13_unscored_outer_table_inner_anchor_bare_before_dl",
+                "[[a]][[table]][[row]][[cell]]c[[/cell]][[/row]][[/table]]\n\n[[a]]x\n: k : v\n[[/a]]\npost[[/a]]",
+                "<p><a href=\"\"></a></p><table>\n<tr>\n<td>c</td>\n</tr>\n</table><a href=\"\"></a><a href=\"\">x<br /></a><dl>\n<dt>k</dt>\n<dd>v</dd>\n</dl>\n<p><br />\npost</p>",
+            ),
+            (
+                "rc332_09_scored_outer_deflist_sibling_glued_in_dd",
+                "[[a_]][[a]]pre\n: k : v\n[[/a]]\n\n[[a_]]sib[[/a]][[/a]]",
+                "<a href=\"\"></a><a href=\"\">pre<br /></a><dl>\n<dt>k</dt>\n<dd>v<a href=\"\">sib</a></dd>\n</dl>\n",
+            ),
+            (
+                "rc332_12_scored_outer_nested_unscored_blank_native_list",
+                "[[a_]][[a]]x[[/a]]\n\n* a\n# [[span_]]sp_[[/span]][[/a]]",
+                "<p><a href=\"\"></a><a href=\"\">x</a>* a</p><ol>\n<li><span>sp_</span></li>\n</ol>",
             ),
         ];
         for &(name, input, expected) in cases {

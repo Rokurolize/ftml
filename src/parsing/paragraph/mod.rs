@@ -1648,6 +1648,7 @@ fn finish_gather_paragraphs<'r, 't>(
         lower_wikidot_unsplit_and_distant_scored_anchors(&mut result.item);
         merge_wikidot_scored_anchor_html_paragraphs(&mut result.item);
         lower_wikidot_cross_blockquote_anchors(&mut result.item);
+        lower_wikidot_anchor_table_and_tail_fixes(&mut result.item);
         lower_wikidot_deflist_div_breaks(&mut result.item);
         lower_wikidot_table_scored_inline_swallow(&mut result.item, false);
         lower_wikidot_blockquote_scored_anchor_joins(&mut result.item, false);
@@ -2466,6 +2467,27 @@ fn lower_wikidot_table_scored_inline_swallow<'t>(
     let mut hoisted_after_bq = Vec::new();
     let mut i = 0;
     while i < elements.len() {
+        // #955/#956/#957 (rc328-16/17/18): Unscored `[[a]]` opening in a Paragraph
+        // and closing inside an immediately following Blockquote that starts with
+        // an inner scored `[[a_]]...[[/a]]` followed by a nested Blockquote or
+        // continuation line.
+        if i + 1 < elements.len()
+            && let (Element::Container(first), Element::Container(second)) =
+                (&elements[i], &elements[i + 1])
+            && first.ctype() == ContainerType::Paragraph
+            && second.ctype() == ContainerType::Blockquote
+            && let Some((_, clean_attrs, target, false, _)) =
+                inspect_trailing_open_anchor(first.elements())
+            && lower_wikidot_unscored_outer_bq_inner_scored(
+                &mut elements[i..=i + 1],
+                &clean_attrs,
+                target,
+            )
+        {
+            i += 2;
+            continue;
+        }
+
         if let Element::Container(bq) = &mut elements[i]
             && bq.ctype() == ContainerType::Blockquote
         {
@@ -2938,6 +2960,451 @@ fn is_block_like_element(elem: &Element<'_>) -> bool {
             | Element::Collapsible { .. }
             | Element::TabView(_)
     )
+}
+
+fn elements_contain_anchor(elems: &[Element<'_>]) -> bool {
+    for elem in elems {
+        match elem {
+            Element::Anchor { .. }
+            | Element::Partial(PartialElement::InlineAnchorOpen(..)) => return true,
+            Element::Container(c) if elements_contain_anchor(c.elements()) => {
+                return true;
+            }
+            Element::Table(t)
+                if t.rows.iter().any(|r| {
+                    r.cells.iter().any(|c| elements_contain_anchor(&c.elements))
+                }) =>
+            {
+                return true;
+            }
+            Element::TabView(items)
+                if items
+                    .iter()
+                    .any(|it| elements_contain_anchor(it.elements())) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// REFCORR330 (#962/#963/#964):
+/// - Unwrap `<p>[[a]]...<br /></p>` between `[[table]]` (inside an unclosed
+///   unscored outer `[[a]]`) and `<dl>` (`refcorr330-12/13/14`).
+/// - Close an unclosed outer scored `[[a_]]` before `[[table]]`/`[[tabview]]`
+///   containing an inner anchor and drop the unmatched outer `[[/a]]` after a
+///   trailing paragraph (`refcorr330-07/10`).
+/// - Strip the single `<br />` between an inner anchor closer and literal
+///   `[[/tab]]` inside a dissolved scored-anchor `[[tabview]]` (`refcorr330-08/09`).
+#[inline(never)]
+fn elems_concat_contains(elems: &[Element<'_>], needle: &str) -> bool {
+    let mut buf = String::new();
+    for e in elems {
+        if let Element::Text(t) = e {
+            buf.push_str(t);
+            if buf.contains(needle) {
+                return true;
+            }
+        } else {
+            buf.clear();
+        }
+    }
+    false
+}
+
+fn elems_text_starts_with(elems: &[Element<'_>], needle: &str) -> bool {
+    let mut buf = String::new();
+    for e in elems {
+        if let Element::Text(t) = e {
+            buf.push_str(t);
+            if buf.len() >= needle.len() {
+                return buf.starts_with(needle);
+            }
+        } else {
+            break;
+        }
+    }
+    buf.starts_with(needle)
+}
+
+fn lower_wikidot_anchor_table_and_tail_fixes<'t>(elements: &mut Vec<Element<'t>>) {
+    // 1. Strip `<br />` between inner anchor closer and literal `[[/tab]]` (refcorr330-08/09).
+    for elem in elements.iter_mut() {
+        if let Element::Container(c) = elem
+            && c.ctype() == ContainerType::Paragraph
+            && starts_with_wikidot_scored_anchor(c.elements())
+            && elems_concat_contains(c.elements(), "[[tabview]]")
+        {
+            let p_elems = c.elements_mut();
+            let mut j = 0;
+            while j + 2 < p_elems.len() {
+                let is_inner_close = matches!(
+                    p_elems[j],
+                    Element::Partial(PartialElement::InlineAnchorClose(_))
+                        | Element::Anchor { .. }
+                );
+                if is_inner_close
+                    && matches!(p_elems[j + 1], Element::LineBreak)
+                    && elems_text_starts_with(&p_elems[j + 2..], "[[/tab]]")
+                {
+                    p_elems.remove(j + 1);
+                } else {
+                    j += 1;
+                }
+            }
+        }
+    }
+
+    // 2. Lower bare `InlineAnchorOpen(inner) ... LineBreak` between `Table(Advanced)`
+    // (preceded by unclosed unscored outer `[[a]]`) and `DefinitionList` into concrete
+    // bare `Element::Anchor`s so `inline_scope` does not wrap them in `<p>` (refcorr330-12/13/14).
+    let mut i = 1;
+    while i + 2 < elements.len() {
+        let outer_open: Option<(
+            AttributeMap<'t>,
+            Option<crate::tree::AnchorTarget>,
+            bool,
+        )> = match &elements[i - 1] {
+            Element::Container(p)
+                if p.ctype() == ContainerType::Paragraph && p.elements().len() == 1 =>
+            {
+                if let Element::Partial(PartialElement::InlineAnchorOpen(attrs, target)) =
+                    &p.elements()[0]
+                    && is_wikidot_unscored_anchor_attrs(attrs)
+                {
+                    Some((clean_wikidot_anchor_attributes(attrs), *target, true))
+                } else {
+                    None
+                }
+            }
+            Element::Partial(PartialElement::InlineAnchorOpen(attrs, target))
+                if is_wikidot_unscored_anchor_attrs(attrs) =>
+            {
+                Some((clean_wikidot_anchor_attributes(attrs), *target, false))
+            }
+            _ => None,
+        };
+        let is_adv_table = matches!(
+            &elements[i],
+            Element::Table(t) if t.table_type == crate::tree::TableType::Advanced
+        );
+        if let Some((outer_attrs, outer_target, outer_in_para)) = outer_open
+            && is_adv_table
+            && let Element::Partial(PartialElement::InlineAnchorOpen(
+                inner_attrs,
+                inner_target,
+            )) = &elements[i + 1]
+            && is_wikidot_unscored_anchor_attrs(inner_attrs)
+        {
+            let inner_clean = clean_wikidot_anchor_attributes(inner_attrs);
+            let inner_t = *inner_target;
+            let mut dl_idx = i + 2;
+            while dl_idx < elements.len()
+                && !is_block_like_element(&elements[dl_idx])
+                && !matches!(elements[dl_idx], Element::DefinitionList(_))
+                && !is_anchor_open(&elements[dl_idx])
+                && !is_anchor_close(&elements[dl_idx])
+            {
+                dl_idx += 1;
+            }
+            if dl_idx > i + 2
+                && dl_idx < elements.len()
+                && matches!(elements[dl_idx], Element::DefinitionList(_))
+                && matches!(elements[dl_idx - 1], Element::LineBreak)
+            {
+                if outer_in_para {
+                    if let Element::Container(p_mut) = &mut elements[i - 1] {
+                        p_mut.elements_mut()[0] =
+                            empty_anchor(&outer_attrs, outer_target);
+                    }
+                } else {
+                    elements[i - 1] = empty_anchor(&outer_attrs, outer_target);
+                }
+                let mut inner_elems: Vec<_> = elements.drain(i + 1..dl_idx).collect();
+                inner_elems.remove(0); // remove inner InlineAnchorOpen
+                let lowered = vec![
+                    empty_anchor(&outer_attrs, outer_target),
+                    Element::Anchor {
+                        elements: inner_elems,
+                        attributes: inner_clean,
+                        target: inner_t,
+                    },
+                ];
+                elements.splice(i + 1..i + 1, lowered);
+                // Drop up to 2 unmatched `InlineAnchorClose`s after the DefinitionList
+                // (one for the inner `[[/a]]` and one for the outer `[[/a]]`).
+                let mut dropped = 0usize;
+                let mut scan = i + 4; // after empty_anchor, inner_anchor, DefinitionList
+                while scan < elements.len() && dropped < 2 {
+                    if is_anchor_close(&elements[scan]) {
+                        elements.remove(scan);
+                        dropped += 1;
+                        continue;
+                    }
+                    if is_anchor_open(&elements[scan]) {
+                        break;
+                    }
+                    if let Element::Container(c) = &mut elements[scan]
+                        && c.ctype() == ContainerType::Paragraph
+                    {
+                        let pe = c.elements_mut();
+                        let mut k = 0;
+                        while k < pe.len() && dropped < 2 {
+                            if is_anchor_open(&pe[k]) {
+                                break;
+                            }
+                            if is_anchor_close(&pe[k]) {
+                                pe.remove(k);
+                                dropped += 1;
+                            } else {
+                                k += 1;
+                            }
+                        }
+                        if pe.is_empty() {
+                            elements.remove(scan);
+                            continue;
+                        }
+                    }
+                    scan += 1;
+                }
+                i += 3;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    // 3. Unclosed outer scored `[[a_]]` followed by non-paragraph block(s) where a
+    // Table(Advanced) or TabView contains an inner anchor, followed by a tail ending
+    // in `InlineAnchorClose` (refcorr330-07/10).
+    let mut i = 0;
+    while i < elements.len() {
+        let open_info: Option<(
+            AttributeMap<'t>,
+            Option<crate::tree::AnchorTarget>,
+            bool,
+        )> = match &elements[i] {
+            Element::Partial(PartialElement::InlineAnchorOpen(attrs, target))
+                if is_wikidot_scored_anchor_attrs(attrs) =>
+            {
+                Some((clean_wikidot_anchor_attributes(attrs), *target, false))
+            }
+            Element::Container(p)
+                if p.ctype() == ContainerType::Paragraph && p.elements().len() == 1 =>
+            {
+                if let Element::Partial(PartialElement::InlineAnchorOpen(attrs, target)) =
+                    &p.elements()[0]
+                    && is_wikidot_scored_anchor_attrs(attrs)
+                {
+                    Some((clean_wikidot_anchor_attributes(attrs), *target, true))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some((clean_attrs, target, in_para)) = open_info {
+            let mut j = i + 1;
+            let mut saw_inner_anchor_block = false;
+            while j < elements.len()
+                && ((is_block_like_element(&elements[j])
+                    && !matches!(
+                        &elements[j],
+                        Element::Container(c) if c.ctype() == ContainerType::Paragraph
+                    ))
+                    || matches!(elements[j], Element::LineBreak | Element::LineBreaks(_))
+                    || matches!(
+                        &elements[j],
+                        Element::Text(t) if t.chars().all(|c| matches!(c, '\n' | ' ' | '\t'))
+                    ))
+            {
+                let is_anchor_holder = matches!(
+                    &elements[j],
+                    Element::Table(t) if t.table_type == crate::tree::TableType::Advanced
+                ) || matches!(&elements[j], Element::TabView(_));
+                if is_anchor_holder
+                    && elements_contain_anchor(std::slice::from_ref(&elements[j]))
+                {
+                    saw_inner_anchor_block = true;
+                }
+                j += 1;
+            }
+            if saw_inner_anchor_block
+                && j < elements.len()
+                && let Element::Container(p) = &elements[j]
+                && p.ctype() == ContainerType::Paragraph
+                && para_ends_with_single_anchor_close(p.elements())
+            {
+                if in_para {
+                    if let Element::Container(p_mut) = &mut elements[i] {
+                        p_mut.elements_mut()[0] = empty_anchor(&clean_attrs, target);
+                    }
+                } else {
+                    elements[i] = empty_anchor(&clean_attrs, target);
+                }
+                if let Element::Container(tail_mut) = &mut elements[j] {
+                    tail_mut.elements_mut().pop();
+                }
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+#[inline(never)]
+fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
+    pair: &mut [Element<'t>],
+    outer_attrs: &AttributeMap<'t>,
+    outer_target: Option<crate::tree::AnchorTarget>,
+) -> bool {
+    let Element::Container(second) = &pair[1] else {
+        return false;
+    };
+    let bq_elems = second.elements();
+
+    // Case A (rc328-16 / rc328-17):
+    // `[..., inner scored anchor, Blockquote([Paragraph([..., InlineAnchorClose])])]`
+    if bq_elems.len() >= 2
+        && let Some(Element::Container(child_bq)) = bq_elems.last()
+        && child_bq.ctype() == ContainerType::Blockquote
+        && child_bq.elements().len() == 1
+        && let Some(Element::Container(child_p)) = child_bq.elements().first()
+        && child_p.ctype() == ContainerType::Paragraph
+        && para_ends_with_single_anchor_close(child_p.elements())
+    {
+        let lead_slice = &bq_elems[..bq_elems.len() - 1];
+        let scored_inner_range: Option<(bool, usize)> = if lead_slice.len() == 1
+            && let Element::Container(lp) = &lead_slice[0]
+            && lp.ctype() == ContainerType::Paragraph
+            && let Some(c_idx) = find_wikidot_scored_anchor_close(lp.elements(), 0)
+            && c_idx + 1 == lp.elements().len()
+        {
+            Some((true, c_idx))
+        } else if let Some(c_idx) = find_wikidot_scored_anchor_close(lead_slice, 0)
+            && c_idx + 1 == lead_slice.len()
+        {
+            Some((false, c_idx))
+        } else {
+            None
+        };
+        if let Some((in_para, _)) = scored_inner_range {
+            if let Element::Container(first_mut) = &mut pair[0] {
+                lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
+            }
+            if let Element::Container(second_mut) = &mut pair[1] {
+                let mut child_bq_elem = second_mut.elements_mut().pop().unwrap();
+                let mut lead_elems = if in_para {
+                    match second_mut.elements_mut().remove(0) {
+                        Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                        _ => unreachable!(),
+                    }
+                } else {
+                    std::mem::take(second_mut.elements_mut())
+                };
+                let (inner_attrs, inner_target) = match lead_elems.remove(0) {
+                    Element::Partial(PartialElement::InlineAnchorOpen(a, t)) => {
+                        (clean_wikidot_anchor_attributes(&a), t)
+                    }
+                    _ => unreachable!(),
+                };
+                lead_elems.pop(); // remove inner InlineAnchorClose
+                let inner_anchor = Element::Anchor {
+                    elements: lead_elems,
+                    attributes: inner_attrs,
+                    target: inner_target,
+                };
+                if let Element::Container(cbq) = &mut child_bq_elem {
+                    let mut inner_p = match cbq.elements_mut().remove(0) {
+                        Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                        _ => unreachable!(),
+                    };
+                    inner_p.pop(); // remove outer InlineAnchorClose
+                    *cbq.elements_mut() = inner_p;
+                }
+                *second_mut.elements_mut() = vec![
+                    empty_anchor(outer_attrs, outer_target),
+                    empty_anchor(outer_attrs, outer_target),
+                    inner_anchor,
+                    child_bq_elem,
+                ];
+            }
+            return true;
+        }
+    }
+
+    // Case B (rc328-18):
+    // `[Paragraph([scored_open, ..., scored_close, LineBreak?, cont..., outer_close])]`
+    // or bare `[scored_open, ..., scored_close, LineBreak?, cont..., outer_close]`
+    let (in_para, close_idx, total_len) = if bq_elems.len() == 1
+        && let Element::Container(p) = &bq_elems[0]
+        && p.ctype() == ContainerType::Paragraph
+        && let Some(c_idx) = find_wikidot_scored_anchor_close(p.elements(), 0)
+        && c_idx + 2 <= p.elements().len()
+        && is_anchor_close(p.elements().last().unwrap())
+        && !p.elements()[c_idx + 1..p.elements().len() - 1]
+            .iter()
+            .any(|e| is_anchor_open(e) || is_anchor_close(e))
+    {
+        (true, c_idx, p.elements().len())
+    } else if let Some(c_idx) = find_wikidot_scored_anchor_close(bq_elems, 0)
+        && c_idx + 2 <= bq_elems.len()
+        && is_anchor_close(bq_elems.last().unwrap())
+        && !bq_elems[c_idx + 1..bq_elems.len() - 1]
+            .iter()
+            .any(|e| is_anchor_open(e) || is_anchor_close(e))
+    {
+        (false, c_idx, bq_elems.len())
+    } else {
+        return false;
+    };
+
+    if total_len <= close_idx + 2 {
+        return false;
+    }
+
+    if let Element::Container(first_mut) = &mut pair[0] {
+        lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
+    }
+    if let Element::Container(second_mut) = &mut pair[1] {
+        let mut all = if in_para {
+            match second_mut.elements_mut().remove(0) {
+                Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                _ => unreachable!(),
+            }
+        } else {
+            std::mem::take(second_mut.elements_mut())
+        };
+        let mut rest = all.split_off(close_idx + 1);
+        rest.pop(); // remove outer InlineAnchorClose
+        while matches!(rest.first(), Some(Element::LineBreak)) {
+            rest.remove(0);
+        }
+        let (inner_attrs, inner_target) = match all.remove(0) {
+            Element::Partial(PartialElement::InlineAnchorOpen(a, t)) => {
+                (clean_wikidot_anchor_attributes(&a), t)
+            }
+            _ => unreachable!(),
+        };
+        all.pop(); // remove inner InlineAnchorClose
+        let inner_anchor = Element::Anchor {
+            elements: all,
+            attributes: inner_attrs,
+            target: inner_target,
+        };
+        let mut new_bq = vec![
+            empty_anchor(outer_attrs, outer_target),
+            empty_anchor(outer_attrs, outer_target),
+            inner_anchor,
+            Element::LineBreak,
+        ];
+        new_bq.extend(rest);
+        *second_mut.elements_mut() = new_bq;
+    }
+    true
 }
 
 fn lower_wikidot_cross_blockquote_anchors<'t>(elements: &mut Vec<Element<'t>>) {

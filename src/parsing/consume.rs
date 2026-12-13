@@ -2668,9 +2668,16 @@ where
     let looks_skippable = parser.look_ahead(next_offset).is_some_and(|token| {
         let following = parser.look_ahead(next_offset + 1).map(|next| next.token);
         let valid_shape = match token.token {
-            Token::Heading | Token::BulletItem | Token::NumberedItem => {
+            Token::Heading => {
+                !leading_space_keeps_break && following == Some(Token::Whitespace)
+            }
+            Token::BulletItem | Token::NumberedItem => {
                 following == Some(Token::Whitespace)
             }
+            Token::TableColumn
+            | Token::TableColumnRight
+            | Token::TableColumnCenter
+            | Token::TableColumnTitle => !leading_space_keeps_break,
             Token::Equals => {
                 !leading_space_keeps_break
                     && ((following == Some(Token::Whitespace)

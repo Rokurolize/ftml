@@ -2221,9 +2221,14 @@ where
                         {
                             return true;
                         }
+                        let size_operative = name.eq_ignore_ascii_case("size") && {
+                            let size_scan =
+                                scan.wikidot_size_opener_scan(scan.current().span.start);
+                            size_scan.valid() && !size_scan.demoted()
+                        };
                         let open_scopes = super::inline_delimiter::OpenInlineScopes {
                             span: name.eq_ignore_ascii_case("span"),
-                            size: name.eq_ignore_ascii_case("size"),
+                            size: size_operative,
                             anchor: name.eq_ignore_ascii_case("a"),
                         };
                         if open_scopes.any()
@@ -2415,7 +2420,11 @@ where
                                 }
                                 footnote_open = true;
                             }
-                            size_open |= name.eq_ignore_ascii_case("size");
+                            size_open |= name.eq_ignore_ascii_case("size") && {
+                                let size_scan = scan
+                                    .wikidot_size_opener_scan(scan.current().span.start);
+                                size_scan.valid() && !size_scan.demoted()
+                            };
                             a_open |= name.eq_ignore_ascii_case("a");
                         }
                         scan.update(&opener);

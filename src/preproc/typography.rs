@@ -76,8 +76,56 @@ pub(crate) const WIKIDOT_RIGHT_GUILLEMET_SENTINEL: char = '\u{fdd1}';
 pub(crate) const WIKIDOT_LITERAL_EM_DASH_SENTINEL: char = '\u{fdd2}';
 pub(crate) const WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL: char = '\u{fdd3}';
 pub(crate) const WIKIDOT_STRIPPED_FFFD_SENTINEL: char = '\u{fdd4}';
+pub(crate) const WIKIDOT_LITERAL_LSQUO_SENTINEL: char = '\u{fdd6}';
+pub(crate) const WIKIDOT_LITERAL_RSQUO_SENTINEL: char = '\u{fdd7}';
+pub(crate) const WIKIDOT_LITERAL_LDQUO_SENTINEL: char = '\u{fdd8}';
+pub(crate) const WIKIDOT_LITERAL_RDQUO_SENTINEL: char = '\u{fdd9}';
+pub(crate) const WIKIDOT_LITERAL_BDQUO_SENTINEL: char = '\u{fdda}';
+pub(crate) const WIKIDOT_LITERAL_ELLIPSIS_SENTINEL: char = '\u{fddb}';
 pub(crate) const WIKIDOT_LEFT_GUILLEMET_SENTINEL_STR: &str = "\u{fdd0}";
 pub(crate) const WIKIDOT_RIGHT_GUILLEMET_SENTINEL_STR: &str = "\u{fdd1}";
+
+pub(crate) fn wikidot_literal_typography_to_sentinel(ch: char) -> Option<char> {
+    match ch {
+        '\u{2014}' => Some(WIKIDOT_LITERAL_EM_DASH_SENTINEL),
+        '\u{2018}' => Some(WIKIDOT_LITERAL_LSQUO_SENTINEL),
+        '\u{2019}' => Some(WIKIDOT_LITERAL_RSQUO_SENTINEL),
+        '\u{201c}' => Some(WIKIDOT_LITERAL_LDQUO_SENTINEL),
+        '\u{201d}' => Some(WIKIDOT_LITERAL_RDQUO_SENTINEL),
+        '\u{201e}' => Some(WIKIDOT_LITERAL_BDQUO_SENTINEL),
+        '\u{2026}' => Some(WIKIDOT_LITERAL_ELLIPSIS_SENTINEL),
+        _ => None,
+    }
+}
+
+pub(crate) fn wikidot_literal_typography_from_sentinel(ch: char) -> Option<char> {
+    match ch {
+        WIKIDOT_LITERAL_EM_DASH_SENTINEL => Some('\u{2014}'),
+        WIKIDOT_LITERAL_LSQUO_SENTINEL => Some('\u{2018}'),
+        WIKIDOT_LITERAL_RSQUO_SENTINEL => Some('\u{2019}'),
+        WIKIDOT_LITERAL_LDQUO_SENTINEL => Some('\u{201c}'),
+        WIKIDOT_LITERAL_RDQUO_SENTINEL => Some('\u{201d}'),
+        WIKIDOT_LITERAL_BDQUO_SENTINEL => Some('\u{201e}'),
+        WIKIDOT_LITERAL_ELLIPSIS_SENTINEL => Some('\u{2026}'),
+        _ => None,
+    }
+}
+
+pub(crate) fn restore_wikidot_literal_typography_sentinels(
+    s: &str,
+) -> std::borrow::Cow<'_, str> {
+    if !s
+        .chars()
+        .any(|ch| wikidot_literal_typography_from_sentinel(ch).is_some())
+    {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        out.push(wikidot_literal_typography_from_sentinel(ch).unwrap_or(ch));
+    }
+    std::borrow::Cow::Owned(out)
+}
 
 static LEFT_ANGLE_QUOTES: LazyLock<Replacer> = LazyLock::new(|| Replacer::RegexReplace {
     regex: Regex::new(r"<<").unwrap(),

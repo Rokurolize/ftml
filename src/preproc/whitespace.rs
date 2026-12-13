@@ -1245,11 +1245,17 @@ pub(super) fn collapse_wikidot_whitespace_only_lines(text: &mut String) {
 }
 
 pub(super) fn substitute_wikidot_after_parser_functions(text: &mut String) {
-    if text.contains('\u{2014}') {
-        *text = text.replace(
-            '\u{2014}',
-            &crate::preproc::typography::WIKIDOT_LITERAL_EM_DASH_SENTINEL.to_string(),
-        );
+    if text.chars().any(|ch| {
+        crate::preproc::typography::wikidot_literal_typography_to_sentinel(ch).is_some()
+    }) {
+        let mut protected = String::with_capacity(text.len());
+        for ch in text.chars() {
+            protected.push(
+                crate::preproc::typography::wikidot_literal_typography_to_sentinel(ch)
+                    .unwrap_or(ch),
+            );
+        }
+        *text = protected;
     }
     substitute_for_layout(text, true);
 }
@@ -1554,9 +1560,15 @@ fn wikidot_rawold_body_ranges(source: &str) -> Vec<Range<usize>> {
             let body_end = close_cursor + relative_close;
             let body = &source[body_start..body_end];
             if !body.is_empty()
-                && !body
-                    .chars()
-                    .any(|c| matches!(c, '\'' | '\u{2018}' | '\u{2019}'))
+                && !body.chars().any(|c| {
+                    matches!(
+                        c,
+                        '\'' | '\u{2018}'
+                            | '\u{2019}'
+                            | crate::preproc::typography::WIKIDOT_LITERAL_LSQUO_SENTINEL
+                            | crate::preproc::typography::WIKIDOT_LITERAL_RSQUO_SENTINEL
+                    )
+                })
                 && !body.ends_with('`')
             {
                 accepted = Some(body_end);

@@ -866,10 +866,13 @@ struct FoldedSlug<'a> {
 }
 
 fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> FoldedSlug<'_> {
-    if !url
-        .chars()
-        .any(|character| is_discarded_control(character) || character == '\u{2019}')
-    {
+    if !url.chars().any(|character| {
+        is_discarded_control(character)
+            || matches!(
+                character,
+                '\u{2019}' | crate::preproc::typography::WIKIDOT_LITERAL_RSQUO_SENTINEL
+            )
+    }) {
         return FoldedSlug {
             target: url.clone(),
             label: url,
@@ -899,7 +902,10 @@ fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> Folded
         } else if is_discarded_control(character) {
             folded.push('-');
             label.push('-');
-        } else if character == '\u{2019}' {
+        } else if matches!(
+            character,
+            '\u{2019}' | crate::preproc::typography::WIKIDOT_LITERAL_RSQUO_SENTINEL
+        ) {
             label.push(character);
         } else {
             folded.push(character);

@@ -20,9 +20,9 @@
 
 use super::TextContext;
 use crate::preproc::typography::{
-    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_LITERAL_EM_DASH_SENTINEL,
-    WIKIDOT_RIGHT_GUILLEMET_SENTINEL, WIKIDOT_STRIPPED_FFFD_SENTINEL,
-    WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+    WIKIDOT_STRIPPED_FFFD_SENTINEL, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+    wikidot_literal_typography_from_sentinel,
 };
 use crate::render::html::element::text::{
     wikidot_obfuscated_email, wikidot_obfuscated_email_claimed,
@@ -108,21 +108,24 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
         | Element::Raw(text)
         | Element::AngleRaw(text)
         | Element::Form(text) => {
-            if text.contains([
-                WIKIDOT_LEFT_GUILLEMET_SENTINEL,
-                WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
-                WIKIDOT_LITERAL_EM_DASH_SENTINEL,
-                WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-                WIKIDOT_STRIPPED_FFFD_SENTINEL,
-            ]) {
+            if text.chars().any(|ch| {
+                matches!(
+                    ch,
+                    WIKIDOT_LEFT_GUILLEMET_SENTINEL
+                        | WIKIDOT_RIGHT_GUILLEMET_SENTINEL
+                        | WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL
+                        | WIKIDOT_STRIPPED_FFFD_SENTINEL
+                ) || wikidot_literal_typography_from_sentinel(ch).is_some()
+            }) {
                 for ch in text.chars() {
                     match ch {
                         WIKIDOT_LEFT_GUILLEMET_SENTINEL => ctx.push_str("«"),
                         WIKIDOT_RIGHT_GUILLEMET_SENTINEL => ctx.push_str("»"),
-                        WIKIDOT_LITERAL_EM_DASH_SENTINEL => ctx.push_str("—"),
                         WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => ctx.push('\u{a0}'),
                         WIKIDOT_STRIPPED_FFFD_SENTINEL => {}
-                        _ => ctx.push(ch),
+                        _ => ctx.push(
+                            wikidot_literal_typography_from_sentinel(ch).unwrap_or(ch),
+                        ),
                     }
                 }
             } else {

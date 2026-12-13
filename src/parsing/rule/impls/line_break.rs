@@ -212,7 +212,15 @@ where
 
         if parser.settings().layout.legacy()
             && padded
-            && parser.current().token == Token::Equals
+            && matches!(
+                parser.current().token,
+                Token::Equals
+                    | Token::Heading
+                    | Token::TableColumn
+                    | Token::TableColumnRight
+                    | Token::TableColumnCenter
+                    | Token::TableColumnTitle
+            )
         {
             return Ok(false);
         }
@@ -266,4 +274,62 @@ where
     });
     parser.restore_shared_registries(snapshot);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render_wikidot(input: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = input.to_string();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokens = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn wikidot_padded_heading_and_table_lines_keep_line_break() {
+        assert_eq!(
+            render_wikidot(" + leaded\n  ++ leaded2"),
+            "<p>+ leaded<br />\n++ leaded2</p>"
+        );
+        assert_eq!(
+            render_wikidot("a\n || x || y ||"),
+            "<p>a<br />\n|| x || y ||</p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_invalid_size_opener_does_not_block_end_block_link() {
+        assert_eq!(
+            render_wikidot("[[size bad]]a[[/size]] [[size foo]]b[[/size]]"),
+            "<p>[[size bad]]a[<a href=\"/size]]\">[[size foo</a>]b[[/size]]</p>"
+        );
+        assert_eq!(
+            render_wikidot("[[size]]a[[/size]] [[size foo]]b[[/size]]"),
+            "<p>[[size]]a[<a href=\"/size]]\">[[size foo</a>]b[[/size]]</p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_literal_unicode_punctuation_stays_literal() {
+        assert_eq!(
+            render_wikidot("先生……と…… and ‘a’ “b” „c” —"),
+            "<p>先生……と…… and ‘a’ “b” „c” —</p>"
+        );
+        assert_eq!(
+            render_wikidot("a... ``b'' --"),
+            "<p>a&#8230; &#8220;b&#8221; &#8212;</p>"
+        );
+        assert_eq!(
+            render_wikidot("[[code]]\na—b…c\n[[/code]]"),
+            "<div class=\"code\">\n<pre><code>a—b…c</code></pre></div>"
+        );
+    }
 }

@@ -38,7 +38,8 @@ use super::prelude::*;
 use super::rule::Rule;
 use super::token::Token;
 use crate::tree::{
-    AttributeMap, ContainerType, ListItem, ListType, WIKIDOT_QUOTE_LIST_REPAIR_MARKER,
+    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
+    WIKIDOT_QUOTE_LIST_REPAIR_MARKER,
 };
 use std::borrow::Cow;
 
@@ -1642,6 +1643,7 @@ fn finish_gather_paragraphs<'r, 't>(
     let mut result = stack.into_result()?;
     if legacy {
         merge_wikidot_scored_anchor_html_paragraphs(&mut result.item);
+        lower_wikidot_cross_blockquote_anchors(&mut result.item);
     }
     Ok(result)
 }
@@ -1688,6 +1690,543 @@ fn merge_wikidot_scored_anchor_html_paragraphs<'t>(elements: &mut Vec<Element<'t
             i += 1;
         }
     }
+}
+
+fn clean_wikidot_anchor_attributes<'t>(attrs: &AttributeMap<'t>) -> AttributeMap<'t> {
+    let mut clean = AttributeMap::new();
+    for (key, value) in attrs.get() {
+        if !key.starts_with("data-ftml-") {
+            clean.insert(key.as_ref(), value.clone());
+        }
+    }
+    clean
+}
+
+fn is_wikidot_scored_anchor_attrs(attrs: &AttributeMap<'_>) -> bool {
+    attrs
+        .get()
+        .contains_key(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+        && !attrs.get().contains_key("data-ftml-literal-nested-anchor")
+}
+
+fn is_wikidot_unscored_anchor_attrs(attrs: &AttributeMap<'_>) -> bool {
+    !attrs
+        .get()
+        .contains_key(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+        && !attrs.get().contains_key("data-ftml-literal-nested-anchor")
+}
+
+fn is_anchor_open(elem: &Element<'_>) -> bool {
+    matches!(elem, Element::Partial(PartialElement::InlineAnchorOpen(..)))
+}
+
+fn is_anchor_close(elem: &Element<'_>) -> bool {
+    matches!(elem, Element::Partial(PartialElement::InlineAnchorClose(_)))
+}
+
+fn has_any_anchor_partial(elems: &[Element<'_>]) -> bool {
+    elems
+        .iter()
+        .any(|e| is_anchor_open(e) || is_anchor_close(e))
+}
+
+/// Inspects a flat inline slice for zero or more balanced `[Open, ..., Close]`
+/// pairs followed by a single trailing unclosed `Open` with non-empty content
+/// after it. Returns `(open_idx, clean_attrs, target, scored, had_prior_pair)`.
+fn inspect_trailing_open_anchor<'t>(
+    elems: &[Element<'t>],
+) -> Option<(
+    usize,
+    AttributeMap<'t>,
+    Option<crate::tree::AnchorTarget>,
+    bool,
+    bool,
+)> {
+    let mut open_idx: Option<usize> = None;
+    let mut prior_pairs = 0usize;
+    for (idx, elem) in elems.iter().enumerate() {
+        if is_anchor_open(elem) {
+            if open_idx.is_some() {
+                return None;
+            }
+            open_idx = Some(idx);
+        } else if is_anchor_close(elem) {
+            open_idx?;
+            open_idx = None;
+            prior_pairs += 1;
+        }
+    }
+    let idx = open_idx?;
+    if idx + 1 >= elems.len() {
+        return None;
+    }
+    if let Element::Partial(PartialElement::InlineAnchorOpen(attrs, target)) = &elems[idx]
+    {
+        let scored = is_wikidot_scored_anchor_attrs(attrs);
+        if !scored && !is_wikidot_unscored_anchor_attrs(attrs) {
+            return None;
+        }
+        return Some((
+            idx,
+            clean_wikidot_anchor_attributes(attrs),
+            *target,
+            scored,
+            prior_pairs > 0,
+        ));
+    }
+    None
+}
+
+/// Lowers all balanced `[Open, ..., Close]` pairs and the final unclosed
+/// `[Open, ...tail...]` in `elems` into concrete `Element::Anchor` nodes.
+fn lower_inline_anchors_with_trailing_open<'t>(elems: &mut Vec<Element<'t>>) {
+    let mut out = Vec::with_capacity(elems.len());
+    let mut iter = std::mem::take(elems).into_iter();
+    while let Some(elem) = iter.next() {
+        if let Element::Partial(PartialElement::InlineAnchorOpen(attrs, target)) = elem {
+            let clean = clean_wikidot_anchor_attributes(&attrs);
+            let mut body = Vec::new();
+            for next in iter.by_ref() {
+                if is_anchor_close(&next) {
+                    break;
+                }
+                body.push(next);
+            }
+            out.push(Element::Anchor {
+                elements: body,
+                attributes: clean,
+                target,
+            });
+        } else {
+            out.push(elem);
+        }
+    }
+    *elems = out;
+}
+
+/// Checks whether a `Paragraph`'s elements end with `[..., InlineAnchorClose]`
+/// (with non-empty content before the close and no other anchor partials).
+fn para_ends_with_single_anchor_close(elems: &[Element<'_>]) -> bool {
+    elems.len() >= 2
+        && is_anchor_close(elems.last().unwrap())
+        && !has_any_anchor_partial(&elems[..elems.len() - 1])
+}
+
+/// Checks whether a `Paragraph`'s elements contain a single `InlineAnchorClose`
+/// immediately followed by `LineBreak` and non-empty continuation elements.
+/// Returns the index of `InlineAnchorClose`.
+fn para_anchor_close_before_continuation(elems: &[Element<'_>]) -> Option<usize> {
+    let mut close_idx = None;
+    for (idx, elem) in elems.iter().enumerate() {
+        if is_anchor_open(elem) {
+            return None;
+        }
+        if is_anchor_close(elem) {
+            if close_idx.is_some() {
+                return None;
+            }
+            close_idx = Some(idx);
+        }
+    }
+    let idx = close_idx?;
+    if idx > 0 && idx + 2 < elems.len() && matches!(elems[idx + 1], Element::LineBreak) {
+        Some(idx)
+    } else {
+        None
+    }
+}
+
+fn empty_anchor<'t>(
+    attrs: &AttributeMap<'t>,
+    target: Option<crate::tree::AnchorTarget>,
+) -> Element<'t> {
+    Element::Anchor {
+        elements: Vec::new(),
+        attributes: attrs.clone(),
+        target,
+    }
+}
+
+fn is_block_like_element(elem: &Element<'_>) -> bool {
+    matches!(
+        elem,
+        Element::Container(c)
+            if matches!(
+                c.ctype(),
+                ContainerType::Paragraph
+                    | ContainerType::Blockquote
+                    | ContainerType::Div
+                    | ContainerType::Header(_)
+                    | ContainerType::Hidden
+            )
+    ) || matches!(
+        elem,
+        Element::List { .. }
+            | Element::Table { .. }
+            | Element::Code(_)
+            | Element::Collapsible { .. }
+            | Element::TabView(_)
+    )
+}
+
+fn lower_wikidot_cross_blockquote_anchors<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut i = 0;
+    while i < elements.len() {
+        // #844: Scored `[[a_]]` opening in a Paragraph with content and closing
+        // inside an immediately following single-paragraph Blockquote.
+        if i + 1 < elements.len()
+            && let (Element::Container(first), Element::Container(second)) =
+                (&elements[i], &elements[i + 1])
+            && first.ctype() == ContainerType::Paragraph
+            && second.ctype() == ContainerType::Blockquote
+            && second.elements().len() == 1
+            && let Some(Element::Container(bq_para)) = second.elements().first()
+            && bq_para.ctype() == ContainerType::Paragraph
+            && para_ends_with_single_anchor_close(bq_para.elements())
+            && let Some((_, clean_attrs, target, true, false)) =
+                inspect_trailing_open_anchor(first.elements())
+        {
+            if let Element::Container(first_mut) = &mut elements[i] {
+                lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
+            }
+            if let Element::Container(second_mut) = &mut elements[i + 1] {
+                let mut inner = match second_mut.elements_mut().remove(0) {
+                    Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                    _ => unreachable!(),
+                };
+                inner.pop(); // remove InlineAnchorClose
+                second_mut.elements_mut().push(Element::Anchor {
+                    elements: inner,
+                    attributes: clean_attrs,
+                    target,
+                });
+            }
+            i += 2;
+            continue;
+        }
+
+        if let Element::Container(bq) = &mut elements[i]
+            && bq.ctype() == ContainerType::Blockquote
+        {
+            let lowered_depth_drop_cont =
+                lower_wikidot_blockquote_anchor_tree(bq.elements_mut());
+            if lowered_depth_drop_cont
+                && i + 1 < elements.len()
+                && !is_block_like_element(&elements[i + 1])
+            {
+                // #820 (rc288-04): trailing bare inline text after a lowered
+                // depth-drop scored-anchor blockquote wraps in `<p>`.
+                let mut end = i + 1;
+                while end < elements.len() && !is_block_like_element(&elements[end]) {
+                    end += 1;
+                }
+                let tail: Vec<_> = elements.drain(i + 1..end).collect();
+                elements.insert(
+                    i + 1,
+                    Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        tail,
+                        AttributeMap::new(),
+                    )),
+                );
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Finds a single-branch leading `Blockquote` chain ending in a `Blockquote`
+/// whose elements have a single trailing unclosed scored `InlineAnchorOpen`
+/// (no prior pairs, no child blockquotes). Intermediate blockquotes may have
+/// either `[child_bq]` or `[child_bq, Paragraph(no anchor partials)]`.
+fn inspect_scored_depth_drop_chain<'t>(
+    bq_elems: &[Element<'t>],
+) -> Option<(usize, AttributeMap<'t>, Option<crate::tree::AnchorTarget>)> {
+    if let Some((_, attrs, target, true, false)) = inspect_trailing_open_anchor(bq_elems)
+        && !bq_elems.iter().any(|e| {
+            matches!(e, Element::Container(c) if c.ctype() == ContainerType::Blockquote)
+        })
+    {
+        return Some((0, attrs, target));
+    }
+    let valid_intermediate = match bq_elems {
+        [Element::Container(child)] if child.ctype() == ContainerType::Blockquote => true,
+        [Element::Container(child), Element::Container(para)]
+            if child.ctype() == ContainerType::Blockquote
+                && para.ctype() == ContainerType::Paragraph
+                && !has_any_anchor_partial(para.elements()) =>
+        {
+            true
+        }
+        _ => false,
+    };
+    if !valid_intermediate {
+        return None;
+    }
+    let Element::Container(child) = &bq_elems[0] else {
+        unreachable!();
+    };
+    let (depth, attrs, target) = inspect_scored_depth_drop_chain(child.elements())?;
+    Some((depth + 1, attrs, target))
+}
+
+fn lower_scored_depth_drop_chain<'t>(
+    bq_elems: &mut Vec<Element<'t>>,
+    depth: usize,
+    attrs: &AttributeMap<'t>,
+    target: Option<crate::tree::AnchorTarget>,
+) {
+    if depth == 0 {
+        lower_inline_anchors_with_trailing_open(bq_elems);
+        return;
+    }
+    if let Element::Container(child) = &mut bq_elems[0] {
+        lower_scored_depth_drop_chain(child.elements_mut(), depth - 1, attrs, target);
+    }
+    if depth == 1 {
+        bq_elems.insert(1, empty_anchor(attrs, target));
+    }
+}
+
+/// Lowers cross-depth anchor crossings inside a `Blockquote`'s children.
+/// Returns `true` if a depth-drop scored-anchor continuation (#820/#843/#845)
+/// was lowered at this blockquote level.
+fn lower_wikidot_blockquote_anchor_tree<'t>(elems: &mut Vec<Element<'t>>) -> bool {
+    // 1. Multi-step bounce (#843, rc293-01):
+    //    `[Blockquote([Blockquote([Open(scored), d3])]), Paragraph(d1), Blockquote([Paragraph(d2, Close, LB, tail)])]`
+    if elems.len() == 3
+        && let (
+            Element::Container(first_bq),
+            Element::Container(mid_para),
+            Element::Container(last_bq),
+        ) = (&elems[0], &elems[1], &elems[2])
+        && first_bq.ctype() == ContainerType::Blockquote
+        && first_bq.elements().len() == 1
+        && mid_para.ctype() == ContainerType::Paragraph
+        && !has_any_anchor_partial(mid_para.elements())
+        && last_bq.ctype() == ContainerType::Blockquote
+        && last_bq.elements().len() == 1
+        && let Some(Element::Container(last_para)) = last_bq.elements().first()
+        && last_para.ctype() == ContainerType::Paragraph
+        && let Some(close_idx) =
+            para_anchor_close_before_continuation(last_para.elements())
+        && let Some((chain_depth, attrs, target)) =
+            inspect_scored_depth_drop_chain(first_bq.elements())
+        && chain_depth >= 1
+    {
+        if let Element::Container(first_mut) = &mut elems[0] {
+            lower_scored_depth_drop_chain(
+                first_mut.elements_mut(),
+                chain_depth,
+                &attrs,
+                target,
+            );
+        }
+        if let Element::Container(mid_mut) = &mut elems[1] {
+            let inner = std::mem::take(mid_mut.elements_mut());
+            mid_mut.elements_mut().push(Element::Anchor {
+                elements: inner,
+                attributes: attrs.clone(),
+                target,
+            });
+        }
+        if let Element::Container(last_mut) = &mut elems[2] {
+            if let Element::Container(last_para_mut) = &mut last_mut.elements_mut()[0] {
+                last_para_mut.elements_mut().drain(close_idx..close_idx + 2);
+            }
+            last_mut
+                .elements_mut()
+                .insert(0, empty_anchor(&attrs, target));
+        }
+        return true;
+    }
+
+    // 2. Depth-drop scored anchor with continuation (#820/#843/#845:
+    //    rc288-01, rc288-02, rc288-04, rc293-02, rc293-08, rc293-09):
+    //    `[Blockquote(chain...), Paragraph(d1, Close, LB, tail)]`
+    if elems.len() == 2
+        && let (Element::Container(first_bq), Element::Container(close_para)) =
+            (&elems[0], &elems[1])
+        && first_bq.ctype() == ContainerType::Blockquote
+        && close_para.ctype() == ContainerType::Paragraph
+        && let Some(close_idx) =
+            para_anchor_close_before_continuation(close_para.elements())
+        && let Some((chain_depth, attrs, target)) =
+            inspect_scored_depth_drop_chain(first_bq.elements())
+    {
+        if let Element::Container(first_mut) = &mut elems[0] {
+            lower_scored_depth_drop_chain(
+                first_mut.elements_mut(),
+                chain_depth,
+                &attrs,
+                target,
+            );
+        }
+        if let Element::Container(close_mut) = &mut elems[1] {
+            close_mut.elements_mut().drain(close_idx..close_idx + 2);
+        }
+        if chain_depth == 0 {
+            elems.insert(1, empty_anchor(&attrs, target));
+        }
+        return true;
+    }
+
+    // 3. Unscored `[[a]]` with trailing ` _` before depth-drop + continuation (#845, rc293-10):
+    //    `[Blockquote([Paragraph([Open(unscored), ..., LineBreak])]), Paragraph(d1, Close, LB, tail)]`
+    if elems.len() == 2
+        && let (Element::Container(first_bq), Element::Container(close_para)) =
+            (&elems[0], &elems[1])
+        && first_bq.ctype() == ContainerType::Blockquote
+        && first_bq.elements().len() == 1
+        && let Some(Element::Container(inner_para)) = first_bq.elements().first()
+        && inner_para.ctype() == ContainerType::Paragraph
+        && matches!(inner_para.elements().last(), Some(Element::LineBreak))
+        && let Some((_, attrs, target, false, false)) =
+            inspect_trailing_open_anchor(inner_para.elements())
+        && close_para.ctype() == ContainerType::Paragraph
+        && let Some(close_idx) =
+            para_anchor_close_before_continuation(close_para.elements())
+    {
+        if let Element::Container(first_mut) = &mut elems[0] {
+            if let Element::Container(inner_para_mut) = &mut first_mut.elements_mut()[0] {
+                lower_inline_anchors_with_trailing_open(inner_para_mut.elements_mut());
+            }
+            first_mut.elements_mut().push(empty_anchor(&attrs, target));
+        }
+        if let Element::Container(close_mut) = &mut elems[1] {
+            let p_elems = close_mut.elements_mut();
+            let before: Vec<_> = p_elems.drain(..close_idx).collect();
+            p_elems.remove(0); // remove InlineAnchorClose, keep LineBreak + tail
+            p_elems.insert(
+                0,
+                Element::Anchor {
+                    elements: before,
+                    attributes: attrs,
+                    target,
+                },
+            );
+        }
+        return false;
+    }
+
+    // 4. Scored step-up with continuation (#820, rc288-03) or second scored anchor
+    //    step-up without continuation (#821, rc288-06, rc288-07):
+    //    `[...inline..., Blockquote([Paragraph(..., Close, ...)]), ...optional trailing...]`
+    if let Some(bq_idx) = elems.iter().position(
+        |e| matches!(e, Element::Container(c) if c.ctype() == ContainerType::Blockquote),
+    ) && bq_idx > 0
+        && let Some((_, _attrs, _target, true, had_prior_pair)) =
+            inspect_trailing_open_anchor(&elems[..bq_idx])
+        && let Element::Container(child_bq) = &elems[bq_idx]
+        && child_bq.elements().len() == 1
+        && let Some(Element::Container(child_para)) = child_bq.elements().first()
+        && child_para.ctype() == ContainerType::Paragraph
+    {
+        if let Some(close_idx) =
+            para_anchor_close_before_continuation(child_para.elements())
+        {
+            // rc288-03: remove InlineAnchorClose + LineBreak, glue d2tail.
+            let mut lead: Vec<_> = elems.drain(..bq_idx).collect();
+            lower_inline_anchors_with_trailing_open(&mut lead);
+            if let Element::Container(child_mut) = &mut elems[0]
+                && let Element::Container(child_para_mut) =
+                    &mut child_mut.elements_mut()[0]
+            {
+                child_para_mut
+                    .elements_mut()
+                    .drain(close_idx..close_idx + 2);
+            }
+            elems.splice(0..0, lead);
+            return false;
+        }
+        if had_prior_pair && para_ends_with_single_anchor_close(child_para.elements()) {
+            // #821 (rc288-06, rc288-07): second scored anchor on line crossing into
+            // nested blockquote unwraps `<p>x3</p>` -> `x3`.
+            let mut lead: Vec<_> = elems.drain(..bq_idx).collect();
+            lower_inline_anchors_with_trailing_open(&mut lead);
+            if let Element::Container(child_mut) = &mut elems[0] {
+                let mut inner = match child_mut.elements_mut().remove(0) {
+                    Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                    _ => unreachable!(),
+                };
+                inner.pop(); // remove InlineAnchorClose
+                *child_mut.elements_mut() = inner;
+            }
+            elems.splice(0..0, lead);
+            return false;
+        }
+    }
+
+    // 5. Second scored anchor depth-drop without continuation (#821, rc288-08):
+    //    `[Blockquote([...paired..., Open(scored), x2]), Paragraph([x3, Close])]`
+    if elems.len() == 2
+        && let (Element::Container(first_bq), Element::Container(close_para)) =
+            (&elems[0], &elems[1])
+        && first_bq.ctype() == ContainerType::Blockquote
+        && close_para.ctype() == ContainerType::Paragraph
+        && para_ends_with_single_anchor_close(close_para.elements())
+        && let Some((_, attrs, target, true, true)) =
+            inspect_trailing_open_anchor(first_bq.elements())
+    {
+        if let Element::Container(first_mut) = &mut elems[0] {
+            lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
+        }
+        let mut inner = match elems.remove(1) {
+            Element::Container(mut p) => std::mem::take(p.elements_mut()),
+            _ => unreachable!(),
+        };
+        inner.pop(); // remove InlineAnchorClose
+        elems.push(Element::Anchor {
+            elements: inner,
+            attributes: attrs,
+            target,
+        });
+        return false;
+    }
+
+    // 6. Unscored lead + scored second anchor step-up without continuation (#821, rc288-09):
+    //    `[Paragraph([...paired..., Open(scored), x2]), Blockquote([Paragraph([x3, Close])])]`
+    if elems.len() == 2
+        && let (Element::Container(first_para), Element::Container(child_bq)) =
+            (&elems[0], &elems[1])
+        && first_para.ctype() == ContainerType::Paragraph
+        && child_bq.ctype() == ContainerType::Blockquote
+        && child_bq.elements().len() == 1
+        && let Some(Element::Container(child_para)) = child_bq.elements().first()
+        && child_para.ctype() == ContainerType::Paragraph
+        && para_ends_with_single_anchor_close(child_para.elements())
+        && let Some((_, attrs, target, true, true)) =
+            inspect_trailing_open_anchor(first_para.elements())
+    {
+        if let Element::Container(first_mut) = &mut elems[0] {
+            lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
+        }
+        if let Element::Container(child_mut) = &mut elems[1] {
+            let mut inner = match child_mut.elements_mut().remove(0) {
+                Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                _ => unreachable!(),
+            };
+            inner.pop(); // remove InlineAnchorClose
+            child_mut.elements_mut().push(Element::Anchor {
+                elements: inner,
+                attributes: attrs,
+                target,
+            });
+        }
+        return false;
+    }
+
+    // Recurse into nested Blockquotes (e.g. rc288-02, rc293-09: `>>>` -> `>>`).
+    let mut any_depth_drop_cont = false;
+    for elem in elems.iter_mut() {
+        if let Element::Container(child) = elem
+            && child.ctype() == ContainerType::Blockquote
+        {
+            any_depth_drop_cont |=
+                lower_wikidot_blockquote_anchor_tree(child.elements_mut());
+        }
+    }
+    any_depth_drop_cont
 }
 
 /// Live's blockquote rule reassembles quoted lines for the later rules, so a
@@ -4045,5 +4584,91 @@ mod tests {
         assert!(wikidot_scored_explicit_list_span_end("aa😀").is_none());
         let html = render_wikidot("[[note]]\naaあ\n[[/note]]\n\naaaあ");
         assert!(html.contains("aaあ"));
+    }
+
+    #[test]
+    fn wikidot_refcorr288_and_refcorr293_cross_blockquote_anchor_parity() {
+        let cases = [
+            (
+                "rc288-01",
+                ">> [[a_ href=\"/a2\"]]d2\n> d1[[/a]]\n> tail",
+                "<blockquote><blockquote><a href=\"/a2\">d2</a></blockquote><a href=\"/a2\"></a><p>d1tail</p></blockquote>",
+            ),
+            (
+                "rc288-02",
+                ">>> [[a_ href=\"/a2\"]]d3\n>> d2[[/a]]\n>> tail",
+                "<blockquote><blockquote><blockquote><a href=\"/a2\">d3</a></blockquote><a href=\"/a2\"></a><p>d2tail</p></blockquote></blockquote>",
+            ),
+            (
+                "rc288-03",
+                "> [[a_ href=\"/a2\"]]d1\n>> d2[[/a]]\n>> tail",
+                "<blockquote><a href=\"/a2\">d1</a><blockquote><p>d2tail</p></blockquote></blockquote>",
+            ),
+            (
+                "rc288-04",
+                ">> [[a_ href=\"/a2\"]]d2\n> d1[[/a]]\n> tail\nafter",
+                "<blockquote><blockquote><a href=\"/a2\">d2</a></blockquote><a href=\"/a2\"></a><p>d1tail</p></blockquote><p>after</p>",
+            ),
+            (
+                "rc288-06",
+                "> [[a_ href=\"/a7a\"]]x1[[/a]] [[a_ href=\"/a7b\"]]x2\n>> x3[[/a]]",
+                "<blockquote><a href=\"/a7a\">x1</a> <a href=\"/a7b\">x2</a><blockquote>x3</blockquote></blockquote>",
+            ),
+            (
+                "rc288-07",
+                "> [[a_ href=\"/a7a\"]]x1[[/a]] [[a_ href=\"/a7b\"]]x2\n>> x3[[/a]]\n> tail",
+                "<blockquote><a href=\"/a7a\">x1</a> <a href=\"/a7b\">x2</a><blockquote>x3</blockquote><p>tail</p></blockquote>",
+            ),
+            (
+                "rc288-08",
+                ">> [[a_ href=\"/a7a\"]]x1[[/a]] [[a_ href=\"/a7b\"]]x2\n> x3[[/a]]",
+                "<blockquote><blockquote><a href=\"/a7a\">x1</a> <a href=\"/a7b\">x2</a></blockquote><a href=\"/a7b\">x3</a></blockquote>",
+            ),
+            (
+                "rc288-09",
+                "> [[a href=\"/a7a\"]]x1[[/a]] [[a_ href=\"/a7b\"]]x2\n>> x3[[/a]]",
+                "<blockquote><p><a href=\"/a7a\">x1</a> <a href=\"/a7b\">x2</a></p><blockquote><a href=\"/a7b\">x3</a></blockquote></blockquote>",
+            ),
+            (
+                "rc293-01",
+                ">>> [[a_ href=\"/m1\"]]d3\n> d1\n>> d2[[/a]]\n>> tail",
+                "<blockquote><blockquote><blockquote><a href=\"/m1\">d3</a></blockquote><a href=\"/m1\"></a></blockquote><p><a href=\"/m1\">d1</a></p><blockquote><a href=\"/m1\"></a><p>d2tail</p></blockquote></blockquote>",
+            ),
+            (
+                "rc293-02",
+                ">>> [[a_ href=\"/m1\"]]d3\n>> d2\n> d1[[/a]]\n> tail",
+                "<blockquote><blockquote><blockquote><a href=\"/m1\">d3</a></blockquote><a href=\"/m1\"></a><p>d2</p></blockquote><p>d1tail</p></blockquote>",
+            ),
+            (
+                "rc293-05",
+                "[[div]]\n[[a_ href=\"/m4\"]]c1\n> q1[[/a]]\n[[/div]]",
+                "<p>[[div]]<a href=\"/m4\">c1</a></p><blockquote><a href=\"/m4\">q1</a></blockquote><p>[[/div]]</p>",
+            ),
+            (
+                "rc293-08",
+                ">> [[a_ href=\"/a1\"]]d2 _\n> d1[[/a]]\n> tail",
+                "<blockquote><blockquote><a href=\"/a1\">d2<br /></a></blockquote><a href=\"/a1\"></a><p>d1tail</p></blockquote>",
+            ),
+            (
+                "rc293-09",
+                ">>> [[a_ href=\"/a1\"]]d3 _\n>> d2[[/a]]\n>> tail",
+                "<blockquote><blockquote><blockquote><a href=\"/a1\">d3<br /></a></blockquote><a href=\"/a1\"></a><p>d2tail</p></blockquote></blockquote>",
+            ),
+            (
+                "rc293-10",
+                ">> [[a href=\"/a1\"]]d2 _\n> d1[[/a]]\n> tail",
+                "<blockquote><blockquote><p><a href=\"/a1\">d2<br /></a></p><a href=\"/a1\"></a></blockquote><p><a href=\"/a1\">d1</a><br />\ntail</p></blockquote>",
+            ),
+        ];
+        for (name, src, expected) in cases {
+            assert_eq!(render_wikidot_allowing_errors(src), expected, "{name}");
+        }
+        let rc293_04 = render_wikidot_allowing_errors(
+            "[[collapsible show=\"S\" hide=\"H\"]]\n[[a_ href=\"/m4\"]]c1\n> q1[[/a]]\n[[/collapsible]]",
+        );
+        assert!(
+            rc293_04.contains("<p><a href=\"/m4\">c1</a></p><blockquote><a href=\"/m4\">q1</a></blockquote>"),
+            "rc293-04: {rc293_04}"
+        );
     }
 }

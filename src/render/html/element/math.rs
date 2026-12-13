@@ -465,6 +465,7 @@ fn render_wikidot_equation_number_anchors(
 pub fn render_math_inline(ctx: &mut HtmlContext, latex_source: &str) {
     debug!("Rendering math inline (source '{latex_source}'");
     if ctx.layout().legacy() {
+        let normalized = join_wikidot_math_source(latex_source);
         ctx.html()
             .span()
             .attr(attr!("class" => "math-inline"))
@@ -472,7 +473,7 @@ pub fn render_math_inline(ctx: &mut HtmlContext, latex_source: &str) {
                 ctx.push_raw('$');
                 crate::render::html::escape::escape_wikidot_math(
                     ctx.buffer(),
-                    latex_source,
+                    &normalized,
                 );
                 ctx.push_raw('$');
             });
@@ -972,5 +973,25 @@ mod error_quote_tests {
                 "<div class=\"math-equation\" id=\"equation-2\">\\begin{gather} c \\\\ d \\end{gather}</div>",
             ),
         );
+    }
+}
+
+#[cfg(test)]
+mod inline_math_whitespace_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn wikidot_inline_math_collapses_ascii_whitespace_runs() {
+        let mut text = "[[$ a [!-- comment --] b   c\td $]]".to_string();
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokens = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(html, "<p><span class=\"math-inline\">$a b c d$</span></p>");
     }
 }

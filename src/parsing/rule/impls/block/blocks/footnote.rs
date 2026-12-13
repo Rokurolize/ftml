@@ -226,6 +226,10 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                 && wikidot_footnote_visible_body_empty(body)
             {
                 elements.clear();
+            } else if wikidot_footnote_apply_trailing_underscore_break(
+                body,
+                &mut elements,
+            ) {
             } else if !elements.is_empty()
                 && !matches!(elements.last(), Some(Element::LineBreak))
                 && wikidot_footnote_has_trailing_control_witness(body)
@@ -915,6 +919,65 @@ fn wikidot_footnote_separator_visible(body: &str) -> bool {
 
 fn wikidot_footnote_edge_control_witness(byte: u8) -> bool {
     matches!(byte, 0x01..=0x08 | 0x0c | 0x0e..=0x1a | 0x1c..=0x1f)
+}
+
+#[inline(never)]
+fn wikidot_footnote_apply_trailing_underscore_break<'t>(
+    body: &'t str,
+    elements: &mut Vec<Element<'t>>,
+) -> bool {
+    let is_trim =
+        |c: char| c.is_ascii_whitespace() || matches!(c, '\0' | '\u{0001}' | '\u{001f}');
+    let mut trimmed_end = body.trim_end_matches(is_trim);
+    while let Some(before_close) = trimmed_end.strip_suffix("--]") {
+        let Some(open) = before_close.rfind("[!--") else {
+            break;
+        };
+        trimmed_end = before_close[..open].trim_end_matches(is_trim);
+    }
+    let trimmed = trimmed_end.trim_start_matches(is_trim);
+    if !trimmed.ends_with(" _") || elements.is_empty() {
+        return false;
+    }
+    if matches!(elements.last(), Some(Element::LineBreaks(_))) {
+        return true;
+    }
+    let after_trimmed = &body[trimmed_end.len()..];
+    if after_trimmed.contains('\n') {
+        elements.push(Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()));
+        return true;
+    }
+    let stripped = match elements.last_mut() {
+        Some(Element::Text(text)) => {
+            if let Some(prefix) = text.strip_suffix('_') {
+                let prefix = prefix.trim_end_matches([' ', '\t']);
+                if prefix.is_empty() {
+                    elements.pop();
+                } else {
+                    *text = Cow::Owned(prefix.to_owned());
+                }
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    };
+    if stripped {
+        while let Some(Element::Text(text)) = elements.last_mut() {
+            let trimmed_text = text.trim_end_matches([' ', '\t']);
+            if trimmed_text.is_empty() {
+                elements.pop();
+            } else {
+                if trimmed_text.len() != text.len() {
+                    *text = Cow::Owned(trimmed_text.to_owned());
+                }
+                break;
+            }
+        }
+        elements.push(Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()));
+    }
+    stripped
 }
 
 fn wikidot_footnote_has_trailing_control_witness(body: &str) -> bool {
@@ -3490,5 +3553,49 @@ mod tests {
                 "source={source:?} duplicated opener in {html:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod trailing_underscore_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render(source: &str) -> String {
+        let mut text = source.to_string();
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokens = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn wikidot_footnote_trailing_underscore_break_parity() {
+        for source in [
+            "x[[footnote]]a _[[/footnote]]\n[[footnoteblock]]",
+            "x[[footnote]]a _\n[[/footnote]]\n[[footnoteblock]]",
+            "x[[footnote]]a  _[[/footnote]]\n[[footnoteblock]]",
+            "x[[footnote]]a _\n[!-- c --][[/footnote]]\n[[footnoteblock]]",
+        ] {
+            let html = render(source);
+            assert!(
+                html.contains("1</a>. a<br />\n<br />\n</div>"),
+                "expected trailing double break for {source:?}: {html}"
+            );
+        }
+        let only_u = render("x[[footnote]] _[[/footnote]]\n[[footnoteblock]]");
+        assert!(
+            only_u.contains("1</a>. _</div>"),
+            "lone underscore stays literal: {only_u}"
+        );
+        let raw_u = render("x[[footnote]]@@a _@@[[/footnote]]\n[[footnoteblock]]");
+        assert!(
+            !raw_u.contains("<br />"),
+            "raw underscore stays literal: {raw_u}"
+        );
     }
 }

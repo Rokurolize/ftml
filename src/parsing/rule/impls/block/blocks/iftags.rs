@@ -1562,7 +1562,7 @@ mod tests {
         );
         assert_eq!(
             render("[[iftags -foo]][[$ A [[/iftags]] [[iftags -foo]]B[[/iftags]] $]]"),
-            "<p><span class=\"math-inline\">$A  B$</span></p>",
+            "<p><span class=\"math-inline\">$A B$</span></p>",
         );
 
         // #2533 (p3-29): inline formatting crossing sibling [[iftags]] blocks strips the second gate.

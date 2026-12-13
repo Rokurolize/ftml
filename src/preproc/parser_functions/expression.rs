@@ -144,6 +144,7 @@ pub(super) fn evaluate(
         operations: 0,
         parentheses: 0,
         extra_stack_values: 0,
+        value_stack: Vec::new(),
         options,
     };
     let result = match parser.parse_or() {
@@ -351,6 +352,7 @@ struct ExpressionParser<'a> {
     operations: usize,
     parentheses: usize,
     extra_stack_values: usize,
+    value_stack: Vec<Value>,
     options: WikidotParserFunctionOptions,
 }
 
@@ -359,8 +361,12 @@ impl ExpressionParser<'_> {
         let mut value = self.parse_and()?;
         while self.consume("||") {
             self.operation()?;
+            self.value_stack.push(value);
             let right = self.operator_rhs("||", Self::parse_and)?;
-            value = Value::Boolean(truthy(value) || truthy(right));
+            let Some(left) = self.value_stack.pop() else {
+                return Err(ExpressionError::TooFewParameters("||", 2, 1));
+            };
+            value = Value::Boolean(truthy(left) || truthy(right));
         }
         Ok(value)
     }
@@ -369,8 +375,12 @@ impl ExpressionParser<'_> {
         let mut value = self.parse_comparison()?;
         while self.consume("&&") {
             self.operation()?;
+            self.value_stack.push(value);
             let right = self.operator_rhs("&&", Self::parse_comparison)?;
-            value = Value::Boolean(truthy(value) && truthy(right));
+            let Some(left) = self.value_stack.pop() else {
+                return Err(ExpressionError::TooFewParameters("&&", 2, 1));
+            };
+            value = Value::Boolean(truthy(left) && truthy(right));
         }
         Ok(value)
     }
@@ -382,8 +392,12 @@ impl ExpressionParser<'_> {
             .find(|operator| self.consume(operator))
         {
             self.operation()?;
+            self.value_stack.push(left);
             let right = self.operator_rhs(operator, Self::parse_additive)?;
-            left = Value::Boolean(compare_values(operator, left, right));
+            let Some(lhs) = self.value_stack.pop() else {
+                return Err(ExpressionError::TooFewParameters(operator, 2, 1));
+            };
+            left = Value::Boolean(compare_values(operator, lhs, right));
         }
         Ok(left)
     }
@@ -393,12 +407,20 @@ impl ExpressionParser<'_> {
         loop {
             if self.consume("+") {
                 self.operation()?;
+                self.value_stack.push(value);
                 let right = self.operator_rhs("+", Self::parse_multiplicative)?;
-                value = Value::Number(value.number() + right.number());
+                let Some(left) = self.value_stack.pop() else {
+                    return Err(ExpressionError::TooFewParameters("+", 2, 1));
+                };
+                value = Value::Number(left.number() + right.number());
             } else if self.consume("-") {
                 self.operation()?;
+                self.value_stack.push(value);
                 let right = self.operator_rhs("-", Self::parse_multiplicative)?;
-                value = Value::Number(value.number() - right.number());
+                let Some(left) = self.value_stack.pop() else {
+                    return Err(ExpressionError::TooFewParameters("-", 2, 1));
+                };
+                value = Value::Number(left.number() - right.number());
             } else {
                 return Ok(value);
             }
@@ -411,11 +433,19 @@ impl ExpressionParser<'_> {
             let prev_is_rparen = self.offset > 0 && self.input[self.offset - 1] == b')';
             if self.consume("*") {
                 self.operation()?;
+                self.value_stack.push(value);
                 let right = self.operator_rhs("*", Self::parse_power)?;
-                value = Value::Number(value.number() * right.number());
+                let Some(left) = self.value_stack.pop() else {
+                    return Err(ExpressionError::TooFewParameters("*", 2, 1));
+                };
+                value = Value::Number(left.number() * right.number());
             } else if self.consume("/") {
                 self.operation()?;
+                self.value_stack.push(value);
                 let right = self.operator_rhs("/", Self::parse_power)?;
+                let Some(left) = self.value_stack.pop() else {
+                    return Err(ExpressionError::TooFewParameters("/", 2, 1));
+                };
                 if matches!(right, Value::Null | Value::Boolean(false)) {
                     value = Value::Boolean(false);
                 } else {
@@ -430,12 +460,16 @@ impl ExpressionParser<'_> {
                             }
                         }
                     } else {
-                        value = Value::Number(value.number() / divisor);
+                        value = Value::Number(left.number() / divisor);
                     }
                 }
             } else if self.consume("%") {
                 self.operation()?;
+                self.value_stack.push(value);
                 let right = self.operator_rhs("%", Self::parse_power)?;
+                let Some(left) = self.value_stack.pop() else {
+                    return Err(ExpressionError::TooFewParameters("%", 2, 1));
+                };
                 if matches!(right, Value::Null | Value::Boolean(false)) {
                     value = Value::Boolean(false);
                 } else {
@@ -454,14 +488,18 @@ impl ExpressionParser<'_> {
                         if divisor == 0.0 {
                             value = Value::Boolean(false);
                         } else {
-                            value = Value::Number(value.number().trunc() % divisor);
+                            value = Value::Number(left.number().trunc() % divisor);
                         }
                     }
                 }
             } else if self.starts_implicit_multiplication(prev_is_rparen) {
                 self.operation()?;
+                self.value_stack.push(value);
                 let right = self.operator_rhs("*", Self::parse_power)?;
-                value = Value::Number(value.number() * right.number());
+                let Some(left) = self.value_stack.pop() else {
+                    return Err(ExpressionError::TooFewParameters("*", 2, 1));
+                };
+                value = Value::Number(left.number() * right.number());
             } else {
                 return Ok(value);
             }
@@ -474,7 +512,11 @@ impl ExpressionParser<'_> {
             return Ok(left);
         }
         self.operation()?;
+        self.value_stack.push(left);
         let right = self.operator_rhs("^", Self::parse_power)?;
+        let Some(left) = self.value_stack.pop() else {
+            return Err(ExpressionError::TooFewParameters("^", 2, 1));
+        };
         Ok(Value::Number(left.number().powf(right.number())))
     }
 
@@ -483,13 +525,13 @@ impl ExpressionParser<'_> {
             self.operation()?;
             match self.unary_operand("+")? {
                 Value::Null => Ok(Value::Null),
-                operand => Ok(Value::Number(operand.number())),
+                operand => Ok(Value::Number(0.0 + operand.number())),
             }
         } else if self.consume("-") {
             self.operation()?;
             match self.unary_operand("-")? {
                 Value::Null => Ok(Value::Null),
-                operand => Ok(Value::Number(-operand.number())),
+                operand => Ok(Value::Number(0.0 - operand.number())),
             }
         } else if self.consume("!") {
             self.operation()?;
@@ -621,17 +663,23 @@ impl ExpressionParser<'_> {
         if self.parentheses > MAX_PARENTHESES {
             return Err(ExpressionError::ResourceLimit);
         }
-        let mut arguments = Vec::new();
+        let mut argc = 0usize;
         if !self.consume(")") {
             if self.at_eof() {
                 return Err(ExpressionError::UnclosedParenthesis);
             }
-            arguments.push(self.parse_function_arg()?);
+            if let Some(arg) = self.parse_function_arg()? {
+                self.value_stack.push(arg);
+            }
+            argc += 1;
             while self.consume(",") {
                 if self.at_eof() {
                     return Err(ExpressionError::UnclosedParenthesis);
                 }
-                arguments.push(self.parse_function_arg()?);
+                if let Some(arg) = self.parse_function_arg()? {
+                    self.value_stack.push(arg);
+                }
+                argc += 1;
             }
             if !self.consume(")") {
                 return Err(self.unclosed_paren_error());
@@ -642,26 +690,38 @@ impl ExpressionParser<'_> {
 
         let name_string = String::from_utf8_lossy(name).into_owned();
         match name {
-            b"abs" if arguments.len() == 1 => {
+            b"abs" if argc == 0 => {
+                Err(ExpressionError::TooFewArguments(name_string, 1, argc))
+            }
+            b"abs" if argc > 1 => {
+                Err(ExpressionError::TooManyArguments(name_string, 1, argc))
+            }
+            b"min" | b"max" if argc < 2 => {
+                Err(ExpressionError::TooFewArguments(name_string, 2, argc))
+            }
+            b"abs" => {
+                let arguments = self.pop_function_args(argc);
                 Ok(Value::Number(arguments[0].number().abs()))
             }
-            b"abs" if arguments.is_empty() => Err(ExpressionError::TooFewArguments(
-                name_string,
-                1,
-                arguments.len(),
-            )),
-            b"abs" => Err(ExpressionError::TooManyArguments(
-                name_string,
-                1,
-                arguments.len(),
-            )),
-            b"min" | b"max" if arguments.len() < 2 => Err(
-                ExpressionError::TooFewArguments(name_string, 2, arguments.len()),
-            ),
-            b"min" => Ok(Value::Number(loose_extremum(arguments, true))),
-            b"max" => Ok(Value::Number(loose_extremum(arguments, false))),
+            b"min" => {
+                let arguments = self.pop_function_args(argc);
+                Ok(Value::Number(loose_extremum(arguments, true)))
+            }
+            b"max" => {
+                let arguments = self.pop_function_args(argc);
+                Ok(Value::Number(loose_extremum(arguments, false)))
+            }
             _ => Err(ExpressionError::UndefinedFunction(name_string)),
         }
+    }
+
+    fn pop_function_args(&mut self, argc: usize) -> Vec<Value> {
+        let mut arguments = Vec::with_capacity(argc);
+        for _ in 0..argc {
+            arguments.push(self.value_stack.pop().unwrap_or(Value::Null));
+        }
+        arguments.reverse();
+        arguments
     }
 
     fn parse_number(&mut self) -> Result<Value, ExpressionError> {
@@ -735,13 +795,13 @@ impl ExpressionParser<'_> {
         }
     }
 
-    fn parse_function_arg(&mut self) -> Result<Value, ExpressionError> {
+    fn parse_function_arg(&mut self) -> Result<Option<Value>, ExpressionError> {
         self.skip_space();
         if matches!(self.input.get(self.offset), Some(b')' | b',')) {
-            return Ok(Value::Number(0.0));
+            return Ok(None);
         }
         match self.parse_or() {
-            Ok(value) => Ok(value),
+            Ok(value) => Ok(Some(value)),
             Err(ExpressionError::MissingOperand) if self.at_eof() => {
                 Err(ExpressionError::UnclosedParenthesis)
             }
@@ -820,16 +880,6 @@ pub(super) fn truthy(value: Value) -> bool {
 }
 
 fn loose_extremum(arguments: Vec<Value>, minimum: bool) -> f64 {
-    if arguments
-        .iter()
-        .all(|value| matches!(value, Value::Number(_)))
-    {
-        return arguments
-            .into_iter()
-            .map(Value::number)
-            .reduce(if minimum { f64::min } else { f64::max })
-            .expect("minimum arity checked");
-    }
     let mut arguments = arguments.into_iter();
     let mut result = arguments.next().expect("minimum arity checked");
     for next in arguments {
@@ -906,7 +956,11 @@ fn format_number(value: f64) -> String {
         };
     }
     if value == 0.0 {
-        return "0".to_owned();
+        return if value.is_sign_negative() {
+            "-0".to_owned()
+        } else {
+            "0".to_owned()
+        };
     }
     let scientific = format!("{value:.11E}");
     let Some((mantissa, raw_exponent)) = scientific.split_once('E') else {
@@ -952,7 +1006,7 @@ mod tests {
         assert_eq!(evaluate("min(4,1,-4,6,-10)", options), number(-10.0));
         assert_eq!(evaluate("min(1,)", options), number(0.0));
         assert_eq!(evaluate("min(1, )", options), number(0.0));
-        assert_eq!(evaluate("max(-5,)", options), number(0.0));
+        assert_eq!(evaluate("max(-5,)", options), number(-5.0));
         assert_eq!(evaluate("max(4,1,-4,6,-10)", options), number(6.0));
         assert_eq!(
             evaluate("0 || (1 && !0)", options),
@@ -997,7 +1051,7 @@ mod tests {
         assert_eq!(evaluate("null", options), Ok(Value::Null));
         assert_eq!(format_value(Value::Null), "");
         assert_eq!(evaluate("min(1,)", options), number(0.0));
-        assert_eq!(evaluate("max(-5,)", options), number(0.0));
+        assert_eq!(evaluate("max(-5,)", options), number(-5.0));
         assert_eq!(evaluate("min(-1, true)", options), number(-1.0));
         assert_eq!(evaluate("min(true, -1)", options), number(1.0));
         assert_eq!(evaluate("min(2, true)", options), number(2.0));
@@ -1129,6 +1183,7 @@ mod tests {
             operations: MAX_OPERATIONS,
             parentheses: 0,
             extra_stack_values: 0,
+            value_stack: Vec::new(),
             options,
         };
         assert_eq!(parser.operation(), Err(ExpressionError::ResourceLimit));
@@ -1382,5 +1437,121 @@ mod tests {
                 "{expression}",
             );
         }
+    }
+
+    fn eval_display(expression: &str) -> String {
+        let options = WikidotParserFunctionOptions::default();
+        match evaluate(expression, options) {
+            Ok(value) => format_value(value),
+            Err(err) => err.runtime_message().unwrap_or_default(),
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr290_parity() {
+        let cases: &[(&str, &str)] = &[
+            ("Null", ""),
+            ("nUlL", ""),
+            ("NULL", ""),
+            ("NuLl", ""),
+            ("Null + 1", "1"),
+            ("5 / Null", "false"),
+            ("5 % nUlL", "false"),
+            ("Null == false", "true"),
+            ("abs(Null)", "0"),
+            ("min(Null, -1)", "0"),
+            ("max(nUlL, -1)", "-1"),
+            ("-0", "0"),
+            ("-0.0", "0"),
+            ("0 * -1", "-0"),
+            ("-1 * 0", "-0"),
+            ("-1 / (10^309)", "-0"),
+            ("-0.0 * 1", "0"),
+            ("-(0 * -1)", "0"),
+            ("0 / -1", "-0"),
+            ("-0 / 1", "0"),
+            ("0 / -2", "-0"),
+            ("-1 * 0.0", "-0"),
+            ("0.0 * -0.5", "-0"),
+            ("abs(0 * -1)", "0"),
+            ("+(0 * -1)", "0"),
+            ("!(0 * -1)", "1"),
+            ("(0 * -1) == 0", "true"),
+            ("(0 * -1) < 0", "false"),
+            ("min(0, 0 * -1)", "0"),
+            ("max(0, 0 * -1)", "0"),
+            ("(0 * -1) + 0", "0"),
+            ("(0 * -1) - 0", "-0"),
+            ("(2)abs(-3)", "run-time error: too many values in the stack"),
+            (
+                "(2)min(1,2)",
+                "run-time error: too many values in the stack",
+            ),
+            (
+                "(2)max(1,2)",
+                "run-time error: too many values in the stack",
+            ),
+            ("2(3)", "6"),
+            ("(2)(3)", "6"),
+            ("(2)3", "6"),
+            ("(2)PI", "run-time error: too many values in the stack"),
+            ("(2)Null", "run-time error: too many values in the stack"),
+            ("(2) * abs(-3)", "6"),
+            ("(abs(-2))(3)", "6"),
+            (
+                "(abs(-2))abs(-3)",
+                "run-time error: too many values in the stack",
+            ),
+        ];
+        for (expr, expected) in cases {
+            assert_eq!(eval_display(expr), *expected, "{expr}");
+        }
+        let options = WikidotParserFunctionOptions::default();
+        assert!(!truthy(evaluate("0 * -1", options).unwrap()));
+        assert!(!truthy(evaluate("-1 / (10^309)", options).unwrap()));
+    }
+
+    #[test]
+    fn wikidot_refcorr291_parity() {
+        let cases: &[(&str, &str)] = &[
+            ("max(0 * -1,)", "0"),
+            ("min(0 * -1,)", "0"),
+            ("max(,0 * -1)", "0"),
+            ("min(,0 * -1)", "0"),
+            ("max(0 * -1, 0)", "-0"),
+            ("max(0, 0 * -1)", "0"),
+            (
+                "1 + max(0 * -1,)",
+                r#"run-time error: too few parameters for operator "+" (2 -> 1)"#,
+            ),
+            (
+                "10 + min(0 * -1,)",
+                r#"run-time error: too few parameters for operator "+" (2 -> 1)"#,
+            ),
+            (
+                "1 + max(, 0 * -1)",
+                r#"run-time error: too few parameters for operator "+" (2 -> 1)"#,
+            ),
+            ("max(-1,)", "-1"),
+            ("min(1,)", "0"),
+            ("max(-5,)", "-5"),
+            ("min(,)", "0"),
+            ("max(,)", "0"),
+            ("min(,,)", "0"),
+            ("max(,,)", "0"),
+            ("min(1,,2)", "0"),
+            ("max(-3,,-1)", "-1"),
+            ("min(1, 2,)", "0"),
+            ("max(-5, -2,)", "-2"),
+            ("min(, -5, -2)", "0"),
+            ("max(, -5, -2)", "-2"),
+        ];
+        for (expr, expected) in cases {
+            assert_eq!(eval_display(expr), *expected, "{expr}");
+        }
+        let options = WikidotParserFunctionOptions::default();
+        assert!(!truthy(evaluate("max(0 * -1,)", options).unwrap()));
+        assert!(truthy(evaluate("max(-5,)", options).unwrap()));
+        assert!(!truthy(evaluate("min(1,)", options).unwrap()));
     }
 }

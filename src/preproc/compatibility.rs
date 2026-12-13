@@ -36,6 +36,8 @@ pub(crate) const WIKIDOT_CROSSED_LIST_BREAK_SENTINEL: &str =
     "[!--ftml-crossed-list-break--]";
 pub(crate) const WIKIDOT_CROSSED_OL_TAIL_SENTINEL: &str = "[!--ftml-crossed-ol-tail--]";
 pub(crate) const WIKIDOT_CROSSED_OL_OPEN_SENTINEL: &str = "[!--ftml-crossed-ol-open--]";
+pub(crate) const WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL: &str =
+    "[!--ftml-table-split-footnoteblock--]";
 pub(crate) const WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL: &str =
     "[!--ftml-crossed-heading-close--]";
 
@@ -828,6 +830,7 @@ pub(super) fn inject_wikidot_footnote_block_lines(text: &mut String) {
     }
     output.push_str(&text[start..end]);
     if split_after {
+        output.push_str(WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL);
         output.push('\n');
     }
     output.push_str(&text[end..]);

@@ -2758,7 +2758,8 @@ fn repair_script_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let mut output = Vec::with_capacity(elements.len());
     let mut changed = false;
 
-    for element in mem::take(elements) {
+    let mut iter = mem::take(elements).into_iter().peekable();
+    while let Some(element) = iter.next() {
         let kind = match &element {
             Element::Container(container) => match container.ctype() {
                 ContainerType::Superscript => FormatKind::Superscript,
@@ -2792,7 +2793,21 @@ fn repair_script_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
                     output.push(Element::Text(Cow::Owned(suffix)));
                 }
                 output.append(&mut tail);
-                output.push(Element::Text(kind.close_marker().into()));
+                let marker = kind.close_marker();
+                if iter
+                    .peek()
+                    .is_some_and(|next| matches!(next, Element::Text(text) if text.starts_with(marker)))
+                {
+                    let Some(Element::Text(next_text)) = iter.next() else {
+                        unreachable!();
+                    };
+                    let rest = &next_text[marker.len()..];
+                    if !rest.is_empty() {
+                        output.push(Element::Text(Cow::Owned(rest.to_string())));
+                    }
+                } else {
+                    output.push(Element::Text(marker.into()));
+                }
                 changed = true;
             }
             None => output.push(shell.build(children)),
@@ -7100,5 +7115,54 @@ mod tests {
             "Lead((bibcite k))\n[[ul_]]\n[[li]]項目[[/li]]\n[[/ul]]\n[[bibliography]]\n: k : ref\n[[/bibliography]]",
         );
         assert!(html.contains("項目"), "unexpected html: {html}");
+    }
+
+    #[test]
+    fn wikidot_url_swallowed_closer_triple_dash_and_empty_script_tail() {
+        assert_eq!(
+            render_wikidot_html(",,https://example.com/p,, __x__"),
+            "<p><sub><a href=\"https://example.com/p\">https://example.com/p</a></sub> <span style=\"text-decoration: underline;\">x</span></p>"
+        );
+        assert_eq!(
+            render_wikidot_html("^^https://example.com/p^^ **x**"),
+            "<p><sup><a href=\"https://example.com/p\">https://example.com/p</a></sup> <strong>x</strong></p>"
+        );
+        assert_eq!(
+            render_wikidot_html("##red|https://example.com/p## --x--"),
+            "<p><span style=\"color: red\"><a href=\"https://example.com/p\">https://example.com/p</a></span> <span style=\"text-decoration: line-through;\">x</span></p>"
+        );
+        assert_eq!(
+            render_wikidot_html("//a --- b --a --- b--//"),
+            "<p><em>a <span style=\"text-decoration: line-through;\">- b &#8212;a -</span> b&#8212;</em></p>"
+        );
+        assert_eq!(
+            render_wikidot_html("--a --- b \\\n^^x^^--"),
+            "<p><span style=\"text-decoration: line-through;\">a -</span> b <sup>x</sup>&#8212;</p>"
+        );
+        let sub_empty = render_wikidot_html(
+            ",,https://example.com/p,,((bibcite k1)),,,,\n\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]",
+        );
+        assert!(
+            sub_empty.contains(
+                "<sub><a href=\"https://example.com/p\">https://example.com/p</a></sub>"
+            ) && !sub_empty.contains(",,,,"),
+            "empty adjacent subscript tail should elide: {sub_empty}"
+        );
+        let sub_extra = render_wikidot_html(
+            ",,https://example.com/p,,((bibcite k1)),,,,,\n\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]",
+        );
+        assert!(
+            sub_extra.contains(",</p>") && !sub_extra.contains(",,"),
+            "fifth comma after empty subscript tail should stay literal: {sub_extra}"
+        );
+        let sup_empty = render_wikidot_html(
+            "^^https://example.com/p^^((bibcite k1))^^^^\n\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]",
+        );
+        assert!(
+            sup_empty.contains(
+                "<sup><a href=\"https://example.com/p\">https://example.com/p</a></sup>"
+            ) && !sup_empty.contains("^^^^"),
+            "empty adjacent superscript tail should elide: {sup_empty}"
+        );
     }
 }

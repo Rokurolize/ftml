@@ -1460,6 +1460,8 @@ fn wikidot_simple_table_preserves_break(parser: &Parser<'_, '_>) -> bool {
     line.eq_ignore_ascii_case("[[/div]]")
         || line.eq_ignore_ascii_case("[[/code]]")
         || line.eq_ignore_ascii_case("[[/=]]")
+        || line.eq_ignore_ascii_case("[[/tabview]]")
+        || line.eq_ignore_ascii_case("[[/tabs]]")
         || (parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
             && parser.wikidot_li_collect_head().is_none()
             && parser.native_blockquote_depth().is_none()
@@ -4891,6 +4893,22 @@ mod tests {
         assert!(
             bib_out.contains("</table>") && bib_out.contains("class=\"bibitems\""),
             "bibliography should be released after table row underscore break: {bib_out}"
+        );
+    }
+
+    #[test]
+    fn wikidot_simple_table_after_tabview_keeps_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text =
+            "[[tabview]]\n[[tab T]]\nx\n[[/tab]]\n[[/tabview]]\n|| c || d ||".to_string();
+        crate::preprocess_for_layout(&mut text, settings.layout);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            html.contains("<br />\n<table class=\"wiki-content-table\">"),
+            "table after tabview closer should keep line break: {html}"
         );
     }
 }

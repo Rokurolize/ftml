@@ -1059,6 +1059,31 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
         let prev_is_table = matches!(output.last(), Some(Element::Table(_)));
         output.push(element);
         output_contains.push(true);
+        if wikidot_tail_attached
+            && prev_is_table
+            && iter.peek().is_some_and(|(next, _)| {
+                matches!(
+                    next,
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Paragraph
+                            && container
+                                .elements()
+                                .first()
+                                .is_some_and(|el| matches!(el, Element::Text(text) if text.trim_start_matches([' ', '\t']).starts_with("||")))
+                )
+            })
+        {
+            let Some((Element::Container(container), _)) = iter.next() else {
+                unreachable!();
+            };
+            output.push(Element::LineBreak);
+            output_contains.push(false);
+            for child in Vec::<Element<'_>>::from(container) {
+                output.push(child);
+                output_contains.push(false);
+            }
+            continue;
+        }
         if wikidot_inline_suffix
             && wikidot_tail_attached
             && iter.peek().is_some_and(|(next, _)| {
@@ -1074,32 +1099,6 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
             };
             output.push(Element::LineBreak);
             output_contains.push(false);
-            output.push(Element::LineBreak);
-            output_contains.push(false);
-            for child in Vec::<Element<'_>>::from(container) {
-                output.push(child);
-                output_contains.push(false);
-            }
-            continue;
-        }
-        if !wikidot_inline_suffix
-            && wikidot_tail_attached
-            && prev_is_table
-            && iter.peek().is_some_and(|(next, _)| {
-                matches!(
-                    next,
-                    Element::Container(container)
-                        if container.ctype() == ContainerType::Paragraph
-                            && container
-                                .elements()
-                                .first()
-                                .is_some_and(|el| matches!(el, Element::Text(text) if text.starts_with("||")))
-                )
-            })
-        {
-            let Some((Element::Container(container), _)) = iter.next() else {
-                unreachable!();
-            };
             output.push(Element::LineBreak);
             output_contains.push(false);
             for child in Vec::<Element<'_>>::from(container) {
@@ -1113,15 +1112,6 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
                 .peek()
                 .is_some_and(|(next, _)| !matches!(next, Element::LineBreak))
         {
-            output.push(Element::LineBreak);
-            output_contains.push(false);
-        } else if iter
-            .peek()
-            .is_some_and(|(next, _)| matches!(next, Element::Table(_)))
-        {
-            // Live's injection leaves a single newline between the footer and
-            // the fragment after a marker authored on a table line; that
-            // newline stays a break in front of the table the fragment forms.
             output.push(Element::LineBreak);
             output_contains.push(false);
         }
@@ -2012,5 +2002,41 @@ mod tests {
             assert!(html.contains("<p><span>x<sup"), "{html}");
             assert!(!html.contains("[[/span]]"), "{html}");
         }
+    }
+
+    #[test]
+    fn wikidot_standalone_footnoteblock_before_table_omits_break() {
+        let render = |source: &str| {
+            let mut text = source.to_string();
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            use crate::render::Render;
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokens = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+        for source in [
+            "a[[footnote]]f[[/footnote]]\n\n[[footnoteblock]]\n|| b ||",
+            "|| a[[footnote]]f[[/footnote]] ||\n[[footnoteblock]]\n|| b ||",
+        ] {
+            let html = render(source);
+            assert!(
+                html.contains("</div><table class=\"wiki-content-table\">"),
+                "standalone footnoteblock before table should omit break: {html}"
+            );
+        }
+        let inline_split =
+            render("|| a[[footnote]]f[[/footnote]] || [[footnoteblock]] ||");
+        assert!(
+            inline_split.contains("</div><br />\n||")
+                && !inline_split.contains("<br />\n<br />"),
+            "table-split footnoteblock before literal || should emit one break: {inline_split}"
+        );
     }
 }

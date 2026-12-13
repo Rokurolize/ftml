@@ -1139,17 +1139,59 @@ fn scan_chunk(
         range: range.clone(),
         pairs: Vec::new(),
     };
-    pair_color(&mut scan);
+    let delegate_kind = |scan: &mut ChunkScan<'_, '_>, target: Token| {
+        for (offset, token) in tokens[range.clone()].iter().enumerate() {
+            if token.token == target && !scan.delegated[offset] {
+                scan.delegate(range.start + offset);
+            }
+        }
+    };
+    let has_url_swallowed_closer = |scan: &ChunkScan<'_, '_>, marker: &str| {
+        tokens[range.clone()]
+            .iter()
+            .enumerate()
+            .any(|(offset, token)| {
+                !scan.delegated[offset]
+                    && matches!(token.token, Token::Url | Token::UrlStar)
+                    && wikidot_url_trailing_punct_contains(token.slice, marker)
+            })
+    };
+    if has_url_swallowed_closer(&scan, "##") {
+        delegate_kind(&mut scan, Token::Color);
+    } else {
+        pair_color(&mut scan);
+    }
     pair_symmetric(&mut scan, Token::Bold, InlineFormatKind::Bold);
     pair_symmetric(&mut scan, Token::Italics, InlineFormatKind::Italics);
     pair_symmetric(&mut scan, Token::Underline, InlineFormatKind::Underline);
-    pair_symmetric(
-        &mut scan,
-        Token::DoubleDash,
-        InlineFormatKind::Strikethrough,
-    );
+    let has_triple_dash =
+        tokens[range.clone()]
+            .iter()
+            .enumerate()
+            .any(|(offset, token)| {
+                !scan.delegated[offset]
+                    && token.token == Token::DoubleDash
+                    && tokens.get(range.start + offset + 1).is_some_and(|next| {
+                        next.token == Token::Other
+                            && next.slice == "-"
+                            && next.span.start == token.span.end
+                    })
+            });
+    if has_triple_dash {
+        delegate_kind(&mut scan, Token::DoubleDash);
+    } else {
+        pair_symmetric(
+            &mut scan,
+            Token::DoubleDash,
+            InlineFormatKind::Strikethrough,
+        );
+    }
     pair_monospace(&mut scan);
-    pair_symmetric(&mut scan, Token::Superscript, InlineFormatKind::Superscript);
+    if has_url_swallowed_closer(&scan, "^^") {
+        delegate_kind(&mut scan, Token::Superscript);
+    } else {
+        pair_symmetric(&mut scan, Token::Superscript, InlineFormatKind::Superscript);
+    }
     let has_comma_run =
         tokens[range.clone()]
             .iter()
@@ -1160,12 +1202,8 @@ fn scan_chunk(
                     && token.slice.len() >= 3
                     && token.slice.bytes().all(|byte| byte == b',')
             });
-    if has_comma_run {
-        for (offset, token) in tokens[range.clone()].iter().enumerate() {
-            if token.token == Token::Subscript && !scan.delegated[offset] {
-                scan.delegate(range.start + offset);
-            }
-        }
+    if has_comma_run || has_url_swallowed_closer(&scan, ",,") {
+        delegate_kind(&mut scan, Token::Subscript);
     } else {
         pair_symmetric(&mut scan, Token::Subscript, InlineFormatKind::Subscript);
     }
@@ -1351,6 +1389,37 @@ fn pair_monospace(scan: &mut ChunkScan<'_, '_>) {
         }
         index = close + 1;
     }
+}
+
+fn wikidot_url_trailing_punct_contains(slice: &str, marker: &str) -> bool {
+    let mut start = slice.len();
+    for (idx, ch) in slice.char_indices().rev() {
+        if !matches!(
+            ch,
+            ',' | '*'
+                | '-'
+                | '}'
+                | '{'
+                | '.'
+                | ';'
+                | ':'
+                | '!'
+                | ')'
+                | ']'
+                | '>'
+                | '^'
+                | '`'
+                | '|'
+                | '#'
+                | '\u{1b}'
+                | '\u{7f}'
+        ) && (ch.is_ascii() || ch.is_whitespace())
+        {
+            break;
+        }
+        start = idx;
+    }
+    slice[start..].contains(marker)
 }
 
 /// `##(.+?)\|(.+?)##`, with a color Wikidot accepts.

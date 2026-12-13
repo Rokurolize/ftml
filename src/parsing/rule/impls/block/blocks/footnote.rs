@@ -2273,6 +2273,13 @@ fn footnote_block_has_inline_suffix(parser: &Parser<'_, '_>) -> bool {
     }
 
     let source = parser.full_text().inner();
+    if let Some(after_sentinel) = source[current.span.start..]
+        .strip_prefix(crate::preproc::WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL)
+    {
+        return after_sentinel
+            .strip_prefix('\n')
+            .is_some_and(|rest| rest.starts_with("||"));
+    }
     let whitespace_run = source[..current.span.start]
         .bytes()
         .rev()

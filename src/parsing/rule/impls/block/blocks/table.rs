@@ -771,23 +771,11 @@ fn wikidot_table_cell_depth() -> usize {
     WIKIDOT_TABLE_CELL_DEPTH.with(std::cell::Cell::get)
 }
 
-fn count_ascii_ignore_case(haystack: &str, needle: &str) -> usize {
-    let hay = haystack.as_bytes();
-    let ned = needle.as_bytes();
-    if ned.is_empty() || ned.len() > hay.len() {
-        return 0;
-    }
-    let mut count = 0usize;
-    let mut idx = 0usize;
-    while idx + ned.len() <= hay.len() {
-        if hay[idx..idx + ned.len()].eq_ignore_ascii_case(ned) {
-            count += 1;
-            idx += ned.len();
-        } else {
-            idx += 1;
-        }
-    }
-    count
+fn is_table_tag_boundary(bytes: &[u8], pos: usize) -> bool {
+    matches!(
+        bytes.get(pos).copied(),
+        Some(b']' | b'_' | b' ' | b'\t' | b'\n' | b'\r')
+    )
 }
 
 fn has_enclosing_table_closers_after(
@@ -801,22 +789,75 @@ fn has_enclosing_table_closers_after(
     let Some(tail) = full_text.get(after_pos..) else {
         return false;
     };
-    if count_ascii_ignore_case(tail, "[[/table]]") < cell_depth {
-        return false;
+    let bytes = tail.as_bytes();
+    let mut nested_depth = 0usize;
+    let mut outer_table_closes = 0usize;
+    let mut saw_outer_cell_close = false;
+    let mut saw_outer_row_close = false;
+    let mut idx = 0usize;
+
+    while idx < bytes.len() {
+        if bytes[idx] == b'[' && bytes.get(idx + 1) == Some(&b'[') {
+            if bytes[idx..].len() >= 10
+                && bytes[idx..idx + 10].eq_ignore_ascii_case(b"[[/table]]")
+            {
+                if nested_depth > 0 {
+                    nested_depth -= 1;
+                } else {
+                    outer_table_closes += 1;
+                }
+                idx += 10;
+                continue;
+            }
+            if bytes[idx..].len() >= 7
+                && bytes[idx..idx + 7].eq_ignore_ascii_case(b"[[table")
+                && is_table_tag_boundary(bytes, idx + 7)
+            {
+                nested_depth += 1;
+                idx += 7;
+                continue;
+            }
+            if nested_depth == 0 {
+                if !saw_outer_cell_close {
+                    if bytes[idx..].len() >= 9
+                        && bytes[idx..idx + 9].eq_ignore_ascii_case(b"[[/cell]]")
+                    {
+                        saw_outer_cell_close = true;
+                        idx += 9;
+                        continue;
+                    }
+                    if bytes[idx..].len() >= 10
+                        && bytes[idx..idx + 10].eq_ignore_ascii_case(b"[[/hcell]]")
+                    {
+                        saw_outer_cell_close = true;
+                        idx += 10;
+                        continue;
+                    }
+                    let is_bare_struct_opener = (bytes[idx..].len() >= 5
+                        && bytes[idx..idx + 5].eq_ignore_ascii_case(b"[[row")
+                        && is_table_tag_boundary(bytes, idx + 5))
+                        || (bytes[idx..].len() >= 6
+                            && bytes[idx..idx + 6].eq_ignore_ascii_case(b"[[cell")
+                            && is_table_tag_boundary(bytes, idx + 6))
+                        || (bytes[idx..].len() >= 7
+                            && bytes[idx..idx + 7].eq_ignore_ascii_case(b"[[hcell")
+                            && is_table_tag_boundary(bytes, idx + 7));
+                    if is_bare_struct_opener {
+                        return false;
+                    }
+                } else if bytes[idx..].len() >= 8
+                    && bytes[idx..idx + 8].eq_ignore_ascii_case(b"[[/row]]")
+                {
+                    saw_outer_row_close = true;
+                    idx += 8;
+                    continue;
+                }
+            }
+        }
+        idx += 1;
     }
-    let Some(cell_close) = find_ascii_ignore_case(tail, "[[/cell]]")
-        .into_iter()
-        .chain(find_ascii_ignore_case(tail, "[[/hcell]]"))
-        .min()
-    else {
-        return false;
-    };
-    if has_table_structure_opener(&tail[..cell_close]) {
-        return false;
-    }
-    let after_cell = &tail[cell_close..];
-    find_ascii_ignore_case(after_cell, "[[/row]]").is_some()
-        && find_ascii_ignore_case(after_cell, "[[/table]]").is_some()
+
+    saw_outer_cell_close && saw_outer_row_close && outer_table_closes >= cell_depth
 }
 
 fn find_ascii_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
@@ -3611,7 +3652,7 @@ fn parse_row<'r, 't>(
     let cell_spans = cell_spans_guard
         .map(TableSpanFrameGuard::finish)
         .unwrap_or_default();
-    let (cells, residuals, foster) = extract_table_cells(
+    let (mut cells, residuals, foster) = extract_table_cells(
         parser,
         parsed.elements,
         straddle_list_pending,
@@ -3622,6 +3663,14 @@ fn parse_row<'r, 't>(
         &cell_spans,
         source_end,
     )?;
+    if legacy {
+        absorb_nested_failed_table_sibling_cells(
+            parser.full_text().inner(),
+            &mut cells,
+            &cell_spans,
+            source_end,
+        );
+    }
     if cells.is_empty() && parser.settings().layout.legacy() {
         return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
     }
@@ -4496,8 +4545,82 @@ fn relocate_nested_failed_table_cell_residual<'t>(elements: &mut Vec<Element<'t>
             other => elements.push(other),
         }
     }
-    elements.push(Element::LineBreak);
+    // REFCORR272 (#753): do not emit a spurious <br /> before [[/cell]][[/row]]
+    // when the trailing content ends with a sibling nested table.
+    if matches!(elements.last(), Some(Element::Table(_))) {
+        elements.push(Element::Text(Cow::Borrowed("\n")));
+    } else {
+        elements.push(Element::LineBreak);
+    }
     elements.push(Element::Text(Cow::Owned(residual)));
+}
+
+/// REFCORR272 (#754): when a cell's nested failed table ejected a trailing
+/// `[[/cell]][[/row]]` / `[[/hcell]][[/row]]` residual and the same outer row
+/// immediately continues with sibling `[[cell]]`/`[[hcell]]` cells, keep that
+/// sibling cell markup literal inside cell 1 instead of splitting into extra
+/// `<td>`/`<th>` cells.
+fn absorb_nested_failed_table_sibling_cells<'t>(
+    full_text: &str,
+    cells: &mut Vec<TableCell<'t>>,
+    cell_spans: &[(usize, usize)],
+    row_source_end: usize,
+) {
+    if cells.len() < 2 || cell_spans.len() != cells.len() {
+        return;
+    }
+    let first_len = cells[0].elements.len();
+    if first_len < 2 {
+        return;
+    }
+    let has_table_and_residual = matches!(
+        (&cells[0].elements[first_len - 2], &cells[0].elements[first_len - 1]),
+        (Element::Table(_), Element::Text(text)) if {
+            let trimmed = text.trim_matches(['\n', '\r', ' ', '\t']);
+            trimmed.eq_ignore_ascii_case("[[/cell]][[/row]]")
+                || trimmed.eq_ignore_ascii_case("[[/hcell]][[/row]]")
+        }
+    );
+    if !has_table_and_residual {
+        return;
+    }
+    let (cell0_start, cell0_end) = cell_spans[0];
+    let (cell1_start, _) = cell_spans[1];
+    let Some(between) = full_text.get(cell0_end..cell1_start) else {
+        return;
+    };
+    if !between.chars().all(char::is_whitespace) {
+        return;
+    }
+    let Some(cell0_slice) = full_text.get(cell0_start..cell0_end) else {
+        return;
+    };
+    let closer_len = if strip_ascii_suffix_ignore_case(cell0_slice, "[[/cell]]").is_some()
+    {
+        9
+    } else if strip_ascii_suffix_ignore_case(cell0_slice, "[[/hcell]]").is_some() {
+        10
+    } else {
+        return;
+    };
+    let sib_start = cell0_end - closer_len;
+    let Some(sib_slice) = full_text.get(sib_start..row_source_end) else {
+        return;
+    };
+    if strip_ascii_suffix_ignore_case(sib_slice, "[[/row]]").is_none() {
+        return;
+    }
+    let leading_newline = matches!(
+        &cells[0].elements[first_len - 1],
+        Element::Text(text) if text.starts_with('\n')
+    );
+    let replacement = if leading_newline {
+        format!("\n{sib_slice}")
+    } else {
+        sib_slice.to_owned()
+    };
+    cells[0].elements[first_len - 1] = Element::Text(Cow::Owned(replacement));
+    cells.drain(1..);
 }
 
 fn strip_cell_paragraph_boundaries(elements: &mut Vec<Element<'_>>) {
@@ -7701,6 +7824,165 @@ mod tests {
                 "[[row class=&quot;outer&quot;]][[/row]]\n<table class=\"t1\">\n<tr>\n<td>A</td>\n</tr>\n<tr>\n<th>H</th>\n<td>X</td>\n</tr>\n<tr>\n<td>B</td>\n</tr>\n</table>",
             ),
         ];
+        for (id, source, expected) in cases {
+            assert_eq!(render(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_nested_failed_table_post_table_and_sibling_cells_refcorr272() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "rc272-01",
+                "[[table]][[row]][[cell]]
+[[table_]][[row_]][[cell_]]
+[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]
+[[/cell]][[/row]][[/table]]
+
+[[span_]]sp[[/span]]
+[[/cell]][[/row]][[/table]]",
+                "<table>
+<tr>
+<td><p>[[table_]][[row_]][[cell_]]</p>
+stray[[/table]]
+<table>
+<tr>
+<td>inner</td>
+</tr>
+</table>
+<span>sp</span>[[/cell]][[/row]]</td>
+</tr>
+</table>",
+            ),
+            (
+                "rc272-02",
+                "[[table]][[row]][[cell]]
+[[table_]][[row_]][[cell_]]
+[[table]][[row]][[cell]]in1[[/cell]][[/row]]stray[[/table]]
+[[/cell]][[/row]][[/table]]
+
+[[table]][[row]][[cell]]in2[[/cell]][[/row]][[/table]]
+[[/cell]][[/row]][[/table]]",
+                "<table>
+<tr>
+<td><p>[[table_]][[row_]][[cell_]]</p>
+stray[[/table]]
+<table>
+<tr>
+<td>in1</td>
+</tr>
+</table>
+<table>
+<tr>
+<td>in2</td>
+</tr>
+</table>
+[[/cell]][[/row]]</td>
+</tr>
+</table>",
+            ),
+            (
+                "rc272-03",
+                "[[table]][[row]][[cell]]
+[[table_]][[row_]][[cell_]]
+[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]
+[[/cell]][[/row]][[/table]]
+
+[[span]]sp[[/span]]
+[[/cell]][[/row]][[/table]]",
+                "<table>
+<tr>
+<td><p>[[table_]][[row_]][[cell_]]</p>
+stray[[/table]]
+<table>
+<tr>
+<td>inner</td>
+</tr>
+</table>
+<span>sp</span><br />
+[[/cell]][[/row]]</td>
+</tr>
+</table>",
+            ),
+            (
+                "rc272-04",
+                "[[table]][[row]][[cell]]
+[[table_]][[row_]][[cell_]]
+[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]
+[[/cell]][[/row]][[/table]]
+[[/cell]][[cell]]c2[[/cell]][[/row]][[/table]]",
+                "<table>
+<tr>
+<td><p>[[table_]][[row_]][[cell_]]</p>
+stray[[/table]]
+<table>
+<tr>
+<td>inner</td>
+</tr>
+</table>
+[[/cell]][[cell]]c2[[/cell]][[/row]]</td>
+</tr>
+</table>",
+            ),
+            (
+                "rc272-05",
+                "[[table]][[row]][[cell]]
+[[table_]][[row_]][[cell_]]
+[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]
+[[/cell]][[/row]][[/table]]
+[[/cell]][[hcell]]h2[[/hcell]][[/row]][[/table]]",
+                "<table>
+<tr>
+<td><p>[[table_]][[row_]][[cell_]]</p>
+stray[[/table]]
+<table>
+<tr>
+<td>inner</td>
+</tr>
+</table>
+[[/cell]][[hcell]]h2[[/hcell]][[/row]]</td>
+</tr>
+</table>",
+            ),
+            (
+                "rc272-06",
+                "[[table]][[row]][[cell]]
+[[table_]][[row_]][[cell_]]
+[[table]][[row]][[cell]]inner[[/cell]][[/row]]stray[[/table]]
+[[/cell]][[/row]][[/table]]
+[[/cell]][[/row]][[row]][[cell]]r2[[/cell]][[/row]][[/table]]",
+                "<table>
+<tr>
+<td><p>[[table_]][[row_]][[cell_]]</p>
+stray[[/table]]
+<table>
+<tr>
+<td>inner</td>
+</tr>
+</table>
+[[/cell]][[/row]]</td>
+</tr>
+<tr>
+<td>r2</td>
+</tr>
+</table>",
+            ),
+        ];
+
         for (id, source, expected) in cases {
             assert_eq!(render(source), *expected, "case {id}");
         }

@@ -2312,12 +2312,15 @@ fn can_consume_as_text_token<'r, 't>(parser: &Parser<'r, 't>) -> bool {
         }
 
         Token::Underscore => {
-            parser.settings().layout.legacy()
-                || !(parser.start_of_line()
+            if parser.settings().layout.legacy() {
+                !wikidot_underscore_after_consumed_block_space(parser)
+            } else {
+                !(parser.start_of_line()
                     && matches!(
                         parser.look_ahead(0).map(|token| token.token),
                         Some(Token::LineBreak | Token::ParagraphBreak)
                     ))
+            }
         }
 
         Token::Underline => {
@@ -3864,20 +3867,6 @@ fn has_later_comma_close(parser: &Parser<'_, '_>) -> bool {
     }
 }
 
-fn comma_run_break_padded_body(body: &[Element<'_>]) -> bool {
-    let [Element::LineBreak, rest @ ..] = body else {
-        return false;
-    };
-    rest.iter().all(|element| {
-        matches!(
-            element,
-            Element::Text(value)
-                if !value.is_empty()
-                    && value.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
-        )
-    })
-}
-
 fn try_consume_comma_run_subscript<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Option<(Elements<'t>, bool)>> {
@@ -3943,7 +3932,11 @@ fn try_consume_comma_run_subscript<'r, 't>(
         }
         if remaining == 2 { "" } else { "," }
     } else {
-        if !has_later_comma_run(parser) {
+        if parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::Whitespace)
+            || !has_later_comma_run(parser)
+        {
             return miss();
         }
         ""
@@ -3970,6 +3963,11 @@ fn try_consume_comma_run_subscript<'r, 't>(
         }
         parser.set_wikidot_comma_run_body(true);
         let parsed = loop {
+            if parser.in_wikidot_simple_table_cell()
+                && crate::parsing::collect::is_table_column_token(parser.current().token)
+            {
+                break false;
+            }
             if comma_run_len(parser.current()).is_some()
                 || subscript_close_ahead(parser)
                 || matches!(
@@ -3996,20 +3994,19 @@ fn try_consume_comma_run_subscript<'r, 't>(
 
         let mut consumed_commas = 2;
         let mut valid_close = parsed;
-        if valid_close && current_bare_marker {
+        if valid_close {
             let start = parser.current().span.start;
             if start > 0 {
                 let preceding = parser.full_text().inner().as_bytes()[start - 1];
                 if matches!(preceding, b' ' | b'\t') {
-                    if comma_run_len(parser.current()).is_some_and(|len| len >= 3)
-                        && comma_run_break_padded_body(&body)
-                    {
+                    if comma_run_len(parser.current()).is_some_and(|len| len >= 3) {
                         body.push(text!(","));
                         consumed_commas = 3;
                     } else {
                         valid_close = false;
                     }
-                } else if preceding.is_ascii_whitespace()
+                } else if current_bare_marker
+                    && preceding.is_ascii_whitespace()
                     && !matches!(preceding, b'\r' | b'\n')
                 {
                     valid_close = false;
@@ -4090,6 +4087,31 @@ fn try_consume_comma_run_subscript<'r, 't>(
         errors,
         true,
     ))
+}
+
+pub(crate) fn wikidot_underscore_after_consumed_block_space(
+    parser: &Parser<'_, '_>,
+) -> bool {
+    let start = parser.current().span.start;
+    if start == 0 {
+        return false;
+    }
+    let prefix = &parser.full_text().inner()[..start];
+    let trimmed = prefix.trim_end_matches([' ', '\t']);
+    if trimmed.len() == prefix.len() {
+        return false;
+    }
+    let Some(before_close) = trimmed.strip_suffix("]]") else {
+        return false;
+    };
+    let Some(open_pos) = before_close.rfind("[[") else {
+        return false;
+    };
+    let head = &before_close[open_pos + 2..];
+    head.eq_ignore_ascii_case("toc")
+        || head.eq_ignore_ascii_case("f<toc")
+        || head.eq_ignore_ascii_case("f>toc")
+        || head.eq_ignore_ascii_case("footnoteblock")
 }
 
 pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
@@ -4995,5 +5017,21 @@ mod refcorr157_i300_tests {
             let rendered = render_wikidot(source);
             assert!(!rendered.is_empty(), "empty render for {source}");
         }
+    }
+
+    #[test]
+    fn wikidot_comma_run_subscript_space_guard_and_table_boundary() {
+        assert_eq!(
+            render_wikidot(",,a ,, ,,b ,,,"),
+            "<p><sub>a ,, ,,b ,</sub></p>"
+        );
+        assert_eq!(
+            render_wikidot(",, a ,, ,,b ,,,"),
+            "<p>,, a ,, <sub>b ,</sub></p>"
+        );
+        assert_eq!(
+            render_wikidot("|| ,,|| ,,, ||"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n<td>,</td>\n</tr>\n</table>"
+        );
     }
 }

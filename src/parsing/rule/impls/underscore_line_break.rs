@@ -36,12 +36,21 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    let mut after_consumed_block_space = false;
     match parser.next_two_tokens() {
         (Token::Whitespace, Some(Token::Underscore)) => {
             parser.step()?;
         }
         (Token::Underscore, Some(_))
             if parser.start_of_line() && !parser.settings().layout.legacy() => {}
+        (Token::Underscore, Some(_))
+            if parser.settings().layout.legacy()
+                && crate::parsing::consume::wikidot_underscore_after_consumed_block_space(
+                    parser,
+                ) =>
+        {
+            after_consumed_block_space = true;
+        }
         _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
     }
 
@@ -130,7 +139,8 @@ fn try_consume_fn<'r, 't>(
     {
         ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()))
     } else if parser.settings().layout.legacy()
-        && strip_outcome == QuotePrefixStrip::BeforeClearFloat
+        && (strip_outcome == QuotePrefixStrip::BeforeClearFloat
+            || after_consumed_block_space)
     {
         ok!(Element::LineBreaks(NonZeroU32::new(1).unwrap()))
     } else {
@@ -837,6 +847,20 @@ mod tests {
         assert_eq!(
             render("> x _\n# item"),
             "<blockquote>x<br />\n<br /></blockquote><ol>\n<li>item</li>\n</ol>",
+        );
+    }
+
+    #[test]
+    fn wikidot_underscore_break_after_toc_or_footnoteblock_space() {
+        let toc_out = render("[[toc]] _\na");
+        assert!(
+            toc_out.contains("</table><p><br />\na</p>"),
+            "toc trailing space + underscore break should preserve leading <br />: {toc_out}"
+        );
+        let ftoc_out = render("[[f>toc]] _\na");
+        assert!(
+            ftoc_out.ends_with("<p><br />\na</p>"),
+            "f>toc trailing space + underscore break should preserve leading <br />: {ftoc_out}"
         );
     }
 }

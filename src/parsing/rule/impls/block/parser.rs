@@ -3412,20 +3412,22 @@ where
                             BlockKind::Code | BlockKind::Math | BlockKind::Bibliography
                         ) || strict_line_end)
                         && !(block_rule.kind == BlockKind::Math && parser.in_footnote())
-                        && !(matches!(
+                        && !((matches!(
                             parser.current().token,
                             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-                        ) || (!strict_line_end
-                            && (parser.at_blank_line_remainder()
-                                || (block_rule.kind == BlockKind::Code
-                                    && parser.at_wikidot_code_close_terminator())
-                                || (matches!(
-                                    block_rule.kind,
-                                    BlockKind::Code | BlockKind::Math
-                                ) && parser
-                                    .at_wikidot_vertical_control_remainder())
-                                || (block_rule.kind == BlockKind::Math
-                                    && parser.current().token == Token::Whitespace))))
+                        ) && !(block_rule.kind == BlockKind::Code
+                            && parser.current().slice.starts_with('\\')))
+                            || (!strict_line_end
+                                && (parser.at_blank_line_remainder()
+                                    || (block_rule.kind == BlockKind::Code
+                                        && parser.at_wikidot_code_close_terminator())
+                                    || (matches!(
+                                        block_rule.kind,
+                                        BlockKind::Code | BlockKind::Math
+                                    ) && parser
+                                        .at_wikidot_vertical_control_remainder())
+                                    || (block_rule.kind == BlockKind::Math
+                                        && parser.current().token == Token::Whitespace))))
                     {
                         return Ok(false);
                     }

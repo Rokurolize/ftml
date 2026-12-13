@@ -2450,6 +2450,28 @@ fn try_consume_fn<'r, 't>(
                     .all(|element| quote_residue_text(element, true)),
                 _ => false,
             };
+        if parser.settings().layout.legacy()
+            && !flatten_following_rows
+            && let Some(raw_span) = parser
+                .full_text()
+                .inner()
+                .get(content_start..parser.current().span.start)
+            && split_wikidot_unquoted_scored_anchor_void_block(
+                &mut elements,
+                &mut escaped_elements,
+                raw_span,
+            )
+        {
+            paragraph_safe = false;
+            quote_run_active = false;
+            if parser.current().token == Token::LineBreak
+                && parser
+                    .look_ahead(0)
+                    .is_some_and(|token| token.token == Token::Quote)
+            {
+                let _ = parser.step();
+            }
+        }
         let mut row = NativeQuoteRow {
             elements,
             paragraph_safe,
@@ -5039,6 +5061,60 @@ fn wikidot_row_starts_with_scored_anchor(elements: &[Element<'_>]) -> bool {
 // scored `[[a_]]...[[/a]]` or `[[span_]]...[[/span]]` right before `\n+> `,
 // live Wikidot collapses the break onto the blockquote opener so `List` swallows
 // `<blockquote>` and libtidy prunes it, leaving `<p>...</p>` outside the list.
+
+#[inline(never)]
+fn split_wikidot_unquoted_scored_anchor_void_block<'t>(
+    elements: &mut Vec<Element<'t>>,
+    escaped_elements: &mut Vec<Element<'t>>,
+    row_source: &str,
+) -> bool {
+    let has_unquoted_continuation = row_source.split('\n').skip(1).any(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('>')
+    });
+    if !has_unquoted_continuation {
+        return false;
+    }
+    let Some(anchor_idx) = elements.iter().enumerate().position(|(i, el)| {
+        matches!(el, Element::Anchor { elements, .. } if elements.is_empty())
+            && matches!(elements.get(i + 1), Some(Element::Delayed(_)))
+            && matches!(
+                elements.get(i + 2),
+                Some(Element::HorizontalRule | Element::ClearFloat(_))
+            )
+    }) else {
+        return false;
+    };
+    let (anchor_attrs, anchor_target) = match &elements[anchor_idx] {
+        Element::Anchor {
+            attributes, target, ..
+        } => (attributes.clone(), *target),
+        _ => return false,
+    };
+    let tail: Vec<Element<'t>> = elements.drain(anchor_idx + 1..).collect();
+    for el in tail {
+        match el {
+            Element::Delayed(_) => {}
+            Element::ClearFloat(cf) => {
+                let clear_style = cf.wd_html_style();
+                let mut div_attrs = AttributeMap::new();
+                div_attrs.insert("style", std::borrow::Cow::Borrowed(clear_style));
+                escaped_elements.push(Element::Container(Container::new(
+                    ContainerType::Div,
+                    vec![Element::Anchor {
+                        elements: Vec::new(),
+                        attributes: anchor_attrs.clone(),
+                        target: anchor_target,
+                    }],
+                    div_attrs,
+                )));
+            }
+            other => escaped_elements.push(other),
+        }
+    }
+    true
+}
+
 fn wikidot_list_scored_inline_unwraps_blockquote(
     source: &str,
     quote_start: usize,
@@ -7246,6 +7322,14 @@ mod tests {
         assert_eq!(
             render("> q1 [[a_ href=\"#a1\"]]\n> q2\n# li1\n[[/a]]\n> q3"),
             "<blockquote><p>q1 <a href=\"#a1\">q2</a></p></blockquote><ol>\n<li><a href=\"#a1\">li1</a></li>\n</ol><p>q3</p>",
+        );
+        assert_eq!(
+            render("> q1 [[a_ href=\"https://example.com\"]]\n----\n[[/a]]\n> q2"),
+            "<blockquote>q1 <a href=\"https://example.com\"></a></blockquote><hr><blockquote><p>q2</p></blockquote>",
+        );
+        assert_eq!(
+            render("> q1 [[a_ href=\"https://example.com\"]]\n~~~~<\n[[/a]]\n\nend"),
+            "<blockquote>q1 <a href=\"https://example.com\"></a></blockquote><div style=\"clear:left; height: 0px; font-size: 1px\"><a href=\"https://example.com\"></a></div>\nend",
         );
     }
 }

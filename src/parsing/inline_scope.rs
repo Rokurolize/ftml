@@ -13049,6 +13049,55 @@ fn lower_children<'t>(
                 children.append(&mut active.copies_from(position));
             }
         }
+        if is_blockquote_container
+            && !outer_in_blockquote_children
+            && children.len() >= 2
+            && matches!(
+                &children[0],
+                Element::Container(p)
+                    if p.ctype() == ContainerType::Paragraph
+                        && p.attributes().get().is_empty()
+                        && matches!(
+                            p.elements().last(),
+                            Some(Element::Anchor { elements, .. })
+                                if elements.iter().all(|item| {
+                                    matches!(
+                                        item,
+                                        Element::Partial(
+                                            PartialElement::WikidotEmptyInlineOwner
+                                        )
+                                    )
+                                })
+                        )
+            )
+            && matches!(
+                &children[1],
+                Element::Container(inner_bq)
+                    if inner_bq.ctype() == ContainerType::Blockquote
+                        && inner_bq.elements().len() >= 2
+                        && matches!(
+                            inner_bq.elements().first(),
+                            Some(Element::Anchor { elements, .. })
+                                if elements.iter().all(|item| {
+                                    matches!(
+                                        item,
+                                        Element::Partial(
+                                            PartialElement::WikidotEmptyInlineOwner
+                                        )
+                                    )
+                                })
+                        )
+            )
+        {
+            if let Element::Container(inner_bq) = &mut children[1] {
+                inner_bq.elements_mut().remove(0);
+            }
+            if let Element::Container(mut p) = children.remove(0) {
+                let mut unwrapped = std::mem::take(p.elements_mut());
+                unwrapped.append(children);
+                *children = unwrapped;
+            }
+        }
         active.in_blockquote_children = outer_in_blockquote_children;
         let barrier_pended_here =
             mem::replace(&mut active.heading.barrier_pended, barrier_pended_outer);
@@ -18334,6 +18383,14 @@ para",
                 "[[a href=\"#a1\"]]\n+* h1\n++* [[a_ href=\"#k\"]]sa[[/a]]\n[[/a]]"
             ),
             "<p><a href=\"#a1\"></a></p><h1><a href=\"#a1\"><span>h1</span></a></h1><h2><a href=\"#a1\"></a><a href=\"#k\">sa</a></h2>",
+        );
+    }
+
+    #[test]
+    fn wikidot_wave217_slot4_bq_nested_anchor_unwrap() {
+        assert_eq!(
+            render_wikidot("> q1 [[a_ href=\"#a1\"]]\n>> q2\n> q3\n* li1\n[[/a]]\n> q4"),
+            "<blockquote>q1 <a href=\"#a1\"></a><blockquote><p>q2</p></blockquote><p>q3</p></blockquote><ul>\n<li>li1</li>\n</ul><p>q4</p>",
         );
     }
 }

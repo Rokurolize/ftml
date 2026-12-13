@@ -22,7 +22,7 @@ use super::prelude::*;
 
 pub const RULE_HORIZONTAL_RULE: Rule = Rule {
     name: "horizontal-rule",
-    position: LineRequirement::StartOfLine,
+    position: LineRequirement::Any,
     try_consume_fn,
 };
 
@@ -35,9 +35,17 @@ fn try_consume_fn<'r, 't>(
     if parser.wikidot_footnote_zone_blocks(start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    let continued = source
+        .get(parser.current().span.end..)
+        .is_some_and(|rest| rest.starts_with(b"\\\n") || rest.starts_with(b"\\\r\n"));
+    if continued {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let physical_line_start =
         start == 0 || matches!(source.get(start - 1), Some(b'\n' | b'\r'));
-    if !physical_line_start && !parser.in_native_blockquote_line() {
+    if !physical_line_start
+        && !(parser.in_native_blockquote_line() && parser.start_of_line())
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let next_token = parser.look_ahead(0);
@@ -115,6 +123,34 @@ mod tests {
         assert_eq!(
             render_html("alpha\n---- tail", Layout::Wikidot),
             "<p>alpha<br />\n&#8212;&#8212; tail</p>",
+        );
+    }
+
+    fn render_wikidot_preprocessed(input: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = input.to_string();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn wikidot_horizontal_rule_fires_after_scored_alias_close_in_item() {
+        assert_eq!(
+            render_html(
+                "* a [[a_ href=\"https://example.com\"]]b[[/a]]\n\n----",
+                Layout::Wikidot,
+            ),
+            "<ul>\n<li>a <a href=\"https://example.com\">b</a><hr></li>\n</ul>",
+        );
+        let html = render_html("* i1 [[span_]]x[[/span]]\n\n----\n* i2", Layout::Wikidot);
+        assert!(html.contains("<hr>"), "{html}");
+        assert!(!html.contains("&#8212;"), "{html}");
+        assert_eq!(
+            render_wikidot_preprocessed("----\\\n[[div]]\nx\n[[/div]]"),
+            "&#8212;&#8212;\n<div><p>x</p></div>",
         );
     }
 

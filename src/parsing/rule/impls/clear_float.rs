@@ -23,7 +23,7 @@ use crate::tree::ClearFloat;
 
 pub const RULE_CLEAR_FLOAT: Rule = Rule {
     name: "clear-float",
-    position: LineRequirement::StartOfLine,
+    position: LineRequirement::Any,
     try_consume_fn,
 };
 
@@ -37,17 +37,35 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    let source = parser.full_text().inner();
+    let continued = source
+        .get(current.span.end..)
+        .is_some_and(|rest| rest.starts_with("\\\n") || rest.starts_with("\\\r\n"))
+        || parser.look_ahead(0).is_some_and(|token| {
+            matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+                && (token.slice.starts_with("\\\n") || token.slice.starts_with("\\\r\n"))
+        });
+    if continued {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     if parser.settings().layout.legacy() {
-        let source = parser.full_text().inner();
         let starts_line = current.span.start == 0
             || source.as_bytes().get(current.span.start - 1) == Some(&b'\n');
         let boundary = parser.look_ahead(0).map(|token| token.token);
-        if !(starts_line || parser.in_native_blockquote_line())
+        if !(starts_line
+            || (parser.in_native_blockquote_line() && parser.start_of_line()))
             || !matches!(
                 boundary,
                 Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
             )
         {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+    } else {
+        let starts_line = current.span.start == 0
+            || source.as_bytes().get(current.span.start - 1) == Some(&b'\n');
+        if !(parser.start_of_line() || starts_line) {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
     }
@@ -69,7 +87,18 @@ mod tests {
     use super::*;
     use crate::data::PageInfo;
     use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render_wikidot(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = source.to_string();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
 
     #[test]
     fn clear_float_rejects_non_clear_float_token() {
@@ -83,5 +112,20 @@ mod tests {
             .try_consume(&mut parser)
             .expect_err("non-clear-float token should fail");
         assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
+    fn wikidot_clear_float_rejects_line_continuation() {
+        assert_eq!(
+            render_wikidot("~~~~>\nx"),
+            "<div style=\"clear:right; height: 0px; font-size: 1px\"></div><p>x</p>",
+        );
+        assert_eq!(render_wikidot("~~~~>\\\nx"), "<p>~~~~&gt;x</p>",);
+        assert_eq!(
+            render_wikidot(
+                "[[div]]\n~~~~>\\\n[[div]]\n[[a_ href=\"https://example.com\"]]\n##red|col## alpha\n[[/a]]\n[[/div]]",
+            ),
+            "<div><p>~~~~&gt;[[div]]<a href=\"https://example.com\"><span style=\"color: red\">col</span> alpha</a></p></div>",
+        );
     }
 }

@@ -9157,22 +9157,31 @@ fn lower_sequence<'t>(
                 if active.in_blockquote_children
                     && let Element::Container(mut container) = element
                 {
-                    let unwrap_scored_close = container.ctype()
+                    let unwrap_scored_anchor_open = container.ctype()
                         == ContainerType::Paragraph
-                        && match paragraph_ends_with_unmatched_close(container.elements())
-                        {
-                            Some(ScopeKind::Anchor) => {
-                                active
-                                    .anchor_position()
-                                    .is_some_and(|p| active.scope_is_scored(p))
-                                    || active.nested_scored_anchor_closers > 0
-                                    || active.killed_scored_anchor_closers > 0
-                            }
-                            Some(ScopeKind::Span) => active
-                                .iter_active_rev()
-                                .any(|s| s.kind == ScopeKind::Span && s.scored),
-                            _ => false,
-                        };
+                        && source.peek().is_none()
+                        && matches!(
+                            container.elements().last(),
+                            Some(Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)))
+                                if attrs.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+                        );
+                    let unwrap_scored_close = unwrap_scored_anchor_open
+                        || (container.ctype() == ContainerType::Paragraph
+                            && match paragraph_ends_with_unmatched_close(
+                                container.elements(),
+                            ) {
+                                Some(ScopeKind::Anchor) => {
+                                    active
+                                        .anchor_position()
+                                        .is_some_and(|p| active.scope_is_scored(p))
+                                        || active.nested_scored_anchor_closers > 0
+                                        || active.killed_scored_anchor_closers > 0
+                                }
+                                Some(ScopeKind::Span) => active
+                                    .iter_active_rev()
+                                    .any(|s| s.kind == ScopeKind::Span && s.scored),
+                                _ => false,
+                            });
                     if unwrap_scored_close {
                         flush_run(
                             &mut output,
@@ -13323,7 +13332,44 @@ fn split_scored_span_blank_line_list_items<'t>(
                                 elements[tail_start..].windows(2).any(|w| {
                                     matches!(w, [Element::Text(_), Element::Text(_)])
                                 });
-                            if !is_scored || nested || has_loose_tail {
+                            if outer_scored_span && !nested && later_breaks.len() >= 2 {
+                                let rest = elements.split_off(tail_start);
+                                if !already_double_break {
+                                    elements.push(Element::LineBreak);
+                                }
+                                let mut segments: Vec<Vec<Element<'t>>> = Vec::new();
+                                let mut current: Vec<Element<'t>> = Vec::new();
+                                let mut kept_first_break = false;
+                                for el in rest {
+                                    if matches!(el, Element::LineBreak) {
+                                        if !kept_first_break {
+                                            kept_first_break = true;
+                                            current.push(el);
+                                        } else if !current.is_empty() {
+                                            segments.push(std::mem::take(&mut current));
+                                        }
+                                    } else {
+                                        current.push(el);
+                                    }
+                                }
+                                if !current.is_empty() {
+                                    segments.push(current);
+                                }
+                                let seg_count = segments.len();
+                                for (idx, seg) in segments.into_iter().enumerate() {
+                                    if idx + 1 < seg_count {
+                                        elements.push(Element::Container(
+                                            Container::new(
+                                                ContainerType::Paragraph,
+                                                seg,
+                                                AttributeMap::new(),
+                                            ),
+                                        ));
+                                    } else {
+                                        elements.extend(seg);
+                                    }
+                                }
+                            } else if !is_scored || nested || has_loose_tail {
                                 let tail = elements.split_off(tail_start);
                                 if !already_double_break {
                                     elements.push(Element::LineBreak);
@@ -17837,6 +17883,16 @@ para",
                 "[[span_ style=\"color:red\"]]lead\n[[ul_]]\n[[li]]a[[/span]][[/li]]\n[[li]]b[[/li]]\n[[/ul]]"
             ),
             "<span style=\"color:red\">lead</span><ul>\n<li><span style=\"color:red\">a</span></li>\n<li>b</li>\n</ul>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[span_ class=\"s\"]]\n[[ol_]]\n[[li]]\ninner1\n\ninner2\n[[/li]]\nlooseA\n\nlooseB\n[[/ol]]\n[[/span]]"
+            ),
+            "<ol>\n<li><span class=\"s\">inner1<br />\n<br /></span>\n<p><span class=\"s\">inner2<br />\nlooseA</span></p>\n<span class=\"s\">looseB</span></li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("> a [[a_ href=\"https://example.com\"]]\nb\n[[/a]]"),
+            "<blockquote>a <a href=\"https://example.com\"></a></blockquote><a href=\"https://example.com\">b</a>",
         );
     }
 }

@@ -144,7 +144,13 @@ pub fn parse_alignment_block<'r, 't>(
             .map(|index| source.as_bytes()[index])
         {
             None => true,
-            Some(b'\n' | b'\r') => true,
+            Some(b'\n' | b'\r') => {
+                let prev = source[..opener_start].trim_end_matches(['\r', '\n']);
+                let bytes = prev.as_bytes();
+                !(bytes.len() >= 2
+                    && bytes[bytes.len() - 1] == b'_'
+                    && matches!(bytes[bytes.len() - 2], b' ' | b'\t'))
+            }
             Some(_) => parser.in_native_blockquote_line(),
         };
         if !at_line_start {
@@ -1096,6 +1102,12 @@ mod tests {
         assert_eq!(
             render("[[=]]\n[[# x]]\n[[a_ href=\"https://example.com\"]]y[[/a]]\n[[/=]]"),
             "<div style=\"text-align: center;\"><p><a name=\"x\"></a><a href=\"https://example.com\">y</a></p></div>",
+        );
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]] _\n[[>]]\n~~~~<\n[[/>]]"
+            ),
+            "<table>\n<tr>\n<td>x</td>\n</tr>\n</table><p><br />\n[[&gt;]]</p><div style=\"clear:left; height: 0px; font-size: 1px\"></div><p>[[/&gt;]]</p>",
         );
     }
 }

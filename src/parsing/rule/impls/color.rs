@@ -499,7 +499,7 @@ fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
                 }
             }
             Token::Url | Token::UrlStar => {
-                if token.slice.ends_with("##") {
+                if wikidot_url_trailing_contains_color_close(token.slice) {
                     return Some(token.span.start);
                 }
             }
@@ -573,6 +573,37 @@ fn collect_color_body_swallowed_url_close<'r, 't>(
         errors,
         paragraph_safe,
     ))
+}
+
+fn wikidot_url_trailing_contains_color_close(slice: &str) -> bool {
+    let mut tail_start = slice.len();
+    for (idx, ch) in slice.char_indices().rev() {
+        if !matches!(
+            ch,
+            ',' | '*'
+                | '-'
+                | '}'
+                | '{'
+                | '.'
+                | ';'
+                | ':'
+                | '!'
+                | ')'
+                | ']'
+                | '>'
+                | '^'
+                | '`'
+                | '|'
+                | '#'
+                | '\u{1b}'
+                | '\u{7f}'
+        ) && (ch.is_ascii() || ch.is_whitespace())
+        {
+            break;
+        }
+        tail_start = idx;
+    }
+    slice[tail_start..].contains("##")
 }
 
 fn strip_swallowed_color_close(elements: &mut Vec<Element<'_>>) -> Option<String> {
@@ -1109,6 +1140,27 @@ mod tests {
             (
                 "##blue|##red|[/local lbl] https://example.com####",
                 "<p><span style=\"color: blue\">##red|<a href=\"/local\">lbl</a> <a href=\"https://example.com\">https://example.com</a></span>##</p>",
+            ),
+        ] {
+            let (html, _errors) = render_wikidot(source);
+            assert_eq!(html, expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_color_swallowed_url_close_trailing_punct_and_inner_color() {
+        for (source, expected) in [
+            (
+                "##blue|https://example.com/u##...",
+                "<p><span style=\"color: blue\"><a href=\"https://example.com/u\">https://example.com/u</a></span>&#8230;</p>",
+            ),
+            (
+                "**a ##blue|https://example.com/u##**",
+                "<p><strong>a <span style=\"color: blue\"><a href=\"https://example.com/u\">https://example.com/u</a></span></strong></p>",
+            ),
+            (
+                "##blue|https://example.com/u##!",
+                "<p><span style=\"color: blue\"><a href=\"https://example.com/u\">https://example.com/u</a></span>!</p>",
             ),
         ] {
             let (html, _errors) = render_wikidot(source);

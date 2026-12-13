@@ -333,8 +333,8 @@ fn parse_button_head(
         head.find([' ', '\t'])
     }
     .unwrap_or(head.len());
-    let action = &head[..action_end];
-    if wikidot && !is_valid_wikidot_button_action(action) {
+    let raw_action = &head[..action_end];
+    if wikidot && !is_valid_wikidot_button_action(raw_action) {
         return None;
     }
     let raw_tail = &head[action_end..];
@@ -342,10 +342,19 @@ fn parse_button_head(
         return None;
     }
     let tail = wikidot_trim_argument_fragment(raw_tail);
-    let action = normalize_button_type(action);
+    let action = normalize_button_type(raw_action);
 
     if action.as_ref() == "set-tags" {
-        return Some(parse_set_tags(tail, wikidot, has_earlier_tokens));
+        // REFCORR296 (#857): live Wikidot only parses positional `+/-` tag
+        // modifiers when the raw type is hyphenated `set-tags` (case-insensitive),
+        // not `set_tags`.
+        let parse_modifiers = !wikidot || raw_action.eq_ignore_ascii_case("set-tags");
+        return Some(parse_set_tags(
+            tail,
+            wikidot,
+            has_earlier_tokens,
+            parse_modifiers,
+        ));
     }
 
     let mut arguments = parse_wikidot_attributes(tail);
@@ -396,40 +405,43 @@ fn parse_set_tags(
     mut tail: &str,
     wikidot: bool,
     has_earlier_tokens: bool,
+    parse_modifiers: bool,
 ) -> ParsedButton<'_> {
     let mut alterations = Vec::new();
-    loop {
-        tail = if wikidot {
-            tail.trim_start_matches(is_wikidot_set_tags_separator)
-        } else {
-            wikidot_trim_argument_fragment(tail)
-        };
-        let end = if wikidot {
-            tail.find(is_wikidot_set_tags_separator)
-        } else {
-            tail.find([' ', '\t'])
-        }
-        .unwrap_or(tail.len());
-        let token = &tail[..end];
-        if wikidot && token.contains(['\'', '"', '=', '&', '<', '>']) {
-            break;
-        }
-        let alteration = match token {
-            "-*" => Some(TagAlteration::ClearVisible),
-            "-_*" => Some(TagAlteration::ClearHidden),
-            token if token.len() > 1 && token.starts_with('+') => {
-                set_tags_value(token, wikidot).map(TagAlteration::Add)
+    if parse_modifiers {
+        loop {
+            tail = if wikidot {
+                tail.trim_start_matches(is_wikidot_set_tags_separator)
+            } else {
+                wikidot_trim_argument_fragment(tail)
+            };
+            let end = if wikidot {
+                tail.find(is_wikidot_set_tags_separator)
+            } else {
+                tail.find([' ', '\t'])
             }
-            token if token.len() > 1 && token.starts_with('-') => {
-                set_tags_value(token, wikidot).map(TagAlteration::Remove)
+            .unwrap_or(tail.len());
+            let token = &tail[..end];
+            if wikidot && token.contains(['\'', '"', '=', '&', '<', '>']) {
+                break;
             }
-            _ => None,
-        };
-        let Some(alteration) = alteration else {
-            break;
-        };
-        alterations.push(alteration);
-        tail = &tail[end..];
+            let alteration = match token {
+                "-*" => Some(TagAlteration::ClearVisible),
+                "-_*" => Some(TagAlteration::ClearHidden),
+                token if token.len() > 1 && token.starts_with('+') => {
+                    set_tags_value(token, wikidot).map(TagAlteration::Add)
+                }
+                token if token.len() > 1 && token.starts_with('-') => {
+                    set_tags_value(token, wikidot).map(TagAlteration::Remove)
+                }
+                _ => None,
+            };
+            let Some(alteration) = alteration else {
+                break;
+            };
+            alterations.push(alteration);
+            tail = &tail[end..];
+        }
     }
 
     let mut arguments = parse_wikidot_attributes(tail);
@@ -1322,5 +1334,31 @@ mod tests {
                 "{source:?}",
             );
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr296_set_tags_underscore_parity() {
+        assert_eq!(
+            render_wikidot("[[button set_tags +tag1 text=\"TagIt\"]]"),
+            "<div class=\"error-block\">You need to set text for set-tags button.</div>"
+        );
+        assert_eq!(
+            render_wikidot("[[button set_tags +a -b text=\"Multi\"]]"),
+            "<div class=\"error-block\">You need to set text for set-tags button.</div>"
+        );
+        assert_eq!(
+            render_wikidot("[[button set_tags text=\"PlainTag\"]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.updateTagsByButton(event, &#39;&#39;)\">PlainTag</a></p>"
+        );
+        assert_eq!(
+            render_wikidot("[[button set-tags +alpha -beta text=\"Ok\"]]"),
+            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.updateTagsByButton(event, &#39;+alpha -beta&#39;)\">Ok</a></p>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "A: [[button SET-TAGS +up text=\"Up\"]]\nB: [[button SET_TAGS +up text=\"Up\"]]"
+            ),
+            "<p>A: <a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.updateTagsByButton(event, &#39;+up&#39;)\">Up</a><br />\nB:</p>\n<div class=\"error-block\">You need to set text for set-tags button.</div>"
+        );
     }
 }

@@ -3400,4 +3400,35 @@ mod tests {
             "closed nested table control must render nested <table>: {closed_html:?}",
         );
     }
+
+    #[test]
+    fn wikidot_bibcite_before_tabview_preserves_paragraph_wrapper() {
+        let unresolved =
+            "((bibcite a))\n[[tabview]]\n[[tab T1]]\nx\n[[/tab]]\n[[/tabview]]";
+        let (unresolved_html, _) = render_wikidot(unresolved);
+        assert!(
+            unresolved_html.starts_with(
+                "<p><span class=\"error-inline\">Bibliography item <em>a</em> not found.</span><br /></p><div id=\"wiki-tabview-"
+            ),
+            "unresolved bibcite before tabview must keep <p>...<br /></p>: {unresolved_html:?}",
+        );
+
+        let resolved = "((bibcite a))\n[[tabview]]\n[[tab T1]]\nx\n[[/tab]]\n[[/tabview]]\n\n[[bibliography]]\n: a : Book\n[[/bibliography]]";
+        let (resolved_html, _) = render_wikidot(resolved);
+        assert!(
+            resolved_html.starts_with("<p><a href=\"javascript:;\" class=\"bibcite\"")
+                && resolved_html.contains("1</a><br /></p><div id=\"wiki-tabview-"),
+            "resolved bibcite before tabview must keep <p>...<br /></p>: {resolved_html:?}",
+        );
+
+        let with_text =
+            "((bibcite a)) x\n[[tabview]]\n[[tab T1]]\nx\n[[/tab]]\n[[/tabview]]";
+        let (with_text_html, _) = render_wikidot(with_text);
+        assert!(
+            with_text_html.starts_with(
+                "<span class=\"error-inline\">Bibliography item <em>a</em> not found.</span> x<br />\n<div id=\"wiki-tabview-"
+            ),
+            "bibcite with prose before tabview must stay unwrapped: {with_text_html:?}",
+        );
+    }
 }

@@ -3041,12 +3041,14 @@ fn find_adjacent_preceding_bibliography_values(
     let prefix = source.get(..before)?;
     let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
     const CLOSE: &str = "[[/bibliography]]";
-    if trimmed.len() < CLOSE.len()
-        || !trimmed[trimmed.len() - CLOSE.len()..].eq_ignore_ascii_case(CLOSE)
+    let close_start = trimmed.len().checked_sub(CLOSE.len())?;
+    if !trimmed
+        .get(close_start..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(CLOSE))
     {
         return None;
     }
-    let before_close = &trimmed[..trimmed.len() - CLOSE.len()];
+    let before_close = &trimmed[..close_start];
     let lower = before_close.to_ascii_lowercase();
     let open_start = lower.rfind("[[bibliography")?;
     let after_name = lower
@@ -6351,9 +6353,10 @@ fn try_consume_wikidot_post_table_unclosed_list_tail<'r, 't>(
     let before = source
         .get(..opener_start)?
         .trim_end_matches([' ', '\t', '\r', '\n']);
-    let close_table_len = "[[/table]]".len();
-    if before.len() < close_table_len
-        || !before[before.len() - close_table_len..].eq_ignore_ascii_case("[[/table]]")
+    let close_table_start = before.len().checked_sub("[[/table]]".len())?;
+    if !before
+        .get(close_table_start..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/table]]"))
     {
         return None;
     }
@@ -6443,8 +6446,11 @@ fn try_consume_wikidot_post_table_unclosed_list_tail<'r, 't>(
             continue;
         }
         let mut line = raw_line.trim_end_matches('\r');
-        let had_li_close =
-            line.len() >= 7 && line[line.len() - 7..].eq_ignore_ascii_case("[[/li]]");
+        let had_li_close = line
+            .len()
+            .checked_sub(7)
+            .and_then(|start| line.get(start..))
+            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/li]]"));
         if had_li_close {
             line = &line[..line.len() - 7];
         }
@@ -12862,6 +12868,28 @@ Alpha
         ];
         for (id, source, expected) in cases {
             assert_eq!(render_wikidot(source), *expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn utf8_multibyte_list_helpers_do_not_panic() {
+        let bib_prefix = "あいうえおかきx";
+        assert!(
+            find_adjacent_preceding_bibliography_values(bib_prefix, bib_prefix.len())
+                .is_none()
+        );
+
+        let inputs = [
+            // Multibyte prefix landing mid-char at len - 10 ([[/table]]) and len - 17 ([[/bibliography]])
+            "あいうえおかきx\n[[ul]]\n[[li]]項目[[/li]]\n[[/ul]]",
+            "日本語テスト—境界\n[[ol]]\n[[li]]一番[[/li]]\n[[/ol]]",
+            // Post-table unclosed list tail with multibyte line landing mid-char at len - 7 ([[/li]])
+            "[[table]][[row]][[cell]][[ul]][[li]]A[[/cell]][[/row]][[/table]]\n[[ul]]\nあいうx\n[[/ul]]",
+            "😀😀😀x\n[[ul]]\n[[li]]😀[[/li]]\n[[/ul]]",
+        ];
+        for input in inputs {
+            let html = render_wikidot(input);
+            assert!(!html.is_empty(), "expected non-empty HTML for: {input}");
         }
     }
 }

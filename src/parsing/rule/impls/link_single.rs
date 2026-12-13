@@ -1511,7 +1511,7 @@ struct WikidotLinkTargetOptions {
 
 /// REFCORR253 (#681): a described URL only yields to `Mathinline` when it
 /// swallows a `$]]` closer for an unclosed `[[$` earlier on the same line.
-fn wikidot_described_link_swallows_math_closer(
+pub(crate) fn wikidot_described_link_swallows_math_closer(
     parser: &Parser<'_, '_>,
     link_start: usize,
     url: &str,
@@ -1529,6 +1529,14 @@ fn wikidot_described_link_swallows_math_closer(
     }
     if let Some(close_pos) = url_math_close
         && url[..close_pos].contains("[[$")
+    {
+        return true;
+    }
+    if label.ends_with('$')
+        && after_is_bracket
+        && url
+            .rfind("[[$")
+            .is_some_and(|open| !url[open + 3..].contains("$]]"))
     {
         return true;
     }
@@ -3898,6 +3906,38 @@ mod tests {
                 "control-plain-described",
                 "[http://example.com/ab label]",
                 "<p><a href=\"http://example.com/ab\">label</a></p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr257_described_and_double_bracket_links_yield_to_inline_math() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        for (name, source, expected) in [
+            (
+                "rc257-05",
+                "[http://example.com/[[$x y$]] label]",
+                r#"<p>[<a href="http://example.com/">http://example.com/</a><span class="math-inline">$x y$</span> label]</p>"#,
+            ),
+            (
+                "rc257-13",
+                "[[http://example.com/[[$x$]] label]]",
+                r#"<p>[[<a href="http://example.com/">http://example.com/</a><span class="math-inline">$x$</span> label]]</p>"#,
             ),
         ] {
             assert_eq!(render(source), expected, "{name}");

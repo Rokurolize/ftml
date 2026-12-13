@@ -632,6 +632,26 @@ fn scored_inline_edge_blocks_align(
     opener_start: usize,
 ) -> bool {
     let source = parser.full_text().inner();
+    let opener_slice = &source[opener_start..];
+    if let Some(head_end) = opener_slice.find("]]") {
+        let after_head = &opener_slice[head_end + 2..];
+        let after_hws = after_head.trim_start_matches([' ', '\t']);
+        if let Some(next_line) = after_hws
+            .strip_prefix("\r\n")
+            .or_else(|| after_hws.strip_prefix('\n'))
+            .or_else(|| after_hws.strip_prefix('\r'))
+            && !next_line.starts_with(['\r', '\n'])
+            && next_line.len() >= 4
+            && next_line.as_bytes()[..4].eq_ignore_ascii_case(b"[[a_")
+            && next_line
+                .as_bytes()
+                .get(4)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b']')
+            && next_line[4..].to_ascii_lowercase().contains("[[/a]]")
+        {
+            return true;
+        }
+    }
     let before = source[..opener_start].trim_end_matches([' ', '\t', '\r', '\n']);
     if let Some(tag_body) = before.strip_suffix("]]")
         && let Some(open) = tag_body.rfind("[[")
@@ -1045,6 +1065,37 @@ mod tests {
         assert_eq!(
             render("[[=]]\nhello\n\n++++ h\n\n[[/=]]"),
             "<div style=\"text-align: center;\"><p>hello</p><h4 id=\"toc0\"><span>h</span></h4></div>",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr249_scored_anchor_after_align_opener_blocks_align() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body
+        };
+
+        assert_eq!(
+            render("[[=]]\n[[a_ href=\"https://example.com\"]]y[[/a]]\n[[/=]]"),
+            "<p>[[=]]<a href=\"https://example.com\">y</a>[[/=]]</p>",
+        );
+        assert_eq!(
+            render("[[=]]\n[[a_ href=\"https://example.com\"]]y[[/a]]\n----\n[[/=]]"),
+            "[[=]]<a href=\"https://example.com\">y</a><hr><p>[[/=]]</p>",
+        );
+        // Control: an intervening line prevents [[a_]] from consuming the align opener newline.
+        assert_eq!(
+            render("[[=]]\n[[# x]]\n[[a_ href=\"https://example.com\"]]y[[/a]]\n[[/=]]"),
+            "<div style=\"text-align: center;\"><p><a name=\"x\"></a><a href=\"https://example.com\">y</a></p></div>",
         );
     }
 }

@@ -193,6 +193,25 @@ fn parse_definition_list<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    if parser.settings().layout.legacy()
+        && items.len() == 1
+        && escape.is_none()
+        && trailing_after_dl.is_empty()
+        && parser.current().token == Token::InputEnd
+        && matches!(
+            items[0].value_elements.last(),
+            Some(Element::HorizontalRule | Element::ClearFloat(_))
+        )
+        && items[0]
+            .value_elements
+            .iter()
+            .filter(|el| matches!(el, Element::HorizontalRule | Element::ClearFloat(_)))
+            .count()
+            >= 2
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
     if items.is_empty() {
         let vanished_in_span = residue_vanished && parser.in_wikidot_span_body();
         if residue_vanished && !vanished_in_span {
@@ -758,6 +777,22 @@ where
             }
             should_break = true;
         }
+    }
+
+    if parser.settings().layout.legacy()
+        && value_elements.len() >= 2
+        && matches!(
+            value_elements[value_elements.len() - 2],
+            Element::HorizontalRule | Element::ClearFloat(_)
+        )
+        && matches!(
+            value_elements.last(),
+            Some(Element::HorizontalRule | Element::ClearFloat(_))
+        )
+        && let Some(extra_void) = value_elements.pop()
+    {
+        trailing_after_dl.push(extra_void);
+        should_break = true;
     }
 
     let item = DefinitionListItem {
@@ -2776,6 +2811,22 @@ mod tests {
         assert_eq!(
             render(": t1 : [[a]][[a_]]x[[/a]]\n+* H[[/a]]\n: t2 : y"),
             "<dl>\n<dt>t1</dt>\n<dd><a href=\"\"></a><a href=\"\">x</a></dd>\n</dl>\n<h1><span>H</span></h1><dl>\n<dt>t2</dt>\n<dd>y</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : d1 [[a_ href=\"#a1\"]]\n----\n~~~~\n[[/a]]"),
+            "<dl>\n<dt>t1</dt>\n<dd>d1 <a href=\"#a1\"></a><hr></dd>\n</dl>\n<div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render(
+                ": t1 : d1\n[[a_ href=\"https://example.com/1\"]]\n----\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n~~~~\n[[/a]]"
+            ),
+            ": t1 : d1<a href=\"https://example.com/1\"></a><hr><a href=\"https://example.com/2\"></a><div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+        );
+        assert_eq!(
+            render(
+                ": t1 : d1\n[[a_ href=\"https://example.com/1\"]]\n----\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n~~~~\n[[/a]]\nend"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>d1<a href=\"https://example.com/1\"></a><hr><a href=\"https://example.com/2\"></a><div style=\"clear:both; height: 0px; font-size: 1px\"></div>end</dd>\n</dl>\n",
         );
     }
 }

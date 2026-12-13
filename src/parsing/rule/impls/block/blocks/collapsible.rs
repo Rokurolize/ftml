@@ -967,9 +967,9 @@ fn parse_fn<'r, 't>(
     };
 
     let mut output = vec![element];
-    if let Some((sibling_list, extra_errors)) = crossed_sibling_li_list {
+    if let Some((sibling_elements, extra_errors)) = crossed_sibling_li_list {
         errors.extend(extra_errors);
-        output.push(sibling_list);
+        output.extend(sibling_elements);
         return ok!(false; output, errors);
     }
     output.extend(collected_suffix);

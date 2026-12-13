@@ -599,6 +599,72 @@ where
     {
         should_break = true;
     }
+    if parser.settings().layout.legacy()
+        && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
+        && !in_wikidot_bibliography_body(parser)
+        && !parser.bibliography_split_tail()
+        && (crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
+            &value_elements,
+        ) || (value_elements
+            .iter()
+            .any(|el| matches!(el, Element::Anchor { .. }))
+            && parser
+                .full_text()
+                .inner()
+                .get(..parser.current().span.start)
+                .is_some_and(|prefix| {
+                    prefix
+                        .trim_end_matches([' ', '\t', '\r', '\n'])
+                        .ends_with("[[/a]]")
+                })))
+    {
+        let mut probe = parser.clone();
+        while matches!(
+            probe.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            if probe.step().is_err() {
+                break;
+            }
+        }
+        if wikidot_starts_swallowed_deflist_block(
+            probe.full_text().inner(),
+            probe.current().span.start,
+        ) && let Ok(block_success) = super::block::RULE_BLOCK.try_consume(&mut probe)
+        {
+            parser.update(&probe);
+            let (block_elements, block_errors, _) = block_success.into();
+            errors.extend(block_errors);
+            value_elements.extend(block_elements);
+            should_break = true;
+        } else if matches!(
+            probe.current().token,
+            Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
+        ) && let Ok(cf_success) =
+            super::clear_float::RULE_CLEAR_FLOAT.try_consume(&mut probe)
+        {
+            if matches!(
+                probe.current().token,
+                Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
+            ) {
+                let _ = probe.step();
+            }
+            parser.update(&probe);
+            let (cf_elements, cf_errors, _) = cf_success.into();
+            errors.extend(cf_errors);
+            value_elements.extend(cf_elements);
+            should_break = true;
+        } else if probe.current().token == Token::TripleDash
+            && let Ok(hr_success) =
+                super::horizontal_rule::RULE_HORIZONTAL_RULE.try_consume(&mut probe)
+        {
+            parser.update(&probe);
+            let (hr_elements, hr_errors, _) = hr_success.into();
+            errors.extend(hr_errors);
+            value_elements.extend(hr_elements);
+            should_break = true;
+        }
+    }
 
     let item = DefinitionListItem {
         key_string,
@@ -1529,15 +1595,53 @@ fn take_swallowed_span_close<'t>(elements: &[Element<'t>]) -> Option<Element<'t>
     None
 }
 
+fn wikidot_starts_swallowed_deflist_block(source: &str, pos: usize) -> bool {
+    let rest = source.get(pos..).unwrap_or("");
+    let Some(after) = rest.strip_prefix("[[") else {
+        return false;
+    };
+    let name: String = after
+        .chars()
+        .take_while(|ch| ch.is_ascii_alphabetic())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    if !matches!(name.as_str(), "div" | "note" | "collapsible") {
+        return false;
+    }
+    matches!(after.as_bytes().get(name.len()), Some(b']' | b' ' | b'\t'))
+}
+
 fn take_definition_collapsible_body<'t>(
     value_elements: &mut Vec<Element<'t>>,
 ) -> Option<Vec<Element<'t>>> {
-    let pos = value_elements.iter().position(|element| {
-        matches!(
-            element,
-            Element::Collapsible { elements, .. } if !elements.is_empty()
-        )
-    })?;
+    let pos =
+        value_elements
+            .iter()
+            .enumerate()
+            .position(|(idx, element)| match element {
+                Element::Collapsible { elements, .. } => !elements.is_empty(),
+                Element::Container(container)
+                    if idx > 0
+                        && matches!(
+                            container.ctype(),
+                            ContainerType::Div | ContainerType::Note
+                        )
+                        && !container.elements().is_empty()
+                        && value_elements[..idx].iter().any(|prev| {
+                            matches!(
+                                prev,
+                                Element::Anchor { .. }
+                                    | Element::Partial(
+                                        PartialElement::InlineAnchorClose(_)
+                                    )
+                            )
+                        }) =>
+                {
+                    true
+                }
+                _ => false,
+            })?;
+    let mut remove_empty_div = false;
     let mut body = match &mut value_elements[pos] {
         Element::Collapsible {
             elements,
@@ -1546,6 +1650,11 @@ fn take_definition_collapsible_body<'t>(
         } => {
             *unfolded_tail_start = None;
             std::mem::take(elements)
+        }
+        Element::Container(container) => {
+            remove_empty_div = container.ctype() == ContainerType::Div
+                && container.attributes().get().is_empty();
+            std::mem::take(container.elements_mut())
         }
         _ => unreachable!(),
     };
@@ -1564,6 +1673,9 @@ fn take_definition_collapsible_body<'t>(
         }
     }
     let mut tail = value_elements.split_off(pos + 1);
+    if remove_empty_div {
+        value_elements.pop();
+    }
     if let Some(Element::Text(first)) = tail.first_mut() {
         let trimmed = first.trim_start_matches([' ', '\t']);
         if trimmed.len() != first.len() {
@@ -2402,6 +2514,20 @@ mod tests {
         assert_eq!(
             render(": t1 : [[span_]]v1\n> q1[[/span]]\nafter"),
             "<dl>\n<dt>t1</dt>\n<dd><span>v1</span></dd>\n</dl>\n<blockquote><span>q1</span></blockquote><p>after</p>",
+        );
+        assert_eq!(
+            render(
+                ": t : a [[a_ href=\"https://example.com\"]]x[[/a]]\n\n[[div]]\ny\n[[/div]]"
+            ),
+            "<dl>\n<dt>t</dt>\n<dd>a <a href=\"https://example.com\">x</a></dd>\n</dl>\n<p>y</p>",
+        );
+        assert_eq!(
+            render(": t1 : [[a_ href=\"https://example.com\"]]sa1[[/a]]\n\n~~~~"),
+            "<dl>\n<dt>t1</dt>\n<dd><a href=\"https://example.com\">sa1</a><div style=\"clear:both; height: 0px; font-size: 1px\"></div></dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(": t1 : [[a_ href=\"https://example.com\"]]sa1[[/a]]\n\n----"),
+            "<dl>\n<dt>t1</dt>\n<dd><a href=\"https://example.com\">sa1</a><hr></dd>\n</dl>\n",
         );
     }
 }

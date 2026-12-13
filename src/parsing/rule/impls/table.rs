@@ -562,6 +562,54 @@ impl<'a, 't> CellState<'a, 't> {
     }
 }
 
+fn wikidot_pipe_table_scored_anchor_swallow(
+    source: &str,
+    table_start: usize,
+    after_table: usize,
+) -> Option<(usize, Option<usize>)> {
+    let mut anchor_start = after_table;
+    if let Some(rest) = source.get(anchor_start..) {
+        if rest.starts_with("\r\n") {
+            anchor_start += 2;
+        } else if rest.starts_with('\n') {
+            anchor_start += 1;
+        }
+    }
+    let between = source.get(table_start..anchor_start)?;
+    if !between.ends_with('\n')
+        || between.ends_with("\n\n")
+        || between.ends_with("\r\n\r\n")
+    {
+        return None;
+    }
+    let rest = source.get(anchor_start..)?;
+    let bytes = rest.as_bytes();
+    let after_open = if bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"[[*a_") {
+        5
+    } else if bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(b"[[a_") {
+        4
+    } else {
+        return None;
+    };
+    if !matches!(bytes.get(after_open), Some(b']' | b' ' | b'\t')) {
+        return None;
+    }
+    let line_len = rest.find('\n').unwrap_or(rest.len());
+    let line = &rest[..line_len];
+    if !line[after_open..].contains("]]") {
+        return None;
+    }
+    let closer_byte = wikidot_flat_scope_closer_byte(source, anchor_start, b"a")?;
+    let line_end = anchor_start + line_len;
+    let resume_byte = if line_end < source.len() {
+        line_end + 1
+    } else {
+        line_end
+    };
+    let cut_closer = (closer_byte >= line_end).then_some(closer_byte);
+    Some((resume_byte, cut_closer))
+}
+
 fn finish_simple_table<'r, 't>(
     rows: Vec<TableRow<'t>>,
     errors: Vec<ParseError>,
@@ -2362,6 +2410,64 @@ fn try_consume_fn<'r, 't>(
             if joined_any {
                 let (table_item, errors, _) = success.into();
                 return ok!(false; table_item, errors);
+            }
+        }
+        if parser.settings().layout.legacy()
+            && parser.native_blockquote_depth().is_none()
+            && parser.accepts_partial() != crate::tree::AcceptsPartial::ListItem
+            && parser.current().token != Token::ParagraphBreak
+            && let Some((resume_byte, cut_closer)) =
+                wikidot_pipe_table_scored_anchor_swallow(
+                    parser.full_text().inner(),
+                    table_start,
+                    parser.current().span.start,
+                )
+        {
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < resume_byte
+            {
+                parser.step()?;
+            }
+            if let Some(closer_byte) = cut_closer {
+                parser.push_wikidot_cut_scope_closer(closer_byte);
+                let tail_has_no_blank = parser
+                    .full_text()
+                    .inner()
+                    .get(resume_byte..closer_byte)
+                    .is_some_and(|s| !s.contains("\n\n") && !s.contains("\r\n\r\n"));
+                if tail_has_no_blank
+                    && !matches!(
+                        parser.current().token,
+                        Token::ParagraphBreak | Token::InputEnd
+                    )
+                    && let Ok(tail_res) = crate::parsing::collect::collect_consume_before(
+                        parser,
+                        RULE_TABLE,
+                        &[
+                            ParseCondition::current(Token::ParagraphBreak),
+                            ParseCondition::current(Token::InputEnd),
+                        ],
+                        &[],
+                        None,
+                    )
+                {
+                    let ((tail_elements, _), tail_errors, _) = tail_res.into();
+                    if !tail_elements.is_empty() {
+                        let (table_item, mut errors, flag) = success.into();
+                        let mut combined = match table_item {
+                            Elements::None => Vec::new(),
+                            Elements::Single(el) => vec![el],
+                            Elements::Multiple(els) => els,
+                        };
+                        combined.extend(tail_elements);
+                        errors.extend(tail_errors);
+                        success = crate::parsing::ParseSuccess::new(
+                            Elements::Multiple(combined),
+                            errors,
+                            flag,
+                        );
+                    }
+                }
             }
         }
         swallow_wikidot_mid_list_table_tail(parser)?;
@@ -4542,6 +4648,40 @@ mod tests {
             (
                 "|| a || _\n[[tabview]]\n[[tab T1]]\nbody\n[[/tab]]\n[[/tabview]]",
                 "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[tab T1]]<br />\nbody<br />\n[[/tab]]<br />\n[[/tabview]]</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn wikidot_pipe_table_swallows_immediate_scored_anchor_line() {
+        fn render(source: &str) -> String {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        }
+        for (source, expected) in [
+            (
+                "|| a || b ||\n[[a_ href=\"https://example.com\"]]line1\nline2[[/a]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\nline2",
+            ),
+            (
+                "|| a || b ||\n[[a_ href=\"https://example.com\"]]only[[/a]]\nafter",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>after</p>",
+            ),
+            (
+                "|| a || b ||\n\n[[a_ href=\"https://example.com\"]]kept[[/a]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><a href=\"https://example.com\">kept</a>",
+            ),
+            (
+                "|| a || b ||\n[[a href=\"https://example.com\"]]unscored[[/a]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p><a href=\"https://example.com\">unscored</a></p>",
             ),
         ] {
             assert_eq!(render(source), expected, "{source}");

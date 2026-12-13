@@ -33,7 +33,6 @@ use crate::parsing::{
 use crate::tree::{AnchorTarget, LinkLabel, LinkLocation, LinkType};
 use crate::url::{is_freelink_url, is_url};
 use std::borrow::Cow;
-use wikidot_normalize::normalize;
 
 pub const RULE_LINK_TRIPLE: Rule = Rule {
     name: "link-triple",
@@ -913,10 +912,9 @@ fn fold_slug_characters(url: Cow<'_, str>, authored: AuthoredUrlFlags) -> Folded
     }
 }
 
-/// Normalizes a transliterated triple-link slug the way live does. With at
-/// most one category separator the full `wikidot_normalize::normalize`
-/// pipeline already matches live; multi-category targets follow their own
-/// derived rule (`normalize_triple_slug_multi`).
+/// Normalizes a transliterated triple-link slug the way live Wikidot's
+/// `WDStringUtils::toUnixName` does (REFCORR275 #768). Multi-category targets
+/// follow their own derived rule (`normalize_triple_slug_multi`).
 fn normalize_triple_slug(text: &str) -> String {
     let stripped = text.trim_start_matches('\u{1b}');
     let text = if stripped.len() != text.len()
@@ -932,30 +930,163 @@ fn normalize_triple_slug(text: &str) -> String {
         return truncate_triple_slug(normalize_triple_slug_multi(text));
     }
 
-    // Live keeps a trailing `:_` (an underscore directly after a category
-    // colon, as in `fragment:_template`) and drops every other trailing run
-    // of `:`/`_` in a colon-bearing target.
-    let mut text = if text.contains(':') {
-        let keep = match text
-            .char_indices()
-            .rfind(|&(_, character)| character != ':' && character != '_')
-        {
-            Some((index, character)) => index + character.len_utf8(),
-            None => 0,
-        };
-        let tail = &text[keep..];
-        if tail.is_empty() || tail == ":_" {
-            text.to_owned()
-        } else {
-            text[..keep].to_owned()
+    let text = collapse_colon_runs(text);
+    let mut slug = to_unix_name_slug(&text);
+    strip_default_category(&mut slug);
+    truncate_triple_slug(slug)
+}
+
+/// Ports Wikidot's `WDStringUtils::toUnixName` (REFCORR275 #768) for an
+/// already-transliterated slug: preserves a lone `_` or trailing `:_` after a
+/// non-empty, non-underscore prefix, strips `_` without a following ASCII
+/// alphanumeric when surrounded by `-`, extra `_`, or `:`, and collapses
+/// leading or colon-prefixed `[-]*_+[-_:]*` before `[a-z0-9]` into a single `_`.
+fn to_unix_name_slug(text: &str) -> String {
+    let purified: String = text
+        .chars()
+        .map(|character| {
+            let lowered = character.to_ascii_lowercase();
+            if lowered.is_ascii_alphanumeric() || matches!(lowered, '-' | ':' | '_') {
+                lowered
+            } else {
+                '-'
+            }
+        })
+        .collect();
+
+    if purified == "_" {
+        return purified;
+    }
+    if let Some(prefix_raw) = purified.strip_suffix(":_")
+        && !prefix_raw.is_empty()
+    {
+        let prefix = to_unix_name_slug(prefix_raw);
+        if !prefix.is_empty() && prefix != "_" {
+            return format!("{prefix}:_");
         }
-    } else {
-        text.to_owned()
-    };
-    text = collapse_colon_runs(&text);
-    strip_default_category(&mut text);
-    normalize(&mut text);
-    truncate_triple_slug(text)
+    }
+
+    // `/(^|:)_+:/` -> `$1_`
+    let mut text = collapse_underscore_colon_runs(&purified);
+    text = collapse_char_runs(&text, ':');
+    text = collapse_char_runs(&text, '-');
+    text = text.replace(":-", ":").replace("-:", ":");
+    // `/(^|:)[\-]*_+[\-_:]*(?=[a-z0-9])/` -> `$1_`
+    text = collapse_leading_underscore_runs(&text);
+    // `/(?<!^)(?<!:)_/` -> `-`
+    text = replace_non_leading_underscores(&text);
+    // `/_(?![a-z0-9])/` -> `-`
+    text = replace_non_alnum_followed_underscores(&text);
+    text = collapse_char_runs(&text, '-');
+    text = collapse_char_runs(&text, ':');
+    text = text.replace(":-", ":").replace("-:", ":");
+    text.trim_matches('-').trim_matches(':').to_owned()
+}
+
+fn collapse_underscore_colon_runs(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i == 0 && bytes[0] == b'_' {
+            let mut j = 0;
+            while j < bytes.len() && bytes[j] == b'_' {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b':') {
+                out.push('_');
+                i = j + 1;
+                continue;
+            }
+        } else if bytes[i] == b':' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] == b'_' {
+                j += 1;
+            }
+            if j > i + 1 && bytes.get(j) == Some(&b':') {
+                out.push(':');
+                out.push('_');
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
+fn collapse_leading_underscore_runs(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i == 0
+            && let Some(end) = match_underscore_run_before_alnum(bytes, 0)
+        {
+            out.push('_');
+            i = end;
+            continue;
+        }
+        if bytes[i] == b':'
+            && let Some(end) = match_underscore_run_before_alnum(bytes, i + 1)
+        {
+            out.push(':');
+            out.push('_');
+            i = end;
+            continue;
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
+fn match_underscore_run_before_alnum(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut j = start;
+    while j < bytes.len() && bytes[j] == b'-' {
+        j += 1;
+    }
+    let under_start = j;
+    while j < bytes.len() && bytes[j] == b'_' {
+        j += 1;
+    }
+    if j == under_start {
+        return None;
+    }
+    while j < bytes.len() && matches!(bytes[j], b'-' | b'_' | b':') {
+        j += 1;
+    }
+    bytes
+        .get(j)
+        .is_some_and(u8::is_ascii_alphanumeric)
+        .then_some(j)
+}
+
+fn replace_non_leading_underscores(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    for (i, &byte) in bytes.iter().enumerate() {
+        if byte == b'_' && i > 0 && bytes[i - 1] != b':' {
+            out.push('-');
+        } else {
+            out.push(byte as char);
+        }
+    }
+    out
+}
+
+fn replace_non_alnum_followed_underscores(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    for (i, &byte) in bytes.iter().enumerate() {
+        if byte == b'_' && !bytes.get(i + 1).is_some_and(u8::is_ascii_alphanumeric) {
+            out.push('-');
+        } else {
+            out.push(byte as char);
+        }
+    }
+    out
 }
 
 fn truncate_triple_slug(mut slug: String) -> String {
@@ -1903,6 +2034,87 @@ mod wikidot_tests {
             (
                 "[[[page|[[=]]\n**a**\n]]]",
                 "<p>[[[page|[[=]]<br />\n<strong>a</strong><br />\n]]]</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr275_to_unix_name_underscore_and_non_ascii_parity() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (source, expected) in [
+            (
+                "[[[日本語_ページ-テスト]]]",
+                r#"<p><a class="newpage" href="/">日本語_ページ-テスト</a></p>"#,
+            ),
+            (
+                "[[[日本語_abc]]]",
+                r#"<p><a href="/_abc">日本語_abc</a></p>"#,
+            ),
+            (
+                "[[[_日本語]]]",
+                r#"<p><a class="newpage" href="/">_日本語</a></p>"#,
+            ),
+            (
+                "[[[ _日本語]]]",
+                r#"<p><a class="newpage" href="/">_日本語</a></p>"#,
+            ),
+            ("[[[  _abc]]]", r#"<p><a href="/_abc">_abc</a></p>"#),
+            (
+                "[[[cat:日本語_ページ]]]",
+                r#"<p><a href="/cat">日本語_ページ</a></p>"#,
+            ),
+            ("[[[cat:_ページ]]]", r#"<p><a href="/cat">_ページ</a></p>"#),
+            ("[[[cat: _abc]]]", r#"<p><a href="/cat:_abc">_abc</a></p>"#),
+            (
+                "[[[日本語:ページ]]]",
+                r#"<p><a class="newpage" href="/">ページ</a></p>"#,
+            ),
+            (
+                "[[[日本語:_ページ]]]",
+                r#"<p><a class="newpage" href="/">_ページ</a></p>"#,
+            ),
+            ("[[[---_abc]]]", r#"<p><a href="/_abc">---_abc</a></p>"#),
+            (
+                "[[[日本語---_abc]]]",
+                r#"<p><a href="/_abc">日本語---_abc</a></p>"#,
+            ),
+            ("[[[!!!_abc]]]", r#"<p><a href="/_abc">!!!_abc</a></p>"#),
+            (
+                "[[[日本語_]]]",
+                r#"<p><a class="newpage" href="/">日本語_</a></p>"#,
+            ),
+            ("[[[_]]]", r#"<p><a href="/_">_</a></p>"#),
+            ("[[[abc_def]]]", r#"<p><a href="/abc-def">abc_def</a></p>"#),
+            // `_default:` stripping runs after `toUnixName`, preserving `/_default` when the tail collapses.
+            (
+                "[[[_default:日本語_ページ]]]",
+                r#"<p><a href="/_default">日本語_ページ</a></p>"#,
+            ),
+            (
+                "[[[_default:---]]]",
+                r#"<p><a href="/_default">---</a></p>"#,
+            ),
+            ("[[[_default:   ]]]", r#"<p><a href="/_default"></a></p>"#),
+            (
+                "[[[ _DEFAULT:日本語]]]",
+                r#"<p><a href="/_default">日本語</a></p>"#,
+            ),
+            ("[[[_default:_]]]", r#"<p><a href="/_">_</a></p>"#),
+            (
+                "[[[_default:_hidden]]]",
+                r#"<p><a href="/_hidden">_hidden</a></p>"#,
             ),
         ] {
             assert_eq!(render(source), expected, "{source:?}");

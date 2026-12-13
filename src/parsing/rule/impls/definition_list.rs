@@ -1532,21 +1532,47 @@ fn take_swallowed_span_close<'t>(elements: &[Element<'t>]) -> Option<Element<'t>
 fn take_definition_collapsible_body<'t>(
     value_elements: &mut Vec<Element<'t>>,
 ) -> Option<Vec<Element<'t>>> {
-    let [
+    let pos = value_elements.iter().position(|element| {
+        matches!(
+            element,
+            Element::Collapsible { elements, .. } if !elements.is_empty()
+        )
+    })?;
+    let mut body = match &mut value_elements[pos] {
         Element::Collapsible {
             elements,
             unfolded_tail_start,
             ..
-        },
-    ] = value_elements.as_mut_slice()
-    else {
-        return None;
+        } => {
+            *unfolded_tail_start = None;
+            std::mem::take(elements)
+        }
+        _ => unreachable!(),
     };
-    if elements.is_empty() {
-        return None;
+    if pos > 0
+        && let Some(Element::Text(prev)) = value_elements.get_mut(pos - 1)
+    {
+        let trimmed = prev.trim_end_matches([' ', '\t']);
+        if trimmed.len() != prev.len() {
+            if trimmed.is_empty() {
+                *prev = std::borrow::Cow::Borrowed("");
+            } else {
+                let mut owned = trimmed.to_owned();
+                owned.push('\n');
+                *prev = std::borrow::Cow::Owned(owned);
+            }
+        }
     }
-    *unfolded_tail_start = None;
-    Some(std::mem::take(elements))
+    let mut tail = value_elements.split_off(pos + 1);
+    if let Some(Element::Text(first)) = tail.first_mut() {
+        let trimmed = first.trim_start_matches([' ', '\t']);
+        if trimmed.len() != first.len() {
+            *first = std::borrow::Cow::Owned(trimmed.to_owned());
+        }
+    }
+    tail.retain(|element| !matches!(element, Element::Text(text) if text.is_empty()));
+    body.append(&mut tail);
+    Some(body)
 }
 
 fn take_swallowed_collapsible_body<'t>(
@@ -2305,5 +2331,47 @@ mod tests {
         for (id, input, expected) in cases {
             assert_eq!(&render(input), expected, "refcorr224 case {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_deflist_collapsible_splits_body_after_leading_content_and_underscore() {
+        use crate::render::{Render, html::HtmlRender};
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = input.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let empty_coll = concat!(
+            "<div class=\"collapsible-block\">",
+            "<div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a></div>",
+            "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+            "<div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">\u{2013}&nbsp;hide&nbsp;block</a></div>",
+            "<div class=\"collapsible-block-content\"></div>",
+            "</div></div>",
+        );
+
+        assert_eq!(
+            render(": term : def [[collapsible]]\nbody\n[[/collapsible]]"),
+            format!("<dl>\n<dt>term</dt>\n<dd>def{empty_coll}</dd>\n</dl>\n<p>body</p>"),
+        );
+        assert_eq!(
+            render(": term : def _\n[[collapsible]]\nbody\n[[/collapsible]]"),
+            format!(
+                "<dl>\n<dt>term</dt>\n<dd>def<br />\n{empty_coll}</dd>\n</dl>\n<p>body</p>"
+            ),
+        );
+        assert_eq!(
+            render(": term : def [[collapsible]]\nbody\n[[/collapsible]] tail"),
+            format!(
+                "<dl>\n<dt>term</dt>\n<dd>def{empty_coll}</dd>\n</dl>\n<p>body</p>\ntail"
+            ),
+        );
     }
 }

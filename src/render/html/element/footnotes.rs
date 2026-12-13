@@ -324,7 +324,10 @@ fn wikidot_footnote_block(element: &Element) -> bool {
         | Element::List { .. }
         | Element::Table(_)
         | Element::TabView(_)
-        | Element::BibliographyBlock { .. } => true,
+        | Element::BibliographyBlock { .. }
+        | Element::Image {
+            alignment: Some(_), ..
+        } => true,
         Element::Container(container) => matches!(
             container.ctype(),
             ContainerType::Div
@@ -686,6 +689,46 @@ mod tests {
                 FootnoteRenderTier::AfterFootnotesBox,
                 FootnoteRenderTier::AfterFootnotesBox,
             ],
+        );
+    }
+
+    #[test]
+    fn wikidot_footnote_aligned_image_uses_block_newline() {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let float_left =
+            render("[[footnote]][[f<image https://example.com/a.png]][[/footnote]]");
+        assert!(
+            float_left.contains("1</a>.\n<div class=\"image-container floatleft\">"),
+            "{float_left:?}"
+        );
+        let centered =
+            render("[[footnote]][[=image https://example.com/a.png]][[/footnote]]");
+        assert!(
+            centered.contains("1</a>.\n<div class=\"image-container aligncenter\">"),
+            "{centered:?}"
+        );
+        let inline =
+            render("[[footnote]][[image https://example.com/a.png]][[/footnote]]");
+        assert!(
+            inline.contains("1</a>. <img src=\"https://example.com/a.png\""),
+            "{inline:?}"
         );
     }
 }

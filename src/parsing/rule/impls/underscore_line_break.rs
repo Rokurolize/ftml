@@ -39,6 +39,20 @@ fn try_consume_fn<'r, 't>(
     let mut after_consumed_block_space = false;
     match parser.next_two_tokens() {
         (Token::Whitespace, Some(Token::Underscore)) => {
+            if parser.settings().layout.legacy()
+                && parser.current().slice.len() == 1
+                && parser.full_text().inner()[..parser.current().span.start]
+                    .get(
+                        parser
+                            .current()
+                            .span
+                            .start
+                            .saturating_sub("[[/math]]".len())..,
+                    )
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]"))
+            {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
             parser.step()?;
         }
         (Token::Underscore, Some(_))
@@ -861,6 +875,15 @@ mod tests {
         assert!(
             ftoc_out.ends_with("<p><br />\na</p>"),
             "f>toc trailing space + underscore break should preserve leading <br />: {ftoc_out}"
+        );
+    }
+
+    #[test]
+    fn wikidot_math_closer_consumes_single_space_before_underscore_break() {
+        let html = render("[[math]]\nx=1\n[[/math]] _\nafter");
+        assert!(
+            html.ends_with("<p>_<br />\nafter</p>"),
+            "single space after [[/math]] is consumed by math closer: {html}"
         );
     }
 }

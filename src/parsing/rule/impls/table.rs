@@ -2628,7 +2628,7 @@ fn try_consume_inner_with<'r, 't>(
                     }
 
                     (Token::Whitespace, Some(Token::Underscore))
-                        if !elements.is_empty()
+                        if (!elements.is_empty() || !cells.is_empty())
                             && parser.settings().layout.legacy()
                             && wikidot_underscore_break_follows(parser)
                             && wikidot_underscore_break_releases_row(parser) =>
@@ -3451,7 +3451,10 @@ fn wikidot_underscore_break_follows(parser: &Parser<'_, '_>) -> bool {
 /// signs are followed by whitespace or the line ends; plus-led plain text
 /// such as `+13 more` is ordinary cell content that the continuation joins
 /// into the cell instead.
-fn wikidot_underscore_break_releases_row(parser: &Parser<'_, '_>) -> bool {
+fn wikidot_underscore_break_releases_row<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
     let Some(next_line) = parser.look_ahead(2) else {
         return false;
     };
@@ -3470,6 +3473,34 @@ fn wikidot_underscore_break_releases_row(parser: &Parser<'_, '_>) -> bool {
             }
             _ => true,
         },
+        Token::TripleDash => {
+            next_line.slice.len() >= 4
+                && parser.look_ahead(3).is_some_and(|token| {
+                    matches!(
+                        token.token,
+                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                    )
+                })
+        }
+        Token::ClearFloatLeft | Token::ClearFloatRight | Token::ClearFloatBoth => {
+            parser.look_ahead(3).is_some_and(|token| {
+                matches!(
+                    token.token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                )
+            })
+        }
+        Token::LeftBlock => {
+            let mut probe = parser.clone();
+            probe.step_n(3).is_ok()
+                && probe.get_block_name(false).is_ok_and(|head| {
+                    head.name.eq_ignore_ascii_case("code")
+                        || head.name.eq_ignore_ascii_case("math")
+                        || head.name.eq_ignore_ascii_case("html")
+                        || head.name.eq_ignore_ascii_case("embed")
+                        || head.name.eq_ignore_ascii_case("iframe")
+                })
+        }
         _ => false,
     }
 }
@@ -4342,5 +4373,51 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn wikidot_simple_table_trailing_underscore_releases_pre_newline_blocks() {
+        fn render(source: &str) -> String {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        }
+        for (source, expected) in [
+            (
+                "|| a || _\n[[code]]\nx\n[[/code]] _\n5",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><div class=\"code\">\n<pre><code>x</code></pre></div>\n<br />\n5",
+            ),
+            (
+                "|| a || _\n+ Heading",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><h1 id=\"toc0\"><span>Heading</span></h1>",
+            ),
+            (
+                "|| a || _\n> quote",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><blockquote><p>quote</p></blockquote>",
+            ),
+            (
+                "|| a || _\n----",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><hr>",
+            ),
+            (
+                "|| a || _\n~~~~",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+            ),
+            (
+                "|| a || junk _\n[[code]]\nx\n[[/code]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><div class=\"code\">\n<pre><code>x</code></pre></div>",
+            ),
+            (
+                "|| a || _\n[[math]]\nx\n[[/math]]",
+                "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source}");
+        }
     }
 }

@@ -390,6 +390,9 @@ where
             }
 
             Token::LineBreak => {
+                if wikidot_math_line_break_starts_block(parser) {
+                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                }
                 suppress_formula = true;
                 parser.step()?;
             }
@@ -409,6 +412,9 @@ where
 
             Token::LeftBlock => {
                 let construct_start = parser.current().span.start;
+                if wikidot_math_multiline_container_block_opens(parser) {
+                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                }
                 if wikidot_math_suppresses_block(source, construct_start) {
                     suppress_formula = true;
                 }
@@ -598,6 +604,152 @@ where
             }
         }
     }
+}
+
+fn wikidot_math_line_break_starts_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    let quote_aware = parser.quote_body_cursor().is_some();
+    let native_bq_depth = parser.native_blockquote_depth();
+    let snapshot = parser.snapshot_shared_registries();
+    let result = parser.evaluate_fn(|probe| {
+        probe.step()?;
+        if quote_aware {
+            probe.prepare_quote_body_line()?;
+            if !probe.start_of_line() {
+                return Ok(false);
+            }
+        } else if let Some(bq_depth) = native_bq_depth {
+            if probe.current().token != Token::Quote {
+                return Ok(true);
+            }
+            let line_depth = probe.current().slice.len();
+            if line_depth != bq_depth {
+                return Ok(true);
+            }
+            probe.step()?;
+            probe.get_optional_space()?;
+            probe.mark_virtual_start_of_line();
+        }
+
+        let token = probe.current().token;
+        if token == Token::Heading
+            && probe.look_ahead(0).map(|t| t.token) != Some(Token::Whitespace)
+        {
+            return Ok(false);
+        }
+
+        let own_rules = super::line_break::own_line_rules(token);
+        if !own_rules.is_empty() {
+            let footnote_count = probe.footnote_count();
+            for rule in own_rules {
+                let mut attempt = probe.clone();
+                if rule.try_consume(&mut attempt).is_ok() {
+                    return Ok(true);
+                }
+                probe.truncate_footnotes(footnote_count);
+            }
+            return Ok(false);
+        }
+
+        if token == Token::LeftBlock
+            && let Some(name) = probe.block_head_name_here()
+            && is_wikidot_math_line_start_breaking_block(&name)
+        {
+            let start = probe.current().span.start;
+            let footnote_count = probe.footnote_count();
+            let mut attempt = probe.clone();
+            if RULE_BLOCK.try_consume(&mut attempt).is_ok() {
+                let end = attempt.current().span.start;
+                if is_wikidot_math_single_line_breaking_block(&name)
+                    || probe
+                        .full_text()
+                        .inner()
+                        .get(start..end)
+                        .is_some_and(|slice| slice.contains('\n'))
+                {
+                    return Ok(true);
+                }
+            }
+            probe.truncate_footnotes(footnote_count);
+        }
+
+        Ok(false)
+    });
+    parser.restore_shared_registries(snapshot);
+    result
+}
+
+fn is_wikidot_math_line_start_breaking_block(name: &str) -> bool {
+    matches!(
+        name,
+        "code"
+            | "div"
+            | "div_"
+            | "collapsible"
+            | "tabview"
+            | "note"
+            | "table"
+            | "math"
+            | "toc"
+            | "f<toc"
+            | "f>toc"
+            | "footnoteblock"
+            | "bibliography"
+            | "html"
+            | "=image"
+            | "<image"
+            | ">image"
+            | "f<image"
+            | "f>image"
+    )
+}
+
+fn is_wikidot_math_single_line_breaking_block(name: &str) -> bool {
+    matches!(
+        name,
+        "toc"
+            | "f<toc"
+            | "f>toc"
+            | "footnoteblock"
+            | "=image"
+            | "<image"
+            | ">image"
+            | "f<image"
+            | "f>image"
+    )
+}
+
+fn wikidot_math_multiline_container_block_opens<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    let Some(name) = parser.block_head_name_here() else {
+        return false;
+    };
+    if !matches!(
+        name.as_ref(),
+        "div" | "div_" | "collapsible" | "table" | "note" | "bibliography"
+    ) {
+        return false;
+    }
+    let start = parser.current().span.start;
+    let snapshot = parser.snapshot_shared_registries();
+    let result = parser.evaluate_fn(|probe| {
+        let mut attempt = probe.clone();
+        if RULE_BLOCK.try_consume(&mut attempt).is_ok() {
+            let end = attempt.current().span.start;
+            return Ok(probe
+                .full_text()
+                .inner()
+                .get(start..end)
+                .is_some_and(|slice| slice.contains('\n')));
+        }
+        Ok(false)
+    });
+    parser.restore_shared_registries(snapshot);
+    result
 }
 
 fn wikidot_math_suppresses_block(source: &str, start: usize) -> bool {
@@ -1081,6 +1233,149 @@ mod tests {
         assert_eq!(
             render_preprocessed("[[$ [[span]]x[[/span]] $]]"),
             "<p><span class=\"math-inline\">$$</span></p>",
+        );
+    }
+
+    #[test]
+    fn inline_math_breaks_at_own_line_and_block_boundaries() {
+        // Own-line block rules after a single newline break [[$ ... $]].
+        assert_eq!(
+            render("[[$ a\n+ b $]]"),
+            "<p>[[$ a</p><h1 id=\"toc0\"><span>b $]]</span></h1>",
+        );
+        assert_eq!(render("[[$ a\n----\nb $]]"), "<p>[[$ a</p><hr><p>b $]]</p>",);
+        assert_eq!(
+            render("[[$ a\n> b $]]"),
+            "<p>[[$ a</p><blockquote><p>b $]]</p></blockquote>",
+        );
+        assert_eq!(
+            render("[[$ a\n* b $]]"),
+            "<p>[[$ a</p><ul>\n<li>b $]]</li>\n</ul>",
+        );
+        assert_eq!(
+            render("[[$ a\n# b $]]"),
+            "<p>[[$ a</p><ol>\n<li>b $]]</li>\n</ol>",
+        );
+        assert_eq!(
+            render("[[$ a\n|| b || $]]"),
+            "[[$ a<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render("[[$ a\n====\nb $]]"),
+            "<p>[[$ a</p><div class=\"content-separator\" style=\"display: none:\"></div><p>b $]]</p>",
+        );
+        assert_eq!(
+            render("[[$ a\n~~~~\nb $]]"),
+            "<p>[[$ a</p><div style=\"clear:both; height: 0px; font-size: 1px\"></div><p>b $]]</p>",
+        );
+        assert_eq!(
+            render("[[$ a\n= b $]]"),
+            "<p>[[$ a</p><p style=\"text-align: center;\">b $]]</p>",
+        );
+
+        // Non-matching own-line controls and indented lines stay suppressed as $$.
+        for source in [
+            "[[$ a\nb $]]",
+            "[[$ a\n+b $]]",
+            "[[$ a\n---\nb $]]",
+            "[[$ a\n*b $]]",
+            "[[$ a\n=b $]]",
+            "[[$ a\n  + b $]]",
+            "[[$ a\n  ----\nb $]]",
+            "[[$ a\n  > b $]]",
+            "[[$ a\n  * b $]]",
+            "[[$ a\n  || b || $]]",
+            "[[$ a\n  [[code]]\nb\n[[/code]] $]]",
+        ] {
+            assert_eq!(
+                render(source),
+                "<p><span class=\"math-inline\">$$</span></p>",
+                "{source}",
+            );
+        }
+
+        // Block-tag boundaries after a newline or multi-line container blocks on the same line.
+        assert_eq!(
+            render("[[$ a\n[[code]]\nb\n[[/code]] $]]"),
+            "<p>[[$ a</p><div class=\"code\">\n<pre><code>b</code></pre></div>\n$]]",
+        );
+        assert_eq!(
+            render("[[$ a\n[[div]]\nb\n[[/div]] $]]"),
+            "<p>[[$ a</p><div><p>b</p></div>\n$]]",
+        );
+        assert_eq!(
+            render("[[$ a [[div]]\nb\n[[/div]] $]]"),
+            "[[$ a\n<div><p>b</p></div>\n$]]",
+        );
+        assert_eq!(
+            render(
+                "[[$ a\n[[table]]\n[[row]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]] $]]"
+            ),
+            "<p>[[$ a</p><table>\n<tr>\n<td>b</td>\n</tr>\n</table><p>$]]</p>",
+        );
+        assert_eq!(
+            render("[[$ a\n[[note]]\nb\n[[/note]] $]]"),
+            "<p>[[$ a</p><div class=\"wiki-note\"><p>b</p></div>\n$]]",
+        );
+        assert_eq!(
+            render("[[$ a\n[[=image http://example.com/a.png]] $]]"),
+            "<p>[[$ a</p><div class=\"image-container aligncenter\"><img src=\"http://example.com/a.png\" alt=\"a.png\" class=\"image\"></div><p>$]]</p>",
+        );
+
+        // Unclosed or single-line non-breaking blocks stay suppressed as $$ (or inline).
+        assert_eq!(
+            render("[[$ a [[div]]b[[/div]] $]]"),
+            "<p><span class=\"math-inline\">$a [[div]]b[[/div]]$</span></p>",
+        );
+        for source in [
+            "[[$ a\n[[code]]\nb $]]",
+            "[[$ a\n[[div]]\nb $]]",
+            "[[$ a\n[[div]]b[[/div]] $]]",
+            "[[$ a\n[[collapsible show=\"S\" hide=\"H\"]]\nb $]]",
+            "[[$ a\n[[=]]\nb\n[[/=]] $]]",
+            "[[$ a\n[[span]]b[[/span]] $]]",
+            "[[$ a\n[[size 120%]]b[[/size]] $]]",
+            "[[$ a\n[[button edit]] $]]",
+            "[[$ a\n[[date 0]] $]]",
+            "[[$ a\n[[embed]]\n<div>b</div>\n[[/embed]] $]]",
+        ] {
+            assert_eq!(
+                render(source),
+                "<p><span class=\"math-inline\">$$</span></p>",
+                "{source}",
+            );
+        }
+
+        // Blockquote nesting & exit semantics.
+        assert_eq!(
+            render("> [[$ a\n> b $]]"),
+            "<blockquote><p><span class=\"math-inline\">$$</span></p></blockquote>",
+        );
+        assert_eq!(
+            render("> [[$ a\n>> b $]]"),
+            "<blockquote><p>[[$ a</p><blockquote><p>b $]]</p></blockquote></blockquote>",
+        );
+        assert_eq!(
+            render("> [[$ a\nb $]]"),
+            "<blockquote><p>[[$ a</p></blockquote><p>b $]]</p>",
+        );
+        assert_eq!(
+            render(">> [[$ a\n> b $]]"),
+            "<blockquote><blockquote><p>[[$ a</p></blockquote><p>b $]]</p></blockquote>",
+        );
+        assert_eq!(
+            render("> [[$ a\n> + b $]]"),
+            "<blockquote><p>[[$ a</p><h1 id=\"toc0\"><span>b $]]</span></h1></blockquote>",
+        );
+
+        // Multi-byte UTF-8 (CJK & emoji) across block boundaries.
+        assert_eq!(
+            render("[[$ 日本語\n+ 見出し $]]"),
+            "<p>[[$ 日本語</p><h1 id=\"toc0\"><span>見出し $]]</span></h1>",
+        );
+        assert_eq!(
+            render("[[$ 🦀\n----\n🎉 $]]"),
+            "<p>[[$ 🦀</p><hr><p>🎉 $]]</p>",
         );
     }
 }

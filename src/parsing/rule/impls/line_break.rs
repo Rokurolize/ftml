@@ -56,7 +56,7 @@ pub(crate) fn starts_own_line_rule(token: Token) -> bool {
     START_OF_LINE_RULE_TOKENS.contains(&token)
 }
 
-fn own_line_rules(token: Token) -> &'static [Rule] {
+pub(crate) fn own_line_rules(token: Token) -> &'static [Rule] {
     match token {
         Token::Quote => &[RULE_BLOCKQUOTE],
         Token::BulletItem | Token::NumberedItem => &[RULE_LIST],

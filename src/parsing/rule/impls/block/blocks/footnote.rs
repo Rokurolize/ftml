@@ -2170,6 +2170,16 @@ fn parse_footnote_block<'r, 't>(
     }
 
     let mut arguments = parser.get_head_map_wikidot(&BLOCK_FOOTNOTE_BLOCK, in_head)?;
+    if parser.settings().layout.legacy() && in_head {
+        let mut probe = parser.clone();
+        while probe.current().token == Token::Whitespace {
+            probe.step()?;
+        }
+        if probe.current().token == Token::LineBreak {
+            probe.step()?;
+            parser.update(&probe);
+        }
+    }
 
     let title_explicit_empty = arguments.is_explicit_empty("title");
     let title = arguments.get("title").map(|title| {
@@ -2503,13 +2513,44 @@ fn wikidot_empty_bof_footnoteblock_trailing_ws_break(
     let next_lower = after_nl[..next_line_end]
         .trim_matches([' ', '\t', '\r'])
         .to_ascii_lowercase();
-    if ["[[code", "[[html", "[[math"].iter().any(|prefix| {
+    if [
+        "[[code",
+        "[[html",
+        "[[math",
+        "[[toc",
+        "[[f<toc",
+        "[[f>toc",
+        "[[bibliography",
+    ]
+    .iter()
+    .any(|prefix| {
         next_lower.strip_prefix(prefix).is_some_and(|tail| {
             tail.starts_with("]]")
                 || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
         })
     }) {
         return None;
+    }
+    let next_raw_line = after_nl[..next_line_end].trim_end_matches('\r');
+    let next_unindented = !next_raw_line.starts_with([' ', '\t']);
+    let next_is_hr = next_unindented
+        && next_lower.len() >= 4
+        && next_lower.bytes().all(|byte| byte == b'-');
+    let next_is_clear_float = next_unindented
+        && (matches!(next_lower.as_str(), "~~~~<" | "~~~~>")
+            || (next_lower.len() >= 4 && next_lower.bytes().all(|byte| byte == b'~')));
+    let next_is_quote_or_list = next_raw_line == ">"
+        || next_raw_line.starts_with("> ")
+        || next_raw_line.starts_with(">\t")
+        || next_lower.starts_with("* ")
+        || next_lower.starts_with("*\t")
+        || next_lower.starts_with("# ")
+        || next_lower.starts_with("#\t");
+    if next_is_hr || next_is_clear_float || next_is_quote_or_list {
+        return None;
+    }
+    if next_raw_line.starts_with(": ") {
+        return Some(false);
     }
     if (next_lower.starts_with("[[ul") || next_lower.starts_with("[[ol"))
         && let Some(tail) = next_lower.get(4..)
@@ -3610,6 +3651,74 @@ mod trailing_underscore_tests {
         assert!(
             !fnb_code.contains("<br />") && fnb_code.contains("<div class=\"code\">"),
             "BOF empty footnoteblock before continued code block omits stray break: {fnb_code}"
+        );
+    }
+
+    #[test]
+    fn wikidot_footnoteblock_with_args_trailing_ws_and_bof_block_followers() {
+        let render = |source: &str| {
+            let mut preprocessed = source.to_string();
+            crate::preprocess(&mut preprocessed);
+            let tokens = crate::tokenize(&preprocessed);
+            let page_info = crate::data::PageInfo::dummy();
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        assert_eq!(
+            render("[[footnoteblock title=\"Notes\"]] \n[[footnoteblock]]"),
+            "<p><br />\n[[footnoteblock]]</p>"
+        );
+        assert_eq!(
+            render("[[footnoteblock title=\"Notes\"]] \nhello"),
+            "<p><br />\nhello</p>"
+        );
+        let with_fn = render(
+            "a[[footnote]]f[[/footnote]]\n[[footnoteblock title=\"Notes\"]] \nhello",
+        );
+        assert!(
+            with_fn.ends_with("</div></div><br />\n<br />\nhello"),
+            "attributed footnoteblock trailing ws should match bare footnoteblock: {with_fn}"
+        );
+        assert_eq!(render("[[footnoteblock]] \n----"), "<hr>");
+        assert_eq!(render("[[footnoteblock title=\"Notes\"]] \n----"), "<hr>");
+        assert_eq!(
+            render("[[footnoteblock]] \n~~~~"),
+            "<div style=\"clear:both; height: 0px; font-size: 1px\"></div>"
+        );
+        assert_eq!(
+            render("[[footnoteblock]] \n> quote"),
+            "<blockquote><p>quote</p></blockquote>"
+        );
+        assert_eq!(
+            render("[[footnoteblock]] \n* item"),
+            "<ul>\n<li>item</li>\n</ul>"
+        );
+        assert_eq!(
+            render("[[footnoteblock]] \n# item"),
+            "<ol>\n<li>item</li>\n</ol>"
+        );
+        assert!(
+            !render("[[footnoteblock]] \n[[toc]]").starts_with("<p><br /></p>"),
+            "empty BOF footnoteblock before toc omits leading break paragraph"
+        );
+        assert!(
+            !render("[[footnoteblock]] \n[[bibliography]]\n: a : A\n[[/bibliography]]")
+                .starts_with("<p><br /></p>"),
+            "empty BOF footnoteblock before bibliography omits leading break paragraph"
+        );
+        assert_eq!(
+            render("[[footnoteblock]] \n: t : d"),
+            "<br />\n<dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n"
         );
     }
 }

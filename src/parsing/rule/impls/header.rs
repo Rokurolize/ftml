@@ -257,6 +257,15 @@ fn consume_header_once<'r, 't>(
             ));
             return ok!(false; Elements::Single(empty_heading), all_errors);
         }
+        let heading_line_start = parser.source_line_start_at(heading_token.span.start);
+        if parser.wikidot_break_join_head(heading_line_start) {
+            let empty_heading = Element::Container(Container::new(
+                ctype,
+                Vec::new(),
+                AttributeMap::new(),
+            ));
+            return ok!(false; Elements::Single(empty_heading), all_errors);
+        }
         parser.mark_wikidot_empty_list_marker_boundary();
         return ok!(true; Elements::None, all_errors);
     }
@@ -1308,6 +1317,33 @@ mod tests {
                 "<h1 id=\"toc0\"></h1><h3 id=\"toc1\"></h3><h6 id=\"toc2\"></h6><p>x</p>"
             ),
             "case i452-empty-h1-h3-h6-with-toc: {i452_toc}"
+        );
+    }
+
+    #[test]
+    fn wikidot_underscore_break_before_empty_unnumbered_heading() {
+        let render = |source: &str| {
+            let mut preprocessed = source.to_string();
+            crate::preprocess(&mut preprocessed);
+            let tokens = crate::tokenize(&preprocessed);
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        assert_eq!(render("hello _\n+* "), "hello<br />\n<br />\n");
+        assert_eq!(render("^^sup^^ _\n+* "), "<sup>sup</sup><br />\n<br />\n");
+        assert_eq!(render("hello _\n++* "), "hello<br />\n<br />\n");
+        assert_eq!(
+            render("hello _\n+* \nafter"),
+            "hello<br />\n<br />\n<p>after</p>"
         );
     }
 }

@@ -28,7 +28,9 @@ use crate::parsing::inline_scope::{
     WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
     WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE,
     WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE, WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
-    WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE,
+    WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE, WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE,
+    WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE,
+    WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE,
 };
 use crate::parsing::strip_newlines;
 use crate::tree::{AnchorTarget, AttributeMap, Container, ContainerType, PartialElement};
@@ -43,6 +45,56 @@ pub const BLOCK_ANCHOR: BlockRule = BlockRule {
     accepts_newlines_outside_body: false,
     parse_fn,
 };
+
+fn wikidot_preceded_by_underscore_break(
+    source: &str,
+    pos: usize,
+    max_newlines: usize,
+) -> bool {
+    let Some(prefix) = source.get(..pos) else {
+        return false;
+    };
+    let trimmed = prefix.trim_end_matches(['\r', '\n']);
+    let nl_count = prefix[trimmed.len()..]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count();
+    if nl_count == 0 || nl_count > max_newlines {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    bytes.len() >= 2
+        && bytes[bytes.len() - 1] == b'_'
+        && matches!(bytes[bytes.len() - 2], b' ' | b'\t')
+}
+
+fn wikidot_matching_anchor_close_start(source: &str, body_start: usize) -> Option<usize> {
+    let tail = source.get(body_start..)?.to_ascii_lowercase();
+    let mut depth = 1usize;
+    let mut pos = 0usize;
+    while let Some(rel) = tail[pos..].find("[[") {
+        let idx = pos + rel;
+        let rest = &tail[idx..];
+        if rest.starts_with("[[/a]]") {
+            depth -= 1;
+            if depth == 0 {
+                return Some(body_start + idx);
+            }
+            pos = idx + 6;
+        } else if rest.starts_with("[[a")
+            && rest
+                .as_bytes()
+                .get(3)
+                .is_some_and(|&b| matches!(b, b'_' | b' ' | b'\t' | b']'))
+        {
+            depth += 1;
+            pos = idx + 3;
+        } else {
+            pos = idx + 2;
+        }
+    }
+    None
+}
 
 fn wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
     source: &str,
@@ -1223,6 +1275,30 @@ fn parse_fn<'r, 't>(
                 body_source_start,
             ) {
                 attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, cow!(""));
+            }
+            if wikidot_preceded_by_underscore_break(source, opener_start, 2) {
+                attributes.insert(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE, cow!(""));
+            }
+            if let Some(close_start) =
+                wikidot_matching_anchor_close_start(source, body_source_start)
+            {
+                if wikidot_preceded_by_underscore_break(source, close_start, 1) {
+                    attributes
+                        .insert(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE, cow!(""));
+                }
+                if let Some(after_close) = source.get(close_start + 6..) {
+                    let bytes = after_close.as_bytes();
+                    if bytes.len() >= 3
+                        && matches!(bytes[0], b' ' | b'\t')
+                        && bytes[1] == b'_'
+                        && matches!(bytes[2], b'\r' | b'\n')
+                    {
+                        attributes.insert(
+                            WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE,
+                            cow!(""),
+                        );
+                    }
+                }
             }
             if after_explicit_list {
                 attributes.insert(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE, cow!(""));

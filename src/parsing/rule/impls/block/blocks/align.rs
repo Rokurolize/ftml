@@ -111,7 +111,7 @@ pub fn parse_alignment_block<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && scored_inline_edge_blocks_align(parser, opener_start)
+        && scored_inline_edge_blocks_align(parser, alignment, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -626,7 +626,11 @@ fn inside_scored_anchor(source: &str, pos: usize) -> bool {
     false
 }
 
-fn scored_inline_edge_blocks_align(parser: &Parser<'_, '_>, opener_start: usize) -> bool {
+fn scored_inline_edge_blocks_align(
+    parser: &Parser<'_, '_>,
+    alignment: Alignment,
+    opener_start: usize,
+) -> bool {
     let source = parser.full_text().inner();
     let before = source[..opener_start].trim_end_matches([' ', '\t', '\r', '\n']);
     if let Some(tag_body) = before.strip_suffix("]]")
@@ -698,6 +702,22 @@ fn scored_inline_edge_blocks_align(parser: &Parser<'_, '_>, opener_start: usize)
                 .get(7)
                 .is_some_and(|b| b.is_ascii_whitespace() || *b == b']')
             && after_ws[7..].to_ascii_lowercase().contains("[[/span]]")
+        {
+            return true;
+        }
+    } else if inside_scored_anchor(source, opener_start)
+        && let Some(closer_byte) =
+            align_next_line_end_closer(parser, alignment, opener_start)
+    {
+        let closer = align_closer_text(alignment);
+        let after_raw = &source[closer_byte + closer.len()..];
+        let after_one_nl = after_raw
+            .strip_prefix("\r\n")
+            .or_else(|| after_raw.strip_prefix('\n'))
+            .or_else(|| after_raw.strip_prefix('\r'))
+            .unwrap_or(after_raw);
+        if after_one_nl.len() >= 6
+            && after_one_nl.as_bytes()[..6].eq_ignore_ascii_case(b"[[/a]]")
         {
             return true;
         }

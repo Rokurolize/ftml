@@ -47,7 +47,7 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
         return true;
     }
     let trimmed = prefix.trim_end_matches([' ', '\t']);
-    (prefix.len() > trimmed.len()
+    (prefix.len() == trimmed.len() + 1
         && trimmed
             .get(trimmed.len().saturating_sub("[[/math]]".len())..)
             .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]")))
@@ -236,6 +236,9 @@ fn legacy_toc_suffix_clear_float<'t>(parser: &mut Parser<'_, 't>) -> Option<Elem
         _ => return None,
     };
     let source = parser.full_text().inner();
+    if !source[..token.span.start].ends_with("]]") {
+        return None;
+    }
     let line_end = source[token.span.end..]
         .find(['\r', '\n'])
         .map_or(source.len(), |offset| token.span.end + offset);
@@ -367,6 +370,22 @@ mod tests {
             !unclosed_math.contains("id=\"toc\"")
                 && unclosed_math.contains("[[/math]][[toc]]"),
             "toc fused to unclosed math closer must remain literal: {unclosed_math}"
+        );
+        let spaced_cf = render("[[toc]]  ~~~~");
+        assert!(
+            spaced_cf.contains("<p>~~~~</p>") && !spaced_cf.contains("clear:both"),
+            "spaced clear-float after toc must stay literal: {spaced_cf}"
+        );
+        let tight_cf = render("[[toc]]~~~~");
+        assert!(
+            tight_cf.contains("clear:both"),
+            "adjacent clear-float after toc still clears: {tight_cf}"
+        );
+        let math_two_spaces = render("[[math]]\na + b\n[[/math]]  [[toc]]");
+        assert!(
+            !math_two_spaces.contains("id=\"toc\"")
+                && math_two_spaces.contains("<p>[[toc]]</p>"),
+            "two spaces after [[/math]] must keep [[toc]] literal: {math_two_spaces}"
         );
     }
 }

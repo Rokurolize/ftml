@@ -2158,13 +2158,19 @@ fn double_tabs_after_wikidot_math_closer_lines(text: &mut String) {
         let content = &line[..content_len];
 
         let suffix = wikidot_math_closer_line_suffix_after_marker(content);
-        let apply = !literal_regions.contains(offset)
+        let apply_ws_only = !literal_regions.contains(offset)
             && suffix.is_some_and(|suffix| {
                 wikidot_math_closer_whitespace_only_tail_needs_br_double_tab(suffix)
                     && suffix.contains('\t')
             });
+        let apply_leading_tab_block = !apply_ws_only
+            && !literal_regions.contains(offset)
+            && suffix.is_some_and(|suffix| {
+                suffix.starts_with('\t')
+                    && suffix.trim_start_matches([' ', '\t']).starts_with("[[")
+            });
 
-        if apply {
+        if apply_ws_only {
             if let Some(suffix) = suffix {
                 let prefix_end = content.len() - suffix.len();
                 output.push_str(&content[..prefix_end]);
@@ -2177,6 +2183,13 @@ fn double_tabs_after_wikidot_math_closer_lines(text: &mut String) {
                         output.push(ch);
                     }
                 }
+            }
+        } else if apply_leading_tab_block {
+            if let Some(suffix) = suffix {
+                let prefix_end = content.len() - suffix.len();
+                output.push_str(&content[..prefix_end]);
+                output.push_str("\t\t");
+                output.push_str(&suffix[1..]);
             }
         } else {
             output.push_str(content);
@@ -3136,7 +3149,9 @@ fn join_continued_lines(
             {
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));
-                if !buffer_current_line_is_wikidot_heading(buffer) {
+                if !buffer_current_line_is_wikidot_heading(buffer)
+                    && !buffer_current_line_is_wikidot_horiz_or_table_row(buffer)
+                {
                     buffer.push('\u{001f}');
                 }
                 buffer.push(character);
@@ -3218,6 +3233,16 @@ fn wikidot_continued_block_at_column_zero(text: &str) -> bool {
     name.eq_ignore_ascii_case("code") || name.eq_ignore_ascii_case("math")
 }
 
+fn buffer_current_line_is_wikidot_horiz_or_table_row(buffer: &str) -> bool {
+    let line_start = buffer.rfind('\n').map_or(0, |index| index + 1);
+    let line = &buffer[line_start..];
+    if line.len() >= 4 && line.bytes().all(|byte| byte == b'-') {
+        return true;
+    }
+    let trimmed_end = line.trim_end_matches([' ', '\t']);
+    trimmed_end.len() >= 4 && trimmed_end.starts_with("||") && trimmed_end.ends_with("||")
+}
+
 fn wikidot_continued_literal_block_opener(text: &str) -> bool {
     let Some((line, after)) = text.split_once('\n') else {
         return false;
@@ -3242,6 +3267,10 @@ fn wikidot_continued_literal_block_opener(text: &str) -> bool {
             trimmed
                 .get(..9)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/code]]"))
+                && trimmed
+                    .as_bytes()
+                    .get(9)
+                    .is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
         })
     } else if name.eq_ignore_ascii_case("math") {
         after.lines().any(wikidot_math_closer_line)
@@ -4476,5 +4505,33 @@ fn wikidot_continued_math_closer_with_trailing_text_stays_protected() {
     assert!(
         html.contains("id=\"equation-1\"") && html.contains("<p>a</p>"),
         "continued math with trailing text on closer should still form math block: {html}"
+    );
+    let math_tab_tabview = render(
+        "[[math eq1]]\nx = 1\n[[/math]]\t[[tabview]]\n[[tab A]]\nhi\n[[/tab]]\n[[/tabview]]",
+    );
+    assert!(
+        !math_tab_tabview.contains("yui-navset")
+            && math_tab_tabview.contains("<p>[[tabview]]<br />"),
+        "tab after [[/math]] keeps [[tabview]] literal: {math_tab_tabview}"
+    );
+    let fused_code = render(
+        "[[code type=\"html\"]]\n<b>x</b>\n[[/code]]\\\n[[code]]\n[[/code]]**tail**",
+    );
+    assert!(
+        !fused_code.contains("class=\"code\"")
+            && fused_code.contains("[[/code]][[code]]"),
+        "continued unclosed code closer must stay joined and literal: {fused_code}"
+    );
+    let hr_html = render("----\\\n[[html]]\n<b>hi</b>\n[[/html]]");
+    assert!(
+        hr_html.contains("<hr") && hr_html.contains("<iframe"),
+        "continued horizontal rule before [[html]] renders <hr>: {hr_html}"
+    );
+    let tbl_html = render("|| a || b || \\\n[[html]]\n<b>hi</b>\n[[/html]]");
+    assert!(
+        tbl_html.contains("wiki-content-table")
+            && !tbl_html.contains("<br />")
+            && tbl_html.contains("<iframe"),
+        "continued simple table before [[html]] omits stray <br />: {tbl_html}"
     );
 }

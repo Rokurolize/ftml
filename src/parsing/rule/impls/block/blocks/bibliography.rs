@@ -395,6 +395,12 @@ fn parse_fn<'r, 't>(
     let nested_wikidot_opener =
         wikidot_candidate && parser.in_wikidot_bibliography_body();
     let source = parser.full_text().inner();
+    if wikidot_candidate
+        && !nested_wikidot_opener
+        && source[..opener_start].ends_with([' ', '\t', '\0'])
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
 
     let (mut arguments, _) =
         parser.get_head_map_with_body_start_wikidot(&BLOCK_BIBLIOGRAPHY, in_head)?;
@@ -1752,6 +1758,32 @@ mod tests {
                 "[[bibliography]]<br />\nitemone<br />\n[[/bibliography]]</div>"
             ),
             "{html}",
+        );
+    }
+
+    #[test]
+    fn wikidot_bibliography_after_same_line_horizontal_ws_stays_literal() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        let tabbed =
+            render("[[footnoteblock]]\t[[bibliography]]\n: k1 : Ref\n[[/bibliography]]");
+        assert!(
+            !tabbed.contains("class=\"bibitems\"") && tabbed.contains("[[bibliography]]"),
+            "tab after [[footnoteblock]] keeps [[bibliography]] literal: {tabbed}"
+        );
+        let tight =
+            render("[[footnoteblock]][[bibliography]]\n: k1 : Ref\n[[/bibliography]]");
+        assert!(
+            tight.contains("class=\"bibitems\""),
+            "adjacent [[footnoteblock]][[bibliography]] still parses: {tight}"
         );
     }
 }

@@ -876,9 +876,16 @@ fn elide_empty_wikidot_footnote_block(text: &mut String) {
     if !has_wikidot_footnote_reference(text, &literal_ranges)
         && first_footnoteblock_range(&text[end..]).is_none()
     {
-        let indent_barrier = start == 0
-            && after.starts_with([' ', '\t'])
-            && !after.trim_start_matches([' ', '\t']).starts_with("[[");
+        let after_trimmed = after.trim_start_matches([' ', '\t']);
+        let indent_barrier =
+            start == 0
+                && after.starts_with([' ', '\t'])
+                && (!after_trimmed.starts_with("[[")
+                    || (after_trimmed.get(.."[[bibliography".len()).is_some_and(
+                        |prefix| prefix.eq_ignore_ascii_case("[[bibliography"),
+                    ) && !after_trimmed
+                        .to_ascii_lowercase()
+                        .contains("[[/bibliography]]")));
         text.replace_range(start..end, "");
         if indent_barrier {
             super::whitespace::preserve_wikidot_document_indentation_barrier(text);
@@ -928,6 +935,17 @@ fn split_wikidot_math_closer_trailing_space(text: &mut String) {
             if rest.starts_with(' ')
                 && rest.len() > 1
                 && !rest.as_bytes()[1].is_ascii_whitespace()
+                && !["[[code", "[[html", "[[math", "[[form"]
+                    .iter()
+                    .any(|prefix| {
+                        rest[1..].strip_prefix(prefix).is_some_and(|tail| {
+                            tail.starts_with("]]")
+                                || tail
+                                    .as_bytes()
+                                    .first()
+                                    .is_some_and(u8::is_ascii_whitespace)
+                        })
+                    })
             {
                 split_positions.push(line_start + "[[/math]]".len());
             }
@@ -5327,6 +5345,28 @@ mod tests {
         assert!(
             math_two_spaces.ends_with("<p>+ Head1</p>"),
             "two spaces after [[/math]] keep following heading indented: {math_two_spaces}"
+        );
+        let math_same_line_math =
+            render("[[math]]\na + b\n[[/math]] [[math]]\nc + d\n[[/math]]");
+        assert!(
+            math_same_line_math.contains("id=\"equation-1\"")
+                && !math_same_line_math.contains("id=\"equation-2\"")
+                && math_same_line_math.contains("<p>[[math]]<br />"),
+            "same-line [[math]] after [[/math]] stays literal: {math_same_line_math}"
+        );
+        let math_same_line_code =
+            render("[[math eq1]]\nx = 1\n[[/math]] [[code]]\nfoo\n[[/code]]");
+        assert!(
+            !math_same_line_code.contains("class=\"code\"")
+                && math_same_line_code.contains("<p>[[code]]<br />"),
+            "same-line [[code]] after [[/math]] stays literal: {math_same_line_code}"
+        );
+        let math_same_line_html =
+            render("[[math eq1]]\nx = 1\n[[/math]] [[html]]\n<b>hi</b>\n[[/html]]");
+        assert!(
+            !math_same_line_html.contains("<iframe")
+                && math_same_line_html.contains("<p>[[html]]<br />"),
+            "same-line [[html]] after [[/math]] stays literal: {math_same_line_html}"
         );
     }
 }

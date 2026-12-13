@@ -2503,6 +2503,14 @@ fn wikidot_empty_bof_footnoteblock_trailing_ws_break(
     let next_lower = after_nl[..next_line_end]
         .trim_matches([' ', '\t', '\r'])
         .to_ascii_lowercase();
+    if ["[[code", "[[html", "[[math"].iter().any(|prefix| {
+        next_lower.strip_prefix(prefix).is_some_and(|tail| {
+            tail.starts_with("]]")
+                || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        })
+    }) {
+        return None;
+    }
     if (next_lower.starts_with("[[ul") || next_lower.starts_with("[[ol"))
         && let Some(tail) = next_lower.get(4..)
         && (tail.starts_with("]]")
@@ -3596,6 +3604,12 @@ mod trailing_underscore_tests {
         assert!(
             !raw_u.contains("<br />"),
             "raw underscore stays literal: {raw_u}"
+        );
+        let fnb_code =
+            render("[[footnoteblock]] \\\n[[code type=\"txt\"]]\nfoo\n[[/code]]");
+        assert!(
+            !fnb_code.contains("<br />") && fnb_code.contains("<div class=\"code\">"),
+            "BOF empty footnoteblock before continued code block omits stray break: {fnb_code}"
         );
     }
 }

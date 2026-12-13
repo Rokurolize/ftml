@@ -546,6 +546,7 @@ pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
     crate::work::observe_input(text.len());
     if wikidot {
         elide_empty_wikidot_footnote_block(text);
+        split_wikidot_math_closer_trailing_space(text);
     }
     let mut lines = text
         .split_inclusive('\n')
@@ -872,7 +873,69 @@ fn elide_empty_wikidot_footnote_block(text: &mut String) {
     if !has_wikidot_footnote_reference(text, &literal_ranges)
         && first_footnoteblock_range(&text[end..]).is_none()
     {
+        let indent_barrier = start == 0
+            && after.starts_with([' ', '\t'])
+            && !after.trim_start_matches([' ', '\t']).starts_with("[[");
         text.replace_range(start..end, "");
+        if indent_barrier {
+            super::whitespace::preserve_wikidot_document_indentation_barrier(text);
+        }
+    }
+}
+
+/// Live Wikidot's `Math` rule matches `[[/math]](\s|$)` and replaces the block
+/// with `\n\n<token>\n\n`, so a single space after a real `[[/math]]` closer
+/// is consumed and the following text starts a new line (preventing `_\n` from
+/// firing as an underscore line break and allowing headings/HR/tables/clear-floats).
+fn split_wikidot_math_closer_trailing_space(text: &mut String) {
+    if !text.contains("[[") {
+        return;
+    }
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("[[/math]]") {
+        return;
+    }
+    let literal_ranges = super::whitespace::wikidot_literal_body_ranges(text);
+    let mut split_positions = Vec::new();
+    let mut open = false;
+    let mut offset = 0usize;
+
+    for line in lower.split_inclusive('\n') {
+        let line_start = offset;
+        offset += line.len();
+        if literal_ranges
+            .iter()
+            .any(|range| range.contains(&line_start))
+        {
+            continue;
+        }
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        if !open {
+            if let Some(after_open) = body.strip_prefix("[[math")
+                && let Some(close_rel) = after_open.find("]]")
+            {
+                let head = &after_open[..close_rel];
+                let valid_head = head.is_empty() || head.starts_with([' ', '\t']);
+                if valid_head {
+                    open = true;
+                }
+            }
+        } else if let Some(rest) = body.strip_prefix("[[/math]]") {
+            open = false;
+            if rest.starts_with(' ')
+                && rest.len() > 1
+                && !rest.as_bytes()[1].is_ascii_whitespace()
+            {
+                split_positions.push(line_start + "[[/math]]".len());
+            }
+        }
+    }
+
+    if split_positions.is_empty() {
+        return;
+    }
+    for pos in split_positions.into_iter().rev() {
+        text.replace_range(pos..pos + 1, "\n");
     }
 }
 
@@ -5247,6 +5310,20 @@ mod tests {
         assert!(
             !math_fnb.contains("math-equation") && math_fnb.contains("[[/math]]"),
             "empty footnoteblock fused to math closer must not close math: {math_fnb}"
+        );
+
+        let fnb_hr = render("[[footnoteblock]] \\\n----");
+        assert_eq!(fnb_hr, "<p>&#8212;&#8212;</p>");
+
+        let math_head = render("[[math]]\na+b\n[[/math]] +* Hidden");
+        assert!(
+            math_head.ends_with("<h1><span>Hidden</span></h1>"),
+            "single space after [[/math]] lets following heading start a line: {math_head}"
+        );
+        let math_two_spaces = render("[[math]]\na+b\n[[/math]]  + Head1");
+        assert!(
+            math_two_spaces.ends_with("<p>+ Head1</p>"),
+            "two spaces after [[/math]] keep following heading indented: {math_two_spaces}"
         );
     }
 }

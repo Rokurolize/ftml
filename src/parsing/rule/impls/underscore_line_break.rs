@@ -39,20 +39,6 @@ fn try_consume_fn<'r, 't>(
     let mut after_consumed_block_space = false;
     match parser.next_two_tokens() {
         (Token::Whitespace, Some(Token::Underscore)) => {
-            if parser.settings().layout.legacy()
-                && parser.current().slice.len() == 1
-                && parser.full_text().inner()[..parser.current().span.start]
-                    .get(
-                        parser
-                            .current()
-                            .span
-                            .start
-                            .saturating_sub("[[/math]]".len())..,
-                    )
-                    .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]"))
-            {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
             parser.step()?;
         }
         (Token::Underscore, Some(_))
@@ -154,7 +140,8 @@ fn try_consume_fn<'r, 't>(
         ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()))
     } else if parser.settings().layout.legacy()
         && (strip_outcome == QuotePrefixStrip::BeforeClearFloat
-            || after_consumed_block_space)
+            || after_consumed_block_space
+            || (!list_item_context && wikidot_next_is_aligned_image_block(parser)))
     {
         ok!(Element::LineBreaks(NonZeroU32::new(1).unwrap()))
     } else {
@@ -230,7 +217,30 @@ fn is_wikidot_block_level_tag(name: &str) -> bool {
         || base.eq_ignore_ascii_case("gallery")
         || base.eq_ignore_ascii_case("iframe")
         || base.eq_ignore_ascii_case("footnoteblock")
+        || is_wikidot_aligned_image_tag(base)
         || matches!(base, "=" | "<" | ">" | "==")
+}
+
+fn is_wikidot_aligned_image_tag(name: &str) -> bool {
+    name.eq_ignore_ascii_case("=image")
+        || name.eq_ignore_ascii_case("<image")
+        || name.eq_ignore_ascii_case(">image")
+        || name.eq_ignore_ascii_case("f<image")
+        || name.eq_ignore_ascii_case("f=image")
+        || name.eq_ignore_ascii_case("f>image")
+}
+
+fn wikidot_next_is_aligned_image_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    if parser.current().token != Token::LeftBlock {
+        return false;
+    }
+    let mut probe = parser.clone();
+    probe
+        .get_block_name(false)
+        .is_ok_and(|head| is_wikidot_aligned_image_tag(&head.name))
 }
 
 fn is_wikidot_block_level_close_tag(name: &str) -> bool {
@@ -884,6 +894,38 @@ mod tests {
         assert!(
             html.ends_with("<p>_<br />\nafter</p>"),
             "single space after [[/math]] is consumed by math closer: {html}"
+        );
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut src =
+            "+ Head1 [[math]]\na+b\n[[/math]] _\n[[=image https://example.com/a.png]]"
+                .to_owned();
+        crate::preprocess_for_layout(&mut src, settings.layout);
+        let tokenization = crate::tokenize(&src);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let literal_math = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            literal_math.contains(
+                "[[/math]]<br /></p><div class=\"image-container aligncenter\">"
+            ),
+            "literal [[/math]] should still allow underscore break before aligned image: {literal_math}"
+        );
+    }
+
+    #[test]
+    fn wikidot_underscore_break_before_aligned_image_preserves_single_br() {
+        let single = render("a _\n[[=image https://example.com/a.png]]");
+        assert!(
+            single
+                .starts_with("<p>a<br /></p><div class=\"image-container aligncenter\">"),
+            "single newline underscore break before aligned image keeps <br />: {single}"
+        );
+        let blank = render("a _\n\n[[=image https://example.com/a.png]]");
+        assert!(
+            blank
+                .starts_with("<p>a<br /></p><div class=\"image-container aligncenter\">"),
+            "blank line after underscore break before aligned image emits single <br />: {blank}"
         );
     }
 }

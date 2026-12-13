@@ -1595,6 +1595,12 @@ fn wikidot_rawold_body_ranges(source: &str) -> Vec<Range<usize>> {
     ranges
 }
 
+fn wikidot_continued_html_opener(tail: &str) -> bool {
+    wikidot_html_opener_end(tail, 0)
+        .and_then(|opener_end| wikidot_html_closer_at(tail, opener_end))
+        .is_some()
+}
+
 fn wikidot_html_body_ranges(source: &str) -> Vec<Range<usize>> {
     let bytes = source.as_bytes();
     let mut ranges = Vec::new();
@@ -3105,6 +3111,13 @@ fn join_continued_lines(
                 debug_assert_eq!(removed, Some('\\'));
                 date_head_continuations.push(buffer.len());
                 buffer.push('\u{0001}');
+            } else if wikidot_compatibility
+                && wikidot_continued_html_opener(&text[index + 1..])
+            {
+                let removed = buffer.pop();
+                debug_assert_eq!(removed, Some('\\'));
+                buffer.push('\u{001f}');
+                buffer.push(character);
             } else if wikidot_compatibility
                 && (wikidot_continued_literal_block_opener(&text[index + 1..])
                     || continued_code_opener

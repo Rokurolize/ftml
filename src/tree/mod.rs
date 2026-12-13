@@ -95,6 +95,11 @@ pub(crate) const WIKIDOT_GENERATED_EMPTY_CLASS_MARKER: &str =
 /// Marks the empty blockquote runs live leaves behind after a tab eject so the
 /// tree cleanup keeps them; stripped when rendered.
 pub(crate) const WIKIDOT_EMPTY_QUOTE_MARKER: &str = "data-ftml-empty-quote";
+/// Marks a simple table inside a blockquote that swallowed trailing scored
+/// inline lines and the closing `</blockquote>` tag(s); value is the count of
+/// unclosed blockquote levels. Stripped when rendered.
+pub(crate) const WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER: &str =
+    "data-ftml-unclosed-blockquote";
 /// Marks a renderer-synthesized tabview panel div rendered outside its
 /// navset (Wikidot cross-segment tabview split). The attribute value is the
 /// tabview panel index. Never emitted to output; the Wikidot HTML renderer

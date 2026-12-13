@@ -6134,6 +6134,7 @@ fn lower_root_sequence<'t>(
         {
             active.kill_from(position);
         }
+        strip_redundant_align_head_breaks(&mut element, active);
         let current_is_aligned_image = is_wikidot_aligned_image(&element)
             || is_wikidot_reopened_heading_image_div(&element);
         if previous_was_aligned_image
@@ -6598,26 +6599,19 @@ fn loose_lead_from_output(
             Some(LooseLeadKind::Align)
         }
         Some(Element::Container(container))
-            if container.ctype() == ContainerType::Div =>
+            if matches!(container.ctype(), ContainerType::Div | ContainerType::Note) =>
         {
             Some(LooseLeadKind::OtherBlock)
         }
-        Some(Element::HorizontalRule | Element::Table(_)) => {
-            Some(LooseLeadKind::OtherBlock)
-        }
+        Some(
+            Element::HorizontalRule | Element::Table(_) | Element::Collapsible { .. },
+        ) => Some(LooseLeadKind::OtherBlock),
         _ => None,
     }
 }
 
-fn raw_pending_ends_with_size_open_newline(sequence: &[Element<'_>]) -> bool {
-    matches!(
-        sequence,
-        [
-            ..,
-            Element::Partial(PartialElement::InlineSizeOpen(..)),
-            Element::LineBreak
-        ]
-    )
+fn raw_pending_ends_with_newline(sequence: &[Element<'_>]) -> bool {
+    matches!(sequence.last(), Some(Element::LineBreak))
 }
 
 fn append_breaks_to_loose_tail<'t>(elements: &mut [Element<'t>], count: usize) -> bool {
@@ -6701,12 +6695,124 @@ fn record_loose_scope_block(active: &mut ActiveScopes<'_>, centered: bool, horiz
     }
 }
 
+#[inline(never)]
+fn strip_redundant_align_head_breaks(
+    element: &mut Element<'_>,
+    active: &ActiveScopes<'_>,
+) {
+    let Element::Container(container) = element else {
+        return;
+    };
+    if !matches!(container.ctype(), ContainerType::Align(_)) {
+        return;
+    }
+    if !matches!(
+        container.elements().first(),
+        Some(Element::LineBreaks(count)) if count.get() == 2
+    ) {
+        return;
+    }
+    let surviving_span_or_size = match active.anchor_position() {
+        Some(anchor_pos) => active.active_positions().into_iter().any(|pos| {
+            pos < anchor_pos
+                && matches!(active.scopes[pos].kind, ScopeKind::Span | ScopeKind::Size)
+        }),
+        None => active.has_span_or_size_scope(),
+    };
+    let drop_breaks = if !surviving_span_or_size {
+        true
+    } else if let Some(top_pos) = active.active_tail {
+        let top = &active.scopes[top_pos];
+        !top.scored
+            && matches!(top.kind, ScopeKind::Span | ScopeKind::Size)
+            && top.loose.lead == Some(LooseLeadKind::OtherBlock)
+            && !top.loose.had_inline_content
+            && !top.loose.had_horiz
+            && !top.loose.had_nested_block
+            && !top.loose.post_center_segment
+    } else {
+        false
+    };
+    if drop_breaks {
+        container.elements_mut().remove(0);
+    }
+}
+
+#[inline(never)]
+fn element_matches_scope_wrapper(
+    element: &Element<'_>,
+    wrapper: &ScopeWrapper<'_>,
+) -> bool {
+    match (element, wrapper) {
+        (
+            Element::Container(container),
+            ScopeWrapper::Container { ctype, attributes },
+        ) => container.ctype() == *ctype && container.attributes() == attributes,
+        (
+            Element::Anchor {
+                attributes: elem_attrs,
+                target: elem_target,
+                ..
+            },
+            ScopeWrapper::Anchor { attributes, target },
+        ) => elem_attrs == attributes && elem_target == target,
+        _ => false,
+    }
+}
+
+#[inline(never)]
+fn append_loose_breaks_for_active_scopes<'t>(
+    active: &ActiveScopes<'t>,
+    sequence: &mut Vec<Element<'t>>,
+) {
+    let mut chain: Vec<usize> = Vec::new();
+    let mut pos = active.active_tail;
+    while let Some(current) = pos {
+        chain.push(current);
+        pos = active.scopes[current].previous_active;
+    }
+    chain.reverse();
+    let mut current_vec = sequence;
+    let mut idx = 0;
+    while idx < chain.len() {
+        let scope = &active.scopes[chain[idx]];
+        let matches_last = current_vec
+            .last()
+            .is_some_and(|el| element_matches_scope_wrapper(el, &scope.wrapper));
+        if !matches_last {
+            break;
+        }
+        idx += 1;
+        match current_vec.last_mut().expect("checked last above") {
+            Element::Container(container) => current_vec = container.elements_mut(),
+            Element::Anchor { elements, .. } => current_vec = elements,
+            _ => unreachable!(),
+        }
+    }
+    if idx < chain.len() {
+        let mut wrapped = vec![Element::LineBreak, Element::LineBreak];
+        for &scope_pos in chain[idx..].iter().rev() {
+            wrapped = vec![active.scopes[scope_pos].wrapper.wrap(wrapped)];
+        }
+        current_vec.extend(wrapped);
+    } else {
+        let needed = if matches!(current_vec.as_slice(), [Element::LineBreak]) {
+            1
+        } else {
+            2
+        };
+        for _ in 0..needed {
+            current_vec.push(Element::LineBreak);
+        }
+    }
+}
+
 fn apply_loose_scope_pending_rules<'t>(
     active: &mut ActiveScopes<'t>,
     sequence: &mut Vec<Element<'t>>,
     next: Option<&Element<'t>>,
     loose_lead_for_pending: Option<LooseLeadKind>,
-    raw_size_open_newline_tail: bool,
+    raw_pending_newline_tail: bool,
 ) -> bool {
     let Some(top_pos) = active.active_tail else {
         return false;
@@ -6738,6 +6844,14 @@ fn apply_loose_scope_pending_rules<'t>(
     let l = active.scopes[top_pos].loose;
     let next_para = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph);
     let next_coll = matches!(next, Some(Element::Collapsible { .. }));
+    let next_div =
+        matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Div);
+    let next_bq = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote);
+    let next_adv_table = matches!(
+        next,
+        Some(Element::Table(table)) if table.table_type == TableType::Advanced
+    );
+    let next_code = matches!(next, Some(Element::Code(_)));
     let next_foot_or_bib = matches!(
         next,
         Some(Element::FootnoteBlock { .. } | Element::BibliographyBlock { .. })
@@ -6745,15 +6859,26 @@ fn apply_loose_scope_pending_rules<'t>(
     let next_hr = matches!(next, Some(Element::HorizontalRule));
     let next_center = matches!(next, Some(Element::Container(c)) if c.ctype() == ContainerType::Align(Alignment::Center));
 
-    if next_coll
+    let next_align_led_block = next_div
+        || next_coll
+        || next_adv_table
+        || (top_kind != ScopeKind::Anchor && (next_bq || next_code || next_hr));
+    let same_line_empty_size_before_coll = next_coll
         && top_kind == ScopeKind::Size
+        && !l.had_inline_content
+        && !raw_pending_newline_tail;
+    if next_align_led_block
+        && !same_line_empty_size_before_coll
         && l.lead == Some(LooseLeadKind::Align)
         && !l.content_breaks_used
-        && !l.had_inline_content
-        && raw_size_open_newline_tail
+        && !l.had_nested_block
+        && !l.had_horiz
     {
-        append_loose_breaks_or_wrap(active, sequence, 1);
+        append_loose_breaks_for_active_scopes(active, sequence);
         active.scopes[top_pos].loose.content_breaks_used = true;
+        if next_hr {
+            active.scopes[top_pos].loose.had_horiz = true;
+        }
         return false;
     }
     if next_foot_or_bib
@@ -6947,7 +7072,7 @@ fn flush_root_pending<'t>(
         active.retire_innermost_color_scope();
     }
     let mut sequence = mem::take(pending);
-    let raw_size_open_newline_tail = raw_pending_ends_with_size_open_newline(&sequence);
+    let raw_pending_newline_tail = raw_pending_ends_with_newline(&sequence);
     let crossed_close_abuts_list = output_ends_with_explicit_list(output)
         && active.has_span_or_size_scope()
         && matches!(
@@ -7040,7 +7165,7 @@ fn flush_root_pending<'t>(
         &mut sequence,
         next,
         loose_lead_for_pending,
-        raw_size_open_newline_tail,
+        raw_pending_newline_tail,
     );
     // Post-list inverse-tail break (item 84(e)): the rejected crossing
     // pair's closer chunk follows an explicit list with a bare leading
@@ -18098,6 +18223,80 @@ para",
                 "> q1\n[[a_ href=\"https://example.com\"]]\nplain\n[[/a]]\n\nend"
             ),
             "<blockquote><p>q1</p></blockquote><a href=\"https://example.com\">plain</a>end",
+        );
+    }
+
+    #[test]
+    fn wikidot_align_led_loose_inline_scope_parity() {
+        assert_eq!(
+            render_wikidot(
+                "[[div]]\ndivbody\n[[/div]]\n[[size 120%]]\n[[=]]\nsized center\n[[/=]]\n[[/size]]"
+            ),
+            "<div><p>divbody</p></div><br />\n<span style=\"font-size:120%;\"><br /></span><div style=\"text-align: center;\"><p><span style=\"font-size:120%;\">sized center</span></p></div><span style=\"font-size:120%;\"><br /></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[note]]\nnotebody\n[[/note]]\n[[size 120%]]\n[[=]]\nsized center\n[[/=]]\n[[/size]]"
+            ),
+            "<div class=\"wiki-note\"><p>notebody</p></div><br />\n<span style=\"font-size:120%;\"><br /></span><div style=\"text-align: center;\"><p><span style=\"font-size:120%;\">sized center</span></p></div><span style=\"font-size:120%;\"><br /></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[==]]\n[[/==]]\n[[a href=\"#a\"]]\n[[size 120%]]\n[[=]]\nc\n[[/=]]\n[[/size]]\n[[/a]]"
+            ),
+            "<div style=\"text-align: justify;\"></div><br />\n<a href=\"#a\"><br />\n<span style=\"font-size:120%;\"><br /></span></a><div style=\"text-align: center;\"><p>c</p></div><br />\n<br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[==]]\n[[/==]]\n[[size 120%]]\n[[div]]\nin div\n[[/div]]\n[[/size]]"
+            ),
+            "<div style=\"text-align: justify;\"></div><br />\n<span style=\"font-size:120%;\"><br />\n<br /></span><div><p><span style=\"font-size:120%;\">in div</span></p></div><span style=\"font-size:120%;\"><br /></span>",
+        );
+        assert_eq!(
+            render_wikidot("[[==]]\n[[/==]]\n[[size 120%]]\n> in bq\n[[/size]]"),
+            "<div style=\"text-align: justify;\"></div><br />\n<span style=\"font-size:120%;\"><br />\n<br /></span><blockquote><p><span style=\"font-size:120%;\">in bq</span></p></blockquote>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[==]]\n[[/==]]\n[[size 120%]]\n[[table]][[row]][[cell]]\nc1\n[[/cell]][[/row]][[/table]]\n[[/size]]"
+            ),
+            "<div style=\"text-align: justify;\"></div><br />\n<span style=\"font-size:120%;\"><br />\n<br /></span><table>\n<tr>\n<td>c1</td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[==]]\n[[/==]]\n[[size 120%]]lead\n[[div]]\nin div\n[[/div]]\n[[/size]]"
+            ),
+            "<div style=\"text-align: justify;\"></div><br />\n<span style=\"font-size:120%;\">lead<br />\n<br /></span><div><p><span style=\"font-size:120%;\">in div</span></p></div><span style=\"font-size:120%;\"><br /></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[>]]\nr\n[[/>]]\n[[a href=\"#y\"]]\n[[div]]\nanchored div\n[[/div]]\n[[/a]]"
+            ),
+            "<div style=\"text-align: right;\"><p>r</p></div><br />\n<a href=\"#y\"><br />\n<br /></a><div><p>anchored div</p></div><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[==]]\n[[/==]]\n[[size 120%]]\n[[span class=\"s\"]]\n[[div]]\nnested div\n[[/div]]\n[[/span]]\n[[/size]]"
+            ),
+            "<div style=\"text-align: justify;\"></div><br />\n<span style=\"font-size:120%;\"><br />\n<span class=\"s\"><br />\n<br /></span></span><div><p><span style=\"font-size:120%;\">nested div</span></p></div><span style=\"font-size:120%;\"><br /></span><br />\n",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[>]]\nr\n[[/>]]\n[[size 120%]]\n[[a href=\"#b\"]]\n[[div]]\nd\n[[/div]]\n[[/a]]\n[[/size]]"
+            ),
+            "<div style=\"text-align: right;\"><p>r</p></div><br />\n<span style=\"font-size:120%;\"><br />\n<a href=\"#b\"><br />\n<br /></a></span><div><p><span style=\"font-size:120%;\">d</span></p></div><span style=\"font-size:120%;\"><br />\n<br /></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[size 110%]]\n[[=]]\nX\n[[/=]]\n[[/size]]\n[[span class=\"s\"]]\n[[div]]\nd\n[[/div]]\n[[/span]]"
+            ),
+            "<p><span style=\"font-size:110%;\"><br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:110%;\"><br />\n<br /></span><p><span style=\"font-size:110%;\">X</span></p></div><span style=\"font-size:110%;\"><br /></span><br />\n<span class=\"s\"><br />\n<br /></span><div><p><span class=\"s\">d</span></p></div><span class=\"s\"><br /></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[=]]\nm\n[[/=]]\n[[size 110%]]\n[[code]]\nx = 1\n[[/code]]\n[[/size]]"
+            ),
+            "<div style=\"text-align: center;\"><p>m</p></div><br />\n<span style=\"font-size:110%;\"><br />\n<br /></span><div class=\"code\">\n<pre><span style=\"font-size:110%;\"><code>x = 1</code></span></pre></div><span style=\"font-size:110%;\"><br /></span>",
         );
     }
 }

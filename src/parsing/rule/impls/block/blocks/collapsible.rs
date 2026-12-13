@@ -930,6 +930,17 @@ fn parse_fn<'r, 't>(
     }
 
     let mut element = head.into_element_with_unfolded_tail(elements, unfolded_tail_start);
+    if parser.settings().layout.legacy()
+        && let Element::Collapsible {
+            show_bottom: true,
+            elements,
+            wikidot_bottom_label_spans,
+            ..
+        } = &mut element
+        && wikidot_collapsible_body_completes_span_scope(elements)
+    {
+        *wikidot_bottom_label_spans = Some(Vec::new());
+    }
     if crossed_inline_bare_div_close
         && let Element::Collapsible { attributes, .. } = &mut element
     {
@@ -1060,6 +1071,52 @@ pub(crate) fn parse_hide_location(
 
     warn!("Unknown hideLocation argument '{s}'");
     Err(parser.make_err(ParseErrorKind::BlockMalformedArguments))
+}
+
+/// REFCORR242 (#641): when a Wikidot collapsible body completes a nested
+/// `[[size]]` or `[[span]]` scope, `inline_scope`'s block-boundary drop retires
+/// any outer `[[size]]`/`[[span]]` wrapper after the collapsible body, so the
+/// bottom hide link renders without the outer span wrapper.
+fn wikidot_collapsible_body_completes_span_scope(elements: &[Element<'_>]) -> bool {
+    fn walk(
+        elements: &[Element<'_>],
+        saw_span_open: &mut bool,
+        saw_size_open: &mut bool,
+    ) -> bool {
+        for element in elements {
+            match element {
+                Element::Container(c) if c.ctype() == ContainerType::Span => {
+                    return true;
+                }
+                Element::Container(c) => {
+                    if walk(c.elements(), saw_span_open, saw_size_open) {
+                        return true;
+                    }
+                }
+                Element::Partial(PartialElement::InlineSpanOpen(..)) => {
+                    *saw_span_open = true;
+                }
+                Element::Partial(PartialElement::InlineSpanClose(_))
+                    if *saw_span_open =>
+                {
+                    return true;
+                }
+                Element::Partial(PartialElement::InlineSizeOpen(..)) => {
+                    *saw_size_open = true;
+                }
+                Element::Partial(PartialElement::InlineSizeClose(_))
+                    if *saw_size_open =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+    let mut saw_span_open = false;
+    let mut saw_size_open = false;
+    walk(elements, &mut saw_span_open, &mut saw_size_open)
 }
 
 #[cfg(test)]
@@ -1982,6 +2039,93 @@ mod tests {
                 "<div class=\"collapsible-block-content\"><p><span>y</span></p></div>"
             ),
             "{html}",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr242_parity() {
+        const COLL_OPEN: &str = concat!(
+            "<div class=\"collapsible-block\">",
+            "<div class=\"collapsible-block-folded\"><span style=\"font-size:110%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;S</a></span></div>",
+            "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+            "<div class=\"collapsible-block-unfolded-link\"><span style=\"font-size:110%;\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;H</a></span></div>",
+            "<div class=\"collapsible-block-content\">",
+        );
+        let cases: &[(&str, &str, String)] = &[
+            (
+                "rc242-01",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\n[[size 90%]]x[[/size]]\n[[/collapsible]]\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\"><span style=\"font-size:90%;\">x</span></span></p></div></div></div><br />\nAfter<br />\n"),
+            ),
+            (
+                "rc242-03",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\n[[size 90%]]x[[/size]] tail-in-coll\n[[/collapsible]]\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\"><span style=\"font-size:90%;\">x</span> tail-in-coll</span></p></div></div></div><br />\nAfter<br />\n"),
+            ),
+            (
+                "rc242-04",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\n[[size 90%]]a[[/size]] [[size 80%]]b[[/size]]\n[[/collapsible]]\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\"><span style=\"font-size:90%;\">a</span> <span style=\"font-size:80%;\">b</span></span></p></div></div></div><br />\nAfter<br />\n"),
+            ),
+            (
+                "rc242-05",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\nline1\n[[size 90%]]x[[/size]]\nline3\n[[/collapsible]]\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\">line1<br />\n<span style=\"font-size:90%;\">x</span><br />\nline3</span></p></div></div></div><br />\nAfter<br />\n"),
+            ),
+            (
+                "rc242-06",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\n[[span class=\"b\"]]x[[/span]]\n[[/collapsible]]\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\"><span class=\"b\">x</span></span></p></div></div></div><br />\nAfter<br />\n"),
+            ),
+            (
+                "rc242-07",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\" hideLocation=\"both\"]]\n[[size 90%]]x[[/size]]\n[[/collapsible]]\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\"><span style=\"font-size:90%;\">x</span></span></p></div><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;H</a></div></div></div><br />\nAfter<br />\n"),
+            ),
+            (
+                "rc242-08",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\n[[size 90%]]x[[/size]]\n[[/collapsible]]\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\"><span style=\"font-size:90%;\">x</span></span></p></div></div></div><br />\n"),
+            ),
+            (
+                "rc242-09",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\nlead [[size 90%]]x[[/size]]\n[[/collapsible]]\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\">lead <span style=\"font-size:90%;\">x</span></span></p></div></div></div><br />\nAfter<br />\n"),
+            ),
+            (
+                "rc242-10",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\n[[size 90%]]x[[/size]]\n[[/collapsible]]\n\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\"><span style=\"font-size:90%;\">x</span></span></p></div></div></div><p>After<br /></p>"),
+            ),
+            (
+                "rc242-11",
+                "[[size 110%]]\n[[collapsible show=\"+ S\" hide=\"- H\"]]\nx\n[[/collapsible]]\nAfter\n[[/size]]",
+                format!("{COLL_OPEN}<p><span style=\"font-size:110%;\">x</span></p></div></div></div><span style=\"font-size:110%;\"><br />\nAfter<br /></span>"),
+            ),
+            (
+                "rc242-12",
+                "[[size 110%]]\n[[div]]\n[[size 90%]]x[[/size]]\n[[/div]]\nAfter\n[[/size]]",
+                "<div><p><span style=\"font-size:110%;\"><span style=\"font-size:90%;\">x</span></span></p></div><br />\nAfter<br />\n".to_string(),
+            ),
+        ];
+        for (name, input, expected) in cases {
+            let (html, _, _) = render(input);
+            assert_eq!(html, *expected, "case: {name}");
+        }
+        let (rc02_html, _, _) = render(
+            "[[size 110%]]  \n[[collapsible show=\"+ S\" hide=\"- H\"]]\n[[size 90%]]inside coll[[/size]]  \n[[/collapsible]]  \n[[tabview]]\n[[tab T]]\n[[size 130%]]inside tab[[/size]]  \n[[/tab]]\n[[/tabview]]\n[[/size]]\n[[size 140%]]unclosed-at-eof",
+        );
+        assert!(
+            rc02_html.starts_with(&format!(
+                "{COLL_OPEN}<p><span style=\"font-size:110%;\"><span style=\"font-size:90%;\">inside coll</span></span></p></div></div></div><br />\n"
+            )),
+            "rc242-02 prefix: {rc02_html}",
+        );
+        assert!(
+            rc02_html
+                .contains("<p><span style=\"font-size:130%;\">inside tab</span></p>")
+                && rc02_html.ends_with("<br />\n<br />\n[[size 140%]]unclosed-at-eof"),
+            "rc242-02 tail: {rc02_html}",
         );
     }
 }

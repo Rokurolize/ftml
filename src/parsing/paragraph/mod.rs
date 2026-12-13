@@ -1644,8 +1644,108 @@ fn finish_gather_paragraphs<'r, 't>(
     if legacy {
         merge_wikidot_scored_anchor_html_paragraphs(&mut result.item);
         lower_wikidot_cross_blockquote_anchors(&mut result.item);
+        lower_wikidot_deflist_div_breaks(&mut result.item);
     }
     Ok(result)
+}
+
+/// #852 (`Div.php`): When a definition-list value opens an unscored `[[div]]`
+/// (whose body starts with a `<p>`) or a multiline scored `[[div_]]`, live
+/// Wikidot closes `</dl>` at the line/paragraph boundary and leaks the
+/// remainder outside the definition list.
+fn lower_wikidot_deflist_div_breaks<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut i = 0;
+    while i < elements.len() {
+        let split_info = if let Element::DefinitionList(items) = &elements[i] {
+            items.iter().enumerate().find_map(|(idx, item)| {
+                let [Element::Container(div)] = item.value_elements.as_slice() else {
+                    return None;
+                };
+                if div.ctype() != ContainerType::Div {
+                    return None;
+                }
+                let is_scored = div
+                    .attributes()
+                    .get()
+                    .contains_key(crate::tree::WIKIDOT_SCORED_DIV_MARKER);
+                if !is_scored
+                    && matches!(
+                        div.elements().first(),
+                        Some(Element::Container(p)) if p.ctype() == ContainerType::Paragraph
+                    )
+                {
+                    Some((idx, None))
+                } else if is_scored
+                    && let Some(lb_pos) = div
+                        .elements()
+                        .iter()
+                        .position(|e| matches!(e, Element::LineBreak))
+                    && lb_pos > 0
+                    && lb_pos + 1 < div.elements().len()
+                {
+                    Some((idx, Some(lb_pos)))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+
+        if let Some((idx, lb_opt)) = split_info {
+            let Element::DefinitionList(items) = &mut elements[i] else {
+                unreachable!();
+            };
+            let trailing_items = items.split_off(idx + 1);
+            let mut after = Vec::new();
+            if let Some(lb_pos) = lb_opt {
+                let Some(Element::Container(div)) = items[idx].value_elements.first_mut()
+                else {
+                    unreachable!();
+                };
+                let rest: Vec<_> = div.elements_mut().drain(lb_pos..).skip(1).collect();
+                after.extend(rest);
+                if !trailing_items.is_empty() {
+                    after.push(Element::DefinitionList(trailing_items));
+                } else if i + 1 < elements.len()
+                    && matches!(
+                        &elements[i + 1],
+                        Element::Container(p) if p.ctype() == ContainerType::Paragraph
+                    )
+                {
+                    let Element::Container(next_p) = elements.remove(i + 1) else {
+                        unreachable!();
+                    };
+                    after.push(Element::LineBreak);
+                    after.extend(Vec::<Element>::from(next_p));
+                }
+            } else {
+                let Element::Container(div) = items[idx].value_elements.remove(0) else {
+                    unreachable!();
+                };
+                after.extend(Vec::<Element>::from(div));
+                after.push(Element::LineBreak);
+                if !trailing_items.is_empty() {
+                    after.push(Element::DefinitionList(trailing_items));
+                } else if i + 1 < elements.len()
+                    && matches!(
+                        &elements[i + 1],
+                        Element::Container(p) if p.ctype() == ContainerType::Paragraph
+                    )
+                {
+                    let Element::Container(next_p) = elements.remove(i + 1) else {
+                        unreachable!();
+                    };
+                    after.extend(Vec::<Element>::from(next_p));
+                }
+            }
+            let inserted = after.len();
+            elements.splice(i + 1..i + 1, after);
+            i += 1 + inserted;
+            continue;
+        }
+        i += 1;
+    }
 }
 
 fn merge_wikidot_scored_anchor_html_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
@@ -1872,6 +1972,48 @@ fn is_block_like_element(elem: &Element<'_>) -> bool {
 fn lower_wikidot_cross_blockquote_anchors<'t>(elements: &mut Vec<Element<'t>>) {
     let mut i = 0;
     while i < elements.len() {
+        // #844 / rc286-12: Bare scored `[[a_]]` inline run before a single-paragraph
+        // Blockquote whose paragraph has `Close, LineBreak, continuation`.
+        if !is_block_like_element(&elements[i]) {
+            let mut bq_idx = i;
+            while bq_idx < elements.len() && !is_block_like_element(&elements[bq_idx]) {
+                bq_idx += 1;
+            }
+            if bq_idx < elements.len()
+                && let Element::Container(bq) = &elements[bq_idx]
+                && bq.ctype() == ContainerType::Blockquote
+                && bq.elements().len() == 1
+                && let Some(Element::Container(bq_para)) = bq.elements().first()
+                && bq_para.ctype() == ContainerType::Paragraph
+                && let Some(close_idx) =
+                    para_anchor_close_before_continuation(bq_para.elements())
+                && let Some((_, clean_attrs, target, true, false)) =
+                    inspect_trailing_open_anchor(&elements[i..bq_idx])
+            {
+                let mut lead: Vec<_> = elements.drain(i..bq_idx).collect();
+                lower_inline_anchors_with_trailing_open(&mut lead);
+                elements.insert(
+                    i,
+                    Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        lead,
+                        AttributeMap::new(),
+                    )),
+                );
+                if let Element::Container(bq_mut) = &mut elements[i + 1] {
+                    if let Element::Container(bq_para_mut) = &mut bq_mut.elements_mut()[0]
+                    {
+                        bq_para_mut.elements_mut().drain(close_idx..close_idx + 2);
+                    }
+                    bq_mut
+                        .elements_mut()
+                        .insert(0, empty_anchor(&clean_attrs, target));
+                }
+                i += 2;
+                continue;
+            }
+        }
+
         // #844: Scored `[[a_]]` opening in a Paragraph with content and closing
         // inside an immediately following single-paragraph Blockquote.
         if i + 1 < elements.len()

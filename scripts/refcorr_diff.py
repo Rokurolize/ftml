@@ -19,7 +19,9 @@ DEFAULT_PHP_REPO = Path("/home/roku/src/Rokurolize/wikidot-php-reference")
 CASE_SCHEMA = "wikijump_syntax_differential.syntax_case.v1"
 DEFAULT_MIN_MODERN_SUITE = 124
 REFCORR_DIR_RE = re.compile(r"^conformance/(refcorr(\d+))$")
-BIBCITE_ID_RE = re.compile(r'id="bibcite-(\d+)-[0-9a-f-]+"')
+BIBCITE_ID_RE = re.compile(r'id="bibcite-(\d+)-(?:[0-9a-f-]+|SEED)"')
+SEED_REF_ID_RE = re.compile(r'\b(footnoteref|footnote|bibitem)-SEED-(\d+)\b')
+HTML_IFRAME_SLUG_RE = re.compile(r'src="/syntax-differential/html/')
 GALLERY_BOX_ID_RE = re.compile(r"gallery-box-\d+")
 CDN_JS_RE = re.compile(
     r'https?://[a-z0-9.-]+\.cloudfront\.net/v--[0-9a-f]+(/common--javascript/)'
@@ -44,6 +46,8 @@ def normalize_html(html: str) -> str:
     """Normalize non-structural harness/format differences for parity diffing."""
     s = html.replace("\r\n", "\n").strip()
     s = BIBCITE_ID_RE.sub(r'id="bibcite-\1-ID"', s)
+    s = SEED_REF_ID_RE.sub(r'\1-\2', s)
+    s = HTML_IFRAME_SLUG_RE.sub('src="/html/', s)
     s = GALLERY_BOX_ID_RE.sub("gallery-box-ID", s)
     s = CDN_JS_RE.sub(r"\1", s)
     s = TABVIEW_ID_RE.sub('id="wiki-tabview-ID"', s)

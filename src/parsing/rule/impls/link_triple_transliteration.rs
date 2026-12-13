@@ -497,6 +497,8 @@ pub(crate) fn transliterate_character(character: char) -> Option<&'static str> {
         'ẞ' => "ss",
         'Å' => "a",
         'K' => "k",
+        // REFCORR277 (#773): Cyrillic hard/soft signs delete to empty string on live Wikidot.
+        'ъ' | 'ь' | 'Ъ' | 'Ь' => "",
         _ => return None,
     })
 }

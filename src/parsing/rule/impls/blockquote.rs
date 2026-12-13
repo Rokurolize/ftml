@@ -2491,8 +2491,11 @@ fn try_consume_fn<'r, 't>(
     if prev_bare_div_literal {
         parser.mark_wikidot_bare_div_literal();
     }
-    let depth_lists = process_depths((), depths);
     let wikidot = parser.settings().layout.legacy();
+    if wikidot {
+        normalize_wikidot_pipe_table_scored_inline_rows(&mut depths, &mut escaped_rows);
+    }
+    let depth_lists = process_depths((), depths);
     let mut elements: Vec<Element> = depth_lists
         .into_iter()
         .filter_map(|(_, depth_list)| build_blockquote_element(depth_list, wikidot))
@@ -4298,6 +4301,203 @@ fn row_ends_with_formed_div(elements: &[Element<'_>]) -> bool {
                     if container.ctype() == ContainerType::Div
             )
         })
+}
+
+fn wikidot_row_ends_with_simple_table(elements: &[Element<'_>]) -> bool {
+    matches!(
+        elements
+            .iter()
+            .rev()
+            .find(|element| !matches!(element, Element::LineBreak | Element::LineBreaks(_))),
+        Some(Element::Table(table))
+            if table.table_type == crate::tree::TableType::Simple
+    )
+}
+
+fn wikidot_row_starts_with_scored_span(elements: &[Element<'_>]) -> bool {
+    matches!(
+        elements.first(),
+        Some(Element::Partial(PartialElement::InlineSpanOpen(
+            attributes,
+            _,
+            _,
+        ))) if attributes.get().contains_key("data-ftml-score-span")
+    )
+}
+
+fn wikidot_row_is_blank_quote(row: &NativeQuoteRow<'_>) -> bool {
+    row.elements.is_empty()
+        || row.elements.iter().all(|element| match element {
+            Element::LineBreak | Element::LineBreaks(_) => true,
+            Element::Text(text) => text.trim().is_empty(),
+            _ => false,
+        })
+}
+
+fn normalize_wikidot_pipe_table_scored_inline_rows<'t>(
+    depths: &mut Vec<(usize, (), NativeQuoteRow<'t>)>,
+    escaped_rows: &mut Vec<NativeQuoteRow<'t>>,
+) {
+    let mut i = 0;
+    while i + 1 < depths.len() {
+        let d = depths[i].0;
+        if !wikidot_row_ends_with_simple_table(&depths[i].2.elements)
+            || depths[i + 1].0 != d
+        {
+            i += 1;
+            continue;
+        }
+        let starts_scored_anchor =
+            wikidot_row_starts_with_scored_anchor(&depths[i + 1].2.elements);
+        let starts_scored_span =
+            wikidot_row_starts_with_scored_span(&depths[i + 1].2.elements);
+        if !starts_scored_anchor && !starts_scored_span {
+            i += 1;
+            continue;
+        }
+
+        if starts_scored_anchor {
+            let close_pos = depths[i + 1].2.elements.iter().rposition(|element| {
+                matches!(
+                    element,
+                    Element::Partial(PartialElement::InlineAnchorClose(_))
+                )
+            });
+            match close_pos {
+                None => {
+                    // Multiline scored anchor after pipe table (rc298-10..12):
+                    // `Table` swallows the opening line (`[[a_]]line1`), leaving
+                    // subsequent lines bare up to the orphaned `[[/a]]`.
+                    let mut close_row = None;
+                    for (k, entry) in depths.iter().enumerate().skip(i + 2) {
+                        if entry.0 != d {
+                            break;
+                        }
+                        if entry.2.elements.iter().any(|element| {
+                            matches!(
+                                element,
+                                Element::Partial(PartialElement::InlineAnchorClose(_))
+                            )
+                        }) {
+                            close_row = Some(k);
+                            break;
+                        }
+                    }
+                    if let Some(k) = close_row {
+                        depths.remove(i + 1);
+                        let end_idx = k - 1;
+                        let count = end_idx - i;
+                        let mut bare_elements = Vec::new();
+                        for (offset, (_, _, row)) in
+                            depths.drain((i + 1)..=end_idx).enumerate()
+                        {
+                            if offset > 0 {
+                                bare_elements.push(Element::LineBreak);
+                            }
+                            let mut row_elems = row.elements;
+                            if offset + 1 == count
+                                && let Some(pos) = row_elems.iter().position(|el| {
+                                    matches!(
+                                        el,
+                                        Element::Partial(
+                                            PartialElement::InlineAnchorClose(_)
+                                        )
+                                    )
+                                })
+                            {
+                                row_elems.remove(pos);
+                            }
+                            bare_elements.extend(row_elems);
+                        }
+                        if !bare_elements.is_empty() {
+                            depths.insert(
+                                i + 1,
+                                (d, (), NativeQuoteRow::content(bare_elements, false)),
+                            );
+                        }
+                        i += 1;
+                        continue;
+                    }
+                }
+                Some(pos) => {
+                    let has_same_line_tail =
+                        depths[i + 1].2.elements[pos + 1..].iter().any(|element| {
+                            !matches!(
+                                element,
+                                Element::LineBreak | Element::LineBreaks(_)
+                            ) && !matches!(element, Element::Text(t) if t.trim().is_empty())
+                        });
+                    if has_same_line_tail {
+                        // rc297-11: `> [[a_]]lk[[/a]] tail` swallowed by `||`.
+                        depths.remove(i + 1);
+                        continue;
+                    }
+                    if i + 2 < depths.len() && depths[i + 2].0 > d {
+                        // rc298-01 / rc298-02: `>> deeper` opener swallowed by `||`.
+                        depths.remove(i + 1);
+                        let mut j = i + 1;
+                        while j < depths.len() && depths[j].0 > d {
+                            depths[j].0 -= 1;
+                            j += 1;
+                        }
+                        if d == 0
+                            && j < depths.len()
+                            && depths[j..].iter().all(|entry| entry.0 == 0)
+                        {
+                            for (_, _, row) in depths.drain(j..) {
+                                escaped_rows.push(row);
+                            }
+                        }
+                        i += 1;
+                        continue;
+                    }
+                    // rc297-07 / rc298-04: same-depth continuation (directly or
+                    // across one blank `>` row) pulled onto `||` and swallowed.
+                    let mut cont = i + 2;
+                    while cont < depths.len()
+                        && depths[cont].0 == d
+                        && wikidot_row_is_blank_quote(&depths[cont].2)
+                    {
+                        cont += 1;
+                    }
+                    if cont < depths.len()
+                        && depths[cont].0 == d
+                        && !wikidot_row_is_blank_quote(&depths[cont].2)
+                    {
+                        depths.drain((i + 1)..=cont);
+                        continue;
+                    }
+                }
+            }
+        } else if starts_scored_span
+            && depths[i + 1].2.elements.iter().any(|element| {
+                matches!(
+                    element,
+                    Element::Partial(PartialElement::InlineSpanClose(_))
+                )
+            })
+            && i + 2 < depths.len()
+            && depths[i + 2].0 > d
+        {
+            // rc298-16: `> [[span_]]s1[[/span]]` then `>> deeper` after `||`.
+            depths.remove(i + 1);
+            let mut j = i + 1;
+            while j < depths.len() && depths[j].0 > d {
+                depths[j].0 -= 1;
+                j += 1;
+            }
+            if d == 0 && j < depths.len() && depths[j..].iter().all(|entry| entry.0 == 0)
+            {
+                for (_, _, row) in depths.drain(j..) {
+                    escaped_rows.push(row);
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        i += 1;
+    }
 }
 
 fn wikidot_row_starts_with_scored_anchor(elements: &[Element<'_>]) -> bool {
@@ -6341,6 +6541,78 @@ mod tests {
 
         for (case_id, input, expected) in cases {
             assert_eq!(render(input), expected, "case {case_id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_refcorr297_298_299_pipe_table_scored_inline_blockquote_parity() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let tbl_ab = "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>";
+        let tbl_cd = "<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>";
+        for (id, input, want) in [
+            (
+                "rc297-07",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n> after",
+                format!("<blockquote>{tbl_ab}</blockquote>"),
+            ),
+            (
+                "rc297-11",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]] tail",
+                format!("<blockquote>{tbl_ab}</blockquote>"),
+            ),
+            (
+                "rc298-01",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n>> deeper",
+                format!("<blockquote>{tbl_ab}<p>deeper</p></blockquote>"),
+            ),
+            (
+                "rc298-02",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n>> deeper\n> back",
+                format!("<blockquote>{tbl_ab}<p>deeper</p></blockquote><p>back</p>"),
+            ),
+            (
+                "rc298-04",
+                "> || c || d ||\n> [[a_ href=\"https://example.com\"]]lk2[[/a]]\n>\n> after",
+                format!("<blockquote>{tbl_cd}</blockquote>"),
+            ),
+            (
+                "rc298-10",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]line1\n> line2[[/a]]",
+                format!("<blockquote>{tbl_ab}\nline2</blockquote>"),
+            ),
+            (
+                "rc298-11",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]line1\n> line2\n> line3[[/a]]",
+                format!("<blockquote>{tbl_ab}\nline2<br />\nline3</blockquote>"),
+            ),
+            (
+                "rc298-16",
+                "> || a || b ||\n> [[span_]]s1[[/span]]\n>> deeper",
+                format!("<blockquote>{tbl_ab}<p>deeper</p></blockquote>"),
+            ),
+            (
+                "rc299-08",
+                "> || a || b ||\n> [[a_ href=\"https://example.com\"]]lk[[/a]]\n> \n> \n> after_sp",
+                format!("<blockquote>{tbl_ab}</blockquote>"),
+            ),
+        ] {
+            assert_eq!(render(input), want, "case: {id}");
         }
     }
 }

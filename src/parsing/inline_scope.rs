@@ -5137,6 +5137,89 @@ fn split_lists_out_of_paragraphs(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+fn swallow_wikidot_simple_table_multiline_scored_anchor<'t>(
+    elements: &mut Vec<Element<'t>>,
+) {
+    let mut i = 0;
+    while i + 1 < elements.len() {
+        let is_simple_table = matches!(
+            &elements[i],
+            Element::Table(table) if table.table_type == TableType::Simple
+        );
+        if !is_simple_table {
+            i += 1;
+            continue;
+        }
+        // Case 1: bare inline elements directly after the simple table.
+        if matches!(
+            &elements[i + 1],
+            Element::Partial(PartialElement::InlineAnchorOpen(attributes, _))
+                if attributes.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+        ) {
+            let mut first_br = None;
+            let mut close_idx = None;
+            for (k, el) in elements.iter().enumerate().skip(i + 2) {
+                if !el.paragraph_safe() {
+                    break;
+                }
+                if first_br.is_none() && matches!(el, Element::LineBreak) {
+                    first_br = Some(k);
+                } else if matches!(
+                    el,
+                    Element::Partial(PartialElement::InlineAnchorClose(_))
+                ) {
+                    if first_br.is_some() {
+                        close_idx = Some(k);
+                    }
+                    break;
+                }
+            }
+            if let (Some(br_idx), Some(c_idx)) = (first_br, close_idx) {
+                elements.remove(c_idx);
+                elements.drain((i + 1)..=br_idx);
+                i += 1;
+                continue;
+            }
+        }
+        // Case 2: paragraph starting with multiline scored anchor after simple table.
+        if let Element::Container(container) = &elements[i + 1]
+            && container.ctype() == ContainerType::Paragraph
+            && matches!(
+                container.elements().first(),
+                Some(Element::Partial(PartialElement::InlineAnchorOpen(
+                    attributes,
+                    _,
+                ))) if attributes.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+            )
+        {
+            let elems = container.elements();
+            let first_br = elems
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find_map(|(k, el)| matches!(el, Element::LineBreak).then_some(k));
+            let close_idx = first_br.and_then(|br| {
+                elems.iter().enumerate().skip(br + 1).find_map(|(k, el)| {
+                    matches!(el, Element::Partial(PartialElement::InlineAnchorClose(_)))
+                        .then_some(k)
+                })
+            });
+            if let (Some(br_idx), Some(c_idx)) = (first_br, close_idx)
+                && let Element::Container(mut container) = elements.remove(i + 1)
+            {
+                let inner = container.elements_mut();
+                inner.remove(c_idx);
+                inner.drain(0..=br_idx);
+                let tail = std::mem::take(inner);
+                elements.splice((i + 1)..(i + 1), tail);
+                i += 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
 fn split_scored_anchor_after_blank_anchor<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0;
     while index < elements.len() {
@@ -5259,6 +5342,7 @@ fn lower_root_sequence<'t>(
 ) {
     split_code_children_of_format_containers(elements);
     split_scored_anchor_after_blank_anchor(elements);
+    swallow_wikidot_simple_table_multiline_scored_anchor(elements);
     let has_footnotes = elements
         .iter()
         .any(|element| matches!(element, Element::FootnoteBlock { .. }))
@@ -17503,5 +17587,15 @@ para",
         ] {
             assert_eq!(render_wikidot(input), want, "case: {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr298_13_simple_table_multiline_scored_anchor_leaves_tail_bare() {
+        assert_eq!(
+            render_wikidot(
+                "|| a || b ||\n[[a_ href=\"https://example.com\"]]line1\nline2[[/a]]"
+            ),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\nline2",
+        );
     }
 }

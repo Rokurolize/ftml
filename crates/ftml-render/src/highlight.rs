@@ -1059,6 +1059,24 @@ fn compiled(language: &str) -> Option<&'static CompiledLang> {
     }
 }
 
+/// Escapes plain (unhighlighted) code bodies for the Wikidot layout the way
+/// live does: `&`, `<`, `>`, and `"` are escaped, while `'` is left as-is.
+/// (The shared escaped-content path would render `'` as `&#39;`, which live
+/// never emits inside code.)
+pub fn escape_wikidot_code(contents: &str) -> String {
+    let mut out = String::with_capacity(contents.len());
+    for ch in contents.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Whether Wikidot maps a `[[code]]` type to a Text_Highlighter language.
 ///
 /// Live keeps an empty `hl-main` wrapper for such a type even when the body
@@ -1081,7 +1099,7 @@ pub fn highlight_code(language: &str, body: &str) -> Option<String> {
         html.push_str(&format!(
             "<span class=\"{}\">{}</span>",
             full_class_name(class),
-            super::text::escape_wikidot_code(text)
+            escape_wikidot_code(text)
         ));
     }
     Some(html)
@@ -1113,5 +1131,5 @@ mod emission_properties {
         tokenize,
     };
 
-    include!("../../../../verification/render/emission/highlight.rs");
+    include!("../../../verification/render/emission/highlight.rs");
 }

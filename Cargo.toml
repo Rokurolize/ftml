@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/ftml-core", "crates/ftml-includes"]
+members = [".", "crates/ftml-core", "crates/ftml-includes", "crates/ftml-render"]
 
 [package]
 name = "ftml"
@@ -24,14 +24,15 @@ crate-type = ["lib"]
 [features]
 default  = ["html", "mathml"]
 # Adds HTML rendering.
-html     = ["lightningcss"]
+html     = ["ftml-render/html"]
 # Adds LaTeX -> MathML support for rendering.
-mathml   = ["html", "latex2mathml"]
+mathml   = ["html", "ftml-render/mathml"]
 test-support = ["ftml-core/test-support"]
 
 [dependencies]
 ftml-core = { path = "crates/ftml-core" }
 ftml-includes = { path = "crates/ftml-includes" }
+ftml-render = { path = "crates/ftml-render", default-features = false }
 cfg-if = "1"
 enum-map = "3"
 entities = "1"
@@ -40,8 +41,6 @@ icu_decimal = "2.2"
 icu_datetime = { version = "2.2", features = ["compiled_data"] }
 icu_experimental = { version = "0.7", features = ["compiled_data"] }
 icu_locale = "2.2"
-latex2mathml = { version = "0.2", optional = true }
-lightningcss = { version = "=1.0.0-alpha.72", optional = true }
 log = "0.4"
 maplit = "1"
 pest = "2"

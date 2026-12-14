@@ -29,7 +29,7 @@ class SelectVerificationChecksTest(unittest.TestCase):
 
     def test_newline_paths_select_checks(self):
         self.assertEqual(
-            select(["src/render/html/element/highlight.rs"], separator="\n"),
+            select(["crates/ftml-render/src/highlight.rs"], separator="\n"),
             {"checks": ["render-emission"], "proofs": []},
         )
 
@@ -41,7 +41,7 @@ class SelectVerificationChecksTest(unittest.TestCase):
 
     def test_highlight_selects_emission_only(self):
         self.assertEqual(
-            select(["src/render/html/element/highlight.rs"]),
+            select(["crates/ftml-render/src/highlight.rs"]),
             {"checks": ["render-emission"], "proofs": []},
         )
 

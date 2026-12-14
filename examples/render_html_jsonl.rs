@@ -32,7 +32,6 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const INPUT_SCHEMA: &str = "wikijump_syntax_differential.syntax_case.v1";
-const OUTPUT_SCHEMA: &str = "wikijump_syntax_differential.ftml_render_result.v1";
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,25 +75,6 @@ struct PageContext {
 }
 
 #[derive(Debug, Serialize)]
-struct Engine {
-    name: &'static str,
-    version: String,
-    package_version: &'static str,
-    git_commit: Option<&'static str>,
-}
-
-impl Engine {
-    fn current() -> Self {
-        Self {
-            name: ftml::info::PKG_NAME,
-            version: ftml::info::VERSION.as_str().to_owned(),
-            package_version: ftml::info::PKG_VERSION,
-            git_commit: ftml::info::GIT_COMMIT_HASH,
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum Status {
     Rendered,
@@ -103,28 +83,44 @@ enum Status {
 
 #[derive(Debug, Serialize)]
 struct RenderResult {
-    schema: &'static str,
     case_id: Option<String>,
     status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
     html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     parse_errors: Vec<ParseError>,
-    engine: Engine,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct CompactRenderResult<'a> {
+    case_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    html: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'a str>,
 }
 
 impl RenderResult {
     fn input_error(case_id: Option<String>, error: impl Into<String>) -> Self {
         Self {
-            schema: OUTPUT_SCHEMA,
             case_id,
             status: Status::InputError,
             html: None,
             text: None,
             parse_errors: Vec::new(),
-            engine: Engine::current(),
             error: Some(error.into()),
+        }
+    }
+
+    fn compact(&self) -> CompactRenderResult<'_> {
+        CompactRenderResult {
+            case_id: self.case_id.as_deref(),
+            html: self.html.as_deref(),
+            error: self.error.as_deref(),
         }
     }
 }
@@ -176,13 +172,11 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
     let text = (!html_only).then(|| TextRender.render(&tree, &page_info, &settings));
 
     RenderResult {
-        schema: OUTPUT_SCHEMA,
         case_id: Some(case.case_id),
         status: Status::Rendered,
         html: Some(html),
         text,
         parse_errors,
-        engine: Engine::current(),
         error: None,
     }
 }
@@ -261,7 +255,12 @@ fn process_lines_with_options(
     if worker_count <= 1 {
         for row in &rows {
             let result = render_line(row.as_deref().map_err(String::as_str), html_only);
-            serde_json::to_writer(&mut output, &result).map_err(io::Error::other)?;
+            if html_only {
+                serde_json::to_writer(&mut output, &result.compact())
+            } else {
+                serde_json::to_writer(&mut output, &result)
+            }
+            .map_err(io::Error::other)?;
             output.write_all(b"\n")?;
         }
         output.flush()?;
@@ -285,8 +284,12 @@ fn process_lines_with_options(
                             rows_ref[idx].as_deref().map_err(String::as_str),
                             html_only,
                         );
-                        let serialized =
-                            serde_json::to_string(&result).map_err(io::Error::other)?;
+                        let serialized = if html_only {
+                            serde_json::to_string(&result.compact())
+                        } else {
+                            serde_json::to_string(&result)
+                        }
+                        .map_err(io::Error::other)?;
                         local.push((idx, serialized));
                     }
                     Ok(local)
@@ -439,6 +442,35 @@ mod tests {
         assert!(results[0]["error"].is_string());
         assert_eq!(results[1]["case_id"], "later");
         assert_eq!(results[1]["status"], "rendered");
+    }
+
+    #[test]
+    fn html_only_emits_compact_rows_without_metadata() {
+        let input = concat!(
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"plain","source":"**Alpha**","title":"Plain"}"#,
+            "\n{not json}\n",
+        );
+        let mut output = Vec::new();
+
+        process_lines_with_options(Cursor::new(input), &mut output, true, 1)
+            .expect("process syntax cases");
+
+        let results: Vec<Value> = String::from_utf8(output)
+            .expect("JSONL is UTF-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("result is JSON"))
+            .collect();
+        assert_eq!(
+            results[0],
+            serde_json::json!({
+                "case_id": "plain",
+                "html": "<p><strong>Alpha</strong></p>",
+            })
+        );
+        assert_eq!(results[1]["case_id"], Value::Null);
+        assert!(results[1]["error"].is_string());
+        assert!(results[1].get("html").is_none());
+        assert!(results[1].get("status").is_none());
     }
 
     #[test]

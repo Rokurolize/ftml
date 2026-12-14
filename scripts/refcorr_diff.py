@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +48,21 @@ PRINTUSER_HREF_RE = re.compile(
 PRINTUSER_UID_RE = re.compile(r"WIKIDOT\.page\.listeners\.userInfo\(\d+\)")
 NEWPAGE_CLASS_RE = re.compile(r'(<a\b[^>]*?)\s+class="newpage"')
 TARGET_HREF_ORDER_RE = re.compile(r'<a target="_blank" href="([^"]*)">')
+HR_SELF_CLOSING_RE = re.compile(r"<hr\s*/>")
+IMG_SELF_CLOSING_RE = re.compile(r"(<img\b[^>]*?)\s*/>")
+INTERTAG_WHITESPACE_RE = re.compile(r">\s+<")
+CLOSING_TAG_NEWLINE_RE = re.compile(
+    r"\n+(</(?:li|td|th|div|p|ul|ol|blockquote)>)"
+)
+OPEN_TAG_NEWLINE_RE = re.compile(
+    r"(<(?:li|td|th|div|p|ul|ol|blockquote)[^>]*>)\n+"
+)
+BLOCK_OPEN_NEWLINE_RE = re.compile(
+    r"\n+(<(?:ul|ol|p|div|table|blockquote|hr|h[1-6])\b)"
+)
+BLOCK_CLOSE_NEWLINE_RE = re.compile(
+    r"(</(?:ul|ol|p|div|table|blockquote|h[1-6])>|<hr>)\n+"
+)
 
 
 def normalize_html(html: str) -> str:
@@ -68,14 +84,14 @@ def normalize_html(html: str) -> str:
     s = NEWPAGE_CLASS_RE.sub(r"\1", s)
     s = TARGET_HREF_ORDER_RE.sub(r'<a href="\1" target="_blank">', s)
     s = s.replace("&#39;", "'")
-    s = re.sub(r"<hr\s*/>", "<hr>", s)
-    s = re.sub(r"(<img\b[^>]*?)\s*/>", r"\1>", s)
-    s = re.sub(r">\s+<", "><", s)
-    s = re.sub(r"\n+(</(?:li|td|th|div|p|ul|ol|blockquote)>)", r"\1", s)
-    s = re.sub(r"(<(?:li|td|th|div|p|ul|ol|blockquote)[^>]*>)\n+", r"\1", s)
+    s = HR_SELF_CLOSING_RE.sub("<hr>", s)
+    s = IMG_SELF_CLOSING_RE.sub(r"\1>", s)
+    s = INTERTAG_WHITESPACE_RE.sub("><", s)
+    s = CLOSING_TAG_NEWLINE_RE.sub(r"\1", s)
+    s = OPEN_TAG_NEWLINE_RE.sub(r"\1", s)
     s = s.replace("<br />\n", "<br />")
-    s = re.sub(r"\n+(<(?:ul|ol|p|div|table|blockquote|hr|h[1-6])\b)", r"\1", s)
-    s = re.sub(r"(</(?:ul|ol|p|div|table|blockquote|h[1-6])>|<hr>)\n+", r"\1", s)
+    s = BLOCK_OPEN_NEWLINE_RE.sub(r"\1", s)
+    s = BLOCK_CLOSE_NEWLINE_RE.sub(r"\1", s)
     return s.strip()
 
 
@@ -274,7 +290,11 @@ def _read_objects_cat_file(
 
 
 def _load_all_suites_internal(
-    repo: Path, ref: str, suites: list[str], want_overrides: bool
+    repo: Path,
+    ref: str,
+    suites: list[str],
+    want_overrides: bool,
+    want_expected: bool = True,
 ) -> tuple[dict[str, tuple[list[dict], dict[str, str]]], dict[str, str]]:
     head, target = _resolve_head_and_target(repo, ref)
     result: dict[str, tuple[list[dict], dict[str, str]]] = {}
@@ -283,8 +303,14 @@ def _load_all_suites_internal(
         for suite in suites:
             base = repo / "conformance" / suite
             cases_raw = (base / "cases.jsonl").read_text(encoding="utf-8")
-            expected_raw = (base / "expected.json").read_text(encoding="utf-8")
-            result[suite] = _suite_from_texts(cases_raw, expected_raw, suite)
+            if want_expected:
+                expected_raw = (base / "expected.json").read_text(encoding="utf-8")
+                result[suite] = _suite_from_texts(cases_raw, expected_raw, suite)
+            else:
+                cases = [
+                    _enrich_case(suite, case) for case in _parse_cases(cases_raw)
+                ]
+                result[suite] = (cases, {})
         overrides: dict[str, str] = {}
         if want_overrides:
             disk_overrides = repo / "conformance" / "superseded_overrides.json"
@@ -296,18 +322,28 @@ def _load_all_suites_internal(
     rel_paths: list[str] = []
     for suite in suites:
         rel_paths.append(f"conformance/{suite}/cases.jsonl")
-        rel_paths.append(f"conformance/{suite}/expected.json")
+        if want_expected:
+            rel_paths.append(f"conformance/{suite}/expected.json")
     if want_overrides:
         rel_paths.append(overrides_rel)
     objects = _read_objects_cat_file(
         repo, ref, rel_paths, target_sha=target, allow_missing=want_overrides
     )
     for suite in suites:
-        result[suite] = _suite_from_texts(
-            objects[f"conformance/{suite}/cases.jsonl"],
-            objects[f"conformance/{suite}/expected.json"],
-            suite,
-        )
+        if want_expected:
+            result[suite] = _suite_from_texts(
+                objects[f"conformance/{suite}/cases.jsonl"],
+                objects[f"conformance/{suite}/expected.json"],
+                suite,
+            )
+        else:
+            cases = [
+                _enrich_case(suite, case)
+                for case in _parse_cases(
+                    objects[f"conformance/{suite}/cases.jsonl"]
+                )
+            ]
+            result[suite] = (cases, {})
     parsed_overrides: dict[str, str] = {}
     if want_overrides and overrides_rel in objects:
         parsed_overrides = _parse_superseded_overrides_text(objects[overrides_rel])
@@ -315,9 +351,11 @@ def _load_all_suites_internal(
 
 
 def load_all_suites(
-    repo: Path, ref: str, suites: list[str]
+    repo: Path, ref: str, suites: list[str], want_expected: bool = True
 ) -> dict[str, tuple[list[dict], dict[str, str]]]:
-    return _load_all_suites_internal(repo, ref, suites, want_overrides=False)[0]
+    return _load_all_suites_internal(
+        repo, ref, suites, want_overrides=False, want_expected=want_expected
+    )[0]
 
 
 def load_all_suites_with_overrides(
@@ -752,20 +790,37 @@ def main(argv: list[str] | None = None) -> int:
         if applied:
             print(f"Applied {applied} superseded override(s)", file=sys.stderr)
     else:
-        suite_data = load_all_suites(args.php_repo, args.ref, suites)
+        suite_data = load_all_suites(
+            args.php_repo, args.ref, suites, want_expected=False
+        )
 
     all_cases: list[dict] = []
     expected_by_id: dict[str, str] = {}
     for suite in suites:
         cases, expected = suite_data[suite]
         all_cases.extend(cases)
-        for case in cases:
-            expected_by_id[_case_identifier(case)] = expected.get(_case_bare_id(case), "")
+        if oracle != "live-php":
+            for case in cases:
+                expected_by_id[_case_identifier(case)] = expected.get(
+                    _case_bare_id(case), ""
+                )
 
     total_cases = len(all_cases)
     t_run = time.monotonic()
-    ftml_out = run_ftml(ftml_bin, all_cases, env) if all_cases else {}
-    oracle_out = run_php_oracle(args.php_repo, args.ref, all_cases, env) if oracle == "live-php" else expected_by_id
+    if oracle == "live-php" and all_cases:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ftml_future = pool.submit(run_ftml, ftml_bin, all_cases, env)
+            oracle_future = pool.submit(
+                run_php_oracle, args.php_repo, args.ref, all_cases, env
+            )
+            ftml_out = ftml_future.result()
+            oracle_out = oracle_future.result()
+    elif all_cases:
+        ftml_out = run_ftml(ftml_bin, all_cases, env)
+        oracle_out = expected_by_id
+    else:
+        ftml_out = {}
+        oracle_out = expected_by_id
 
     total_exact = total_norm = total_diff = 0
     for suite in suites:

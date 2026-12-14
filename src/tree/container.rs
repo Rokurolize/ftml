@@ -24,6 +24,78 @@ use crate::layout::Layout;
 use crate::next_index::{NextIndex, TableOfContentsIndex};
 use strum_macros::IntoStaticStr;
 
+/// Compact bitflags for parser-internal container state that never crosses AST
+/// serialization or HTML rendering.
+#[derive(Debug, Clone, Copy, Eq, Default)]
+pub(crate) struct WikidotInternalFlags(u64);
+
+impl PartialEq for WikidotInternalFlags {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+#[allow(dead_code)]
+impl WikidotInternalFlags {
+    pub(crate) const EMPTY: Self = Self(0);
+    pub(crate) const RETAIN_EMPTY_SPAN: Self = Self(1 << 0);
+    pub(crate) const CONTROL_ONLY_PARAGRAPH: Self = Self(1 << 1);
+    pub(crate) const CONTROL_ONLY_LIST_ITEM: Self = Self(1 << 2);
+    pub(crate) const CENTERED_DIV_CLOSE_PARAGRAPH: Self = Self(1 << 3);
+    pub(crate) const CENTERED_RUN_PARAGRAPH: Self = Self(1 << 4);
+    pub(crate) const CENTER_MONO_LEADING_SPACE: Self = Self(1 << 5);
+    pub(crate) const QUOTE_BLANK_ANCHOR: Self = Self(1 << 6);
+    pub(crate) const QUOTE_EMPTY_EXPLICIT_LIST: Self = Self(1 << 7);
+    pub(crate) const FORMAT_LABEL_INSIDE_LIST: Self = Self(1 << 8);
+    pub(crate) const FORMAT_STOPS_AT_LIST: Self = Self(1 << 9);
+    pub(crate) const DEFINITION_TERM_NESTED_SPAN: Self = Self(1 << 10);
+    pub(crate) const POST_LIST_BLANK_GAP: Self = Self(1 << 11);
+    pub(crate) const LIST_POST_BLANK_GAP: Self = Self(1 << 12);
+    pub(crate) const LIST_TAIL_LEAD_SPACE: Self = Self(1 << 13);
+    pub(crate) const HTML_CROSSED_INLINE: Self = Self(1 << 14);
+    pub(crate) const HTML_LINE_BOUNDARY: Self = Self(1 << 15);
+    pub(crate) const DIV_CROSSED_NOTE_EMPTY: Self = Self(1 << 16);
+    pub(crate) const COLLAPSIBLE_CROSSED_DIV: Self = Self(1 << 17);
+    pub(crate) const WS_MONO_VANISH: Self = Self(1 << 18);
+    pub(crate) const CELL_EDGE_LEAD: Self = Self(1 << 19);
+    pub(crate) const EMPTY_FOOTNOTE_TAIL_BARE: Self = Self(1 << 20);
+    pub(crate) const FOOTNOTE_BLANK_SPAN: Self = Self(1 << 21);
+    pub(crate) const BLOCK_CHUNK_PREFIX: Self = Self(1 << 22);
+    pub(crate) const SPAN_LIST_CLOSE_TAIL_BARE: Self = Self(1 << 23);
+    pub(crate) const SPAN_LIST_CLOSE_TAIL_BLANK: Self = Self(1 << 24);
+    pub(crate) const SPAN_LIST_CLOSE_TAIL_BREAK: Self = Self(1 << 25);
+    pub(crate) const SPAN_LIST_CLOSE_TAIL_FOLD: Self = Self(1 << 26);
+    pub(crate) const SPAN_LIST_CLOSE_TAIL_LEAD: Self = Self(1 << 27);
+    pub(crate) const UNDERSTRIKE_LIST_CLOSE_TAIL_BARE: Self = Self(1 << 28);
+    pub(crate) const UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK: Self = Self(1 << 29);
+    pub(crate) const UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK: Self = Self(1 << 30);
+    pub(crate) const UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD: Self = Self(1 << 31);
+    pub(crate) const UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD: Self = Self(1 << 32);
+    pub(crate) const FORMAT_LABEL_LIST_CLOSE_TAIL_BARE: Self = Self(1 << 33);
+    pub(crate) const FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK: Self = Self(1 << 34);
+
+    #[inline]
+    pub(crate) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline]
+    pub(crate) const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[inline]
+    pub(crate) fn insert(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    #[inline]
+    pub(crate) fn remove(&mut self, other: Self) {
+        self.0 &= !other.0;
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub struct Container<'t> {
@@ -31,6 +103,8 @@ pub struct Container<'t> {
     ctype: ContainerType,
     attributes: AttributeMap<'t>,
     elements: Vec<Element<'t>>,
+    #[serde(skip)]
+    internal_flags: WikidotInternalFlags,
 }
 
 impl<'t> Container<'t> {
@@ -44,6 +118,7 @@ impl<'t> Container<'t> {
             ctype,
             attributes,
             elements,
+            internal_flags: WikidotInternalFlags::EMPTY,
         }
     }
 
@@ -72,11 +147,30 @@ impl<'t> Container<'t> {
         &mut self.attributes
     }
 
+    #[inline]
+    #[allow(dead_code)]
+    pub(crate) fn has_internal_flag(&self, flag: WikidotInternalFlags) -> bool {
+        self.internal_flags.contains(flag)
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub(crate) fn set_internal_flag(&mut self, flag: WikidotInternalFlags) {
+        self.internal_flags.insert(flag);
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub(crate) fn clear_internal_flag(&mut self, flag: WikidotInternalFlags) {
+        self.internal_flags.remove(flag);
+    }
+
     pub fn to_owned(&self) -> Container<'static> {
         Container {
             ctype: self.ctype,
             attributes: self.attributes.to_owned(),
             elements: elements_to_owned(&self.elements),
+            internal_flags: self.internal_flags,
         }
     }
 }

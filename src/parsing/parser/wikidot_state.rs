@@ -94,6 +94,37 @@ fn crossed_close_slot(name: &str) -> Option<(u16, u16)> {
     }
 }
 
+/// Grouped Wikidot boundary and continuation flags carried on `Parser` and rule-attempt memo keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(super) struct WikidotBoundaryState {
+    pub(super) in_footnote: bool,
+    pub(super) in_note: bool,
+    pub(super) in_color: bool,
+    pub(super) has_footnote_block: bool,
+    pub(super) start_of_line: bool,
+}
+
+impl WikidotBoundaryState {
+    #[inline]
+    pub(super) fn new(has_footnote_block: bool) -> Self {
+        Self {
+            in_footnote: false,
+            in_note: false,
+            in_color: false,
+            has_footnote_block,
+            start_of_line: true,
+        }
+    }
+
+    #[inline]
+    pub(super) fn for_attempt_key(self) -> Self {
+        Self {
+            start_of_line: false,
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct WikidotState {
     div_body_depth: u16,

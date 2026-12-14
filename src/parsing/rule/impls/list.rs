@@ -417,7 +417,10 @@ fn try_consume_fn<'r, 't>(
                 els.last(),
                 Some(
                     Element::Anchor { .. }
-                        | Element::Partial(PartialElement::InlineAnchorClose(_))
+                        | Element::Partial(
+                            PartialElement::InlineAnchorClose(_)
+                                | PartialElement::InlineSpanClose(_)
+                        )
                 )
             )
                 && ParagraphStack::wikidot_run_ends_with_scored_alias(els);
@@ -4134,5 +4137,11 @@ mod tests {
             sibling_after_code.contains("<ol>\n<li>"),
             "expected `<ol><li>` when first nested anchor is unscored, got: {sibling_after_code}"
         );
+        // Native lists ending in scored [[span_]]...[[/span]] at EOF stay literal.
+        assert_eq!(
+            render("# bar\n# [[span_]]baz[[/span]]"),
+            "# bar<br />\n# <span>baz</span>",
+        );
+        assert_eq!(render("* [[span_]]x[[/span]]"), "* <span>x</span>");
     }
 }

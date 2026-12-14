@@ -3903,6 +3903,14 @@ impl<'t> ParagraphStack<'t> {
         {
             self.close_wikidot_div_literal_run(false);
         }
+        if self.wikidot
+            && self.current_run.pending_unwrapped_separator
+            && !self.current.is_empty()
+            && Self::wikidot_run_ends_with_scored_alias(&self.current)
+            && matches!(self.finished.last(), Some(Element::Text(text)) if text == "\n")
+        {
+            self.finished.pop();
+        }
         let flush_start = self.finished.len();
         if self.current_run.unwrapped {
             if self.current_run.embed_error_residual {

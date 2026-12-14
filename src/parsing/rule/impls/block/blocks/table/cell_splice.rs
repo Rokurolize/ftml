@@ -1,0 +1,1272 @@
+/*
+ * parsing/rule/impls/block/blocks/table/cell_splice.rs
+ *
+ * ftml - Library to parse Wikidot text
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use super::*;
+
+pub(super) fn cross_li_wrap_outer<'t>(
+    outer: Option<Element<'t>>,
+    inner: Element<'t>,
+) -> Vec<Element<'t>> {
+    let Some(Element::List {
+        ltype,
+        mut items,
+        attributes,
+        wikidot_explicit_block,
+        wikidot_marker_head_spawn,
+        wikidot_unclosed,
+    }) = outer
+    else {
+        return vec![inner];
+    };
+    let mut slot: Option<(usize, Option<usize>)> = None;
+    for (item_index, item) in items.iter().enumerate() {
+        let crate::tree::ListItem::Elements { elements, .. } = item else {
+            continue;
+        };
+        let position = elements
+            .iter()
+            .rposition(|element| matches!(element, Element::List { .. }));
+        slot = Some((item_index, position));
+    }
+    let Some((item_index, position)) = slot else {
+        return vec![inner];
+    };
+    let crate::tree::ListItem::Elements { elements, .. } = &mut items[item_index] else {
+        return vec![inner];
+    };
+    if let Some(position) = position {
+        elements[position] = inner;
+    } else {
+        elements.push(inner);
+    }
+    vec![Element::List {
+        ltype,
+        items,
+        attributes,
+        wikidot_explicit_block,
+        wikidot_marker_head_spawn,
+        wikidot_unclosed,
+    }]
+}
+
+/// Pop one trailing break from the spliced li's last content item
+/// path: the break terminating the spliced li's own last line belongs
+/// to the splice (live eats it in every li-yield-tail splice shape).
+pub(super) fn trim_spliced_li_close_break(elements: &mut Vec<Element<'_>>) {
+    match elements.last_mut() {
+        Some(Element::LineBreak) => {
+            elements.pop();
+        }
+        Some(Element::List { items, .. }) => trim_spliced_li_close_break_items(items),
+        _ => {}
+    }
+}
+
+pub(super) fn trim_spliced_li_close_break_items(items: &mut [crate::tree::ListItem<'_>]) {
+    match items.last_mut() {
+        Some(crate::tree::ListItem::Elements { elements, .. }) => {
+            trim_spliced_li_close_break(elements)
+        }
+        Some(crate::tree::ListItem::SubList { element }) => {
+            if let Element::List { items, .. } = &mut **element {
+                trim_spliced_li_close_break_items(items);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn flatten_list_item<'t>(item: crate::tree::ListItem<'t>) -> Vec<Element<'t>> {
+    match item {
+        crate::tree::ListItem::Elements { elements, .. } => elements,
+        crate::tree::ListItem::SubList { element } => vec![*element],
+    }
+}
+
+/// Whether the list carries splice-residue close tokens (`[[row]]` etc.),
+/// i.e. whether it is a spliced-items list whose contents were cut (the
+/// flatten-and-foster shapes, e.g. bold-control's `* * [[/row]]` items)
+/// rather than a fresh tail list block (a list line issued after the
+/// splice point, e.g. splice-bare-close-list's `* **` line, which live
+/// keeps as a real `<ul>`).
+pub(super) fn list_carries_splice_tokens(element: &Element<'_>) -> bool {
+    match element {
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            crate::tree::ListItem::Elements { elements, .. } => elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(text) if text.contains("[["))),
+            crate::tree::ListItem::SubList { element } => {
+                list_carries_splice_tokens(element)
+            }
+        }),
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn extract_table_cells<'r, 't>(
+    parser: &Parser<'r, 't>,
+    elements: Vec<Element<'t>>,
+    mut straddle_list_pending: bool,
+    mut li_tail_transfer: Option<Element<'t>>,
+    li_yield_tail: bool,
+    cross_li_eject: Vec<Element<'t>>,
+    mut cross_li_outer: Option<Element<'t>>,
+    cell_spans: &[(usize, usize)],
+    row_source_end: usize,
+) -> Result<ExtractedTableCells<'t>, ParseError> {
+    let legacy = parser.settings().layout.legacy();
+    let mut cells = Vec::new();
+    let mut residuals = Vec::new();
+    let mut foster = Vec::new();
+    let mut straddle_tail: Vec<Element<'t>> = Vec::new();
+    let mut pending_break = false;
+    let splice_active = li_yield_tail || straddle_list_pending;
+    // A `[[div]]` that opens on a spliced list line is a real block on
+    // live: the head's list markers are the splice's residue, not
+    // nested-item context. It still parses flat (the source line has
+    // `*` markers), but the frame builder pairs opens and closes
+    // only within one region. Gather the open, the remaining spliced
+    // lines, and the matching close into one foster region so the
+    // pair forms a `<div>` around the list (live divafter).
+    let mut open_div: Option<(Vec<Element<'t>>, usize)> = None;
+    let mut absorb_item_close_breaks = false;
+    let mut yield_foster_len = 0usize;
+    let mut after_seam = false;
+    for eject in cross_li_eject {
+        foster.push(Element::Partial(PartialElement::WikidotFoster(vec![eject])));
+    }
+    if !foster.is_empty() {
+        yield_foster_len = foster.len();
+    }
+
+    for element in elements {
+        let was_seam = after_seam;
+        after_seam = false;
+        match element {
+            Element::Partial(PartialElement::TableCell(cell)) if residuals.is_empty() => {
+                if !straddle_tail.is_empty() {
+                    if !legacy || cells.is_empty() || straddle_opens_cell(&straddle_tail)
+                    {
+                        return Err(
+                            parser.make_err(ParseErrorKind::TableRowContainsNonCell)
+                        );
+                    }
+                    trim_inter_row_gap(&mut straddle_tail);
+                    if !straddle_tail.is_empty() {
+                        let gap_source = if cells.len() < cell_spans.len() {
+                            let start = cell_spans[cells.len() - 1].1;
+                            let end = cell_spans[cells.len()].0;
+                            parser.full_text().inner().get(start..end)
+                        } else {
+                            None
+                        };
+                        let mut fostered = std::mem::take(&mut straddle_tail);
+                        collapse_wikidot_tableadv_blank_lines(&mut fostered, gap_source);
+                        fostered.push(Element::Text(Cow::Borrowed("\n")));
+                        foster.push(Element::Partial(PartialElement::WikidotFoster(
+                            fostered,
+                        )));
+                    }
+                }
+                cells.push(cell);
+                absorb_item_close_breaks = false;
+            }
+
+            Element::List { .. } if !cells.is_empty() => {
+                if let Some((region, _)) = &mut open_div {
+                    // Inside a spliced tail's div the following lines
+                    // stay one nested list: live opens the div and
+                    // parses its body as block content.
+                    region.push(element);
+                } else if let Some(transfer) = li_tail_transfer.take() {
+                    match (transfer, element) {
+                        (
+                            Element::List {
+                                ltype: head_type,
+                                items: mut head_items,
+                                ..
+                            },
+                            Element::List {
+                                ltype,
+                                items,
+                                attributes,
+                                wikidot_explicit_block,
+                                wikidot_marker_head_spawn,
+                                wikidot_unclosed,
+                            },
+                        ) if head_type == ltype => {
+                            head_items.extend(items);
+                            let merged = Element::List {
+                                ltype,
+                                attributes,
+                                items: head_items,
+                                wikidot_explicit_block,
+                                wikidot_marker_head_spawn,
+                                wikidot_unclosed,
+                            };
+                            let fostered =
+                                cross_li_wrap_outer(cross_li_outer.take(), merged);
+                            foster.push(Element::Partial(PartialElement::WikidotFoster(
+                                fostered,
+                            )));
+                        }
+                        (transfer, element) => {
+                            let wrapped =
+                                cross_li_wrap_outer(cross_li_outer.take(), transfer);
+                            foster.push(Element::Partial(PartialElement::WikidotFoster(
+                                wrapped,
+                            )));
+                            foster.push(Element::Partial(PartialElement::WikidotFoster(
+                                vec![element],
+                            )));
+                        }
+                    }
+                    yield_foster_len = foster.len();
+                } else if straddle_list_pending || li_yield_tail {
+                    straddle_list_pending = false;
+                    if !list_carries_splice_tokens(&element) {
+                        // A fresh tail list block (a list line issued
+                        // after the splice point, no cut tokens inside,
+                        // e.g. splice-bare-close-list's `* **` line):
+                        // live keeps it as a real `<ul>` in the foster
+                        // and never pairs the marker inside it.
+                        foster.push(Element::Partial(PartialElement::WikidotFoster(
+                            vec![element],
+                        )));
+                        if li_yield_tail {
+                            yield_foster_len = foster.len();
+                        }
+                    } else {
+                        let Element::List { items, .. } = element else {
+                            unreachable!()
+                        };
+                        let mut items = items;
+                        let mut bare = Vec::new();
+                        let div_head = items.iter().position(|item| {
+                            matches!(
+                                item,
+                                crate::tree::ListItem::Elements { elements, .. }
+                                    if elements.iter().any(|e| matches!(
+                                        e,
+                                        Element::Partial(
+                                            PartialElement::WikidotBlockOpen(_)
+                                        )
+                                    ))
+                            )
+                        });
+                        if let Some(div_at) = div_head {
+                            let mut rest = items.split_off(div_at);
+                            let head_item = rest.remove(0);
+                            let crate::tree::ListItem::Elements { elements, .. } =
+                                head_item
+                            else {
+                                unreachable!()
+                            };
+                            let mut elements = elements;
+                            let open_at = elements
+                                .iter()
+                                .position(|e| {
+                                    matches!(
+                                        e,
+                                        Element::Partial(
+                                            PartialElement::WikidotBlockOpen(_)
+                                        )
+                                    )
+                                })
+                                .expect("div head position is present");
+                            bare.extend(
+                                items
+                                    .into_iter()
+                                    .flat_map(|item| flatten_list_item(item).into_iter()),
+                            );
+                            bare.extend(elements.drain(..open_at));
+                            let mut region = vec![elements.remove(0)];
+                            region.extend(elements);
+                            for item in rest {
+                                region.extend(flatten_list_item(item));
+                            }
+                            foster.push(Element::Partial(PartialElement::WikidotFoster(
+                                bare,
+                            )));
+                            open_div = Some((region, 1));
+                        } else {
+                            for item in items {
+                                bare.extend(flatten_list_item(item));
+                            }
+                            foster.push(Element::Partial(PartialElement::WikidotFoster(
+                                bare,
+                            )));
+                        }
+                        if li_yield_tail {
+                            yield_foster_len = foster.len();
+                        }
+                    }
+                } else {
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(vec![
+                        element,
+                    ])));
+                }
+            }
+
+            Element::Partial(PartialElement::WikidotFoster(_)) => {
+                foster.push(element);
+                if li_yield_tail {
+                    absorb_item_close_breaks = true;
+                    pending_break = false;
+                }
+            }
+
+            Element::Partial(
+                PartialElement::WikidotBlockOpen(_)
+                | PartialElement::WikidotBlockClose(_),
+            ) => {
+                if !straddle_tail.is_empty() {
+                    let tail = std::mem::take(&mut straddle_tail);
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(tail)));
+                }
+                if matches!(
+                    element,
+                    Element::Partial(PartialElement::WikidotBlockOpen(_))
+                ) {
+                    if let Some((region, depth)) = &mut open_div {
+                        *depth += 1;
+                        region.push(element);
+                    } else {
+                        foster.push(Element::Partial(PartialElement::WikidotFoster(
+                            vec![element],
+                        )));
+                    }
+                } else if let Some((region, depth)) = &mut open_div {
+                    *depth -= 1;
+                    region.push(element);
+                    if *depth == 0 {
+                        let (finished, _) = open_div.take().expect("open div region");
+                        foster.push(Element::Partial(PartialElement::WikidotFoster(
+                            finished,
+                        )));
+                        // Live puts one line break after the div and
+                        // before the `[[cell]]` residual (`</div><br/>`).
+                        foster.push(Element::Partial(PartialElement::WikidotFoster(
+                            vec![Element::LineBreak],
+                        )));
+                        if li_yield_tail {
+                            absorb_item_close_breaks = true;
+                            pending_break = false;
+                            yield_foster_len = foster.len();
+                        }
+                    }
+                } else {
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(vec![
+                        element,
+                    ])));
+                }
+            }
+
+            Element::Text(text)
+                if !cells.is_empty() && is_cell_closer_residual(&text) =>
+            {
+                if pending_break && !foster.is_empty() && foster.len() != yield_foster_len
+                {
+                    foster.push(Element::LineBreak);
+                }
+                pending_break = false;
+                let closer_exact =
+                    is_cell_closer(text.trim_end_matches([' ', '\t', '\n', '\r']));
+                let same_line_prefix = !straddle_tail.is_empty()
+                    && !straddle_tail
+                        .iter()
+                        .any(|el| matches!(el, Element::LineBreak));
+                if closer_exact && same_line_prefix {
+                    // Split "text before closer" residual (item 87): the prefix
+                    // accumulated in straddle_tail, the closer arrived as a
+                    // separate element. Merge into one residual line.
+                    let mut prefix = String::new();
+                    for el in straddle_tail.drain(..) {
+                        if let Some(t) = straddle_tail_text(&el) {
+                            prefix.push_str(&t);
+                        }
+                    }
+                    residuals
+                        .push(std::borrow::Cow::Owned(format!("{}{}", prefix, text)));
+                } else if legacy
+                    && !splice_active
+                    && straddle_opens_scored_cell(&straddle_tail)
+                {
+                    let mut hoisted = std::mem::take(&mut straddle_tail);
+                    hoisted.push(Element::Text(text));
+                    trim_inter_row_gap(&mut hoisted);
+                    let gap_source = if cells.len() < cell_spans.len() {
+                        let start = cell_spans[cells.len() - 1].1;
+                        let end = cell_spans[cells.len()].0;
+                        parser.full_text().inner().get(start..end)
+                    } else {
+                        cell_spans.get(cells.len() - 1).and_then(|&(_, start)| {
+                            parser.full_text().inner().get(start..row_source_end).map(
+                                |slice| strip_trailing_block_closer(slice, "[[/row]]"),
+                            )
+                        })
+                    };
+                    collapse_wikidot_tableadv_blank_lines(&mut hoisted, gap_source);
+                    hoisted.push(Element::Text(Cow::Borrowed("\n")));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(hoisted)));
+                } else {
+                    residuals.push(text);
+                }
+            }
+
+            Element::Text(ref text) if !cells.is_empty() && !text.trim().is_empty() => {
+                straddle_tail.push(element);
+            }
+
+            Element::LineBreak if !straddle_tail.is_empty() => {
+                straddle_tail.push(element);
+            }
+
+            Element::LineBreak if !cells.is_empty() && !foster.is_empty() => {
+                if !absorb_item_close_breaks {
+                    pending_break = true;
+                }
+            }
+
+            Element::LineBreak if was_seam => {
+                after_seam = true;
+            }
+
+            Element::Container(ref container)
+                if !cells.is_empty()
+                    && container.ctype() == crate::tree::ContainerType::Paragraph =>
+            {
+                straddle_tail.push(element);
+            }
+
+            Element::Delayed(delayed) if delayed.is_suppression_seam() => {
+                after_seam = true;
+            }
+
+            element if element.is_whitespace() => {
+                if !cells.is_empty()
+                    && !straddle_tail.is_empty()
+                    && matches!(element, Element::Text(_))
+                {
+                    straddle_tail.push(element);
+                }
+            }
+
+            element
+                if legacy
+                    && !cells.is_empty()
+                    && !matches!(element, Element::Partial(_)) =>
+            {
+                straddle_tail.push(element);
+            }
+
+            _element => {
+                return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
+            }
+        }
+    }
+    if let Some(transfer) = li_tail_transfer.take() {
+        let wrapped = cross_li_wrap_outer(cross_li_outer.take(), transfer);
+        foster.push(Element::Partial(PartialElement::WikidotFoster(wrapped)));
+    }
+    if let Some((unclosed, _)) = open_div.take() {
+        foster.push(Element::Partial(PartialElement::WikidotFoster(unclosed)));
+    }
+    if !straddle_tail.is_empty() {
+        let preceding_source = if legacy {
+            cell_spans
+                .first()
+                .zip(cell_spans.last())
+                .and_then(|(first, last)| parser.full_text().inner().get(first.0..last.1))
+                .or(Some(""))
+        } else {
+            None
+        };
+        match rescue_straddle_tail(straddle_tail, preceding_source) {
+            Ok(fostered) => {
+                if !fostered.is_empty() {
+                    foster
+                        .push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+                }
+            }
+            Err(tail) if splice_active => {
+                // A splice is active in this row, so the tail is the
+                // splice's residue: live fosters it as-is (a bare
+                // closer like `**` is the fostered tail's inline
+                // closer, so it must survive to the marker pass)
+                // instead of rejecting the whole row. Its item-close
+                // line breaks are structural (each closers line's
+                // newline belongs to its structural closer): live
+                // keeps only one line break after the tail's last
+                // content line (`**` line, `y` line, one `<br/>` sum).
+                let mut collapsed: Vec<Element<'t>> = Vec::with_capacity(tail.len());
+                for element in tail {
+                    if matches!(element, Element::LineBreak)
+                        && matches!(collapsed.last(), Some(Element::LineBreak))
+                    {
+                        continue;
+                    }
+                    collapsed.push(element);
+                }
+                foster.push(Element::Partial(PartialElement::WikidotFoster(collapsed)));
+            }
+            Err(_)
+                if legacy
+                    && parser.in_wikidot_advanced_table_cell_body()
+                    && !cells.is_empty() =>
+            {
+                let gap_source = cell_spans.last().and_then(|&(_, start)| {
+                    parser
+                        .full_text()
+                        .inner()
+                        .get(start..row_source_end)
+                        .map(|slice| strip_trailing_block_closer(slice, "[[/row]]"))
+                });
+                if let Some(fostered) =
+                    gap_source.and_then(build_nested_midtext_stray_closer_foster)
+                {
+                    residuals.clear();
+                    foster
+                        .push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+                } else {
+                    return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
+                }
+            }
+            Err(_) => {
+                return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
+            }
+        }
+    }
+
+    if li_yield_tail {
+        // The spliced li's last content line's own terminator belongs
+        // to the splice, not to the value inside the cell: live eats
+        // it (splicenolist `<li><strong>x</strong></li>`, splice-bare-
+        // close-list `<li>**x<br>` → `<li>**x</li>`, splice-bare-tail-y
+        // `<li>x</li>`).
+        if let Some(cell) = cells.last_mut() {
+            trim_spliced_li_close_break(&mut cell.elements);
+        }
+    }
+
+    if legacy && parser.in_wikidot_advanced_table_cell_body() && residuals.len() >= 2 {
+        let gap_source = cell_spans.last().and_then(|&(_, start)| {
+            parser
+                .full_text()
+                .inner()
+                .get(start..row_source_end)
+                .map(|slice| strip_trailing_block_closer(slice, "[[/row]]"))
+        });
+        if gap_source.is_some_and(first_stray_cell_closer_followed_by_blank_line) {
+            residuals[1] = Cow::Owned(format!("\n{}", residuals[1]));
+        }
+    }
+
+    Ok((cells, residuals, foster))
+}
+
+pub(super) fn split_wikidot_foster<'t>(
+    parser: &Parser<'_, '_>,
+    elements: Vec<Element<'t>>,
+) -> (Vec<Element<'t>>, Vec<Element<'t>>, bool) {
+    if !parser.settings().layout.legacy() {
+        return (elements, Vec::new(), false);
+    }
+    let split = elements.iter().position(|element| {
+        matches!(
+            element,
+            Element::Partial(PartialElement::WikidotBlockClose(kind))
+                if parser.wikidot_close_is_foster(kind.head_byte())
+        )
+    });
+    let (mut cell, mut foster, mut had) = match split {
+        Some(index) => {
+            let mut cell = elements;
+            let mut foster = cell.split_off(index);
+            foster.remove(0);
+            let pre = partition_wikidot_foster(foster);
+            (cell, pre, true)
+        }
+        None => (elements, Vec::new(), false),
+    };
+    if lift_ready_foster(&mut cell, &mut foster) {
+        had = true;
+    }
+    (cell, foster, had)
+}
+
+pub(super) fn lift_ready_foster<'t>(
+    cell: &mut Vec<Element<'t>>,
+    foster: &mut Vec<Element<'t>>,
+) -> bool {
+    let mut lifted = false;
+    let mut index = 0;
+    while index < cell.len() {
+        let is_foster = matches!(
+            cell[index],
+            Element::Partial(PartialElement::WikidotFoster(_))
+        );
+        if is_foster && !followed_by_table(cell, index) {
+            foster.push(cell.remove(index));
+            lifted = true;
+        } else {
+            index += 1;
+        }
+    }
+    lifted
+}
+
+pub(super) fn followed_by_table(cell: &[Element<'_>], index: usize) -> bool {
+    cell[index + 1..]
+        .iter()
+        .find(|element| !element.is_whitespace())
+        .is_some_and(|element| matches!(element, Element::Table(_)))
+}
+
+pub(super) fn partition_wikidot_foster<'t>(tail: Vec<Element<'t>>) -> Vec<Element<'t>> {
+    let mut pre = Vec::new();
+    let mut run = Vec::new();
+    for element in tail {
+        let hoisted = matches!(
+            element,
+            Element::Partial(ref partial) if partial.is_wikidot_block_control()
+        );
+        if hoisted {
+            push_foster_run(&mut run, &mut pre);
+            pre.push(element);
+        } else {
+            run.push(element);
+        }
+    }
+    push_foster_run(&mut run, &mut pre);
+    pre
+}
+
+pub(super) fn push_foster_run<'t>(
+    run: &mut Vec<Element<'t>>,
+    pre: &mut Vec<Element<'t>>,
+) {
+    if run.iter().all(|element| element.is_whitespace()) {
+        run.clear();
+    } else if !run.is_empty() {
+        pre.push(Element::Partial(PartialElement::WikidotFoster(
+            std::mem::take(run),
+        )));
+    }
+}
+
+pub(super) fn is_cell_closer(source: &str) -> bool {
+    source.eq_ignore_ascii_case("[[/cell]]") || source.eq_ignore_ascii_case("[[/hcell]]")
+}
+
+/// True when `source` is a stray cell/hcell closer residual: either the exact
+/// closer token, or text before the closer on the same line with no text after
+/// it (item 87). Live keeps the whole residual line and a following newline
+/// before the table; text after the closer makes the construction invalid.
+pub(super) fn is_cell_closer_residual(source: &str) -> bool {
+    if is_cell_closer(source) {
+        return true;
+    }
+    let content = source.trim_end_matches([' ', '\t', '\n', '\r']);
+    let Some((pos, len)) = last_cell_closer(content) else {
+        return false;
+    };
+    pos + len == content.len()
+}
+
+pub(super) fn last_cell_closer(haystack: &str) -> Option<(usize, usize)> {
+    let lower = haystack.to_ascii_lowercase();
+    let mut best: Option<(usize, usize)> = None;
+    for needle in ["[[/cell]]", "[[/hcell]]"] {
+        if let Some(pos) = lower.rfind(needle)
+            && best.is_none_or(|(b, _)| pos > b)
+        {
+            best = Some((pos, needle.len()));
+        }
+    }
+    best
+}
+
+pub(super) fn normalize_wikidot_cell_lead_before_scored_list<'t>(
+    elements: &mut Vec<Element<'t>>,
+    body_source: &str,
+) {
+    let body_source = if let Some(rest) = body_source
+        .strip_prefix("\r\n")
+        .or_else(|| body_source.strip_prefix('\n'))
+    {
+        if has_literal_table_opener(rest.lines().next().unwrap_or("")) {
+            rest
+        } else {
+            return;
+        }
+    } else {
+        body_source
+    };
+    let Some(nl_pos) = body_source.find('\n') else {
+        return;
+    };
+    let first_line = body_source[..nl_pos].trim_end_matches('\r');
+    if first_line.is_empty() || first_line == "--" {
+        return;
+    }
+    let after_first = body_source[nl_pos + 1..].trim_start_matches([' ', '\t']);
+    let lower = after_first.to_ascii_lowercase();
+    if !(lower.starts_with("[[ul_") || lower.starts_with("[[ol_"))
+        || !lower.get(5..).is_some_and(|tail| {
+            tail.starts_with("]]")
+                || tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        })
+    {
+        return;
+    }
+    let Some(list_idx) = elements
+        .iter()
+        .position(|el| matches!(el, Element::List { .. }))
+    else {
+        return;
+    };
+    if list_idx == 0 {
+        return;
+    }
+    let list_has_para = match &elements[list_idx] {
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            crate::tree::ListItem::Elements { elements, .. } => {
+                elements.iter().any(|el| {
+                    matches!(
+                        el,
+                        Element::Container(c) if c.ctype() == ContainerType::Paragraph
+                    )
+                })
+            }
+            _ => false,
+        }),
+        _ => false,
+    } || matches!(
+        elements.get(list_idx + 1),
+        Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
+    );
+    if list_idx == 1
+        && let Element::Container(container) = &mut elements[0]
+        && container.ctype() == ContainerType::Paragraph
+    {
+        while matches!(container.elements().last(), Some(Element::LineBreak)) {
+            container.elements_mut().pop();
+        }
+        if !list_has_para {
+            let Element::Container(container) = elements.remove(0) else {
+                unreachable!();
+            };
+            let lead: Vec<Element<'t>> = container.into();
+            elements.splice(0..0, lead);
+        }
+        return;
+    }
+    let mut lead: Vec<Element<'t>> = elements.drain(..list_idx).collect();
+    while matches!(lead.last(), Some(Element::LineBreak)) {
+        lead.pop();
+    }
+    if list_has_para {
+        elements.insert(
+            0,
+            Element::Container(Container::new(
+                ContainerType::Paragraph,
+                lead,
+                AttributeMap::new(),
+            )),
+        );
+    } else {
+        elements.splice(0..0, lead);
+    }
+}
+
+pub(super) fn restore_nested_table_cell_seams<'t>(
+    elements: &mut Vec<Element<'t>>,
+    body_source: &str,
+) {
+    if matches!(elements.first(), Some(Element::Table(_)))
+        && has_leading_nested_table_break_paragraph(body_source)
+    {
+        elements.insert(0, make_break_only_paragraph());
+    }
+    if matches!(elements.last(), Some(Element::Table(_)))
+        && has_trailing_nested_table_break_paragraph(body_source)
+    {
+        elements.push(make_break_only_paragraph());
+    }
+}
+
+/// REFCORR269 (#741): when a nested failed table inside a cell ejected a
+/// trailing `[[/cell]][[/row]]` / `[[/hcell]][[/row]]` residual immediately
+/// after `Element::Table` and the cell continues with further content (e.g.
+/// `after`), move that residual to the end of the cell after `<br />` and
+/// unwrap the trailing paragraph so live Wikidot's bare-tail layout matches.
+#[inline(never)]
+pub(super) fn lift_triple_nested_table_stray_closer<'t>(elements: &mut Vec<Element<'t>>) {
+    let Some(Element::Table(mid_table)) = elements.last_mut() else {
+        return;
+    };
+    let Some(mid_row) = mid_table.rows.last_mut() else {
+        return;
+    };
+    let Some(mid_cell) = mid_row.cells.last_mut() else {
+        return;
+    };
+    let len = mid_cell.elements.len();
+    if len < 3 {
+        return;
+    }
+    let has_foster_stray_table = mid_cell.elements[..len - 2].iter().any(|el| {
+        matches!(
+            el,
+            Element::Text(text) if text.to_ascii_lowercase().contains("[[/table]]")
+        )
+    });
+    if !has_foster_stray_table
+        || !matches!(&mid_cell.elements[len - 2], Element::Table(_))
+        || !matches!(
+            &mid_cell.elements[len - 1],
+            Element::Text(text) if is_cell_row_closer_pair(text)
+        )
+    {
+        return;
+    }
+    let closer = mid_cell.elements.pop().expect("len >= 3");
+    elements.push(closer);
+}
+
+pub(super) fn relocate_nested_failed_table_cell_residual<'t>(
+    elements: &mut Vec<Element<'t>>,
+) {
+    let Some(res_idx) = elements.windows(2).position(|pair| {
+        matches!(&pair[0], Element::Table(_))
+            && matches!(&pair[1], Element::Text(text) if is_cell_row_closer_pair(text))
+    }) else {
+        return;
+    };
+    let residual_pos = res_idx + 1;
+    if residual_pos + 1 >= elements.len() {
+        return;
+    }
+    let Element::Text(residual_raw) = elements.remove(residual_pos) else {
+        return;
+    };
+    let residual = residual_raw
+        .trim_matches(['\n', '\r', ' ', '\t'])
+        .to_owned();
+    let tail: Vec<Element<'t>> = elements.drain(residual_pos..).collect();
+    elements.push(Element::Text(Cow::Borrowed("\n")));
+    for (idx, item) in tail.into_iter().enumerate() {
+        if idx > 0 {
+            elements.push(Element::LineBreak);
+        }
+        match item {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                let children: Vec<Element<'t>> = container.into();
+                elements.extend(children);
+            }
+            other => elements.push(other),
+        }
+    }
+    // REFCORR272 (#753): do not emit a spurious <br /> before [[/cell]][[/row]]
+    // when the trailing content ends with a sibling nested table.
+    if matches!(elements.last(), Some(Element::Table(_))) {
+        elements.push(Element::Text(Cow::Borrowed("\n")));
+    } else {
+        elements.push(Element::LineBreak);
+    }
+    for (idx, line) in residual.split('\n').enumerate() {
+        if idx > 0 {
+            elements.push(Element::LineBreak);
+        }
+        let line = line.trim_end_matches('\r');
+        if !line.is_empty() {
+            elements.push(Element::Text(Cow::Owned(line.to_owned())));
+        }
+    }
+}
+
+/// REFCORR290 (#834) + REFCORR291 (#838): when a nested `[[table]]` inside an
+/// outer cell has stray `[[/cell]]`/`[[/hcell]]` closer(s) before its inner
+/// `[[/row]]`, live Wikidot pairs the enclosing outer cell with the first stray
+/// closer (choosing `<th>` if `[[/hcell]]`), leaves any remaining stray closers
+/// foster-parented before the inner table, and keeps the outer cell's own closer
+/// as trailing literal text inside the outer cell.
+pub(super) fn consume_nested_table_stray_cell_closer<'t>(
+    elements: &mut Vec<Element<'t>>,
+    source: &str,
+    outer_closer_is_header: bool,
+) -> Option<(bool, String)> {
+    let mut foster_idx = None;
+    for idx in 0..elements.len() {
+        if matches!(
+            elements[idx],
+            Element::Partial(PartialElement::WikidotFoster(_))
+        ) && followed_by_table(elements, idx)
+        {
+            foster_idx = Some(idx);
+            break;
+        }
+    }
+    let idx = foster_idx?;
+    let Element::Partial(PartialElement::WikidotFoster(ref mut fostered)) = elements[idx]
+    else {
+        return None;
+    };
+    let stray_is_header = match fostered.first() {
+        Some(Element::Text(text)) => {
+            let trimmed = text.trim_matches(['\n', '\r', ' ', '\t']);
+            if !is_cell_closer(trimmed) {
+                return None;
+            }
+            trimmed.eq_ignore_ascii_case("[[/hcell]]")
+        }
+        _ => return None,
+    };
+    fostered.remove(0);
+    if matches!(fostered.first(), Some(Element::LineBreak)) {
+        fostered.remove(0);
+    }
+    if fostered.is_empty() {
+        elements.remove(idx);
+    }
+    let default_closer = if outer_closer_is_header {
+        "[[/hcell]]"
+    } else {
+        "[[/cell]]"
+    };
+    let outer_closer = last_cell_closer(source)
+        .and_then(|(start, end)| source.get(start..end))
+        .unwrap_or(default_closer)
+        .to_owned();
+    Some((stray_is_header, outer_closer))
+}
+
+pub(super) fn append_nested_table_stray_outer_closer<'t>(
+    elements: &mut Vec<Element<'t>>,
+    outer_closer: String,
+) {
+    let Some(table_idx) = elements
+        .iter()
+        .position(|element| matches!(element, Element::Table(_)))
+    else {
+        return;
+    };
+    let tail: Vec<Element<'t>> = elements.drain(table_idx + 1..).collect();
+    elements.push(Element::Text(Cow::Borrowed("\n")));
+    let has_tail = !tail.is_empty();
+    for item in tail {
+        match item {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                let children: Vec<Element<'t>> = container.into();
+                elements.extend(children);
+            }
+            other => elements.push(other),
+        }
+    }
+    if has_tail {
+        elements.push(Element::LineBreak);
+    }
+    elements.push(Element::Text(Cow::Owned(outer_closer)));
+}
+
+/// REFCORR272 (#754): when a cell's nested failed table ejected a trailing
+/// `[[/cell]][[/row]]` / `[[/hcell]][[/row]]` residual and the same outer row
+/// immediately continues with sibling `[[cell]]`/`[[hcell]]` cells, keep that
+/// sibling cell markup literal inside cell 1 instead of splitting into extra
+/// `<td>`/`<th>` cells.
+pub(super) fn absorb_nested_failed_table_sibling_cells<'t>(
+    full_text: &str,
+    cells: &mut Vec<TableCell<'t>>,
+    cell_spans: &[(usize, usize)],
+    row_source_end: usize,
+) {
+    if cells.len() < 2 || cell_spans.len() != cells.len() {
+        return;
+    }
+    let first_len = cells[0].elements.len();
+    if first_len < 2 {
+        return;
+    }
+    let has_table_and_residual = matches!(
+        (&cells[0].elements[first_len - 2], &cells[0].elements[first_len - 1]),
+        (Element::Table(_), Element::Text(text)) if {
+            let trimmed = text.trim_matches(['\n', '\r', ' ', '\t']);
+            trimmed.eq_ignore_ascii_case("[[/cell]][[/row]]")
+                || trimmed.eq_ignore_ascii_case("[[/hcell]][[/row]]")
+        }
+    );
+    if !has_table_and_residual {
+        return;
+    }
+    let (cell0_start, cell0_end) = cell_spans[0];
+    let (cell1_start, _) = cell_spans[1];
+    let Some(between) = full_text.get(cell0_end..cell1_start) else {
+        return;
+    };
+    if !between.chars().all(char::is_whitespace) {
+        return;
+    }
+    let Some(cell0_slice) = full_text.get(cell0_start..cell0_end) else {
+        return;
+    };
+    let closer_len = if strip_ascii_suffix_ignore_case(cell0_slice, "[[/cell]]").is_some()
+    {
+        9
+    } else if strip_ascii_suffix_ignore_case(cell0_slice, "[[/hcell]]").is_some() {
+        10
+    } else {
+        return;
+    };
+    let sib_start = cell0_end - closer_len;
+    let Some(sib_slice) = full_text.get(sib_start..row_source_end) else {
+        return;
+    };
+    if strip_ascii_suffix_ignore_case(sib_slice, "[[/row]]").is_none() {
+        return;
+    }
+    let leading_newline = matches!(
+        &cells[0].elements[first_len - 1],
+        Element::Text(text) if text.starts_with('\n')
+    );
+    let replacement = if leading_newline {
+        format!("\n{sib_slice}")
+    } else {
+        sib_slice.to_owned()
+    };
+    cells[0].elements[first_len - 1] = Element::Text(Cow::Owned(replacement));
+    cells.drain(1..);
+}
+
+pub(super) fn strip_cell_paragraph_boundaries(elements: &mut Vec<Element<'_>>) {
+    let mut leading_empty = 0;
+    for index in 0..elements.len() {
+        let keep_break_before_align = next_content_is_align(elements, index);
+        let Element::Container(paragraph) = &mut elements[index] else {
+            break;
+        };
+        if paragraph.ctype() != ContainerType::Paragraph {
+            break;
+        }
+        trim_cell_paragraph(paragraph.elements_mut(), keep_break_before_align);
+        if !paragraph.elements().is_empty() {
+            break;
+        }
+        leading_empty += 1;
+    }
+    if leading_empty > 0 {
+        elements.drain(..leading_empty);
+    }
+
+    while let Some(Element::Container(paragraph)) = elements.last_mut() {
+        if paragraph.ctype() != ContainerType::Paragraph {
+            break;
+        }
+        trim_cell_whitespace(paragraph.elements_mut());
+        if !paragraph.elements().is_empty() {
+            break;
+        }
+        elements.pop();
+    }
+}
+
+pub(super) fn next_content_is_align(elements: &[Element<'_>], index: usize) -> bool {
+    elements[index + 1..]
+        .iter()
+        .find(|element| {
+            !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+        })
+        .is_some_and(is_align_block)
+}
+
+pub(super) fn is_align_block(element: &Element<'_>) -> bool {
+    match element {
+        Element::Container(container) => {
+            matches!(container.ctype(), ContainerType::Align(_))
+        }
+        Element::Partial(PartialElement::WikidotBlockOpen(
+            WikidotBlockShell::Align { .. },
+        )) => true,
+        _ => false,
+    }
+}
+
+pub(super) fn trim_cell_paragraph(
+    elements: &mut Vec<Element<'_>>,
+    keep_trailing_break: bool,
+) {
+    let had_trailing_break = elements
+        .iter()
+        .rev()
+        .find(|element| {
+            !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+        })
+        .is_some_and(|element| *element == Element::LineBreak);
+    trim_cell_whitespace(elements);
+    if keep_trailing_break
+        && had_trailing_break
+        && !elements.is_empty()
+        && !matches!(elements.last(), Some(Element::LineBreak))
+    {
+        elements.push(Element::LineBreak);
+    }
+}
+
+pub(super) fn trim_cell_whitespace(elements: &mut Vec<Element<'_>>) {
+    let skippable = |element: &Element<'_>| match element {
+        Element::LineBreak => true,
+        Element::Text(text) => text.chars().all(|character| {
+            matches!(character, ' ' | '\t' | '\n' | '\r' | '\0' | '\u{000b}')
+        }),
+        Element::Delayed(delayed) => delayed.is_suppression_seam(),
+        _ => false,
+    };
+    let start = elements
+        .iter()
+        .position(|element| !skippable(element))
+        .unwrap_or(elements.len());
+    let end = elements
+        .iter()
+        .rposition(|element| !skippable(element))
+        .map_or(start, |index| index + 1);
+
+    elements.truncate(end);
+    if start > 0 {
+        elements.drain(..start);
+    }
+}
+
+pub(super) fn unwrap_single_cell_paragraph(elements: &mut Vec<Element<'_>>) {
+    let [Element::Container(paragraph)] = elements.as_slice() else {
+        return;
+    };
+    if paragraph.ctype() != ContainerType::Paragraph
+        || paragraph
+            .elements()
+            .iter()
+            .any(|element| matches!(element, Element::Html { .. }))
+    {
+        return;
+    }
+
+    let Some(Element::Container(paragraph)) = elements.pop() else {
+        unreachable!("matched one paragraph container");
+    };
+    *elements = paragraph.into();
+}
+
+pub(super) fn is_centered_paragraph(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    container.ctype() == ContainerType::Paragraph
+        && container
+            .attributes()
+            .get()
+            .get("style")
+            .is_some_and(|style| style.as_ref() == "text-align: center;")
+}
+
+pub(super) fn unwrap_cell_paragraph_before_centered(elements: &mut Vec<Element<'_>>) {
+    if elements.len() < 2 || !is_centered_paragraph(&elements[1]) {
+        return;
+    }
+    let Element::Container(paragraph) = &elements[0] else {
+        return;
+    };
+    if paragraph.ctype() != ContainerType::Paragraph
+        || !paragraph.attributes().get().is_empty()
+        || paragraph
+            .elements()
+            .iter()
+            .any(|element| matches!(element, Element::Html { .. }))
+    {
+        return;
+    }
+    let Element::Container(paragraph) = elements.remove(0) else {
+        unreachable!("checked leading paragraph container");
+    };
+    let mut unwrapped: Vec<Element<'_>> = paragraph.into();
+    unwrapped.push(text!("\n"));
+    elements.splice(0..0, unwrapped);
+}
+
+/// Whether the pre-trim cell body starts with a paragraph ending in a line
+/// break that a dissolved (all-empty) explicit list directly follows: the
+/// stack kept that paragraph wrapped (body gathers suppress the toplevel
+/// dissolved pre-candidate) and the dissolve break sits beside it. A
+/// blank-line separation leaves the paragraph ending without the break,
+/// which stays wrapped to match live.
+pub(super) fn cell_starts_with_dissolved_pre(elements: &[Element<'_>]) -> bool {
+    let Some(Element::Container(paragraph)) = elements.first() else {
+        return false;
+    };
+    if paragraph.ctype() != ContainerType::Paragraph {
+        return false;
+    }
+    let ends_with_break = paragraph
+        .elements()
+        .iter()
+        .rev()
+        .find(|element| {
+            !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+        })
+        .is_some_and(|element| *element == Element::LineBreak);
+    ends_with_break
+        && matches!(
+            elements.get(1),
+            Some(Element::LineBreak) | Some(Element::Text(_))
+        )
+}
+
+/// Whether the pre-trim cell body starts with the break an all-empty
+/// explicit list dissolved to, followed by content (live keeps it in a
+/// cell; the cell trims would otherwise drop it).
+pub(super) fn cell_starts_with_dissolved_leading(elements: &[Element<'_>]) -> bool {
+    elements.first() == Some(&Element::LineBreak)
+        && matches!(elements.get(1), Some(Element::Text(_)))
+}
+
+/// Live keeps the text before a dissolved explicit list in an advanced
+/// cell bare like the text before a formed list (`x<br>`, or `x<br>y`
+/// when content follows). The stack leaves it wrapped, so unwrap the
+/// head paragraph and restore the single break the dissolve stands for.
+pub(super) fn unwrap_cell_paragraph_before_dissolved_break(
+    elements: &mut Vec<Element<'_>>,
+) {
+    let Some(Element::Container(paragraph)) = elements.first() else {
+        return;
+    };
+    if paragraph.ctype() != ContainerType::Paragraph {
+        return;
+    }
+    let Element::Container(paragraph) = elements.remove(0) else {
+        unreachable!("matched paragraph container");
+    };
+    let contents: Vec<Element<'_>> = paragraph.into();
+    let at = contents.len();
+    elements.splice(0..0, contents);
+    elements.insert(at, Element::LineBreak);
+}

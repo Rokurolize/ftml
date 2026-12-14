@@ -21,57 +21,86 @@
 use super::*;
 use crate::parsing::wikidot_scan::SourceCursor;
 
-pub(super) struct WikidotExplicitListScoredGuard;
+pub(super) struct WikidotExplicitListScoredGuard<'t>(
+    std::rc::Rc<crate::parsing::parser::ParserShared<'t>>,
+);
 
-impl WikidotExplicitListScoredGuard {
-    pub(super) fn push(scored: bool) -> Self {
-        crate::parsing::rule::impls::table::push_wikidot_explicit_list_scored(scored);
-        Self
+impl<'t> WikidotExplicitListScoredGuard<'t> {
+    pub(super) fn push(parser: &Parser<'_, 't>, scored: bool) -> Self {
+        crate::parsing::rule::impls::table::push_wikidot_explicit_list_scored(
+            parser, scored,
+        );
+        Self(std::rc::Rc::clone(&parser.shared))
     }
 }
 
-impl Drop for WikidotExplicitListScoredGuard {
+impl Drop for WikidotExplicitListScoredGuard<'_> {
     fn drop(&mut self) {
-        crate::parsing::rule::impls::table::pop_wikidot_explicit_list_scored();
+        crate::parsing::rule::impls::table::pop_wikidot_explicit_list_scored(&self.0);
     }
 }
 
-pub(super) fn wikidot_current_explicit_list_is_scored() -> bool {
-    crate::parsing::rule::impls::table::wikidot_current_explicit_list_is_scored()
+pub(super) fn wikidot_current_explicit_list_is_scored(parser: &Parser<'_, '_>) -> bool {
+    crate::parsing::rule::impls::table::wikidot_current_explicit_list_is_scored(parser)
 }
 
-pub(super) struct WikidotExplicitListUpperGuard;
+pub(super) struct WikidotExplicitListUpperGuard<'t>(
+    std::rc::Rc<crate::parsing::parser::ParserShared<'t>>,
+);
 
-impl WikidotExplicitListUpperGuard {
-    pub(super) fn push(upper: bool) -> Self {
-        WIKIDOT_EXPLICIT_LIST_UPPER_STACK.with(|stack| stack.borrow_mut().push(upper));
-        Self
+impl<'t> WikidotExplicitListUpperGuard<'t> {
+    pub(super) fn push(parser: &Parser<'_, 't>, upper: bool) -> Self {
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .wikidot_explicit_list_upper_stack
+            .push(upper);
+        Self(std::rc::Rc::clone(&parser.shared))
     }
 }
 
-impl Drop for WikidotExplicitListUpperGuard {
+impl Drop for WikidotExplicitListUpperGuard<'_> {
     fn drop(&mut self) {
-        WIKIDOT_EXPLICIT_LIST_UPPER_STACK.with(|stack| {
-            stack.borrow_mut().pop();
-        });
+        self.0
+            .store
+            .cursor
+            .borrow_mut()
+            .wikidot_explicit_list_upper_stack
+            .pop();
     }
 }
 
-pub(super) fn wikidot_current_explicit_list_is_upper() -> bool {
-    WIKIDOT_EXPLICIT_LIST_UPPER_STACK
-        .with(|stack| stack.borrow().last().copied().unwrap_or(false))
+pub(super) fn wikidot_current_explicit_list_is_upper(parser: &Parser<'_, '_>) -> bool {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_explicit_list_upper_stack
+        .last()
+        .copied()
+        .unwrap_or(false)
 }
 
-pub(super) fn wikidot_any_enclosing_explicit_list_is_upper() -> bool {
-    WIKIDOT_EXPLICIT_LIST_UPPER_STACK
-        .with(|stack| stack.borrow().iter().any(|&upper| upper))
+pub(super) fn wikidot_any_enclosing_explicit_list_is_upper(
+    parser: &Parser<'_, '_>,
+) -> bool {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_explicit_list_upper_stack
+        .iter()
+        .any(|&upper| upper)
 }
 
-pub(super) fn wikidot_enclosing_explicit_list_is_upper() -> bool {
-    WIKIDOT_EXPLICIT_LIST_UPPER_STACK.with(|stack| {
-        let stack = stack.borrow();
-        stack.len() > 1 && stack[..stack.len() - 1].iter().any(|&upper| upper)
-    })
+pub(super) fn wikidot_enclosing_explicit_list_is_upper(parser: &Parser<'_, '_>) -> bool {
+    let cursor = parser.shared.store.cursor.borrow();
+    let stack = &cursor.wikidot_explicit_list_upper_stack;
+    stack.len() > 1 && stack[..stack.len() - 1].iter().any(|&upper| upper)
 }
 
 pub(super) fn wikidot_after_scored_close_has_single_nl_prose(after_list: &str) -> bool {

@@ -20,31 +20,19 @@
 
 use super::*;
 
-#[derive(Clone, Copy)]
-struct WikidotPipeSwallowedListClose {
-    source_len: usize,
-    close_start: usize,
-    close_end: usize,
-}
-
-thread_local! {
-    static WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE: std::cell::Cell<
-        Option<WikidotPipeSwallowedListClose>,
-    > = const { std::cell::Cell::new(None) };
-}
-
 pub(crate) fn set_wikidot_pipe_swallowed_list_close(
+    parser: &Parser<'_, '_>,
     source_len: usize,
     close_start: usize,
     close_end: usize,
 ) {
-    WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE.with(|cell| {
-        cell.set(Some(WikidotPipeSwallowedListClose {
-            source_len,
-            close_start,
-            close_end,
-        }));
-    });
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_pipe_swallowed_list_close
+        .set(Some((source_len, close_start, close_end)));
 }
 
 pub(super) fn consume_wikidot_pipe_swallowed_list_close(
@@ -54,24 +42,43 @@ pub(super) fn consume_wikidot_pipe_swallowed_list_close(
         return Ok(false);
     }
     let source_len = parser.full_text().inner().len();
-    let Some(state) = WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE.with(|cell| cell.get()) else {
+    let Some((saved_len, close_start, close_end)) = parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_pipe_swallowed_list_close
+        .get()
+    else {
         return Ok(false);
     };
-    if state.source_len != source_len {
-        WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE.with(|cell| cell.set(None));
+    if saved_len != source_len {
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .wikidot_pipe_swallowed_list_close
+            .set(None);
         return Ok(false);
     }
-    let matches_here = parser.current().span.start == state.close_start
+    let matches_here = parser.current().span.start == close_start
         || (parser.current().token == Token::LineBreak
             && parser
                 .look_ahead(0)
-                .is_some_and(|tok| tok.span.start == state.close_start));
+                .is_some_and(|tok| tok.span.start == close_start));
     if !matches_here {
         return Ok(false);
     }
-    WIKIDOT_PIPE_SWALLOWED_LIST_CLOSE.with(|cell| cell.set(None));
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_pipe_swallowed_list_close
+        .set(None);
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < state.close_end
+        && parser.current().span.start < close_end
     {
         parser.step()?;
     }

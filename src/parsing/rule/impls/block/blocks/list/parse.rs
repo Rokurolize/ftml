@@ -199,8 +199,8 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         && nested_enclosing_depth > 0
         && nested_is_lowercase
         && (parser.body_end_boundary_accepts("collapsible")
-            || wikidot_in_borrowed_continuation()
-            || wikidot_any_enclosing_explicit_list_is_upper())
+            || wikidot_in_borrowed_continuation(parser)
+            || wikidot_any_enclosing_explicit_list_is_upper(parser))
         && wikidot_remaining_list_closers_ahead(parser) <= nested_enclosing_depth
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -300,10 +300,11 @@ pub(super) fn parse_list_block_impl<'r, 't>(
                         && parser.has_li_close_before_list_close(depth).is_some())
             }));
     let _scored_list_guard =
-        wikidot.then(|| WikidotExplicitListScoredGuard::push(flag_score));
+        wikidot.then(|| WikidotExplicitListScoredGuard::push(parser, flag_score));
     let _upper_list_guard =
-        wikidot.then(|| WikidotExplicitListUpperGuard::push(never_close));
-    let _borrowed_closer_guard = wikidot.then(WikidotBorrowedListCloserGuard::push);
+        wikidot.then(|| WikidotExplicitListUpperGuard::push(parser, never_close));
+    let _borrowed_closer_guard =
+        wikidot.then(|| WikidotBorrowedListCloserGuard::push(parser));
     let prev_never_close_cross =
         never_close.then(|| parser.set_wikidot_li_cross_list_close(true));
     let body = if quote_context_body {
@@ -347,11 +348,11 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         && parser.wikidot_li_pairing_depth() > 1
         && wikidot_stopped_at_enclosing_collapsible_close(parser)
     {
-        wikidot_record_parent_borrowed_list_closer();
+        wikidot_record_parent_borrowed_list_closer(parser);
     }
     let mut borrowed_closer_splits: Vec<usize> = Vec::new();
     if wikidot && !never_close {
-        while wikidot_take_borrowed_list_closer() {
+        while wikidot_take_borrowed_list_closer(parser) {
             let before = parser.current().span.start;
             let segment_result = if quote_context_body {
                 parser.get_body_elements_with_literal_quote_context(
@@ -2441,6 +2442,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         {
             let next_pipe_byte = next_tok.span.start;
             crate::parsing::rule::impls::table::set_wikidot_scored_list_literal_pipe_byte(
+                parser,
                 parser.full_text().inner().len(),
                 next_pipe_byte,
             );
@@ -4476,12 +4478,12 @@ pub(super) fn parse_list_item<'r, 't>(
     if wikidot && (parser.wikidot_li_pairing_depth() > 0 || pending_list_scope) {
         if !parser.wikidot_li_head_paired(opener_start)
             && !wikidot_li_head_paired_ignoring_scored(parser, opener_start)
-            && !(wikidot_enclosing_explicit_list_is_upper()
+            && !(wikidot_enclosing_explicit_list_is_upper(parser)
                 && parser.has_body_end_block(&BLOCK_LI))
         {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
-        if wikidot_current_explicit_list_is_scored()
+        if wikidot_current_explicit_list_is_scored(parser)
             && parser
                 .wikidot_li_body_end_by_head(opener_start)
                 .is_some_and(|li_close| {
@@ -4582,7 +4584,7 @@ pub(super) fn parse_list_item<'r, 't>(
         // BRIEF-TB74 (ledger item 74(e)): the trailing plain run after a
         // blank line merges bare into the item flow when it sits in the
         let remainder = &parser.full_text().inner()[source_end..];
-        let in_scored_list = wikidot_current_explicit_list_is_scored();
+        let in_scored_list = wikidot_current_explicit_list_is_scored(parser);
         let flat_pair_open = parser.wikidot_flat_pair_open_at(body_start);
         let doc_final_follower =
             crate::parsing::rule::impls::line_owner::wikidot_list_follower_kind(
@@ -4600,14 +4602,15 @@ pub(super) fn parse_list_item<'r, 't>(
                     .is_some_and(wikidot_after_scored_close_has_blank_pipe))
                 || (parser.in_footnote()
                     && !flat_pair_open
-                    && (wikidot_current_explicit_list_is_upper()
+                    && (wikidot_current_explicit_list_is_upper(parser)
                         || wikidot_remainder_after_list_close(remainder)
                             .is_some_and(wikidot_after_list_close_is_footnote_end)));
         let need_chunk_doc_final = (!enclosing_block || doc_final_follower)
             || (!flat_pair_open && !parser.wikidot_li_collect_inside_item());
         let chunk_is_doc_final = need_chunk_doc_final
             && (wikidot_li_last_run_is_doc_final(remainder, in_scored_list)
-                || (parser.in_footnote() && wikidot_current_explicit_list_is_upper()));
+                || (parser.in_footnote()
+                    && wikidot_current_explicit_list_is_upper(parser)));
         let last_run_is_doc_final =
             (!enclosing_block || doc_final_follower) && chunk_is_doc_final;
         // A nested item's chunk ends at its own enclosing list close:
@@ -4656,7 +4659,7 @@ pub(super) fn parse_list_item<'r, 't>(
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_scored_span_body()
                     || parser.in_wikidot_size_body()
-                    || (!wikidot_current_explicit_list_is_upper()
+                    || (!wikidot_current_explicit_list_is_upper(parser)
                         && wikidot_li_has_trailing_blank_line_content(
                             remainder,
                             in_scored_list,
@@ -4681,7 +4684,7 @@ pub(super) fn parse_list_item<'r, 't>(
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_scored_span_body()
                     || parser.in_wikidot_size_body()
-                    || (!wikidot_current_explicit_list_is_upper()
+                    || (!wikidot_current_explicit_list_is_upper(parser)
                         && wikidot_li_has_trailing_blank_line_content(
                             remainder,
                             in_scored_list,
@@ -4723,7 +4726,7 @@ pub(super) fn parse_list_item<'r, 't>(
             &mut elements,
             !terminated_at_cross_close,
             source,
-            wikidot_current_explicit_list_is_scored(),
+            wikidot_current_explicit_list_is_scored(parser),
         );
         // NL81 (E, all-linebreaks-body): no content survived inside the
         // shadowed region — the region-end break goes before any content
@@ -4780,7 +4783,13 @@ pub(super) fn parse_list_item<'r, 't>(
             matches!(element, Element::Partial(PartialElement::ListItem(_)))
         }) {
             let (flattened_scored, _flattened_blank_before, flattened_blank_after) =
-                WIKIDOT_FLATTENED_UPPER_META.replace((false, false, false));
+                parser
+                    .shared
+                    .store
+                    .cursor
+                    .borrow()
+                    .wikidot_flattened_upper_meta
+                    .replace((false, false, false));
             let drop_lead_break = in_scored_list || flattened_scored;
             let mut result = Vec::new();
             let mut current = Vec::new();
@@ -6909,7 +6918,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
             parser.take_wikidot_li_shadowed_div_region_at(body_start, source_end);
         // BRIEF-TB74 (ledger item 74(e)): see the explicit-item call site.
         let remainder = &parser.full_text().inner()[source_end..];
-        let in_scored_list = wikidot_current_explicit_list_is_scored();
+        let in_scored_list = wikidot_current_explicit_list_is_scored(parser);
         let chunk_is_doc_final = !enclosing_block
             && wikidot_li_last_run_is_doc_final(remainder, in_scored_list);
         let last_run_is_doc_final = chunk_is_doc_final;

@@ -74,54 +74,65 @@ pub(super) fn wikidot_remainder_starts_with_loose_li_tail(remainder: &str) -> bo
         || lower.starts_with("[[li\r"))
 }
 
-pub(super) struct WikidotBorrowedListCloserGuard;
+pub(super) struct WikidotBorrowedListCloserGuard<'t>(
+    std::rc::Rc<crate::parsing::parser::ParserShared<'t>>,
+);
 
-impl WikidotBorrowedListCloserGuard {
-    pub(super) fn push() -> Self {
-        WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| stack.borrow_mut().push((0, false)));
-        Self
+impl<'t> WikidotBorrowedListCloserGuard<'t> {
+    pub(super) fn push(parser: &Parser<'_, 't>) -> Self {
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .wikidot_borrowed_list_closers
+            .push((0, false));
+        Self(std::rc::Rc::clone(&parser.shared))
     }
 }
 
-impl Drop for WikidotBorrowedListCloserGuard {
+impl Drop for WikidotBorrowedListCloserGuard<'_> {
     fn drop(&mut self) {
-        WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| {
-            stack.borrow_mut().pop();
-        });
+        self.0
+            .store
+            .cursor
+            .borrow_mut()
+            .wikidot_borrowed_list_closers
+            .pop();
     }
 }
 
-pub(super) fn wikidot_record_parent_borrowed_list_closer() {
-    WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| {
-        let mut stack = stack.borrow_mut();
-        let len = stack.len();
-        if len >= 2 {
-            stack[len - 2].0 += 1;
-        }
-    });
+pub(super) fn wikidot_record_parent_borrowed_list_closer(parser: &Parser<'_, '_>) {
+    let mut cursor = parser.shared.store.cursor.borrow_mut();
+    let stack = &mut cursor.wikidot_borrowed_list_closers;
+    let len = stack.len();
+    if len >= 2 {
+        stack[len - 2].0 += 1;
+    }
 }
 
-pub(super) fn wikidot_take_borrowed_list_closer() -> bool {
-    WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| {
-        let mut stack = stack.borrow_mut();
-        if let Some((count, in_continuation)) = stack.last_mut()
-            && *count > 0
-        {
-            *count -= 1;
-            *in_continuation = true;
-            return true;
-        }
-        false
-    })
+pub(super) fn wikidot_take_borrowed_list_closer(parser: &Parser<'_, '_>) -> bool {
+    let mut cursor = parser.shared.store.cursor.borrow_mut();
+    if let Some((count, in_continuation)) =
+        cursor.wikidot_borrowed_list_closers.last_mut()
+        && *count > 0
+    {
+        *count -= 1;
+        *in_continuation = true;
+        return true;
+    }
+    false
 }
 
-pub(super) fn wikidot_in_borrowed_continuation() -> bool {
-    WIKIDOT_BORROWED_LIST_CLOSERS.with(|stack| {
-        stack
-            .borrow()
-            .iter()
-            .any(|&(_, in_continuation)| in_continuation)
-    })
+pub(super) fn wikidot_in_borrowed_continuation(parser: &Parser<'_, '_>) -> bool {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_borrowed_list_closers
+        .iter()
+        .any(|&(_, in_continuation)| in_continuation)
 }
 
 pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
@@ -1647,7 +1658,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
     errors: &mut Vec<ParseError>,
 ) -> Result<Option<ParseResult<'r, 't, Elements<'t>>>, ParseError> {
     if parser.wikidot_li_collect_inside_item()
-        || (nested && wikidot_enclosing_explicit_list_is_upper())
+        || (nested && wikidot_enclosing_explicit_list_is_upper(parser))
     {
         if parser.wikidot_li_collect_inside_item() {
             let full = parser.full_text().inner();
@@ -1670,13 +1681,21 @@ pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
                 });
             let had_blank_after_close =
                 wikidot_blank_after_position(full, parser.current().span.start);
-            WIKIDOT_FLATTENED_UPPER_META.set((
-                flag_score,
-                had_blank_before_close,
-                had_blank_after_close,
-            ));
+            parser
+                .shared
+                .store
+                .cursor
+                .borrow()
+                .wikidot_flattened_upper_meta
+                .set((flag_score, had_blank_before_close, had_blank_after_close));
         } else {
-            WIKIDOT_UPPER_LAST_ABSORBED_SCORED.set(flag_score);
+            parser
+                .shared
+                .store
+                .cursor
+                .borrow()
+                .wikidot_upper_last_absorbed_scored
+                .set(flag_score);
         }
         strip_newlines(elements);
         if outcome.fused_close {
@@ -1826,7 +1845,13 @@ pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
             }
             parser.set_wikidot_li_pairing_depth(saved_depth);
         }
-        WIKIDOT_UPPER_LAST_ABSORBED_SCORED.set(false);
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .wikidot_upper_last_absorbed_scored
+            .set(false);
         while !close_upper_as_sibling
             && !outcome.close_upper_in_cell_blank
             && !close_upper_before_container
@@ -1905,7 +1930,13 @@ pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
                 break;
             }
         }
-        outcome.absorbed_scored = WIKIDOT_UPPER_LAST_ABSORBED_SCORED.replace(false);
+        outcome.absorbed_scored = parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .wikidot_upper_last_absorbed_scored
+            .replace(false);
         if !outcome.had_tail
             && let Some(last_item_idx) = elements.iter().rposition(|element| {
                 matches!(element, Element::Partial(PartialElement::ListItem(_)))

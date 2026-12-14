@@ -59,7 +59,8 @@ impl<'r, 't> Parser<'r, 't> {
             confined: self.in_wikidot_single_line_content() && !crosses_later_list_line,
             footnote_case_exact: self.settings().layout.legacy(),
         };
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow_mut()
             .body_end_boundaries
@@ -67,7 +68,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn pop_body_end_boundary(&mut self) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow_mut()
             .body_end_boundaries
@@ -75,7 +77,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn body_end_boundary_fingerprint(&self) -> u64 {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         let mix = |boundary: &BodyEndBoundary| -> u64 {
             let mut value = (boundary.accepts_names.as_ptr() as usize as u64)
                 .wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -112,15 +114,12 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn body_end_boundary_depth(&self) -> usize {
-        self.shared_parse_store
-            .cursor
-            .borrow()
-            .body_end_boundaries
-            .len()
+        self.shared.store.cursor.borrow().body_end_boundaries.len()
     }
 
     pub(crate) fn body_end_boundaries_is_empty(&self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .body_end_boundaries
@@ -128,7 +127,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_li_inside_item_body(&self) -> bool {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         for boundary in cache.body_end_boundaries.iter().rev() {
             if boundary.confined {
                 continue;
@@ -156,7 +155,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// `collapsible/in-list-content-paragraph-heading-footnote` shows a
     /// heading under a footnote in an item stays un-doubled.
     pub(crate) fn wikidot_top_boundary_is_li(&self) -> bool {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         for boundary in cache.body_end_boundaries.iter().rev() {
             if boundary.confined {
                 continue;
@@ -170,7 +169,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn body_end_boundary_names(&self) -> Vec<&'static str> {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         let mut names = Vec::new();
         for boundary in &cache.body_end_boundaries {
             names.extend_from_slice(boundary.accepts_names);
@@ -179,7 +178,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn body_end_boundary_accepts(&self, name: &str) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .body_end_boundaries
@@ -195,7 +195,8 @@ impl<'r, 't> Parser<'r, 't> {
     /// L85: whether the innermost body boundary accepts div/collapsible.
     /// Confines implicit-list parsing to genuine div/collapsible bodies.
     pub(crate) fn wikidot_top_boundary_is_div_or_collapsible(&self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .body_end_boundaries
@@ -212,7 +213,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// L85: whether a non-top (ancestor) body boundary accepts `name`.
     /// Used to confine explicit-list cross stops to genuinely outer opens.
     pub(crate) fn wikidot_ancestor_boundary_accepts(&self, name: &str) -> bool {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         let Some((_, ancestors)) = cache.body_end_boundaries.split_last() else {
             return false;
         };
@@ -226,7 +227,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_table_wrapped_by_flat_block(&self) -> bool {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         let Some((_, ancestors)) = cache.body_end_boundaries.split_last() else {
             return false;
         };
@@ -263,7 +264,7 @@ impl<'r, 't> Parser<'r, 't> {
         if !bare.eq_ignore_ascii_case("cell") && !bare.eq_ignore_ascii_case("hcell") {
             return false;
         }
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         let Some((_, ancestors)) = cache.body_end_boundaries.split_last() else {
             return false;
         };
@@ -302,7 +303,7 @@ impl<'r, 't> Parser<'r, 't> {
         if !bare.eq_ignore_ascii_case("cell") && !bare.eq_ignore_ascii_case("hcell") {
             return false;
         }
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         for boundary in cache.body_end_boundaries.iter().rev() {
             if boundary
                 .accepts_names
@@ -398,7 +399,7 @@ impl<'r, 't> Parser<'r, 't> {
                 wikidot_footnote_yields_enclosing_closer(self, start, name)
             });
         let accepted = footnote_enclosing || {
-            let cache = self.shared_parse_store.cursor.borrow();
+            let cache = self.shared.store.cursor.borrow();
             let boundaries = footnote_shadowed_boundaries(considered_boundaries(
                 &cache.body_end_boundaries,
                 ancestors_only,
@@ -433,7 +434,7 @@ impl<'r, 't> Parser<'r, 't> {
         }
 
         let ahead = self.full_text().inner().get(start..).unwrap_or("");
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         let boundaries = footnote_shadowed_boundaries(considered_boundaries(
             &cache.body_end_boundaries,
             ancestors_only,
@@ -456,7 +457,7 @@ impl<'r, 't> Parser<'r, 't> {
         ancestors_only: bool,
         hard_only: bool,
     ) -> bool {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         considered_boundaries(&cache.body_end_boundaries, ancestors_only)
             .iter()
             .any(|boundary| boundary_qualifies(boundary, hard_only))

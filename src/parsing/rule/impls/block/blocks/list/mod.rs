@@ -161,17 +161,3 @@ fn parse_list_block<'r, 't>(
     parser.set_wikidot_li_pairing_depth(depth);
     result
 }
-
-thread_local! {
-    static WIKIDOT_EXPLICIT_LIST_UPPER_STACK: std::cell::RefCell<Vec<bool>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    static WIKIDOT_UPPER_LAST_ABSORBED_SCORED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-    static WIKIDOT_FLATTENED_UPPER_META: std::cell::Cell<(bool, bool, bool)> =
-        const { std::cell::Cell::new((false, false, false)) };
-}
-
-thread_local! {
-    static WIKIDOT_BORROWED_LIST_CLOSERS: std::cell::RefCell<Vec<(usize, bool)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}

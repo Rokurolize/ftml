@@ -125,6 +125,10 @@ path = "tests/integration.rs"
 name = "wikidot_wave36_div_tabview_embed_headings"
 path = "tests/wikidot_wave36_div_tabview_embed_headings.rs"
 
+[[test]]
+name = "parity"
+path = "tests/parity.rs"
+
 [[bench]]
 name = "performance"
 harness = false

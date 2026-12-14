@@ -3454,6 +3454,15 @@ where
     {
         elements.push(Element::Text(Cow::Borrowed("")));
     }
+    if parser.settings().layout.legacy()
+        && flag_score
+        && let Some(outer_attrs) = wikidot_enclosing_unscored_anchor_before_scored_div(
+            parser.full_text().inner(),
+            opener_start,
+        )
+    {
+        wikidot_hoist_scored_div_outer_anchor_space(&mut elements, outer_attrs);
+    }
     if parser.settings().layout.legacy() && flag_score {
         if parser.native_blockquote_depth().is_some()
             && !fused_close
@@ -3542,6 +3551,15 @@ where
     } else {
         None
     };
+    let unwrap_deflist_div = parser.settings().layout.legacy()
+        && !flag_score
+        && !fused_close
+        && hoisted.is_none()
+        && attributes.get().is_empty()
+        && wikidot_preceded_by_backslash_continued_deflist(
+            parser.full_text().inner(),
+            opener_start,
+        );
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {
@@ -3561,7 +3579,7 @@ where
         output.extend(row_suffix);
         return ok!(false; output, errors);
     }
-    if parser.take_wikidot_crossed_list_break_sentinel()? {
+    let mut result = if parser.take_wikidot_crossed_list_break_sentinel()? {
         if parser.settings().layout.legacy()
             && !flag_score
             && !fused_close
@@ -3728,7 +3746,37 @@ where
         ok!(false; output, errors)
     } else {
         ok!(element, errors)
+    };
+    if unwrap_deflist_div && let Ok(ref mut out) = result {
+        match std::mem::replace(&mut out.item, Elements::None) {
+            Elements::Single(Element::Container(mut c))
+                if c.ctype() == ContainerType::Div =>
+            {
+                let inner = std::mem::take(c.elements_mut());
+                out.item = Elements::Multiple(inner);
+                out.paragraph_safe = false;
+            }
+            Elements::Multiple(mut items)
+                if matches!(
+                    items.first(),
+                    Some(Element::Container(c)) if c.ctype() == ContainerType::Div
+                ) =>
+            {
+                if let Element::Container(mut c) = items.remove(0) {
+                    let mut inner = std::mem::take(c.elements_mut());
+                    inner.append(&mut items);
+                    out.item = Elements::Multiple(inner);
+                } else {
+                    out.item = Elements::Multiple(items);
+                }
+                out.paragraph_safe = false;
+            }
+            other => {
+                out.item = other;
+            }
+        }
     }
+    result
 }
 
 #[inline(never)]
@@ -6064,6 +6112,240 @@ mod tests {
     }
 }
 
+#[inline(never)]
+fn wikidot_enclosing_unscored_anchor_before_scored_div<'t>(
+    source: &'t str,
+    opener_start: usize,
+) -> Option<AttributeMap<'t>> {
+    let bytes = source.as_bytes();
+    let mut pos = 0usize;
+    let mut stack: Vec<(usize, usize, bool)> = Vec::new();
+    while pos < opener_start {
+        if bytes[pos] == b'[' && bytes.get(pos + 1) == Some(&b'[') {
+            let rest = &source[pos + 2..];
+            if let Some(after_slash) = rest.strip_prefix('/') {
+                if let Some(close_rel) = after_slash.find("]]") {
+                    let name = after_slash[..close_rel].trim();
+                    if name.eq_ignore_ascii_case("a")
+                        || name.eq_ignore_ascii_case("anchor")
+                    {
+                        stack.pop();
+                    }
+                    pos += 3 + close_rel + 2;
+                    continue;
+                }
+            } else if rest
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.eq_ignore_ascii_case(&b'a'))
+            {
+                let scored = rest.as_bytes().get(1) == Some(&b'_');
+                let after_flag = if scored { 2 } else { 1 };
+                let valid = rest.as_bytes().get(after_flag..after_flag + 2)
+                    == Some(b"]]".as_slice())
+                    || rest
+                        .as_bytes()
+                        .get(after_flag)
+                        .is_some_and(|b| b.is_ascii_whitespace());
+                if valid && let Some(end_rel) = rest[after_flag..].find("]]") {
+                    let end = pos + 2 + after_flag + end_rel + 2;
+                    if end <= opener_start {
+                        stack.push((pos, end, scored));
+                        pos = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        pos += 1;
+    }
+    if stack.len() != 1 {
+        return None;
+    }
+    let (outer_start, outer_end, outer_scored) = stack[0];
+    if outer_scored {
+        return None;
+    }
+    let before_outer = source[..outer_start].trim_matches([' ', '\t', '\r', '\n']);
+    if !before_outer.is_empty() {
+        return None;
+    }
+    let between = &source[outer_end..opener_start];
+    if !between.starts_with('\n') || between.contains("\n\n") || between.contains("[[") {
+        return None;
+    }
+    let head = source[outer_start + 2..outer_end - 2].trim();
+    let rest = head
+        .strip_prefix('a')
+        .or_else(|| head.strip_prefix('A'))?
+        .trim_start();
+    let mut attrs = AttributeMap::new();
+    let mut cur = rest;
+    while !cur.is_empty() {
+        cur = cur.trim_start();
+        let Some(eq) = cur.find('=') else {
+            break;
+        };
+        let key = cur[..eq].trim();
+        cur = cur[eq + 1..].trim_start();
+        let (val, next) = if let Some(after_q) = cur.strip_prefix('"') {
+            let Some(end_q) = after_q.find('"') else {
+                break;
+            };
+            (&after_q[..end_q], &after_q[end_q + 1..])
+        } else if let Some(after_q) = cur.strip_prefix('\'') {
+            let Some(end_q) = after_q.find('\'') else {
+                break;
+            };
+            (&after_q[..end_q], &after_q[end_q + 1..])
+        } else {
+            let end_v = cur.find(char::is_whitespace).unwrap_or(cur.len());
+            (&cur[..end_v], &cur[end_v..])
+        };
+        if !key.is_empty() {
+            attrs.insert(key, Cow::Borrowed(val));
+        }
+        cur = next;
+    }
+    if attrs.get().is_empty() {
+        return None;
+    }
+    Some(attrs)
+}
+
+#[inline(never)]
+fn wikidot_pop_trailing_hws_past_nl<'t>(
+    elements: &mut Vec<Element<'t>>,
+) -> Option<String> {
+    let mut saved_nl = Vec::new();
+    while matches!(elements.last(), Some(Element::Text(t)) if t.as_ref() == "\n") {
+        saved_nl.push(elements.pop().unwrap());
+    }
+    let mut ws = String::new();
+    while let Some(last) = elements.last_mut() {
+        let Element::Text(text) = last else {
+            break;
+        };
+        let trimmed_len = text.trim_end_matches([' ', '\t']).len();
+        if trimmed_len == text.len() {
+            break;
+        }
+        let suffix = &text[trimmed_len..];
+        ws.insert_str(0, suffix);
+        if trimmed_len == 0 {
+            elements.pop();
+        } else {
+            *text = Cow::Owned(text[..trimmed_len].to_string());
+            break;
+        }
+    }
+    if ws.is_empty() || elements.is_empty() {
+        if !ws.is_empty() {
+            elements.push(Element::Text(Cow::Owned(ws)));
+        }
+        elements.extend(saved_nl.into_iter().rev());
+        None
+    } else {
+        Some(ws)
+    }
+}
+
+#[inline(never)]
+fn wikidot_hoist_scored_div_outer_anchor_space<'t>(
+    elements: &mut Vec<Element<'t>>,
+    outer_attrs: AttributeMap<'t>,
+) {
+    let Some(first_anchor_idx) = elements.iter().position(|el| {
+        matches!(
+            el,
+            Element::Anchor { .. }
+                | Element::Partial(PartialElement::InlineAnchorOpen(..))
+        )
+    }) else {
+        return;
+    };
+    if first_anchor_idx == 0 {
+        return;
+    }
+    let mut prefix: Vec<Element<'t>> = elements.drain(..first_anchor_idx).collect();
+    let mut inserted_dup = false;
+    if let Some(ws) = wikidot_pop_trailing_hws_past_nl(&mut prefix) {
+        let close_outer = Element::Partial(PartialElement::InlineAnchorClose(cow!("")));
+        let reopen_outer =
+            Element::Partial(PartialElement::InlineAnchorOpen(outer_attrs, None));
+        let close_dup = Element::Partial(PartialElement::InlineAnchorClose(cow!("")));
+        prefix.push(close_outer);
+        prefix.push(reopen_outer);
+        prefix.push(close_dup);
+        prefix.push(Element::Text(Cow::Owned(ws)));
+        inserted_dup = true;
+    }
+    let anchor_region_start = prefix.len();
+    prefix.append(elements);
+    *elements = prefix;
+    if !inserted_dup {
+        return;
+    }
+
+    // Hoist trailing horizontal space before nested InlineAnchorOpen and drop
+    // synthetic `Text("\n")` tokens injected around partial anchor markers.
+    let mut out: Vec<Element<'t>> = elements.drain(..anchor_region_start).collect();
+    let mut open_depth = 0usize;
+    let mut promoted_closes = 0usize;
+    for el in elements.drain(..) {
+        match &el {
+            Element::Text(t) if t.as_ref() == "\n" => continue,
+            Element::Partial(PartialElement::InlineAnchorOpen(..)) => {
+                if open_depth > 0
+                    && let Some(ws) = wikidot_pop_trailing_hws_past_nl(&mut out)
+                {
+                    out.push(Element::Partial(PartialElement::InlineAnchorClose(cow!(
+                        ""
+                    ))));
+                    out.push(Element::Text(Cow::Owned(ws)));
+                    promoted_closes += 1;
+                }
+                open_depth += 1;
+                out.push(el);
+            }
+            Element::Partial(PartialElement::InlineAnchorClose(_)) => {
+                if open_depth > 0 {
+                    open_depth -= 1;
+                    if promoted_closes > 0 {
+                        promoted_closes -= 1;
+                        continue;
+                    }
+                }
+                out.push(el);
+            }
+            _ => out.push(el),
+        }
+    }
+    *elements = out;
+}
+
+#[inline(never)]
+fn wikidot_preceded_by_backslash_continued_deflist(
+    source: &str,
+    opener_start: usize,
+) -> bool {
+    let Some(prefix) = source.get(..opener_start) else {
+        return false;
+    };
+    let Some(without_nl) = prefix.strip_suffix('\n') else {
+        return false;
+    };
+    let without_cr = without_nl.strip_suffix('\r').unwrap_or(without_nl);
+    let Some(before_bs) = without_cr.strip_suffix('\\') else {
+        return false;
+    };
+    let line = before_bs.rsplit('\n').next().unwrap_or(before_bs);
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    trimmed
+        .strip_prefix(": ")
+        .is_some_and(|rest| rest.contains(" : "))
+}
+
 #[cfg(test)]
 mod refcorr137_i244_html_tests {
     use crate::data::PageInfo;
@@ -6679,5 +6961,47 @@ W9-COMBO hidden text
             breached_plain,
             "<div>* a\n<ul>\n<li>b</li>\n</ul></div><ul>\n<li>c</li>\n</ul><ol>\n<li>d</li>\n</ol><ul>\n<li>e</li>\n</ul><p>foo</p>"
         );
+    }
+
+    #[test]
+    fn wikidot_scored_div_inside_unscored_anchor_hoists_space() {
+        let rc325_15 = render_wikidot(
+            "[[a href=\"#a0\"]]\n[[div_ class=\"u1\"]]\n|| [[a_ href=\"#k\"]]sa[[/a]] || {{mono}} ||\n[[/div]]\n[[/a]]",
+        );
+        assert_eq!(
+            rc325_15,
+            "<p><a href=\"#a0\"></a></p><div class=\"u1\"><a href=\"#a0\">||</a><a href=\"#a0\"></a><a href=\"#k\">sa</a> || <tt>mono</tt> ||</div>"
+        );
+
+        let rc325_16 = render_wikidot(
+            "[[a href=\"#a0\"]]\n[[div_ class=\"u1\"]]\nfoo [[a_ href=\"#k\"]]sa[[/a]] bar\n[[/div]]\n[[/a]]",
+        );
+        assert_eq!(
+            rc325_16,
+            "<p><a href=\"#a0\"></a></p><div class=\"u1\"><a href=\"#a0\">foo</a><a href=\"#a0\"></a><a href=\"#k\">sa</a> bar</div>"
+        );
+
+        let rc326_07 = render_wikidot(
+            "[[a href=\"#a0\"]]\n[[div_ class=\"u1\"]]\n|| [[a href=\"#k1\"]]k1 [[a_ href=\"#k2\"]]k2[[/a]][[/a]] || b ||\n[[/div]]\n[[/a]]",
+        );
+        assert_eq!(
+            rc326_07,
+            "<p><a href=\"#a0\"></a></p><div class=\"u1\"><a href=\"#a0\">||</a><a href=\"#a0\"></a> <a href=\"#k1\">k1</a> <a href=\"#k2\">k2</a> || b ||</div>"
+        );
+    }
+
+    #[test]
+    fn wikidot_deflist_backslash_unwraps_plain_div() {
+        let plain = render_wikidot(": a : b\\\n[[div]]\n* x\n[[/div]]");
+        assert_eq!(
+            plain,
+            "<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n<ul>\n<li>x</li>\n</ul>"
+        );
+
+        let attributed = render_wikidot(": a : b\\\n[[div class=\"c\"]]\n* x\n[[/div]]");
+        assert!(attributed.contains("<div class=\"c\">"));
+
+        let scored = render_wikidot(": a : b\\\n[[div_]]\n* x\n[[/div]]");
+        assert!(scored.contains("<div>"));
     }
 }

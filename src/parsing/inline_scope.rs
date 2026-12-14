@@ -12645,6 +12645,182 @@ fn frame_uses_root_tail_assembly(element: &Element<'_>) -> bool {
     )
 }
 
+#[inline(never)]
+fn is_empty_wikidot_anchor(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::Anchor { elements, .. }
+            if elements.iter().all(|item| {
+                matches!(
+                    item,
+                    Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                )
+            })
+    )
+}
+
+#[inline(never)]
+fn prepare_frame_scored_anchor_block_wrap<'t>(children: &mut [Element<'t>]) -> bool {
+    let mut found = false;
+    for i in 0..children.len().saturating_sub(1) {
+        let next_is_target = matches!(
+            &children[i + 1],
+            Element::HorizontalRule | Element::Container(_)
+        ) && (matches!(&children[i + 1], Element::HorizontalRule)
+            || matches!(
+                &children[i + 1],
+                Element::Container(c) if matches!(c.ctype(), ContainerType::Header(_))
+            ));
+        if !next_is_target {
+            continue;
+        }
+        let Element::Container(p) = &mut children[i] else {
+            continue;
+        };
+        if p.ctype() != ContainerType::Paragraph || !p.attributes().get().is_empty() {
+            continue;
+        }
+        let Some(Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))) =
+            p.elements().last()
+        else {
+            continue;
+        };
+        if !attrs.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE) {
+            continue;
+        }
+        found = true;
+        let keep_preceding_break = attrs
+            .get()
+            .contains_key(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE);
+        let elems = p.elements_mut();
+        if !keep_preceding_break {
+            if elems.len() >= 3
+                && matches!(
+                    elems[elems.len() - 2],
+                    Element::LineBreak | Element::LineBreaks(_)
+                )
+            {
+                let idx = elems.len() - 2;
+                elems[idx] = text!(" ");
+            } else if elems.len() >= 2
+                && matches!(
+                    &elems[elems.len() - 2],
+                    Element::Text(t) if !t.is_empty() && !t.ends_with(char::is_whitespace)
+                )
+            {
+                let idx = elems.len() - 1;
+                elems.insert(idx, text!(" "));
+            }
+        }
+    }
+    found
+}
+
+#[inline(never)]
+fn finalize_frame_scored_anchor_block_wrap<'t>(children: &mut Vec<Element<'t>>) {
+    let mut out = Vec::with_capacity(children.len());
+    let mut iter = std::mem::take(children).into_iter().peekable();
+    let mut saw_wrap = false;
+    while let Some(el) = iter.next() {
+        let next_is_header_or_hr = iter.peek().is_some_and(|next| {
+            matches!(next, Element::HorizontalRule)
+                || matches!(
+                    next,
+                    Element::Container(c) if matches!(c.ctype(), ContainerType::Header(_))
+                )
+        });
+        if let Element::Container(mut p) = el {
+            let after_header_or_hr = saw_wrap
+                && out.last().is_some_and(|prev| {
+                    matches!(prev, Element::HorizontalRule)
+                        || matches!(
+                            prev,
+                            Element::Container(c)
+                                if matches!(c.ctype(), ContainerType::Header(_))
+                        )
+                });
+            if after_header_or_hr
+                && p.ctype() == ContainerType::Paragraph
+                && p.attributes().get().is_empty()
+                && !p.elements().is_empty()
+            {
+                if p.elements().iter().all(|item| {
+                    is_empty_wikidot_anchor(item)
+                        || matches!(item, Element::Text(t) if t.trim().is_empty())
+                }) && p.elements().iter().any(is_empty_wikidot_anchor)
+                {
+                    if matches!(out.last(), Some(Element::HorizontalRule))
+                        && matches!(
+                            iter.peek(),
+                            Some(Element::Container(next_p))
+                                if next_p.ctype() == ContainerType::Paragraph
+                                    && next_p.attributes().get().is_empty()
+                        )
+                        && let Some(Element::Container(mut next_p)) = iter.next()
+                    {
+                        out.append(next_p.elements_mut());
+                    }
+                    continue;
+                }
+                if p.elements().first().is_some_and(is_empty_wikidot_anchor) {
+                    let mut elems = std::mem::take(p.elements_mut());
+                    while elems.first().is_some_and(is_empty_wikidot_anchor) {
+                        elems.remove(0);
+                    }
+                    out.append(&mut elems);
+                    continue;
+                }
+            }
+            if next_is_header_or_hr
+                && p.ctype() == ContainerType::Paragraph
+                && p.attributes().get().is_empty()
+                && p.elements().last().is_some_and(is_empty_wikidot_anchor)
+            {
+                let next_is_hr = matches!(iter.peek(), Some(Element::HorizontalRule));
+                out.append(p.elements_mut());
+                saw_wrap = true;
+                if next_is_hr && let Some(hr) = iter.next() {
+                    out.push(hr);
+                    if let Some(Element::Container(mut h)) = iter.next() {
+                        if matches!(h.ctype(), ContainerType::Header(_))
+                            && h.elements().len() == 1
+                            && matches!(
+                                h.elements().first(),
+                                Some(Element::Anchor { .. })
+                            )
+                            && let Some(Element::Anchor {
+                                elements: mut inner,
+                                ..
+                            }) = h.elements_mut().pop()
+                        {
+                            h.elements_mut().append(&mut inner);
+                        }
+                        out.push(Element::Container(h));
+                    }
+                }
+                continue;
+            }
+            out.push(Element::Container(p));
+            continue;
+        }
+        if saw_wrap
+            && is_empty_wikidot_anchor(&el)
+            && out.last().is_some_and(|prev| {
+                matches!(prev, Element::HorizontalRule)
+                    || matches!(
+                        prev,
+                        Element::Container(c)
+                            if matches!(c.ctype(), ContainerType::Header(_))
+                    )
+            })
+        {
+            continue;
+        }
+        out.push(el);
+    }
+    *children = out;
+}
+
 fn lower_children<'t>(
     element: &mut Element<'t>,
     valid: &BTreeSet<usize>,
@@ -12988,6 +13164,8 @@ fn lower_children<'t>(
             materialize_frame_blank_tails(children);
             lower_root_sequence(children, valid, ordinal, active, trim_next_break, bib);
         } else {
+            let had_scored_anchor_block_wrap =
+                frame_children && prepare_frame_scored_anchor_block_wrap(children);
             let effects = lower_sequence(
                 children,
                 valid,
@@ -13005,6 +13183,9 @@ fn lower_children<'t>(
                 },
             );
             saw_empty_inline_owner = effects.saw_empty_inline_owner;
+            if had_scored_anchor_block_wrap {
+                finalize_frame_scored_anchor_block_wrap(children);
+            }
             if is_paragraph && effects.scored_span_closed_anywhere {
                 strip_trailing_run_before_newline_tail(children);
             }
@@ -18391,6 +18572,40 @@ para",
         assert_eq!(
             render_wikidot("> q1 [[a_ href=\"#a1\"]]\n>> q2\n> q3\n* li1\n[[/a]]\n> q4"),
             "<blockquote>q1 <a href=\"#a1\"></a><blockquote><p>q2</p></blockquote><p>q3</p></blockquote><ul>\n<li>li1</li>\n</ul><p>q4</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_frame_scored_anchor_block_wrap_parity() {
+        assert_eq!(
+            render_wikidot(
+                "[[>]]\nline1 _\n[[a_ href=\"https://example.com\"]]\n++ Head\n----\n[[/a]]\n[[/>]]\n\nend"
+            ),
+            "<div style=\"text-align: right;\">line1<br />\n<a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2><hr></div><p>end</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[>]]\nline1\n[[a_ href=\"https://example.com\"]]\n++ Head\n----\n[[/a]]\n[[/>]]\n\nend"
+            ),
+            "<div style=\"text-align: right;\">line1 <a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2><hr></div><p>end</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[>]]\nline1 _\n[[a_ href=\"https://example.com\"]]\n----\n++ Head\n[[/a]]\n[[/>]]\n\nend"
+            ),
+            "<div style=\"text-align: right;\">line1<br />\n<a href=\"https://example.com\"></a><hr><h2 id=\"toc0\"><span>Head</span></h2></div><p>end</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[>]]\nline1 _\n[[a_ href=\"https://example.com\"]]\n++ Head\n----\ntrail\n[[/a]]\n[[/>]]\n\nend"
+            ),
+            "<div style=\"text-align: right;\">line1<br />\n<a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2><hr><p><a href=\"https://example.com\">trail</a></p></div><p>end</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "> q1\n> [[a_ href=\"https://example.com/1\"]]\n> ++ H2\n> ----\n> [[/a]]\n> q2\n\nend"
+            ),
+            "<blockquote>q1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H2</span></a></h2><hr>q2</blockquote><p>end</p>",
         );
     }
 }

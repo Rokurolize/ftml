@@ -413,13 +413,30 @@ fn try_consume_fn<'r, 't>(
         && parser.current().token == Token::InputEnd
         && !parser.full_text().inner().ends_with('\n')
         && depths.last().is_some_and(|(_, _, els)| {
-            matches!(
+            let ends_scored_inline = matches!(
                 els.last(),
                 Some(
                     Element::Anchor { .. }
                         | Element::Partial(PartialElement::InlineAnchorClose(_))
                 )
-            ) && ParagraphStack::wikidot_run_ends_with_scored_alias(els)
+            )
+                && ParagraphStack::wikidot_run_ends_with_scored_alias(els);
+            let ends_scored_void_at_eof = matches!(
+                els.last(),
+                Some(Element::HorizontalRule | Element::ClearFloat(_))
+            ) && parser
+                .full_text()
+                .inner()
+                .get(entry_parser.current().span.start..)
+                .is_some_and(|tail| {
+                    let trimmed = tail.trim_end_matches([' ', '\t', '\r', '\n']);
+                    (trimmed.len() >= 6
+                        && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case("[[/a]]"))
+                        || (trimmed.len() >= 9
+                            && trimmed[trimmed.len() - 9..]
+                                .eq_ignore_ascii_case("[[/span]]"))
+                });
+            ends_scored_inline || ends_scored_void_at_eof
         })
         && !parser
             .full_text()
@@ -1230,12 +1247,18 @@ where
     let mut absorbed_scored_anchor_close = false;
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
-        && parser.in_wikidot_anchor_body()
         && ends_at_break
-        && wikidot_innermost_anchor_before_is_scored(
-            sub_parser.full_text().inner(),
-            content_start,
-        )
+        && ((parser.in_wikidot_anchor_body()
+            && wikidot_innermost_anchor_before_is_scored(
+                sub_parser.full_text().inner(),
+                content_start,
+            ))
+            || (sub_parser.in_wikidot_anchor_body()
+                && wikidot_has_unclosed_inline_anchor_open(&elements)
+                && wikidot_innermost_anchor_before_is_scored(
+                    sub_parser.full_text().inner(),
+                    sub_parser.current().span.start,
+                )))
         && absorb_scored_anchor_close_line(&mut sub_parser, &mut elements)?
     {
         absorbed_scored_anchor_close = true;
@@ -1275,6 +1298,7 @@ where
             !absorb_close && wikidot_scored_alias_open_at_list_next_line(&sub_parser);
         let absorb_after_anchor = absorbed_scored_anchor_close
             && !wikidot_scored_anchor_trailer_is_block_stop(&sub_parser);
+        let mut absorbed_escaped = Vec::new();
         if absorb_lead || absorb_close || absorb_after_anchor {
             ends_run |= absorb_wikidot_scored_alias_line(
                 &mut sub_parser,
@@ -1283,7 +1307,20 @@ where
                 &mut item_paragraph_safe,
                 absorb_lead,
                 absorb_after_anchor,
+                Some(&mut absorbed_escaped),
             )?;
+        }
+        if !absorbed_escaped.is_empty() {
+            errors.append(&mut item_errors);
+            *paragraph_safe &= item_paragraph_safe;
+            parser.update(&sub_parser);
+            return Ok(ListItemStep::Split {
+                control: Some((depth, list_type, elements)),
+                escaped: absorbed_escaped,
+                escaped_split: None,
+                escaped_safe: false,
+                run_leaf: None,
+            });
         }
     }
 
@@ -1319,6 +1356,41 @@ where
     errors.append(&mut item_errors);
     *paragraph_safe &= item_paragraph_safe;
     parser.update(&sub_parser);
+    if parser.settings().layout.legacy() {
+        if let Some(split_idx) = wikidot_scored_void_split_index(&elements) {
+            let escaped = elements.split_off(split_idx);
+            return Ok(ListItemStep::Split {
+                control: Some((depth, list_type, elements)),
+                escaped,
+                escaped_split: None,
+                escaped_safe: false,
+                run_leaf: None,
+            });
+        }
+        if let Some(escaped) = wikidot_split_scored_anchor_blockquote(&mut elements) {
+            return Ok(ListItemStep::Split {
+                control: Some((depth, list_type, elements)),
+                escaped,
+                escaped_split: None,
+                escaped_safe: false,
+                run_leaf: None,
+            });
+        }
+        if let Some(escaped) = wikidot_split_trailing_unscored_div(
+            &mut elements,
+            sub_parser.full_text().inner(),
+            content_start,
+            sub_parser.current().span.start,
+        ) {
+            return Ok(ListItemStep::Split {
+                control: Some((depth, list_type, elements)),
+                escaped,
+                escaped_split: None,
+                escaped_safe: false,
+                run_leaf: None,
+            });
+        }
+    }
     Ok(ListItemStep::Item((depth, list_type, elements), ends_run))
 }
 
@@ -1389,6 +1461,13 @@ where
     }
     let close_end = close.current().span.start;
     while close.current().token == Token::Whitespace {
+        close.step()?;
+    }
+    if close.current().slice == "\\"
+        && close.look_ahead(0).is_some_and(|tok| {
+            matches!(tok.token, Token::LineBreak | Token::ParagraphBreak)
+        })
+    {
         close.step()?;
     }
     if !matches!(
@@ -2160,6 +2239,331 @@ where
 /// literal, not a new list item. `absorb_lead` additionally joins a line that
 /// opens with a paired scored alias opener (its own rule eats the break in
 /// front of it); afterwards the closer-side loop takes over.
+#[inline(never)]
+fn wikidot_has_unclosed_inline_anchor_open(elements: &[Element<'_>]) -> bool {
+    let mut depth = 0usize;
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::InlineAnchorOpen(..)) => depth += 1,
+            Element::Partial(PartialElement::InlineAnchorClose(_)) => {
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+    depth > 0
+}
+
+/// When a list item contains a scored anchor/span that emitted a pre-Span
+/// block (`HorizontalRule` or `ClearFloat`) followed by additional block-level
+/// elements, Wikidot's `Horiz`/`ClearFloat` emits a blank line after the first
+/// void block, terminating the list run before subsequent blocks.
+#[inline(never)]
+fn wikidot_scored_void_split_index(elements: &[Element<'_>]) -> Option<usize> {
+    let first_void = elements
+        .iter()
+        .position(|el| matches!(el, Element::HorizontalRule | Element::ClearFloat(_)))?;
+    if matches!(
+        elements.get(first_void + 1),
+        Some(Element::HorizontalRule | Element::ClearFloat(_))
+    ) {
+        Some(first_void + 1)
+    } else {
+        None
+    }
+}
+
+/// If a scored anchor inside a list/definition item expanded into a
+/// `Blockquote` container, Wikidot closes the list/deflist inside the
+/// blockquote so libtidy drops the empty blockquote and moves its body
+/// (and any trailing elements) outside the list.
+#[inline(never)]
+pub(crate) fn wikidot_split_scored_anchor_blockquote<'t>(
+    elements: &mut Vec<Element<'t>>,
+) -> Option<Vec<Element<'t>>> {
+    let bq_idx = elements.iter().position(|el| {
+        matches!(
+            el,
+            Element::Container(c) if c.ctype() == crate::tree::ContainerType::Blockquote
+        )
+    })?;
+    let has_empty_anchor_before = elements[..bq_idx]
+        .iter()
+        .any(|el| matches!(el, Element::Anchor { elements, .. } if elements.is_empty()));
+    if !has_empty_anchor_before {
+        return None;
+    }
+    let tail = elements.split_off(bq_idx);
+    let mut escaped = Vec::new();
+    let mut iter = tail.into_iter();
+    if let Some(Element::Container(mut bq)) = iter.next() {
+        escaped.extend(std::mem::take(bq.elements_mut()));
+    }
+    escaped.extend(iter);
+    Some(escaped)
+}
+
+#[inline(never)]
+fn wikidot_split_trailing_unscored_div<'t>(
+    elements: &mut Vec<Element<'t>>,
+    source: &str,
+    content_start: usize,
+    item_end: usize,
+) -> Option<Vec<Element<'t>>> {
+    if elements.len() < 2 {
+        return None;
+    }
+    let is_plain_para_div = matches!(
+        elements.last(),
+        Some(Element::Container(c))
+            if c.ctype() == crate::tree::ContainerType::Div
+                && c.attributes().get().is_empty()
+                && c.elements().iter().any(|el| {
+                    matches!(
+                        el,
+                        Element::Container(inner)
+                            if inner.ctype() == crate::tree::ContainerType::Paragraph
+                    )
+                })
+    );
+    if !is_plain_para_div {
+        return None;
+    }
+    let slice = source.get(content_start..item_end)?;
+    let lower = slice.to_ascii_lowercase();
+    let last_div_open = lower.rfind("[[div]]")?;
+    if !lower[..last_div_open].contains("\\\n") {
+        return None;
+    }
+    if let Some(Element::Container(mut div)) = elements.pop() {
+        return Some(std::mem::take(div.elements_mut()));
+    }
+    None
+}
+
+fn wikidot_unscored_crossed_container_open_here(source: &str, start: usize) -> bool {
+    let Some(rest) = source.get(start..) else {
+        return false;
+    };
+    let bytes = rest.as_bytes();
+    if bytes.len() < 7 || bytes[0] != b'[' || bytes[1] != b'[' {
+        return false;
+    }
+    let after = &rest[2..];
+    for kw in ["div", "note", "collapsible"] {
+        if after.len() > kw.len() && after[..kw.len()].eq_ignore_ascii_case(kw) {
+            let next = after.as_bytes()[kw.len()];
+            if matches!(next, b']' | b' ' | b'\t' | b'\n' | b'\r') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[inline(never)]
+fn wikidot_split_crossed_container_element<'t>(
+    element: Element<'t>,
+    elements: &mut Vec<Element<'t>>,
+    escaped: &mut Vec<Element<'t>>,
+) -> bool {
+    match element {
+        Element::Container(mut container)
+            if container.ctype() == crate::tree::ContainerType::Div =>
+        {
+            let inner = std::mem::take(container.elements_mut());
+            if !container.attributes().get().is_empty() {
+                elements.push(Element::Container(container));
+            }
+            escaped.extend(inner);
+            true
+        }
+        Element::Container(mut container)
+            if container.ctype() == crate::tree::ContainerType::Note =>
+        {
+            let inner = std::mem::take(container.elements_mut());
+            elements.push(Element::Container(container));
+            escaped.extend(inner);
+            true
+        }
+        Element::Collapsible {
+            elements: inner,
+            unfolded_tail_start: _,
+            wikidot_label_spans,
+            wikidot_bottom_label_spans,
+            wikidot_block_open_elements,
+            attributes,
+            start_open,
+            show_text,
+            hide_text,
+            show_top,
+            show_bottom,
+        } => {
+            elements.push(Element::Collapsible {
+                elements: Vec::new(),
+                unfolded_tail_start: None,
+                wikidot_label_spans,
+                wikidot_bottom_label_spans,
+                wikidot_block_open_elements,
+                attributes,
+                start_open,
+                show_text,
+                hide_text,
+                show_top,
+                show_bottom,
+            });
+            escaped.extend(inner);
+            true
+        }
+        other => {
+            elements.push(other);
+            false
+        }
+    }
+}
+
+/// Pre-Span line-start block rules (`Header`, `ClearFloat`, `HorizontalRule`)
+/// run before `Span`/`Anchorlink` in Wikidot PHP and emit blank lines around
+/// their token. A scored alias close eats the leading newline so the single
+/// block joins the list item, while the trailing blank line ends the list run.
+#[inline(never)]
+fn absorb_wikidot_scored_prespan_block<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    elements: &mut Vec<Element<'t>>,
+    errors: &mut Vec<ParseError>,
+    paragraph_safe: &mut bool,
+    escaped_out: &mut Option<&mut Vec<Element<'t>>>,
+) -> Result<Option<bool>, ParseError>
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy() {
+        return Ok(None);
+    }
+    let mut probe = parser.clone();
+    while matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) {
+        if probe.step().is_err() {
+            return Ok(None);
+        }
+    }
+    match probe.current().token {
+        Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight => {
+            if let Ok(cf_success) =
+                super::clear_float::RULE_CLEAR_FLOAT.try_consume(&mut probe)
+            {
+                if matches!(
+                    probe.current().token,
+                    Token::ClearFloatBoth
+                        | Token::ClearFloatLeft
+                        | Token::ClearFloatRight
+                ) {
+                    let _ = probe.step();
+                }
+                if probe.current().token == Token::LineBreak {
+                    let _ = probe.step();
+                }
+                parser.update(&probe);
+                let (cf_elements, cf_errors, cf_safe) = cf_success.into();
+                errors.extend(cf_errors);
+                *paragraph_safe &= cf_safe;
+                elements.extend(cf_elements);
+                return Ok(Some(true));
+            }
+        }
+        Token::TripleDash => {
+            if let Ok(hr_success) =
+                super::horizontal_rule::RULE_HORIZONTAL_RULE.try_consume(&mut probe)
+            {
+                parser.update(&probe);
+                let (hr_elements, hr_errors, hr_safe) = hr_success.into();
+                errors.extend(hr_errors);
+                *paragraph_safe &= hr_safe;
+                elements.extend(hr_elements);
+                return Ok(Some(true));
+            }
+        }
+        Token::Heading => {
+            let heading_line = probe
+                .full_text()
+                .inner()
+                .get(probe.current().span.start..)
+                .and_then(|rest| rest.split('\n').next())
+                .unwrap_or("");
+            if wikidot_has_unclosed_inline_anchor_open(elements)
+                && heading_line.to_ascii_lowercase().contains("[[/a]]")
+            {
+                return Ok(Some(true));
+            }
+            if let Ok(heading_success) =
+                super::header::RULE_HEADER.try_consume(&mut probe)
+            {
+                if probe.current().token == Token::LineBreak {
+                    let _ = probe.step();
+                }
+                parser.update(&probe);
+                let (heading_elements, heading_errors, heading_safe) =
+                    heading_success.into();
+                errors.extend(heading_errors);
+                *paragraph_safe &= heading_safe;
+                match heading_elements {
+                    Elements::None => {}
+                    Elements::Single(el) => elements.push(el),
+                    Elements::Multiple(mut list) => {
+                        if !list.is_empty() {
+                            elements.push(list.remove(0));
+                            if let Some(escaped) = escaped_out.as_deref_mut() {
+                                escaped.extend(list);
+                            } else {
+                                elements.extend(list);
+                            }
+                        }
+                    }
+                }
+                return Ok(Some(true));
+            }
+        }
+        Token::LeftBlock => {
+            if let Some(escaped) = escaped_out.as_deref_mut()
+                && wikidot_unscored_crossed_container_open_here(
+                    probe.full_text().inner(),
+                    probe.current().span.start,
+                )
+                && let Ok(block_success) =
+                    super::block::RULE_BLOCK.try_consume(&mut probe)
+            {
+                parser.update(&probe);
+                let (block_elements, block_errors, block_safe) = block_success.into();
+                errors.extend(block_errors);
+                *paragraph_safe &= block_safe;
+                match block_elements {
+                    Elements::None => {}
+                    Elements::Single(el) => {
+                        wikidot_split_crossed_container_element(el, elements, escaped);
+                    }
+                    Elements::Multiple(list) => {
+                        let mut iter = list.into_iter();
+                        if let Some(first_el) = iter.next() {
+                            if wikidot_split_crossed_container_element(
+                                first_el, elements, escaped,
+                            ) {
+                                escaped.extend(iter);
+                            } else {
+                                elements.extend(iter);
+                            }
+                        }
+                    }
+                }
+                return Ok(Some(true));
+            }
+        }
+        _ => {}
+    }
+    Ok(None)
+}
+
 pub(crate) fn absorb_wikidot_scored_alias_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     elements: &mut Vec<Element<'t>>,
@@ -2167,6 +2571,7 @@ pub(crate) fn absorb_wikidot_scored_alias_line<'r, 't>(
     paragraph_safe: &mut bool,
     absorb_lead: bool,
     force_first: bool,
+    mut escaped_out: Option<&mut Vec<Element<'t>>>,
 ) -> Result<bool, ParseError>
 where
     'r: 't,
@@ -2225,6 +2630,19 @@ where
             {
                 break;
             }
+        }
+        if quote_depth.is_none()
+            && prev_ends_scored
+            && let Some(handled_break) = absorb_wikidot_scored_prespan_block(
+                parser,
+                elements,
+                errors,
+                paragraph_safe,
+                &mut escaped_out,
+            )?
+        {
+            ends_run = handled_break;
+            break;
         }
         if let Some(depth) = quote_depth {
             if !consume_matching_quote_prefix(parser, depth)? {
@@ -3345,6 +3763,59 @@ mod tests {
         assert_eq!(
             render("* [[embed]]\n[[/embed]]\n* b"),
             "<ul>\n<li><div class=\"error-block\">Sorry, no match for the embedded content.</div>\n<ul>\n<li>b</li>\n</ul>"
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_alias_prespan_eof_and_crossed_containers() {
+        let render = |source: &str| {
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+            let tokens = crate::tokenize(&text);
+            let page = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let (tree, _) = crate::parse(&tokens, &page, &settings).into();
+            use crate::render::Render;
+            crate::render::html::HtmlRender
+                .render(&tree, &page, &settings)
+                .body
+        };
+        // EOF scored anchor void-block list suppression
+        assert_eq!(
+            render("* li1 [[a_ href=\"#a1\"]]\n----\n[[/a]]"),
+            "* li1 <a href=\"#a1\"></a><hr>"
+        );
+        // Pre-Span heading/hr/clearfloat after scored alias terminates list run
+        assert_eq!(
+            render("* item1 [[span_]]x[[/span]]\n+* H\n* item2"),
+            "<ul>\n<li>item1 <span>x</span><h1><span>H</span></h1></li>\n</ul><ul>\n<li>item2</li>\n</ul>"
+        );
+        assert_eq!(
+            render("* i1 [[span_]]x[[/span]]\n----\n* i2"),
+            "<ul>\n<li>i1 <span>x</span><hr></li>\n</ul><ul>\n<li>i2</li>\n</ul>"
+        );
+        assert_eq!(
+            render("# li1 [[a_ href=\"#a1\"]]\n----\n~~~~\n[[/a]]"),
+            "<ol>\n<li>li1 <a href=\"#a1\"></a><hr></li>\n</ol><div style=\"clear:both; height: 0px; font-size: 1px\"></div>"
+        );
+        // Crossed unscored div/note/blockquote after scored alias
+        assert_eq!(
+            render(
+                "* a [[a_ href=\"https://example.com\"]]b[[/a]]\n\n[[div]]\nx\n[[/div]]"
+            ),
+            "<ul>\n<li>a <a href=\"https://example.com\">b</a></li>\n</ul><p>x</p>"
+        );
+        assert_eq!(
+            render("* li1\n[[a_ href=\"https://example.com\"]]\n> quoted\n[[/a]]\n\nend"),
+            "<ul>\n<li>li1<a href=\"https://example.com\"></a></li>\n</ul><p>quoted</p>\nend"
+        );
+        // Backslash-continued multiline scored anchor inside native list item
+        assert_eq!(
+            render(
+                "* item 1\\\n[[a_ href=\"https://example.com\"]]\nin-a\n[[/a]]\n\n[[code]]\nline 1\n[[/code]]"
+            ),
+            "<ul>\n<li>item 1<a href=\"https://example.com\">in-a</a><div class=\"code\">\n<pre><code>line 1</code></pre></div></li>\n</ul>"
         );
     }
 }

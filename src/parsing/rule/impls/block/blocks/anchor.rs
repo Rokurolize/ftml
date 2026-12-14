@@ -2018,7 +2018,12 @@ fn parse_fn<'r, 't>(
             }
             if parser.current().token == Token::LineBreak
                 && (wikidot_next_line_starts_native_list(parser)
-                    || wikidot_next_line_starts_pipe_table_or_deflist(parser))
+                    || wikidot_next_line_starts_pipe_table_or_deflist(parser)
+                    || (parser.in_wikidot_single_line_content()
+                        && wikidot_preceded_by_native_list_or_deflist_line(
+                            &source[..opener_start],
+                        )
+                        && wikidot_next_line_is_scored_anchor_inline_cont(parser)))
             {
                 parser.step()?;
                 parser.clear_start_of_line();
@@ -2682,6 +2687,38 @@ fn wikidot_line_starts_block(after_nl: &str) -> bool {
         }
     }
     false
+}
+
+#[inline(never)]
+fn wikidot_preceded_by_native_list_or_deflist_line(before: &str) -> bool {
+    let trimmed = before.trim_end_matches([' ', '\t', '\r', '\n']);
+    let line = trimmed.rsplit('\n').next().unwrap_or(trimmed);
+    let line = line.trim_start_matches([' ', '\t']);
+    line.starts_with("* ") || line.starts_with("# ") || line.starts_with(": ")
+}
+
+fn wikidot_next_line_is_scored_anchor_inline_cont(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let after_nl_start = parser.current().span.end;
+    let Some(rest) = source.get(after_nl_start..) else {
+        return false;
+    };
+    let Some(nl_pos) = rest.find('\n') else {
+        return false;
+    };
+    let line = rest[..nl_pos].trim_end_matches('\r');
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    if trimmed.is_empty() || wikidot_line_starts_block(rest) || trimmed.starts_with("[[")
+    {
+        return false;
+    }
+    let after_line = &rest[nl_pos + 1..];
+    let next_trimmed = after_line
+        .split('\n')
+        .next()
+        .unwrap_or("")
+        .trim_matches([' ', '\t', '\r']);
+    next_trimmed.len() >= 6 && next_trimmed[..6].eq_ignore_ascii_case("[[/a]]")
 }
 
 fn wikidot_next_line_starts_native_list(parser: &Parser<'_, '_>) -> bool {
@@ -5421,6 +5458,9 @@ fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             ) && !wikidot_after_scored_anchor_is_block(parser)
             {
                 parser.step()?;
+                if prev_single_line {
+                    parser.clear_start_of_line();
+                }
                 parser.record_wikidot_crossed_ol_anchor_bare();
             }
             ok!(false; Elements::Multiple(out), errors)

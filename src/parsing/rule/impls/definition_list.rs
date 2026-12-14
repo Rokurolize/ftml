@@ -620,6 +620,18 @@ where
 
     let mut should_break = matches!(last.token, Token::ParagraphBreak | Token::InputEnd);
     let before_scored_alias_pos = parser.current().span.start;
+    let dl_trailing_space_before_break = parser
+        .full_text()
+        .inner()
+        .get(..before_scored_alias_pos)
+        .is_some_and(|prefix| {
+            let line = prefix.trim_end_matches(['\r', '\n']);
+            line.ends_with(' ') || line.ends_with('\t')
+        });
+    let dl_absorb_lead = dl_trailing_space_before_break
+        || !crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
+            &value_elements,
+        );
     if parser.settings().layout.legacy()
         && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
         && super::list::absorb_wikidot_scored_alias_line(
@@ -627,8 +639,9 @@ where
             &mut value_elements,
             &mut errors,
             &mut false,
-            true,
+            dl_absorb_lead,
             false,
+            Some(trailing_after_dl),
         )?
     {
         degrade_wikidot_deflist_post_hr_tail(
@@ -637,6 +650,13 @@ where
             parser.current().span.start,
             &mut value_elements,
         );
+        should_break = true;
+    }
+    if parser.settings().layout.legacy()
+        && let Some(bq_escaped) =
+            super::list::wikidot_split_scored_anchor_blockquote(&mut value_elements)
+    {
+        trailing_after_dl.extend(bq_escaped);
         should_break = true;
     }
     let mut consumed_trailing_scored_anchor_close = false;
@@ -681,6 +701,21 @@ where
             value_elements.extend(close_elements);
             consumed_trailing_scored_anchor_close = true;
             should_break = true;
+            if matches!(
+                parser.current().token,
+                Token::LineBreak | Token::ParagraphBreak
+            ) {
+                let _ = parser.step();
+            }
+            let _ = super::list::absorb_wikidot_scored_alias_line(
+                parser,
+                &mut value_elements,
+                &mut errors,
+                &mut false,
+                false,
+                true,
+                Some(trailing_after_dl),
+            )?;
         }
     }
     let ends_with_scored_alias = consumed_trailing_scored_anchor_close

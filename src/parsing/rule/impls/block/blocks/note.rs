@@ -307,7 +307,15 @@ fn parse_note_block<'r, 't>(
         && row_suffix.is_empty()
         && ejected.is_empty()
     {
-        try_consume_wikidot_crossed_ol_sibling_li(parser, "note", &elements)?
+        match try_consume_wikidot_crossed_ol_sibling_li(parser, "note", &elements)? {
+            Some(found) => Some(found),
+            None => try_consume_wikidot_crossed_li_body_tail(
+                parser,
+                "note",
+                "[[/note]]",
+                &elements,
+            )?,
+        }
     } else {
         None
     };
@@ -445,6 +453,213 @@ fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
 }
 
 pub(super) type CrossedSiblingLiOutcome<'t> = (Vec<Element<'t>>, Vec<ParseError>);
+
+#[inline(never)]
+pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
+    parser: &mut Parser<'r, 't>,
+    block_name: &'static str,
+    closer_text: &'static str,
+    body_elements: &[Element<'t>],
+) -> Result<Option<CrossedSiblingLiOutcome<'t>>, ParseError> {
+    if !matches!(
+        body_elements.last(),
+        Some(Element::List {
+            wikidot_explicit_block: true,
+            ..
+        })
+    ) {
+        return Ok(None);
+    }
+
+    let starts_with_blank = match parser.current().token {
+        Token::ParagraphBreak => true,
+        Token::LineBreak => false,
+        _ => return Ok(None),
+    };
+
+    // Side-effect-free raw pre-check so non-crossed blocks never speculatively
+    // run `consume` on subsequent blocks.
+    let source = parser.full_text().inner();
+    let rest = source.get(parser.current().span.start..).unwrap_or("");
+    let lower_rest = rest.to_ascii_lowercase();
+    let Some(li_close_rel) = lower_rest.find("[[/li]]") else {
+        return Ok(None);
+    };
+    let before_li = &lower_rest[..li_close_rel];
+    if before_li.trim().is_empty()
+        || before_li.contains("[[/")
+        || before_li.contains("[[li")
+        || before_li.contains("[[ul")
+        || before_li.contains("[[ol")
+    {
+        return Ok(None);
+    }
+    let after_li = &lower_rest[li_close_rel + 7..];
+    let Some(list_close_rel) = after_li
+        .find("[[/ul]]")
+        .into_iter()
+        .chain(after_li.find("[[/ol]]"))
+        .min()
+    else {
+        return Ok(None);
+    };
+    if after_li[..list_close_rel].contains("[[li") {
+        return Ok(None);
+    }
+    let after_list = &after_li[list_close_rel + 7..];
+    let after_list_nl = after_list
+        .strip_prefix("\r\n")
+        .or_else(|| after_list.strip_prefix('\n'))
+        .unwrap_or(after_list);
+    if !after_list_nl.starts_with(&closer_text.to_ascii_lowercase()) {
+        return Ok(None);
+    }
+
+    let mut probe = parser.clone();
+    probe.step()?;
+
+    // If `[[/li]]` immediately follows the inner container close, leave it to
+    // the immediate-closer paths.
+    if probe.current().token == Token::LeftBlockEnd
+        && probe
+            .clone()
+            .get_end_block()
+            .is_ok_and(|end| end.eq_ignore_ascii_case("li"))
+    {
+        return Ok(None);
+    }
+
+    let mut errors = Vec::new();
+    let mut paragraphs: Vec<Vec<Element<'t>>> = Vec::new();
+    let mut current: Vec<Element<'t>> = Vec::new();
+    let mut saw_li_close = false;
+
+    while probe.current().token != Token::InputEnd {
+        if probe.current().token == Token::ParagraphBreak {
+            if !starts_with_blank {
+                return Ok(None);
+            }
+            if !current.is_empty() {
+                paragraphs.push(std::mem::take(&mut current));
+            }
+            probe.step()?;
+            continue;
+        }
+        if probe.current().token == Token::LeftBlockEnd {
+            let mut end_probe = probe.clone();
+            if let Ok(end) = end_probe.get_end_block() {
+                if end.eq_ignore_ascii_case("li") {
+                    probe.update(&end_probe);
+                    saw_li_close = true;
+                    break;
+                }
+                if end.eq_ignore_ascii_case("ul")
+                    || end.eq_ignore_ascii_case("ol")
+                    || end.eq_ignore_ascii_case(block_name)
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        let before = probe.current().span.start;
+        let consumed = crate::parsing::consume::consume(&mut probe)?;
+        errors.extend(consumed.errors);
+        current.extend(consumed.item);
+        if probe.current().span.start <= before {
+            return Ok(None);
+        }
+    }
+
+    if !saw_li_close || current.is_empty() {
+        return Ok(None);
+    }
+
+    let mut tail_elements: Vec<Element<'t>> = Vec::new();
+    let mut saw_list_close = false;
+    while probe.current().token != Token::InputEnd {
+        if probe.current().token == Token::LeftBlockEnd {
+            let mut end_probe = probe.clone();
+            if let Ok(end) = end_probe.get_end_block() {
+                if end.eq_ignore_ascii_case("ul") || end.eq_ignore_ascii_case("ol") {
+                    probe.update(&end_probe);
+                    saw_list_close = true;
+                    break;
+                }
+                if end.eq_ignore_ascii_case(block_name) {
+                    return Ok(None);
+                }
+            }
+        }
+        if probe.current().token == Token::LeftBlock {
+            let mut li_open = probe.clone();
+            if consume_wikidot_li_open_head(&mut li_open) {
+                return Ok(None);
+            }
+        }
+        if matches!(
+            probe.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            probe.step()?;
+            continue;
+        }
+        let before = probe.current().span.start;
+        let consumed = crate::parsing::consume::consume(&mut probe)?;
+        errors.extend(consumed.errors);
+        tail_elements.extend(consumed.item);
+        if probe.current().span.start <= before {
+            return Ok(None);
+        }
+    }
+
+    if !saw_list_close {
+        return Ok(None);
+    }
+
+    let mut had_nl_before_outer_close = false;
+    if probe.current().token == Token::LineBreak {
+        had_nl_before_outer_close = true;
+        probe.step()?;
+    }
+    if !probe
+        .get_end_block()
+        .is_ok_and(|end| end.eq_ignore_ascii_case(block_name))
+    {
+        return Ok(None);
+    }
+
+    parser.update(&probe);
+    parser.wikidot_li_cross_clear();
+
+    if starts_with_blank {
+        let mut output = Vec::with_capacity(paragraphs.len() + 1);
+        for para in paragraphs {
+            output.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                para,
+                AttributeMap::new(),
+            )));
+        }
+        current.extend(tail_elements);
+        if had_nl_before_outer_close {
+            current.push(text!(" "));
+        }
+        current.push(Element::Text(std::borrow::Cow::Borrowed(closer_text)));
+        output.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            current,
+            AttributeMap::new(),
+        )));
+        Ok(Some((output, errors)))
+    } else {
+        let mut output = Vec::with_capacity(current.len() + tail_elements.len() + 2);
+        output.push(Element::LineBreak);
+        output.extend(current);
+        output.extend(tail_elements);
+        output.push(Element::Text(std::borrow::Cow::Borrowed(closer_text)));
+        Ok(Some((output, errors)))
+    }
+}
 
 pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
@@ -822,6 +1037,65 @@ mod tests {
         assert!(
             html.ends_with("tail1<ul>\n<li style=\"list-style: none\">[[/collapsible]]</li>\n</ul><p>para</p>"),
             "{html}"
+        );
+    }
+
+    #[test]
+    fn wikidot_crossed_outer_container_explicit_list_tails() {
+        let cases = [
+            (
+                "note-ul-blank",
+                "[[note]]\n[[ul]][[li]]a\n\n[[note]]inner[[/note]]\n\nb[[/li]][[/ul]]\n[[/note]]\n\npara",
+                "<div class=\"wiki-note\"><ul>\n<li>a\n<p>[[note]]inner</p>\n</li>\n</ul></div><p>b [[/note]]</p><p>para</p>",
+            ),
+            (
+                "note-ol-blank",
+                "[[note]]\n[[ol]][[li]]a\n\n[[note]]inner[[/note]]\n\nb[[/li]][[/ol]]\n[[/note]]\n\npara",
+                "<div class=\"wiki-note\"><ol>\n<li>a\n<p>[[note]]inner</p>\n</li>\n</ol></div><p>b [[/note]]</p><p>para</p>",
+            ),
+            (
+                "align-center-ol-blank",
+                "[[=]]\n[[ol]][[li]]a\n\n[[=]]inner[[/=]]\n\nb[[/li]][[/ol]]\n[[/=]]\n\npara",
+                "<div style=\"text-align: center;\"><ol>\n<li>a\n<p>[[=]]inner</p>\n</li>\n</ol></div><p>b [[/=]]</p><p>para</p>",
+            ),
+            (
+                "div-ul-multi-para-tail",
+                "[[div]]\n[[ul]][[li]]a\n\n[[div]]in[[/div]]\n\nb\n\nc[[/li]]\n\ntail[[/ul]]\n[[/div]]\n\npara",
+                "<div><ul>\n<li>a\n<p>[[div]]in</p>\n</li>\n</ul></div><p>b</p><p>ctail [[/div]]</p><p>para</p>",
+            ),
+            (
+                "div-unscored-ul-immediate-li",
+                "[[div]]\n[[ul]][[li]][[div]]d1[[/div]][[/li]]\n\ntail1[[/ul]]\n[[/div]]",
+                "<div><ul>\n<li>[[div]]d1</li>\n</ul></div>\ntail1[[/div]]",
+            ),
+            (
+                "div-unscored-ol-immediate-li",
+                "[[div]]\n[[ol]][[li]][[div]]d1[[/div]][[/li]]\n\ntail1[[/ol]]\n[[/div]]\n\npara",
+                "<div><ol>\n<li>[[div]]d1</li>\n</ol></div>\ntail1<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
+            ),
+            (
+                "div-scored-literal-li-blank",
+                "[[div_]]\n[[ol]]\n[[li_]][[div]]d[[/div]]\n\n[[/li]]\n[[/ol]]\n[[/div]]",
+                "<div><ol>\n<li style=\"list-style: none\">[[li_]][[div]]d</li>\n</ol></div><p>[[/li]] [[/div]]</p>",
+            ),
+            (
+                "div-unscored-literal-li-nl",
+                "[[div]]\n[[ol]]\n[[li_]][[div]]d[[/div]]\n[[/li]]\n[[/ol]]\n[[/div]]",
+                "<div><ol>\n<li style=\"list-style: none\">[[li_]][[div]]d</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/div]]\n",
+            ),
+        ];
+        for (name, input, expected) in cases {
+            let (html, _) = render(input, Layout::Wikidot);
+            assert_eq!(html, expected, "case {name}");
+        }
+        let (coll_no_blank, _) = render(
+            "[[collapsible]]\n[[ul]][[li]]a\n[[collapsible]]inner[[/collapsible]]\nb[[/li]][[/ul]]\n[[/collapsible]]\n\npara",
+            Layout::Wikidot,
+        );
+        assert!(
+            coll_no_blank
+                .ends_with("</div></div></div><br />\nb[[/collapsible]]<p>para</p>"),
+            "{coll_no_blank}"
         );
     }
 }

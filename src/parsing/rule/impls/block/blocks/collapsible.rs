@@ -957,11 +957,19 @@ fn parse_fn<'r, 't>(
         && !fused_close
         && let Element::Collapsible { elements, .. } = &element
     {
-        super::note::try_consume_wikidot_crossed_ol_sibling_li(
+        match super::note::try_consume_wikidot_crossed_ol_sibling_li(
             parser,
             "collapsible",
             elements,
-        )?
+        )? {
+            Some(found) => Some(found),
+            None => super::note::try_consume_wikidot_crossed_li_body_tail(
+                parser,
+                "collapsible",
+                "[[/collapsible]]",
+                elements,
+            )?,
+        }
     } else {
         None
     };

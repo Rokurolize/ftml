@@ -440,13 +440,36 @@ pub fn parse_alignment_block<'r, 't>(
         Vec::new()
     };
 
+    let crossed_li_tail = if parser.settings().layout.legacy() && row_suffix.is_empty() {
+        let (align_name, align_closer) = match alignment {
+            Alignment::Center => ("=", "[[/=]]"),
+            Alignment::Right => (">", "[[/>]]"),
+            Alignment::Left => ("<", "[[/<]]"),
+            Alignment::Justify => ("==", "[[/==]]"),
+        };
+        super::note::try_consume_wikidot_crossed_li_body_tail(
+            parser,
+            align_name,
+            align_closer,
+            &elements,
+        )?
+    } else {
+        None
+    };
+
     let element = Element::Container(Container::new(
         ContainerType::Align(alignment),
         elements,
         AttributeMap::new(),
     ));
 
-    if row_suffix.is_empty() {
+    if let Some((tail_elements, extra_errors)) = crossed_li_tail {
+        errors.extend(extra_errors);
+        let mut output = Vec::with_capacity(tail_elements.len() + 1);
+        output.push(element);
+        output.extend(tail_elements);
+        ok!(false; output, errors)
+    } else if row_suffix.is_empty() {
         ok!(element, errors)
     } else {
         let mut output = vec![element];

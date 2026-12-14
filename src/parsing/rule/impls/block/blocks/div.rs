@@ -1387,6 +1387,22 @@ fn wikidot_div_opened_in_deflist_value(source: &str, opener_start: usize) -> boo
     prefix.starts_with(": ") && prefix.contains(" : ")
 }
 
+#[inline(never)]
+fn wikidot_div_follows_continued_deflist_line(source: &str, opener_start: usize) -> bool {
+    let Some(before) = source.get(..opener_start) else {
+        return false;
+    };
+    let Some(before_nl) = before.strip_suffix('\n') else {
+        return false;
+    };
+    let prev_line = before_nl
+        .rsplit('\n')
+        .next()
+        .unwrap_or(before_nl)
+        .trim_end_matches('\r');
+    prev_line.ends_with('\\') && prev_line.starts_with(':') && prev_line.contains(" : ")
+}
+
 fn normalize_wikidot_div_elements(
     elements: &mut Vec<Element<'_>>,
     flag_score: bool,
@@ -1438,7 +1454,24 @@ fn normalize_wikidot_div_elements(
                     previous_unwrapped_paragraph = true;
                 }
                 element => {
+                    let is_inline_or_scope = |el: &Element<'_>| {
+                        el.paragraph_safe()
+                            || matches!(
+                                el,
+                                Element::Partial(
+                                    PartialElement::InlineAnchorOpen(..)
+                                        | PartialElement::InlineAnchorClose(_)
+                                        | PartialElement::InlineSpanOpen(..)
+                                        | PartialElement::InlineSpanClose(_)
+                                        | PartialElement::InlineSizeOpen(..)
+                                        | PartialElement::InlineSizeClose(_)
+                                )
+                            )
+                    };
+                    let adjacent_inline_scope = is_inline_or_scope(&element)
+                        && unwrapped.last().is_some_and(is_inline_or_scope);
                     if index > 0
+                        && !adjacent_inline_scope
                         && !matches!(element, Element::LineBreak | Element::LineBreaks(_))
                         && !matches!(
                             unwrapped.last(),
@@ -3524,6 +3557,19 @@ where
                 p_attrs,
             ))];
         }
+    }
+    if parser.settings().layout.legacy()
+        && !flag_score
+        && attributes.get().is_empty()
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && wikidot_div_follows_continued_deflist_line(
+            parser.full_text().inner(),
+            opener_start,
+        )
+    {
+        return ok!(false; elements, errors);
     }
     let scored_div_trailing_native_ltype = if parser.settings().layout.legacy()
         && flag_score
@@ -6678,6 +6724,25 @@ W9-COMBO hidden text
         assert_eq!(
             breached_plain,
             "<div>* a\n<ul>\n<li>b</li>\n</ul></div><ul>\n<li>c</li>\n</ul><ol>\n<li>d</li>\n</ol><ul>\n<li>e</li>\n</ul><p>foo</p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_div_inline_scope_and_continued_deflist_div_unwrap() {
+        let scored_div_a = render_wikidot(
+            "[[a href=\"#a0\"]]\n[[div_ class=\"u1\"]]\nfoo [[a_ href=\"#k\"]]sa[[/a]] bar\n[[/div]]\n[[/a]]",
+        );
+        assert!(
+            !scored_div_a.contains('\n')
+                && scored_div_a.contains("<div class=\"u1\"><a href=\"#a0\">foo</a>")
+                && scored_div_a.contains(" <a href=\"#k\">sa</a> bar</div>"),
+            "unexpected scored div inline-scope output: {scored_div_a}"
+        );
+
+        let deflist_bs_div = render_wikidot(": t : v\\\n[[div]]\n* a\n[[/div]]");
+        assert_eq!(
+            deflist_bs_div,
+            "<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n<ul>\n<li>a</li>\n</ul>"
         );
     }
 }

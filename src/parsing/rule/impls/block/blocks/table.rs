@@ -4788,6 +4788,7 @@ fn parse_cell<'r, 't>(
                 restore_nested_table_cell_seams(&mut elements, body_source);
             }
             relocate_nested_failed_table_cell_residual(&mut elements);
+            lift_triple_nested_table_stray_closer(&mut elements);
             if let Some(outer_closer) = nested_stray_outer_closer {
                 append_nested_table_stray_outer_closer(&mut elements, outer_closer);
             }
@@ -5120,6 +5121,40 @@ fn restore_nested_table_cell_seams<'t>(
 /// after `Element::Table` and the cell continues with further content (e.g.
 /// `after`), move that residual to the end of the cell after `<br />` and
 /// unwrap the trailing paragraph so live Wikidot's bare-tail layout matches.
+#[inline(never)]
+fn lift_triple_nested_table_stray_closer<'t>(elements: &mut Vec<Element<'t>>) {
+    let Some(Element::Table(mid_table)) = elements.last_mut() else {
+        return;
+    };
+    let Some(mid_row) = mid_table.rows.last_mut() else {
+        return;
+    };
+    let Some(mid_cell) = mid_row.cells.last_mut() else {
+        return;
+    };
+    let len = mid_cell.elements.len();
+    if len < 3 {
+        return;
+    }
+    let has_foster_stray_table = mid_cell.elements[..len - 2].iter().any(|el| {
+        matches!(
+            el,
+            Element::Text(text) if text.to_ascii_lowercase().contains("[[/table]]")
+        )
+    });
+    if !has_foster_stray_table
+        || !matches!(&mid_cell.elements[len - 2], Element::Table(_))
+        || !matches!(
+            &mid_cell.elements[len - 1],
+            Element::Text(text) if is_cell_row_closer_pair(text)
+        )
+    {
+        return;
+    }
+    let closer = mid_cell.elements.pop().expect("len >= 3");
+    elements.push(closer);
+}
+
 fn relocate_nested_failed_table_cell_residual<'t>(elements: &mut Vec<Element<'t>>) {
     let Some(res_idx) = elements.windows(2).position(|pair| {
         matches!(&pair[0], Element::Table(_))
@@ -8987,6 +9022,15 @@ stray[[/table]]
         assert!(
             render("[[table]]\n[[row]]\n[[cell]]\n: t1 : d1\n[[a_ href=\"https://example.com\"]]lk[[/a]]\n[[/cell]]\n[[/row]]\n[[/table]]")
                 .contains("<dd>d1<a href=\"https://example.com\">lk</a>[[/cell]]</dd>")
+        );
+
+        // Triple-nested table with foster stray [[/table]] lifts trailing [[/cell]][[/row]] to outer cell.
+        let nested_out = render(
+            "[[table]][[row]][[cell]][[table]][[row]][[cell]][[table]][[row]][[cell]]x[[/cell]][[/row]]stray[[/table]][[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]",
+        );
+        assert!(
+            nested_out.contains("</table>\n[[/cell]][[/row]]</td>"),
+            "unexpected nested table output: {nested_out}"
         );
     }
 }

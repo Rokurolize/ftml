@@ -69,8 +69,13 @@ impl<'t> AttributeMap<'t> {
             if is_safe_attribute(*key)
                 && let Some(value) = normalize_attribute_value(*key, Cow::clone(value))
             {
-                let key = key.into_inner().to_ascii_lowercase();
-                attributes.inner.insert(Cow::Owned(key), value);
+                let key = key.into_inner();
+                let key = if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                    Cow::Owned(key.to_ascii_lowercase())
+                } else {
+                    Cow::Borrowed(key)
+                };
+                attributes.inner.insert(key, value);
             }
         }
 
@@ -87,14 +92,34 @@ impl<'t> AttributeMap<'t> {
             None => return false,
         };
 
-        let key = attribute.to_ascii_lowercase();
         if self.wikidot_ordered
-            && matches!(key.as_str(), "class" | "style" | "role" | "type" | "target")
             && value.as_ref() == "0"
+            && ["class", "style", "role", "type", "target"]
+                .iter()
+                .any(|name| attribute.eq_ignore_ascii_case(name))
         {
             return false;
         }
-        self.insert_key(Cow::Owned(key), value);
+
+        if let Some(static_key) = interned_attribute_key(attribute) {
+            self.insert_key(Cow::Borrowed(static_key), value);
+            return true;
+        }
+
+        if attribute.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            if let Some(existing) = self.inner.iter_mut().find(|(key, _)| {
+                key.bytes().all(|byte| !byte.is_ascii_uppercase())
+                    && key.eq_ignore_ascii_case(attribute)
+            }) {
+                *existing.1 = value;
+                return true;
+            }
+            self.insert_key(Cow::Owned(attribute.to_ascii_lowercase()), value);
+        } else if let Some(existing) = self.inner.get_mut(attribute) {
+            *existing = value;
+        } else {
+            self.insert_key(Cow::Owned(attribute.to_owned()), value);
+        }
         true
     }
 
@@ -284,6 +309,16 @@ impl<'de, 't> Deserialize<'de> for AttributeMap<'t> {
 
         Ok(attributes)
     }
+}
+
+fn interned_attribute_key(attribute: &str) -> Option<&'static str> {
+    [
+        "alt", "class", "colspan", "dir", "href", "id", "lang", "name", "role",
+        "rowspan", "src", "style", "target", "title", "type", "value",
+    ]
+    .iter()
+    .copied()
+    .find(|name| attribute.eq_ignore_ascii_case(name))
 }
 
 fn normalize_attribute_value<'t>(

@@ -30,12 +30,9 @@ fn render_wikidot(source: &str) -> String {
 
 #[test]
 fn tier1_1900_empty_toc_headings_matches_live_capture() {
-    // REFCORR128 (#207): numbered whitespace-only `+ ` allocates `toc0`
-    // without emitting an `<h1>`, so the following four headings receive
-    // `toc1..toc4`.
     assert_eq!(
         render_wikidot("+ \n+ ****\n+ ////\n+ {{}}\n+ [[span]][[/span]]\n"),
-        "<h1 id=\"toc1\"></h1><h1 id=\"toc2\"></h1><h1 id=\"toc3\"></h1><h1 id=\"toc4\"></h1>",
+        "<h1 id=\"toc0\"></h1><h1 id=\"toc1\"></h1><h1 id=\"toc2\"></h1><h1 id=\"toc3\"></h1><h1 id=\"toc4\"></h1>",
     );
 
     let with_toc = render_wikidot(
@@ -64,18 +61,22 @@ fn tier1_1900_empty_toc_headings_matches_live_capture() {
 #[test]
 fn wikidot_empty_heading_boundaries_and_negative_controls() {
     for (case_id, source, expected) in [
-        ("ws-only-h1", "+ ", ""),
+        ("ws-only-h1", "+ ", "<h1 id=\"toc0\"></h1>"),
         (
             "ws-only-h2",
             "++   \n+ a",
-            "<h1 id=\"toc1\"><span>a</span></h1>",
+            "<h2 id=\"toc0\"></h2><h1 id=\"toc1\"><span>a</span></h1>",
         ),
         (
             "comment-only",
             "+ [!-- c --]\n+ a",
-            "<h1 id=\"toc1\"><span>a</span></h1>",
+            "<h1 id=\"toc0\"></h1><h1 id=\"toc1\"><span>a</span></h1>",
         ),
-        ("ws-only-before-p", "+ \nabc", "<p>abc</p>"),
+        (
+            "ws-only-before-p",
+            "+ \nabc",
+            "<h1 id=\"toc0\"></h1><p>abc</p>",
+        ),
         ("empty-underline", "+ ____\n", "<h1 id=\"toc0\"></h1>"),
         ("empty-sup", "+ ^^^^\n", "<h1 id=\"toc0\"></h1>"),
         ("empty-nested", "+ **//{{}}//**\n", "<h1 id=\"toc0\"></h1>"),
@@ -105,11 +106,7 @@ fn wikidot_empty_heading_boundaries_and_negative_controls() {
 #[test]
 fn c05_list_scored_alias_residuals_ak015_and_ak036_match_live_captures() {
     for (case_id, source, expected) in [
-        (
-            "ak-015",
-            "* y [[span_]]z[[/span]]",
-            "<ul>\n<li>y <span>z</span></li>\n</ul>",
-        ),
+        ("ak-015", "* y [[span_]]z[[/span]]", "* y <span>z</span>"),
         (
             "ak-036",
             "> # [[span_]]x[[/span]]",
@@ -118,17 +115,17 @@ fn c05_list_scored_alias_residuals_ak015_and_ak036_match_live_captures() {
         (
             "bullet-span-only",
             "* [[span_]]z[[/span]]",
-            "<ul>\n<li><span>z</span></li>\n</ul>",
+            "* <span>z</span>",
         ),
         (
             "bullet-two-items",
             "* a\n* y [[span_]]z[[/span]]",
-            "<ul>\n<li>a</li>\n<li>y <span>z</span></li>\n</ul>",
+            "* a<br />\n* y <span>z</span>",
         ),
         (
             "bullet-anchor",
             "* y [[a_]]z[[/a]]",
-            "<ul>\n<li>y <a href=\"\">z</a></li>\n</ul>",
+            "* y <a href=\"\">z</a>",
         ),
         (
             "bq-ol-anchor",

@@ -170,7 +170,7 @@ pub(super) fn wikidot_div_swallowed_inline_closer_prefix(raw_body: &str) -> Opti
     if !after_open.ends_with("]]") {
         return None;
     }
-    let tail = &after_open[..after_open.len() - 2];
+    let tail = after_open.strip_suffix("]]")?;
     let close_rel = SourceCursor::from_start(tail).find_ci("[[/div]]")?;
     // Must swallow `[[/div]]` before any `]]` (unclosed nested opener prefix)
     // and carry no `="` attribute pair so Pass 2 vanishes the swallowed div.

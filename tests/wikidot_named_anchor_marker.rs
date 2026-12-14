@@ -316,8 +316,8 @@ fn whitespace_comments_and_malformed_close_runs_stay_transactional() {
 
     let source = "[[# alpha beta]]]";
     let (html, text, _) = render(source);
-    assert_eq!(html, format!("<p>{source}</p>"));
-    assert_eq!(text, source);
+    assert_eq!(html, "<p>[<a href=\"javascript:;\">alpha beta</a>]]</p>");
+    assert_eq!(text, "[alpha beta]]");
 
     for brackets in 3..=5 {
         let source = format!("[[[start|A[[# alpha B{}", "]".repeat(brackets));

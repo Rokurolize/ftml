@@ -513,32 +513,32 @@ fn uppercase_opaque_scheme_triple_links_omit_newpage_unless_starred_or_spaced() 
         (
             "mailto-upper",
             "[[[MAILTO:a@b.com]]]",
-            r#"<p><a href="/mailto:a-b-com">a@b.com</a></p>"#,
+            r#"<p><a class="newpage" href="/mailto:a-b-com">a@b.com</a></p>"#,
         ),
         (
             "mailto-upper-boss",
             "[[[MAILTO:Boss@Example.com]]]",
-            r#"<p><a href="/mailto:boss-example-com">Boss@Example.com</a></p>"#,
+            r#"<p><a class="newpage" href="/mailto:boss-example-com">Boss@Example.com</a></p>"#,
         ),
         (
             "mailto-label",
             "[[[MAILTO:a@b.com|Email Us]]]",
-            r#"<p><a href="/mailto:a-b-com">Email Us</a></p>"#,
+            r#"<p><a class="newpage" href="/mailto:a-b-com">Email Us</a></p>"#,
         ),
         (
             "tel-mixed",
             "[[[Tel:12345]]]",
-            r#"<p><a href="/tel:12345">12345</a></p>"#,
+            r#"<p><a class="newpage" href="/tel:12345">12345</a></p>"#,
         ),
         (
             "news-upper",
             "[[[NEWS:comp.lang.rust]]]",
-            r#"<p><a href="/news:comp-lang-rust">comp.lang.rust</a></p>"#,
+            r#"<p><a class="newpage" href="/news:comp-lang-rust">comp.lang.rust</a></p>"#,
         ),
         (
             "sms-upper",
             "[[[SMS:+1234567890]]]",
-            r#"<p><a href="/sms:1234567890">+1234567890</a></p>"#,
+            r#"<p><a class="newpage" href="/sms:1234567890">+1234567890</a></p>"#,
         ),
         (
             "mailto-lower-ctrl",

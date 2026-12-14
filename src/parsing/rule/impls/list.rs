@@ -431,11 +431,13 @@ fn try_consume_fn<'r, 't>(
                 .get(entry_parser.current().span.start..)
                 .is_some_and(|tail| {
                     let trimmed = tail.trim_end_matches([' ', '\t', '\r', '\n']);
-                    (trimmed.len() >= 6
-                        && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case("[[/a]]"))
-                        || (trimmed.len() >= 9
-                            && trimmed[trimmed.len() - 9..]
-                                .eq_ignore_ascii_case("[[/span]]"))
+                    let bytes = trimmed.as_bytes();
+                    bytes
+                        .last_chunk::<6>()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(b"[[/a]]"))
+                        || bytes
+                            .last_chunk::<9>()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(b"[[/span]]"))
                 });
             ends_scored_inline || ends_scored_void_at_eof
         })
@@ -445,8 +447,10 @@ fn try_consume_fn<'r, 't>(
             .get(entry_parser.current().span.start..)
             .is_some_and(|tail| {
                 let trimmed = tail.trim_end_matches(['\r', '\n']);
-                trimmed.len() >= 12
-                    && trimmed[trimmed.len() - 12..].eq_ignore_ascii_case("[[/a]][[/a]]")
+                trimmed
+                    .as_bytes()
+                    .last_chunk::<12>()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(b"[[/a]][[/a]]"))
             })
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -1304,8 +1308,10 @@ where
             .get(content_start..content_end)
             .is_some_and(|line| {
                 let trimmed = line.trim_end_matches(['\r', '\n']);
-                trimmed.len() >= 12
-                    && trimmed[trimmed.len() - 12..].eq_ignore_ascii_case("[[/a]][[/a]]")
+                trimmed
+                    .as_bytes()
+                    .last_chunk::<12>()
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/a]][[/a]]"))
             });
         let line_ends_scored_anchor_close = !trailing_space_before_break
             && !ends_with_nested_anchor_close
@@ -1437,10 +1443,15 @@ fn wikidot_line_ends_with_scored_anchor_close(
         return false;
     };
     let trimmed = line.trim_end_matches(['\r', '\n']);
-    if trimmed.len() < 6 || !trimmed[trimmed.len() - 6..].eq_ignore_ascii_case("[[/a]]") {
+    let Some((before_bytes, tail)) = trimmed.as_bytes().split_last_chunk::<6>() else {
+        return false;
+    };
+    if !tail.eq_ignore_ascii_case(b"[[/a]]") {
         return false;
     }
-    let before_close = &trimmed[..trimmed.len() - 6];
+    let Ok(before_close) = std::str::from_utf8(before_bytes) else {
+        return false;
+    };
     let lower = before_close.to_ascii_lowercase();
     let Some(open_pos) = lower.rfind("[[a_") else {
         return false;

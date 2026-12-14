@@ -115,7 +115,9 @@ pub(super) fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     if consumed.contains("\n\n") || consumed.contains("\r\n\r\n") {
         return false;
     }
-    let before_nl = &before[..before.len() - 1];
+    let Some(before_nl) = before.strip_suffix('\n') else {
+        return false;
+    };
     if before_nl.ends_with('\n') {
         return false;
     }

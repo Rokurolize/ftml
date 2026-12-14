@@ -175,7 +175,9 @@ pub(super) fn strip_trailing_block_closer<'a>(slice: &'a str, closer: &str) -> &
         && trimmed.as_bytes()[trimmed.len() - closer.len()..]
             .eq_ignore_ascii_case(closer.as_bytes())
     {
-        &trimmed[..trimmed.len() - closer.len()]
+        trimmed
+            .get(..trimmed.len() - closer.len())
+            .unwrap_or(trimmed)
     } else {
         trimmed
     }

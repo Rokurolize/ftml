@@ -904,7 +904,7 @@ fn parse_hoisted_explicit_li_text(text: &str) -> Option<String> {
     if !trimmed_bytes[trimmed_bytes.len() - 7..].eq_ignore_ascii_case(b"[[/li]]") {
         return None;
     }
-    let inner = &trimmed[open_end..trimmed.len() - 7];
+    let inner = trimmed.get(open_end..trimmed.len() - 7)?;
     if inner.contains("[[/li]]") || inner.contains("[[li") {
         return None;
     }
@@ -5092,11 +5092,12 @@ fn wikidot_is_scored_anchor_collapsible_opener(trimmed: &str) -> bool {
     {
         return true;
     }
-    if trimmed.len() >= 7
-        && trimmed.ends_with("]]")
-        && !trimmed[2..trimmed.len() - 2].contains("]]")
+    if let Some(inner) = trimmed
+        .strip_prefix("[[")
+        .and_then(|s| s.strip_suffix("]]"))
+        && inner.len() >= 3
+        && !inner.contains("]]")
     {
-        let inner = &trimmed[2..trimmed.len() - 2];
         let lower = inner.to_ascii_lowercase();
         if lower == "div"
             || lower == "div_"
@@ -5486,7 +5487,11 @@ fn wikidot_list_scored_inline_unwraps_blockquote(
     } else {
         "[[/span]]"
     };
-    let between = &lower[open_pos + open_prefix.len()..before_nl.len() - close_tag.len()];
+    let Some(between) =
+        lower.get(open_pos + open_prefix.len()..before_nl.len() - close_tag.len())
+    else {
+        return false;
+    };
     if between.contains(close_tag) || between.contains(open_prefix) {
         return false;
     }

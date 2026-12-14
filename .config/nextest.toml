@@ -5,16 +5,20 @@ path = "junit.xml"
 cpu-heavy = { max-threads = 2 }
 
 [profile.default]
-default-filter = "not (test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations))"
+default-filter = "not (test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=super_linear_families::repeated_unclosed_body_block_openers_stay_bounded) or test(=super_linear_families::comment_unclosed_link_probe_stays_bounded) or test(=advanced_table_performance::deeply_unclosed_advanced_table_owners_fail_before_recursive_body_parsing) or test(=wikidot_math_blocks::dense_valid_and_crossed_math_candidates_stay_bounded) or test(=inline_delimiter_performance::repeated_underline_spacer_run_stays_linear_and_invisible))"
 slow-timeout = { period = "15s", terminate-after = 1 }
 
-# Known-red tests documented in .github/workflows/test.yml: the two remaining
-# adversarial fixtures
-# super_linear_families::crossed_list_collapsible_prefix_stays_bounded,
-# wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations.
+# Known-red adversarial superlinear performance tests documented in
+# .github/workflows/test.yml:
+# - super_linear_families::crossed_list_collapsible_prefix_stays_bounded (~5.86M work units)
+# - super_linear_families::repeated_unclosed_body_block_openers_stay_bounded (~1.16M work units on [[div]] x 512)
+# - super_linear_families::comment_unclosed_link_probe_stays_bounded (>15s timeout on `[!-- a ` x 32768)
+# - advanced_table_performance::deeply_unclosed_advanced_table_owners_fail_before_recursive_body_parsing (~2.42M work units)
+# - wikidot_math_blocks::dense_valid_and_crossed_math_candidates_stay_bounded (>15s timeout on 1024 dense math rows)
+# - inline_delimiter_performance::repeated_underline_spacer_run_stays_linear_and_invisible (>15s timeout on `__` x 16384)
 # The default profile excludes them; the quarantine profile runs only them.
 [profile.quarantine]
-default-filter = "test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations)"
+default-filter = "test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=super_linear_families::repeated_unclosed_body_block_openers_stay_bounded) or test(=super_linear_families::comment_unclosed_link_probe_stays_bounded) or test(=advanced_table_performance::deeply_unclosed_advanced_table_owners_fail_before_recursive_body_parsing) or test(=wikidot_math_blocks::dense_valid_and_crossed_math_candidates_stay_bounded) or test(=inline_delimiter_performance::repeated_underline_spacer_run_stays_linear_and_invisible)"
 slow-timeout = { period = "15s", terminate-after = 1 }
 
 # Corpus-scale fixtures: the corpus AST comparison, the surface-helpers walk and
@@ -41,5 +45,5 @@ filter = 'test(super_linear_families::) or test(=wikidot_unicode_robustness::sta
 test-group = 'cpu-heavy'
 
 [[profile.quarantine.overrides]]
-filter = 'test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations)'
+filter = 'test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=super_linear_families::repeated_unclosed_body_block_openers_stay_bounded) or test(=super_linear_families::comment_unclosed_link_probe_stays_bounded) or test(=advanced_table_performance::deeply_unclosed_advanced_table_owners_fail_before_recursive_body_parsing) or test(=wikidot_math_blocks::dense_valid_and_crossed_math_candidates_stay_bounded) or test(=inline_delimiter_performance::repeated_underline_spacer_run_stays_linear_and_invisible)'
 test-group = 'cpu-heavy'

@@ -3581,8 +3581,9 @@ where
     before = before.trim_end_matches([' ', '\t', '\r', '\n']);
     if before.len() >= 7
         && before.as_bytes()[before.len() - 7..].eq_ignore_ascii_case(b"[[/li]]")
+        && let Some(stripped) = before.get(..before.len() - 7)
     {
-        before = before[..before.len() - 7].trim_end_matches([' ', '\t', '\r', '\n']);
+        before = stripped.trim_end_matches([' ', '\t', '\r', '\n']);
     }
     let (breach_pos, opener_prefix) = if before.len() >= 8
         && before.as_bytes()[before.len() - 8..].eq_ignore_ascii_case(b"[[/div]]")

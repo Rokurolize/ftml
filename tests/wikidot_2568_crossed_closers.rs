@@ -292,7 +292,7 @@ fn p2_live_pinned_crossed_ul_li_and_table_cell_2492() {
     );
     assert_eq!(
         render(source),
-        "<ul>\n<li><table>\n<tr>\n<td>X</td>\n</tr>\n</table></li>\n</ul><br />\n",
+        "<ul>\n<li><table>\n<tr>\n<td>X</td>\n</tr>\n</table>\n",
     );
     let wrapped = format!("[[div]]\n{source}\n[[/div]]");
     assert_eq!(

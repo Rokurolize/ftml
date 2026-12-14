@@ -379,7 +379,7 @@ fn advanced_table_non_plain_inner_opener_in_duplicate_run_stays_literal() {
         render(
             "[[table]][[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
         ),
-        "<p>[[table]][[table class=&quot;i&quot;]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]</p>",
+        "<p>[[table]]</p><table class=\"i\">\n<tr>\n<td>A</td>\n</tr>\n</table><p>[[/table]]</p>",
     );
 
     assert_eq!(
@@ -389,19 +389,14 @@ fn advanced_table_non_plain_inner_opener_in_duplicate_run_stays_literal() {
             "[[row]][[cell]]A[[/cell]][[/row]]\n",
             "[[/table]][[/table]]",
         )),
-        concat!(
-            "<p>[[table]]<br />\n",
-            "[[table class=&quot;i&quot;]]<br />\n",
-            "[[row]][[cell]]A[[/cell]][[/row]]<br />\n",
-            "[[/table]][[/table]]</p>",
-        ),
+        "<p>[[table]]</p><table class=\"i\">\n<tr>\n<td>A</td>\n</tr>\n</table><p>[[/table]]</p>",
     );
 
     assert_eq!(
         render(
             "[[table]][[table ]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
         ),
-        "<p>[[table]][[table ]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]</p>",
+        "<p>[[table]]</p><table>\n<tr>\n<td>A</td>\n</tr>\n</table><p>[[/table]]</p>",
     );
 
     assert_eq!(

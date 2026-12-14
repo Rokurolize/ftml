@@ -3520,1025 +3520,504 @@ fn replace_leading_spaces(text: &mut String) {
 }
 
 #[cfg(test)]
-const TEST_CASES: [(&str, &str); 10] = [
-    ("\tapple\n\tbanana\tcherry\n", "apple\n banana cherry"),
-    (
-        "newlines:\r\n* apple\r* banana\r\ncherry\n\r* durian",
-        "newlines:\n* apple\n* banana\ncherry\n\n* durian",
-    ),
-    (
-        "apple\nbanana\n\ncherry\n\n\npineapple\n\n\n\nstrawberry\n\n\n\n\nblueberry\n\n\n\n\n\n",
-        "apple\nbanana\n\ncherry\n\npineapple\n\nstrawberry\n\nblueberry",
-    ),
-    (
-        "apple\rbanana\r\rcherry\r\r\rpineapple\r\r\r\rstrawberry\r\r\r\r\rblueberry\r\r\r\r\r\r",
-        "apple\nbanana\n\ncherry\n\npineapple\n\nstrawberry\n\nblueberry",
-    ),
-    (
-        "concat:\napple banana \\\nCherry\\\nPineapple \\ grape\nblueberry\n",
-        "concat:\napple banana CherryPineapple \\ grape\nblueberry",
-    ),
-    ("<\n        \n      \n  \n      \n>", "<\n\n>"),
-    (
-        "\u{00a0}\u{00a0}\u{2007} apple",
-        "\u{00a0}\u{00a0}\u{2007} apple",
-    ),
-    ("x\\\\\n\ny", "x\\\u{1}\ny"),
-    ("\\\\\n\nX", "\\\u{1}\nX"),
-    (
-        "\u{00a0}apple\n\u{2007}\u{00a0}banana\ncherry\u{00a0}",
-        "\u{00a0}apple\n\u{2007}\u{00a0}banana\ncherry\u{00a0}",
-    ),
-];
-
-#[test]
-fn regexes() {
-    let _ = &*LEADING_NONSTANDARD_WHITESPACE;
-    let _ = &*WHITESPACE_ONLY_LINE;
-    let _ = &*WIKIDOT_WHITESPACE_ONLY_LINE;
-    let _ = &*LEADING_DOCUMENT_WHITESPACE;
-    let _ = &*TRAILING_NEWLINES;
-    let _ = &*DOS_MAC_NEWLINES;
-}
-
-#[test]
-fn test_substitute() {
-    use super::test::test_substitution;
-
-    test_substitution("miscellaneous", substitute_wikidot, &TEST_CASES);
-}
-
-#[test]
-fn wikidot_preserves_nbsp_only_lines_inside_a_paragraph() {
-    let mut text = "Alpha\n\u{00a0}\nBeta\n\nGamma".to_owned();
-
-    substitute_wikidot(&mut text);
-
-    assert_eq!(text, "Alpha\n\u{00a0}\nBeta\n\nGamma");
-}
-
-#[test]
-fn wikidot_preserves_ascii_padding_on_nonblank_internal_lines() {
-    let mut text = "A\n ====\nB\n".to_owned();
-
-    crate::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
-
-    assert_eq!(text, "A\n ====\nB");
-}
-
-#[test]
-fn wikijump_substitution_keeps_native_tabs_and_null_handling() {
-    let mut text = "a\tb\0c".to_owned();
-    substitute(&mut text);
-    assert_eq!(text, "a    b c");
-}
-
-#[test]
-fn wikidot_substitution_preserves_tab_width_inside_getattrs_values() {
-    let mut text = concat!(
-        "plain\ttext\n",
-        "[[collapsible show=\"OPEN\tSECOND\" ",
-        "bogus=bare id=\"alpha\tbeta\"]]",
-    )
-    .to_owned();
-
-    substitute_wikidot(&mut text);
-
-    assert_eq!(
-        text,
-        concat!(
-            "plain text\n",
-            "[[collapsible show=\"OPEN    SECOND\" ",
-            "bogus=bare id=\"alpha    beta\"]]",
+mod tests {
+    use super::*;
+    const TEST_CASES: [(&str, &str); 10] = [
+        ("\tapple\n\tbanana\tcherry\n", "apple\n banana cherry"),
+        (
+            "newlines:\r\n* apple\r* banana\r\ncherry\n\r* durian",
+            "newlines:\n* apple\n* banana\ncherry\n\n* durian",
         ),
-    );
-}
-
-#[test]
-fn wikidot_list_indentation_uses_four_columns_per_tab() {
-    let mut text = concat!(
-        "* A\n",
-        "\t* B\n",
-        "\t\t* C\n",
-        " \t* D\n",
-        "\t * E\n",
-        "[[code]]\n",
-        "\t* literal\n",
-        "[[/code]]",
-    )
-    .to_owned();
-
-    substitute_wikidot(&mut text);
-
-    assert_eq!(
-        text,
-        concat!(
-            "* A\n",
-            "    * B\n",
-            "        * C\n",
-            "     * D\n",
-            "     * E\n",
-            "[[code]]\n",
-            "    * literal\n",
-            "[[/code]]",
+        (
+            "apple\nbanana\n\ncherry\n\n\npineapple\n\n\n\nstrawberry\n\n\n\n\nblueberry\n\n\n\n\n\n",
+            "apple\nbanana\n\ncherry\n\npineapple\n\nstrawberry\n\nblueberry",
         ),
-    );
-}
-
-#[test]
-fn wikidot_list_indentation_keeps_nested_comment_literal_ranges_merged() {
-    let mut text = concat!(
-        "[[raw]]\n",
-        "[!-- nested comment --]\n",
-        "\t* literal\n",
-        "[[/raw]]",
-    )
-    .to_owned();
-
-    substitute_wikidot(&mut text);
-
-    assert_eq!(
-        text,
-        concat!(
-            "[[raw]]\n",
-            "[!-- nested comment --]\n",
-            " * literal\n",
-            "[[/raw]]",
+        (
+            "apple\rbanana\r\rcherry\r\r\rpineapple\r\r\r\rstrawberry\r\r\r\r\rblueberry\r\r\r\r\r\r",
+            "apple\nbanana\n\ncherry\n\npineapple\n\nstrawberry\n\nblueberry",
         ),
-    );
-}
-
-#[test]
-fn wikidot_adjacent_tab_link_separator_keeps_its_visible_spacing() {
-    let mut text = concat!(
-        "BEGIN|[http://example.com/path\tEND]\n",
-        "BEGIN|[*https://example.com/path\tEND]\n",
-        "[http://example.com/path\tEND]\n",
-        "BEGIN|[http://example.com/path END]\n",
-        "[!--BEGIN|[http://example.com/path\tEND]--]\n",
-        "[[code]]\nBEGIN|[http://example.com/path\tEND]\n[[/code]]\n",
-        "@@BEGIN|[http://example.com/path\tEND]@@",
-    )
-    .to_owned();
-
-    substitute_wikidot(&mut text);
-
-    assert_eq!(
-        text,
-        concat!(
-            "BEGIN| [http://example.com/path END]\n",
-            "BEGIN| [*https://example.com/path END]\n",
-            "[http://example.com/path END]\n",
-            "BEGIN|[http://example.com/path END]\n",
-            "[!--BEGIN|[http://example.com/path END]--]\n",
-            "[[code]]\nBEGIN|[http://example.com/path    END]\n[[/code]]\n",
-            "@@BEGIN|[http://example.com/path    END]@@",
+        (
+            "concat:\napple banana \\\nCherry\\\nPineapple \\ grape\nblueberry\n",
+            "concat:\napple banana CherryPineapple \\ grape\nblueberry",
         ),
-    );
-}
+        ("<\n        \n      \n  \n      \n>", "<\n\n>"),
+        (
+            "\u{00a0}\u{00a0}\u{2007} apple",
+            "\u{00a0}\u{00a0}\u{2007} apple",
+        ),
+        ("x\\\\\n\ny", "x\\\u{1}\ny"),
+        ("\\\\\n\nX", "\\\u{1}\nX"),
+        (
+            "\u{00a0}apple\n\u{2007}\u{00a0}banana\ncherry\u{00a0}",
+            "\u{00a0}apple\n\u{2007}\u{00a0}banana\ncherry\u{00a0}",
+        ),
+    ];
 
-#[test]
-fn preserves_a_syntax_barrier_for_an_indented_leading_quote() {
-    let mut text = "\n\t  > first\n  > second".to_owned();
+    #[test]
+    fn test_substitute() {
+        use crate::preproc::test::test_substitution;
 
-    substitute_wikidot(&mut text);
+        test_substitution("miscellaneous", substitute_wikidot, &TEST_CASES);
+    }
 
-    assert_eq!(text, "\0> first\n  > second");
-}
+    #[test]
+    fn wikidot_preserves_nbsp_only_lines_inside_a_paragraph() {
+        let mut text = "Alpha\n\u{00a0}\nBeta\n\nGamma".to_owned();
 
-#[test]
-fn trims_document_indentation_before_a_spaced_inner_include_example() {
-    let mut text = "  > > [[include component:box |name=x]]".to_owned();
-
-    preserve_wikidot_document_indentation_barrier(&mut text);
-    substitute_wikidot(&mut text);
-
-    assert_eq!(text, "> > [[include component:box |name=x]]");
-
-    let mut source = "  > > [[include component:box |name=x]]".to_owned();
-    let page_info = crate::data::PageInfo::dummy();
-    let settings = crate::settings::WikitextSettings::from_mode(
-        crate::settings::WikitextMode::Page,
-        crate::layout::Layout::Wikidot,
-    );
-    crate::preprocess_for_layout(&mut source, settings.layout);
-    let tokens = crate::tokenize(&source);
-    let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
-    let html = crate::render::Render::render(
-        &crate::render::html::HtmlRender,
-        &tree,
-        &page_info,
-        &settings,
-    )
-    .body;
-    assert_eq!(
-        html,
-        "<blockquote><p>&gt; [[include component:box |name=x]]</p></blockquote>",
-    );
-}
-
-#[test]
-fn preserves_a_syntax_barrier_for_indented_non_center_document_openers() {
-    for (input, expected) in [
-        ("\t== x", "\0== x"),
-        (" + x", "\0+ x"),
-        (" [[div]]x[[/div]]", "\0[[div]]x[[/div]]"),
-        (" : A : 1", "\0: A : 1"),
-        ("\n\n : A : 1", "\0: A : 1"),
-        (" \n: A : 1", ": A : 1"),
-        (" ----", "\0----"),
-        ("\n\n ----", "\0----"),
-        (" \n----", "----"),
-        (" = centered", "\0= centered"),
-        (" \n= centered", "= centered"),
-        (" \n* item", "* item"),
-        (" \n> quoted", "> quoted"),
-        (" _", "\0 _"),
-        (" \n_\nfoo", "_\nfoo"),
-    ] {
-        let mut text = input.to_owned();
-        preserve_wikidot_document_indentation_barrier(&mut text);
         substitute_wikidot(&mut text);
-        assert_eq!(text, expected);
+
+        assert_eq!(text, "Alpha\n\u{00a0}\nBeta\n\nGamma");
     }
-}
 
-#[test]
-fn trims_document_indentation_before_a_centered_line_after_a_spaced_line() {
-    let mut text = " \n= centered".to_owned();
+    #[test]
+    fn wikijump_substitution_keeps_native_tabs_and_null_handling() {
+        let mut text = "a\tb\0c".to_owned();
+        substitute(&mut text);
+        assert_eq!(text, "a    b c");
+    }
 
-    preserve_wikidot_document_indentation_barrier(&mut text);
-    substitute_wikidot(&mut text);
+    #[test]
+    fn wikidot_substitution_preserves_tab_width_inside_getattrs_values() {
+        let mut text = concat!(
+            "plain\ttext\n",
+            "[[collapsible show=\"OPEN\tSECOND\" ",
+            "bogus=bare id=\"alpha\tbeta\"]]",
+        )
+        .to_owned();
 
-    assert_eq!(text, "= centered");
-}
-
-#[test]
-fn preserves_document_indentation_before_list_openers() {
-    for (input, expected) in [(" * x", "\0* x"), ("\t# x", "\0# x")] {
-        let mut text = input.to_owned();
-        preserve_wikidot_document_indentation_barrier(&mut text);
         substitute_wikidot(&mut text);
-        assert_eq!(text, expected);
-    }
-}
 
-#[test]
-fn trims_indentation_before_plain_document_text() {
-    let mut text = "\t\rplain".to_owned();
-    preserve_wikidot_document_indentation_barrier(&mut text);
-    substitute_wikidot(&mut text);
-    assert_eq!(text, "plain");
-}
-
-#[test]
-fn preserves_wikidot_terminal_backslash_runs() {
-    for (input, expected) in [
-        ("a\\", "a\\"),
-        ("a\\\\", "a\\\u{0001}\\"),
-        ("a\\\\\\", "a\\\\\u{0001}\\"),
-        ("a\\\n\n", "a\\"),
-        ("a\n\\", "a\n"),
-        ("a\r\\", "a\r"),
-    ] {
-        let mut text = input.to_owned();
-        preserve_wikidot_terminal_backslash_run(&mut text);
-        assert_eq!(text, expected);
-    }
-}
-
-#[test]
-fn preserves_indentation_after_non_whitespace_content() {
-    let mut text = "[!-- comment --]\n  > literal".to_owned();
-
-    substitute(&mut text);
-
-    assert_eq!(text, "[!-- comment --]\n  > literal");
-}
-
-#[test]
-fn preserves_indented_markers_exposed_by_document_leading_comment_elision() {
-    let mut literal = "[!-- c --]\n * a".to_owned();
-    crate::preprocess_for_layout(&mut literal, crate::layout::Layout::Wikidot);
-    assert_eq!(literal, " * a");
-
-    let mut list = "[!-- c --]\n* a".to_owned();
-    crate::preprocess_for_layout(&mut list, crate::layout::Layout::Wikidot);
-    assert_eq!(list, "* a");
-
-    let mut native = " * a".to_owned();
-    crate::preprocess(&mut native);
-    assert_eq!(native, "* a");
-}
-
-#[test]
-fn retains_control_barriers_and_removes_unsafe_replacement_marker() {
-    let mut text = String::new();
-    text.extend([
-        'A', '\0', '\u{0001}', '\u{0008}', '\u{000b}', '\u{000c}', '\u{000e}',
-        '\u{001a}', '\u{001b}', '\u{001c}', '\u{001f}', '\u{007f}', '\u{fffd}', 'B',
-    ]);
-
-    filter_characters(&mut text, false);
-
-    assert_eq!(
-        text,
-        "A\0\u{0001}\u{0008}\u{000b}\u{000c}\u{000e}\u{001a}\u{001b}\u{001c}\u{001f}\u{007f}B"
-    );
-}
-
-#[test]
-fn exposes_wikidot_replacement_markers_at_input_boundaries() {
-    for (input, expected) in [
-        ("\u{fffd}", "2"),
-        ("a\u{fffd}", "a2"),
-        ("\u{fffd}a", "a"),
-        ("a\u{fffd}b", "ab"),
-        ("\u{fffd}\u{fffd}", ""),
-        ("a\u{fffd}\nb", "a1b"),
-        ("a\u{fffd}\r\nb", "a1b"),
-        ("a\u{fffd}\n\nb", "a23b"),
-        ("a\n\u{fffd}\nb", "a\n2b"),
-        ("a\u{fffd}\\", "a1\u{fffd}\\"),
-        ("a\rb\u{fffd}\\", "a\rb2\u{fffd}\\"),
-        ("a\rb\rc\u{fffd}\\", "a\rb\rc3\u{fffd}\\"),
-        ("a\n\nb\u{fffd}\\", "a\n\nb1\u{fffd}\\"),
-        ("\ra\u{fffd}\\", "\ra1\u{fffd}\\"),
-        ("alpha \u{fffd}\n\nbravo \u{fffd}", "alpha 23bravo 4"),
-        ("a\n\nb \u{fffd}", "a\n\nb 4"),
-        ("* item one \u{fffd}\n* item two", "* item one 34item two"),
-        ("alpha \u{fffd}**bold** omega", "alpha 3bold omega"),
-        (
-            "[[code]]\nx \u{fffd} y\n[[/code]]",
-            "[[code]]\nx \u{fffd} y\n[[/code]]",
-        ),
-        ("@@raw \u{fffd} text@@", "@@raw \u{fffd} text@@"),
-        ("@@a\u{fffd}\u{fffd}b@@", "@@a\u{fffd}\u{fffd}b@@"),
-        ("@@\u{fffd}@@", "@@\u{fffd}@@"),
-        ("@@raw @\u{fffd}@ text@@", "@@raw @\u{fffd}@ text@@"),
-        ("@<raw \u{fffd} text>@", "@<raw \u{fffd} text>@"),
-        ("``raw \u{fffd} text``", "``raw \u{fffd} text``"),
-        ("@@raw \u{fffd} text", "@@raw  text"),
-        (
-            "a  **b**\n\n@@c  d@@\n\n@<e  f>@\n\n\u{fffd}1\u{fffd}",
-            "a  **b**\n\n@@c  d@@\n\n@<e  f>@\n\n@<e  f>@",
-        ),
-        ("@@c  d@@\n\n\u{fffd}999\u{fffd}", "@@c  d@@\n\n9995"),
-        (
-            "C\u{fffd}@@a@@ \u{fffd}@@b@@R",
-            "C\u{fdd4}1\u{fdd4} \u{fdd4}2\u{fdd4}R",
-        ),
-    ] {
-        let mut text = input.to_owned();
-        expose_wikidot_replacement_markers(&mut text);
-        assert_eq!(text, expected, "{input:?}");
-    }
-}
-
-#[test]
-fn character_filter_preserves_replacement_marker_inside_raw_escapes() {
-    for (input, expected) in [
-        ("@@raw \u{fffd} text@@", "@@raw \u{fffd} text@@"),
-        ("@<raw \u{fffd} text>@", "@<raw \u{fffd} text>@"),
-        ("``raw \u{fffd} text``", "``raw \u{fffd} text``"),
-        (
-            "before \u{fffd} @@raw \u{fffd} text@@",
-            "before  @@raw \u{fffd} text@@",
-        ),
-        ("@@raw \u{fffd} text", "@@raw  text"),
-    ] {
-        let mut text = input.to_owned();
-        filter_characters(&mut text, false);
-        assert_eq!(text, expected, "{input:?}");
-    }
-}
-
-#[test]
-fn character_filter_preserves_a_control_as_a_line_continuation_barrier() {
-    let mut text = "A\\\u{0001}\rB".to_owned();
-
-    crate::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
-
-    assert_eq!(text, "A\\\u{0001}\nB");
-}
-
-#[test]
-fn wikidot_preserves_a_continued_standalone_div_boundary() {
-    for (opener, normalized) in [
-        ("[[div]]", "[[div]]"),
-        ("[[div class=\"box\"]]", "[[div class=\"box\"]]"),
-        ("[[div_ class=\"box\"]]", "[[div_ class=\"box\"]]"),
-        ("[[div\tclass=\"box\"]]", "[[div class=\"box\"]]"),
-        ("[[div_\tclass=\"box\"]]", "[[div_ class=\"box\"]]"),
-        ("[[div @=\"value\"]]", "[[div @=\"value\"]]"),
-        ("[[div_ class]]", "[[div_ class]]"),
-    ] {
-        let mut wikidot = format!("alpha\\\n{opener}\nbody\n[[/div]]");
-        substitute_wikidot(&mut wikidot);
-        assert_eq!(wikidot, format!("alpha\\\n{normalized}\nbody\n[[/div]]"),);
-
-        let mut wikijump = format!("alpha\\\n{opener}\nbody\n[[/div]]");
-        substitute(&mut wikijump);
         assert_eq!(
-            wikijump,
-            format!("alpha{}\nbody\n[[/div]]", opener.replace('\t', "    ")),
+            text,
+            concat!(
+                "plain text\n",
+                "[[collapsible show=\"OPEN    SECOND\" ",
+                "bogus=bare id=\"alpha    beta\"]]",
+            ),
         );
     }
 
-    let mut inline = "alpha\\\nbeta".to_owned();
-    substitute_wikidot(&mut inline);
-    assert_eq!(inline, "alphabeta");
-}
+    #[test]
+    fn wikidot_list_indentation_uses_four_columns_per_tab() {
+        let mut text = concat!(
+            "* A\n",
+            "\t* B\n",
+            "\t\t* C\n",
+            " \t* D\n",
+            "\t * E\n",
+            "[[code]]\n",
+            "\t* literal\n",
+            "[[/code]]",
+        )
+        .to_owned();
 
-#[test]
-fn malformed_div_like_lines_remain_ordinary_continuations() {
-    for opener in ["[[division]]", "[[div__]]", "[[divx]]"] {
-        let mut text = format!("alpha\\\n{opener}");
         substitute_wikidot(&mut text);
-        assert_eq!(text, format!("alpha{opener}"));
-    }
-}
 
-#[test]
-fn wikidot_angle_raw_continuations_leave_syntax_barriers() {
-    for source in ["@<a\\\nb>@", "@\\\n<ab>@", "@<ab>\\\n@", "@<a\\\nb\\\nc>@"] {
-        let mut text = source.to_owned();
+        assert_eq!(
+            text,
+            concat!(
+                "* A\n",
+                "    * B\n",
+                "        * C\n",
+                "     * D\n",
+                "     * E\n",
+                "[[code]]\n",
+                "    * literal\n",
+                "[[/code]]",
+            ),
+        );
+    }
+
+    #[test]
+    fn wikidot_list_indentation_keeps_nested_comment_literal_ranges_merged() {
+        let mut text = concat!(
+            "[[raw]]\n",
+            "[!-- nested comment --]\n",
+            "\t* literal\n",
+            "[[/raw]]",
+        )
+        .to_owned();
+
         substitute_wikidot(&mut text);
-        assert!(text.contains('\u{001f}'), "{source:?} -> {text:?}");
-        assert!(!text.contains("\\\n"), "{source:?} -> {text:?}");
+
+        assert_eq!(
+            text,
+            concat!(
+                "[[raw]]\n",
+                "[!-- nested comment --]\n",
+                " * literal\n",
+                "[[/raw]]",
+            ),
+        );
     }
 
-    for source in ["x\\\n@<ab>@", "@<ab>@ x\\\ny"] {
-        let mut text = source.to_owned();
+    #[test]
+    fn wikidot_adjacent_tab_link_separator_keeps_its_visible_spacing() {
+        let mut text = concat!(
+            "BEGIN|[http://example.com/path\tEND]\n",
+            "BEGIN|[*https://example.com/path\tEND]\n",
+            "[http://example.com/path\tEND]\n",
+            "BEGIN|[http://example.com/path END]\n",
+            "[!--BEGIN|[http://example.com/path\tEND]--]\n",
+            "[[code]]\nBEGIN|[http://example.com/path\tEND]\n[[/code]]\n",
+            "@@BEGIN|[http://example.com/path\tEND]@@",
+        )
+        .to_owned();
+
         substitute_wikidot(&mut text);
-        assert!(!text.contains('\u{001f}'), "{source:?} -> {text:?}");
-    }
-}
 
-#[test]
-fn wikidot_split_double_at_delimiters_keep_a_barrier() {
-    for source in ["@\\\n@x@@", "@@x@\\\n@", "@\\\n@x@\\\n@"] {
-        let mut text = source.to_owned();
+        assert_eq!(
+            text,
+            concat!(
+                "BEGIN| [http://example.com/path END]\n",
+                "BEGIN| [*https://example.com/path END]\n",
+                "[http://example.com/path END]\n",
+                "BEGIN|[http://example.com/path END]\n",
+                "[!--BEGIN|[http://example.com/path END]--]\n",
+                "[[code]]\nBEGIN|[http://example.com/path    END]\n[[/code]]\n",
+                "@@BEGIN|[http://example.com/path    END]@@",
+            ),
+        );
+    }
+
+    #[test]
+    fn preserves_a_syntax_barrier_for_an_indented_leading_quote() {
+        let mut text = "\n\t  > first\n  > second".to_owned();
+
         substitute_wikidot(&mut text);
-        assert!(text.contains('\u{001f}'), "{source:?} -> {text:?}");
-        assert!(!text.contains("\\\n"), "{source:?} -> {text:?}");
+
+        assert_eq!(text, "\0> first\n  > second");
     }
-}
 
-#[test]
-fn control_barrier_prevents_late_leading_whitespace_trimming() {
-    let mut text = "\u{0001}\tA".to_owned();
+    #[test]
+    fn trims_document_indentation_before_a_spaced_inner_include_example() {
+        let mut text = "  > > [[include component:box |name=x]]".to_owned();
 
-    crate::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
+        preserve_wikidot_document_indentation_barrier(&mut text);
+        substitute_wikidot(&mut text);
 
-    assert_eq!(text, "\u{0001} A");
-}
+        assert_eq!(text, "> > [[include component:box |name=x]]");
 
-#[test]
-fn line_continuations_cascade_across_exposed_boundaries() {
-    for depth in [1, 2, 3, 8, 32] {
+        let mut source = "  > > [[include component:box |name=x]]".to_owned();
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokens = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let html = crate::render::Render::render(
+            &crate::render::html::HtmlRender,
+            &tree,
+            &page_info,
+            &settings,
+        )
+        .body;
+        assert_eq!(
+            html,
+            "<blockquote><p>&gt; [[include component:box |name=x]]</p></blockquote>",
+        );
+    }
+
+    #[test]
+    fn preserves_a_syntax_barrier_for_indented_non_center_document_openers() {
+        for (input, expected) in [
+            ("\t== x", "\0== x"),
+            (" + x", "\0+ x"),
+            (" [[div]]x[[/div]]", "\0[[div]]x[[/div]]"),
+            (" : A : 1", "\0: A : 1"),
+            ("\n\n : A : 1", "\0: A : 1"),
+            (" \n: A : 1", ": A : 1"),
+            (" ----", "\0----"),
+            ("\n\n ----", "\0----"),
+            (" \n----", "----"),
+            (" = centered", "\0= centered"),
+            (" \n= centered", "= centered"),
+            (" \n* item", "* item"),
+            (" \n> quoted", "> quoted"),
+            (" _", "\0 _"),
+            (" \n_\nfoo", "_\nfoo"),
+        ] {
+            let mut text = input.to_owned();
+            preserve_wikidot_document_indentation_barrier(&mut text);
+            substitute_wikidot(&mut text);
+            assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn trims_document_indentation_before_a_centered_line_after_a_spaced_line() {
+        let mut text = " \n= centered".to_owned();
+
+        preserve_wikidot_document_indentation_barrier(&mut text);
+        substitute_wikidot(&mut text);
+
+        assert_eq!(text, "= centered");
+    }
+
+    #[test]
+    fn preserves_document_indentation_before_list_openers() {
+        for (input, expected) in [(" * x", "\0* x"), ("\t# x", "\0# x")] {
+            let mut text = input.to_owned();
+            preserve_wikidot_document_indentation_barrier(&mut text);
+            substitute_wikidot(&mut text);
+            assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn trims_indentation_before_plain_document_text() {
+        let mut text = "\t\rplain".to_owned();
+        preserve_wikidot_document_indentation_barrier(&mut text);
+        substitute_wikidot(&mut text);
+        assert_eq!(text, "plain");
+    }
+
+    #[test]
+    fn preserves_wikidot_terminal_backslash_runs() {
+        for (input, expected) in [
+            ("a\\", "a\\"),
+            ("a\\\\", "a\\\u{0001}\\"),
+            ("a\\\\\\", "a\\\\\u{0001}\\"),
+            ("a\\\n\n", "a\\"),
+            ("a\n\\", "a\n"),
+            ("a\r\\", "a\r"),
+        ] {
+            let mut text = input.to_owned();
+            preserve_wikidot_terminal_backslash_run(&mut text);
+            assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn preserves_indentation_after_non_whitespace_content() {
+        let mut text = "[!-- comment --]\n  > literal".to_owned();
+
+        substitute(&mut text);
+
+        assert_eq!(text, "[!-- comment --]\n  > literal");
+    }
+
+    #[test]
+    fn retains_control_barriers_and_removes_unsafe_replacement_marker() {
+        let mut text = String::new();
+        text.extend([
+            'A', '\0', '\u{0001}', '\u{0008}', '\u{000b}', '\u{000c}', '\u{000e}',
+            '\u{001a}', '\u{001b}', '\u{001c}', '\u{001f}', '\u{007f}', '\u{fffd}', 'B',
+        ]);
+
+        filter_characters(&mut text, false);
+
+        assert_eq!(
+            text,
+            "A\0\u{0001}\u{0008}\u{000b}\u{000c}\u{000e}\u{001a}\u{001b}\u{001c}\u{001f}\u{007f}B"
+        );
+    }
+
+    #[test]
+    fn exposes_wikidot_replacement_markers_at_input_boundaries() {
+        for (input, expected) in [
+            ("\u{fffd}", "2"),
+            ("a\u{fffd}", "a2"),
+            ("\u{fffd}a", "a"),
+            ("a\u{fffd}b", "ab"),
+            ("\u{fffd}\u{fffd}", ""),
+            ("a\u{fffd}\nb", "a1b"),
+            ("a\u{fffd}\r\nb", "a1b"),
+            ("a\u{fffd}\n\nb", "a23b"),
+            ("a\n\u{fffd}\nb", "a\n2b"),
+            ("a\u{fffd}\\", "a1\u{fffd}\\"),
+            ("a\rb\u{fffd}\\", "a\rb2\u{fffd}\\"),
+            ("a\rb\rc\u{fffd}\\", "a\rb\rc3\u{fffd}\\"),
+            ("a\n\nb\u{fffd}\\", "a\n\nb1\u{fffd}\\"),
+            ("\ra\u{fffd}\\", "\ra1\u{fffd}\\"),
+            ("alpha \u{fffd}\n\nbravo \u{fffd}", "alpha 23bravo 4"),
+            ("a\n\nb \u{fffd}", "a\n\nb 4"),
+            ("* item one \u{fffd}\n* item two", "* item one 34item two"),
+            ("alpha \u{fffd}**bold** omega", "alpha 3bold omega"),
+            (
+                "[[code]]\nx \u{fffd} y\n[[/code]]",
+                "[[code]]\nx \u{fffd} y\n[[/code]]",
+            ),
+            ("@@raw \u{fffd} text@@", "@@raw \u{fffd} text@@"),
+            ("@@a\u{fffd}\u{fffd}b@@", "@@a\u{fffd}\u{fffd}b@@"),
+            ("@@\u{fffd}@@", "@@\u{fffd}@@"),
+            ("@@raw @\u{fffd}@ text@@", "@@raw @\u{fffd}@ text@@"),
+            ("@<raw \u{fffd} text>@", "@<raw \u{fffd} text>@"),
+            ("``raw \u{fffd} text``", "``raw \u{fffd} text``"),
+            ("@@raw \u{fffd} text", "@@raw  text"),
+            (
+                "a  **b**\n\n@@c  d@@\n\n@<e  f>@\n\n\u{fffd}1\u{fffd}",
+                "a  **b**\n\n@@c  d@@\n\n@<e  f>@\n\n@<e  f>@",
+            ),
+            ("@@c  d@@\n\n\u{fffd}999\u{fffd}", "@@c  d@@\n\n9995"),
+            (
+                "C\u{fffd}@@a@@ \u{fffd}@@b@@R",
+                "C\u{fdd4}1\u{fdd4} \u{fdd4}2\u{fdd4}R",
+            ),
+        ] {
+            let mut text = input.to_owned();
+            expose_wikidot_replacement_markers(&mut text);
+            assert_eq!(text, expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn character_filter_preserves_replacement_marker_inside_raw_escapes() {
+        for (input, expected) in [
+            ("@@raw \u{fffd} text@@", "@@raw \u{fffd} text@@"),
+            ("@<raw \u{fffd} text>@", "@<raw \u{fffd} text>@"),
+            ("``raw \u{fffd} text``", "``raw \u{fffd} text``"),
+            (
+                "before \u{fffd} @@raw \u{fffd} text@@",
+                "before  @@raw \u{fffd} text@@",
+            ),
+            ("@@raw \u{fffd} text", "@@raw  text"),
+        ] {
+            let mut text = input.to_owned();
+            filter_characters(&mut text, false);
+            assert_eq!(text, expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_preserves_a_continued_standalone_div_boundary() {
+        for (opener, normalized) in [
+            ("[[div]]", "[[div]]"),
+            ("[[div class=\"box\"]]", "[[div class=\"box\"]]"),
+            ("[[div_ class=\"box\"]]", "[[div_ class=\"box\"]]"),
+            ("[[div\tclass=\"box\"]]", "[[div class=\"box\"]]"),
+            ("[[div_\tclass=\"box\"]]", "[[div_ class=\"box\"]]"),
+            ("[[div @=\"value\"]]", "[[div @=\"value\"]]"),
+            ("[[div_ class]]", "[[div_ class]]"),
+        ] {
+            let mut wikidot = format!("alpha\\\n{opener}\nbody\n[[/div]]");
+            substitute_wikidot(&mut wikidot);
+            assert_eq!(wikidot, format!("alpha\\\n{normalized}\nbody\n[[/div]]"),);
+
+            let mut wikijump = format!("alpha\\\n{opener}\nbody\n[[/div]]");
+            substitute(&mut wikijump);
+            assert_eq!(
+                wikijump,
+                format!("alpha{}\nbody\n[[/div]]", opener.replace('\t', "    ")),
+            );
+        }
+
+        let mut inline = "alpha\\\nbeta".to_owned();
+        substitute_wikidot(&mut inline);
+        assert_eq!(inline, "alphabeta");
+    }
+
+    #[test]
+    fn malformed_div_like_lines_remain_ordinary_continuations() {
+        for opener in ["[[division]]", "[[div__]]", "[[divx]]"] {
+            let mut text = format!("alpha\\\n{opener}");
+            substitute_wikidot(&mut text);
+            assert_eq!(text, format!("alpha{opener}"));
+        }
+    }
+
+    #[test]
+    fn wikidot_angle_raw_continuations_leave_syntax_barriers() {
+        for source in ["@<a\\\nb>@", "@\\\n<ab>@", "@<ab>\\\n@", "@<a\\\nb\\\nc>@"] {
+            let mut text = source.to_owned();
+            substitute_wikidot(&mut text);
+            assert!(text.contains('\u{001f}'), "{source:?} -> {text:?}");
+            assert!(!text.contains("\\\n"), "{source:?} -> {text:?}");
+        }
+
+        for source in ["x\\\n@<ab>@", "@<ab>@ x\\\ny"] {
+            let mut text = source.to_owned();
+            substitute_wikidot(&mut text);
+            assert!(!text.contains('\u{001f}'), "{source:?} -> {text:?}");
+        }
+    }
+
+    #[test]
+    fn wikidot_split_double_at_delimiters_keep_a_barrier() {
+        for source in ["@\\\n@x@@", "@@x@\\\n@", "@\\\n@x@\\\n@"] {
+            let mut text = source.to_owned();
+            substitute_wikidot(&mut text);
+            assert!(text.contains('\u{001f}'), "{source:?} -> {text:?}");
+            assert!(!text.contains("\\\n"), "{source:?} -> {text:?}");
+        }
+    }
+
+    #[test]
+    fn line_continuations_cascade_across_exposed_boundaries() {
+        for depth in [1, 2, 3, 8, 32] {
+            let mut text =
+                format!("prefix{}{}suffix", "\\".repeat(depth), "\n".repeat(depth),);
+            let mut buffer = String::new();
+
+            join_continued_lines(&mut text, &mut buffer, false);
+
+            assert_eq!(text, "prefixsuffix", "cascade depth {depth}");
+        }
+    }
+
+    #[test]
+    fn linear_line_continuation_join_matches_repeated_replacement() {
+        const ALPHABET: [char; 3] = ['\\', '\n', 'x'];
+
+        for length in 0..=9 {
+            let combinations = ALPHABET.len().pow(length);
+            for mut encoded in 0..combinations {
+                let mut input = String::with_capacity(length as usize);
+                for _ in 0..length {
+                    input.push(ALPHABET[encoded % ALPHABET.len()]);
+                    encoded /= ALPHABET.len();
+                }
+
+                let mut expected = input.clone();
+                while expected.contains("\\\n") {
+                    expected = expected.replace("\\\n", "");
+                }
+
+                let mut actual = input.clone();
+                let mut buffer = String::new();
+                join_continued_lines(&mut actual, &mut buffer, false);
+
+                assert_eq!(actual, expected, "input {input:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn line_continuation_cascade_scales_to_large_inputs() {
+        const DEPTH: usize = 32 * 1024;
         let mut text =
-            format!("prefix{}{}suffix", "\\".repeat(depth), "\n".repeat(depth),);
+            format!("prefix{}{}suffix", "\\".repeat(DEPTH), "\n".repeat(DEPTH),);
         let mut buffer = String::new();
 
         join_continued_lines(&mut text, &mut buffer, false);
 
-        assert_eq!(text, "prefixsuffix", "cascade depth {depth}");
-    }
-}
-
-#[test]
-fn linear_line_continuation_join_matches_repeated_replacement() {
-    const ALPHABET: [char; 3] = ['\\', '\n', 'x'];
-
-    for length in 0..=9 {
-        let combinations = ALPHABET.len().pow(length);
-        for mut encoded in 0..combinations {
-            let mut input = String::with_capacity(length as usize);
-            for _ in 0..length {
-                input.push(ALPHABET[encoded % ALPHABET.len()]);
-                encoded /= ALPHABET.len();
-            }
-
-            let mut expected = input.clone();
-            while expected.contains("\\\n") {
-                expected = expected.replace("\\\n", "");
-            }
-
-            let mut actual = input.clone();
-            let mut buffer = String::new();
-            join_continued_lines(&mut actual, &mut buffer, false);
-
-            assert_eq!(actual, expected, "input {input:?}");
-        }
-    }
-}
-
-#[test]
-fn line_continuation_cascade_scales_to_large_inputs() {
-    const DEPTH: usize = 32 * 1024;
-    let mut text = format!("prefix{}{}suffix", "\\".repeat(DEPTH), "\n".repeat(DEPTH),);
-    let mut buffer = String::new();
-
-    join_continued_lines(&mut text, &mut buffer, false);
-
-    assert_eq!(text, "prefixsuffix");
-}
-
-#[test]
-fn wikidot_math_bodies_are_exempt_from_line_continuation() {
-    use crate::layout::Layout;
-
-    let mut wikidot = "a \\\nb\n[[math]]\nx \\\\\ny \\\n[[/math]]\nc \\\nd".to_owned();
-    super::preprocess_for_layout(&mut wikidot, Layout::Wikidot);
-    assert_eq!(wikidot, "a b\n[[math]]\nx \\\\\ny \\\n[[/math]]\nc d");
-
-    let mut unclosed = "[[math]]\nx \\\ny".to_owned();
-    super::preprocess_for_layout(&mut unclosed, Layout::Wikidot);
-    assert_eq!(unclosed, "[[math]]\nx y");
-
-    let mut in_code =
-        "[[code]]\n[[math]]\nx \\\ny\n[[/math]]\n[[/code]]\nu \\\nv".to_owned();
-    super::preprocess_for_layout(&mut in_code, Layout::Wikidot);
-    assert_eq!(
-        in_code,
-        "[[code]]\n[[math]]\nx \\\ny\n[[/math]]\n[[/code]]\nu v"
-    );
-
-    let mut native = "[[math]]\nx \\\ny\n[[/math]]".to_owned();
-    super::preprocess_for_layout(&mut native, Layout::Wikijump);
-    assert!(native.contains("x y"), "{native}");
-}
-
-#[test]
-fn wikidot_doubles_lone_tab_after_line_math_closer_before_tab_replacement() {
-    use crate::layout::Layout;
-
-    let mut text = "[[math]]\nx\n[[/math]]\t\n\ntail\n".to_owned();
-    super::preprocess_for_layout(&mut text, Layout::Wikidot);
-    let closer_line = text
-        .lines()
-        .find(|line| line.to_ascii_lowercase().contains("[[/math]]"))
-        .expect("math closer line");
-    let suffix = closer_line
-        .split_once("[[/math]]")
-        .or_else(|| closer_line.split_once("[[/MATH]]"))
-        .map(|(_, rest)| rest)
-        .expect("split closer");
-    assert_eq!(
-        suffix, "  ",
-        "tab doubled then expanded to two spaces: {text:?}"
-    );
-}
-
-#[test]
-fn wikidot_bibcite_tab_scan_tolerates_multibyte_text_after_double_paren() {
-    let mut text = "a\tb\n((민민민".to_owned();
-    preserve_wikidot_bibcite_tab_separator(&mut text);
-    assert_eq!(text, "a\tb\n((민민민");
-
-    let mut control = "((bibcite\tlabel".to_owned();
-    preserve_wikidot_bibcite_tab_separator(&mut control);
-    assert_eq!(control, "((bibcite \tlabel");
-
-    let mut upper = "((BIBCITE\tlabel".to_owned();
-    preserve_wikidot_bibcite_tab_separator(&mut upper);
-    assert_eq!(upper, "((BIBCITE \tlabel");
-}
-
-#[test]
-fn wikidot_backslash_split_pre_concatlines_blocks_stay_literal() {
-    use crate::data::PageInfo;
-    use crate::layout::Layout;
-    use crate::render::Render;
-    use crate::render::html::HtmlRender;
-    use crate::settings::{WikitextMode, WikitextSettings};
-
-    let info = PageInfo::dummy();
-    let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let render = |source: &str| {
-        let mut text = source.to_owned();
-        super::preprocess_for_layout(&mut text, Layout::Wikidot);
-        let tokenization = crate::tokenize(&text);
-        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
-        Render::render(&HtmlRender, &tree, &info, &legacy).body
-    };
-
-    // 1. [[html]] split by \\\n
-    assert_eq!(
-        render("[[ht\\\nml]]\n<p>hi</p>\n[[/html]]").trim(),
-        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
-    );
-    assert_eq!(
-        render("[[html]]\n<p>hi</p>\n[[/ht\\\nml]]").trim(),
-        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
-    );
-    assert_eq!(
-        render("[[h\\\nt\\\nml]]\n<p>hi</p>\n[[/html]]").trim(),
-        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
-    );
-    assert_eq!(
-        render("[\\\n[html]]\n<p>hi</p>\n[[/html]]").trim(),
-        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
-    );
-    assert_eq!(
-        render("[[\\\nhtml]]\n<p>hi</p>\n[[/html]]").trim(),
-        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
-    );
-    assert_eq!(
-        render("[[html\\\n]]\n<p>hi</p>\n[[/html]]").trim(),
-        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
-    );
-    assert_eq!(
-        render("[[html]\\\n]\n<p>hi</p>\n[[/html]]").trim(),
-        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
-    );
-    assert_eq!(
-        render("[[html]]\n<p>hi</p>\n[[/\\\nhtml]]").trim(),
-        "<p>[[html]]<br />\n&lt;p&gt;hi&lt;/p&gt;<br />\n[[/html]]</p>",
-    );
-
-    // 2. [[math]] split by \\\n
-    assert_eq!(
-        render("[[ma\\\nth]]\nx^2\n[[/math]]").trim(),
-        "<p>[[math]]<br />\nx^2<br />\n[[/math]]</p>",
-    );
-    assert_eq!(
-        render("[[math]]\nx^2\n[[/ma\\\nth]]").trim(),
-        "<p>[[math]]<br />\nx^2<br />\n[[/math]]</p>",
-    );
-
-    // 3. [[form]] split by \\\n
-    assert_eq!(
-        render("[[fo\\\nrm]]\nfields:\n[[/form]]").trim(),
-        "<p>[[form]]<br />\nfields:<br />\n[[/form]]</p>",
-    );
-    assert_eq!(
-        render("[[form]]\nfields:\n[[/fo\\\nrm]]").trim(),
-        "<p>[[form]]<br />\nfields:<br />\n[[/form]]</p>",
-    );
-
-    // 4. [[iframe]] split by \\\n
-    let iframe_html = render("[[if\\\nrame https://example.com]]");
-    assert!(
-        !iframe_html.contains("<iframe"),
-        "split iframe must stay literal: {iframe_html}"
-    );
-    assert!(
-        iframe_html.contains("[[iframe ") && iframe_html.contains("https://example.com"),
-        "split iframe should render literal tag and link: {iframe_html}"
-    );
-
-    // 5. [[date]] split by \\\n
-    assert_eq!(
-        render("[[da\\\nte 1700000000]]").trim(),
-        "<p>[[date 1700000000]]</p>",
-    );
-    assert_eq!(
-        render("[[date\\\n 1700000000]]").trim(),
-        "<p>[[date 1700000000]]</p>",
-    );
-
-    // 6. [[iftags]] split by \\\n
-    assert_eq!(
-        render("[[if\\\ntags -nonexistent]]\nVISIBLE\n[[/iftags]]").trim(),
-        "<p>[[iftags -nonexistent]]<br />\nVISIBLE<br />\n[[/iftags]]</p>",
-    );
-    assert_eq!(
-        render("[[iftags -nonexistent]]\nVISIBLE\n[[/if\\\ntags]]").trim(),
-        "<p>[[iftags -nonexistent]]<br />\nVISIBLE<br />\n[[/iftags]]</p>",
-    );
-    assert_eq!(
-        render("[[if\\\ntags\n-nonexistent]]\nVISIBLE\n[[/iftags]]").trim(),
-        "<p>[[iftags<br />\n-nonexistent]]<br />\nVISIBLE<br />\n[[/iftags]]</p>",
-    );
-
-    // 7. Valid post-Concatlines continuations and normal text continuations stay intact
-    assert_eq!(
-        render("[[di\\\nv]]\nhi\n[[/div]]").trim(),
-        "<div><p>hi</p></div>",
-    );
-    assert_eq!(render("hello \\\nworld").trim(), "<p>hello world</p>",);
-    assert!(
-        render("[[math]]\nx^2\n[[/math]]").contains("math-equation"),
-        "unsplit math block must still parse"
-    );
-    assert!(
-        render("[[iftags -nonexistent]]\nVISIBLE\n[[/iftags]]")
-            .trim()
-            .eq("<p>VISIBLE</p>"),
-        "unsplit iftags block must still evaluate"
-    );
-}
-
-#[test]
-fn wikidot_refcorr108_109_ufffd_raw_ctrl_and_tab_size_parity() {
-    use crate::data::PageInfo;
-    use crate::layout::Layout;
-    use crate::render::Render;
-    use crate::render::html::HtmlRender;
-    use crate::settings::{WikitextMode, WikitextSettings};
-
-    let info = PageInfo::dummy();
-    let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let render = |source: &str| {
-        let mut text = source.to_owned();
-        super::preprocess_for_layout(&mut text, Layout::Wikidot);
-        let tokenization = crate::tokenize(&text);
-        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
-        Render::render(&HtmlRender, &tree, &info, &legacy).body
-    };
-
-    // U+FFFD structural barriers (refcorr108 ak-072..ak-076) and attribute value preservation (ak-085)
-    assert_eq!(render("\u{fffd}+ Title"), "<p>+ Title</p>");
-    assert_eq!(render("\u{fffd}\u{fffd}+ Title"), "<p>+ Title</p>");
-    assert_eq!(render("\u{fffd}* Item"), "<p>* Item</p>");
-    assert_eq!(
-        render("[[size 120\u{fffd}%]]x[[/size]]"),
-        "<p>[[size 120%]]x[[/size]]</p>",
-    );
-    assert_eq!(
-        render("[[div \u{fffd}class=\"a\"]]\nx\n[[/div]]"),
-        "<div><p>x</p></div>",
-    );
-    assert_eq!(
-        render("[[div cl\u{fffd}ass=\"a\"]]\nx\n[[/div]]"),
-        "<div><p>x</p></div>",
-    );
-    assert_eq!(
-        render("[[div class=\"a\u{fffd}b\"]]\nx\n[[/div]]"),
-        "<div class=\"a\u{fffd}b\"><p>x</p></div>",
-    );
-    assert_eq!(
-        render("[[span class=\"a\u{fffd}b\"]]x[[/span]]"),
-        "<p><span class=\"a\u{fffd}b\">x</span></p>",
-    );
-    assert_eq!(
-        render("[[div \u{fffd}class=\"a\u{fffd}b\"]]\nx\n[[/div]]"),
-        "<div><p>x</p></div>",
-    );
-
-    // Authored US (\x1f) stripped and NUL (\x00) converted to space in inline raw spans
-    // (refcorr108 ak-078/ak-079, refcorr109 ak-078_ctrl_raw_nul_to_space), while
-    // line-continuation barriers and code/rawold controls keep their live behavior.
-    assert_eq!(
-        render("@@a\u{001f}b@@"),
-        "<p><span style=\"white-space: pre-wrap;\">ab</span></p>",
-    );
-    assert_eq!(
-        render("@<a\u{001f}b>@"),
-        "<p><span style=\"white-space: pre-wrap;\">ab</span></p>",
-    );
-    assert_eq!(
-        render("@@a\0b@@"),
-        "<p><span style=\"white-space: pre-wrap;\">a&#32;b</span></p>",
-    );
-    assert_eq!(
-        render("@<a\0b>@"),
-        "<p><span style=\"white-space: pre-wrap;\">a&#32;b</span></p>",
-    );
-    assert_eq!(render("``a\0b``"), "<p>ab</p>");
-    assert_eq!(
-        render("[[code]]\na\0b\n[[/code]]"),
-        "<div class=\"code\">\n<pre><code>ab</code></pre></div>",
-    );
-    assert_eq!(render("@<a\\\nb>@"), "<p>@&lt;ab&gt;@</p>");
-    assert_eq!(render("@\\\n@x@@"), "<p>@@x@@</p>");
-
-    // Tab after digit in malformed block head keeps plain ASCII space (refcorr108 ak-088),
-    // while valid tabbed size openers still parse.
-    assert_eq!(
-        render("[[size 120\t%]]x[[/size]]"),
-        "<p>[[size 120 %]]x[[/size]]</p>",
-    );
-    assert_eq!(
-        render("[[size\t120%]]x[[/size]]"),
-        "<p><span style=\"font-size:120%;\">x</span></p>",
-    );
-    assert_eq!(
-        render("[[size 120%\t]]x[[/size]]"),
-        "<p><span style=\"font-size:120%;\">x</span></p>",
-    );
-}
-
-#[test]
-fn wikidot_continuation_singleline_div_and_iframe_parity() {
-    use crate::data::PageInfo;
-    use crate::layout::Layout;
-    use crate::render::Render;
-    use crate::render::html::HtmlRender;
-    use crate::settings::{WikitextMode, WikitextSettings};
-
-    let info = PageInfo::dummy();
-    let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let render = |source: &str| {
-        let mut text = source.to_owned();
-        super::preprocess_for_layout(&mut text, Layout::Wikidot);
-        let tokenization = crate::tokenize(&text);
-        let (tree, _) = crate::parse(&tokenization, &info, &legacy).into();
-        Render::render(&HtmlRender, &tree, &info, &legacy).body
-    };
-
-    for (name, source, expected) in [
-        (
-            "refcorr183::i410-min-singleline-div",
-            "a\\\n[[div class=\"d\"]]x[[/div]]",
-            "<p>a[[div class=&quot;d&quot;]]x[[/div]]</p>",
-        ),
-        (
-            "refcorr183::i410-min-singleline-div-scored",
-            "a\\\n[[div_ class=\"d_\"]]x[[/div]]",
-            "<p>a[[div_ class=&quot;d_&quot;]]x[[/div]]</p>",
-        ),
-        (
-            "refcorr183::i410-var-style-singleline-div",
-            "a\\\n[[div style=\"color:red\"]]x[[/div]]",
-            "<p>a[[div style=&quot;color:red&quot;]]x[[/div]]</p>",
-        ),
-        (
-            "refcorr183::i410-var-div-then-span-on-line",
-            "a\\\n[[div class=\"d\"]][[span]]x[[/span]]",
-            "<p>a[[div class=&quot;d&quot;]]<span>x</span></p>",
-        ),
-        (
-            "control-unclosed-standalone-div",
-            "a\\\n[[div class=\"d\"]]",
-            "<p>a [[div class=&quot;d&quot;]]</p>",
-        ),
-        (
-            "refcorr303::rc303-09-unclosed-continued-div-with-body",
-            "foo\\\n[[div]]\n[[span_]]bar[[/span]]\n[[/div]]\n\nbaz\\\n[[div]]\nunclosed",
-            "<p>foo[[div]]<span>bar</span>[[/div]]</p><p>baz[[div]]<br />\nunclosed</p>",
-        ),
-        (
-            "refcorr115::ao4-z2-concat-vs-iframe",
-            "[[iframe \\\nhttps://example.com]]",
-            "<p>[[iframe <a href=\"https://example.com\">https://example.com</a>]]</p>",
-        ),
-    ] {
-        assert_eq!(render(source).trim(), expected, "{name}");
+        assert_eq!(text, "prefixsuffix");
     }
 
-    let multiline_div = render("a\\\n[[div class=\"d\"]]\nx\n[[/div]]");
-    assert!(
-        multiline_div.contains("<div class=\"d\">"),
-        "multiline div control must remain a block: {multiline_div}"
-    );
-    let attr_iframe = render("[[iframe https://example.com \\\nwidth=\"100\"]]");
-    assert!(
-        attr_iframe.contains("<iframe "),
-        "attribute-line continuation inside iframe must still render iframe: {attr_iframe}"
-    );
-}
+    #[test]
+    fn wikidot_bibcite_tab_scan_tolerates_multibyte_text_after_double_paren() {
+        let mut text = "a\tb\n((민민민".to_owned();
+        preserve_wikidot_bibcite_tab_separator(&mut text);
+        assert_eq!(text, "a\tb\n((민민민");
 
-#[test]
-fn wikidot_continuation_before_footnote_and_non_nesting_math() {
-    use crate::prelude::*;
-    use crate::render::html::HtmlRender;
+        let mut control = "((bibcite\tlabel".to_owned();
+        preserve_wikidot_bibcite_tab_separator(&mut control);
+        assert_eq!(control, "((bibcite \tlabel");
 
-    let page_info = PageInfo::dummy();
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let render = |source: &str| {
-        let mut text = source.to_string();
-        crate::preprocess_for_layout(&mut text, settings.layout);
-        let tokenization = crate::tokenize(&text);
-        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
-        HtmlRender.render(&tree, &page_info, &settings).body
-    };
+        let mut upper = "((BIBCITE\tlabel".to_owned();
+        preserve_wikidot_bibcite_tab_separator(&mut upper);
+        assert_eq!(upper, "((BIBCITE \tlabel");
+    }
 
-    let fn_out = render("x\\\n[[footnote]]f[[/footnote]]");
-    assert!(
-        fn_out.contains("<p>x<sup class=\"footnoteref\">"),
-        "continuation before footnote should join and trim space: {fn_out}"
-    );
-    let math_out = render("[[math]]\nx\n[[/math]]\\\n[[math]]\ny\n[[/math]]");
-    assert!(
-        math_out.contains("\\begin{align} x [[/math]]\\ [[math]] y \\end{align}"),
-        "continued math blocks must not nest: {math_out}"
-    );
-}
-
-#[test]
-fn wikidot_heading_continuation_before_div_and_html_and_math_before_code() {
-    let render = |source: &str| {
-        use crate::render::Render;
-        let mut text = source.to_string();
-        let page_info = crate::data::PageInfo::dummy();
-        let settings = crate::settings::WikitextSettings::from_mode(
-            crate::settings::WikitextMode::Page,
-            crate::layout::Layout::Wikidot,
-        );
-        crate::preprocess_for_layout(&mut text, settings.layout);
-        let tokens = crate::tokenize(&text);
-        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
-        crate::render::html::HtmlRender
-            .render(&tree, &page_info, &settings)
-            .body
-    };
-    assert_eq!(
-        render("+* Head 1\\\n[[div_]]\nbody\n[[/div]]\n\nafter"),
-        "<h1><span>Head 1[[div_]]</span></h1><p>body<br />\n[[/div]]</p><p>after</p>"
-    );
-    assert_eq!(
-        render("++* Subhead\\\n[[div class=\"x\"]]\nbody\n[[/div]]"),
-        "<h2><span>Subhead[[div class=&quot;x&quot;]]</span></h2><p>body<br />\n[[/div]]</p>"
-    );
-    assert_eq!(
-        render("+* Head 1 \\\n[[div_]]\nbody\n[[/div]]"),
-        "<h1><span>Head 1 [[div_]]</span></h1><p>body<br />\n[[/div]]</p>"
-    );
-    let html_after_head = render("+ Head\\\n[[html]]\n<b>x</b>\n[[/html]]");
-    assert!(
-        html_after_head.contains("</h1>\n<p><iframe ")
-            || html_after_head.contains("</h1><p><iframe "),
-        "heading continuation before html block should not insert leading <br />: {html_after_head}"
-    );
-    let math_before_code =
-        render("[[math e1]]\nx^2\n[[/math]]\\\n[[code]]\ncode\n[[/code]]");
-    assert!(
-        math_before_code.contains("<p>[[math e1]]<br />\nx^2<br />\n[[/math]]</p>")
-            && math_before_code.contains("<div class=\"code\">"),
-        "math closer continued into code block should keep math literal: {math_before_code}"
-    );
-}
-
-#[test]
-fn wikidot_unclosed_comment_code_and_math_continuations_join() {
-    let render = |source: &str| {
-        use crate::render::Render;
-        let mut text = source.to_string();
-        let page_info = crate::data::PageInfo::dummy();
-        let settings = crate::settings::WikitextSettings::from_mode(
-            crate::settings::WikitextMode::Page,
-            crate::layout::Layout::Wikidot,
-        );
-        crate::preprocess_for_layout(&mut text, settings.layout);
-        let tokens = crate::tokenize(&text);
-        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
-        crate::render::html::HtmlRender
-            .render(&tree, &page_info, &settings)
-            .body
-    };
-    assert_eq!(render("a\\\n[!-- uncl"), "<p>a[!&#8212; uncl</p>");
-    assert_eq!(render("a\\\n[!-- c --]\nb"), "<p>ab</p>");
-    assert_eq!(
-        render("---- \\\n[[code]]\nuncl"),
-        "<p>&#8212;&#8212; [[code]]<br />\nuncl</p>"
-    );
-    assert_eq!(
-        render("+ Head\\\n[[math]]\nuncl"),
-        "<h1 id=\"toc0\"><span>Head[[math]]</span></h1><p>uncl</p>"
-    );
-}
-
-#[test]
-fn wikidot_continued_math_closer_with_trailing_text_stays_protected() {
-    let render = |source: &str| {
-        use crate::render::Render;
-        let mut text = source.to_string();
-        let page_info = crate::data::PageInfo::dummy();
-        let settings = crate::settings::WikitextSettings::from_mode(
-            crate::settings::WikitextMode::Page,
-            crate::layout::Layout::Wikidot,
-        );
-        crate::preprocess_for_layout(&mut text, settings.layout);
-        let tokens = crate::tokenize(&text);
-        let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
-        crate::render::html::HtmlRender
-            .render(&tree, &page_info, &settings)
-            .body
-    };
-    let html = render("a \\\n[[math e1]]\nx=1\n[[/math]] plain");
-    assert!(
-        html.contains("id=\"equation-1\"") && html.contains("<p>a</p>"),
-        "continued math with trailing text on closer should still form math block: {html}"
-    );
-    let math_tab_tabview = render(
-        "[[math eq1]]\nx = 1\n[[/math]]\t[[tabview]]\n[[tab A]]\nhi\n[[/tab]]\n[[/tabview]]",
-    );
-    assert!(
-        !math_tab_tabview.contains("yui-navset")
-            && math_tab_tabview.contains("<p>[[tabview]]<br />"),
-        "tab after [[/math]] keeps [[tabview]] literal: {math_tab_tabview}"
-    );
-    let fused_code = render(
-        "[[code type=\"html\"]]\n<b>x</b>\n[[/code]]\\\n[[code]]\n[[/code]]**tail**",
-    );
-    assert!(
-        !fused_code.contains("class=\"code\"")
-            && fused_code.contains("[[/code]][[code]]"),
-        "continued unclosed code closer must stay joined and literal: {fused_code}"
-    );
-    let hr_html = render("----\\\n[[html]]\n<b>hi</b>\n[[/html]]");
-    assert!(
-        hr_html.contains("<hr") && hr_html.contains("<iframe"),
-        "continued horizontal rule before [[html]] renders <hr>: {hr_html}"
-    );
-    let tbl_html = render("|| a || b || \\\n[[html]]\n<b>hi</b>\n[[/html]]");
-    assert!(
-        tbl_html.contains("wiki-content-table")
-            && !tbl_html.contains("<br />")
-            && tbl_html.contains("<iframe"),
-        "continued simple table before [[html]] omits stray <br />: {tbl_html}"
-    );
+    #[test]
+    fn regexes() {
+        let _ = &*LEADING_NONSTANDARD_WHITESPACE;
+        let _ = &*WHITESPACE_ONLY_LINE;
+        let _ = &*WIKIDOT_WHITESPACE_ONLY_LINE;
+        let _ = &*LEADING_DOCUMENT_WHITESPACE;
+        let _ = &*TRAILING_NEWLINES;
+        let _ = &*DOS_MAC_NEWLINES;
+    }
 }

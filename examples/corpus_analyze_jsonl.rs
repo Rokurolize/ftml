@@ -256,7 +256,9 @@ fn walk_elements(
                         has_content_var: false,
                     });
                 }
-                Module::PageTree { root, show_root, .. } => {
+                Module::PageTree {
+                    root, show_root, ..
+                } => {
                     let mut args = BTreeMap::new();
                     if let Some(r) = root {
                         args.insert("root".to_owned(), r.to_string());
@@ -332,7 +334,14 @@ fn walk_elements(
                 for item in items {
                     match item {
                         ListItem::Elements { elements, .. } => {
-                            walk_elements(elements, modules, attachments, links, skeleton, labels);
+                            walk_elements(
+                                elements,
+                                modules,
+                                attachments,
+                                links,
+                                skeleton,
+                                labels,
+                            );
                         }
                         ListItem::SubList { element } => {
                             walk_elements(
@@ -377,7 +386,9 @@ fn walk_elements(
             }
             Element::Image(img) => {
                 match &img.source {
-                    ImageSource::Direct(fs) => record_file_source(fs, "image", attachments),
+                    ImageSource::Direct(fs) => {
+                        record_file_source(fs, "image", attachments)
+                    }
                     ImageSource::ImplicitAttachment { file, page, .. } => {
                         attachments.push(RecordedAttachment {
                             owner_site: None,
@@ -485,7 +496,10 @@ fn analyze_one(input: AnalyzeInput) -> AnalyzeOutput {
     for inc in &recorded_includes {
         for key in ["image", "name", "filename"] {
             if let Some(val) = inc.variables.get(key) {
-                if !val.trim().is_empty() && !val.starts_with("http://") && !val.starts_with("https://") {
+                if !val.trim().is_empty()
+                    && !val.starts_with("http://")
+                    && !val.starts_with("https://")
+                {
                     attachments.push(RecordedAttachment {
                         owner_site: inc.target_site.clone(),
                         owner_page: None,

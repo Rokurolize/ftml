@@ -7,7 +7,8 @@ use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{
     Alignment, AttributeMap, Bibliography, BibliographyList, Element, FileSource,
-    ImageSource, ListItem, ListType, PartialElement, RubyText, SyntaxTree, Tab, Table,
+    ImageElement, ImageSource, ListItem, ListType, MathElement, PartialElement, RubyText,
+    SyntaxTree, Tab, Table,
 };
 use std::borrow::Cow;
 
@@ -228,7 +229,7 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 attributes: AttributeMap::new(),
                 align: Some(Alignment::Right),
             },
-            Element::Math {
+            Element::Math(Box::new(MathElement {
                 name: Some(Cow::Borrowed("eq-main")),
                 latex_source: Cow::Borrowed("x^2"),
                 environment: None,
@@ -236,7 +237,7 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 wikidot_block_open_elements: Vec::new(),
                 wikidot_label_spans: Vec::new(),
                 wikidot_capture_eq: false,
-            },
+            })),
             Element::Footnote(1.into()),
             Element::Footnote(2.into()),
             Element::FootnoteBlock {
@@ -268,7 +269,7 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 elements: vec![Element::Text(Cow::Borrowed("colored"))],
                 attributes: Default::default(),
             },
-            Element::Image {
+            Element::Image(Box::new(ImageElement {
                 source: ImageSource::Direct(FileSource::File1 {
                     file: Cow::Borrowed("local.png"),
                 }),
@@ -276,7 +277,7 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 alignment: None,
                 attributes: AttributeMap::new(),
                 target: None,
-            },
+            })),
             Element::Audio {
                 source: FileSource::File1 {
                     file: Cow::Borrowed("local.mp3"),

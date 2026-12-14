@@ -39,11 +39,11 @@ fn css_module_output<'t>(
     if show {
         ModuleParseOutput::Elements(vec![
             Element::Style(css.clone()),
-            Element::Code(crate::tree::CodeBlock {
+            Element::Code(Box::new(crate::tree::CodeBlock {
                 contents: css,
                 language: Some(std::borrow::Cow::Borrowed("css")),
                 ..crate::tree::CodeBlock::default()
-            }),
+            })),
         ])
     } else {
         Element::Style(css).into()

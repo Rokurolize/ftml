@@ -5,7 +5,8 @@ use crate::layout::Layout;
 use crate::render::Render;
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tree::{
-    Bibliography, BibliographyList, Element, FootnoteRef, SyntaxTree, Tab, TabViewItem,
+    Bibliography, BibliographyList, Element, FootnoteRef, MathElement, SyntaxTree, Tab,
+    TabViewItem,
 };
 
 use super::HtmlRender;
@@ -21,7 +22,7 @@ fn text(value: &'static str) -> Element<'static> {
 }
 
 fn math(name: &'static str, source: &'static str) -> Element<'static> {
-    Element::Math {
+    Element::Math(Box::new(MathElement {
         name: Some(Cow::Borrowed(name)),
         latex_source: Cow::Borrowed(source),
         environment: None,
@@ -29,7 +30,7 @@ fn math(name: &'static str, source: &'static str) -> Element<'static> {
         wikidot_block_open_elements: Vec::new(),
         wikidot_label_spans: Vec::new(),
         wikidot_capture_eq: false,
-    }
+    }))
 }
 
 fn tab(label: &str, elements: Vec<Element<'static>>) -> TabViewItem<'static> {

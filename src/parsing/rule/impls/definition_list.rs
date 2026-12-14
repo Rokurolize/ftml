@@ -1831,7 +1831,7 @@ fn take_definition_collapsible_body<'t>(
             .iter()
             .enumerate()
             .position(|(idx, element)| match element {
-                Element::Collapsible { elements, .. } => !elements.is_empty(),
+                Element::Collapsible(collapsible) => !collapsible.elements.is_empty(),
                 Element::Container(container)
                     if idx > 0
                         && matches!(
@@ -1855,13 +1855,9 @@ fn take_definition_collapsible_body<'t>(
             })?;
     let mut remove_empty_div = false;
     let mut body = match &mut value_elements[pos] {
-        Element::Collapsible {
-            elements,
-            unfolded_tail_start,
-            ..
-        } => {
-            *unfolded_tail_start = None;
-            std::mem::take(elements)
+        Element::Collapsible(collapsible) => {
+            collapsible.unfolded_tail_start = None;
+            std::mem::take(&mut collapsible.elements)
         }
         Element::Container(container) => {
             remove_empty_div = container.ctype() == ContainerType::Div
@@ -1906,13 +1902,13 @@ fn take_swallowed_collapsible_body<'t>(
     let mut found = false;
     for element in elements {
         match element {
-            Element::Collapsible { elements: body, .. } => {
-                if let [Element::Container(container)] = body.as_slice()
+            Element::Collapsible(collapsible) => {
+                if let [Element::Container(container)] = collapsible.elements.as_slice()
                     && container.ctype() == crate::tree::ContainerType::Paragraph
                 {
                     recovered.extend(container.elements().iter().cloned());
                 } else {
-                    recovered.extend(body.iter().cloned());
+                    recovered.extend(collapsible.elements.iter().cloned());
                 }
                 found = true;
             }
@@ -2024,11 +2020,8 @@ fn trim_wikidot_spaces_around_aligned_images(elements: &mut Vec<Element<'_>>) {
     let mut i = 0;
     while i < elements.len() {
         let is_aligned_image = matches!(
-            elements[i],
-            Element::Image {
-                alignment: Some(_),
-                ..
-            }
+            &elements[i],
+            Element::Image(image) if image.alignment.is_some()
         );
         if !is_aligned_image {
             i += 1;

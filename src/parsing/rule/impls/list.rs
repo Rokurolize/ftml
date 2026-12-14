@@ -138,10 +138,7 @@ fn split_wikidot_list_aligned_images(elements: &mut [Element<'_>]) {
             if !elements.iter().any(|el| {
                 matches!(
                     el,
-                    Element::Image {
-                        alignment: Some(_),
-                        ..
-                    }
+                    Element::Image(image) if image.alignment.is_some()
                 )
             }) {
                 continue;
@@ -152,11 +149,8 @@ fn split_wikidot_list_aligned_images(elements: &mut [Element<'_>]) {
             let mut seen_aligned = false;
             for el in original {
                 if matches!(
-                    el,
-                    Element::Image {
-                        alignment: Some(_),
-                        ..
-                    }
+                    &el,
+                    Element::Image(image) if image.alignment.is_some()
                 ) {
                     if !seen_aligned {
                         trim_trailing_inline_spaces(&mut run);
@@ -2592,32 +2586,10 @@ fn wikidot_split_crossed_container_element<'t>(
             escaped.extend(inner);
             true
         }
-        Element::Collapsible {
-            elements: inner,
-            unfolded_tail_start: _,
-            wikidot_label_spans,
-            wikidot_bottom_label_spans,
-            wikidot_block_open_elements,
-            attributes,
-            start_open,
-            show_text,
-            hide_text,
-            show_top,
-            show_bottom,
-        } => {
-            elements.push(Element::Collapsible {
-                elements: Vec::new(),
-                unfolded_tail_start: None,
-                wikidot_label_spans,
-                wikidot_bottom_label_spans,
-                wikidot_block_open_elements,
-                attributes,
-                start_open,
-                show_text,
-                hide_text,
-                show_top,
-                show_bottom,
-            });
+        Element::Collapsible(mut collapsible) => {
+            let inner = std::mem::take(&mut collapsible.elements);
+            collapsible.unfolded_tail_start = None;
+            elements.push(Element::Collapsible(collapsible));
             escaped.extend(inner);
             true
         }

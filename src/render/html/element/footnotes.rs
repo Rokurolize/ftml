@@ -320,14 +320,12 @@ pub fn render_footnote_block(
 
 fn wikidot_footnote_block(element: &Element) -> bool {
     match element {
+        Element::Image(image) if image.alignment.is_some() => true,
         Element::Code(_)
         | Element::List { .. }
         | Element::Table(_)
         | Element::TabView(_)
-        | Element::BibliographyBlock { .. }
-        | Element::Image {
-            alignment: Some(_), ..
-        } => true,
+        | Element::BibliographyBlock { .. } => true,
         Element::Container(container) => matches!(
             container.ctype(),
             ContainerType::Div
@@ -537,10 +535,13 @@ fn footnote_element_contains_frame(element: &Element) -> bool {
             }
             ListItem::SubList { element } => footnote_element_contains_frame(element),
         }),
-        Element::Color { elements, .. }
-        | Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Include { elements, .. } => footnote_elements_contain_frame(elements),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            footnote_elements_contain_frame(elements)
+        }
+        Element::Collapsible(collapsible) => {
+            footnote_elements_contain_frame(&collapsible.elements)
+        }
+        Element::Include(include) => footnote_elements_contain_frame(&include.elements),
         _ => false,
     }
 }
@@ -646,13 +647,15 @@ mod tests {
         let frame_list = Element::List {
             ltype: crate::tree::ListType::Bullet,
             items: vec![ListItem::Elements {
-                elements: vec![Element::WikidotBlockFrame {
-                    attributes: AttributeMap::new(),
-                    children: vec![],
-                    collapsible_link: None,
-                    omit_close: false,
-                    outer_close_eof: false,
-                }],
+                elements: vec![Element::WikidotBlockFrame(Box::new(
+                    crate::tree::WikidotBlockFrameElement {
+                        attributes: AttributeMap::new(),
+                        children: vec![],
+                        collapsible_link: None,
+                        omit_close: false,
+                        outer_close_eof: false,
+                    },
+                ))],
                 attributes: AttributeMap::new(),
             }],
             attributes: AttributeMap::new(),

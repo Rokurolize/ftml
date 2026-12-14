@@ -5580,7 +5580,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub fn push_code_block_element(&mut self, code_block: CodeBlock<'t>) -> Element<'t> {
         self.push_code_block(code_block.clone());
-        Element::Code(code_block)
+        Element::Code(Box::new(code_block))
     }
 
     pub fn has_bibliography(&self) -> bool {

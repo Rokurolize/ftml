@@ -186,11 +186,11 @@ where
 {
     parser.set_rule(rule);
 
-    let mut stack = if parser.settings().layout.legacy() {
+    let mut stack = Box::new(if parser.settings().layout.legacy() {
         ParagraphStack::new_wikidot()
     } else {
         ParagraphStack::new()
-    };
+    });
     if parser.settings().layout.legacy() && close_condition_fn.is_none() {
         stack.enable_wikidot_div_literal_run_wrap();
     }
@@ -1666,9 +1666,8 @@ where
     finish_gather_paragraphs(stack, parser.settings().layout.legacy())
 }
 
-#[inline(never)]
 fn finish_gather_paragraphs<'r, 't>(
-    stack: ParagraphStack<'t>,
+    stack: Box<ParagraphStack<'t>>,
     legacy: bool,
 ) -> ParseResult<'r, 't, Vec<Element<'t>>> {
     let mut result = stack.into_result()?;
@@ -2626,7 +2625,6 @@ fn push_element<'t>(
     }
 }
 
-#[inline(never)]
 fn push_rule_elements<'r, 't>(
     stack: &mut ParagraphStack<'t>,
     parser: &Parser<'r, 't>,
@@ -2649,7 +2647,6 @@ fn push_rule_elements<'r, 't>(
     }
 }
 
-#[inline(never)]
 fn prepare_wikidot_unwrapped_deflist_div(
     source: &str,
     rule_start: usize,

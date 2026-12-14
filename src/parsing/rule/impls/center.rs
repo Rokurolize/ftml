@@ -805,21 +805,15 @@ fn try_consume_fn<'r, 't>(
                 Element::Container(container)
                     if matches!(container.ctype(), ContainerType::Div | ContainerType::Note)
             )
-                || matches!(element, Element::Collapsible { .. } | Element::Table(_))
+                || matches!(element, Element::Collapsible(_) | Element::Table(_))
                 || matches!(
                     element,
-                    Element::Image {
-                        alignment: Some(_),
-                        ..
-                    }
+                    Element::Image(image) if image.alignment.is_some()
                 )
         }) {
             let split_on_aligned_image = matches!(
                 paragraph.elements()[div_index],
-                Element::Image {
-                    alignment: Some(_),
-                    ..
-                }
+                Element::Image(ref image) if image.alignment.is_some()
             );
             let mut prefix = paragraph.elements()[..div_index].to_vec();
             let mut rest = paragraph.elements()[div_index..].to_vec();
@@ -856,11 +850,8 @@ fn try_consume_fn<'r, 't>(
                 let mut run = Vec::new();
                 for element in rest {
                     if matches!(
-                        element,
-                        Element::Image {
-                            alignment: Some(_),
-                            ..
-                        }
+                        &element,
+                        Element::Image(image) if image.alignment.is_some()
                     ) {
                         flush_center_aligned_image_tail(&mut run, &mut output);
                         output.push(element);

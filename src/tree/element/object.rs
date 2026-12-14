@@ -189,13 +189,7 @@ pub enum Element<'t> {
     /// The "source" field is the link to the image itself.
     ///
     /// The "link" field is what the `<a>` points to, when the user clicks on the image.
-    Image {
-        source: ImageSource<'t>,
-        link: Option<LinkLocation<'t>>,
-        alignment: Option<FloatAlignment>,
-        attributes: AttributeMap<'t>,
-        target: Option<AnchorTarget>,
-    },
+    Image(Box<ImageElement<'t>>),
 
     Audio {
         source: FileSource<'t>,
@@ -238,42 +232,9 @@ pub enum Element<'t> {
         attributes: AttributeMap<'t>,
     },
 
-    #[serde(rename_all = "kebab-case")]
-    Collapsible {
-        elements: Vec<Element<'t>>,
-        /// First element rendered outside Wikidot's collapsible content div.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        unfolded_tail_start: Option<usize>,
-        /// Inline span/size scopes that cross this Wikidot collapsible also
-        /// wrap its folded and unfolded handles. These are renderer-owned
-        /// compatibility wrappers, not authored collapsible attributes.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        wikidot_label_spans: Vec<AttributeMap<'t>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        wikidot_bottom_label_spans: Option<Vec<AttributeMap<'t>>>,
-        /// Inline scopes that were pending when this collapsible opened in
-        /// the Wikidot layout materialise as its first children, before the
-        /// folded handle.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        wikidot_block_open_elements: Vec<Element<'t>>,
-        attributes: AttributeMap<'t>,
-        start_open: bool,
-        show_text: Option<Cow<'t, str>>,
-        hide_text: Option<Cow<'t, str>>,
-        show_top: bool,
-        show_bottom: bool,
-    },
+    Collapsible(Box<CollapsibleElement<'t>>),
 
-    #[serde(rename_all = "kebab-case")]
-    WikidotBlockFrame {
-        attributes: AttributeMap<'t>,
-        children: Vec<Element<'t>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        collapsible_link: Option<WikidotFrameLink<'t>>,
-        omit_close: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        outer_close_eof: bool,
-    },
+    WikidotBlockFrame(Box<WikidotBlockFrameElement<'t>>),
 
     TableOfContents {
         attributes: AttributeMap<'t>,
@@ -350,26 +311,9 @@ pub enum Element<'t> {
         attributes: AttributeMap<'t>,
     },
 
-    Code(CodeBlock<'t>),
+    Code(Box<CodeBlock<'t>>),
 
-    #[serde(rename_all = "kebab-case")]
-    Math {
-        name: Option<Cow<'t, str>>,
-        latex_source: Cow<'t, str>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        environment: Option<Cow<'t, str>>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        wikidot_closer_line_br_prefix: bool,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        wikidot_block_open_elements: Vec<Element<'t>>,
-        /// Inline span/size scopes that cross this Wikidot math block also
-        /// wrap its rendered equation number. These are renderer-owned
-        /// compatibility wrappers, not authored math attributes.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        wikidot_label_spans: Vec<AttributeMap<'t>>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        wikidot_capture_eq: bool,
-    },
+    Math(Box<MathElement<'t>>),
 
     #[serde(rename_all = "kebab-case")]
     MathInline {
@@ -390,13 +334,7 @@ pub enum Element<'t> {
         attributes: AttributeMap<'t>,
     },
 
-    #[serde(rename_all = "kebab-case")]
-    Include {
-        paragraph_safe: bool,
-        variables: VariableMap<'t>,
-        location: PageRef,
-        elements: Vec<Element<'t>>,
-    },
+    Include(Box<IncludeElement<'t>>),
 
     Style(Cow<'t, str>),
 
@@ -415,6 +353,84 @@ pub enum Element<'t> {
     ///
     /// See [`WJ-816`](https://scuttle.atlassian.net/browse/WJ-816).
     Partial(PartialElement<'t>),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct ImageElement<'t> {
+    pub source: ImageSource<'t>,
+    pub link: Option<LinkLocation<'t>>,
+    pub alignment: Option<FloatAlignment>,
+    pub attributes: AttributeMap<'t>,
+    pub target: Option<AnchorTarget>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct CollapsibleElement<'t> {
+    pub elements: Vec<Element<'t>>,
+    /// First element rendered outside Wikidot's collapsible content div.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfolded_tail_start: Option<usize>,
+    /// Inline span/size scopes that cross this Wikidot collapsible also
+    /// wrap its folded and unfolded handles. These are renderer-owned
+    /// compatibility wrappers, not authored collapsible attributes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wikidot_label_spans: Vec<AttributeMap<'t>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wikidot_bottom_label_spans: Option<Vec<AttributeMap<'t>>>,
+    /// Inline scopes that were pending when this collapsible opened in
+    /// the Wikidot layout materialise as its first children, before the
+    /// folded handle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wikidot_block_open_elements: Vec<Element<'t>>,
+    pub attributes: AttributeMap<'t>,
+    pub start_open: bool,
+    pub show_text: Option<Cow<'t, str>>,
+    pub hide_text: Option<Cow<'t, str>>,
+    pub show_top: bool,
+    pub show_bottom: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct WikidotBlockFrameElement<'t> {
+    pub attributes: AttributeMap<'t>,
+    pub children: Vec<Element<'t>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsible_link: Option<WikidotFrameLink<'t>>,
+    pub omit_close: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub outer_close_eof: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct MathElement<'t> {
+    pub name: Option<Cow<'t, str>>,
+    pub latex_source: Cow<'t, str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Cow<'t, str>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wikidot_closer_line_br_prefix: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wikidot_block_open_elements: Vec<Element<'t>>,
+    /// Inline span/size scopes that cross this Wikidot math block also
+    /// wrap its rendered equation number. These are renderer-owned
+    /// compatibility wrappers, not authored math attributes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wikidot_label_spans: Vec<AttributeMap<'t>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wikidot_capture_eq: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct IncludeElement<'t> {
+    pub paragraph_safe: bool,
+    pub variables: VariableMap<'t>,
+    pub location: PageRef,
+    pub elements: Vec<Element<'t>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -538,11 +554,12 @@ impl<'t> Element<'t> {
                     visit(item.elements());
                 }
             }
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => visit(elements),
-            Element::WikidotBlockFrame { children, .. } => visit(children),
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                visit(elements);
+            }
+            Element::Collapsible(collapsible) => visit(&collapsible.elements),
+            Element::Include(include) => visit(&include.elements),
+            Element::WikidotBlockFrame(frame) => visit(&frame.children),
             Element::List { items, .. } => {
                 for item in items {
                     match item {
@@ -614,11 +631,12 @@ impl<'t> Element<'t> {
                     visit(item.elements_mut());
                 }
             }
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => visit(elements),
-            Element::WikidotBlockFrame { children, .. } => visit(children),
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                visit(elements);
+            }
+            Element::Collapsible(collapsible) => visit(&mut collapsible.elements),
+            Element::Include(include) => visit(&mut include.elements),
+            Element::WikidotBlockFrame(frame) => visit(&mut frame.children),
             Element::List { items, .. } => {
                 for item in items {
                     match item {
@@ -742,7 +760,7 @@ impl<'t> Element<'t> {
             Element::EquationReference(_) => true,
             Element::Embed(_) => false,
             Element::Html { .. } | Element::Iframe { .. } => false,
-            Element::Include { paragraph_safe, .. } => *paragraph_safe,
+            Element::Include(include) => include.paragraph_safe,
             Element::Style(_) => false,
             Element::LineBreak | Element::LineBreaks { .. } => true,
             Element::ClearFloat(_) => false,
@@ -845,19 +863,13 @@ impl<'t> Element<'t> {
                 wikidot_unclosed: *wikidot_unclosed,
                 wikidot_marker_head_spawn: *wikidot_marker_head_spawn,
             },
-            Element::Image {
-                source,
-                link,
-                alignment,
-                attributes,
-                target,
-            } => Element::Image {
-                source: source.to_owned(),
-                link: link.ref_map(|link| link.to_owned()),
-                alignment: *alignment,
-                attributes: attributes.to_owned(),
-                target: *target,
-            },
+            Element::Image(image) => Element::Image(Box::new(ImageElement {
+                source: image.source.to_owned(),
+                link: image.link.ref_map(|link| link.to_owned()),
+                alignment: image.alignment,
+                attributes: image.attributes.to_owned(),
+                target: image.target,
+            })),
             Element::Audio {
                 source,
                 alignment,
@@ -895,53 +907,42 @@ impl<'t> Element<'t> {
                 checked: *checked,
                 attributes: attributes.to_owned(),
             },
-            Element::Collapsible {
-                elements,
-                unfolded_tail_start,
-                wikidot_label_spans,
-                wikidot_bottom_label_spans,
-                wikidot_block_open_elements,
-                attributes,
-                start_open,
-                show_text,
-                hide_text,
-                show_top,
-                show_bottom,
-            } => Element::Collapsible {
-                elements: elements_to_owned(elements),
-                unfolded_tail_start: *unfolded_tail_start,
-                wikidot_label_spans: wikidot_label_spans
-                    .iter()
-                    .map(AttributeMap::to_owned)
-                    .collect(),
-                wikidot_bottom_label_spans: wikidot_bottom_label_spans
-                    .as_ref()
-                    .map(|spans| spans.iter().map(AttributeMap::to_owned).collect()),
-                wikidot_block_open_elements: elements_to_owned(
-                    wikidot_block_open_elements,
-                ),
-                attributes: attributes.to_owned(),
-                start_open: *start_open,
-                show_text: option_string_to_owned(show_text),
-                hide_text: option_string_to_owned(hide_text),
-                show_top: *show_top,
-                show_bottom: *show_bottom,
-            },
-            Element::WikidotBlockFrame {
-                attributes,
-                children,
-                collapsible_link,
-                omit_close,
-                outer_close_eof,
-            } => Element::WikidotBlockFrame {
-                attributes: attributes.to_owned(),
-                children: elements_to_owned(children),
-                collapsible_link: collapsible_link
-                    .as_ref()
-                    .map(WikidotFrameLink::to_owned),
-                omit_close: *omit_close,
-                outer_close_eof: *outer_close_eof,
-            },
+            Element::Collapsible(collapsible) => {
+                Element::Collapsible(Box::new(CollapsibleElement {
+                    elements: elements_to_owned(&collapsible.elements),
+                    unfolded_tail_start: collapsible.unfolded_tail_start,
+                    wikidot_label_spans: collapsible
+                        .wikidot_label_spans
+                        .iter()
+                        .map(AttributeMap::to_owned)
+                        .collect(),
+                    wikidot_bottom_label_spans: collapsible
+                        .wikidot_bottom_label_spans
+                        .as_ref()
+                        .map(|spans| spans.iter().map(AttributeMap::to_owned).collect()),
+                    wikidot_block_open_elements: elements_to_owned(
+                        &collapsible.wikidot_block_open_elements,
+                    ),
+                    attributes: collapsible.attributes.to_owned(),
+                    start_open: collapsible.start_open,
+                    show_text: option_string_to_owned(&collapsible.show_text),
+                    hide_text: option_string_to_owned(&collapsible.hide_text),
+                    show_top: collapsible.show_top,
+                    show_bottom: collapsible.show_bottom,
+                }))
+            }
+            Element::WikidotBlockFrame(frame) => {
+                Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+                    attributes: frame.attributes.to_owned(),
+                    children: elements_to_owned(&frame.children),
+                    collapsible_link: frame
+                        .collapsible_link
+                        .as_ref()
+                        .map(WikidotFrameLink::to_owned),
+                    omit_close: frame.omit_close,
+                    outer_close_eof: frame.outer_close_eof,
+                }))
+            }
             Element::TableOfContents { align, attributes } => Element::TableOfContents {
                 align: *align,
                 attributes: attributes.to_owned(),
@@ -1005,29 +1006,24 @@ impl<'t> Element<'t> {
                 elements: elements_to_owned(elements),
                 attributes: attributes.to_owned(),
             },
-            Element::Code(code_block) => Element::Code(code_block.to_owned()),
-            Element::Math {
-                name,
-                latex_source,
-                environment,
-                wikidot_closer_line_br_prefix,
-                wikidot_block_open_elements,
-                wikidot_label_spans,
-                wikidot_capture_eq,
-            } => Element::Math {
-                name: option_string_to_owned(name),
-                latex_source: string_to_owned(latex_source),
-                environment: option_string_to_owned(environment),
-                wikidot_closer_line_br_prefix: *wikidot_closer_line_br_prefix,
+            Element::Code(code_block) => {
+                Element::Code(Box::new(CodeBlock::to_owned(code_block)))
+            }
+            Element::Math(math) => Element::Math(Box::new(MathElement {
+                name: option_string_to_owned(&math.name),
+                latex_source: string_to_owned(&math.latex_source),
+                environment: option_string_to_owned(&math.environment),
+                wikidot_closer_line_br_prefix: math.wikidot_closer_line_br_prefix,
                 wikidot_block_open_elements: elements_to_owned(
-                    wikidot_block_open_elements,
+                    &math.wikidot_block_open_elements,
                 ),
-                wikidot_label_spans: wikidot_label_spans
+                wikidot_label_spans: math
+                    .wikidot_label_spans
                     .iter()
                     .map(AttributeMap::to_owned)
                     .collect(),
-                wikidot_capture_eq: *wikidot_capture_eq,
-            },
+                wikidot_capture_eq: math.wikidot_capture_eq,
+            })),
             Element::MathInline { latex_source } => Element::MathInline {
                 latex_source: string_to_owned(latex_source),
             },
@@ -1046,17 +1042,12 @@ impl<'t> Element<'t> {
                 url: string_to_owned(url),
                 attributes: attributes.to_owned(),
             },
-            Element::Include {
-                paragraph_safe,
-                variables,
-                location,
-                elements,
-            } => Element::Include {
-                paragraph_safe: *paragraph_safe,
-                variables: string_map_to_owned(variables),
-                location: location.to_owned(),
-                elements: elements_to_owned(elements),
-            },
+            Element::Include(include) => Element::Include(Box::new(IncludeElement {
+                paragraph_safe: include.paragraph_safe,
+                variables: string_map_to_owned(&include.variables),
+                location: include.location.to_owned(),
+                elements: elements_to_owned(&include.elements),
+            })),
             Element::Style(css) => Element::Style(string_to_owned(css)),
             Element::LineBreak => Element::LineBreak,
             Element::LineBreaks(amount) => Element::LineBreaks(*amount),
@@ -1064,5 +1055,32 @@ impl<'t> Element<'t> {
             Element::HorizontalRule => Element::HorizontalRule,
             Element::Partial(partial) => Element::Partial(partial.to_owned()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn element_size_within_bound() {
+        eprintln!("Element: {}", size_of::<Element<'static>>());
+        eprintln!("Container: {}", size_of::<Container<'static>>());
+        eprintln!("Module: {}", size_of::<Module<'static>>());
+        eprintln!("DelayedElement: {}", size_of::<DelayedElement<'static>>());
+        eprintln!("Table: {}", size_of::<Table<'static>>());
+        eprintln!(
+            "StandaloneButton: {}",
+            size_of::<StandaloneButton<'static>>()
+        );
+        eprintln!("EmbedVideo: {}", size_of::<EmbedVideo<'static>>());
+        eprintln!("Gallery: {}", size_of::<Gallery<'static>>());
+        eprintln!("CodeBlock: {}", size_of::<CodeBlock<'static>>());
+        eprintln!("Embed: {}", size_of::<Embed<'static>>());
+        eprintln!("PartialElement: {}", size_of::<PartialElement<'static>>());
+        eprintln!("AttributeMap: {}", size_of::<AttributeMap<'static>>());
+        eprintln!("Cow<str>: {}", size_of::<Cow<'static, str>>());
+        assert!(size_of::<Element<'static>>() <= 160);
     }
 }

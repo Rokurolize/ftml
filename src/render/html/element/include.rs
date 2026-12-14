@@ -67,7 +67,7 @@ fn html_include_variables_are_scoped_and_escaped() {
 
     let tree = SyntaxTree {
         elements: vec![
-            Element::Include {
+            Element::Include(Box::new(crate::tree::IncludeElement {
                 paragraph_safe: true,
                 variables,
                 location: PageRef::page_only(cow!("component:html")),
@@ -77,7 +77,7 @@ fn html_include_variables_are_scoped_and_escaped() {
                     Element::Text(cow!(" / ")),
                     Element::Variable(cow!("missing")),
                 ],
-            },
+            })),
             Element::Text(cow!(" after ")),
             Element::Variable(cow!("name")),
         ],

@@ -229,13 +229,13 @@ fn parse_fn<'r, 't>(
         )));
     }
 
-    let element = Element::Image {
+    let element = Element::Image(Box::new(crate::tree::ImageElement {
         source,
         link,
         alignment,
         attributes: arguments.to_wikidot_image_attribute_map(parser.settings()),
         target,
-    };
+    }));
 
     success_elements(element)
 }
@@ -673,7 +673,6 @@ fn split_wikidot_image_source_target<'t>(
     (source, Some(AnchorTarget::NewTab))
 }
 
-#[inline(never)]
 fn discard_wikidot_image_link_controls_keep_vt_ff<'t>(
     value: Cow<'t, str>,
 ) -> Cow<'t, str> {
@@ -1244,12 +1243,12 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:#?}");
-        let [Element::Image { source, .. }] = tree.elements.as_slice() else {
+        let [Element::Image(image)] = tree.elements.as_slice() else {
             panic!("expected direct image element, got {:?}", tree.elements);
         };
         assert_eq!(
-            source,
-            &ImageSource::Direct(FileSource::File1 {
+            image.source,
+            ImageSource::Direct(FileSource::File1 {
                 file: cow!("photo.png"),
             }),
         );
@@ -1277,12 +1276,12 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Image { source, .. }] = tree.elements.as_slice() else {
+        let [Element::Image(image)] = tree.elements.as_slice() else {
             panic!("expected direct image element, got {:?}", tree.elements);
         };
         assert_eq!(
-            source,
-            &ImageSource::Direct(FileSource::File2 {
+            image.source,
+            ImageSource::Direct(FileSource::File2 {
                 page: cow!("a/b/c"),
                 file: cow!("d.png"),
             }),
@@ -1515,12 +1514,12 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:#?}");
-        let [Element::Image { source, .. }] = tree.elements.as_slice() else {
+        let [Element::Image(image)] = tree.elements.as_slice() else {
             panic!("expected direct image element, got {:?}", tree.elements);
         };
         assert_eq!(
-            source,
-            &ImageSource::ImplicitAttachment {
+            image.source,
+            ImageSource::ImplicitAttachment {
                 file: cow!("fog-green.svg"),
                 page: None,
                 alt: cow!("fog-green.svg"),
@@ -1550,12 +1549,12 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:#?}");
-        let [Element::Image { source, .. }] = tree.elements.as_slice() else {
+        let [Element::Image(image)] = tree.elements.as_slice() else {
             panic!("expected direct image element, got {:?}", tree.elements);
         };
         assert_eq!(
-            source,
-            &ImageSource::ImplicitAttachment {
+            image.source,
+            ImageSource::ImplicitAttachment {
                 file: cow!("photo.jpeg"),
                 page: Some(cow!("other-page")),
                 alt: cow!("photo.jpeg"),
@@ -1752,7 +1751,10 @@ mod tests {
             .body;
 
         assert!(errors.is_empty(), "{errors:#?}");
-        assert!(format!("{tree:?}").contains("Image {"), "{tree:#?}");
+        assert!(
+            matches!(tree.elements.as_slice(), [Element::Image(_)]),
+            "{tree:#?}"
+        );
         assert!(html.contains("local--resized-images"), "{html}");
         assert!(
             html.contains("&quot;/local--files/source-page/image.png&quot;"),
@@ -1770,13 +1772,13 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Image { source, .. }] = tree.elements.as_slice() else {
+        let [Element::Image(image)] = tree.elements.as_slice() else {
             panic!("expected direct image element, got {:?}", tree.elements);
         };
 
         assert_eq!(
-            source,
-            &ImageSource::Direct(FileSource::File2 {
+            image.source,
+            ImageSource::Direct(FileSource::File2 {
                 page: cow!("local--files/source-page/assets/charts"),
                 file: cow!("image.png"),
             }),

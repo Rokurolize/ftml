@@ -810,28 +810,18 @@ fn build_reopened_heading_image_div<'t>(
     heading: Heading,
     toc_id: &Option<Cow<'t, str>>,
 ) -> Element<'t> {
-    let Element::Image {
-        source,
-        link,
-        alignment: Some(align),
-        attributes,
-        target,
-    } = image
-    else {
+    let Element::Image(mut img) = image else {
         return image;
+    };
+    let Some(align) = img.alignment.take() else {
+        return Element::Image(img);
     };
     let mut reopen_attrs = AttributeMap::new();
     reopen_attrs.insert(WIKIDOT_HEADING_REOPEN_MARKER, cow!(""));
     if let Some(id) = toc_id {
         reopen_attrs.insert("id", id.clone());
     }
-    let unaligned = Element::Image {
-        source,
-        link,
-        alignment: None,
-        attributes,
-        target,
-    };
+    let unaligned = Element::Image(img);
     let reopened = Element::Container(Container::new(
         ContainerType::Header(Heading {
             level: heading.level,
@@ -916,10 +906,7 @@ fn split_wikidot_heading_aligned_images<'t>(
     let Some(first_image) = container.elements().iter().position(|element| {
         matches!(
             element,
-            Element::Image {
-                alignment: Some(_),
-                ..
-            }
+            Element::Image(image) if image.alignment.is_some()
         )
     }) else {
         return Element::Container(container).into();
@@ -952,11 +939,8 @@ fn split_wikidot_heading_aligned_images<'t>(
     let mut in_reopen_chain = true;
     while let Some(element) = iter.next() {
         let is_aligned = matches!(
-            element,
-            Element::Image {
-                alignment: Some(_),
-                ..
-            }
+            &element,
+            Element::Image(image) if image.alignment.is_some()
         );
         if in_reopen_chain {
             if matches!(&element, Element::Text(text) if text.bytes().all(|b| matches!(b, b' ' | b'\t')))
@@ -964,10 +948,7 @@ fn split_wikidot_heading_aligned_images<'t>(
                 if iter.peek().is_some_and(|next| {
                     matches!(
                         next,
-                        Element::Image {
-                            alignment: Some(_),
-                            ..
-                        }
+                        Element::Image(image) if image.alignment.is_some()
                     )
                 }) {
                     continue;

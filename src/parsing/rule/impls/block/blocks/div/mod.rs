@@ -1240,7 +1240,6 @@ fn strip_yielded_div_break(elements: &mut [Element<'_>]) {
     }
 }
 
-#[inline(never)]
 fn only_footnote_block<'t>(elements: &[Element<'t>]) -> Option<Element<'t>> {
     match elements {
         [block @ Element::FootnoteBlock { .. }] => Some(block.clone()),
@@ -2338,7 +2337,6 @@ fn wikidot_div_head_has_unquoted_raw(source: &str, start: usize, end: usize) -> 
     false
 }
 
-#[inline(never)]
 fn consume_wikidot_list_line_div_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     flag_score: bool,
@@ -3215,7 +3213,6 @@ fn wikidot_scored_div_ends_with_pipe_row(
     last_line.starts_with("||")
 }
 
-#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn finalize_wikidot_div_output<'r, 't>(
     parser: &mut Parser<'r, 't>,
@@ -3909,7 +3906,6 @@ pub(crate) fn wikidot_div_head_attributes<'r, 't>(
     attributes
 }
 
-#[inline(never)]
 fn wikidot_enclosing_unscored_anchor_before_scored_div<'t>(
     source: &'t str,
     opener_start: usize,
@@ -4010,7 +4006,6 @@ fn wikidot_enclosing_unscored_anchor_before_scored_div<'t>(
     Some(attrs)
 }
 
-#[inline(never)]
 fn wikidot_pop_trailing_hws_past_nl<'t>(
     elements: &mut Vec<Element<'t>>,
 ) -> Option<String> {
@@ -4047,7 +4042,6 @@ fn wikidot_pop_trailing_hws_past_nl<'t>(
     }
 }
 
-#[inline(never)]
 fn wikidot_hoist_scored_div_outer_anchor_space<'t>(
     elements: &mut Vec<Element<'t>>,
     outer_attrs: AttributeMap<'t>,
@@ -4121,7 +4115,6 @@ fn wikidot_hoist_scored_div_outer_anchor_space<'t>(
     *elements = out;
 }
 
-#[inline(never)]
 fn wikidot_preceded_by_backslash_continued_deflist(
     source: &str,
     opener_start: usize,

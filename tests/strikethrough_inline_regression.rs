@@ -57,9 +57,12 @@ fn count_container(tree: &SyntaxTree<'_>, needle: ContainerType) -> usize {
                     .iter()
                     .map(|item| count_elements(item.elements(), needle))
                     .sum(),
-                Element::Anchor { elements, .. }
-                | Element::Collapsible { elements, .. }
-                | Element::Color { elements, .. } => count_elements(elements, needle),
+                Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                    count_elements(elements, needle)
+                }
+                Element::Collapsible(collapsible) => {
+                    count_elements(&collapsible.elements, needle)
+                }
                 Element::List { items, .. } => items
                     .iter()
                     .map(|item| match item {

@@ -190,23 +190,23 @@ pub(crate) fn preregister_wikidot_tabview_navs<'t>(
                     }
                 }
                 Element::Anchor { elements, .. } => stack.push((elements.as_slice(), 0)),
-                Element::Collapsible {
-                    elements,
-                    wikidot_block_open_elements,
-                    unfolded_tail_start,
-                    ..
-                } => {
-                    let (elements, unfolded_tail) = unfolded_tail_start
-                        .map(|start| elements.split_at(start.min(elements.len())))
-                        .unwrap_or((elements.as_slice(), &[]));
+                Element::Collapsible(collapsible) => {
+                    let (elements, unfolded_tail) = collapsible
+                        .unfolded_tail_start
+                        .map(|start| {
+                            collapsible
+                                .elements
+                                .split_at(start.min(collapsible.elements.len()))
+                        })
+                        .unwrap_or((collapsible.elements.as_slice(), &[]));
                     stack.push((unfolded_tail, 0));
                     stack.push((elements, 0));
-                    stack.push((wikidot_block_open_elements.as_slice(), 0));
+                    stack.push((collapsible.wikidot_block_open_elements.as_slice(), 0));
                 }
                 Element::Color { elements, .. } => stack.push((elements.as_slice(), 0)),
-                Element::Include { elements, .. } => stack.push((elements.as_slice(), 0)),
-                Element::WikidotBlockFrame { children, .. } => {
-                    stack.push((children.as_slice(), 0))
+                Element::Include(include) => stack.push((include.elements.as_slice(), 0)),
+                Element::WikidotBlockFrame(frame) => {
+                    stack.push((frame.children.as_slice(), 0))
                 }
                 Element::List { items, .. } => {
                     for item in items.iter().rev() {
@@ -385,19 +385,16 @@ impl TabNavCollector {
                     }
                     self.events.push(NavMarker::ViewClose);
                 }
-                Element::Collapsible {
-                    elements,
-                    wikidot_block_open_elements,
-                    unfolded_tail_start,
-                    ..
-                } => {
-                    if !self.collect_elements(ctx, wikidot_block_open_elements) {
+                Element::Collapsible(collapsible) => {
+                    if !self
+                        .collect_elements(ctx, &collapsible.wikidot_block_open_elements)
+                    {
                         return false;
                     }
                     let (body, unfolded_tail) =
                         super::collapsible::wikidot_collapsible_body_slices(
-                            elements,
-                            *unfolded_tail_start,
+                            &collapsible.elements,
+                            collapsible.unfolded_tail_start,
                         );
                     if !self.collect_elements(ctx, body)
                         || !self.collect_elements(ctx, unfolded_tail)
@@ -673,17 +670,17 @@ fn element_contains_row_tail_view(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             elements_contain_row_tail_run(container.elements())
         }
-        Element::WikidotBlockFrame { children, .. }
-        | Element::Collapsible {
-            elements: children, ..
+        Element::WikidotBlockFrame(frame) => {
+            elements_contain_row_tail_run(&frame.children)
         }
-        | Element::Anchor {
+        Element::Collapsible(collapsible) => {
+            elements_contain_row_tail_run(&collapsible.elements)
+        }
+        Element::Include(include) => elements_contain_row_tail_run(&include.elements),
+        Element::Anchor {
             elements: children, ..
         }
         | Element::Color {
-            elements: children, ..
-        }
-        | Element::Include {
             elements: children, ..
         } => elements_contain_row_tail_run(children),
         Element::Table(table) => table.rows.iter().any(|row| {
@@ -1495,24 +1492,27 @@ fn elements_contain_stray_tab_close(elements: &[Element]) -> bool {
                 .iter()
                 .any(|cell| elements_contain_stray_tab_close(&cell.elements))
         }),
-        Element::Anchor { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. }
-        | Element::WikidotBlockFrame {
-            children: elements, ..
-        } => elements_contain_stray_tab_close(elements),
-        Element::Collapsible {
-            elements,
-            wikidot_block_open_elements,
-            unfolded_tail_start,
-            ..
-        } => {
-            let (elements, unfolded_tail) = unfolded_tail_start
-                .map(|start| elements.split_at(start.min(elements.len())))
-                .unwrap_or((elements.as_slice(), &[][..]));
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            elements_contain_stray_tab_close(elements)
+        }
+        Element::Include(include) => elements_contain_stray_tab_close(&include.elements),
+        Element::WikidotBlockFrame(frame) => {
+            elements_contain_stray_tab_close(&frame.children)
+        }
+        Element::Collapsible(collapsible) => {
+            let (elements, unfolded_tail) = collapsible
+                .unfolded_tail_start
+                .map(|start| {
+                    collapsible
+                        .elements
+                        .split_at(start.min(collapsible.elements.len()))
+                })
+                .unwrap_or((collapsible.elements.as_slice(), &[][..]));
             elements_contain_stray_tab_close(elements)
                 || elements_contain_stray_tab_close(unfolded_tail)
-                || elements_contain_stray_tab_close(wikidot_block_open_elements)
+                || elements_contain_stray_tab_close(
+                    &collapsible.wikidot_block_open_elements,
+                )
         }
         Element::List { items, .. } => items.iter().any(|item| match item {
             ListItem::Elements { elements, .. } => {

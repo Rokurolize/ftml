@@ -26,7 +26,6 @@ use crate::parsing::wikidot_visibility::wikidot_element_has_no_visible_output;
 use crate::parsing::{Parser, Token};
 use crate::tree::{Container, ContainerType, Element};
 
-#[inline(never)]
 pub(super) fn try_parse_wikidot_nested_empty_inline_div<'r, 't>(
     parser: &mut Parser<'r, 't>,
     arguments: &mut Arguments<'t>,
@@ -69,7 +68,6 @@ where
     )))
 }
 
-#[inline(never)]
 fn wikidot_parse_standalone_empty_inline_at(line: &str, pos: usize) -> Option<usize> {
     let rest = line.get(pos..)?;
     let cursor = SourceCursor::new(line, pos)?;
@@ -100,7 +98,6 @@ fn wikidot_parse_standalone_empty_inline_at(line: &str, pos: usize) -> Option<us
     Some(pos + open_end + close_rel + close_tag.len())
 }
 
-#[inline(never)]
 fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
     let mut cursor = SourceCursor::from_start(line);
     cursor.skip_inline_ws();
@@ -126,7 +123,6 @@ fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
     count >= 2 && saw_space_between
 }
 
-#[inline(never)]
 pub(super) fn wikidot_div_preserves_spaced_empty_inline_paragraph(
     raw_body: &str,
 ) -> bool {
@@ -144,7 +140,6 @@ pub(super) fn wikidot_div_preserves_spaced_empty_inline_paragraph(
     saw_any_non_blank
 }
 
-#[inline(never)]
 pub(super) fn wikidot_is_control_only_empty_paragraph(element: &Element<'_>) -> bool {
     let Element::Container(container) = element else {
         return false;
@@ -161,7 +156,6 @@ pub(super) fn wikidot_is_control_only_empty_paragraph(element: &Element<'_>) -> 
             .all(wikidot_element_has_no_visible_output)
 }
 
-#[inline(never)]
 pub(super) fn wikidot_div_swallowed_inline_closer_prefix(raw_body: &str) -> Option<&str> {
     let trimmed_end = raw_body.trim_end_matches([' ', '\t', '\r', '\n']);
     let open_rel = SourceCursor::from_start(trimmed_end).find_ci("[[div")?;

@@ -402,13 +402,13 @@ fn image_renders_missing_for_canonical_local_files_when_local_paths_are_disabled
     use crate::render::Render;
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{Element, SyntaxTree};
+    use crate::tree::{Element, ImageElement, SyntaxTree};
 
     let page_info = PageInfo::dummy();
     let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
     settings.allow_local_paths = false;
     let tree = SyntaxTree {
-        elements: vec![Element::Image {
+        elements: vec![Element::Image(Box::new(ImageElement {
             source: ImageSource::Direct(crate::tree::FileSource::Url(cow!(
                 "/local--files/private-page/secret.png"
             ))),
@@ -416,7 +416,7 @@ fn image_renders_missing_for_canonical_local_files_when_local_paths_are_disabled
             alignment: None,
             attributes: AttributeMap::new(),
             target: None,
-        }],
+        }))],
         ..SyntaxTree::default()
     };
 

@@ -77,7 +77,7 @@ impl<'t> CollapsibleHead<'t> {
         elements: Vec<Element<'t>>,
         unfolded_tail_start: Option<usize>,
     ) -> Element<'t> {
-        Element::Collapsible {
+        Element::Collapsible(Box::new(crate::tree::CollapsibleElement {
             elements,
             unfolded_tail_start,
             wikidot_label_spans: Vec::new(),
@@ -89,7 +89,7 @@ impl<'t> CollapsibleHead<'t> {
             hide_text: self.hide_text,
             show_top: self.show_top,
             show_bottom: self.show_bottom,
-        }
+        }))
     }
 }
 
@@ -931,20 +931,16 @@ fn parse_fn<'r, 't>(
 
     let mut element = head.into_element_with_unfolded_tail(elements, unfolded_tail_start);
     if parser.settings().layout.legacy()
-        && let Element::Collapsible {
-            show_bottom: true,
-            elements,
-            wikidot_bottom_label_spans,
-            ..
-        } = &mut element
-        && wikidot_collapsible_body_completes_span_scope(elements)
+        && let Element::Collapsible(collapsible) = &mut element
+        && collapsible.show_bottom
+        && wikidot_collapsible_body_completes_span_scope(&collapsible.elements)
     {
-        *wikidot_bottom_label_spans = Some(Vec::new());
+        collapsible.wikidot_bottom_label_spans = Some(Vec::new());
     }
     if crossed_inline_bare_div_close
-        && let Element::Collapsible { attributes, .. } = &mut element
+        && let Element::Collapsible(collapsible) = &mut element
     {
-        attributes.insert_raw(
+        collapsible.attributes.insert_raw(
             std::borrow::Cow::Borrowed(
                 crate::tree::WIKIDOT_COLLAPSIBLE_CROSSED_DIV_MARKER,
             ),
@@ -955,19 +951,19 @@ fn parse_fn<'r, 't>(
     let crossed_sibling_li_list = if parser.settings().layout.legacy()
         && collected_suffix.is_empty()
         && !fused_close
-        && let Element::Collapsible { elements, .. } = &element
+        && let Element::Collapsible(collapsible) = &element
     {
         match super::note::try_consume_wikidot_crossed_ol_sibling_li(
             parser,
             "collapsible",
-            elements,
+            &collapsible.elements,
         )? {
             Some(found) => Some(found),
             None => super::note::try_consume_wikidot_crossed_li_body_tail(
                 parser,
                 "collapsible",
                 "[[/collapsible]]",
-                elements,
+                &collapsible.elements,
             )?,
         }
     } else {
@@ -1165,17 +1161,10 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
         match tree.elements.as_slice() {
-            [
-                Element::Collapsible {
-                    start_open,
-                    show_top,
-                    show_bottom,
-                    ..
-                },
-            ] => {
-                assert!(*start_open);
-                assert!(*show_top);
-                assert!(*show_bottom);
+            [Element::Collapsible(collapsible)] => {
+                assert!(collapsible.start_open);
+                assert!(collapsible.show_top);
+                assert!(collapsible.show_bottom);
             }
             other => panic!("expected collapsible element, got {other:?}"),
         }

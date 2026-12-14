@@ -31,7 +31,9 @@ fn element_contains_outer_table(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             elements_contain_outer_table(container.elements())
         }
-        Element::Collapsible { elements, .. } => elements_contain_outer_table(elements),
+        Element::Collapsible(collapsible) => {
+            elements_contain_outer_table(&collapsible.elements)
+        }
         Element::Anchor { elements, .. } => elements_contain_outer_table(elements),
         Element::Color { elements, .. } => elements_contain_outer_table(elements),
         Element::DefinitionList(items) => items.iter().any(|item| {
@@ -69,7 +71,9 @@ fn element_contains_outer_list(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             elements_contain_outer_list(container.elements())
         }
-        Element::Collapsible { elements, .. } => elements_contain_outer_list(elements),
+        Element::Collapsible(collapsible) => {
+            elements_contain_outer_list(&collapsible.elements)
+        }
         Element::Anchor { elements, .. } => elements_contain_outer_list(elements),
         Element::Color { elements, .. } => elements_contain_outer_list(elements),
         Element::DefinitionList(items) => items.iter().any(|item| {

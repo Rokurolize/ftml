@@ -39,17 +39,17 @@ fn render_scope_math_pair(
     let Some(math) = elements.get(index + 1) else {
         return false;
     };
-    let Element::Math {
+    let Element::Math(math_box) = math else {
+        return false;
+    };
+    let crate::tree::MathElement {
         name,
         latex_source,
         environment,
         wikidot_block_open_elements,
         wikidot_label_spans,
         ..
-    } = math
-    else {
-        return false;
-    };
+    } = math_box.as_ref();
     if wikidot_label_spans.is_empty() {
         return false;
     }
@@ -173,10 +173,7 @@ pub fn render_list(
                             );
                             let aligned_image = matches!(
                                 element,
-                                Element::Image {
-                                    alignment: Some(_),
-                                    ..
-                                }
+                                Element::Image(image) if image.alignment.is_some()
                             );
                             if ctx.layout().legacy()
                                 && (nested_list

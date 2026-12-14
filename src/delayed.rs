@@ -18,8 +18,8 @@ use crate::render::{PageExistenceResolver, Render, SHARED_HANDLE, UserInfoResolv
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tokenizer::{Tokenization, tokenize_delayed_segments};
 use crate::tree::{
-    AnchorTarget, AttributeMap, Element, FloatAlignment, ImageSource, LinkLabel,
-    LinkLocation, LinkType, ListItem, PartialElement, SyntaxTree,
+    AnchorTarget, AttributeMap, Element, FloatAlignment, ImageElement, ImageSource,
+    LinkLabel, LinkLocation, LinkType, ListItem, PartialElement, SyntaxTree,
     run_on_bounded_tree_stack, tree_requires_bounded_tree_stack,
 };
 use std::borrow::Cow;
@@ -938,14 +938,21 @@ fn resolve_elements(
                     )?;
                 }
             }
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => {
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
                 resolve_elements(elements, bindings, resolved_occurrences)?;
             }
-            Element::WikidotBlockFrame { children, .. } => {
-                resolve_elements(children, bindings, resolved_occurrences)?;
+            Element::Collapsible(collapsible) => {
+                resolve_elements(
+                    &mut collapsible.elements,
+                    bindings,
+                    resolved_occurrences,
+                )?;
+            }
+            Element::Include(include) => {
+                resolve_elements(&mut include.elements, bindings, resolved_occurrences)?;
+            }
+            Element::WikidotBlockFrame(frame) => {
+                resolve_elements(&mut frame.children, bindings, resolved_occurrences)?;
             }
             Element::Partial(partial) => match partial {
                 PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
@@ -1048,11 +1055,14 @@ fn element_contains_delayed(element: &Element<'_>) -> bool {
             elements_contain_delayed(&item.key_elements)
                 || elements_contain_delayed(&item.value_elements)
         }),
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => elements_contain_delayed(elements),
-        Element::WikidotBlockFrame { children, .. } => elements_contain_delayed(children),
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            elements_contain_delayed(elements)
+        }
+        Element::Collapsible(collapsible) => {
+            elements_contain_delayed(&collapsible.elements)
+        }
+        Element::Include(include) => elements_contain_delayed(&include.elements),
+        Element::WikidotBlockFrame(frame) => elements_contain_delayed(&frame.children),
         Element::Partial(partial) => match partial {
             PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
                 elements_contain_delayed(elements)
@@ -1239,13 +1249,13 @@ fn resolve_delayed(
                     format!("/{}", generated.replace(' ', "%20"),),
                 ))),
             };
-            Ok(vec![Element::Image {
+            Ok(vec![Element::Image(Box::new(ImageElement {
                 source: image.source.to_owned(),
                 link,
                 alignment: image.alignment,
                 attributes,
                 target: image.target,
-            }])
+            }))])
         }
     }
 }

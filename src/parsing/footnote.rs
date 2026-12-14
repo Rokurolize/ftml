@@ -1311,10 +1311,11 @@ fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
                     }
                 }
                 Element::Container(container) => stack.push(container.elements()),
-                Element::Collapsible { elements, .. }
-                | Element::Anchor { elements, .. }
-                | Element::Color { elements, .. }
-                | Element::Include { elements, .. } => stack.push(elements),
+                Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                    stack.push(elements)
+                }
+                Element::Collapsible(collapsible) => stack.push(&collapsible.elements),
+                Element::Include(include) => stack.push(&include.elements),
                 Element::List { items, .. } => {
                     for item in items {
                         crate::work::record_work(1);
@@ -1326,7 +1327,7 @@ fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
                         }
                     }
                 }
-                Element::WikidotBlockFrame { children, .. } => stack.push(children),
+                Element::WikidotBlockFrame(frame) => stack.push(&frame.children),
                 _ => {}
             }
         }
@@ -1436,16 +1437,22 @@ fn hoist_nested_footnote_blocks<'t>(mut element: Element<'t>) -> Element<'t> {
             let children = hoist_block_sequence(std::mem::take(container.elements_mut()));
             *container.elements_mut() = children;
         }
-        Element::Collapsible { elements, .. }
-        | Element::Anchor { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => {
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
             let children = hoist_block_sequence(std::mem::take(elements));
             *elements = children;
         }
-        Element::WikidotBlockFrame { children, .. } => {
-            let hoisted = hoist_block_sequence(std::mem::take(children));
-            *children = hoisted;
+        Element::Collapsible(collapsible) => {
+            let children =
+                hoist_block_sequence(std::mem::take(&mut collapsible.elements));
+            collapsible.elements = children;
+        }
+        Element::Include(include) => {
+            let children = hoist_block_sequence(std::mem::take(&mut include.elements));
+            include.elements = children;
+        }
+        Element::WikidotBlockFrame(frame) => {
+            let hoisted = hoist_block_sequence(std::mem::take(&mut frame.children));
+            frame.children = hoisted;
         }
         _ => {}
     }
@@ -1617,8 +1624,8 @@ fn collect_unclosed_footnote_spans<'t>(
                     unclosed,
                 );
             }
-            Element::WikidotBlockFrame { children, .. } => {
-                collect_unclosed_footnote_spans(children, footnote_idx, unclosed);
+            Element::WikidotBlockFrame(frame) => {
+                collect_unclosed_footnote_spans(&frame.children, footnote_idx, unclosed);
             }
             _ => {}
         }
@@ -1665,9 +1672,13 @@ fn element_contains_footnoteblock(element: &Element<'_>) -> bool {
                 .iter()
                 .any(|cell| cell.elements.iter().any(element_contains_footnoteblock))
         }),
-        Element::Collapsible { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => {
             elements.iter().any(element_contains_footnoteblock)
         }
+        Element::Collapsible(collapsible) => collapsible
+            .elements
+            .iter()
+            .any(element_contains_footnoteblock),
         Element::TabView(tabs) => tabs
             .iter()
             .any(|tab| tab.elements().iter().any(element_contains_footnoteblock)),

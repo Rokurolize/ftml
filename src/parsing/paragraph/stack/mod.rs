@@ -67,10 +67,10 @@ fn wikidot_no_visible_content(elements: &[Element<'_>]) -> bool {
 pub(crate) fn collapsible_has_direct_literal_nested_opener(
     element: &Element<'_>,
 ) -> bool {
-    let Element::Collapsible { elements, .. } = element else {
+    let Element::Collapsible(collapsible) = element else {
         return false;
     };
-    elements.iter().any(|element| {
+    collapsible.elements.iter().any(|element| {
         let Element::Container(container) = element else {
             return false;
         };
@@ -371,14 +371,12 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    #[inline(never)]
     pub(crate) fn mark_wikidot_scored_explicit_list_pending(&mut self) {
         if self.wikidot {
             self.wikidot_scored_explicit_list_pending = true;
         }
     }
 
-    #[inline(never)]
     fn wikidot_last_line_has_pipe(elements: &[Element<'_>]) -> bool {
         let mut slice = elements;
         if matches!(slice.last(), Some(Element::LineBreak)) {
@@ -394,7 +392,6 @@ impl<'t> ParagraphStack<'t> {
         false
     }
 
-    #[inline(never)]
     pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
         if !self.wikidot {
             return;
@@ -646,11 +643,9 @@ impl<'t> ParagraphStack<'t> {
             | Element::TableOfContents { .. }
             | Element::FootnoteBlock { .. }
             | Element::Module(_)
-            | Element::ClearFloat(_)
-            | Element::Image {
-                alignment: Some(_), ..
-            }
-            | Element::Partial(PartialElement::WikidotBlockOpen(
+            | Element::ClearFloat(_) => true,
+            Element::Image(image) if image.alignment.is_some() => true,
+            Element::Partial(PartialElement::WikidotBlockOpen(
                 WikidotBlockShell::Div { .. },
             )) => true,
             Element::Container(container) => matches!(
@@ -707,9 +702,7 @@ impl<'t> ParagraphStack<'t> {
         element: &Element<'_>,
     ) -> bool {
         match element {
-            Element::Image {
-                alignment: None, ..
-            } => true,
+            Element::Image(image) if image.alignment.is_none() => true,
             Element::Delayed(delayed) => delayed.image_alignment() == Some(None),
             Element::Container(container) => container
                 .elements()
@@ -888,7 +881,6 @@ impl<'t> ParagraphStack<'t> {
         )
     }
 
-    #[inline(never)]
     fn wikidot_maybe_rewrap_scored_list_lead(
         &mut self,
         element: &Element<'_>,
@@ -1176,7 +1168,6 @@ impl<'t> ParagraphStack<'t> {
             .any(Self::wikidot_element_has_run_content)
     }
 
-    #[inline(never)]
     fn wikidot_container_ends_with_native_list(element: &Element<'_>) -> bool {
         let Element::Container(container) = element else {
             return false;
@@ -1751,14 +1742,11 @@ impl<'t> ParagraphStack<'t> {
             } else {
                 !paragraph_safe && self.current.is_empty()
             };
-            if equation && matches!(element, Element::Math { .. }) {
-                let Element::Math {
-                    wikidot_capture_eq, ..
-                } = &mut element
-                else {
+            if equation && matches!(element, Element::Math(_)) {
+                let Element::Math(math) = &mut element else {
                     unreachable!()
                 };
-                *wikidot_capture_eq = true;
+                math.wikidot_capture_eq = true;
                 self.wikidot_anchor_capture = None;
                 self.wikidot_stash_br = StashBrState::Unarmed;
             } else if starts_block {
@@ -1972,26 +1960,18 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
         let aligned_image = matches!(
-            element,
-            Element::Image {
-                alignment: Some(_),
-                ..
-            }
+            &element,
+            Element::Image(image) if image.alignment.is_some()
         ) || matches!(&element, Element::Delayed(delayed) if matches!(delayed.image_alignment(), Some(Some(_))));
         let unaligned_image = matches!(
-            element,
-            Element::Image {
-                alignment: None,
-                ..
-            }
+            &element,
+            Element::Image(image) if image.alignment.is_none()
         ) || matches!(&element, Element::Delayed(delayed) if delayed.image_alignment() == Some(None));
         let empty_first_image = matches!(
-            element,
-            Element::Image {
-                source: crate::tree::ImageSource::FirstAttachment,
-                alignment: None,
-                ..
-            }
+            &element,
+            Element::Image(image)
+                if matches!(image.source, crate::tree::ImageSource::FirstAttachment)
+                    && image.alignment.is_none()
         );
         if self.pending_aligned_image_separator.is_some()
             && (aligned_image || !paragraph_safe)
@@ -2222,10 +2202,8 @@ impl<'t> ParagraphStack<'t> {
                             Element::Delayed(delayed) if delayed.is_suppression_seam()
                         ) || matches!(
                             element,
-                            Element::Image {
-                                source: crate::tree::ImageSource::FirstAttachment,
-                                ..
-                            }
+                            Element::Image(image)
+                                if matches!(image.source, crate::tree::ImageSource::FirstAttachment)
                         )
                     })
                     || self
@@ -2239,10 +2217,8 @@ impl<'t> ParagraphStack<'t> {
                                     if delayed.is_discarded_control_boundary()
                             ) && !matches!(
                                 element,
-                                Element::Image {
-                                    source: crate::tree::ImageSource::FirstAttachment,
-                                    ..
-                                }
+                                Element::Image(image)
+                                    if matches!(image.source, crate::tree::ImageSource::FirstAttachment)
                             )
                         })
                         .is_some_and(|element| {
@@ -2330,13 +2306,10 @@ impl<'t> ParagraphStack<'t> {
             if self.wikidot {
                 if matches!(
                     &element,
-                    Element::Math {
-                        wikidot_closer_line_br_prefix: true,
-                        ..
-                    }
+                    Element::Math(math) if math.wikidot_closer_line_br_prefix
                 ) {
                     self.next_paragraph_leading_br.math = true;
-                } else if !matches!(&element, Element::Math { .. }) {
+                } else if !matches!(&element, Element::Math(_)) {
                     self.next_paragraph_leading_br.math = false;
                 }
             }
@@ -3441,9 +3414,7 @@ impl<'t> ParagraphStack<'t> {
         let footnote_joined_math_break = self.current_run.footnote_joined_math_break;
         let complete_raw_run_after_block = self.current_run.complete_raw_run_after_block;
         let last_is_aligned_image = match self.finished.last() {
-            Some(Element::Image {
-                alignment: Some(_), ..
-            }) => true,
+            Some(Element::Image(image)) if image.alignment.is_some() => true,
             Some(Element::Delayed(delayed)) => delayed
                 .image_alignment()
                 .is_some_and(|alignment| alignment.is_some()),

@@ -1429,8 +1429,10 @@ where
                         items.remove(0);
                         stack.push_element(Element::LineBreak, true);
                     }
-                    push_elements(
+                    push_rule_elements(
                         &mut stack,
+                        parser,
+                        rule_start,
                         elements,
                         paragraph_safe,
                         underscore_break_ahead,
@@ -1469,6 +1471,7 @@ where
             if parser.take_crossed_collapsible_tail() {
                 stack.mark_crossed_collapsible_tail();
             }
+
             if parser.take_wikidot_bare_div_literal() {
                 stack.mark_next_unwrapped();
             }
@@ -5595,6 +5598,102 @@ fn push_element<'t>(
     }
 }
 
+#[inline(never)]
+fn push_rule_elements<'r, 't>(
+    stack: &mut ParagraphStack<'t>,
+    parser: &Parser<'r, 't>,
+    rule_start: usize,
+    mut elements: Elements<'t>,
+    paragraph_safe: bool,
+    underscore_break_ahead: bool,
+) {
+    let unwrapped_deflist_div = parser.settings().layout.legacy()
+        && !paragraph_safe
+        && prepare_wikidot_unwrapped_deflist_div(
+            parser.full_text().inner(),
+            rule_start,
+            parser.current().span.start,
+            &mut elements,
+        );
+    push_elements(stack, elements, paragraph_safe, underscore_break_ahead);
+    if unwrapped_deflist_div && !stack.wikidot_line_break_follows_block() {
+        stack.mark_crossed_collapsible_tail();
+    }
+}
+
+#[inline(never)]
+fn prepare_wikidot_unwrapped_deflist_div(
+    source: &str,
+    rule_start: usize,
+    rule_end: usize,
+    elements: &mut Elements<'_>,
+) -> bool {
+    let Some(consumed) = source.get(rule_start..rule_end) else {
+        return false;
+    };
+    let trimmed = consumed.trim_end_matches([' ', '\t']);
+    let bytes = trimmed.as_bytes();
+    if !(bytes.len() >= 15
+        && bytes[..7].eq_ignore_ascii_case(b"[[div]]")
+        && bytes[bytes.len() - 8..].eq_ignore_ascii_case(b"[[/div]]"))
+    {
+        return false;
+    }
+    let Some(prefix) = source.get(..rule_start) else {
+        return false;
+    };
+    let Some(without_nl) = prefix.strip_suffix('\n') else {
+        return false;
+    };
+    let without_cr = without_nl.strip_suffix('\r').unwrap_or(without_nl);
+    let Some(before_bs) = without_cr.strip_suffix('\\') else {
+        return false;
+    };
+    let line = before_bs.rsplit('\n').next().unwrap_or(before_bs);
+    let line_trimmed = line.trim_start_matches([' ', '\t']);
+    if !line_trimmed
+        .strip_prefix(": ")
+        .is_some_and(|rest| rest.contains(" : "))
+    {
+        return false;
+    }
+    fn mark_list_elements(elems: &mut [Element<'_>]) {
+        for el in elems.iter_mut() {
+            match el {
+                Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                    if attrs.get().contains_key(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                    ) =>
+                {
+                    attrs.insert(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE,
+                        cow!(""),
+                    );
+                }
+                Element::List { items, .. } => {
+                    for item in items.iter_mut() {
+                        match item {
+                            ListItem::Elements { elements, .. } => {
+                                mark_list_elements(elements)
+                            }
+                            ListItem::SubList { element } => {
+                                mark_list_elements(std::slice::from_mut(element));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    match elements {
+        Elements::Single(el) => mark_list_elements(std::slice::from_mut(el)),
+        Elements::Multiple(els) => mark_list_elements(els),
+        Elements::None => {}
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6537,6 +6636,17 @@ mod tests {
                 "[[table]]\n[[row]][[cell]]\nline1\nline2\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
             ),
             "<table>\n<tr>\n<td>line1<br />\nline2<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
+        );
+    }
+
+    #[test]
+    fn wikidot_deflist_continued_div_list_keeps_post_div_break_and_eof_scored_span_join()
+    {
+        let input = ": dt : dd\\\n[[div]]\n* [[a href=\"https://a.test\"]]a[[/a]]\n* [[a_ href=\"https://b.test\"]]b[[/a]]\n[[/div]]\n##red|x##\n[[=]]\nc\n[[/=]]\n\n# [[span]]sp[[/span]]\n# [[span_]]ssp[[/span]]";
+        let html = render_wikidot_allowing_errors(input);
+        assert_eq!(
+            html,
+            "<dl>\n<dt>dt</dt>\n<dd>dd</dd>\n</dl>\n<ul>\n<li><a href=\"https://a.test\">a</a></li>\n<li><a href=\"https://b.test\">b</a></li>\n</ul><br />\n<span style=\"color: red\">x</span><br />\n<div style=\"text-align: center;\"><p>c</p></div>\n# <span>sp</span><br />\n# <span>ssp</span>",
         );
     }
 }

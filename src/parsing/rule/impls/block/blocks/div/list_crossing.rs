@@ -19,6 +19,7 @@
  */
 
 use crate::parsing::consume::consume;
+use crate::parsing::wikidot_scan::SourceCursor;
 use crate::parsing::{ParseError, Parser, Token};
 use crate::tree::{AttributeMap, Container, ContainerType, Element, ListItem};
 use std::borrow::Cow;
@@ -686,9 +687,7 @@ where
             Token::LeftBlock => {
                 let start = scan.current().span.start;
                 let tail = &scan.full_text().inner()[start..];
-                if tail
-                    .get(..6)
-                    .is_some_and(|head| head.eq_ignore_ascii_case("[[div_"))
+                if SourceCursor::from_start(tail).starts_with_ci("[[div_")
                     && tail.as_bytes().get(6).is_some_and(|byte| {
                         matches!(byte, b']' | b' ' | b'\t' | b'\r' | b'\n')
                     })

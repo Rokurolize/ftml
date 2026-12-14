@@ -21,8 +21,10 @@
 use super::{BLOCK_DIV, wikidot_div_body_end_ahead, wikidot_div_head_attributes};
 use crate::parsing::rule::impls::block::Arguments;
 use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
+use crate::parsing::wikidot_scan::SourceCursor;
+use crate::parsing::wikidot_visibility::wikidot_element_has_no_visible_output;
 use crate::parsing::{Parser, Token};
-use crate::tree::{Container, ContainerType, Element, PartialElement};
+use crate::tree::{Container, ContainerType, Element};
 
 #[inline(never)]
 pub(super) fn try_parse_wikidot_nested_empty_inline_div<'r, 't>(
@@ -70,21 +72,15 @@ where
 #[inline(never)]
 fn wikidot_parse_standalone_empty_inline_at(line: &str, pos: usize) -> Option<usize> {
     let rest = line.get(pos..)?;
-    if rest.starts_with("@<>@") {
+    let cursor = SourceCursor::new(line, pos)?;
+    if cursor.starts_with_ci("@<>@") {
         return Some(pos + 4);
     }
-    if !rest.starts_with("[[") {
-        return None;
-    }
-    let (tag, close_tag) = if rest
-        .get(2..6)
-        .is_some_and(|s| s.eq_ignore_ascii_case("span"))
+    let (tag, close_tag) = if cursor.starts_with_ci("[[span")
         && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t' | b'_'))
     {
         ("span", "[[/span]]")
-    } else if rest
-        .get(2..6)
-        .is_some_and(|s| s.eq_ignore_ascii_case("size"))
+    } else if cursor.starts_with_ci("[[size")
         && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t'))
     {
         ("size", "[[/size]]")
@@ -106,29 +102,26 @@ fn wikidot_parse_standalone_empty_inline_at(line: &str, pos: usize) -> Option<us
 
 #[inline(never)]
 fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
-    let bytes = line.as_bytes();
-    let mut pos = 0usize;
-    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
-        pos += 1;
-    }
-    if pos >= bytes.len() {
+    let mut cursor = SourceCursor::from_start(line);
+    cursor.skip_inline_ws();
+    if cursor.is_eof() {
         return false;
     }
     let mut count = 0usize;
     let mut saw_space_between = false;
-    while pos < bytes.len() {
-        let Some(next) = wikidot_parse_standalone_empty_inline_at(line, pos) else {
+    while !cursor.is_eof() {
+        let Some(next) = wikidot_parse_standalone_empty_inline_at(line, cursor.pos())
+        else {
             return false;
         };
         count += 1;
-        pos = next;
-        let ws_start = pos;
-        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
-            pos += 1;
-        }
-        if pos < bytes.len() && pos > ws_start {
+        let Some(mut next_cursor) = SourceCursor::new(line, next) else {
+            return false;
+        };
+        if next_cursor.skip_inline_ws() > 0 && !next_cursor.is_eof() {
             saw_space_between = true;
         }
+        cursor = next_cursor;
     }
     count >= 2 && saw_space_between
 }
@@ -169,39 +162,9 @@ pub(super) fn wikidot_is_control_only_empty_paragraph(element: &Element<'_>) -> 
 }
 
 #[inline(never)]
-pub(super) fn wikidot_element_has_no_visible_output(element: &Element<'_>) -> bool {
-    match element {
-        Element::Text(text) => text
-            .bytes()
-            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n')),
-        Element::Raw(raw) => raw.is_empty(),
-        Element::Delayed(delayed) => delayed.is_discarded_control_boundary(),
-        Element::Partial(
-            PartialElement::InlineSpanOpen(..)
-            | PartialElement::InlineSpanClose(_)
-            | PartialElement::InlineSizeOpen(..)
-            | PartialElement::InlineSizeClose(_)
-            | PartialElement::WikidotEmptyInlineOwner,
-        ) => true,
-        Element::Container(container)
-            if matches!(
-                container.ctype(),
-                ContainerType::Paragraph | ContainerType::Span | ContainerType::Size
-            ) =>
-        {
-            container
-                .elements()
-                .iter()
-                .all(wikidot_element_has_no_visible_output)
-        }
-        _ => false,
-    }
-}
-
-#[inline(never)]
 pub(super) fn wikidot_div_swallowed_inline_closer_prefix(raw_body: &str) -> Option<&str> {
     let trimmed_end = raw_body.trim_end_matches([' ', '\t', '\r', '\n']);
-    let open_rel = find_ascii_case_insensitive(trimmed_end, "[[div")?;
+    let open_rel = SourceCursor::from_start(trimmed_end).find_ci("[[div")?;
     let after_open = trimmed_end.get(open_rel + 5..)?;
     if !after_open
         .as_bytes()
@@ -214,7 +177,7 @@ pub(super) fn wikidot_div_swallowed_inline_closer_prefix(raw_body: &str) -> Opti
         return None;
     }
     let tail = &after_open[..after_open.len() - 2];
-    let close_rel = find_ascii_case_insensitive(tail, "[[/div]]")?;
+    let close_rel = SourceCursor::from_start(tail).find_ci("[[/div]]")?;
     // Must swallow `[[/div]]` before any `]]` (unclosed nested opener prefix)
     // and carry no `="` attribute pair so Pass 2 vanishes the swallowed div.
     if tail[..close_rel].contains("]]") || tail.contains("=\"") {

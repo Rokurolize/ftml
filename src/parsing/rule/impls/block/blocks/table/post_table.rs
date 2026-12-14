@@ -19,6 +19,8 @@
  */
 
 use super::*;
+use crate::parsing::wikidot_scan::SourceCursor;
+use crate::parsing::wikidot_scored::ScoredConstruct;
 
 pub(super) fn straddle_tail_text(element: &Element<'_>) -> Option<String> {
     match element {
@@ -490,7 +492,9 @@ pub(super) fn has_literal_table_opener(source: &str) -> bool {
     let bytes = source.as_bytes();
     let mut index = 0;
     while index + 7 <= bytes.len() {
-        if bytes[index..index + 7].eq_ignore_ascii_case(b"[[table") {
+        if SourceCursor::new(source, index)
+            .is_some_and(|cursor| cursor.starts_with_ci("[[table"))
+        {
             let tail = &bytes[index + 7..];
             if tail.first().is_some_and(|byte| byte.is_ascii_whitespace())
                 || tail.starts_with(b"]]")
@@ -544,9 +548,7 @@ pub(super) fn has_enclosing_table_closers_after(
 
     while idx < bytes.len() {
         if bytes[idx] == b'[' && bytes.get(idx + 1) == Some(&b'[') {
-            if bytes[idx..].len() >= 10
-                && bytes[idx..idx + 10].eq_ignore_ascii_case(b"[[/table]]")
-            {
+            if ScoredConstruct::Table.match_closer_at(tail, idx).is_some() {
                 if nested_depth > 0 {
                     nested_depth -= 1;
                 } else {
@@ -555,8 +557,8 @@ pub(super) fn has_enclosing_table_closers_after(
                 idx += 10;
                 continue;
             }
-            if bytes[idx..].len() >= 7
-                && bytes[idx..idx + 7].eq_ignore_ascii_case(b"[[table")
+            if SourceCursor::new(tail, idx)
+                .is_some_and(|cursor| cursor.starts_with_ci("[[table"))
                 && is_table_tag_boundary(bytes, idx + 7)
             {
                 nested_depth += 1;

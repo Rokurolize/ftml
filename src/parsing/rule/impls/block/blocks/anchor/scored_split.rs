@@ -28,9 +28,9 @@ use super::lookahead::{
 };
 use super::void_body::{
     WikidotNestedBlockLeadKind, WikidotNestedBlockLeadSplit, is_wikidot_heading_line,
-    is_wikidot_void_block_line,
 };
 use crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE;
+use crate::parsing::wikidot_visibility::is_wikidot_void_block_line;
 use crate::tree::{AnchorTarget, AttributeMap};
 use std::borrow::Cow;
 

@@ -595,11 +595,22 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
         if !self.wikidot {
             return;
         }
         if !self.paragraph_break_since_element && !self.current.is_empty() {
+            if self.current.as_slice() == [Element::LineBreak]
+                && matches!(
+                    self.finished.last(),
+                    Some(Element::Container(container))
+                        if container.ctype() == ContainerType::Div
+                )
+            {
+                self.current.pop();
+                return;
+            }
             if Self::wikidot_elements_are_only_anchor_open(&self.current, false) {
                 return;
             }
@@ -890,7 +901,7 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    fn wikidot_dissolve_explicit_pre_candidate(&mut self) {
+    fn wikidot_dissolve_explicit_pre_candidate(&mut self, from_block_follower: bool) {
         if !self.explicit_pre.take_formed_for_dissolve() {
             return;
         }
@@ -961,7 +972,8 @@ impl<'t> ParagraphStack<'t> {
                             .iter()
                             .any(|el| matches!(el, Element::Text(t) if !t.trim().is_empty()))
             );
-            if let Element::List { ltype, items, .. } = list
+            if !from_block_follower
+                && let Element::List { ltype, items, .. } = list
                 && *ltype == ListType::Bullet
                 && is_plain_text_lead
                 && !items.is_empty()
@@ -1463,7 +1475,7 @@ impl<'t> ParagraphStack<'t> {
             self.wikidot_pop_post_list_break();
         }
         if dissolve {
-            self.wikidot_dissolve_explicit_pre_candidate();
+            self.wikidot_dissolve_explicit_pre_candidate(false);
         }
         self.explicit_pre.clear_candidates();
     }
@@ -1609,7 +1621,7 @@ impl<'t> ParagraphStack<'t> {
         if self.explicit_pre.candidate
             && Self::wikidot_explicit_pre_dissolver(element, attached)
         {
-            self.wikidot_dissolve_explicit_pre_candidate();
+            self.wikidot_dissolve_explicit_pre_candidate(true);
         }
         self.wikidot_clear_post_explicit_list_state();
     }
@@ -2839,7 +2851,8 @@ impl<'t> ParagraphStack<'t> {
             // (p6/q2/q3).
             if self.wikidot
                 && !self.current.is_empty()
-                && (Self::wikidot_explicit_list_holds_table_tabview(&element)
+                && ((!self.explicit_pre.suppress_dissolve
+                    && Self::wikidot_explicit_list_holds_table_tabview(&element))
                     || (Self::wikidot_explicit_list_starts_with_block(&element)
                         && (Self::wikidot_explicit_list_holds_block(&element)
                             || (matches!(
@@ -3931,7 +3944,7 @@ impl<'t> ParagraphStack<'t> {
     pub fn into_result<'r>(mut self) -> ParseResult<'r, 't, Vec<Element<'t>>> {
         self.unwrap_bare_bold_before_explicit_list();
         if self.explicit_pre.candidate {
-            self.wikidot_dissolve_explicit_pre_candidate();
+            self.wikidot_dissolve_explicit_pre_candidate(false);
         }
         if self.explicit_pre.dissolved_candidate {
             self.wikidot_dissolve_empty_list_pre_candidate();
@@ -3951,7 +3964,7 @@ impl<'t> ParagraphStack<'t> {
     pub fn into_elements(mut self) -> Vec<Element<'t>> {
         self.unwrap_bare_bold_before_explicit_list();
         if self.explicit_pre.candidate {
-            self.wikidot_dissolve_explicit_pre_candidate();
+            self.wikidot_dissolve_explicit_pre_candidate(false);
         }
         if self.explicit_pre.dissolved_candidate {
             self.wikidot_dissolve_empty_list_pre_candidate();

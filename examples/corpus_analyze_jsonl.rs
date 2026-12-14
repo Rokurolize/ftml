@@ -182,15 +182,15 @@ fn record_file_source(
             element_kind: kind,
         }),
         FileSource::Url(url) => {
-            if let Some(rest) = url.strip_prefix("/local--files/") {
-                if let Some((page, file)) = rest.split_once('/') {
-                    out.push(RecordedAttachment {
-                        owner_site: None,
-                        owner_page: Some(page.to_owned()),
-                        filename: file.to_owned(),
-                        element_kind: kind,
-                    });
-                }
+            if let Some(rest) = url.strip_prefix("/local--files/")
+                && let Some((page, file)) = rest.split_once('/')
+            {
+                out.push(RecordedAttachment {
+                    owner_site: None,
+                    owner_page: Some(page.to_owned()),
+                    filename: file.to_owned(),
+                    element_kind: kind,
+                });
             }
         }
     }
@@ -495,18 +495,17 @@ fn analyze_one(input: AnalyzeInput) -> AnalyzeOutput {
     let mut attachments = Vec::new();
     for inc in &recorded_includes {
         for key in ["image", "name", "filename"] {
-            if let Some(val) = inc.variables.get(key) {
-                if !val.trim().is_empty()
-                    && !val.starts_with("http://")
-                    && !val.starts_with("https://")
-                {
-                    attachments.push(RecordedAttachment {
-                        owner_site: inc.target_site.clone(),
-                        owner_page: None,
-                        filename: val.trim().to_owned(),
-                        element_kind: "include_arg",
-                    });
-                }
+            if let Some(val) = inc.variables.get(key)
+                && !val.trim().is_empty()
+                && !val.starts_with("http://")
+                && !val.starts_with("https://")
+            {
+                attachments.push(RecordedAttachment {
+                    owner_site: inc.target_site.clone(),
+                    owner_page: None,
+                    filename: val.trim().to_owned(),
+                    element_kind: "include_arg",
+                });
             }
         }
     }

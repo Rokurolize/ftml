@@ -30,6 +30,8 @@ use super::scored_split::{
     parse_wikidot_scored_anchor_nested_scored_split,
     parse_wikidot_scored_anchor_nested_unscored_split,
 };
+use crate::parsing::wikidot_scan::SourceCursor;
+use crate::parsing::wikidot_visibility::is_wikidot_void_block_line;
 use crate::tree::{AnchorTarget, AttributeMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,32 +83,6 @@ pub(super) fn is_wikidot_heading_line(line: &str) -> bool {
     }
     let after_ws = rest.trim_start_matches([' ', '\t']);
     after_ws.len() < rest.len() && !after_ws.is_empty()
-}
-
-pub(super) fn is_wikidot_void_block_line(line: &str) -> bool {
-    if line.len() >= 4 && line.bytes().all(|b| b == b'-') {
-        return true;
-    }
-    let tilde_part = line
-        .strip_suffix('<')
-        .or_else(|| line.strip_suffix('>'))
-        .unwrap_or(line);
-    if tilde_part.len() >= 4 && tilde_part.bytes().all(|b| b == b'~') {
-        return true;
-    }
-    if let Some(inner) = line.strip_prefix("[[").and_then(|s| s.strip_suffix("]]"))
-        && !inner.contains("]]")
-    {
-        let lowered = inner.to_ascii_lowercase();
-        for prefix in ["toc", "f<toc", "f>toc", "footnoteblock"] {
-            if let Some(after) = lowered.strip_prefix(prefix)
-                && (after.is_empty() || after.starts_with(' '))
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 pub(super) fn wikidot_classify_scored_anchor_block_body(
@@ -271,17 +247,12 @@ pub(super) fn is_wikidot_single_note_block_body(body: &str) -> bool {
 }
 
 pub(super) fn wikidot_starts_with_scored_anchor_or_span(text: &str) -> bool {
-    if let Some(rest) = text.get(4..).filter(|_| {
-        text.get(..4)
-            .is_some_and(|head| head.eq_ignore_ascii_case("[[a_"))
-    }) {
-        return matches!(rest.as_bytes().first(), Some(b' ' | b'\t' | b']'));
+    let cursor = SourceCursor::from_start(text);
+    if cursor.starts_with_ci("[[a_") {
+        return matches!(cursor.rest().as_bytes().get(4), Some(b' ' | b'\t' | b']'));
     }
-    if let Some(rest) = text.get(7..).filter(|_| {
-        text.get(..7)
-            .is_some_and(|head| head.eq_ignore_ascii_case("[[span_"))
-    }) {
-        return matches!(rest.as_bytes().first(), Some(b' ' | b'\t' | b']'));
+    if cursor.starts_with_ci("[[span_") {
+        return matches!(cursor.rest().as_bytes().get(7), Some(b' ' | b'\t' | b']'));
     }
     false
 }

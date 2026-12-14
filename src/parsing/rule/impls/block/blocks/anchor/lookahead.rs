@@ -21,9 +21,12 @@
 use super::super::prelude::*;
 use super::void_body::{
     WikidotNestedBlockLeadKind, WikidotNestedBlockLeadSplit,
-    WikidotScoredAnchorBlockKind, is_wikidot_heading_line, is_wikidot_void_block_line,
+    WikidotScoredAnchorBlockKind, is_wikidot_heading_line,
     wikidot_starts_with_scored_anchor_or_span,
 };
+use crate::parsing::wikidot_scan::SourceCursor;
+use crate::parsing::wikidot_scored::ScoredConstruct;
+use crate::parsing::wikidot_visibility::is_wikidot_void_block_line;
 use crate::tree::AttributeMap;
 use std::borrow::Cow;
 
@@ -53,19 +56,19 @@ pub(super) fn wikidot_matching_anchor_close_start(
     source: &str,
     body_start: usize,
 ) -> Option<usize> {
-    let tail = source.get(body_start..)?.to_ascii_lowercase();
+    let tail = source.get(body_start..)?;
     let mut depth = 1usize;
     let mut pos = 0usize;
     while let Some(rel) = tail[pos..].find("[[") {
         let idx = pos + rel;
         let rest = &tail[idx..];
-        if rest.starts_with("[[/a]]") {
+        if ScoredConstruct::Anchor.match_closer_at(rest, 0).is_some() {
             depth -= 1;
             if depth == 0 {
                 return Some(body_start + idx);
             }
             pos = idx + 6;
-        } else if rest.starts_with("[[a")
+        } else if SourceCursor::from_start(rest).starts_with_ci("[[a")
             && rest
                 .as_bytes()
                 .get(3)
@@ -89,7 +92,7 @@ pub(super) fn wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
     };
     let line_end = rest.find('\n').unwrap_or(rest.len());
     let line = &rest[..line_end];
-    let Some(close_rel) = line.to_ascii_lowercase().find("[[/a]]") else {
+    let Some(close_rel) = SourceCursor::from_start(line).find_ci("[[/a]]") else {
         return false;
     };
     if !line[close_rel + 6..]
@@ -190,7 +193,8 @@ pub(super) fn wikidot_scored_anchor_in_demoted_div_before_explicit_list(
         return false;
     };
     let line_end = rest.find('\n').unwrap_or(rest.len());
-    let Some(close_rel) = rest[..line_end].to_ascii_lowercase().find("[[/a]]") else {
+    let Some(close_rel) = SourceCursor::from_start(&rest[..line_end]).find_ci("[[/a]]")
+    else {
         return false;
     };
     if !rest[close_rel + 6..line_end]
@@ -223,7 +227,7 @@ pub(super) fn wikidot_scored_anchor_in_demoted_div_before_explicit_list(
         .trim_start_matches([' ', '\t', '\r', '\n']);
     after_list
         .get(..8)
-        .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+        .is_some_and(|head| ScoredConstruct::Div.match_closer_at(head, 0).is_some())
 }
 
 pub(super) fn wikidot_immediately_after_explicit_list(
@@ -656,16 +660,12 @@ fn wikidot_span_ends_with_block_line(span: &str) -> bool {
 }
 
 pub(super) fn wikidot_starts_with_scored_anchor_opener(text: &str) -> bool {
-    let Some(rest) = text.get(4..).filter(|_| {
-        text.get(..4)
-            .is_some_and(|head| head.eq_ignore_ascii_case("[[a_"))
-    }) else {
-        return false;
-    };
-    matches!(
-        rest.as_bytes().first(),
-        Some(b' ' | b'\t' | b'\r' | b'\n' | b']')
-    )
+    let cursor = SourceCursor::from_start(text);
+    cursor.starts_with_ci("[[a_")
+        && matches!(
+            cursor.rest().as_bytes().get(4),
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b']')
+        )
 }
 
 pub(super) fn wikidot_newlines_after_anchor_close(
@@ -681,7 +681,7 @@ pub(super) fn wikidot_newlines_after_anchor_close(
     }
     let ends_with_anchor_close = trimmed
         .get(trimmed.len().saturating_sub(6)..)
-        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/a]]"));
+        .is_some_and(|tail| ScoredConstruct::Anchor.match_closer_at(tail, 0).is_some());
     if !ends_with_anchor_close {
         return None;
     }
@@ -691,7 +691,9 @@ pub(super) fn wikidot_newlines_after_anchor_close(
             let prev_trimmed = before_close.trim_end_matches([' ', '\t', '\r', '\n']);
             if prev_trimmed
                 .get(prev_trimmed.len().saturating_sub(6)..)
-                .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/a]]"))
+                .is_some_and(|tail| {
+                    ScoredConstruct::Anchor.match_closer_at(tail, 0).is_some()
+                })
             {
                 return None;
             }
@@ -935,11 +937,7 @@ pub(super) fn wikidot_anchor_opener_end(source: &str, pos: usize) -> Option<usiz
 }
 
 pub(super) fn wikidot_anchor_closer_end(source: &str, pos: usize) -> Option<usize> {
-    source
-        .as_bytes()
-        .get(pos..pos + 6)
-        .is_some_and(|slice| slice.eq_ignore_ascii_case(b"[[/a]]"))
-        .then_some(pos + 6)
+    ScoredConstruct::Anchor.match_closer_at(source, pos)
 }
 
 pub(super) fn wikidot_span_contains_block_opener(span: &str) -> bool {
@@ -993,11 +991,7 @@ pub(super) fn wikidot_anchor_body_single_line(source: &str, from: usize) -> bool
     let Some(rest) = source.get(from..) else {
         return false;
     };
-    let Some(pos) = rest
-        .as_bytes()
-        .windows(6)
-        .position(|w| w.eq_ignore_ascii_case(b"[[/a]]"))
-    else {
+    let Some(pos) = SourceCursor::from_start(rest).find_ci("[[/a]]") else {
         return false;
     };
     !rest[..pos].contains('\n')
@@ -1010,11 +1004,7 @@ pub(super) fn wikidot_anchor_close_followed_by_horiz_ws_break(
     let Some(rest) = source.get(from..) else {
         return false;
     };
-    let Some(pos) = rest
-        .as_bytes()
-        .windows(6)
-        .position(|w| w.eq_ignore_ascii_case(b"[[/a]]"))
-    else {
+    let Some(pos) = SourceCursor::from_start(rest).find_ci("[[/a]]") else {
         return false;
     };
     let after = &rest[pos + 6..];
@@ -1828,7 +1818,9 @@ pub(super) fn wikidot_next_line_is_scored_anchor_inline_cont(
         .next()
         .unwrap_or("")
         .trim_matches([' ', '\t', '\r']);
-    next_trimmed.len() >= 6 && next_trimmed[..6].eq_ignore_ascii_case("[[/a]]")
+    ScoredConstruct::Anchor
+        .match_closer_at(next_trimmed, 0)
+        .is_some()
 }
 
 pub(super) fn wikidot_next_line_starts_native_list(parser: &Parser<'_, '_>) -> bool {

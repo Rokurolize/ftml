@@ -19,6 +19,7 @@
  */
 
 use super::*;
+use crate::parsing::wikidot_scan::SourceCursor;
 
 pub(super) struct WikidotExplicitListScoredGuard;
 
@@ -511,8 +512,8 @@ pub(super) fn wikidot_after_scored_close_is_divalign_or_blank_list(after: &str) 
         return false;
     };
     let next = after_blank.trim_start_matches([' ', '\t', '\r', '\n']);
-    let prefix = next.get(..4).unwrap_or("");
-    prefix.eq_ignore_ascii_case("[[ul") || prefix.eq_ignore_ascii_case("[[ol")
+    let cursor = SourceCursor::from_start(next);
+    cursor.starts_with_ci("[[ul") || cursor.starts_with_ci("[[ol")
 }
 
 pub(super) fn wikidot_top_level_nested_list_scored_flags(

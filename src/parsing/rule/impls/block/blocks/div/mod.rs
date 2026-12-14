@@ -27,8 +27,7 @@ mod tests;
 use self::empty_inline::{
     try_parse_wikidot_nested_empty_inline_div,
     wikidot_div_preserves_spaced_empty_inline_paragraph,
-    wikidot_div_swallowed_inline_closer_prefix, wikidot_element_has_no_visible_output,
-    wikidot_is_control_only_empty_paragraph,
+    wikidot_div_swallowed_inline_closer_prefix, wikidot_is_control_only_empty_paragraph,
 };
 use self::list_crossing::{
     consume_wikidot_crossed_scored_div_unscored_list_tail,
@@ -53,6 +52,9 @@ use crate::parsing::discard_wikidot_controls;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::parsing::rule::impls::block::parser::BlockBodyStart;
 use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
+use crate::parsing::wikidot_scan::SourceCursor;
+use crate::parsing::wikidot_scored::ScoredConstruct;
+use crate::parsing::wikidot_visibility::wikidot_element_has_no_visible_output;
 use crate::settings::WikitextMode;
 use crate::tree::{
     AcceptsPartial, AttributeMap, ContainerType, ListItem, PartialElement,
@@ -152,9 +154,9 @@ fn wikidot_attributed_inner_div_spends_outer_close(
             line_start = false;
             continue;
         }
-        if bytes
-            .get(index..index + 8)
-            .is_some_and(|slice| slice.eq_ignore_ascii_case(b"[[/div]]"))
+        if ScoredConstruct::Div
+            .match_closer_at(source, index)
+            .is_some()
         {
             if inner_open == 0 {
                 return false;
@@ -208,7 +210,7 @@ fn wikidot_line_head_resolves_to_div(line: &str) -> bool {
     let mut stripped_join = false;
     while trimmed
         .get(..8)
-        .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+        .is_some_and(|head| ScoredConstruct::Div.match_closer_at(head, 0).is_some())
         && trimmed[8..].starts_with("[[")
     {
         trimmed = &trimmed[8..];
@@ -468,7 +470,8 @@ fn wikidot_div_follows_inline_structural_close(
     if prefix
         .get(prefix.len().saturating_sub(7)..)
         .is_some_and(|close| {
-            close.eq_ignore_ascii_case("[[/ul]]") || close.eq_ignore_ascii_case("[[/ol]]")
+            ScoredConstruct::List.match_closer_at(close, 0).is_some()
+                || close.eq_ignore_ascii_case("[[/ol]]")
         })
     {
         return true;
@@ -476,7 +479,7 @@ fn wikidot_div_follows_inline_structural_close(
     parser.accepts_partial() == AcceptsPartial::ListItem
         && prefix
             .get(prefix.len().saturating_sub(8)..)
-            .is_some_and(|close| close.eq_ignore_ascii_case("[[/div]]"))
+            .is_some_and(|close| ScoredConstruct::Div.match_closer_at(close, 0).is_some())
 }
 
 fn wikidot_div_is_inline_scored_line_literal(
@@ -534,10 +537,7 @@ fn wikidot_next_line_opens_div(source: &str, mut position: usize) -> bool {
         .find('\n')
         .map_or(source.len(), |offset| position + offset);
     let line = source[position..line_end].trim_start_matches([' ', '\t']);
-    let Some(head) = line.get(..5) else {
-        return false;
-    };
-    head.eq_ignore_ascii_case("[[div")
+    SourceCursor::from_start(line).starts_with_ci("[[div")
         && matches!(
             line.as_bytes().get(5),
             Some(b']' | b' ' | b'\t' | b'_' | b'=')
@@ -590,10 +590,9 @@ fn wikidot_nested_div_literal<'t>(
         .strip_prefix("\r\n")
         .or_else(|| source[literal_end..].strip_prefix('\n'))
         .unwrap_or_default();
-    let closes_next = after
-        .trim_start_matches([' ', '\t'])
-        .to_ascii_lowercase()
-        .starts_with("[[/div]]");
+    let closes_next = ScoredConstruct::Div
+        .match_closer_at(after.trim_start_matches([' ', '\t']), 0)
+        .is_some();
     let trailing_break = trailing_break && !closes_next;
     let inline_after_outer_div_line = !trailing_break
         && source[..opener_start]
@@ -2113,7 +2112,7 @@ where
     let mut stripped = false;
     while prefix
         .get(..8)
-        .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+        .is_some_and(|head| ScoredConstruct::Div.match_closer_at(head, 0).is_some())
     {
         prefix = &prefix[8..];
         stripped = true;
@@ -3668,7 +3667,7 @@ where
         .all(|ch| matches!(ch, ' ' | '\t'))
         || !source[pair.closer_byte..]
             .get(..8)
-            .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+            .is_some_and(|head| ScoredConstruct::Div.match_closer_at(head, 0).is_some())
     {
         return Ok(None);
     }
@@ -3809,7 +3808,7 @@ where
         .all(|ch| matches!(ch, ' ' | '\t'))
         || !source[pair.closer_byte..]
             .get(..8)
-            .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+            .is_some_and(|head| ScoredConstruct::Div.match_closer_at(head, 0).is_some())
     {
         return Ok(None);
     }

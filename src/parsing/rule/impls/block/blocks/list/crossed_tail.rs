@@ -19,6 +19,8 @@
  */
 
 use super::*;
+use crate::parsing::wikidot_scored::ScoredConstruct;
+use crate::parsing::wikidot_visibility::is_wikidot_hr_line;
 
 pub(super) fn wikidot_rest_starts_with_container_close(
     parser: &Parser<'_, '_>,
@@ -29,9 +31,9 @@ pub(super) fn wikidot_rest_starts_with_container_close(
     };
     let trimmed = rest.trim_start_matches([' ', '\t', '\r', '\n']);
     (parser.body_end_boundary_accepts("div")
-        && trimmed
-            .get(..8)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/div]]")))
+        && trimmed.get(..8).is_some_and(|prefix| {
+            ScoredConstruct::Div.match_closer_at(prefix, 0).is_some()
+        }))
         || (parser.body_end_boundary_accepts("note")
             && trimmed
                 .get(..9)
@@ -638,7 +640,7 @@ pub(super) fn wikidot_after_list_is_adjacent_split_lead_explicit_list(
                 .get(plus_count)
                 .is_some_and(|&b| b == b' ' || b == b'\t');
         let hr_trimmed = line.trim_end_matches([' ', '\t']);
-        let is_hr = hr_trimmed.len() >= 4 && hr_trimmed.bytes().all(|b| b == b'-');
+        let is_hr = is_wikidot_hr_line(hr_trimmed);
         if is_heading || is_hr {
             return seen_lead;
         }
@@ -761,7 +763,7 @@ pub(super) fn wikidot_after_list_is_eof_or_break_block(rest: &str) -> bool {
         return true;
     }
     let trimmed = line.trim_end_matches([' ', '\t']);
-    trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
+    is_wikidot_hr_line(trimmed)
 }
 
 pub(super) fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
@@ -842,9 +844,11 @@ pub(super) fn wikidot_remainder_after_list_close(remainder: &str) -> Option<&str
     {
         probe = after_nl.trim_start_matches([' ', '\t']);
     }
-    if probe.get(..7).is_some_and(|prefix| {
-        prefix.eq_ignore_ascii_case("[[/ul]]") || prefix.eq_ignore_ascii_case("[[/ol]]")
-    }) {
+    if ScoredConstruct::List.match_closer_at(probe, 0).is_some()
+        || probe
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/ol]]"))
+    {
         Some(&probe[7..])
     } else {
         None
@@ -1035,12 +1039,7 @@ pub(super) fn try_consume_wikidot_post_table_unclosed_list_tail<'r, 't>(
         .get(..opener_start)?
         .trim_end_matches([' ', '\t', '\r', '\n']);
     let close_table_start = before.len().checked_sub("[[/table]]".len())?;
-    if !before
-        .get(close_table_start..)
-        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/table]]"))
-    {
-        return None;
-    }
+    ScoredConstruct::Table.match_closer_at(before, close_table_start)?;
     let before_lower = before.to_ascii_lowercase();
     let table_start = before_lower.rfind("[[table")?;
     let table_slice = &before_lower[table_start..];

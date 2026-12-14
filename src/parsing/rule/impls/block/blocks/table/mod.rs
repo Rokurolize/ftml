@@ -24,6 +24,7 @@ use super::unwrap_wikidot_paragraph_after_explicit_list;
 use crate::parsing::ParserWrap;
 use crate::parsing::parser::{WikidotTableRegionScanKey, WikidotTableScanIndex};
 use crate::parsing::rule::impls::block::RULE_BLOCK;
+use crate::parsing::wikidot_scan::SourceCursor;
 use crate::settings::WikitextMode;
 use crate::tree::{
     AcceptsPartial, AttributeMap, Container, ContainerType, PartialElement, Table,
@@ -1237,7 +1238,10 @@ fn wikidot_attributed_table_has_multiple_leading_plain_openers(
 
 fn wikidot_scan_table_opener(source: &str, pos: usize) -> Option<(usize, bool)> {
     let rest = source.get(pos..)?;
-    let after_name = strip_ascii_prefix_ignore_case(rest, "[[table")?;
+    if !SourceCursor::new(source, pos)?.starts_with_ci("[[table") {
+        return None;
+    }
+    let after_name = &rest["[[table".len()..];
     if after_name.starts_with("]]") {
         return Some((pos + "[[table]]".len(), false));
     }

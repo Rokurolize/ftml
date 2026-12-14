@@ -18,7 +18,7 @@ def evidence(**overrides):
 class PrEvidenceTest(unittest.TestCase):
     def test_pull_request_workflow_runs_the_validator_and_tests(self):
         workflow = Path(".github/workflows/fmt.yml").read_text(encoding="utf-8")
-        self.assertIn("pr-evidence:", workflow)
+        self.assertIn("pr-policy:", workflow)
         self.assertIn("scripts/check_pr_evidence.py --github-event", workflow)
         self.assertIn("scripts/check_pr_evidence_test.py", workflow)
 

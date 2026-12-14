@@ -3242,6 +3242,148 @@ fn wikidot_scored_div_ends_with_pipe_row(
 }
 
 #[inline(never)]
+fn wikidot_parse_standalone_empty_inline_at(line: &str, pos: usize) -> Option<usize> {
+    let rest = line.get(pos..)?;
+    if rest.starts_with("@<>@") {
+        return Some(pos + 4);
+    }
+    if !rest.starts_with("[[") {
+        return None;
+    }
+    let (tag, close_tag) = if rest
+        .get(2..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("span"))
+        && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t' | b'_'))
+    {
+        ("span", "[[/span]]")
+    } else if rest
+        .get(2..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("size"))
+        && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t'))
+    {
+        ("size", "[[/size]]")
+    } else {
+        return None;
+    };
+    let _ = tag;
+    let open_end = rest.find("]]")? + 2;
+    let after_open = rest.get(open_end..)?;
+    let close_rel = find_ascii_case_insensitive(after_open, close_tag)?;
+    if !after_open[..close_rel]
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t'))
+    {
+        return None;
+    }
+    Some(pos + open_end + close_rel + close_tag.len())
+}
+
+#[inline(never)]
+fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut pos = 0usize;
+    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+        pos += 1;
+    }
+    if pos >= bytes.len() {
+        return false;
+    }
+    let mut count = 0usize;
+    let mut saw_space_between = false;
+    while pos < bytes.len() {
+        let Some(next) = wikidot_parse_standalone_empty_inline_at(line, pos) else {
+            return false;
+        };
+        count += 1;
+        pos = next;
+        let ws_start = pos;
+        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+        if pos < bytes.len() && pos > ws_start {
+            saw_space_between = true;
+        }
+    }
+    count >= 2 && saw_space_between
+}
+
+#[inline(never)]
+fn wikidot_div_preserves_spaced_empty_inline_paragraph(raw_body: &str) -> bool {
+    let mut saw_any_non_blank = false;
+    for raw_line in raw_body.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.bytes().all(|b| matches!(b, b' ' | b'\t')) {
+            continue;
+        }
+        saw_any_non_blank = true;
+        if !wikidot_line_has_spaced_empty_inlines(line) {
+            return false;
+        }
+    }
+    saw_any_non_blank
+}
+
+#[inline(never)]
+fn wikidot_element_has_no_visible_output(element: &Element<'_>) -> bool {
+    match element {
+        Element::Text(text) => text
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n')),
+        Element::Raw(raw) => raw.is_empty(),
+        Element::Delayed(delayed) => delayed.is_discarded_control_boundary(),
+        Element::Partial(
+            PartialElement::InlineSpanOpen(..)
+            | PartialElement::InlineSpanClose(_)
+            | PartialElement::InlineSizeOpen(..)
+            | PartialElement::InlineSizeClose(_)
+            | PartialElement::WikidotEmptyInlineOwner,
+        ) => true,
+        Element::Container(container)
+            if matches!(
+                container.ctype(),
+                ContainerType::Paragraph | ContainerType::Span | ContainerType::Size
+            ) =>
+        {
+            container
+                .elements()
+                .iter()
+                .all(wikidot_element_has_no_visible_output)
+        }
+        _ => false,
+    }
+}
+
+#[inline(never)]
+fn wikidot_div_swallowed_inline_closer_prefix(raw_body: &str) -> Option<&str> {
+    let trimmed_end = raw_body.trim_end_matches([' ', '\t', '\r', '\n']);
+    let open_rel = find_ascii_case_insensitive(trimmed_end, "[[div")?;
+    let after_open = trimmed_end.get(open_rel + 5..)?;
+    if !after_open
+        .as_bytes()
+        .first()
+        .is_some_and(|b| matches!(b, b' ' | b'\t'))
+    {
+        return None;
+    }
+    if !after_open.ends_with("]]") {
+        return None;
+    }
+    let tail = &after_open[..after_open.len() - 2];
+    let close_rel = find_ascii_case_insensitive(tail, "[[/div]]")?;
+    // Must swallow `[[/div]]` before any `]]` (unclosed nested opener prefix)
+    // and carry no `="` attribute pair so Pass 2 vanishes the swallowed div.
+    if tail[..close_rel].contains("]]") || tail.contains("=\"") {
+        return None;
+    }
+    // Must end with a newline before the outer `[[/div]]`.
+    let after_close_brackets = raw_body.get(open_rel + 5 + after_open.len()..)?;
+    if !after_close_brackets.contains('\n') {
+        return None;
+    }
+    Some(raw_body[..open_rel].trim_end_matches([' ', '\t']))
+}
+
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn finalize_wikidot_div_output<'r, 't>(
     parser: &mut Parser<'r, 't>,
@@ -3344,6 +3486,44 @@ where
             return ok!(true; output, errors);
         }
         attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
+    }
+    if parser.settings().layout.legacy()
+        && !flag_score
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && let Some(raw_body) =
+            parser.full_text().inner().get(body_start_byte..closer_byte)
+    {
+        if let Some(prefix) = wikidot_div_swallowed_inline_closer_prefix(raw_body) {
+            let shell = WikidotBlockShell::Div {
+                head: opener_start,
+                attributes,
+                scored: true,
+                outer_close_eof: false,
+            };
+            let mut output = Vec::with_capacity(2);
+            output.push(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
+            if !prefix.is_empty() {
+                output.push(Element::Text(Cow::Owned(prefix.to_string())));
+            }
+            return ok!(false; output, errors);
+        }
+        if attributes.get().is_empty()
+            && elements.iter().all(wikidot_element_has_no_visible_output)
+            && wikidot_div_preserves_spaced_empty_inline_paragraph(raw_body)
+        {
+            let mut p_attrs = AttributeMap::new();
+            p_attrs.insert(
+                crate::tree::WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER,
+                Cow::Borrowed(""),
+            );
+            elements = vec![Element::Container(Container::new(
+                ContainerType::Paragraph,
+                Vec::new(),
+                p_attrs,
+            ))];
+        }
     }
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
@@ -6254,6 +6434,45 @@ W9-COMBO hidden text
                 "rc298-16",
                 "> || a || b ||\n> [[span_]]s1[[/span]]\n>> deeper",
                 "<blockquote><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>deeper</p></blockquote>",
+            ),
+        ];
+        for (id, input, expected) in cases {
+            assert_eq!(render_wikidot(input), expected, "case {id}");
+        }
+    }
+
+    #[test]
+    fn wikidot_invisible_div_spaced_empty_inlines_and_swallowed_closer() {
+        let cases = [
+            (
+                "size-span-pair",
+                "[[div]]\n[[size 120%]][[/size]] [[span]][[/span]]\n[[/div]]",
+                "<div><p></p></div>",
+            ),
+            (
+                "nested-div-size-span",
+                "[[div]]\n[[div]]\n[[size 120%]][[/size]] [[span]][[/span]]\n[[/div]]\n[[/div]]\n\nafter",
+                "<div><div><p></p></div></div><p>after</p>",
+            ),
+            (
+                "ws-span-and-angle-raw",
+                "[[div]]\n[[span]] [[/span]] @<>@\n[[/div]]",
+                "<div><p></p></div>",
+            ),
+            (
+                "two-ws-spans-vs-single",
+                "[[div]]\n[[span]] [[/span]] [[span]] [[/span]]\n[[/div]]\n\n[[div]]\n[[span]] [[/span]]\n[[/div]]",
+                "<div><p></p></div>\n\n",
+            ),
+            (
+                "plain-raw-pair-preserved-in-attributed-div",
+                "[[div class=\"x\"]]\n@@@@ @@@@\n[[/div]]",
+                "<div class=\"x\"><p></p></div>",
+            ),
+            (
+                "swallowed-inline-div-closer",
+                "[[div]]\na [[div b[[/div]] c]]\n[[/div]]",
+                "<div>a",
             ),
         ];
         for (id, input, expected) in cases {

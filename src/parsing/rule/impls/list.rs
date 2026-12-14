@@ -1068,6 +1068,21 @@ where
                 crate::tree::WikidotBlockShell::Div { scored: true, .. },
             )))
         ) {
+            if boundary > 0 {
+                let mut prefix: Vec<_> = elements.drain(..boundary).collect();
+                trim_wikidot_flat_close_space(&mut prefix);
+                elements.splice(0..0, prefix);
+            }
+            if !ends_run
+                && ends_at_break
+                && absorb_scored_div_close_line_before_list(
+                    parser,
+                    &mut elements,
+                    errors,
+                )?
+            {
+                return Ok(ListItemStep::Item((depth, list_type, elements), false));
+            }
             return Ok(ListItemStep::Item((depth, list_type, elements), ends_run));
         }
         let flat_collapsible_open = matches!(
@@ -1458,6 +1473,73 @@ fn item_has_unclosed_span_open(elements: &[Element]) -> bool {
         }
     }
     open
+}
+
+#[inline(never)]
+fn absorb_scored_div_close_line_before_list<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    elements: &mut Vec<Element<'t>>,
+    errors: &mut Vec<ParseError>,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    if probe.current().token == Token::LineBreak && probe.step().is_err() {
+        return Ok(false);
+    }
+    if probe.current().token != Token::LeftBlockEnd {
+        return Ok(false);
+    }
+    let mut close = probe.clone();
+    let Ok(name) = close.get_end_block() else {
+        return Ok(false);
+    };
+    if !name.eq_ignore_ascii_case("div") {
+        return Ok(false);
+    }
+    while close.current().token == Token::Whitespace {
+        if close.step().is_err() {
+            return Ok(false);
+        }
+    }
+    if close.current().token != Token::LineBreak {
+        return Ok(false);
+    }
+    let mut after = close.clone();
+    if after.step().is_err() || !next_line_opens_list(&after) {
+        return Ok(false);
+    }
+    let close_conditions = [
+        ParseCondition::current(Token::LineBreak),
+        ParseCondition::current(Token::ParagraphBreak),
+        ParseCondition::current(Token::InputEnd),
+        ParseCondition::source_line_start(Token::BulletItem),
+        ParseCondition::source_line_start(Token::NumberedItem),
+    ];
+    let result =
+        collect_consume_keep_split(&mut probe, RULE_LIST, &close_conditions, &[], None)?;
+    let ((extra, last, escape), step_errors, _) = result.into();
+    if escape.is_some()
+        || !matches!(
+            last.token,
+            Token::LineBreak | Token::BulletItem | Token::NumberedItem
+        )
+        || !extra.iter().any(|el| {
+            matches!(
+                el,
+                Element::Partial(PartialElement::WikidotBlockClose(
+                    crate::tree::WikidotBlockCloseKind::Div { .. }
+                ))
+            )
+        })
+    {
+        return Ok(false);
+    }
+    elements.extend(extra);
+    errors.extend(step_errors);
+    parser.update(&probe);
+    Ok(true)
 }
 
 fn absorb_empty_span_close_line<'r, 't>(
@@ -2614,18 +2696,30 @@ where
                 match block_elements {
                     Elements::None => {}
                     Elements::Single(el) => {
+                        let is_note = matches!(
+                            &el,
+                            Element::Container(c)
+                                if c.ctype() == crate::tree::ContainerType::Note
+                        );
                         if wikidot_split_crossed_container_element(el, elements, escaped)
-                            && parser.in_wikidot_anchor_body()
-                            && parser
-                                .full_text()
-                                .inner()
-                                .get(parser.current().span.start..)
-                                .is_some_and(|rest| {
-                                    let t =
-                                        rest.trim_start_matches([' ', '\t', '\r', '\n']);
-                                    t.get(..6)
-                                        .is_some_and(|h| h.eq_ignore_ascii_case("[[/a]]"))
-                                })
+                            && ((parser.in_wikidot_anchor_body()
+                                && parser
+                                    .full_text()
+                                    .inner()
+                                    .get(parser.current().span.start..)
+                                    .is_some_and(|rest| {
+                                        let t = rest
+                                            .trim_start_matches([' ', '\t', '\r', '\n']);
+                                        t.get(..6).is_some_and(|h| {
+                                            h.eq_ignore_ascii_case("[[/a]]")
+                                        })
+                                    }))
+                                || (is_note
+                                    && (parser.current().token == Token::Colon
+                                        || (parser.current().token == Token::LineBreak
+                                            && parser.look_ahead(0).is_some_and(
+                                                |tok| tok.token == Token::Colon,
+                                            )))))
                         {
                             escaped.push(Element::LineBreak);
                         }
@@ -3829,7 +3923,15 @@ mod tests {
         );
         assert_eq!(
             render("* a [[div_]]\nx\n[[/div]]"),
-            "<ul>\n<li>a <div>x</div></li>\n</ul>"
+            "<ul>\n<li>a<div>x</div></li>\n</ul>"
+        );
+        assert_eq!(
+            render("# a [[div_]]\nc\n[[/div]]\n# b"),
+            "<ol>\n<li>a<div>c</div></li>\n<li>b</li>\n</ol>"
+        );
+        assert_eq!(
+            render(": t1 : [[span_]]x[[/span]]\n[[note]]\nn\n[[/note]]\n: t2 : y"),
+            "<dl>\n<dt>t1</dt>\n<dd><span>x</span><div class=\"wiki-note\"></div></dd>\n</dl>\n<p>n</p><br />\n<dl>\n<dt>t2</dt>\n<dd>y</dd>\n</dl>\n"
         );
         assert_eq!(
             render("* [[div_]]\nx\ny\n[[/div]]"),

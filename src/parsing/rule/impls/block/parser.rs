@@ -2143,7 +2143,7 @@ where
 {
     pub(crate) fn wikidot_lf_line_bounds(&self, position: usize) -> (usize, usize) {
         let source = self.full_text().inner();
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         if let Some((line_start, line_end)) = cache.wikidot_lf_line_bounds
             && line_start <= position
             && position <= line_end
@@ -2162,7 +2162,8 @@ where
 
     pub(crate) fn wikidot_block_close_marker_ahead(&self) -> bool {
         let start = self.current().span.start;
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow_mut()
             .wikidot_first_block_close_after(start)
@@ -2175,7 +2176,7 @@ where
         let mut names: Vec<&'static str> =
             block_rule_end_names(block_rule, self.settings().layout.legacy()).to_vec();
         names.extend(self.body_end_boundary_names());
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         names.iter().any(|name| {
             cache
                 .first_block_close_named_after(source, name, start)
@@ -3550,7 +3551,8 @@ where
             }
         }
         if !found.is_empty() {
-            self.shared_parse_store
+            self.shared
+                .store
                 .cursor
                 .borrow_mut()
                 .wikidot_yield_orphan_closes
@@ -3561,7 +3563,8 @@ where
     pub(crate) fn wikidot_yield_orphan_close_here(&self) -> bool {
         self.current().token == Token::LeftBlockEnd
             && self
-                .shared_parse_store
+                .shared
+                .store
                 .cursor
                 .borrow()
                 .wikidot_yield_orphan_closes
@@ -4399,44 +4402,40 @@ where
             if let Some(end) = tail_region_end {
                 region_end = end;
             }
-            self.shared_parse_store
-                .memos
-                .borrow_mut()
-                .wikidot_li_cross_scan = Some(WikidotLiCrossScan {
+            self.shared.store.memos.borrow_mut().wikidot_li_cross_scan =
+                Some(WikidotLiCrossScan {
+                    divcoll_pairs: pairs,
+                    redundant,
+                    implicit_li: implicit,
+                    region_start: scan_start,
+                    region_end,
+                    tail_list_close,
+                    tail_li_close,
+                    tail_join_line,
+                    tail_ol_close,
+                    tail_li_pre_join,
+                    tail_br_blanks,
+                    tail_terminator,
+                    tail_has_content,
+                });
+            return;
+        }
+        self.shared.store.memos.borrow_mut().wikidot_li_cross_scan =
+            Some(WikidotLiCrossScan {
                 divcoll_pairs: pairs,
                 redundant,
                 implicit_li: implicit,
                 region_start: scan_start,
                 region_end,
-                tail_list_close,
-                tail_li_close,
-                tail_join_line,
-                tail_ol_close,
-                tail_li_pre_join,
-                tail_br_blanks,
-                tail_terminator,
-                tail_has_content,
+                tail_list_close: None,
+                tail_li_close: None,
+                tail_join_line: None,
+                tail_ol_close: None,
+                tail_li_pre_join: None,
+                tail_br_blanks: Vec::new(),
+                tail_terminator: None,
+                tail_has_content: false,
             });
-            return;
-        }
-        self.shared_parse_store
-            .memos
-            .borrow_mut()
-            .wikidot_li_cross_scan = Some(WikidotLiCrossScan {
-            divcoll_pairs: pairs,
-            redundant,
-            implicit_li: implicit,
-            region_start: scan_start,
-            region_end,
-            tail_list_close: None,
-            tail_li_close: None,
-            tail_join_line: None,
-            tail_ol_close: None,
-            tail_li_pre_join: None,
-            tail_br_blanks: Vec::new(),
-            tail_terminator: None,
-            tail_has_content: false,
-        });
     }
 
     /// g10: when the swallowed tail `[[/ul]]`/`[[/ol]]` is preceded by a
@@ -4560,7 +4559,8 @@ where
         crate::parsing::parser::block_pairs::WikidotLiCrossKind,
         bool,
     )> {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4571,7 +4571,8 @@ where
     }
 
     pub(crate) fn wikidot_li_cross_region_start(&self) -> Option<usize> {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4580,7 +4581,8 @@ where
     }
 
     pub(crate) fn wikidot_li_cross_redundant_at(&self, byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4589,7 +4591,8 @@ where
     }
 
     pub(crate) fn wikidot_li_cross_implicit_li_at(&self, byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4600,7 +4603,8 @@ where
     /// g10: whether `byte` is the swallowed `[[/ul]]`/`[[/ol]]` of a crossed
     /// list tail (consumed by the redundant-close path).
     pub(crate) fn wikidot_li_cross_tail_list_at(&self, byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4612,7 +4616,8 @@ where
     /// tail list closer eats, joining its follower onto the literal text line
     /// before it (g10b `z[[/div]]`).
     pub(crate) fn wikidot_li_cross_tail_join_break_at(&self, end: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4621,7 +4626,8 @@ where
     }
 
     pub(crate) fn wikidot_li_cross_tail_li_at(&self, byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4630,7 +4636,8 @@ where
     }
 
     pub(crate) fn wikidot_li_cross_tail_ol_at(&self, byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4639,7 +4646,8 @@ where
     }
 
     pub(crate) fn wikidot_li_cross_tail_li_pre_join_break_at(&self, end: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4651,7 +4659,8 @@ where
     /// close of a crossed tail (t-blank-in-tail probe: kept in-paragraph as
     /// its own break instead of splitting).
     pub(crate) fn wikidot_li_cross_tail_blank_at(&self, byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4662,7 +4671,8 @@ where
     /// g10res: the first non-list closer ending the crossed tail, if any
     /// (u probe: the outer frame's real closer).
     pub(crate) fn wikidot_li_cross_tail_terminator(&self) -> Option<usize> {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4671,7 +4681,8 @@ where
     }
 
     pub(crate) fn wikidot_li_cross_tail_has_content(&self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_li_cross_scan
@@ -4680,10 +4691,7 @@ where
     }
 
     pub(crate) fn wikidot_li_cross_clear(&self) {
-        self.shared_parse_store
-            .memos
-            .borrow_mut()
-            .wikidot_li_cross_scan = None;
+        self.shared.store.memos.borrow_mut().wikidot_li_cross_scan = None;
     }
 
     /// L85: whether the line starting at the current line break carries
@@ -9193,7 +9201,7 @@ where
     pub fn has_body_end_block(&self, block_rule: &BlockRule) -> bool {
         {
             let start = self.current().span.start;
-            let mut cache = self.shared_parse_store.memos.borrow_mut();
+            let mut cache = self.shared.store.memos.borrow_mut();
             let found = cache.wikidot_first_block_close_after(start);
             if found.is_none() {
                 drop(cache);
@@ -9526,7 +9534,7 @@ where
         {
             let source = self.full_text().inner();
             let start = self.current().span.start;
-            let mut cache = self.shared_parse_store.memos.borrow_mut();
+            let mut cache = self.shared.store.memos.borrow_mut();
             let Some(close) = cache.wikidot_first_block_close_after(start) else {
                 return false;
             };

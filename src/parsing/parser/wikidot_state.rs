@@ -234,7 +234,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn set_wikidot_literal_list_close_at(&mut self, byte: usize) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow_mut()
             .wikidot_literal_list_close_bytes
@@ -242,7 +243,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn clear_wikidot_literal_list_close_at(&mut self, byte: usize) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow_mut()
             .wikidot_literal_list_close_bytes
@@ -250,7 +252,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn is_wikidot_literal_list_close_at(&self, byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .wikidot_literal_list_close_bytes
@@ -297,7 +300,8 @@ impl Parser<'_, '_> {
 
     #[inline]
     pub(crate) fn wikidot_div_opener_is_excess(&self, opener_start: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_div_stream_marks
@@ -310,7 +314,8 @@ impl Parser<'_, '_> {
         &self,
         opener_start: usize,
     ) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_div_stream_marks
@@ -327,7 +332,8 @@ impl Parser<'_, '_> {
         &self,
         opener_start: usize,
     ) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_div_stream_marks
@@ -662,14 +668,12 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn record_wikidot_cross_li_terminated_at(&mut self, closer_byte: usize) {
-        self.shared_parse_store
-            .cursor
-            .borrow_mut()
-            .cross_li_terminated_at = Some(closer_byte);
+        self.shared.store.cursor.borrow_mut().cross_li_terminated_at = Some(closer_byte);
     }
 
     pub(crate) fn take_wikidot_cross_li_terminated_at(&mut self) -> Option<usize> {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow_mut()
             .cross_li_terminated_at
@@ -816,7 +820,7 @@ impl Parser<'_, '_> {
 
     pub(crate) fn set_in_wikidot_advanced_table_cell_body(&mut self, value: bool) {
         set_flag(&mut self.wikidot.flags, ADVANCED_TABLE_CELL_BODY, value);
-        let mut cache = self.shared_parse_store.cursor.borrow_mut();
+        let mut cache = self.shared.store.cursor.borrow_mut();
         if value {
             cache
                 .advanced_cell_span_depths
@@ -835,7 +839,7 @@ impl Parser<'_, '_> {
     /// not enclosing it). Live: an align inside a cell keeps its span head
     /// breaks only in this case; a span enclosing the cell absorbs them.
     pub(crate) fn wikidot_span_opened_inside_cell(&self) -> bool {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         cache
             .advanced_cell_span_depths
             .last()
@@ -843,7 +847,7 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn wikidot_size_opened_inside_cell(&self) -> bool {
-        let cache = self.shared_parse_store.cursor.borrow();
+        let cache = self.shared.store.cursor.borrow();
         cache
             .advanced_cell_size_depths
             .last()
@@ -1074,7 +1078,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn set_wikidot_line_follows_block(&mut self, value: bool) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1083,7 +1088,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn wikidot_line_follows_block(&self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1092,7 +1098,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn set_wikidot_math_closer_line_br_prefix(&mut self, value: bool) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1101,7 +1108,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn take_wikidot_math_closer_line_br_prefix(&mut self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1110,7 +1118,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn mark_wikidot_bare_div_literal(&mut self) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1119,7 +1128,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn take_wikidot_bare_div_literal(&mut self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1128,7 +1138,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn mark_wikidot_rawold_empty_owner(&mut self) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1137,7 +1148,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn take_wikidot_rawold_empty_owner(&mut self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1146,7 +1158,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn mark_wikidot_vanished_pair_line(&mut self) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1155,7 +1168,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn wikidot_in_comma_run_body(&self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1164,7 +1178,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn set_wikidot_comma_run_body(&mut self, value: bool) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1173,7 +1188,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn take_wikidot_vanished_pair_line(&mut self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1182,7 +1198,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn mark_wikidot_colon_line_vanished(&mut self) {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals
@@ -1191,7 +1208,8 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn take_wikidot_colon_line_vanished(&mut self) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .cursor
             .borrow()
             .gather_signals

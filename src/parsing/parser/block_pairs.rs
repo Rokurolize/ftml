@@ -267,7 +267,8 @@ impl WikidotBlockPairs {
 
 impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn wikidot_demoted_table_lead_at(&self, head_byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_block_pairs
@@ -275,7 +276,8 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn wikidot_in_literal_table_range(&self, byte: usize) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .wikidot_block_pairs
@@ -509,8 +511,8 @@ pub(crate) fn compute_wikidot_block_pairs<'t>(
         source,
         page_info,
         &literal,
-        comment_literal_regions,
-        code_candidates,
+        &comment_literal_regions,
+        &code_candidates,
         &div_marks,
     )
 }
@@ -520,8 +522,8 @@ pub(super) fn compute_wikidot_block_pairs_with_precomputed<'t>(
     source: &'t str,
     page_info: &PageInfo<'t>,
     literal: &LiteralRegionIndex,
-    comment_literal_regions: LiteralRegionIndex,
-    code_candidates: BTreeMap<usize, WikidotCodeCandidate>,
+    comment_literal_regions: &LiteralRegionIndex,
+    code_candidates: &BTreeMap<usize, WikidotCodeCandidate>,
     div_marks: &BTreeMap<usize, super::wikidot_state::WikidotDivStreamMark>,
 ) -> WikidotBlockPairs {
     let mut scanner = Scanner::new(
@@ -718,10 +720,10 @@ struct ScanOutput {
     footnote_body_ranges: std::cell::RefCell<BTreeSet<(usize, usize)>>,
 }
 
-struct ScanIndex<'t> {
+struct ScanIndex<'a, 't> {
     tags: Vec<Cow<'t, str>>,
     zones: Vec<(usize, usize)>,
-    code_candidates: BTreeMap<usize, WikidotCodeCandidate>,
+    code_candidates: &'a BTreeMap<usize, WikidotCodeCandidate>,
     line_of: Vec<usize>,
     line_first: Vec<usize>,
     heading_line: Vec<bool>,
@@ -736,13 +738,13 @@ struct ScanIndex<'t> {
     footnote_zones: Vec<(usize, usize)>,
     crossed_html_host_closers: BTreeSet<usize>,
     bib_ranges: Vec<(usize, usize)>,
-    comment_literal_regions: LiteralRegionIndex,
+    comment_literal_regions: &'a LiteralRegionIndex,
 }
 
 struct Scanner<'a, 't> {
     tokens: &'a [ExtractedToken<'t>],
     source: &'t str,
-    index: ScanIndex<'t>,
+    index: ScanIndex<'a, 't>,
     memos: ScanMemos,
     walk: ScanWalkState,
     output: ScanOutput,
@@ -754,8 +756,8 @@ impl<'a, 't> Scanner<'a, 't> {
         source: &'t str,
         page_info: &PageInfo<'t>,
         literal: &LiteralRegionIndex,
-        comment_literal_regions: LiteralRegionIndex,
-        code_candidates: BTreeMap<usize, WikidotCodeCandidate>,
+        comment_literal_regions: &'a LiteralRegionIndex,
+        code_candidates: &'a BTreeMap<usize, WikidotCodeCandidate>,
         div_marks: &BTreeMap<usize, super::wikidot_state::WikidotDivStreamMark>,
     ) -> Self {
         let mut zones: Vec<(usize, usize)> = Vec::new();

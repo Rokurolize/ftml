@@ -1156,23 +1156,6 @@ fn finish_simple_table<'r, 't>(
     ok!(false; table, errors)
 }
 
-#[derive(Clone, Copy)]
-struct WikidotMidListSwallow {
-    source_len: usize,
-    close_byte: usize,
-    close_end: usize,
-    remaining_enclosing: usize,
-}
-
-thread_local! {
-    static WIKIDOT_MID_LIST_SWALLOW: std::cell::Cell<Option<WikidotMidListSwallow>> =
-        const { std::cell::Cell::new(None) };
-    static WIKIDOT_EXPLICIT_LIST_SCORED_STACK: std::cell::RefCell<Vec<bool>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    static WIKIDOT_SCORED_LIST_LITERAL_PIPE_BYTE: std::cell::Cell<Option<(usize, usize)>> =
-        const { std::cell::Cell::new(None) };
-}
-
 enum WikidotPipeScoredListAction {
     RejectTableEof,
     SwallowWholeListAndLine(usize),
@@ -1395,35 +1378,68 @@ fn wikidot_pipe_table_scored_explicit_list(
     ))
 }
 
-pub(crate) fn set_wikidot_scored_list_literal_pipe_byte(source_len: usize, byte: usize) {
-    WIKIDOT_SCORED_LIST_LITERAL_PIPE_BYTE.with(|slot| slot.set(Some((source_len, byte))));
+pub(crate) fn set_wikidot_scored_list_literal_pipe_byte(
+    parser: &Parser<'_, '_>,
+    source_len: usize,
+    byte: usize,
+) {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_scored_list_literal_pipe_byte
+        .set(Some((source_len, byte)));
 }
 
-fn take_wikidot_scored_list_literal_pipe_byte(source_len: usize, byte: usize) -> bool {
-    WIKIDOT_SCORED_LIST_LITERAL_PIPE_BYTE.with(|slot| match slot.get() {
+fn take_wikidot_scored_list_literal_pipe_byte(
+    parser: &Parser<'_, '_>,
+    source_len: usize,
+    byte: usize,
+) -> bool {
+    let cursor = parser.shared.store.cursor.borrow();
+    match cursor.wikidot_scored_list_literal_pipe_byte.get() {
         Some((saved_len, saved_byte))
             if saved_len == source_len && saved_byte == byte =>
         {
-            slot.set(None);
+            cursor.wikidot_scored_list_literal_pipe_byte.set(None);
             true
         }
         _ => false,
-    })
+    }
 }
 
-pub(crate) fn push_wikidot_explicit_list_scored(scored: bool) {
-    WIKIDOT_EXPLICIT_LIST_SCORED_STACK.with(|stack| stack.borrow_mut().push(scored));
+pub(crate) fn push_wikidot_explicit_list_scored(parser: &Parser<'_, '_>, scored: bool) {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow_mut()
+        .wikidot_explicit_list_scored_stack
+        .push(scored);
 }
 
-pub(crate) fn pop_wikidot_explicit_list_scored() {
-    WIKIDOT_EXPLICIT_LIST_SCORED_STACK.with(|stack| {
-        stack.borrow_mut().pop();
-    });
+pub(crate) fn pop_wikidot_explicit_list_scored(
+    shared: &crate::parsing::parser::ParserShared<'_>,
+) {
+    shared
+        .store
+        .cursor
+        .borrow_mut()
+        .wikidot_explicit_list_scored_stack
+        .pop();
 }
 
-pub(crate) fn wikidot_current_explicit_list_is_scored() -> bool {
-    WIKIDOT_EXPLICIT_LIST_SCORED_STACK
-        .with(|stack| stack.borrow().last().copied().unwrap_or(false))
+pub(crate) fn wikidot_current_explicit_list_is_scored(parser: &Parser<'_, '_>) -> bool {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_explicit_list_scored_stack
+        .last()
+        .copied()
+        .unwrap_or(false)
 }
 
 fn guard_wikidot_cell_trailing_inline_delimiter<'t>(elements: &mut [Element<'t>]) {
@@ -1556,14 +1572,18 @@ fn swallow_wikidot_mid_list_table_tail(
         }
     }
     let source_len = parser.full_text().inner().len();
-    WIKIDOT_MID_LIST_SWALLOW.with(|cell| {
-        cell.set(Some(WikidotMidListSwallow {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_mid_list_swallow
+        .set(Some((
             source_len,
             close_byte,
             close_end,
-            remaining_enclosing: enclosing_lists_closed,
-        }));
-    });
+            enclosing_lists_closed,
+        )));
     Ok(())
 }
 
@@ -1575,23 +1595,39 @@ pub(crate) fn wikidot_mid_list_swallow_on_list_close(
         return Ok(false);
     }
     let source_len = parser.full_text().inner().len();
-    let Some(mut state) = WIKIDOT_MID_LIST_SWALLOW.with(|cell| cell.get()) else {
+    let Some((saved_len, close_byte, close_end, mut remaining_enclosing)) = parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_mid_list_swallow
+        .get()
+    else {
         return Ok(false);
     };
-    if state.source_len != source_len {
+    if saved_len != source_len {
         return Ok(false);
     }
-    if state.remaining_enclosing > 0 {
-        if list_end > state.close_byte || parser.current().span.start > state.close_byte {
+    if remaining_enclosing > 0 {
+        if list_end > close_byte || parser.current().span.start > close_byte {
             return Ok(false);
         }
-        state.remaining_enclosing -= 1;
-        WIKIDOT_MID_LIST_SWALLOW.with(|cell| {
-            cell.set(Some(state));
-        });
-        if state.remaining_enclosing == 0 {
+        remaining_enclosing -= 1;
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .wikidot_mid_list_swallow
+            .set(Some((
+                saved_len,
+                close_byte,
+                close_end,
+                remaining_enclosing,
+            )));
+        if remaining_enclosing == 0 {
             while parser.current().token != Token::InputEnd
-                && parser.current().span.start < state.close_byte
+                && parser.current().span.start < close_byte
             {
                 parser.step()?;
             }
@@ -1599,8 +1635,8 @@ pub(crate) fn wikidot_mid_list_swallow_on_list_close(
         return Ok(true);
     }
     let source = parser.full_text().inner();
-    let matches_close = list_end >= state.close_end
-        && source[state.close_end..list_end]
+    let matches_close = list_end >= close_end
+        && source[close_end..list_end]
             .bytes()
             .all(|b| b == b' ' || b == b'\t' || b == b'\r');
     Ok(matches_close)
@@ -1943,7 +1979,7 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
     }
     if parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
         && parser.wikidot_li_collect_head().is_none()
-        && wikidot_current_explicit_list_is_scored()
+        && wikidot_current_explicit_list_is_scored(parser)
         && wikidot_is_trailing_scored_loose_pipe_run(text, line_start)
     {
         return true;
@@ -2988,6 +3024,7 @@ fn try_consume_fn<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     if parser.settings().layout.legacy()
         && take_wikidot_scored_list_literal_pipe_byte(
+            parser,
             parser.full_text().inner().len(),
             parser.current().span.start,
         )
@@ -3058,6 +3095,7 @@ fn try_consume_fn<'r, 't>(
                             parser.step()?;
                         }
                         crate::parsing::paragraph::set_wikidot_pipe_swallowed_list_close(
+                            parser,
                             source_len,
                             close_start,
                             close_end,
@@ -4339,23 +4377,20 @@ pub(crate) fn wikidot_spill_closer_drops_post_list_break(
     let source = parser.full_text().inner();
     let source_len = source.len();
     let current_start = parser.current().span.start;
-    if WIKIDOT_MID_LIST_SWALLOW.with(|cell| {
-        if let Some(state) = cell.get()
-            && state.source_len == source_len
-            && state.remaining_enclosing == 0
-            && current_start >= state.close_end
-            && source[state.close_end..current_start]
-                .bytes()
-                .all(|b| b == b' ' || b == b'\t' || b == b'\r')
-        {
-            cell.set(None);
-            true
-        } else {
-            false
-        }
-    }) {
+    let cursor = parser.shared.store.cursor.borrow();
+    if let Some((saved_len, _, close_end, remaining_enclosing)) =
+        cursor.wikidot_mid_list_swallow.get()
+        && saved_len == source_len
+        && remaining_enclosing == 0
+        && current_start >= close_end
+        && source[close_end..current_start]
+            .bytes()
+            .all(|b| b == b' ' || b == b'\t' || b == b'\r')
+    {
+        cursor.wikidot_mid_list_swallow.set(None);
         return true;
     }
+    drop(cursor);
     if parser.current().token != Token::LineBreak {
         return false;
     }

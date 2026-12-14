@@ -324,7 +324,7 @@ impl<'r, 't> Parser<'r, 't> {
         source: &str,
         pos: usize,
     ) -> (usize, usize) {
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         let scan = &mut cache.unmatched_close_scan;
         if let Some((line_start, line_end)) = scan.line_bounds
             && line_start <= pos
@@ -349,7 +349,7 @@ impl<'r, 't> Parser<'r, 't> {
         source: &str,
         start: usize,
     ) -> Option<usize> {
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         let scan = &mut cache.unmatched_close_scan;
         let (found, _scanned) =
             find_forward(source, &mut scan.double_bracket, "]]", start);
@@ -364,7 +364,7 @@ impl<'r, 't> Parser<'r, 't> {
         start: usize,
     ) -> Option<usize> {
         let found = {
-            let mut cache = self.shared_parse_store.memos.borrow_mut();
+            let mut cache = self.shared.store.memos.borrow_mut();
             let scan = &mut cache.unmatched_close_scan;
             let (found, _scanned) =
                 find_forward(source, &mut scan.single_bracket, "]", start);
@@ -394,7 +394,7 @@ impl<'r, 't> Parser<'r, 't> {
     ) -> Option<bool> {
         let slot = owner_slot(name)?;
         let (line_start, line_end) = self.unmatched_line_bounds(source, close_start);
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         let scan = &mut cache.unmatched_close_scan;
         let cached = scan.owner_scans[slot].as_ref().filter(|cached| {
             cached.line_start == line_start && cached.line_end == line_end
@@ -412,7 +412,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn wikidot_div_closes_on_physical_line(&self, start: usize) -> bool {
         let source = self.full_text().inner();
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         let scan = &mut cache.unmatched_close_scan;
         let (close, _close_scanned) = find_forward_ignore_ascii_case(
             source,
@@ -433,7 +433,7 @@ impl<'r, 't> Parser<'r, 't> {
         start: usize,
     ) -> usize {
         let from = start + 2;
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         let scan = &mut cache.unmatched_close_scan;
         if let Some((scan_from, region_end)) = scan.link_region
             && scan_from <= from
@@ -465,7 +465,7 @@ impl<'r, 't> Parser<'r, 't> {
         region_end: usize,
         context: Option<RuleAttemptKey>,
     ) -> Option<bool> {
-        let cache = self.shared_parse_store.memos.borrow();
+        let cache = self.shared.store.memos.borrow();
         let range = remaining.as_ptr_range();
         let tokens_end = range.end as usize;
         let range_start = range.start as usize;
@@ -499,7 +499,7 @@ impl<'r, 't> Parser<'r, 't> {
         if saw_left_block && context.is_none() {
             return;
         }
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         let range = remaining.as_ptr_range();
         let stored_context = if saw_left_block { context } else { None };
         let tokens_end = range.end as usize;
@@ -519,7 +519,8 @@ impl<'r, 't> Parser<'r, 't> {
         token_addr: usize,
         memo: LinkTargetScanMemo,
     ) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .unmatched_close_scan
@@ -532,7 +533,7 @@ impl<'r, 't> Parser<'r, 't> {
         token_addrs: &[usize],
         memo: LinkTargetScanMemo,
     ) {
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         let failures = &mut cache.unmatched_close_scan.target_failures;
         for &addr in token_addrs {
             failures.insert((addr, memo), ());
@@ -544,7 +545,8 @@ impl<'r, 't> Parser<'r, 't> {
         token_addr: usize,
         memo: LinkLabelScanMemo,
     ) -> bool {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .unmatched_close_scan
@@ -557,7 +559,7 @@ impl<'r, 't> Parser<'r, 't> {
         token_addrs: &[usize],
         memo: LinkLabelScanMemo,
     ) {
-        let mut cache = self.shared_parse_store.memos.borrow_mut();
+        let mut cache = self.shared.store.memos.borrow_mut();
         let failures = &mut cache.unmatched_close_scan.label_failures;
         for &addr in token_addrs {
             failures.insert((addr, memo), ());
@@ -566,13 +568,14 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[cfg(test)]
     pub(crate) fn add_unmatched_close_scan_visits(&self, visits: usize) {
-        let cache = self.shared_parse_store.memos.borrow();
+        let cache = self.shared.store.memos.borrow();
         cache.unmatched_close_scan.add_visits(visits);
     }
 
     #[cfg(test)]
     pub(crate) fn unmatched_close_scan_visits(&self) -> usize {
-        self.shared_parse_store
+        self.shared
+            .store
             .memos
             .borrow()
             .unmatched_close_scan

@@ -189,7 +189,7 @@ where
     let body = {
         let prev_in_cell_body = parser.in_wikidot_advanced_table_cell_body();
         let _cell_depth_guard =
-            advanced_cell_body.then(WikidotTableCellDepthGuard::enter);
+            advanced_cell_body.then(|| WikidotTableCellDepthGuard::enter(parser));
         if advanced_cell_body {
             parser.set_in_wikidot_advanced_table_cell_body(true);
             parser.arm_wikidot_advanced_cell_paragraph();
@@ -220,80 +220,106 @@ where
     Ok(parsed)
 }
 
-type TableSpanFrameStack = std::cell::RefCell<Vec<Vec<(usize, usize)>>>;
-
-thread_local! {
-    static ACTIVE_ROW_SPANS: TableSpanFrameStack =
-        const { std::cell::RefCell::new(Vec::new()) };
-    static ACTIVE_CELL_SPANS: TableSpanFrameStack =
-        const { std::cell::RefCell::new(Vec::new()) };
+#[derive(Clone, Copy)]
+enum TableSpanKind {
+    Row,
+    Cell,
 }
 
-struct TableSpanFrameGuard {
-    stack: &'static std::thread::LocalKey<TableSpanFrameStack>,
+struct TableSpanFrameGuard<'t> {
+    shared: std::rc::Rc<crate::parsing::parser::ParserShared<'t>>,
+    kind: TableSpanKind,
     finished: bool,
 }
 
-impl TableSpanFrameGuard {
-    fn push(stack: &'static std::thread::LocalKey<TableSpanFrameStack>) -> Self {
-        stack.with(|frames| frames.borrow_mut().push(Vec::new()));
+impl<'t> TableSpanFrameGuard<'t> {
+    fn push(parser: &Parser<'_, 't>, kind: TableSpanKind) -> Self {
+        let mut cursor = parser.shared.store.cursor.borrow_mut();
+        match kind {
+            TableSpanKind::Row => cursor.active_row_spans.push(Vec::new()),
+            TableSpanKind::Cell => cursor.active_cell_spans.push(Vec::new()),
+        }
         Self {
-            stack,
+            shared: std::rc::Rc::clone(&parser.shared),
+            kind,
             finished: false,
         }
     }
 
     fn finish(mut self) -> Vec<(usize, usize)> {
         self.finished = true;
-        self.stack
-            .with(|frames| frames.borrow_mut().pop().unwrap_or_default())
+        let mut cursor = self.shared.store.cursor.borrow_mut();
+        match self.kind {
+            TableSpanKind::Row => cursor.active_row_spans.pop().unwrap_or_default(),
+            TableSpanKind::Cell => cursor.active_cell_spans.pop().unwrap_or_default(),
+        }
     }
 }
 
-impl Drop for TableSpanFrameGuard {
+impl Drop for TableSpanFrameGuard<'_> {
     fn drop(&mut self) {
         if !self.finished {
-            self.stack.with(|frames| {
-                frames.borrow_mut().pop();
-            });
+            let mut cursor = self.shared.store.cursor.borrow_mut();
+            match self.kind {
+                TableSpanKind::Row => {
+                    cursor.active_row_spans.pop();
+                }
+                TableSpanKind::Cell => {
+                    cursor.active_cell_spans.pop();
+                }
+            }
         }
     }
 }
 
 fn record_active_span(
-    stack: &'static std::thread::LocalKey<TableSpanFrameStack>,
+    parser: &Parser<'_, '_>,
+    kind: TableSpanKind,
     span: (usize, usize),
 ) {
-    stack.with(|frames| {
-        if let Some(top) = frames.borrow_mut().last_mut() {
-            top.push(span);
-        }
-    });
+    let mut cursor = parser.shared.store.cursor.borrow_mut();
+    let frames = match kind {
+        TableSpanKind::Row => &mut cursor.active_row_spans,
+        TableSpanKind::Cell => &mut cursor.active_cell_spans,
+    };
+    if let Some(top) = frames.last_mut() {
+        top.push(span);
+    }
 }
 
 const WIKIDOT_ROW_TRIM_CHARS: &[char] = &[' ', '\t', '\n', '\r', '\0', '\x0B'];
 
-std::thread_local! {
-    static WIKIDOT_TABLE_CELL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
+struct WikidotTableCellDepthGuard<'t>(
+    std::rc::Rc<crate::parsing::parser::ParserShared<'t>>,
+);
 
-struct WikidotTableCellDepthGuard;
-
-impl WikidotTableCellDepthGuard {
-    fn enter() -> Self {
-        WIKIDOT_TABLE_CELL_DEPTH.with(|depth| depth.set(depth.get() + 1));
-        Self
+impl<'t> WikidotTableCellDepthGuard<'t> {
+    fn enter(parser: &Parser<'_, 't>) -> Self {
+        let cursor = parser.shared.store.cursor.borrow();
+        cursor
+            .wikidot_table_cell_depth
+            .set(cursor.wikidot_table_cell_depth.get() + 1);
+        Self(std::rc::Rc::clone(&parser.shared))
     }
 }
 
-impl Drop for WikidotTableCellDepthGuard {
+impl Drop for WikidotTableCellDepthGuard<'_> {
     fn drop(&mut self) {
-        WIKIDOT_TABLE_CELL_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        let cursor = self.0.store.cursor.borrow();
+        cursor
+            .wikidot_table_cell_depth
+            .set(cursor.wikidot_table_cell_depth.get().saturating_sub(1));
     }
 }
 
-fn wikidot_table_cell_depth() -> usize {
-    WIKIDOT_TABLE_CELL_DEPTH.with(std::cell::Cell::get)
+fn wikidot_table_cell_depth(parser: &Parser<'_, '_>) -> usize {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .wikidot_table_cell_depth
+        .get()
 }
 
 type ExtractedTableRows<'t> = (Vec<TableRow<'t>>, Vec<Cow<'t, str>>, Vec<Element<'t>>);
@@ -499,7 +525,7 @@ fn extract_table_rows<'r, 't>(
                             has_enclosing_table_closers_after(
                                 parser.full_text().inner(),
                                 table_end,
-                                wikidot_table_cell_depth(),
+                                wikidot_table_cell_depth(parser),
                             )
                         }))
                         && let Some((pre_gap, post_tail)) =
@@ -1415,32 +1441,50 @@ fn wikidot_remaining_table_closers(source: &str, start: usize, needed: usize) ->
     false
 }
 
-thread_local! {
-    static FLAT_TABLE_SUPPRESS_RANGE: std::cell::RefCell<Option<(usize, usize)>> =
-        const { std::cell::RefCell::new(None) };
+struct FlatTableSuppressGuard<'t> {
+    shared: std::rc::Rc<crate::parsing::parser::ParserShared<'t>>,
+    prev: Option<(usize, usize)>,
 }
 
-struct FlatTableSuppressGuard(Option<(usize, usize)>);
-
-impl FlatTableSuppressGuard {
-    fn push(start: usize, end: usize) -> Self {
-        let prev = FLAT_TABLE_SUPPRESS_RANGE
-            .with(|slot| slot.borrow_mut().replace((start, end)));
-        Self(prev)
+impl<'t> FlatTableSuppressGuard<'t> {
+    fn push(parser: &Parser<'_, 't>, start: usize, end: usize) -> Self {
+        let prev = parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .flat_table_suppress_range
+            .replace(Some((start, end)));
+        Self {
+            shared: std::rc::Rc::clone(&parser.shared),
+            prev,
+        }
     }
 }
 
-impl Drop for FlatTableSuppressGuard {
+impl Drop for FlatTableSuppressGuard<'_> {
     fn drop(&mut self) {
-        FLAT_TABLE_SUPPRESS_RANGE.with(|slot| *slot.borrow_mut() = self.0);
+        self.shared
+            .store
+            .cursor
+            .borrow()
+            .flat_table_suppress_range
+            .set(self.prev);
     }
 }
 
-fn wikidot_flat_table_suppresses_nested(opener_start: usize) -> bool {
-    FLAT_TABLE_SUPPRESS_RANGE.with(|slot| {
-        slot.borrow()
-            .is_some_and(|(start, end)| opener_start >= start && opener_start < end)
-    })
+fn wikidot_flat_table_suppresses_nested(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .flat_table_suppress_range
+        .get()
+        .is_some_and(|(start, end)| opener_start >= start && opener_start < end)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1454,7 +1498,15 @@ fn try_recover_legacy_table_flat_to_first_close<'r, 't>(
 where
     'r: 't,
 {
-    if FLAT_TABLE_SUPPRESS_RANGE.with(|slot| slot.borrow().is_some()) {
+    if parser
+        .shared
+        .store
+        .cursor
+        .borrow()
+        .flat_table_suppress_range
+        .get()
+        .is_some()
+    {
         return None;
     }
     let mut fallback = probe.clone();
@@ -1481,8 +1533,8 @@ where
         return None;
     }
     let first_close_start = body_start + first_close_rel;
-    let row_spans_guard = TableSpanFrameGuard::push(&ACTIVE_ROW_SPANS);
-    let _guard = FlatTableSuppressGuard::push(body_start, first_close_start);
+    let row_spans_guard = TableSpanFrameGuard::push(parser, TableSpanKind::Row);
+    let _guard = FlatTableSuppressGuard::push(parser, body_start, first_close_start);
     let mut elements = Vec::new();
     let mut errors = Vec::new();
     while fallback.current().span.start < first_close_start
@@ -1648,7 +1700,7 @@ fn parse_table<'r, 't>(
     in_head: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     if parser.settings().layout.legacy()
-        && wikidot_flat_table_suppresses_nested(opener_start)
+        && wikidot_flat_table_suppresses_nested(parser, opener_start)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -1662,7 +1714,13 @@ fn parse_table<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let legacy_active_table = parser.settings().layout.legacy()
-        && ACTIVE_ROW_SPANS.with(|frames| !frames.borrow().is_empty());
+        && !parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .active_row_spans
+            .is_empty();
     if parser.settings().layout.legacy()
         && parser.wikidot_in_literal_table_range(opener_start)
         && legacy_plain_run_role != Some(true)
@@ -1747,7 +1805,7 @@ fn parse_table_inner<'r, 't>(
     }
 
     if legacy {
-        let open_depth = ACTIVE_ROW_SPANS.with(|frames| frames.borrow().len());
+        let open_depth = parser.shared.store.cursor.borrow().active_row_spans.len();
         if open_depth > 0
             && !wikidot_remaining_table_closers(
                 parser.full_text().inner(),
@@ -1758,7 +1816,8 @@ fn parse_table_inner<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
     }
-    let row_spans_guard = legacy.then(|| TableSpanFrameGuard::push(&ACTIVE_ROW_SPANS));
+    let row_spans_guard =
+        legacy.then(|| TableSpanFrameGuard::push(parser, TableSpanKind::Row));
     let parsed = match parse_block(
         parser,
         name,
@@ -1816,7 +1875,7 @@ fn parse_table_inner<'r, 't>(
         .unwrap_or_default();
     if legacy && let Some((_, last_end)) = row_spans.last().copied() {
         let full_text = parser.full_text().inner();
-        let cell_depth = wikidot_table_cell_depth();
+        let cell_depth = wikidot_table_cell_depth(parser);
         let row_has_literal_table = row_spans.iter().any(|(start, end)| {
             full_text
                 .get(*start..*end)
@@ -2403,7 +2462,8 @@ fn parse_row<'r, 't>(
         parser.clear_wikidot_cross_li_eject();
         parser.clear_wikidot_cell_list_count();
     }
-    let cell_spans_guard = legacy.then(|| TableSpanFrameGuard::push(&ACTIVE_CELL_SPANS));
+    let cell_spans_guard =
+        legacy.then(|| TableSpanFrameGuard::push(parser, TableSpanKind::Cell));
     let parsed = match parse_block(
         parser,
         name,
@@ -2478,7 +2538,7 @@ fn parse_row<'r, 't>(
     let errors = parsed.errors;
 
     if legacy {
-        record_active_span(&ACTIVE_ROW_SPANS, (opener_start, source_end));
+        record_active_span(parser, TableSpanKind::Row, (opener_start, source_end));
     }
     let row = TableRow { cells, attributes };
     let element = Element::Partial(PartialElement::TableRow(row));
@@ -2702,7 +2762,7 @@ fn parse_cell_regular<'r, 't>(
         None
     };
     if legacy {
-        record_active_span(&ACTIVE_CELL_SPANS, (opener_start, source_end));
+        record_active_span(parser, TableSpanKind::Cell, (opener_start, source_end));
     }
 
     parse_cell(
@@ -2820,7 +2880,7 @@ fn parse_cell_header<'r, 't>(
         None
     };
     if legacy {
-        record_active_span(&ACTIVE_CELL_SPANS, (opener_start, source_end));
+        record_active_span(parser, TableSpanKind::Cell, (opener_start, source_end));
     }
 
     parse_cell(

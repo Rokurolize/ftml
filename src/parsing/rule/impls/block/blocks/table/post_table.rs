@@ -1259,20 +1259,17 @@ pub(super) fn consume_wikidot_post_table_spaced_paragraph<'r, 't>(
 where
     'r: 't,
 {
-    thread_local! {
-        static IN_SPACED_TAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-    if IN_SPACED_TAIL.with(std::cell::Cell::get) {
+    if parser.shared.store.cursor.borrow().in_spaced_tail.get() {
         return None;
     }
-    struct Guard;
-    impl Drop for Guard {
+    struct Guard<'t>(std::rc::Rc<crate::parsing::parser::ParserShared<'t>>);
+    impl Drop for Guard<'_> {
         fn drop(&mut self) {
-            IN_SPACED_TAIL.with(|flag| flag.set(false));
+            self.0.store.cursor.borrow().in_spaced_tail.set(false);
         }
     }
-    IN_SPACED_TAIL.with(|flag| flag.set(true));
-    let _guard = Guard;
+    parser.shared.store.cursor.borrow().in_spaced_tail.set(true);
+    let _guard = Guard(std::rc::Rc::clone(&parser.shared));
 
     let mut tail_probe = parser.clone();
     tail_probe.step().ok()?;

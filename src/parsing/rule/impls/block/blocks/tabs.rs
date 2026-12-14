@@ -35,33 +35,32 @@ use crate::tree::{
     AcceptsPartial, AttributeMap, Container, ContainerType, LinkLabel, LinkLocation,
     PartialElement, Tab, TabViewItem, WikidotRowCut,
 };
-use std::cell::Cell;
+use std::rc::Rc;
 
-thread_local! {
-    static TABVIEW_YIELD_ON_TABLE_CELL: Cell<bool> = const { Cell::new(false) };
-    static TABVIEW_YIELDED_ON_TABLE_CELL: Cell<bool> = const { Cell::new(false) };
-}
-
-struct TabviewCellYieldGuard {
+struct TabviewCellYieldGuard<'t> {
+    shared: Rc<crate::parsing::parser::ParserShared<'t>>,
     prev_active: bool,
     prev_yielded: bool,
 }
 
-impl TabviewCellYieldGuard {
-    fn enter() -> Self {
-        let prev_active = TABVIEW_YIELD_ON_TABLE_CELL.with(|flag| flag.replace(true));
-        let prev_yielded = TABVIEW_YIELDED_ON_TABLE_CELL.with(|flag| flag.replace(false));
+impl<'t> TabviewCellYieldGuard<'t> {
+    fn enter(parser: &Parser<'_, 't>) -> Self {
+        let cursor = parser.shared.store.cursor.borrow();
+        let prev_active = cursor.tabview_yield_on_table_cell.replace(true);
+        let prev_yielded = cursor.tabview_yielded_on_table_cell.replace(false);
         Self {
+            shared: Rc::clone(&parser.shared),
             prev_active,
             prev_yielded,
         }
     }
 }
 
-impl Drop for TabviewCellYieldGuard {
+impl Drop for TabviewCellYieldGuard<'_> {
     fn drop(&mut self) {
-        TABVIEW_YIELD_ON_TABLE_CELL.with(|flag| flag.set(self.prev_active));
-        TABVIEW_YIELDED_ON_TABLE_CELL.with(|flag| flag.set(self.prev_yielded));
+        let cursor = self.shared.store.cursor.borrow();
+        cursor.tabview_yield_on_table_cell.set(self.prev_active);
+        cursor.tabview_yielded_on_table_cell.set(self.prev_yielded);
     }
 }
 
@@ -940,13 +939,19 @@ fn parse_tabview<'r, 't>(
             )
         });
     let (elements, mut errors, _) = if cell_yield_mode {
-        let _guard = TabviewCellYieldGuard::enter();
+        let _guard = TabviewCellYieldGuard::enter(parser);
         parser.push_body_end_boundary(BLOCK_TABVIEW.accepts_names, true);
         let mut collected = Vec::new();
         let mut all_errors = Vec::new();
         let mut loop_err = None;
         loop {
-            if TABVIEW_YIELDED_ON_TABLE_CELL.with(Cell::get)
+            if parser
+                .shared
+                .store
+                .cursor
+                .borrow()
+                .tabview_yielded_on_table_cell
+                .get()
                 || wikidot_at_table_cell_close(parser)
             {
                 break;
@@ -2988,7 +2993,15 @@ fn parse_tab<'r, 't>(
     }
     let tab_body_start = parser.current().span.start;
     let previous_soft_ended = parser.take_wikidot_body_soft_ended();
-    let body = if legacy && TABVIEW_YIELD_ON_TABLE_CELL.with(Cell::get) {
+    let body = if legacy
+        && parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .tabview_yield_on_table_cell
+            .get()
+    {
         parser.push_body_end_boundary(BLOCK_TAB.accepts_names, true);
         let rule = parser.rule();
         let collected =
@@ -2997,7 +3010,13 @@ fn parse_tab<'r, 't>(
         match collected {
             Ok(success) => {
                 if wikidot_at_table_cell_close(parser) {
-                    TABVIEW_YIELDED_ON_TABLE_CELL.with(|flag| flag.set(true));
+                    parser
+                        .shared
+                        .store
+                        .cursor
+                        .borrow()
+                        .tabview_yielded_on_table_cell
+                        .set(true);
                     Ok(success)
                 } else if wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names) {
                     parser.get_end_block()?;

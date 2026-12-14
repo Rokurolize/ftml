@@ -1,0 +1,737 @@
+/*
+ * parsing/rule/impls/block/blocks/div/list_crossing.rs
+ *
+ * ftml - Library to parse Wikidot text
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use crate::parsing::consume::consume;
+use crate::parsing::{ParseError, Parser, Token};
+use crate::tree::{AttributeMap, Container, ContainerType, Element, ListItem};
+use std::borrow::Cow;
+
+#[inline(never)]
+pub(super) fn flatten_wikidot_scored_div_breached_list<'t>(
+    list: Element<'t>,
+    out: &mut Vec<Element<'t>>,
+) {
+    let Element::List {
+        ltype,
+        items,
+        attributes,
+        wikidot_explicit_block,
+        wikidot_marker_head_spawn,
+        wikidot_unclosed,
+    } = list
+    else {
+        out.push(list);
+        return;
+    };
+    let mut pending_items: Vec<ListItem<'t>> = Vec::new();
+    let flush = |pending: &mut Vec<ListItem<'t>>, out: &mut Vec<Element<'t>>| {
+        if !pending.is_empty() {
+            out.push(Element::List {
+                ltype,
+                items: std::mem::take(pending),
+                attributes: attributes.clone(),
+                wikidot_explicit_block,
+                wikidot_marker_head_spawn,
+                wikidot_unclosed,
+            });
+        }
+    };
+    for item in items {
+        match item {
+            ListItem::SubList { element } => {
+                flush(&mut pending_items, out);
+                flatten_wikidot_scored_div_breached_list(*element, out);
+            }
+            ListItem::Elements {
+                attributes: item_attrs,
+                elements,
+            } => {
+                let mut cur_elems = Vec::new();
+                for el in elements {
+                    if matches!(el, Element::List { .. }) {
+                        if !cur_elems.is_empty() {
+                            pending_items.push(ListItem::Elements {
+                                attributes: item_attrs.clone(),
+                                elements: std::mem::take(&mut cur_elems),
+                            });
+                        }
+                        flush(&mut pending_items, out);
+                        flatten_wikidot_scored_div_breached_list(el, out);
+                    } else {
+                        cur_elems.push(el);
+                    }
+                }
+                if !cur_elems.is_empty() {
+                    pending_items.push(ListItem::Elements {
+                        attributes: item_attrs,
+                        elements: cur_elems,
+                    });
+                }
+            }
+        }
+    }
+    flush(&mut pending_items, out);
+}
+
+pub(super) fn consume_wikidot_crossed_scored_list_tail<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    body_start_byte: usize,
+    closer_byte: usize,
+) -> Result<Option<Vec<Element<'t>>>, ParseError>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
+        return Ok(None);
+    };
+    let lower_body = raw_body.to_ascii_lowercase();
+    let list_name = if lower_body.contains("[[ul_") {
+        "ul"
+    } else if lower_body.contains("[[ol_") {
+        "ol"
+    } else {
+        return Ok(None);
+    };
+    if !lower_body.contains("[[li") {
+        return Ok(None);
+    }
+    let list_close_tag = if list_name == "ul" {
+        "[[/ul]]"
+    } else {
+        "[[/ol]]"
+    };
+    if lower_body.contains(list_close_tag) {
+        return Ok(None);
+    }
+    let rest = source.get(parser.current().span.start..).unwrap_or("");
+    let lower_rest = rest.to_ascii_lowercase();
+    let Some(li_close_pos) = lower_rest.find("[[/li]]") else {
+        return Ok(None);
+    };
+    if rest[..li_close_pos].trim().is_empty() {
+        return Ok(None);
+    }
+    let Some(list_close_pos) = lower_rest[li_close_pos + 7..].find(list_close_tag) else {
+        return Ok(None);
+    };
+    let target_close = parser.current().span.start + li_close_pos + 7 + list_close_pos;
+    let mut scan = parser.clone();
+    if scan.current().token == Token::LineBreak {
+        scan.step()?;
+    }
+    let mut collected = Vec::new();
+    let mut saw_li_close = false;
+    while scan.current().token != Token::InputEnd
+        && scan.current().span.start <= target_close
+    {
+        if scan.current().token == Token::LeftBlockEnd {
+            let mut close = scan.clone();
+            if let Ok(end_name) = close.get_end_block() {
+                if end_name.eq_ignore_ascii_case("li") {
+                    saw_li_close = true;
+                    scan.update(&close);
+                    if scan.current().token == Token::LineBreak {
+                        scan.step()?;
+                    }
+                    continue;
+                }
+                if saw_li_close && end_name.eq_ignore_ascii_case(list_name) {
+                    scan.update(&close);
+                    if scan.current().token == Token::LineBreak {
+                        let mut after_nl = scan.clone();
+                        after_nl.step()?;
+                        if after_nl.current().token == Token::LeftBlockEnd {
+                            scan.update(&after_nl);
+                        }
+                    }
+                    while matches!(collected.last(), Some(Element::LineBreak)) {
+                        collected.pop();
+                    }
+                    if scan.current().token == Token::LeftBlockEnd {
+                        let closer_start = scan.current().span.start;
+                        let mut trailing_close = scan.clone();
+                        if trailing_close
+                            .get_end_block()
+                            .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
+                        {
+                            let closer_end = trailing_close.current().span.start;
+                            if let Some(raw_closer) = source.get(closer_start..closer_end)
+                            {
+                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
+                                scan.update(&trailing_close);
+                            }
+                        }
+                    }
+                    parser.update(&scan);
+                    return Ok(Some(collected));
+                }
+            }
+        }
+        let before = scan.current().span.start;
+        match scan.current().token {
+            Token::LineBreak => {
+                collected.push(Element::LineBreak);
+                scan.step()?;
+            }
+            _ => {
+                let (part, _, _) = consume(&mut scan)?.into();
+                collected.extend(part);
+            }
+        }
+        if scan.current().span.start <= before {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn wrap_wikidot_crossed_list_table_div_tail(element: &mut Element<'_>) {
+    let Element::Container(div) = element else {
+        return;
+    };
+    for child in div.elements_mut() {
+        if let Element::List { items, .. } = child {
+            for item in items.iter_mut() {
+                if let crate::tree::ListItem::Elements { elements, .. } = item
+                    && let Some(table_idx) = elements
+                        .iter()
+                        .rposition(|e| matches!(e, Element::Table(_)))
+                    && table_idx + 1 < elements.len()
+                    && matches!(
+                        &elements[table_idx + 1],
+                        Element::Text(text)
+                            if text.to_ascii_lowercase().starts_with("[[div")
+                    )
+                {
+                    let tail: Vec<_> = elements.drain(table_idx + 1..).collect();
+                    elements.push(Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        tail,
+                        AttributeMap::new(),
+                    )));
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn consume_wikidot_crossed_scored_list_nested_div_tail<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    body_start_byte: usize,
+    closer_byte: usize,
+) -> Result<Option<Vec<Element<'t>>>, ParseError>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let effective_end = parser.current().span.start.min(closer_byte);
+    let Some(raw_body) = source.get(body_start_byte..effective_end) else {
+        return Ok(None);
+    };
+    let lower_body = raw_body.to_ascii_lowercase();
+    let (list_name, scored_list) = if lower_body.contains("[[ul_") {
+        ("ul", true)
+    } else if lower_body.contains("[[ol_") {
+        ("ol", true)
+    } else if lower_body.contains("[[ul]]") || lower_body.contains("[[ul ") {
+        ("ul", false)
+    } else if lower_body.contains("[[ol]]") || lower_body.contains("[[ol ") {
+        ("ol", false)
+    } else {
+        return Ok(None);
+    };
+    let has_expected_li = if scored_list {
+        lower_body.contains("[[li")
+    } else {
+        lower_body.contains("[[li]]") || lower_body.contains("[[li ")
+    };
+    if !has_expected_li || !lower_body.contains("[[div") {
+        return Ok(None);
+    }
+    let list_close_tag = if list_name == "ul" {
+        "[[/ul]]"
+    } else {
+        "[[/ol]]"
+    };
+    if lower_body.contains(list_close_tag) {
+        return Ok(None);
+    }
+    let start_pos = parser.current().span.start;
+    let rest = source.get(start_pos..).unwrap_or("");
+    let lower_rest = rest.to_ascii_lowercase();
+    let trimmed_offset =
+        rest.len() - rest.trim_start_matches([' ', '\t', '\r', '\n']).len();
+    if !lower_rest[trimmed_offset..].starts_with("[[/li]]") {
+        return Ok(None);
+    }
+    let after_li = trimmed_offset + 7;
+    let Some(list_close_rel) = lower_rest[after_li..].find(list_close_tag) else {
+        return Ok(None);
+    };
+    let target_close = start_pos + after_li + list_close_rel;
+    let mut scan = parser.clone();
+    while matches!(
+        scan.current().token,
+        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+    ) {
+        scan.step()?;
+    }
+    if scan.current().token != Token::LeftBlockEnd {
+        return Ok(None);
+    }
+    let mut li_close = scan.clone();
+    if !li_close
+        .get_end_block()
+        .is_ok_and(|name| name.eq_ignore_ascii_case("li"))
+    {
+        return Ok(None);
+    }
+    scan.update(&li_close);
+    while matches!(
+        scan.current().token,
+        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+    ) {
+        scan.step()?;
+    }
+    let mut collected = Vec::new();
+    let mut sibling_li_items: Vec<Vec<Element<'t>>> = Vec::new();
+    let mut tail_after_sibling_li: Vec<Element<'t>> = Vec::new();
+    while scan.current().token != Token::InputEnd
+        && scan.current().span.start <= target_close
+    {
+        if list_name == "ol"
+            && collected.is_empty()
+            && scan.current().token == Token::LeftBlock
+            && source
+                .get(scan.current().span.start..)
+                .is_some_and(|s| s.len() >= 6 && s[..6].eq_ignore_ascii_case("[[li]]"))
+        {
+            let mut li_open = scan.clone();
+            let li_open_end = scan.current().span.start + 6;
+            while li_open.current().token != Token::InputEnd
+                && li_open.current().span.start < li_open_end
+            {
+                li_open.step()?;
+            }
+            if li_open.current().span.start == li_open_end {
+                let mut item_elems = Vec::new();
+                let mut closed_li = false;
+                while li_open.current().token != Token::InputEnd
+                    && li_open.current().span.start < target_close
+                {
+                    if li_open.current().token == Token::LeftBlockEnd {
+                        let mut li_end = li_open.clone();
+                        if li_end
+                            .get_end_block()
+                            .is_ok_and(|name| name.eq_ignore_ascii_case("li"))
+                        {
+                            li_open.update(&li_end);
+                            closed_li = true;
+                            break;
+                        }
+                    }
+                    let before_li = li_open.current().span.start;
+                    let (part, _, _) = consume(&mut li_open)?.into();
+                    item_elems.extend(part);
+                    if li_open.current().span.start <= before_li {
+                        break;
+                    }
+                }
+                if closed_li {
+                    sibling_li_items.push(item_elems);
+                    scan.update(&li_open);
+                    while matches!(
+                        scan.current().token,
+                        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+                    ) {
+                        scan.step()?;
+                    }
+                    continue;
+                }
+            }
+        }
+        if scan.current().token == Token::LeftBlockEnd {
+            let mut close = scan.clone();
+            if close
+                .get_end_block()
+                .is_ok_and(|name| name.eq_ignore_ascii_case(list_name))
+            {
+                scan.update(&close);
+                if matches!(
+                    scan.current().token,
+                    Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    let mut after_nl = scan.clone();
+                    after_nl.step()?;
+                    if after_nl.current().token == Token::LeftBlockEnd {
+                        scan.update(&after_nl);
+                    }
+                }
+                while matches!(collected.last(), Some(Element::LineBreak)) {
+                    collected.pop();
+                }
+                if scan.current().token == Token::LeftBlockEnd {
+                    let closer_start = scan.current().span.start;
+                    let mut trailing_close = scan.clone();
+                    if trailing_close
+                        .get_end_block()
+                        .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
+                    {
+                        let closer_end = trailing_close.current().span.start;
+                        if let Some(raw_closer) = source.get(closer_start..closer_end) {
+                            if list_name == "ol" {
+                                let in_cell_close = trailing_close.current().token
+                                    == Token::LeftBlockEnd
+                                    && trailing_close.clone().get_end_block().is_ok_and(
+                                        |name| {
+                                            name.eq_ignore_ascii_case("cell")
+                                                || name.eq_ignore_ascii_case("hcell")
+                                        },
+                                    );
+                                if in_cell_close && sibling_li_items.is_empty() {
+                                    collected.push(text!(" "));
+                                    collected
+                                        .push(Element::Text(Cow::Borrowed(raw_closer)));
+                                } else {
+                                    let mut list_items = Vec::new();
+                                    if !sibling_li_items.is_empty() {
+                                        if let Some(last_li) = sibling_li_items.last_mut()
+                                        {
+                                            last_li.extend(tail_after_sibling_li);
+                                        }
+                                        for li_elems in sibling_li_items {
+                                            list_items.push(
+                                                crate::tree::ListItem::Elements {
+                                                    elements: li_elems,
+                                                    attributes: AttributeMap::new(),
+                                                },
+                                            );
+                                        }
+                                    }
+                                    let mut item_attrs = AttributeMap::new();
+                                    item_attrs.insert("style", cow!("list-style: none"));
+                                    list_items.push(crate::tree::ListItem::Elements {
+                                        elements: vec![Element::Text(Cow::Borrowed(
+                                            raw_closer,
+                                        ))],
+                                        attributes: item_attrs,
+                                    });
+                                    collected.push(Element::List {
+                                        ltype: crate::tree::ListType::Bullet,
+                                        items: list_items,
+                                        attributes: AttributeMap::new(),
+                                        wikidot_explicit_block: false,
+                                        wikidot_marker_head_spawn: false,
+                                        wikidot_unclosed: false,
+                                    });
+                                }
+                            } else {
+                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
+                            }
+                            scan.update(&trailing_close);
+                        }
+                    }
+                }
+                parser.update(&scan);
+                parser.wikidot_li_cross_clear();
+                return Ok(Some(collected));
+            }
+        }
+        let before = scan.current().span.start;
+        match scan.current().token {
+            Token::LineBreak | Token::ParagraphBreak => {
+                if sibling_li_items.is_empty() {
+                    collected.push(Element::LineBreak);
+                }
+                scan.step()?;
+            }
+            _ => {
+                let (part, _, _) = consume(&mut scan)?.into();
+                if sibling_li_items.is_empty() {
+                    collected.extend(part);
+                } else {
+                    tail_after_sibling_li.extend(part);
+                }
+            }
+        }
+        if scan.current().span.start <= before {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn consume_wikidot_crossed_scored_div_unscored_list_tail<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    body_start_byte: usize,
+    closer_byte: usize,
+    flag_score: bool,
+) -> Result<Option<Vec<Element<'t>>>, ParseError>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
+        return Ok(None);
+    };
+    let lower_body = raw_body.to_ascii_lowercase();
+    let (is_ol, list_close_tag) =
+        if lower_body.contains("[[ul]]") || lower_body.contains("[[ul ") {
+            (false, "[[/ul]]")
+        } else if lower_body.contains("[[ol]]") || lower_body.contains("[[ol ") {
+            (true, "[[/ol]]")
+        } else {
+            return Ok(None);
+        };
+    if !flag_score && (!is_ol || !lower_body.contains("[[li_")) {
+        return Ok(None);
+    }
+    if lower_body.contains(list_close_tag) || !lower_body.contains("[[div") {
+        return Ok(None);
+    }
+    let start_pos = parser.current().span.start;
+    let rest = source.get(start_pos..).unwrap_or("");
+    let lower_rest = rest.to_ascii_lowercase();
+    if !lower_rest
+        .trim_start_matches([' ', '\t', '\r', '\n'])
+        .starts_with("[[/li]]")
+    {
+        return Ok(None);
+    }
+    let Some(list_close_rel) = lower_rest.find(list_close_tag) else {
+        return Ok(None);
+    };
+    let Some(div_close_rel) = lower_rest[list_close_rel + 7..].find("[[/div]]") else {
+        return Ok(None);
+    };
+    let list_close_abs = start_pos + list_close_rel;
+    let div_close_end = start_pos + list_close_rel + 7 + div_close_rel + 8;
+    let mut scan = parser.clone();
+    let mut drop_leading_li_blank = false;
+    let mut probe = parser.clone();
+    while matches!(
+        probe.current().token,
+        Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+    ) {
+        probe.step()?;
+    }
+    if probe.current().token == Token::LeftBlockEnd
+        && probe
+            .get_end_block()
+            .is_ok_and(|name| name.eq_ignore_ascii_case("li"))
+        && (probe.current().token == Token::ParagraphBreak
+            || (!is_ol
+                && !lower_body.contains("[[li_")
+                && probe.current().token == Token::LineBreak))
+    {
+        probe.step()?;
+        if probe.current().span.start < list_close_abs
+            && (is_ol || probe.current().token != Token::LeftBlock)
+        {
+            scan.update(&probe);
+            drop_leading_li_blank = true;
+        }
+    }
+    let mut prefix: Vec<Element<'t>> = Vec::new();
+    let mut suffix: Vec<Element<'t>> = Vec::new();
+    let mut after_list_close = false;
+    while scan.current().token != Token::InputEnd
+        && scan.current().span.start < div_close_end
+    {
+        let cur_start = scan.current().span.start;
+        if !after_list_close && cur_start == list_close_abs {
+            while matches!(prefix.last(), Some(Element::LineBreak)) {
+                prefix.pop();
+            }
+            while scan.current().token != Token::InputEnd
+                && scan.current().span.start < list_close_abs + 7
+            {
+                scan.step()?;
+            }
+            if scan.current().token == Token::LineBreak {
+                scan.step()?;
+            }
+            after_list_close = true;
+            continue;
+        }
+        let target = if after_list_close {
+            &mut suffix
+        } else {
+            &mut prefix
+        };
+        if scan.current().token == Token::LineBreak {
+            target.push(Element::LineBreak);
+            scan.step()?;
+        } else if matches!(scan.current().token, Token::LeftBlock | Token::LeftBlockEnd) {
+            let tok_start = cur_start;
+            scan.step()?;
+            while scan.current().token != Token::InputEnd
+                && scan.current().token != Token::RightBlock
+                && scan.current().token != Token::LineBreak
+            {
+                scan.step()?;
+            }
+            if scan.current().token == Token::RightBlock {
+                let tok_end = scan.current().span.end;
+                scan.step()?;
+                if let Some(raw) = source.get(tok_start..tok_end) {
+                    target.push(Element::Text(Cow::Borrowed(raw)));
+                }
+            } else if let Some(raw) = source.get(tok_start..scan.current().span.start) {
+                target.push(Element::Text(Cow::Borrowed(raw)));
+            }
+        } else {
+            let tok_end = scan.current().span.end;
+            scan.step()?;
+            if let Some(raw) = source.get(cur_start..tok_end) {
+                target.push(Element::Text(Cow::Borrowed(raw)));
+            }
+        }
+    }
+    let wrap_literal_li_blank_para = flag_score
+        && is_ol
+        && lower_body.contains("[[li_")
+        && !drop_leading_li_blank
+        && parser.current().token == Token::ParagraphBreak;
+    parser.update(&scan);
+    parser.wikidot_li_cross_clear();
+    if wrap_literal_li_blank_para {
+        while matches!(
+            prefix.first(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) || matches!(prefix.first(), Some(Element::Text(t)) if t.trim().is_empty())
+        {
+            prefix.remove(0);
+        }
+        if !prefix.is_empty() && !suffix.is_empty() {
+            prefix.push(text!(" "));
+        }
+        prefix.extend(suffix);
+        return Ok(Some(vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            prefix,
+            AttributeMap::new(),
+        ))]));
+    }
+    if is_ol {
+        let mut item_attrs = AttributeMap::new();
+        item_attrs.insert("style", cow!("list-style: none"));
+        prefix.push(Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: suffix,
+                attributes: item_attrs,
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: !drop_leading_li_blank,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: !drop_leading_li_blank,
+        });
+    } else {
+        prefix.extend(suffix);
+    }
+    Ok(Some(prefix))
+}
+
+pub(super) fn wikidot_scored_div_has_close<'r, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool
+where
+    'r: 't,
+{
+    const CACHE_NAME: &str = "wikidot-scored-div-close";
+    if let Some(outcome) =
+        parser.block_end_scan_outcome((CACHE_NAME, opener_start, false))
+    {
+        return outcome;
+    }
+    let mut scan = parser.clone();
+    let mut seen_openers = vec![(opener_start, false)];
+    loop {
+        crate::work::record_work(1);
+        if scan.skip_line_raw_segment() {
+            continue;
+        }
+        if scan.current().token == Token::LeftComment {
+            let mut comment = scan.clone();
+            if crate::parsing::collect::consume_valid_comment(&mut comment).is_ok() {
+                scan.update(&comment);
+                continue;
+            }
+        }
+        match scan.current().token {
+            Token::InputEnd => {
+                parser.cache_block_end_scan_outcomes(CACHE_NAME, &seen_openers, false);
+                return false;
+            }
+            Token::LeftBlock => {
+                let start = scan.current().span.start;
+                let tail = &scan.full_text().inner()[start..];
+                if tail
+                    .get(..6)
+                    .is_some_and(|head| head.eq_ignore_ascii_case("[[div_"))
+                    && tail.as_bytes().get(6).is_some_and(|byte| {
+                        matches!(byte, b']' | b' ' | b'\t' | b'\r' | b'\n')
+                    })
+                {
+                    if let Some(cached) =
+                        parser.block_end_scan_outcome((CACHE_NAME, start, false))
+                    {
+                        parser.cache_block_end_scan_outcomes(
+                            CACHE_NAME,
+                            &seen_openers,
+                            cached,
+                        );
+                        return cached;
+                    }
+                    seen_openers.push((start, false));
+                }
+            }
+            Token::LeftBlockEnd => {
+                let close_start = scan.current().span.start;
+                let mut close = scan.clone();
+                if let Ok(name) = close.get_end_block() {
+                    let close_end = close.current().span.start;
+                    let raw_close = &scan.full_text().inner()[close_start..close_end];
+                    if name.eq_ignore_ascii_case("div")
+                        && (matches!(name, Cow::Owned(_))
+                            || raw_close.eq_ignore_ascii_case("[[/div]]"))
+                    {
+                        parser.cache_block_end_scan_outcomes(
+                            CACHE_NAME,
+                            &seen_openers,
+                            true,
+                        );
+                        return true;
+                    }
+                    scan.update(&close);
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        if scan.step().is_err() {
+            parser.cache_block_end_scan_outcomes(CACHE_NAME, &seen_openers, false);
+            return false;
+        }
+    }
+}

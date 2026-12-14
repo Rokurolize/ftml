@@ -5120,16 +5120,21 @@ fn wikidot_empty_raw_line_kind(
         })
     };
     let empty_raw_end = |start: usize| -> Option<usize> {
-        if !token_at(start).is_some_and(|token| token.token == Token::Raw) {
+        if token_at(start).is_some_and(|token| token.token == Token::Raw) {
+            if token_at(start + 1).is_some_and(|token| token.token == Token::Raw) {
+                return Some(start + 2);
+            }
+            if token_at(start + 1).is_some_and(|token| token.token == Token::LineBreak)
+                && token_at(start + 2).is_some_and(|token| token.token == Token::Raw)
+            {
+                return Some(start + 3);
+            }
             return None;
         }
-        if token_at(start + 1).is_some_and(|token| token.token == Token::Raw) {
-            return Some(start + 2);
-        }
-        if token_at(start + 1).is_some_and(|token| token.token == Token::LineBreak)
-            && token_at(start + 2).is_some_and(|token| token.token == Token::Raw)
+        if token_at(start).is_some_and(|token| token.token == Token::LeftRaw)
+            && token_at(start + 1).is_some_and(|token| token.token == Token::RightRaw)
         {
-            return Some(start + 3);
+            return Some(start + 2);
         }
         None
     };
@@ -5140,9 +5145,32 @@ fn wikidot_empty_raw_line_kind(
     if boundary(token_at(first_end)) {
         return Some(WikidotEmptyRawLineKind::Complete);
     }
-    if token_at(first_end)
-        .is_some_and(|token| token.token == Token::Whitespace && token.slice == " ")
-        && let Some(second_end) = empty_raw_end(first_end + 1)
+    let mut sep = first_end;
+    let mut saw_space = false;
+    while let Some(token) = token_at(sep) {
+        if token.token == Token::Whitespace && token.slice.bytes().all(|b| b == b' ') {
+            saw_space = true;
+            sep += 1;
+        } else if token.token == Token::LeftComment {
+            let source = parser.full_text().inner();
+            let Some(rel_end) = source.get(token.span.end..).and_then(|s| s.find("--]"))
+            else {
+                break;
+            };
+            let comment_end = token.span.end + rel_end + 3;
+            sep += 1;
+            while let Some(comment_tok) = token_at(sep) {
+                if comment_tok.span.start >= comment_end {
+                    break;
+                }
+                sep += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    if saw_space
+        && let Some(second_end) = empty_raw_end(sep)
         && boundary(token_at(second_end))
     {
         return Some(WikidotEmptyRawLineKind::Paired);
@@ -6406,5 +6434,15 @@ mod tests {
         for (name, src, expected) in cases {
             assert_eq!(render_wikidot_allowing_errors(src), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn wikidot_empty_raw_and_angle_raw_pair_paragraphs() {
+        assert_eq!(
+            render_wikidot_allowing_errors(
+                "@@@@ @<>@\n\n@<>@ @<>@\n\n@@@@ [!-- c --] @@@@"
+            ),
+            "<p></p><p></p><p></p>"
+        );
     }
 }

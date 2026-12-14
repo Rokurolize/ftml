@@ -6165,7 +6165,8 @@ fn lower_root_sequence<'t>(
                 label_list_close_tail = format_label_list_close_tail_of(attributes);
                 stopped_tail_blank = understrike_tail_blank_of(attributes);
                 span_blank_armed = span_blank_tail_of(attributes);
-                scope_closed_in_last_list = list_items_close_inline_scope(&element);
+                scope_closed_in_last_list = active.has_span_or_size_scope()
+                    && list_items_close_inline_scope(&element);
             }
             _ => {
                 list_close_tail = None;
@@ -12674,11 +12675,29 @@ fn prepare_frame_scored_anchor_block_wrap<'t>(children: &mut [Element<'t>]) -> b
         if !next_is_target {
             continue;
         }
-        let Element::Container(p) = &mut children[i] else {
+        let (left, right) = children.split_at_mut(i + 1);
+        let Element::Container(p) = &mut left[i] else {
             continue;
         };
         if p.ctype() != ContainerType::Paragraph || !p.attributes().get().is_empty() {
             continue;
+        }
+        if let Some(last) = p.elements().last()
+            && is_empty_wikidot_anchor(last)
+            && let Element::Anchor { attributes, .. } = last
+        {
+            let next_matches_anchor = match &right[0] {
+                Element::Container(c) if matches!(c.ctype(), ContainerType::Header(_)) => {
+                    c.elements().first().is_some_and(|el| {
+                        matches!(el, Element::Anchor { attributes: h_attrs, .. } if h_attrs == attributes)
+                    })
+                }
+                _ => false,
+            };
+            if next_matches_anchor {
+                found = true;
+                continue;
+            }
         }
         let Some(Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))) =
             p.elements().last()
@@ -18606,6 +18625,28 @@ para",
                 "> q1\n> [[a_ href=\"https://example.com/1\"]]\n> ++ H2\n> ----\n> [[/a]]\n> q2\n\nend"
             ),
             "<blockquote>q1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H2</span></a></h2><hr>q2</blockquote><p>end</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[>]]\nline1 _\n[[a_ href=\"https://example.com\"]]\n++ Head\n~~~~\n[[/a]]\n[[/>]]\n\nend"
+            ),
+            "<div style=\"text-align: right;\">line1<br />\n<a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2><div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"https://example.com\"></a></div></div><p>end</p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[note]]\nline1 _\n[[a_ href=\"https://example.com\"]]\n++ Head\n----\n[[/a]]\n[[/note]]\n\nend"
+            ),
+            "<div class=\"wiki-note\">line1<br />\n<a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2><hr></div><p>end</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr335_internal_list_size_scope_keeps_post_list_break() {
+        assert_eq!(
+            render_wikidot(
+                "[[ol]][[li]]a[[/li]][[li]][[size 115%]]big[[/size]][[/li]][[/ol]]\n\n[[[start|Home]]] tail"
+            ),
+            "<ol>\n<li>a</li>\n<li><span style=\"font-size:115%;\">big</span></li>\n</ol><br />\n<a href=\"/start\">Home</a> tail",
         );
     }
 }

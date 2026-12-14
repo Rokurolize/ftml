@@ -3395,7 +3395,7 @@ fn finalize_wikidot_div_output<'r, 't>(
     elements: Vec<Element<'t>>,
     hoisted: Option<Vec<Element<'t>>>,
     row_suffix: Vec<Element<'t>>,
-    errors: Vec<ParseError>,
+    mut errors: Vec<ParseError>,
 ) -> ParseResult<'r, 't, Elements<'t>>
 where
     'r: 't,
@@ -3617,7 +3617,24 @@ where
         output.extend(crossed_tail);
         ok!(false; output, errors)
     } else if parser.settings().layout.legacy()
-        && flag_score
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && let Element::Container(ref container) = element
+        && let Some((crossed_tail, extra_errors)) =
+            super::note::try_consume_wikidot_crossed_li_body_tail(
+                parser,
+                "div",
+                "[[/div]]",
+                container.elements(),
+            )?
+    {
+        errors.extend(extra_errors);
+        let mut output = Vec::with_capacity(crossed_tail.len() + 1);
+        output.push(element);
+        output.extend(crossed_tail);
+        ok!(false; output, errors)
+    } else if parser.settings().layout.legacy()
         && !fused_close
         && hoisted.is_none()
         && row_suffix.is_empty()
@@ -3625,6 +3642,7 @@ where
             parser,
             body_start_byte,
             closer_byte,
+            flag_score,
         )?
     {
         let mut output = Vec::with_capacity(crossed_tail.len() + 1);
@@ -3810,14 +3828,23 @@ where
         return Ok(None);
     };
     let lower_body = raw_body.to_ascii_lowercase();
-    let list_name = if lower_body.contains("[[ul_") {
-        "ul"
+    let (list_name, scored_list) = if lower_body.contains("[[ul_") {
+        ("ul", true)
     } else if lower_body.contains("[[ol_") {
-        "ol"
+        ("ol", true)
+    } else if lower_body.contains("[[ul]]") || lower_body.contains("[[ul ") {
+        ("ul", false)
+    } else if lower_body.contains("[[ol]]") || lower_body.contains("[[ol ") {
+        ("ol", false)
     } else {
         return Ok(None);
     };
-    if !lower_body.contains("[[li") || !lower_body.contains("[[div") {
+    let has_expected_li = if scored_list {
+        lower_body.contains("[[li")
+    } else {
+        lower_body.contains("[[li]]") || lower_body.contains("[[li ")
+    };
+    if !has_expected_li || !lower_body.contains("[[div") {
         return Ok(None);
     }
     let list_close_tag = if list_name == "ul" {
@@ -4005,6 +4032,7 @@ where
                     }
                 }
                 parser.update(&scan);
+                parser.wikidot_li_cross_clear();
                 return Ok(Some(collected));
             }
         }
@@ -4036,6 +4064,7 @@ fn consume_wikidot_crossed_scored_div_unscored_list_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body_start_byte: usize,
     closer_byte: usize,
+    flag_score: bool,
 ) -> Result<Option<Vec<Element<'t>>>, ParseError>
 where
     'r: 't,
@@ -4053,6 +4082,9 @@ where
         } else {
             return Ok(None);
         };
+    if !flag_score && (!is_ol || !lower_body.contains("[[li_")) {
+        return Ok(None);
+    }
     if lower_body.contains(list_close_tag) || !lower_body.contains("[[div") {
         return Ok(None);
     }
@@ -4155,7 +4187,31 @@ where
             }
         }
     }
+    let wrap_literal_li_blank_para = flag_score
+        && is_ol
+        && lower_body.contains("[[li_")
+        && !drop_leading_li_blank
+        && parser.current().token == Token::ParagraphBreak;
     parser.update(&scan);
+    parser.wikidot_li_cross_clear();
+    if wrap_literal_li_blank_para {
+        while matches!(
+            prefix.first(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) || matches!(prefix.first(), Some(Element::Text(t)) if t.trim().is_empty())
+        {
+            prefix.remove(0);
+        }
+        if !prefix.is_empty() && !suffix.is_empty() {
+            prefix.push(text!(" "));
+        }
+        prefix.extend(suffix);
+        return Ok(Some(vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            prefix,
+            AttributeMap::new(),
+        ))]));
+    }
     if is_ol {
         let mut item_attrs = AttributeMap::new();
         item_attrs.insert("style", cow!("list-style: none"));

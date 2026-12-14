@@ -3525,6 +3525,23 @@ where
             ))];
         }
     }
+    let scored_div_trailing_native_ltype = if parser.settings().layout.legacy()
+        && flag_score
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+    {
+        match elements.last() {
+            Some(Element::List {
+                wikidot_explicit_block: false,
+                ltype,
+                ..
+            }) => Some(*ltype),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {
@@ -3666,9 +3683,119 @@ where
         let mut output = vec![element];
         output.extend(row_suffix);
         ok!(false; output, errors)
+    } else if let Some(inner_ltype) = scored_div_trailing_native_ltype
+        && parser.current().token == Token::LineBreak
+        && parser.look_ahead(0).is_some_and(|tok| match inner_ltype {
+            crate::tree::ListType::Bullet => tok.token == Token::BulletItem,
+            crate::tree::ListType::Numbered => tok.token == Token::NumberedItem,
+            crate::tree::ListType::Generic => false,
+        })
+    {
+        parser.step()?;
+        let list_start_parser = parser.clone();
+        let saved_remaining = parser.remaining();
+        let consumed = consume(parser)?;
+        let consumed_len = saved_remaining
+            .len()
+            .saturating_sub(parser.remaining().len());
+        if consumed_len >= 2
+            && !matches!(
+                parser.current().token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            )
+            && matches!(
+                saved_remaining[consumed_len - 2].token,
+                Token::LineBreak | Token::ParagraphBreak
+            )
+        {
+            let mut rewound = list_start_parser;
+            rewound.step_to_remaining(consumed_len - 2);
+            parser.update(&rewound);
+        }
+        errors.extend(consumed.errors);
+        let mut output = vec![element];
+        match consumed.item {
+            Elements::Single(el) => {
+                flatten_wikidot_scored_div_breached_list(el, &mut output);
+            }
+            Elements::Multiple(els) => {
+                for el in els {
+                    flatten_wikidot_scored_div_breached_list(el, &mut output);
+                }
+            }
+            Elements::None => {}
+        }
+        ok!(false; output, errors)
     } else {
         ok!(element, errors)
     }
+}
+
+#[inline(never)]
+fn flatten_wikidot_scored_div_breached_list<'t>(
+    list: Element<'t>,
+    out: &mut Vec<Element<'t>>,
+) {
+    let Element::List {
+        ltype,
+        items,
+        attributes,
+        wikidot_explicit_block,
+        wikidot_marker_head_spawn,
+        wikidot_unclosed,
+    } = list
+    else {
+        out.push(list);
+        return;
+    };
+    let mut pending_items: Vec<ListItem<'t>> = Vec::new();
+    let flush = |pending: &mut Vec<ListItem<'t>>, out: &mut Vec<Element<'t>>| {
+        if !pending.is_empty() {
+            out.push(Element::List {
+                ltype,
+                items: std::mem::take(pending),
+                attributes: attributes.clone(),
+                wikidot_explicit_block,
+                wikidot_marker_head_spawn,
+                wikidot_unclosed,
+            });
+        }
+    };
+    for item in items {
+        match item {
+            ListItem::SubList { element } => {
+                flush(&mut pending_items, out);
+                flatten_wikidot_scored_div_breached_list(*element, out);
+            }
+            ListItem::Elements {
+                attributes: item_attrs,
+                elements,
+            } => {
+                let mut cur_elems = Vec::new();
+                for el in elements {
+                    if matches!(el, Element::List { .. }) {
+                        if !cur_elems.is_empty() {
+                            pending_items.push(ListItem::Elements {
+                                attributes: item_attrs.clone(),
+                                elements: std::mem::take(&mut cur_elems),
+                            });
+                        }
+                        flush(&mut pending_items, out);
+                        flatten_wikidot_scored_div_breached_list(el, out);
+                    } else {
+                        cur_elems.push(el);
+                    }
+                }
+                if !cur_elems.is_empty() {
+                    pending_items.push(ListItem::Elements {
+                        attributes: item_attrs,
+                        elements: cur_elems,
+                    });
+                }
+            }
+        }
+    }
+    flush(&mut pending_items, out);
 }
 
 fn consume_wikidot_crossed_scored_list_tail<'r, 't>(
@@ -6534,5 +6661,23 @@ W9-COMBO hidden text
         for (id, input, expected) in cases {
             assert_eq!(render_wikidot(input), expected, "case {id}");
         }
+    }
+
+    #[test]
+    fn wikidot_scored_div_breaches_mixed_list() {
+        let breached_align = render_wikidot(
+            "[[div_]]\n* a\n* b\n[[/div]]\n* c\n # d\n* e\n[[=]]\nx\n[[/=]]",
+        );
+        assert_eq!(
+            breached_align,
+            "<div>* a\n<ul>\n<li>b</li>\n</ul></div><ul>\n<li>c</li>\n</ul><ol>\n<li>d</li>\n</ol><ul>\n<li>e</li>\n</ul><div style=\"text-align: center;\"><p>x</p></div>"
+        );
+
+        let breached_plain =
+            render_wikidot("[[div_]]\n* a\n* b\n[[/div]]\n* c\n # d\n* e\nfoo");
+        assert_eq!(
+            breached_plain,
+            "<div>* a\n<ul>\n<li>b</li>\n</ul></div><ul>\n<li>c</li>\n</ul><ol>\n<li>d</li>\n</ol><ul>\n<li>e</li>\n</ul><p>foo</p>"
+        );
     }
 }

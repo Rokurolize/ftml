@@ -41,6 +41,17 @@ class AgentTextTest(unittest.TestCase):
         violations = lint_change_set([], patch("tests/fixtures/live.jsonl", lines))
         self.assertTrue(any("bulk Wikidot" in violation["message"] for violation in violations))
 
+    def test_relocated_bulk_wikidot_content_is_allowed(self):
+        lines = ["[[div]]", "[[module ListPages]]", "[[include component:x]]", "[[span]]", "[[table]]", "[[tabview]]", "[[collapsible]]", "[[iftags]]", "x" * 21000]
+        removed = "\n".join(f"-{line}" for line in lines)
+        added = "\n".join(f"+{line}" for line in lines)
+        diff = (
+            f"diff --git a/src/parsing/inline_scope.rs b/src/parsing/inline_scope.rs\n--- a/src/parsing/inline_scope.rs\n+++ /dev/null\n@@ -1,{len(lines)} +0,0 @@\n{removed}\n"
+            f"diff --git a/tests/parity/inline_scope.rs b/tests/parity/inline_scope.rs\n--- /dev/null\n+++ b/tests/parity/inline_scope.rs\n@@ -0,0 +1,{len(lines)} @@\n{added}\n"
+        )
+        violations = lint_change_set([], parse_diff(diff))
+        self.assertFalse(any("bulk Wikidot" in violation["message"] for violation in violations))
+
     def test_harvest_fixture_requires_attribution_update(self):
         rows = [{"status": "A", "path": "test/harvest-example/input.ftml"}]
         violations = lint_change_set(rows, [])

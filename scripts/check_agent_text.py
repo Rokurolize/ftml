@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+from collections import Counter
 import json
 import os
 import re
@@ -37,7 +38,7 @@ def parse_diff(diff):
         if line.startswith("diff --git "):
             if current:
                 files.append(current)
-            current = {"path": "", "hunks": []}
+            current = {"path": "", "hunks": [], "removed": []}
             hunk = None
             continue
         if current is None:
@@ -58,9 +59,11 @@ def parse_diff(diff):
         if marker in "+ ":
             hunk.append({"kind": "added" if marker == "+" else "context", "line": line[1:], "number": new_line})
             new_line += 1
+        elif marker == "-":
+            current["removed"].append(line[1:])
     if current:
         files.append(current)
-    return [entry for entry in files if entry["path"]]
+    return [entry for entry in files if entry["path"] or entry["removed"]]
 
 
 def markdown_structural(line):
@@ -160,8 +163,17 @@ def comment_violations(file_entry):
     return violations
 
 
-def bulk_wiki_violation(file_entry):
+def bulk_wiki_violation(file_entry, removed_counts=None):
     added = [row["line"] for hunk in file_entry["hunks"] for row in hunk if row["kind"] == "added"]
+    if removed_counts:
+        remaining = Counter(removed_counts)
+        net_added = []
+        for line in added:
+            if remaining.get(line, 0) > 0:
+                remaining[line] -= 1
+            else:
+                net_added.append(line)
+        added = net_added
     byte_count = sum(len(line.encode("utf-8")) + 1 for line in added)
     markers = len(re.findall(r"\[\[(?:module|include|div|span|table|tabview|collapsible|html|iftags|ifcategory)\b", "\n".join(added), re.I))
     if byte_count > 20000 and markers >= 8:
@@ -215,15 +227,18 @@ def instruction_reference_violations(files, root):
 
 def lint_change_set(rows, files, prose_inputs=(), root=Path.cwd()):
     violations = []
+    removed_counts = Counter(line for entry in files for line in entry.get("removed", ()))
     for row in rows:
         violations.extend(documentation_violation(row))
     violations.extend(attribution_violations(rows))
     for file_entry in files:
+        if not file_entry["path"]:
+            continue
         if Path(file_entry["path"]).suffix in MARKDOWN_EXTENSIONS:
             violations.extend(markdown_violations(file_entry))
         violations.extend(comment_violations(file_entry))
-        violations.extend(bulk_wiki_violation(file_entry))
-    violations.extend(instruction_reference_violations(files, root))
+        violations.extend(bulk_wiki_violation(file_entry, removed_counts))
+    violations.extend(instruction_reference_violations([entry for entry in files if entry["path"]], root))
     for input_row in prose_inputs:
         violations.extend(prose_wrap_violations(input_row["text"], input_row["label"]))
     return violations

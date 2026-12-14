@@ -1,0 +1,199 @@
+use super::*;
+
+#[test]
+fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
+    let mut elements = vec![Element::Partial(PartialElement::ListItem(
+        ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: vec![
+                Element::Partial(PartialElement::InlineSizeOpen(
+                    cow!("170%"),
+                    cow!(""),
+                    None,
+                )),
+                text!("partial body"),
+                Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+            ],
+        },
+    ))];
+
+    lower_wikidot_inline_size_scopes(&mut elements);
+
+    let Element::Partial(PartialElement::ListItem(ListItem::Elements {
+        elements: nested,
+        ..
+    })) = &elements[0]
+    else {
+        panic!("partial list item was not preserved: {elements:#?}");
+    };
+    let Element::Container(container) = &nested[0] else {
+        panic!("inline size scope was not lowered: {nested:#?}");
+    };
+    assert_eq!(container.ctype(), ContainerType::Size);
+    assert_eq!(container.elements(), &[text!("partial body")]);
+}
+
+#[test]
+fn lowering_caps_active_inline_scope_depth() {
+    let mut elements = Vec::new();
+    for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
+            cow!("font-size: larger;"),
+            cow!(""),
+            None,
+        )));
+    }
+    elements.push(text!("bounded"));
+    for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(cow!(
+            "[[/size]]"
+        ))));
+    }
+
+    lower_wikidot_inline_size_scopes(&mut elements);
+
+    assert_eq!(
+        max_inline_scope_container_depth(&elements),
+        MAX_ACTIVE_INLINE_SCOPES
+    );
+}
+
+#[test]
+fn size_close_at_sequence_end_drops_trailing_space() {
+    let mut elements = vec![Element::Container(Container::new(
+        ContainerType::Paragraph,
+        vec![
+            Element::Partial(PartialElement::InlineSizeOpen(
+                cow!("font-size:0%;"),
+                cow!(""),
+                None,
+            )),
+            text!("literal"),
+            text!(" "),
+            Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+        ],
+        AttributeMap::new(),
+    ))];
+
+    lower_wikidot_inline_size_scopes(&mut elements);
+
+    let [Element::Container(paragraph)] = elements.as_slice() else {
+        panic!("expected one paragraph: {elements:#?}");
+    };
+    let [Element::Container(container)] = paragraph.elements() else {
+        panic!("expected only a lowered size container: {paragraph:#?}");
+    };
+    assert_eq!(container.ctype(), ContainerType::Size);
+    assert_eq!(container.elements(), &[text!("literal")]);
+}
+
+#[test]
+fn lowering_caps_mixed_inline_scope_depth() {
+    let kinds = (0..(MAX_ACTIVE_INLINE_SCOPES + 2))
+        .map(|index| {
+            if index % 2 == 0 {
+                ScopeKind::Size
+            } else {
+                ScopeKind::Span
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut elements = Vec::new();
+    for kind in &kinds {
+        match kind {
+            ScopeKind::Size => {
+                elements.push(Element::Partial(PartialElement::InlineSizeOpen(
+                    cow!("font-size: larger;"),
+                    cow!(""),
+                    None,
+                )))
+            }
+            ScopeKind::Span => elements.push(Element::Partial(
+                PartialElement::InlineSpanOpen(AttributeMap::new(), cow!(""), false),
+            )),
+            ScopeKind::Format(_) | ScopeKind::Color | ScopeKind::Anchor => {
+                unreachable!()
+            }
+        }
+    }
+    elements.push(text!("mixed bounded"));
+    for kind in kinds.iter().rev() {
+        match kind {
+            ScopeKind::Size => {
+                elements.push(Element::Partial(PartialElement::InlineSizeClose(cow!(
+                    "[[/size]]"
+                ))));
+            }
+            ScopeKind::Span => elements.push(Element::Partial(
+                PartialElement::InlineSpanClose(cow!("[[/span]]")),
+            )),
+            ScopeKind::Format(_) | ScopeKind::Color | ScopeKind::Anchor => {
+                unreachable!()
+            }
+        }
+    }
+
+    lower_wikidot_inline_size_scopes(&mut elements);
+
+    assert_eq!(
+        max_inline_scope_container_depth(&elements),
+        MAX_ACTIVE_INLINE_SCOPES
+    );
+}
+
+#[test]
+fn unmatched_over_limit_inline_scopes_fail_closed() {
+    let mut elements = Vec::new();
+    for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
+            cow!("font-size: larger;"),
+            cow!(""),
+            None,
+        )));
+    }
+    elements.push(text!("unmatched"));
+
+    lower_wikidot_inline_size_scopes(&mut elements);
+
+    assert_eq!(elements, vec![text!("unmatched")]);
+    assert_eq!(max_inline_scope_container_depth(&elements), 0);
+}
+
+fn max_inline_scope_container_depth(elements: &[Element<'_>]) -> usize {
+    elements
+        .iter()
+        .map(|element| match element {
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Size | ContainerType::Span
+                ) =>
+            {
+                1 + max_inline_scope_container_depth(container.elements())
+            }
+            Element::Container(container) => {
+                max_inline_scope_container_depth(container.elements())
+            }
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn is_break_only_span_matches_shallow_non_empty_break_spans_only() {
+    let span = |elements| {
+        Element::Container(Container::new(
+            ContainerType::Span,
+            elements,
+            AttributeMap::new(),
+        ))
+    };
+
+    assert!(is_break_only_span(&span(vec![Element::LineBreak])));
+    assert!(!is_break_only_span(&span(vec![])));
+    assert!(!is_break_only_span(&span(vec![text!(" ")])));
+    assert!(!is_break_only_span(&span(vec![span(vec![
+        Element::LineBreak
+    ])])));
+}

@@ -1260,6 +1260,13 @@ where
                 if scored_explicit_list_opener
                     && !paragraph_safe
                     && ends_with_explicit_list
+                    && close_condition_fn.is_some()
+                {
+                    stack.mark_wikidot_scored_explicit_list_pending();
+                }
+                if scored_explicit_list_opener
+                    && !paragraph_safe
+                    && ends_with_explicit_list
                     && close_condition_fn.is_none()
                 {
                     if wikidot_scored_explicit_list_should_suppress_pre_dissolve(
@@ -6156,11 +6163,13 @@ mod tests {
             ),
             "<p>[[table]]<br />\n[[row]][[cell]]lead[[/row]]<br />\n[[/table]]</p><ul>\n<li>x</li>\n</ul><br />\n",
         );
+        // Live-verified REFCORR256 #695 (superseding synthetic #295 control):
+        // scored `[[ul_]]` after plain prose in a table cell omits `<br />`.
         assert_eq!(
             render_wikidot(
                 "[[table]]\n[[row]][[cell]]\nlead\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
             ),
-            "<table>\n<tr>\n<td>lead<br />\n<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
+            "<table>\n<tr>\n<td>lead<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
         );
     }
 
@@ -6512,6 +6521,22 @@ mod tests {
         assert!(
             !html.contains("</div><br /><ul>") && !html.contains("</div>\n<br />\n<ul>"),
             "lone break between div and scored list should be dropped: {html:?}"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr256_scored_explicit_list_in_table_cell_after_prose() {
+        assert_eq!(
+            render_wikidot(
+                "[[table]]\n[[row]][[hcell]]\nhead\n[[ol_]]\n[[li]]x[[/li]]\n[[/ol]]\n[[/hcell]][[/row]]\n[[/table]]",
+            ),
+            "<table>\n<tr>\n<th>head<ol>\n<li>x</li>\n</ol></th>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[table]]\n[[row]][[cell]]\nline1\nline2\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+            ),
+            "<table>\n<tr>\n<td>line1<br />\nline2<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
         );
     }
 }

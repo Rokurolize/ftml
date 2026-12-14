@@ -2794,7 +2794,7 @@ fn parse_list_block_impl<'r, 't>(
     }
     if wikidot
         && !nested
-        && list_type == ListType::Numbered
+        && !flag_score
         && !parser.in_footnote()
         && !parser.in_wikidot_advanced_table_cell_body()
         && parser.body_end_boundaries_is_empty()
@@ -3329,7 +3329,15 @@ fn wikidot_has_midline_color_lead_at_eof(
     }
     let line_start = before.rfind('\n').map_or(0, |pos| pos + 1);
     let line_lead = &before[line_start..];
-    if line_lead.trim().is_empty() || !line_lead.contains("##") {
+    let trimmed_lead = line_lead.trim_start();
+    if trimmed_lead.is_empty() {
+        return false;
+    }
+    let has_inline_opener_lead = line_lead.contains("##")
+        || ["**", "//", "__", "--", "{{", "^^", ",,"]
+            .iter()
+            .any(|tok| trimmed_lead.starts_with(tok));
+    if !has_inline_opener_lead {
         return false;
     }
     let rest = source.get(list_end..).unwrap_or("");
@@ -6773,6 +6781,10 @@ fn parse_list_item<'r, 't>(
                     && !fused_close
                     && parser.native_blockquote_depth().is_none()
                     && wikidot_li_followed_by_inline_loose_line(remainder),
+                has_preceding_content: wikidot_list_has_preceding_content(
+                    parser.full_text().inner(),
+                    opener_start,
+                ),
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -8702,6 +8714,23 @@ struct LiSegmentFlags {
     wrap_last_inline_segment: bool,
     wrap_last_strict: bool,
     preserve_trailing_space_before_loose_line: bool,
+    has_preceding_content: bool,
+}
+
+fn wikidot_list_has_preceding_content(source: &str, li_opener_start: usize) -> bool {
+    let Some(before) = source.get(..li_opener_start) else {
+        return false;
+    };
+    let lower = before.to_ascii_lowercase();
+    let list_pos = lower
+        .rfind("[[ul")
+        .into_iter()
+        .chain(lower.rfind("[[ol"))
+        .max();
+    let Some(list_pos) = list_pos else {
+        return false;
+    };
+    !before[..list_pos].trim().is_empty()
 }
 
 /// REFCORR196 (#454): when `[[/li]]` is immediately followed on the next line by
@@ -9183,7 +9212,8 @@ fn assemble_wikidot_li_segments<'t>(
         && doc_final.literal
         && (body_before_close.ends_with('\n')
             || first_has_inline_formatting
-            || flags.in_footnote);
+            || flags.in_footnote
+            || flags.has_preceding_content);
     let last_plain_run_is_paragraph = matches!(
         kept.as_slice(),
         [.., penultimate, last]
@@ -9904,6 +9934,10 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                         in_scored_list,
                     ),
                 preserve_trailing_space_before_loose_line: false,
+                has_preceding_content: wikidot_list_has_preceding_content(
+                    parser.full_text().inner(),
+                    head_pos,
+                ),
             },
             DocFinalSignals {
                 literal: last_run_is_doc_final,
@@ -11101,8 +11135,9 @@ Alpha
             "<ol>\n<li>||a||b||<br /></li>\n</ol><br />\n",
         );
 
-        // #295 controls: unscored `[[ul]]` keeps `<p>` around rejected `[[table]]`;
-        // valid table cell with scored `[[ul_]]` keeps `<br />` after `lead`.
+        // #295 control + live-verified REFCORR256 #695: unscored `[[ul]]` keeps
+        // `<p>` around rejected `[[table]]`; valid table cell with scored
+        // `[[ul_]]` after plain prose omits `<br />`.
         assert_eq!(
             render_wikidot(
                 "[[table]]\n[[row]][[cell]]lead[[/row]]\n[[/table]]  \n\n[[ul]]\n[[li]]x[[/li]]\n[[/ul]]",
@@ -11113,7 +11148,7 @@ Alpha
             render_wikidot(
                 "[[table]]\n[[row]][[cell]]\nlead\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
             ),
-            "<table>\n<tr>\n<td>lead<br />\n<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
+            "<table>\n<tr>\n<td>lead<ul>\n<li>x</li>\n</ul></td>\n</tr>\n</table>",
         );
     }
 
@@ -14403,6 +14438,28 @@ Alpha
         assert!(
             deflist_tail.contains("<p>continued<br /></p>\n</li>"),
             "deflist_tail={deflist_tail}"
+        );
+    }
+
+    #[test]
+    fn wikidot_refcorr336_midline_inline_opener_lead_at_eof_and_refcorr254_preceding_prose()
+     {
+        let rc336_ol = render_wikidot("**bold[[ol]][[li]]a[[/li]][[/ol]]");
+        assert!(
+            rc336_ol.starts_with("**bold<ol>"),
+            "unclosed inline opener before unscored [[ol]] at EOF should stay bare: {rc336_ol:?}"
+        );
+        let rc336_ul = render_wikidot("**bold[[ul]][[li]]a[[/li]][[/ul]]");
+        assert!(
+            rc336_ul.starts_with("**bold<ul>"),
+            "unclosed inline opener before unscored [[ul]] at EOF should stay bare: {rc336_ul:?}"
+        );
+
+        let rc254_14 =
+            render_wikidot("line1\nline2\n[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]");
+        assert!(
+            rc254_14.contains("<li>ab</li>"),
+            "preceding prose before root [[ul]] should collapse final inline segment: {rc254_14:?}"
         );
     }
 }

@@ -2047,8 +2047,7 @@ fn parse_fn<'r, 't>(
             }
         }
         let skip_leading_ws = if flag_score {
-            let before = &parser.full_text().inner()[..opener_start];
-            !before.ends_with("\n\n")
+            true
         } else {
             follows_separator_or_line_start(&parser.full_text().inner()[..opener_start])
         };
@@ -2237,13 +2236,10 @@ fn wikidot_deferred_outer_anchor_duplicate_prefix<'t>(
         return None;
     }
     let between = &source[outer_end..opener_start];
-    if !between.starts_with('\n') || between.contains("\n\n") {
+    if !between.starts_with('\n') || between.contains("\n\n") || between.contains("[[") {
         return None;
     }
     if is_bq_marker {
-        if between.contains("[[") {
-            return None;
-        }
         let before_this_line = &source[outer_end..line_start];
         if before_this_line.lines().any(|l| l.starts_with("> ")) {
             return None;
@@ -8914,6 +8910,16 @@ mod tests {
                 "rc336_05_three_deep_midline_nested_anchor_with_text_between_closers",
                 "pre [[a href=\"#1\"]]a[[a href=\"#2\"]]b[[a href=\"#3\"]]c[[/a]]d[[/a]]e[[/a]] post",
                 "<p>pre <a href=\"#1\">a</a><a href=\"#2\">b</a><a href=\"#3\">c</a>de post</p>",
+            ),
+            (
+                "rc307_14_scored_anchor_blank_lead_comment_space",
+                "foo\n\n[[a_ href=\"https://example.com\"]][!-- c --] x[[/a]]",
+                "foo<a href=\"https://example.com\">x</a>",
+            ),
+            (
+                "rc326_15_unscored_outer_code_before_list_scored_inner_no_dup",
+                "[[a href=\"#a0\"]]\n[[code]]\nx = 1\n[[/code]]\n# [[a_ href=\"#k\"]]sa[[/a]]\n[[/a]]",
+                "<p><a href=\"#a0\"></a></p><div class=\"code\">\n<a href=\"#a0\"></a><pre><code>x = 1</code></pre></div><br />\n# <a href=\"#k\">sa</a>",
             ),
         ];
         for &(name, input, expected) in cases {

@@ -30,7 +30,7 @@ use crate::parsing::inline_scope::{
 };
 use crate::parsing::strip_newlines;
 use crate::tree::{
-    PartialElement, WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER,
+    AttributeMap, PartialElement, WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER,
     WIKIDOT_GENERATED_EMPTY_CLASS_MARKER,
 };
 use std::borrow::Cow;
@@ -272,6 +272,27 @@ fn parse_fn<'r, 't>(
         }
         if wikidot_blank_body_span_in_footnote(parser) {
             attributes.insert(WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER, cow!(""));
+        }
+        if flag_score
+            && !post_footnoteblock_close
+            && !parser.in_wikidot_anchor_body()
+            && !parser.in_wikidot_single_line_content()
+            && parser.native_blockquote_depth().is_none()
+            && parser.current().token == Token::LineBreak
+            && let Some((first_line_end, close_start, resume_after_close)) =
+                wikidot_scored_span_demoted_first_list_line(
+                    parser.full_text().inner(),
+                    opener_start,
+                    parser.current().span.start,
+                )
+        {
+            return parse_wikidot_scored_span_demoted_first_list_line(
+                parser,
+                attributes,
+                first_line_end,
+                close_start,
+                resume_after_close,
+            );
         }
         if flag_score
             && !post_footnoteblock_close
@@ -710,6 +731,208 @@ fn delayed_attribute_key<'a>(
         .map_or(0, |position| position + 1);
     let key = &prefix[key_start..equals];
     (!key.is_empty()).then_some(key)
+}
+
+#[inline(never)]
+fn wikidot_scored_span_demoted_first_list_line(
+    source: &str,
+    opener_start: usize,
+    body_start: usize,
+) -> Option<(usize, usize, usize)> {
+    // Only when `[[span_ ...]]` starts at BOF or line start, followed by `\n`,
+    // a first `* `/`# ` line (which may contain `\\\n` continuations), at least
+    // one more `* `/`# ` line, then `\n[[/span]]\n` (not EOF).
+    let before = &source[..opener_start];
+    if !before.is_empty() && !before.ends_with('\n') {
+        return None;
+    }
+    let rest = source.get(body_start..)?;
+    let (nl_len, after_nl) = if let Some(s) = rest.strip_prefix("\r\n") {
+        (2usize, s)
+    } else {
+        (1usize, rest.strip_prefix('\n')?)
+    };
+    let close_rel = find_ascii_case_insensitive(after_nl, b"[[/span]]")?;
+    let body_with_nl = &after_nl[..close_rel];
+    if find_ascii_case_insensitive(body_with_nl, b"[[span").is_some() {
+        return None;
+    }
+    let body = body_with_nl
+        .strip_suffix('\n')
+        .map(|s| s.strip_suffix('\r').unwrap_or(s))?;
+    let after_close = &after_nl[close_rel + "[[/span]]".len()..];
+    let trailing_nl_len = if after_close.starts_with("\r\n") {
+        2usize
+    } else if after_close.starts_with('\n') {
+        1usize
+    } else {
+        return None;
+    };
+    let first_trimmed = body.trim_start_matches([' ', '\t']);
+    if !(first_trimmed.starts_with("* ") || first_trimmed.starts_with("# ")) {
+        return None;
+    }
+    // Require non-empty following content on the line after `[[/span]]\n`,
+    // and split off the first native list line from the remaining list lines.
+    let after_trailing_nl = &after_close[trailing_nl_len..];
+    if after_trailing_nl.trim_start_matches([' ', '\t']).is_empty() {
+        return None;
+    }
+    let ll = body.find('\n')?;
+    let offset = ll + 1;
+    let remaining = &body[offset..];
+    if remaining.is_empty() {
+        return None;
+    }
+    // Every remaining line must be a native list item line.
+    for line in remaining.split('\n') {
+        let t = line.trim_start_matches([' ', '\t']);
+        if !(t.starts_with("* ") || t.starts_with("# ")) {
+            return None;
+        }
+    }
+    let first_line_end = body_start + nl_len + offset - 1;
+    let close_start = body_start + nl_len + close_rel;
+    let resume_after_close = close_start + "[[/span]]".len() + trailing_nl_len;
+    Some((first_line_end, close_start, resume_after_close))
+}
+
+#[inline(never)]
+fn parse_wikidot_scored_span_demoted_first_list_line<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    attributes: AttributeMap<'t>,
+    first_line_end: usize,
+    close_start: usize,
+    resume_after_close: usize,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    // Step past the single leading `\n` and clear start-of-line so the first
+    // `* `/`# ` line is parsed as literal inline text wrapped in `<p><span>...</span></p>`.
+    parser.step()?;
+    parser.clear_start_of_line();
+    let mut first_elements = Vec::new();
+    let mut errors = Vec::new();
+    let prev_single = parser.in_wikidot_single_line_content();
+    parser.set_in_wikidot_single_line_content(true);
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < first_line_end
+    {
+        if parser.current().token == Token::LineBreak {
+            parser.step()?;
+            continue;
+        }
+        let before = parser.current().span.start;
+        let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        first_elements.extend(elems);
+        if parser.current().span.start == before {
+            parser.step()?;
+        }
+    }
+    parser.set_in_wikidot_single_line_content(prev_single);
+    while matches!(
+        first_elements.last(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        first_elements.pop();
+    }
+    // Step past the newline separating logical line 1 from the remaining list items.
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start <= first_line_end
+    {
+        parser.step()?;
+    }
+    let mut out = Vec::new();
+    out.push(Element::Container(Container::new(
+        ContainerType::Paragraph,
+        vec![Element::Container(Container::new(
+            ContainerType::Span,
+            first_elements,
+            attributes.clone(),
+        ))],
+        AttributeMap::new(),
+    )));
+
+    // Parse remaining native list items up to `[[/span]]` and wrap each item's
+    // inline elements in `attributes`.
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < close_start
+    {
+        if parser.current().token == Token::LineBreak {
+            parser.step()?;
+            continue;
+        }
+        let before = parser.current().span.start;
+        let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(errs);
+        for mut el in elems {
+            if let Element::List { ref mut items, .. } = el {
+                for item in items.iter_mut() {
+                    if let crate::tree::ListItem::Elements {
+                        elements: item_els, ..
+                    } = item
+                    {
+                        let inner = std::mem::take(item_els);
+                        item_els.push(Element::Container(Container::new(
+                            ContainerType::Span,
+                            inner,
+                            attributes.clone(),
+                        )));
+                    }
+                }
+            }
+            out.push(el);
+        }
+        if parser.current().span.start == before {
+            parser.step()?;
+        }
+    }
+    // Advance past `[[/span]]\n`.
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < resume_after_close
+    {
+        parser.step()?;
+    }
+    // Because `[[/span]]\n` strips its trailing newline in Wikidot, an
+    // immediately following inline `[[size ...]]\n` opener is glued onto the
+    // end of the last list item so the newline after `[[size ...]]` terminates
+    // the list item rather than emitting a leading `<br />` inside the size span.
+    if parser
+        .full_text()
+        .inner()
+        .get(parser.current().span.start..)
+        .is_some_and(|rest| {
+            rest.len() > 7 && rest.as_bytes()[..7].eq_ignore_ascii_case(b"[[size ")
+        })
+    {
+        let (size_elems, size_errs, _) = crate::parsing::consume::consume(parser)?.into();
+        errors.extend(size_errs);
+        let prev_len = out.len();
+        out.extend(size_elems);
+        let opened_inline_size = out.len() == prev_len + 1
+            && matches!(
+                out.last(),
+                Some(Element::Partial(PartialElement::InlineSizeOpen(..)))
+            );
+        if opened_inline_size {
+            if parser.current().token == Token::LineBreak {
+                parser.step()?;
+            }
+            let mut success = ParseSuccess::new(Elements::Multiple(out), errors, false);
+            success.paragraph_split = Some(vec![
+                (
+                    prev_len,
+                    false,
+                    crate::parsing::ParagraphSplitKind::Paragraph,
+                ),
+                (1, true, crate::parsing::ParagraphSplitKind::Paragraph),
+            ]);
+            return Ok(success);
+        }
+    }
+    ok!(false; Elements::Multiple(out), errors)
 }
 
 #[inline(never)]
@@ -1888,6 +2111,11 @@ mod tests {
                 "refcorr334-12-scored-span-list-in-anchor",
                 "[[a href=\"#w170\"]]\n# o170\n## oo170 [[span_ class=\"s170\"]]y170[[/span]]\n\n[[span_ class=\"s171\"]]\n# sl171\n[[/span]]\n\n* u172\n[[/a]]",
                 "<p><a href=\"#w170\"></a></p><ol>\n<li><a href=\"#w170\">o170</a></li>\n</ol><p><a href=\"#w170\">## oo170 <span class=\"s170\">y170</span><span class=\"s171\"># sl171</span>* u172<br /></a></p>",
+            ),
+            (
+                "scored-span-demoted-first-list-line-glued-size",
+                "[[span_ class=\"w0\"]]\n* a\n* b\n[[/span]]\n[[size 110%]]\n[[a href=\"#a0\"]]\n* c\n[[/a]]\n[[/size]]",
+                "<p><span class=\"w0\">* a</span></p><ul>\n<li><span class=\"w0\">b</span></li>\n</ul><p><span style=\"font-size:110%;\"><a href=\"#a0\"></a></span></p><ul>\n<li><span style=\"font-size:110%;\"><a href=\"#a0\">c</a></span></li>\n</ul><p><span style=\"font-size:110%;\"><a href=\"#a0\"></a><br /></span></p>",
             ),
         ];
         let mut failures = Vec::new();

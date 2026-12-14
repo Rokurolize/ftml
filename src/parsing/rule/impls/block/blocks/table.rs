@@ -3608,6 +3608,25 @@ fn parse_table_inner<'r, 't>(
         && parser.native_blockquote_depth().is_none()
         && !parser.in_wikidot_div_body()
         && parser.body_end_boundary_depth() == 0
+        && parser.current().token == Token::ParagraphBreak
+        && let Some((paragraph, mut tail_errors)) =
+            consume_wikidot_post_table_crossed_list_tail_para(
+                parser,
+                opener_start,
+                source_end,
+            )
+    {
+        post_table_ejected.push(paragraph);
+        errors.append(&mut tail_errors);
+    }
+    if legacy
+        && !fused_close
+        && post_table_ejected.is_empty()
+        && !parser.in_wikidot_single_line_content()
+        && !parser.in_wikidot_simple_table_cell()
+        && parser.native_blockquote_depth().is_none()
+        && !parser.in_wikidot_div_body()
+        && parser.body_end_boundary_depth() == 0
         && parser.current().token == Token::Whitespace
         && parser
             .look_ahead(0)
@@ -3668,6 +3687,109 @@ fn parse_table_inner<'r, 't>(
         elements.extend(post_table_ejected);
         ok!(false; Elements::Multiple(elements), errors)
     }
+}
+
+fn wikidot_table_unclosed_explicit_list_kind(table_source: &str) -> Option<(bool, bool)> {
+    let lower = table_source.to_ascii_lowercase();
+    let mut best: Option<(usize, bool, bool)> = None;
+    for (needle, ordered, scored) in [
+        ("[[ul_]]", false, true),
+        ("[[ul_", false, true),
+        ("[[ul]]", false, false),
+        ("[[ul ", false, false),
+        ("[[ol_]]", true, true),
+        ("[[ol_", true, true),
+        ("[[ol]]", true, false),
+        ("[[ol ", true, false),
+    ] {
+        if let Some(pos) = lower.rfind(needle) {
+            let close_tag = if ordered { "[[/ol]]" } else { "[[/ul]]" };
+            if !lower[pos..].contains(close_tag)
+                && (lower[pos..].contains("[[li]]")
+                    || lower[pos..].contains("[[li ")
+                    || lower[pos..].contains("[[li_]]")
+                    || lower[pos..].contains("[[li_ "))
+                && best.is_none_or(|(bpos, _, _)| pos > bpos)
+            {
+                best = Some((pos, ordered, scored));
+            }
+        }
+    }
+    best.map(|(_, ordered, scored)| (ordered, scored))
+}
+
+#[inline(never)]
+fn consume_wikidot_post_table_crossed_list_tail_para<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    opener_start: usize,
+    table_end: usize,
+) -> Option<(Element<'t>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let table_source = source.get(opener_start..table_end)?;
+    let (ordered, scored) = wikidot_table_unclosed_explicit_list_kind(table_source)?;
+    let list_close = if ordered { "[[/ol]]" } else { "[[/ul]]" };
+
+    let after_table = source.get(table_end..)?;
+    let rest = after_table
+        .strip_prefix("\r\n\r\n")
+        .or_else(|| after_table.strip_prefix("\n\n"))?;
+    let tail_start = source.len() - rest.len();
+    let line_len = rest.find('\n').unwrap_or(rest.len());
+    let line = rest[..line_len].trim_end_matches('\r');
+    let expected_suffix = format!("[[/li]]{list_close}");
+    if line.len() <= expected_suffix.len()
+        || !line[line.len() - expected_suffix.len()..]
+            .eq_ignore_ascii_case(&expected_suffix)
+    {
+        return None;
+    }
+    let tail_text = &line[..line.len() - expected_suffix.len()];
+    if tail_text.is_empty() || tail_text.contains("[[") {
+        return None;
+    }
+    let after_line = &rest[line_len..];
+    let after_blank = after_line
+        .strip_prefix("\r\n\r\n")
+        .or_else(|| after_line.strip_prefix("\n\n"))?;
+    let para_start = source.len() - after_blank.len();
+    let para_len = after_blank.find('\n').unwrap_or(after_blank.len());
+    let para_text = after_blank[..para_len].trim_end_matches('\r');
+    if para_text.is_empty() || para_text.contains("[[") {
+        return None;
+    }
+    let mut resume_byte = para_start + para_len;
+    while resume_byte < source.len()
+        && matches!(source.as_bytes()[resume_byte], b'\r' | b'\n')
+    {
+        resume_byte += 1;
+    }
+    let tail_slice = &source[tail_start..tail_start + tail_text.len()];
+    let para_slice = &source[para_start..para_start + para_text.len()];
+    let mut elements = Vec::with_capacity(3);
+    elements.push(Element::Text(Cow::Borrowed(tail_slice)));
+    if scored {
+        elements.push(Element::Text(Cow::Borrowed(" ")));
+    } else {
+        elements.push(Element::LineBreak);
+    }
+    elements.push(Element::Text(Cow::Borrowed(para_slice)));
+
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start < resume_byte
+    {
+        parser.step().ok()?;
+    }
+    Some((
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        )),
+        Vec::new(),
+    ))
 }
 
 #[inline(never)]
@@ -9031,6 +9153,24 @@ stray[[/table]]
         assert!(
             nested_out.contains("</table>\n[[/cell]][[/row]]</td>"),
             "unexpected nested table output: {nested_out}"
+        );
+
+        // Unclosed explicit list opened inside a table cell and closed on a post-table tail line.
+        let cross_ul = render(
+            "[[table]][[row]][[cell]][[ul]][[li]]x[[/cell]][[/row]][[/table]]\n\ntail[[/li]][[/ul]]\n\npara",
+        );
+        assert_eq!(
+            cross_ul,
+            "<table>\n<tr>\n<td>\n<ul>\n<li>x</li>\n</ul>\n</td>\n</tr>\n</table><p>tail<br />\npara</p>",
+            "unexpected crossed ul output: {cross_ul}"
+        );
+        let cross_ol = render(
+            "[[table]][[row]][[cell]][[ol_]][[li]]x[[/cell]][[/row]][[/table]]\n\ntail[[/li]][[/ol]]\n\npara",
+        );
+        assert_eq!(
+            cross_ol,
+            "<table>\n<tr>\n<td>\n<ol>\n<li>x</li>\n</ol>\n</td>\n</tr>\n</table><p>tail para</p>",
+            "unexpected crossed ol_ output: {cross_ol}"
         );
     }
 }

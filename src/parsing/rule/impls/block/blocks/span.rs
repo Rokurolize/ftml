@@ -318,6 +318,25 @@ fn parse_fn<'r, 't>(
         }
         if flag_score
             && !post_footnoteblock_close
+            && !parser.in_wikidot_single_line_content()
+            && !parser.in_wikidot_anchor_body()
+            && parser.body_end_boundary_depth() == 0
+            && let Some(close_start) = wikidot_scored_span_ends_list_into_size_line(
+                parser.full_text().inner(),
+                parser.current().span.start,
+            )
+            && let Some((elems, errs)) =
+                parse_wikidot_scored_span_ends_list_into_size_line(
+                    parser,
+                    attributes.clone(),
+                    head_source.clone(),
+                    close_start,
+                )
+        {
+            return ok!(false; elems, errs);
+        }
+        if flag_score
+            && !post_footnoteblock_close
             && wikidot_scored_span_list_before_blockquote(
                 parser.full_text().inner(),
                 opener_start,
@@ -801,6 +820,167 @@ fn wikidot_separator_hits_segment_edge(parser: &Parser<'_, '_>) -> bool {
 // list item right before `\n+> `, parse it as a complete span element so `list.rs`
 // does not swallow `> ` as literal text inside `<li>`; `blockquote.rs` then unwraps
 // the following blockquote to `<p>...</p>`.
+#[inline(never)]
+fn wikidot_scored_span_ends_list_into_size_line(
+    source: &str,
+    from: usize,
+) -> Option<usize> {
+    let rest = source.get(from..)?;
+    let trimmed_lead = rest.trim_start_matches([' ', '\t']);
+    let lead_ws = rest.len() - trimmed_lead.len();
+    let after_lead_nl = trimmed_lead.strip_prefix('\n')?;
+    if after_lead_nl.starts_with('\n') {
+        return None;
+    }
+    let body_offset = lead_ws + 1;
+    let close_rel = find_ascii_case_insensitive(after_lead_nl, b"[[/span]]")?;
+    let raw_body = &after_lead_nl[..close_rel];
+    if find_ascii_case_insensitive(raw_body, b"[[span").is_some() {
+        return None;
+    }
+    let body = raw_body.strip_suffix('\n')?;
+    let last_nl = body.rfind('\n')?;
+    let last_line = body[last_nl + 1..].trim_start_matches([' ', '\t']);
+    if !(last_line.starts_with("* ") || last_line.starts_with("# ")) {
+        return None;
+    }
+    let after_close = &after_lead_nl[close_rel + "[[/span]]".len()..];
+    let after_close_nl = after_close.strip_prefix('\n')?;
+    if after_close_nl.starts_with('\n') {
+        return None;
+    }
+    if !(after_close_nl.len() >= 7
+        && after_close_nl[..6].eq_ignore_ascii_case("[[size")
+        && after_close_nl.as_bytes()[6].is_ascii_whitespace())
+    {
+        return None;
+    }
+    let size_end = after_close_nl.find("]]")?;
+    if after_close_nl[..size_end].contains('\n') {
+        return None;
+    }
+    let after_size = &after_close_nl[size_end + 2..];
+    if !after_size.starts_with('\n') || after_size.starts_with("\n\n") {
+        return None;
+    }
+    Some(from + body_offset + close_rel)
+}
+
+#[inline(never)]
+fn parse_wikidot_scored_span_ends_list_into_size_line<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    mut attributes: crate::tree::AttributeMap<'t>,
+    head_source: Cow<'t, str>,
+    close_start: usize,
+) -> Option<(Elements<'t>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    if probe.current().token == Token::Whitespace {
+        probe.step().ok()?;
+    }
+    if probe.current().token != Token::LineBreak {
+        return None;
+    }
+    probe.step().ok()?;
+    probe.clear_start_of_line();
+
+    attributes.insert("data-ftml-score-span", cow!(""));
+    attributes.insert(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE, cow!(""));
+    let open_span = Element::Partial(PartialElement::InlineSpanOpen(
+        attributes,
+        head_source,
+        false,
+    ));
+
+    let mut stack = crate::parsing::paragraph::ParagraphStack::new_wikidot();
+    stack.push_element(open_span, true);
+    let mut errors = Vec::new();
+    probe.enter_wikidot_span_body(true);
+
+    while probe.current().token != Token::InputEnd
+        && probe.current().span.start < close_start
+    {
+        if probe.current().token == Token::LineBreak {
+            let next_start = probe.current().span.end;
+            probe.step().ok()?;
+            if next_start >= close_start {
+                break;
+            }
+            stack.push_element(Element::LineBreak, true);
+            continue;
+        }
+        let before = probe.current().span.start;
+        let Ok(parsed) = crate::parsing::consume::consume(&mut probe) else {
+            return None;
+        };
+        let (elems, errs, paragraph_safe) = parsed.into();
+        if probe.current().span.start == before {
+            return None;
+        }
+        errors.extend(errs);
+        if !paragraph_safe {
+            stack.pop_line_break();
+        }
+        for elem in elems {
+            stack.push_element(elem, paragraph_safe);
+        }
+    }
+    if probe.current().span.start != close_start {
+        return None;
+    }
+    let _ = probe.get_end_block().ok()?;
+    probe.leave_wikidot_span_body(true);
+    if probe.current().token != Token::LineBreak {
+        return None;
+    }
+    probe.step().ok()?;
+
+    let mut out = stack.into_elements();
+    out.push(Element::Partial(PartialElement::InlineSpanClose(
+        Cow::Borrowed("[[/span]]"),
+    )));
+
+    let Ok(size_parsed) = super::super::RULE_BLOCK.try_consume(&mut probe) else {
+        return None;
+    };
+    let (size_elems, size_errs, _) = size_parsed.into();
+    errors.extend(size_errs);
+
+    if probe.current().token == Token::LineBreak {
+        probe.step().ok()?;
+    }
+
+    let mut next_para_elems: Vec<Element<'t>> = size_elems.into_iter().collect();
+    while !matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+    ) {
+        let before = probe.current().span.start;
+        let Ok(parsed) = crate::parsing::consume::consume(&mut probe) else {
+            return None;
+        };
+        let (elems, errs, paragraph_safe) = parsed.into();
+        if !paragraph_safe || probe.current().span.start == before {
+            return None;
+        }
+        errors.extend(errs);
+        next_para_elems.extend(elems);
+    }
+    if probe.current().token == Token::LineBreak {
+        probe.step().ok()?;
+    }
+    out.push(Element::Container(Container::new(
+        ContainerType::Paragraph,
+        next_para_elems,
+        crate::tree::AttributeMap::new(),
+    )));
+
+    parser.update(&probe);
+    Some((Elements::Multiple(out), errors))
+}
+
 fn wikidot_scored_span_list_before_blockquote(
     source: &str,
     opener_start: usize,
@@ -1883,6 +2063,11 @@ mod tests {
                 "i518-ctrl-plain-span-indented-comment",
                 "[[span]]\n   [!-- in plain --]\ns\n[[/span]]",
                 "<p><span><br />\n<br />\ns<br /></span></p>",
+            ),
+            (
+                "rc327-02-scored-span-list-into-size-line",
+                "[[span_ class=\"w0\"]]\n* \"q\" -- en ... p\\\nq\n* --del--\n[[/span]]\n[[size 110%]]\n[[a href=\"#a0\"]]\n* [[a href=\"#u\"]]ua[[/a]] [[a_ href=\"#k\"]]sa[[/a]]\n* a _\nb\n[[/a]]\n[[/size]]\n[[span class=\"w0\"]]\n[[size 110%]]\n[[note]]\n----\n[[/note]]\n[[/size]]\n[[/span]]",
+                "<p><span class=\"w0\">* &quot;q&quot; &#8212; en &#8230; pq</span></p><ul>\n<li><span class=\"w0\"><span style=\"text-decoration: line-through;\">del</span></span></li>\n</ul><p><span style=\"font-size:110%;\"><a href=\"#a0\"></a></span></p><ul>\n<li><span style=\"font-size:110%;\"><a href=\"#a0\"></a><a href=\"#u\">ua</a> <a href=\"#k\">sa</a>* a<br />\nb</span></li>\n</ul><p><span style=\"font-size:110%;\"><br /></span><br />\n<span class=\"w0\"><br /></span></p><div class=\"wiki-note\"><hr></div><span class=\"w0\"><br /></span><br />\n",
             ),
             (
                 "refcorr334-12-scored-span-list-in-anchor",

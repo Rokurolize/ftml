@@ -3608,6 +3608,25 @@ fn parse_table_inner<'r, 't>(
         && parser.native_blockquote_depth().is_none()
         && !parser.in_wikidot_div_body()
         && parser.body_end_boundary_depth() == 0
+        && let Some((is_ol, is_scored)) = wikidot_table_unclosed_explicit_list_item(
+            &parser.full_text().inner()[opener_start..source_end],
+        )
+        && let Some((paragraph, mut tail_errors)) =
+            consume_wikidot_post_table_crossed_explicit_list_tail(
+                parser, is_ol, is_scored,
+            )
+    {
+        post_table_ejected.push(paragraph);
+        errors.append(&mut tail_errors);
+    }
+    if legacy
+        && !fused_close
+        && post_table_ejected.is_empty()
+        && !parser.in_wikidot_single_line_content()
+        && !parser.in_wikidot_simple_table_cell()
+        && parser.native_blockquote_depth().is_none()
+        && !parser.in_wikidot_div_body()
+        && parser.body_end_boundary_depth() == 0
         && parser.current().token == Token::Whitespace
         && parser
             .look_ahead(0)
@@ -3668,6 +3687,221 @@ fn parse_table_inner<'r, 't>(
         elements.extend(post_table_ejected);
         ok!(false; Elements::Multiple(elements), errors)
     }
+}
+
+#[inline(never)]
+fn wikidot_table_unclosed_explicit_list_item(table_source: &str) -> Option<(bool, bool)> {
+    let bytes = table_source.as_bytes();
+    let mut stack: Vec<(bool, bool, usize)> = Vec::new();
+    let mut i = 0;
+    while i + 5 <= bytes.len() {
+        if bytes[i] == b'[' && bytes[i + 1] == b'[' {
+            let Some(rel_end) = table_source[i + 2..].find("]]") else {
+                break;
+            };
+            let tag = &table_source[i + 2..i + 2 + rel_end];
+            let next_i = i + 4 + rel_end;
+            if let Some(close) = tag.strip_prefix('/') {
+                if close.eq_ignore_ascii_case("ul") {
+                    if stack.last().is_some_and(|(is_ol, _, _)| !*is_ol) {
+                        stack.pop();
+                    }
+                } else if close.eq_ignore_ascii_case("ol") {
+                    if stack.last().is_some_and(|(is_ol, _, _)| *is_ol) {
+                        stack.pop();
+                    }
+                } else if close.eq_ignore_ascii_case("li")
+                    && let Some((_, _, open_li)) = stack.last_mut()
+                {
+                    *open_li = open_li.saturating_sub(1);
+                }
+            } else {
+                let tag_bytes = tag.as_bytes();
+                let name_len = tag_bytes
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                    .count();
+                let name = &tag[..name_len];
+                let rest = &tag[name_len..];
+                let valid_rest =
+                    rest.is_empty() || rest.as_bytes()[0].is_ascii_whitespace();
+                if valid_rest {
+                    if name.eq_ignore_ascii_case("ul") {
+                        stack.push((false, false, 0));
+                    } else if name.eq_ignore_ascii_case("ul_") {
+                        stack.push((false, true, 0));
+                    } else if name.eq_ignore_ascii_case("ol") {
+                        stack.push((true, false, 0));
+                    } else if name.eq_ignore_ascii_case("ol_") {
+                        stack.push((true, true, 0));
+                    } else if name.eq_ignore_ascii_case("li")
+                        && let Some((_, _, open_li)) = stack.last_mut()
+                    {
+                        *open_li += 1;
+                    }
+                }
+            }
+            i = next_i;
+            continue;
+        }
+        i += 1;
+    }
+    stack.last().and_then(|&(is_ol, is_scored, open_li)| {
+        (open_li > 0).then_some((is_ol, is_scored))
+    })
+}
+
+fn wikidot_skip_blank_line_prefix(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'\n') {
+        return None;
+    }
+    i += 1;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'\n') {
+        return None;
+    }
+    i += 1;
+    if bytes.get(i).is_none_or(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    Some(i)
+}
+
+#[inline(never)]
+fn consume_wikidot_post_table_crossed_explicit_list_tail<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    is_ol: bool,
+    is_scored: bool,
+) -> Option<(Element<'t>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let full = parser.full_text().inner();
+    let start = parser.current().span.start;
+    let rest = full.get(start..)?;
+    let tail_rel = wikidot_skip_blank_line_prefix(rest)?;
+    let tail_start = start + tail_rel;
+    let close_seq = if is_ol {
+        "[[/li]][[/ol]]"
+    } else {
+        "[[/li]][[/ul]]"
+    };
+    let close_rel = find_ascii_ignore_case(&full[tail_start..], close_seq)?;
+    if close_rel == 0 {
+        return None;
+    }
+    let li_close_start = tail_start + close_rel;
+    let list_close_end = li_close_start + close_seq.len();
+    let para_rel = wikidot_skip_blank_line_prefix(full.get(list_close_end..)?)?;
+    let para_start = list_close_end + para_rel;
+
+    let mut probe = parser.clone();
+    while probe.current().span.start < tail_start {
+        if probe.current().token == Token::InputEnd {
+            return None;
+        }
+        probe.step().ok()?;
+    }
+    if probe.current().span.start != tail_start {
+        return None;
+    }
+
+    let mut elements = Vec::new();
+    let mut errors = Vec::new();
+    let mut saw_tail = false;
+    {
+        let mut wrap = ParserWrap::new(&mut probe, AcceptsPartial::None);
+        while wrap.current().span.start < li_close_start {
+            if matches!(
+                wrap.current().token,
+                Token::ParagraphBreak | Token::InputEnd
+            ) {
+                return None;
+            }
+            if wrap.current().token == Token::LineBreak {
+                elements.push(Element::LineBreak);
+                wrap.step().ok()?;
+                continue;
+            }
+            let before = wrap.current().span.start;
+            let Ok(parsed) = crate::parsing::consume::consume(&mut wrap) else {
+                return None;
+            };
+            let (items, mut item_errors, paragraph_safe) = parsed.into();
+            if !paragraph_safe || wrap.current().span.start == before {
+                return None;
+            }
+            errors.append(&mut item_errors);
+            elements.extend(items);
+            saw_tail = true;
+        }
+    }
+    if !saw_tail || probe.current().span.start != li_close_start {
+        return None;
+    }
+    while probe.current().span.start < para_start {
+        if probe.current().token == Token::InputEnd {
+            return None;
+        }
+        probe.step().ok()?;
+    }
+    if probe.current().span.start != para_start {
+        return None;
+    }
+
+    if is_scored {
+        elements.push(Element::Text(Cow::Borrowed(" ")));
+    } else {
+        elements.push(Element::LineBreak);
+    }
+
+    let mut saw_para = false;
+    {
+        let mut wrap = ParserWrap::new(&mut probe, AcceptsPartial::None);
+        while !matches!(
+            wrap.current().token,
+            Token::ParagraphBreak | Token::InputEnd
+        ) {
+            if wrap.current().token == Token::LineBreak {
+                elements.push(Element::LineBreak);
+                if wrap.step().is_err() {
+                    break;
+                }
+                continue;
+            }
+            let before = wrap.current().span.start;
+            let Ok(parsed) = crate::parsing::consume::consume(&mut wrap) else {
+                return None;
+            };
+            let (items, mut item_errors, paragraph_safe) = parsed.into();
+            if !paragraph_safe || wrap.current().span.start == before {
+                return None;
+            }
+            errors.append(&mut item_errors);
+            elements.extend(items);
+            saw_para = true;
+        }
+    }
+    if !saw_para {
+        return None;
+    }
+
+    parser.update(&probe);
+    Some((
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        )),
+        errors,
+    ))
 }
 
 #[inline(never)]
@@ -9031,6 +9265,34 @@ stray[[/table]]
         assert!(
             nested_out.contains("</table>\n[[/cell]][[/row]]</td>"),
             "unexpected nested table output: {nested_out}"
+        );
+    }
+
+    #[test]
+    fn wikidot_crossed_explicit_list_post_table_tail_para() {
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]][[ul]][[li]]x[[/cell]][[/row]][[/table]]\n\ntail[[/li]][[/ul]]\n\npara"
+            ),
+            "<table>\n<tr>\n<td>\n<ul>\n<li>x</li>\n</ul>\n</td>\n</tr>\n</table><p>tail<br />\npara</p>",
+        );
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]][[ol_]][[li]]x[[/cell]][[/row]][[/table]]\n\ntail[[/li]][[/ol]]\n\npara"
+            ),
+            "<table>\n<tr>\n<td>\n<ol>\n<li>x</li>\n</ol>\n</td>\n</tr>\n</table><p>tail para</p>",
+        );
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]][[ul_]][[li]]x[[/cell]][[/row]][[/table]]\n\ntail[[/li]][[/ul]]\n\npara"
+            ),
+            "<table>\n<tr>\n<td>\n<ul>\n<li>x</li>\n</ul>\n</td>\n</tr>\n</table><p>tail para</p>",
+        );
+        assert_eq!(
+            render(
+                "[[table]][[row]][[cell]][[ol]][[li]]x[[/cell]][[/row]][[/table]]\n\ntail[[/li]][[/ol]]\n\npara"
+            ),
+            "<table>\n<tr>\n<td>\n<ol>\n<li>x</li>\n</ol>\n</td>\n</tr>\n</table><p>tail<br />\npara</p>",
         );
     }
 }

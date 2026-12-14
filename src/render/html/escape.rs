@@ -27,7 +27,15 @@ use crate::preproc::typography::{
     WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, restore_wikidot_literal_typography_sentinels,
 };
 
+fn ascii_without_escape_bytes(s: &str, specials: &[u8]) -> bool {
+    !s.as_bytes().iter().any(|byte| specials.contains(byte)) && s.is_ascii()
+}
+
 pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
+    if ascii_without_escape_bytes(s, b" ><&'\"\0") {
+        buffer.push_str(s);
+        return;
+    }
     let buffer_start = buffer.len();
     let mut start = 0;
 
@@ -54,13 +62,15 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
     if start < s.len() {
         buffer.push_str(&s[start..]);
     }
-    let restored = restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..]);
-    if matches!(restored, std::borrow::Cow::Owned(_))
-        || restored.contains([
-            '\u{a0}',
-            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-            WIKIDOT_STRIPPED_FFFD_SENTINEL,
-        ])
+    if !s.is_ascii()
+        && let restored =
+            restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
+        && (matches!(restored, std::borrow::Cow::Owned(_))
+            || restored.contains([
+                '\u{a0}',
+                WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+                WIKIDOT_STRIPPED_FFFD_SENTINEL,
+            ]))
     {
         let escaped = restored
             .replace('\u{a0}', "&nbsp;")
@@ -72,6 +82,10 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
 }
 
 pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
+    if ascii_without_escape_bytes(s, b"<>&\"\0") {
+        buffer.push_str(s);
+        return;
+    }
     let buffer_start = buffer.len();
     let mut start = 0;
 
@@ -96,13 +110,15 @@ pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
     if start < s.len() {
         buffer.push_str(&s[start..]);
     }
-    let restored = restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..]);
-    if matches!(restored, std::borrow::Cow::Owned(_))
-        || restored.contains([
-            '\u{a0}',
-            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-            WIKIDOT_STRIPPED_FFFD_SENTINEL,
-        ])
+    if !s.is_ascii()
+        && let restored =
+            restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
+        && (matches!(restored, std::borrow::Cow::Owned(_))
+            || restored.contains([
+                '\u{a0}',
+                WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+                WIKIDOT_STRIPPED_FFFD_SENTINEL,
+            ]))
     {
         let escaped = restored
             .replace('\u{a0}', "&nbsp;")
@@ -123,6 +139,11 @@ fn escape_with_apostrophe_mode(
     apostrophe: &'static str,
     preserve_nul: bool,
 ) {
+    let specials: &[u8] = if preserve_nul { b"><&'\"" } else { b"><&'\"\0" };
+    if ascii_without_escape_bytes(s, specials) {
+        buffer.push_str(s);
+        return;
+    }
     let buffer_start = buffer.len();
     let mut start = 0;
 
@@ -148,8 +169,9 @@ fn escape_with_apostrophe_mode(
     if start < s.len() {
         buffer.push_str(&s[start..]);
     }
-    if let std::borrow::Cow::Owned(restored) =
-        restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
+    if !s.is_ascii()
+        && let std::borrow::Cow::Owned(restored) =
+            restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
     {
         buffer.truncate(buffer_start);
         buffer.push_str(&restored);
@@ -176,7 +198,43 @@ pub fn escape_wikidot_text_content_preserving_nul(buffer: &mut String, s: &str) 
     escape_wikidot_text_content_mode(buffer, s, true);
 }
 
+fn escape_wikidot_text_ascii(
+    buffer: &mut String,
+    s: &str,
+    preserve_nul: bool,
+    apostrophe: bool,
+) {
+    let mut start = 0;
+
+    for (index, byte) in s.bytes().enumerate() {
+        let escaped = match byte {
+            b'>' => "&gt;",
+            b'<' => "&lt;",
+            b'&' => "&amp;",
+            b'\'' if apostrophe => "&#39;",
+            b'"' => "&quot;",
+            b'\0' if !preserve_nul => " ",
+            _ => continue,
+        };
+
+        if start < index {
+            buffer.push_str(&s[start..index]);
+        }
+
+        buffer.push_str(escaped);
+        start = index + 1;
+    }
+
+    if start < s.len() {
+        buffer.push_str(&s[start..]);
+    }
+}
+
 fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
+    if s.is_ascii() {
+        escape_wikidot_text_ascii(buffer, s, preserve_nul, false);
+        return;
+    }
     let mut start = 0;
 
     for (index, ch) in s.char_indices() {
@@ -224,10 +282,12 @@ fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: 
 pub fn escape_wikidot_attribute(buffer: &mut String, s: &str) {
     let buffer_start = buffer.len();
     escape_with_apostrophe(buffer, s, "'");
-    if buffer[buffer_start..].contains([
-        WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-        WIKIDOT_STRIPPED_FFFD_SENTINEL,
-    ]) {
+    if !s.is_ascii()
+        && buffer[buffer_start..].contains([
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+            WIKIDOT_STRIPPED_FFFD_SENTINEL,
+        ])
+    {
         let escaped = buffer[buffer_start..]
             .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
             .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
@@ -239,7 +299,7 @@ pub fn escape_wikidot_attribute(buffer: &mut String, s: &str) {
 pub fn escape_wikidot_iframe_attribute(buffer: &mut String, s: &str) {
     let buffer_start = buffer.len();
     escape_with_apostrophe(buffer, s, "'");
-    if buffer[buffer_start..].contains('\u{a0}') {
+    if !s.is_ascii() && buffer[buffer_start..].contains('\u{a0}') {
         let escaped = buffer[buffer_start..].replace('\u{a0}', "&nbsp;");
         buffer.truncate(buffer_start);
         buffer.push_str(&escaped);
@@ -259,6 +319,10 @@ pub fn escape_wikidot_text_preserving_nul(buffer: &mut String, s: &str) {
 }
 
 fn escape_wikidot_text_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
+    if s.is_ascii() {
+        escape_wikidot_text_ascii(buffer, s, preserve_nul, true);
+        return;
+    }
     let mut start = 0;
 
     for (index, ch) in s.char_indices() {

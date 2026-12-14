@@ -310,6 +310,19 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
             return self.chain();
         };
         let attribute_map = map_ref.get();
+        if attribute_map.is_empty() {
+            let legacy = self.ctx.layout().legacy();
+            for (key, value_parts) in filter_attribute_entries(&attributes) {
+                self.attr_single_mode(
+                    key,
+                    value_parts,
+                    wikidot_values,
+                    legacy && map_ref.attribute_has_raw_nul(key),
+                );
+            }
+
+            return self.chain();
+        }
         let legacy = self.ctx.layout().legacy();
         // Attributes whose Wikidot value evaluated to empty through raw inline
         // markup are written `key=""` by live, whatever the attribute name.

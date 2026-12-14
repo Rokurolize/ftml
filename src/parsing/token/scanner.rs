@@ -28,10 +28,25 @@ fn extract_all_with_comment_scan_visits(
     push(&mut tokens, text, Token::InputStart, 0, 0);
 
     let bytes = text.as_bytes();
-    let angle_raw_end_positions = angle_raw_end_positions(bytes);
-    let ordinary_double_close_exists = ordinary_double_close_exists(bytes);
-    let (double_raw_close_owned, angle_raw_close_positions) =
-        double_raw_close_ownership(bytes, &angle_raw_end_positions);
+    let (
+        angle_raw_end_positions,
+        ordinary_double_close_exists,
+        double_raw_close_owned,
+        angle_raw_close_positions,
+    ) = if bytes.contains(&b'@') {
+        let angle_raw_end_positions = angle_raw_end_positions(bytes);
+        let ordinary_double_close_exists = ordinary_double_close_exists(bytes);
+        let (double_raw_close_owned, angle_raw_close_positions) =
+            double_raw_close_ownership(bytes, &angle_raw_end_positions);
+        (
+            angle_raw_end_positions,
+            ordinary_double_close_exists,
+            double_raw_close_owned,
+            angle_raw_close_positions,
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    };
     let raw_tables = RawScanTables {
         double_close_owned: &double_raw_close_owned,
         angle_close_positions: &angle_raw_close_positions,

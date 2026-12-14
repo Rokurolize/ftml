@@ -899,8 +899,10 @@ pub(super) fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
     let mut tail =
         list_source[close_pos + "[[/li]]".len()..].trim_matches([' ', '\t', '\r', '\n']);
     let tail_lower_trim = tail.to_ascii_lowercase();
-    if tail_lower_trim.ends_with("[[/ol]]") || tail_lower_trim.ends_with("[[/ul]]") {
-        tail = tail[..tail.len() - 7].trim_end_matches([' ', '\t', '\r', '\n']);
+    if (tail_lower_trim.ends_with("[[/ol]]") || tail_lower_trim.ends_with("[[/ul]]"))
+        && let Some(stripped) = tail.get(..tail.len() - 7)
+    {
+        tail = stripped.trim_end_matches([' ', '\t', '\r', '\n']);
     }
     if tail.is_empty() {
         return false;
@@ -1142,8 +1144,8 @@ pub(super) fn try_consume_wikidot_post_table_unclosed_list_tail<'r, 't>(
             .checked_sub(7)
             .and_then(|start| line.get(start..))
             .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/li]]"));
-        if had_li_close {
-            line = &line[..line.len() - 7];
+        if had_li_close && let Some(stripped) = line.get(..line.len() - 7) {
+            line = stripped;
         }
         if !line.is_empty() {
             out.push(Element::Text(Cow::Owned(line.to_owned())));

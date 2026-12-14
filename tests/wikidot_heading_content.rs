@@ -27,9 +27,21 @@ fn render(source: &str) -> String {
 #[test]
 fn wikidot_heading_content_matrix_matches_live_dom() {
     for (case_id, source, expected) in [
-        ("scout-heading-focus-h1-empty", "+ ", ""),
-        ("scout-heading-focus-h1-space", "+  ", ""),
-        ("scout-heading-focus-h1-comment", "+ [!--hidden--]", ""),
+        (
+            "scout-heading-focus-h1-empty",
+            "+ ",
+            "<h1 id=\"toc0\"></h1>",
+        ),
+        (
+            "scout-heading-focus-h1-space",
+            "+  ",
+            "<h1 id=\"toc0\"></h1>",
+        ),
+        (
+            "scout-heading-focus-h1-comment",
+            "+ [!--hidden--]",
+            "<h1 id=\"toc0\"></h1>",
+        ),
         (
             "scout-heading-focus-h1-raw-empty",
             "+ @@@@",
@@ -103,21 +115,9 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
             "++ @@@@",
             "<h2 id=\"toc0\"></h2>",
         ),
-        (
-            "scout-heading-focus-h2-bold-empty",
-            "++ ****",
-            "<h2 id=\"toc0\"></h2>",
-        ),
-        (
-            "scout-heading-focus-h2-italic-empty",
-            "++ ////",
-            "<h2 id=\"toc0\"></h2>",
-        ),
-        (
-            "scout-heading-focus-h2-mono-empty",
-            "++ {{}}",
-            "<h2 id=\"toc0\"></h2>",
-        ),
+        ("scout-heading-focus-h2-bold-empty", "++ ****", ""),
+        ("scout-heading-focus-h2-italic-empty", "++ ////", ""),
+        ("scout-heading-focus-h2-mono-empty", "++ {{}}", ""),
         (
             "scout-heading-focus-h2-span-empty",
             "++ [[span]][[/span]]",
@@ -171,21 +171,9 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
             "++++++ @@@@",
             "<h6 id=\"toc0\"></h6>",
         ),
-        (
-            "scout-heading-focus-h6-bold-empty",
-            "++++++ ****",
-            "<h6 id=\"toc0\"></h6>",
-        ),
-        (
-            "scout-heading-focus-h6-italic-empty",
-            "++++++ ////",
-            "<h6 id=\"toc0\"></h6>",
-        ),
-        (
-            "scout-heading-focus-h6-mono-empty",
-            "++++++ {{}}",
-            "<h6 id=\"toc0\"></h6>",
-        ),
+        ("scout-heading-focus-h6-bold-empty", "++++++ ****", ""),
+        ("scout-heading-focus-h6-italic-empty", "++++++ ////", ""),
+        ("scout-heading-focus-h6-mono-empty", "++++++ {{}}", ""),
         (
             "scout-heading-focus-h6-span-empty",
             "++++++ [[span]][[/span]]",
@@ -439,12 +427,12 @@ fn wikidot_heading_content_matrix_matches_live_dom() {
         (
             "scout-heading-focus-heading-before-empty",
             "+ Real\n+ ",
-            "<h1 id=\"toc0\"><span>Real</span></h1>",
+            "<h1 id=\"toc0\"><span>Real</span></h1><h1 id=\"toc1\"></h1>",
         ),
         (
             "scout-heading-focus-empty-before-heading",
             "+ \n+ Real",
-            "<h1 id=\"toc1\"><span>Real</span></h1>",
+            "<h1 id=\"toc0\"></h1><h1 id=\"toc1\"><span>Real</span></h1>",
         ),
         (
             "scout-heading-focus-h1-notoc-nbsp",

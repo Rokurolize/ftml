@@ -929,7 +929,7 @@ fn expr_trailing_comma_and_large_float_scientific_notation_match_live_wikidot() 
             "<p>run-time error: too few arguments for function &quot;min&quot;(2 -&gt; 0) | 0</p>",
         ),
         ("[[#expr min(1,)]]", "<p>0</p>"),
-        ("[[#expr max(-5,)]]", "<p>0</p>"),
+        ("[[#expr max(-5,)]]", "<p>-5</p>"),
         ("[[#expr 10^20]]", "<p>1.0E+20</p>"),
         ("[[#expr 1/1000000000000]]", "<p>1.0E-12</p>"),
     ] {

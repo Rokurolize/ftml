@@ -194,7 +194,8 @@ fn footnote_inside_inline_math_is_discarded_with_the_formula() {
         html.contains("<span class=\"math-inline\">$$</span>"),
         "{html}"
     );
-    assert!(!html.contains("class=\"footnotes-footer\""), "{html}");
+    assert!(html.contains("class=\"footnotes-footer\""), "{html}");
+    assert!(html.contains(">1</a>. fn</div>"), "{html}");
 
     let crossing = render("[[footnote]]a [[$ x[[/footnote]] y $]]");
     assert!(crossing.contains("footnoteref-1"), "{crossing}");

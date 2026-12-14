@@ -219,8 +219,10 @@ fn parse_definition_list<'r, 't>(
                     .full_text()
                     .inner()
                     .trim_end_matches([' ', '\t', '\r', '\n']);
-                trimmed.len() >= 6
-                    && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case("[[/a]]")
+                trimmed
+                    .as_bytes()
+                    .last_chunk::<6>()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(b"[[/a]]"))
             };
         if multi_void || scored_heading_eof {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -2434,7 +2436,9 @@ fn wikidot_heading_scored_anchor_close_suppresses_at(source: &str, pos: usize) -
     {
         return false;
     }
-    let before_close = &trimmed[..trimmed.len() - 6];
+    let Some(before_close) = trimmed.get(..trimmed.len() - 6) else {
+        return false;
+    };
     let lower = before_close.to_ascii_lowercase();
     let Some(open_pos) = lower.rfind("[[a_") else {
         return false;

@@ -115,7 +115,9 @@ pub(super) fn wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
     if !tag_rest.ends_with("]]") {
         return false;
     }
-    let inner = &tag_rest[..tag_rest.len() - 2];
+    let Some(inner) = tag_rest.strip_suffix("]]") else {
+        return false;
+    };
     let name_end = inner
         .find(|c: char| c.is_ascii_whitespace())
         .unwrap_or(inner.len());
@@ -685,7 +687,7 @@ pub(super) fn wikidot_newlines_after_anchor_close(
         return None;
     }
     if newlines == 1 {
-        let before_close = &trimmed[..trimmed.len() - 6];
+        let before_close = trimmed.get(..trimmed.len() - 6)?;
         if before_close.ends_with('\n') {
             let prev_trimmed = before_close.trim_end_matches([' ', '\t', '\r', '\n']);
             if prev_trimmed

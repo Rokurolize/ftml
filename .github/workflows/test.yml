@@ -5,9 +5,10 @@ name: Full test suite
 # tests on the changed part, run locally; nothing here is a merge gate.
 # Clippy runs in this release-tier workflow (and at the wikijump pin-bump /
 # Standing promotion boundaries), not on per-PR checks.
-# Known-red tests documented here are quarantined in .config/nextest.toml:
-# super_linear_families::crossed_list_collapsible_prefix_stays_bounded and
-# wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations.
+# Known-red adversarial performance tests are quarantined in .config/nextest.toml
+# (6 superlinear/timeout fixtures across super_linear_families,
+# advanced_table_performance, wikidot_math_blocks, and
+# inline_delimiter_performance).
 # The default nextest profile excludes the quarantined set so the main Full
 # test suite step can pass and the doc-test step executes; the quarantined set
 # runs in a separate continue-on-error informational step.

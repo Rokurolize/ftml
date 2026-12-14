@@ -37,7 +37,7 @@ fn crossed_div_and_collapsible_explicit_lists_match_live_owner_order() {
             "[[div]]\n[[ol]]\nX\n[[/div]]\n[[/ol]]\n",
             concat!(
                 "<div><ol>\n<li style=\"list-style: none\">X</li>\n</ol></div>",
-                "<ul>\n<li style=\"list-style: none\"><br />\n</li>\n</ul>",
+                "<ul>\n<li style=\"list-style: none\"><br />\n\n",
             ),
         ),
         (

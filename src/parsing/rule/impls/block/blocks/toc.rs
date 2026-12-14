@@ -55,7 +55,9 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
             .strip_suffix("]]")
             .and_then(|before_close| before_close.rfind("[["))
             .is_some_and(|open_pos| {
-                let head = &prefix[open_pos + 2..prefix.len() - 2];
+                let Some(head) = prefix.get(open_pos + 2..prefix.len() - 2) else {
+                    return false;
+                };
                 !head.contains("]]")
                     && head
                         .get(.."footnoteblock".len())

@@ -92,9 +92,10 @@ impl ScoredConstruct {
         let tag = self.tag_name();
         let total = 3 + tag.len() + 2;
         let slice = rest.get(..total)?;
-        if slice.starts_with("[[/")
-            && slice[3..3 + tag.len()].eq_ignore_ascii_case(tag)
-            && slice.ends_with("]]")
+        if slice
+            .strip_prefix("[[/")
+            .and_then(|s| s.strip_suffix("]]"))
+            .is_some_and(|inner| inner.eq_ignore_ascii_case(tag))
         {
             Some(pos + total)
         } else {

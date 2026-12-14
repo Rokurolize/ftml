@@ -787,9 +787,10 @@ proptest! {
         };
         let (_, html, text) = render_parts(&source, Layout::Wikidot);
         let href = first_href(&html).expect("mixed-case scheme link should render");
-        prop_assert_eq!(href, target.clone());
+        let expected_href = format!("/{}:a", scheme.to_ascii_lowercase());
+        prop_assert_eq!(href, expected_href);
         if !labeled {
-            prop_assert_eq!(text, target);
+            prop_assert_eq!(text, "//a");
         }
     }
 
@@ -809,7 +810,7 @@ proptest! {
     ) {
         let (_, minimal_html, _) = render_parts("[[[HTTP://x—]]]", Layout::Wikidot);
         let minimal_href = first_href(&minimal_html).expect("mixed-case unicode scheme link should render");
-        prop_assert_eq!(minimal_href, "HTTP://x%E2%80%94");
+        prop_assert_eq!(minimal_href, "/http:x");
         let (scheme, separator) = match shape {
             0 => ("HTTP", "//"),
             1 => ("ftp", "//"),
@@ -825,9 +826,17 @@ proptest! {
         let source = format!("[[[{raw_target}]]]");
         let (_, html, text) = render_parts(&source, Layout::Wikidot);
         let href = first_href(&html).expect("triple-bracket scheme link should render");
-        prop_assert_eq!(href, percent_encode_non_ascii(&raw_target));
-        if fragment && shape != 2 {
-            prop_assert_eq!(text, format!("{scheme}:{separator}{host}{unicode}"));
+        if shape == 0 {
+            // Mixed-case `HTTP://...` is normalized as a local page category link in Wikidot PHP.
+            prop_assert!(href.starts_with("/http:x"), "unexpected href: {href}");
+        } else if shape == 2 {
+            // `tel:a` is normalized as a local page category link in Wikidot PHP.
+            prop_assert_eq!(href, "/tel:a");
+        } else {
+            prop_assert_eq!(href, percent_encode_non_ascii(&raw_target));
+            if fragment {
+                prop_assert_eq!(text, format!("{scheme}:{separator}{host}{unicode}"));
+            }
         }
     }
 }

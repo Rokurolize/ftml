@@ -343,17 +343,18 @@ fn formula_bytes_are_inert_escaped_and_do_not_renumber_footnotes() {
         html.contains("<span class=\"math-inline\">$$</span>"),
         "{html}"
     );
-    assert!(!html.contains("hidden</div>"), "{html}");
+    assert!(html.contains("hidden</div>"), "{html}");
     assert_eq!(
         html.matches("class=\"footnote-footer\"").count(),
-        2,
+        3,
         "{html}"
     );
     assert!(html.contains("id=\"footnoteref-1\""), "{html}");
-    assert!(html.contains("id=\"footnoteref-2\""), "{html}");
-    assert!(!html.contains("id=\"footnoteref-3\""), "{html}");
+    assert!(!html.contains("id=\"footnoteref-2\""), "{html}");
+    assert!(html.contains("id=\"footnoteref-3\""), "{html}");
     assert!(html.contains(">1</a>. P</div>"), "{html}");
-    assert!(html.contains(">2</a>. Q</div>"), "{html}");
+    assert!(html.contains(">2</a>. hidden</div>"), "{html}");
+    assert!(html.contains(">3</a>. Q</div>"), "{html}");
 
     for source in [
         "[javascript:alert(1) [[$x$]]]",

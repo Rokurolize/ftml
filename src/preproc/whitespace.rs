@@ -3474,7 +3474,10 @@ fn wikidot_continued_div_opener(text: &str) -> bool {
     let line = text.split_once('\n').map_or(text, |(line, _)| line);
     let marker = line.trim_matches([' ', '\t']);
     WIKIDOT_CONTINUED_DIV_OPENER.is_match(marker)
-        && !marker[2..marker.len() - 2].contains("]]")
+        && marker
+            .strip_prefix("[[")
+            .and_then(|s| s.strip_suffix("]]"))
+            .is_some_and(|inner| !inner.contains("]]"))
 }
 
 fn wikidot_continued_div_has_close(text: &str) -> bool {

@@ -26,8 +26,8 @@ use crate::parsing::collect::{
 use crate::parsing::parser::RowSuffixCut;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::tree::{
-    Alignment, AttributeMap, Container, ContainerType, PartialElement, Table, TableCell,
-    TableRow, TableType, WikidotBlockShell,
+    Alignment, AttributeMap, ClearFloat, Container, ContainerType, PartialElement, Table,
+    TableCell, TableRow, TableType, WikidotBlockShell,
 };
 use regex::Regex;
 use std::borrow::Cow;
@@ -680,6 +680,12 @@ fn wikidot_blockquote_table_scored_inline_swallow(
     Some((last_swallow_end, unclosed_levels))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WikidotPipeAnchorVoid {
+    Hr,
+    ClearFloat(ClearFloat),
+}
+
 enum WikidotPipeAnchorSwallow {
     SkipTo {
         resume_byte: usize,
@@ -688,7 +694,307 @@ enum WikidotPipeAnchorSwallow {
     StripBlockquote {
         bq_start: usize,
         bq_end: usize,
+        resume_byte: usize,
+        trailing_text: Option<(usize, usize)>,
     },
+    RejectTableEof,
+    EmbedAnchorsAndJoinPipeRow {
+        anchor_starts: Vec<usize>,
+        next_pipe_start: usize,
+    },
+    SwallowHeadingEmitVoid {
+        void_kind: WikidotPipeAnchorVoid,
+        resume_byte: usize,
+        trailing_text: Option<(usize, usize)>,
+    },
+}
+
+fn wikidot_parse_clear_float_line(line: &str) -> Option<ClearFloat> {
+    let trimmed = line.trim_matches([' ', '\t', '\r']);
+    if trimmed.len() < 4 {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let (body, cf) = match bytes.last().copied() {
+        Some(b'<') => (&bytes[..bytes.len() - 1], ClearFloat::Left),
+        Some(b'>') => (&bytes[..bytes.len() - 1], ClearFloat::Right),
+        _ => (bytes, ClearFloat::Both),
+    };
+    if body.len() >= 4 && body.iter().all(|&b| b == b'~') {
+        Some(cf)
+    } else {
+        None
+    }
+}
+
+fn wikidot_is_hr_line(line: &str) -> bool {
+    let trimmed = line.trim_matches([' ', '\t', '\r']);
+    trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
+}
+
+fn wikidot_is_heading_line(line: &str) -> bool {
+    let trimmed = line.trim_end_matches('\r');
+    let bytes = trimmed.as_bytes();
+    let mut plus = 0usize;
+    while plus < bytes.len() && bytes[plus] == b'+' {
+        plus += 1;
+    }
+    if !(1..=6).contains(&plus) {
+        return false;
+    }
+    let mut idx = plus;
+    if bytes.get(idx) == Some(&b'*') {
+        idx += 1;
+    }
+    matches!(bytes.get(idx), Some(b' ' | b'\t'))
+        && !trimmed[idx..].trim_matches([' ', '\t']).is_empty()
+}
+
+fn wikidot_is_blockquote_line(line: &str) -> bool {
+    let trimmed = line.trim_end_matches('\r');
+    trimmed == ">" || trimmed.starts_with("> ") || trimmed.starts_with(">\t")
+}
+
+#[inline(never)]
+fn wikidot_pipe_table_scored_anchor_block_chain(
+    source: &str,
+    first_anchor_start: usize,
+) -> Option<WikidotPipeAnchorSwallow> {
+    let mut pos = first_anchor_start;
+    let mut anchor_starts: Vec<usize> = Vec::new();
+    let mut heading_void_end: Option<(WikidotPipeAnchorVoid, usize)> = None;
+
+    loop {
+        let rest = source.get(pos..)?;
+        let bytes = rest.as_bytes();
+        let after_open = if bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"[[*a_")
+        {
+            5
+        } else if bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(b"[[a_") {
+            4
+        } else {
+            break;
+        };
+        if !matches!(bytes.get(after_open), Some(b']' | b' ' | b'\t')) {
+            break;
+        }
+        let line_len = rest.find('\n').unwrap_or(rest.len());
+        let line = &rest[..line_len];
+        let head_close_rel = line[after_open..].find("]]")?;
+        let head_end = pos + after_open + head_close_rel + 2;
+        let line_end = pos + line_len;
+        if !source
+            .get(head_end..line_end)
+            .is_some_and(|t| t.trim_matches([' ', '\t', '\r']).is_empty())
+        {
+            return None;
+        }
+        let closer_byte = wikidot_flat_scope_closer_byte(source, pos, b"a")?;
+        if closer_byte <= line_end {
+            return None;
+        }
+        let after_close = closer_byte + "[[/a]]".len();
+        let close_rest = source.get(after_close..).unwrap_or("");
+        let close_line_len = close_rest.find('\n').unwrap_or(close_rest.len());
+        if !close_rest[..close_line_len]
+            .trim_matches([' ', '\t', '\r'])
+            .is_empty()
+        {
+            return None;
+        }
+        let body_start = line_end + 1;
+        if body_start > closer_byte {
+            return None;
+        }
+        let body_slice = &source[body_start..closer_byte];
+        let body_raw = body_slice.strip_suffix('\n').unwrap_or(body_slice);
+        let body_raw = body_raw.strip_suffix('\r').unwrap_or(body_raw);
+        if body_raw.is_empty() {
+            return None;
+        }
+        let body_lines: Vec<&str> = body_raw
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r'))
+            .collect();
+        if body_lines.iter().any(|l| l.trim().is_empty()) {
+            return None;
+        }
+
+        if body_lines.len() == 1 {
+            let b0 = body_lines[0];
+            if anchor_starts.is_empty() && wikidot_is_blockquote_line(b0) {
+                let bq_start = body_start;
+                let bq_end = closer_byte;
+                let tail = source.get(after_close..).unwrap_or("");
+                let mut idx = 0usize;
+                let tbytes = tail.as_bytes();
+                while idx < tbytes.len() && matches!(tbytes[idx], b' ' | b'\t' | b'\r') {
+                    idx += 1;
+                }
+                let mut nls = 0usize;
+                while nls < 2 && idx < tbytes.len() && tbytes[idx] == b'\n' {
+                    idx += 1;
+                    nls += 1;
+                    if idx < tbytes.len() && tbytes[idx] == b'\r' {
+                        idx += 1;
+                    }
+                }
+                let next_start = after_close + idx;
+                if nls >= 2 && next_start < source.len() {
+                    let next_rest = &source[next_start..];
+                    let next_len = next_rest.find('\n').unwrap_or(next_rest.len());
+                    let next_end = next_start + next_len;
+                    let mut after_next = next_end;
+                    while after_next < source.len()
+                        && matches!(source.as_bytes()[after_next], b'\r' | b'\n')
+                    {
+                        after_next += 1;
+                    }
+                    return Some(WikidotPipeAnchorSwallow::StripBlockquote {
+                        bq_start,
+                        bq_end,
+                        resume_byte: after_next,
+                        trailing_text: Some((next_start, next_end)),
+                    });
+                }
+                return Some(WikidotPipeAnchorSwallow::StripBlockquote {
+                    bq_start,
+                    bq_end,
+                    resume_byte: after_close + close_line_len,
+                    trailing_text: None,
+                });
+            }
+            let is_single_block = wikidot_is_heading_line(b0)
+                || wikidot_is_hr_line(b0)
+                || wikidot_parse_clear_float_line(b0).is_some();
+            if !is_single_block {
+                return None;
+            }
+            anchor_starts.push(pos);
+            let close_line_end = after_close + close_line_len;
+            if close_line_end >= source.len() {
+                pos = close_line_end;
+                break;
+            }
+            let next_pos = close_line_end + 1;
+            let next_rest = source.get(next_pos..).unwrap_or("");
+            let nbytes = next_rest.as_bytes();
+            let has_next_anchor = (nbytes.len() >= 5
+                && nbytes[..5].eq_ignore_ascii_case(b"[[*a_")
+                && matches!(nbytes.get(5), Some(b']' | b' ' | b'\t')))
+                || (nbytes.len() >= 4
+                    && nbytes[..4].eq_ignore_ascii_case(b"[[a_")
+                    && matches!(nbytes.get(4), Some(b']' | b' ' | b'\t')));
+            if has_next_anchor {
+                pos = next_pos;
+                continue;
+            }
+            pos = after_close;
+            break;
+        } else if body_lines.len() == 2 && wikidot_is_heading_line(body_lines[0]) {
+            let void_kind = if wikidot_is_hr_line(body_lines[1]) {
+                WikidotPipeAnchorVoid::Hr
+            } else {
+                let cf = wikidot_parse_clear_float_line(body_lines[1])?;
+                WikidotPipeAnchorVoid::ClearFloat(cf)
+            };
+            heading_void_end = Some((void_kind, after_close));
+            break;
+        } else {
+            return None;
+        }
+    }
+
+    if let Some((void_kind, after_close)) = heading_void_end {
+        let tail = source.get(after_close..).unwrap_or("");
+        let mut idx = 0usize;
+        let tbytes = tail.as_bytes();
+        while idx < tbytes.len() && matches!(tbytes[idx], b' ' | b'\t' | b'\r') {
+            idx += 1;
+        }
+        let mut nls = 0usize;
+        while nls < 2 && idx < tbytes.len() && tbytes[idx] == b'\n' {
+            idx += 1;
+            nls += 1;
+            if idx < tbytes.len() && tbytes[idx] == b'\r' {
+                idx += 1;
+            }
+        }
+        let next_start = after_close + idx;
+        if next_start >= source.len() || source[next_start..].trim().is_empty() {
+            return Some(WikidotPipeAnchorSwallow::SwallowHeadingEmitVoid {
+                void_kind,
+                resume_byte: source.len(),
+                trailing_text: None,
+            });
+        }
+        let next_rest = &source[next_start..];
+        let next_len = next_rest.find('\n').unwrap_or(next_rest.len());
+        let next_end = next_start + next_len;
+        let mut after_next = next_end;
+        while after_next < source.len()
+            && matches!(source.as_bytes()[after_next], b'\r' | b'\n')
+        {
+            after_next += 1;
+        }
+        let is_pipe_line = next_rest.starts_with("||");
+        if (nls == 1 && is_pipe_line) || nls >= 2 {
+            return Some(WikidotPipeAnchorSwallow::SwallowHeadingEmitVoid {
+                void_kind,
+                resume_byte: after_next,
+                trailing_text: Some((next_start, next_end)),
+            });
+        }
+        return Some(WikidotPipeAnchorSwallow::SwallowHeadingEmitVoid {
+            void_kind,
+            resume_byte: next_start,
+            trailing_text: None,
+        });
+    }
+
+    if anchor_starts.is_empty() {
+        return None;
+    }
+
+    let tail = source.get(pos..).unwrap_or("");
+    let mut idx = 0usize;
+    let tbytes = tail.as_bytes();
+    while idx < tbytes.len() && matches!(tbytes[idx], b' ' | b'\t' | b'\r') {
+        idx += 1;
+    }
+    let mut nls = 0usize;
+    while nls < 2 && idx < tbytes.len() && tbytes[idx] == b'\n' {
+        idx += 1;
+        nls += 1;
+        if idx < tbytes.len() && tbytes[idx] == b'\r' {
+            idx += 1;
+        }
+    }
+    let next_start = pos + idx;
+    if next_start >= source.len() || source[next_start..].trim().is_empty() {
+        return Some(WikidotPipeAnchorSwallow::RejectTableEof);
+    }
+    let next_rest = &source[next_start..];
+    if nls == 1 && next_rest.starts_with("||") {
+        return Some(WikidotPipeAnchorSwallow::EmbedAnchorsAndJoinPipeRow {
+            anchor_starts,
+            next_pipe_start: next_start,
+        });
+    }
+    if nls >= 2 {
+        let next_len = next_rest.find('\n').unwrap_or(next_rest.len());
+        let mut after_next = next_start + next_len;
+        while after_next < source.len()
+            && matches!(source.as_bytes()[after_next], b'\r' | b'\n')
+        {
+            after_next += 1;
+        }
+        return Some(WikidotPipeAnchorSwallow::SkipTo {
+            resume_byte: after_next,
+            cut_closer: None,
+        });
+    }
+    None
 }
 
 #[inline(never)]
@@ -723,6 +1029,11 @@ fn wikidot_pipe_table_scored_anchor_swallow(
     };
     if !matches!(bytes.get(after_open), Some(b']' | b' ' | b'\t')) {
         return None;
+    }
+    if let Some(chain_action) =
+        wikidot_pipe_table_scored_anchor_block_chain(source, anchor_start)
+    {
+        return Some(chain_action);
     }
     let line_len = rest.find('\n').unwrap_or(rest.len());
     let line = &rest[..line_len];
@@ -810,6 +1121,8 @@ fn wikidot_pipe_table_scored_anchor_swallow(
                 return Some(WikidotPipeAnchorSwallow::StripBlockquote {
                     bq_start: next_start,
                     bq_end: cur,
+                    resume_byte: cur,
+                    trailing_text: None,
                 });
             }
             let next_len = next_rest.find('\n').unwrap_or(next_rest.len());
@@ -2693,7 +3006,7 @@ fn try_consume_fn<'r, 't>(
     };
     let mut success = try_consume_inner(parser)?;
     if matches!(success.item, Elements::Single(Element::Table(_))) {
-        if let Some(saved) = saved_for_scored_list {
+        if let Some(ref saved) = saved_for_scored_list {
             let mut current_table_start = table_start;
             let mut joined_any = false;
             loop {
@@ -2709,7 +3022,7 @@ fn try_consume_fn<'r, 't>(
                 match action {
                     WikidotPipeScoredListAction::RejectTableEof => {
                         if !joined_any {
-                            parser.update(&saved);
+                            parser.update(saved);
                             return Err(parser.make_err(ParseErrorKind::RuleFailed));
                         }
                         break;
@@ -2892,14 +3205,18 @@ fn try_consume_fn<'r, 't>(
                     }
                     cut_closer.map(|c| (resume_byte, c))
                 }
-                WikidotPipeAnchorSwallow::StripBlockquote { bq_start, bq_end } => {
-                    let bq_para = wikidot_build_stripped_bq_paragraph(
-                        parser.full_text().inner(),
-                        bq_start,
-                        bq_end,
-                    );
+                WikidotPipeAnchorSwallow::StripBlockquote {
+                    bq_start,
+                    bq_end,
+                    resume_byte,
+                    trailing_text,
+                } => {
+                    let full = parser.full_text().inner();
+                    let bq_para =
+                        wikidot_build_stripped_bq_paragraph(full, bq_start, bq_end);
+                    let trailing_str = trailing_text.and_then(|(s, e)| full.get(s..e));
                     while parser.current().token != Token::InputEnd
-                        && parser.current().span.start < bq_end
+                        && parser.current().span.start < resume_byte
                     {
                         parser.step()?;
                     }
@@ -2911,6 +3228,147 @@ fn try_consume_fn<'r, 't>(
                     };
                     if let Some(para) = bq_para {
                         combined.push(para);
+                    }
+                    if let Some(txt) = trailing_str {
+                        combined.push(Element::Text(Cow::Borrowed(txt)));
+                    }
+                    success = crate::parsing::ParseSuccess::new(
+                        Elements::Multiple(combined),
+                        errors,
+                        flag,
+                    );
+                    None
+                }
+                WikidotPipeAnchorSwallow::RejectTableEof => {
+                    if let Some(ref saved) = saved_for_scored_list {
+                        parser.update(saved);
+                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    }
+                    None
+                }
+                WikidotPipeAnchorSwallow::EmbedAnchorsAndJoinPipeRow {
+                    anchor_starts,
+                    next_pipe_start,
+                } => {
+                    let mut sub = parser.clone();
+                    let mut cell_elements: Vec<Element<'t>> = Vec::new();
+                    let mut cell_errors: Vec<ParseError> = Vec::new();
+                    let mut all_ok = true;
+                    for anchor_start in anchor_starts {
+                        while sub.current().token != Token::InputEnd
+                            && sub.current().span.start < anchor_start
+                        {
+                            sub.step()?;
+                        }
+                        if let Ok(anchor_success) =
+                            super::block::RULE_BLOCK.try_consume(&mut sub)
+                        {
+                            let (anchor_item, anchor_errors, _) = anchor_success.into();
+                            cell_errors.extend(anchor_errors);
+                            match anchor_item {
+                                Elements::None => {}
+                                Elements::Single(el) => cell_elements.push(el),
+                                Elements::Multiple(mut els) => {
+                                    // Inside a joined pipe-table cell, a scored anchor wrapping a
+                                    // heading already places the anchor inside the heading; drop
+                                    // the redundant empty leading `<a></a>` before `Element::Header`.
+                                    if let Some(hdr_idx) = els.iter().position(|e| {
+                                        matches!(
+                                            e,
+                                            Element::Container(c)
+                                                if matches!(c.ctype(), ContainerType::Header(_))
+                                        )
+                                    }) && els[..hdr_idx].iter().all(|e| {
+                                        matches!(
+                                            e,
+                                            Element::LineBreak
+                                                | Element::LineBreaks(_)
+                                                | Element::Delayed(_)
+                                        ) || matches!(e, Element::Text(t) if t.trim().is_empty())
+                                            || matches!(
+                                                e,
+                                                Element::Anchor { elements, .. } if elements.is_empty()
+                                            )
+                                    }) {
+                                        els.drain(..hdr_idx);
+                                    }
+                                    cell_elements.extend(els);
+                                }
+                            }
+                        } else {
+                            all_ok = false;
+                            break;
+                        }
+                    }
+                    if all_ok {
+                        while sub.current().token != Token::InputEnd
+                            && sub.current().span.start < next_pipe_start
+                        {
+                            sub.step()?;
+                        }
+                        if let Ok(next_table_success) =
+                            try_consume_inner_with(&mut sub, true)
+                        {
+                            let (mut table_item, mut errors, flag) = success.into();
+                            let (next_item, next_errors, _) = next_table_success.into();
+                            errors.extend(cell_errors);
+                            errors.extend(next_errors);
+                            if let Elements::Single(Element::Table(ref mut table)) =
+                                table_item
+                                && let Elements::Single(Element::Table(mut next_table)) =
+                                    next_item
+                                && let Some(last_row) = table.rows.last_mut()
+                                && !next_table.rows.is_empty()
+                            {
+                                last_row.cells.push(TableCell {
+                                    elements: cell_elements,
+                                    attributes: AttributeMap::new(),
+                                    header: false,
+                                    align: None,
+                                    column_span: NonZeroU32::new(1).unwrap(),
+                                });
+                                let mut next_rows = next_table.rows.drain(..);
+                                if let Some(first_next_row) = next_rows.next() {
+                                    last_row.cells.extend(first_next_row.cells);
+                                }
+                                table.rows.extend(next_rows);
+                                parser.update(&sub);
+                            }
+                            success = crate::parsing::ParseSuccess::new(
+                                table_item, errors, flag,
+                            );
+                        }
+                    }
+                    None
+                }
+                WikidotPipeAnchorSwallow::SwallowHeadingEmitVoid {
+                    void_kind,
+                    resume_byte,
+                    trailing_text,
+                } => {
+                    let full = parser.full_text().inner();
+                    let trailing_str = trailing_text.and_then(|(s, e)| full.get(s..e));
+                    while parser.current().token != Token::InputEnd
+                        && parser.current().span.start < resume_byte
+                    {
+                        parser.step()?;
+                    }
+                    let (table_item, errors, flag) = success.into();
+                    let mut combined = match table_item {
+                        Elements::None => Vec::new(),
+                        Elements::Single(el) => vec![el],
+                        Elements::Multiple(els) => els,
+                    };
+                    match void_kind {
+                        WikidotPipeAnchorVoid::Hr => {
+                            combined.push(Element::HorizontalRule)
+                        }
+                        WikidotPipeAnchorVoid::ClearFloat(cf) => {
+                            combined.push(Element::ClearFloat(cf));
+                        }
+                    }
+                    if let Some(txt) = trailing_str {
+                        combined.push(Element::Text(Cow::Borrowed(txt)));
                     }
                     success = crate::parsing::ParseSuccess::new(
                         Elements::Multiple(combined),
@@ -5289,6 +5747,93 @@ mod tests {
         assert_eq!(
             render("|| a || b ||\n\n[[ul_]][[li]]p\n\n|| c || d ||\n\nq[[/li]][[/ul]]"),
             "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>\nq"
+        );
+    }
+
+    #[test]
+    fn wikidot_pipe_table_scored_anchor_block_chain_interactions() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut text = source.to_owned();
+            crate::preprocess_for_layout(&mut text, settings.layout);
+            let tokenization = crate::tokenize(&text);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // Scored anchor wrapping blockquote followed by blank line + plain text
+        assert_eq!(
+            render(
+                "|| a || b ||\n[[a_ href=\"https://example.com\"]]\n> quoted\n[[/a]]\n\nend"
+            ),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>quoted</p>\nend"
+        );
+
+        // Single-block void/heading scored anchor at EOF rejects pipe table
+        let eof_hr =
+            render("|| a || b ||\n[[a_ href=\"https://example.com\"]]\n----\n[[/a]]");
+        assert!(
+            eof_hr.starts_with("|| a || b ||<a href=\"https://example.com\"></a>")
+                && eof_hr.contains("<hr"),
+            "unexpected EOF hr output: {eof_hr}"
+        );
+        let eof_hd = render(
+            "|| a || b ||\n[[a_ href=\"https://example.com\"]]\n++ Subhead\n[[/a]]",
+        );
+        assert!(
+            eof_hd.starts_with("|| a || b || <a href=\"https://example.com\"></a>")
+                && eof_hd.contains("Subhead</span></a></h2>"),
+            "unexpected EOF heading output: {eof_hd}"
+        );
+
+        // Single-block scored anchor chain followed by next pipe row embeds into joined cell
+        let join_hd = render(
+            "|| a || b ||\n[[a_ href=\"https://example.com\"]]\n++ Subhead\n[[/a]]\n|| c || d ||",
+        );
+        assert!(
+            join_hd.contains("<td><h2")
+                && !join_hd.contains("<td><a href=\"https://example.com\"></a><h2")
+                && join_hd.contains("<td>c</td>"),
+            "unexpected joined heading cell output: {join_hd}"
+        );
+        let join_chain = render(
+            "|| a || b ||\n[[a_ href=\"https://example.com/1\"]]\n----\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n++ H2\n[[/a]]\n|| c || d ||",
+        );
+        assert!(
+            join_chain.contains("<td><a href=\"https://example.com/1\"></a><hr")
+                && join_chain.contains("<h2")
+                && join_chain.contains("<td>c</td>"),
+            "unexpected joined chain output: {join_chain}"
+        );
+
+        // Heading + void block inside scored anchor swallows heading and emits void + bare tail
+        let hd_void_tail = render(
+            "|| a || b ||\n[[a_ href=\"https://example.com\"]]\n++ H2\n----\n[[/a]]\n\nend",
+        );
+        assert!(
+            hd_void_tail.contains("</table><hr")
+                && hd_void_tail.ends_with("end")
+                && !hd_void_tail.contains("<h2"),
+            "unexpected heading+void tail output: {hd_void_tail}"
+        );
+        let hd_void_pipe = render(
+            "|| a || b ||\n[[a_ href=\"https://example.com\"]]\n++ H2\n~~~~\n[[/a]]\n|| c || d ||",
+        );
+        assert!(
+            hd_void_pipe.contains("clear:both")
+                && hd_void_pipe.ends_with("|| c || d ||")
+                && !hd_void_pipe.contains("<h2"),
+            "unexpected heading+void pipe output: {hd_void_pipe}"
+        );
+
+        // Multi-anchor single-block chain followed by blank line + plain text swallows chain & tail
+        assert_eq!(
+            render(
+                "|| a || b ||\n[[a_ href=\"https://example.com/1\"]]\n++ H1\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n++ H2\n[[/a]]\n\nend"
+            ),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>"
         );
     }
 }

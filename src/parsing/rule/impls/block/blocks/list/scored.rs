@@ -264,7 +264,6 @@ pub(super) fn wrap_wikidot_malformed_scored_items(
     }
 }
 
-#[inline(never)]
 pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
     items: &mut [ListItem<'t>],
     list_source: &str,
@@ -488,7 +487,6 @@ pub(super) fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
     }
 }
 
-#[inline(never)]
 pub(super) fn wikidot_after_scored_close_is_divalign_or_blank_list(after: &str) -> bool {
     let trimmed = after.trim_start_matches([' ', '\t']);
     let Some(after_first_nl) = trimmed

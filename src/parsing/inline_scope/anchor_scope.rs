@@ -661,7 +661,7 @@ pub(super) fn wikidot_inline_closes_anchor(element: &Element<'_>) -> bool {
         | Element::StandaloneButton(_)
         | Element::FileLink { .. }
         | Element::BibliographyCite { .. } => true,
-        Element::Image { link, .. } => link.is_some(),
+        Element::Image(image) => image.link.is_some(),
         _ => false,
     }
 }

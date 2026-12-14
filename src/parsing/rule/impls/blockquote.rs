@@ -2056,10 +2056,7 @@ fn try_consume_fn<'r, 't>(
                     .iter()
                     .rev()
                     .find(|element| **element != Element::LineBreak),
-                Some(Element::Image {
-                    alignment: Some(_),
-                    ..
-                })
+                Some(Element::Image(image)) if image.alignment.is_some()
             )
         {
             keep_line_break = false;
@@ -5062,7 +5059,6 @@ fn wikidot_row_starts_with_scored_anchor(elements: &[Element<'_>]) -> bool {
 // live Wikidot collapses the break onto the blockquote opener so `List` swallows
 // `<blockquote>` and libtidy prunes it, leaving `<p>...</p>` outside the list.
 
-#[inline(never)]
 fn split_wikidot_unquoted_scored_anchor_void_block<'t>(
     elements: &mut Vec<Element<'t>>,
     escaped_elements: &mut Vec<Element<'t>>,
@@ -5405,7 +5401,7 @@ fn quote_row_opens_block(elements: &[Element<'_>]) -> bool {
         | Element::Style(_)
         | Element::HorizontalRule
         | Element::ContentSeparator => true,
-        Element::Include { paragraph_safe, .. } => !*paragraph_safe,
+        Element::Include(include) => !include.paragraph_safe,
         Element::Partial(partial) => matches!(
             partial,
             PartialElement::WikidotBlockOpen(_) | PartialElement::WikidotBlockClose(_)

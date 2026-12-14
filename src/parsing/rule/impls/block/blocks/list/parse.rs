@@ -20,7 +20,6 @@
 
 use super::*;
 
-#[inline(never)]
 pub(super) fn restore_wikidot_li_underscore_break_before_heading(
     elements: &mut Vec<Element<'_>>,
     source: &str,
@@ -3655,12 +3654,13 @@ pub(super) fn wikidot_li_element_has_formed_flat_container(
                     .iter()
                     .any(wikidot_li_element_has_formed_flat_container)
         }
-        Element::Collapsible { elements, .. } => elements
+        Element::Collapsible(collapsible) => collapsible
+            .elements
             .iter()
             .any(wikidot_li_element_has_formed_flat_container),
         // Note/collapsible formations land as wikidot block frames at this
         // stage (note-x-between, coll-x-between probes).
-        Element::WikidotBlockFrame { .. } => true,
+        Element::WikidotBlockFrame(_) => true,
         Element::List { items, .. } => items.iter().any(|item| match item {
             ListItem::Elements { elements, .. } => elements
                 .iter()
@@ -4232,7 +4232,6 @@ pub(super) fn wikidot_nested_list_body_has_blank_li(body: &str) -> bool {
     false
 }
 
-#[inline(never)]
 pub(super) fn wikidot_top_level_li_leading_nl_flags(source: &str) -> Vec<bool> {
     let bytes = source.as_bytes();
     let mut flags = Vec::new();
@@ -4276,7 +4275,6 @@ pub(super) fn wikidot_top_level_li_leading_nl_flags(source: &str) -> Vec<bool> {
     flags
 }
 
-#[inline(never)]
 pub(super) fn wikidot_li_has_simple_table_before_last_para(
     elements: &[Element<'_>],
 ) -> bool {

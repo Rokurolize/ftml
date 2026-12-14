@@ -454,7 +454,6 @@ fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
 
 pub(super) type CrossedSiblingLiOutcome<'t> = (Vec<Element<'t>>, Vec<ParseError>);
 
-#[inline(never)]
 pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     block_name: &'static str,

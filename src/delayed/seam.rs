@@ -140,14 +140,17 @@ where
                 rewrite_elements(&mut item.value_elements, apply_typography, classify)?;
             }
         }
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => {
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
             rewrite_elements(elements, apply_typography, classify)?;
         }
-        Element::WikidotBlockFrame { children, .. } => {
-            rewrite_elements(children, apply_typography, classify)?;
+        Element::Collapsible(collapsible) => {
+            rewrite_elements(&mut collapsible.elements, apply_typography, classify)?;
+        }
+        Element::Include(include) => {
+            rewrite_elements(&mut include.elements, apply_typography, classify)?;
+        }
+        Element::WikidotBlockFrame(frame) => {
+            rewrite_elements(&mut frame.children, apply_typography, classify)?;
         }
         Element::Partial(partial) => match partial {
             PartialElement::ListItem(ListItem::Elements { elements, .. }) => {

@@ -2429,13 +2429,17 @@ fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
                 }
             }
             crate::tree::Element::Anchor { elements, .. }
-            | crate::tree::Element::Collapsible { elements, .. }
-            | crate::tree::Element::Color { elements, .. }
-            | crate::tree::Element::Include { elements, .. } => {
+            | crate::tree::Element::Color { elements, .. } => {
                 strip_typography_boundaries(elements)
             }
-            crate::tree::Element::WikidotBlockFrame { children, .. } => {
-                strip_typography_boundaries(children)
+            crate::tree::Element::Collapsible(collapsible) => {
+                strip_typography_boundaries(&mut collapsible.elements)
+            }
+            crate::tree::Element::Include(include) => {
+                strip_typography_boundaries(&mut include.elements)
+            }
+            crate::tree::Element::WikidotBlockFrame(frame) => {
+                strip_typography_boundaries(&mut frame.children)
             }
             crate::tree::Element::DefinitionList(items) => {
                 for item in items {

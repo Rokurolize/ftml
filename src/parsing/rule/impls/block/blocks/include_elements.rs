@@ -80,12 +80,12 @@ fn parse_fn<'r, 't>(
 
     let variables: crate::tree::VariableMap<'t> =
         variables.to_hash_map().into_iter().collect();
-    let element = Element::Include {
+    let element = Element::Include(Box::new(crate::tree::IncludeElement {
         paragraph_safe,
         variables,
         location: page_ref,
         elements,
-    };
+    }));
 
     ok!(element, errors)
 }
@@ -174,12 +174,12 @@ mod tests {
     fn included_footnote_references_are_offset_after_outer_footnotes() {
         let mut elements = vec![
             Element::Footnote(1.into()),
-            Element::Include {
+            Element::Include(Box::new(crate::tree::IncludeElement {
                 paragraph_safe: true,
                 variables: Default::default(),
                 location: PageRef::new(None::<String>, "nested"),
                 elements: vec![Element::Footnote(2.into())],
-            },
+            })),
         ];
         let mut footnotes = vec![vec![Element::Footnote(1.into())]];
 
@@ -188,11 +188,11 @@ mod tests {
         assert!(
             matches!(elements[0], Element::Footnote(reference) if reference.index == 4)
         );
-        let Element::Include { elements, .. } = &elements[1] else {
+        let Element::Include(include) = &elements[1] else {
             panic!("expected nested include: {elements:#?}");
         };
         assert!(
-            matches!(elements[0], Element::Footnote(reference) if reference.index == 5)
+            matches!(include.elements[0], Element::Footnote(reference) if reference.index == 5)
         );
         assert!(
             matches!(footnotes[0][0], Element::Footnote(reference) if reference.index == 4)

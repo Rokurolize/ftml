@@ -1332,17 +1332,18 @@ fn repair_wikidot_crossed_div_collapsible_whitespace<'t>(
 ) {
     for element in elements.iter_mut() {
         match element {
-            Element::Collapsible {
-                elements: children,
-                attributes,
-                ..
-            } => {
-                repair_wikidot_crossed_div_collapsible_whitespace(children);
-                if attributes
+            Element::Collapsible(collapsible) => {
+                repair_wikidot_crossed_div_collapsible_whitespace(
+                    &mut collapsible.elements,
+                );
+                if collapsible
+                    .attributes
                     .remove(crate::tree::WIKIDOT_COLLAPSIBLE_CROSSED_DIV_MARKER)
                     .is_some()
                 {
-                    children.push(Element::Text(Cow::Borrowed("\n\n")));
+                    collapsible
+                        .elements
+                        .push(Element::Text(Cow::Borrowed("\n\n")));
                 }
             }
             _ => visit_children_mut(element, &mut |children| {
@@ -1478,9 +1479,9 @@ fn scan_element_features(element: &Element<'_>, features: &mut u32) {
     }
     match element {
         Element::LiteralText(_) => *features |= TREE_FEAT_LITERAL_TEXT,
-        Element::Collapsible { elements, .. } => {
+        Element::Collapsible(collapsible) => {
             *features |= TREE_FEAT_COLLAPSIBLE;
-            scan_slice_features(elements, features);
+            scan_slice_features(&collapsible.elements, features);
         }
         Element::Container(container) => {
             match container.ctype() {
@@ -1503,11 +1504,12 @@ fn scan_element_features(element: &Element<'_>, features: &mut u32) {
                 scan_slice_features(item.elements(), features);
             }
         }
-        Element::Anchor { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => scan_slice_features(elements, features),
-        Element::WikidotBlockFrame { children, .. } => {
-            scan_slice_features(children, features);
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            scan_slice_features(elements, features)
+        }
+        Element::Include(include) => scan_slice_features(&include.elements, features),
+        Element::WikidotBlockFrame(frame) => {
+            scan_slice_features(&frame.children, features);
         }
         Element::List {
             items,
@@ -2886,13 +2888,14 @@ fn element_has_visible_content(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             container.elements().iter().any(element_has_visible_content)
         }
-        Element::Color { elements, .. }
-        | Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. } => {
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
             elements.iter().any(element_has_visible_content)
         }
-        Element::WikidotBlockFrame { children, .. } => {
-            children.iter().any(element_has_visible_content)
+        Element::Collapsible(collapsible) => {
+            collapsible.elements.iter().any(element_has_visible_content)
+        }
+        Element::WikidotBlockFrame(frame) => {
+            frame.children.iter().any(element_has_visible_content)
         }
         Element::List { items, .. } => items.iter().any(|item| match item {
             ListItem::Elements { elements, .. } => {
@@ -4170,13 +4173,13 @@ fn lower_root_sequence<'t>(
                             .get()
                             .contains_key(WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER)
             )
-            && let Element::Collapsible { elements, .. } = &mut element
+            && let Element::Collapsible(collapsible) = &mut element
             && !matches!(
-                elements.first(),
+                collapsible.elements.first(),
                 Some(Element::LineBreak | Element::LineBreaks(_))
             )
         {
-            elements.insert(
+            collapsible.elements.insert(
                 0,
                 Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
             );
@@ -4212,14 +4215,13 @@ fn lower_root_sequence<'t>(
         }
         let is_bottom_hide_link = matches!(
             &element,
-            Element::WikidotBlockFrame {
-                attributes,
-                collapsible_link: Some(_),
-                ..
-            } if attributes
-                .get()
-                .get("class")
-                .is_some_and(|c| c.as_ref() == "collapsible-block-unfolded-link")
+            Element::WikidotBlockFrame(frame)
+                if frame.collapsible_link.is_some()
+                    && frame
+                        .attributes
+                        .get()
+                        .get("class")
+                        .is_some_and(|c| c.as_ref() == "collapsible-block-unfolded-link")
         );
         let is_bare_span_close_after_explicit_list = matches!(
             &element,
@@ -6132,12 +6134,9 @@ fn lower_sequence<'t>(
             }
         }
         if active.has_active_scope()
-            && let Element::Collapsible {
-                wikidot_label_spans,
-                ..
-            } = &mut element
+            && let Element::Collapsible(collapsible) = &mut element
         {
-            *wikidot_label_spans = active.wikidot_collapsible_label_spans();
+            collapsible.wikidot_label_spans = active.wikidot_collapsible_label_spans();
         }
         if active.has_active_scope()
             && let Element::FootnoteBlock {
@@ -7420,13 +7419,11 @@ fn lower_sequence<'t>(
                         ) {
                             active.sync_chain_to_istack();
                         }
-                        if let Element::Collapsible {
-                            wikidot_block_open_elements,
-                            ..
-                        } = &mut element
+                        if let Element::Collapsible(collapsible) = &mut element
                             && active.has_anchor_scope()
                         {
-                            *wikidot_block_open_elements = active.nested_empty_copies();
+                            collapsible.wikidot_block_open_elements =
+                                active.nested_empty_copies();
                             if let Some(position) = active.anchor_position() {
                                 active.kill_from(position);
                             }
@@ -7440,13 +7437,11 @@ fn lower_sequence<'t>(
                                 active.kill_from(position);
                             }
                         }
-                        if let Element::Math {
-                            wikidot_block_open_elements,
-                            ..
-                        } = &mut element
+                        if let Element::Math(math) = &mut element
                             && active.has_anchor_scope()
                         {
-                            *wikidot_block_open_elements = active.nested_empty_copies();
+                            math.wikidot_block_open_elements =
+                                active.nested_empty_copies();
                             if let Some(position) = active.anchor_position() {
                                 active.kill_from(position);
                             }
@@ -7533,10 +7528,8 @@ fn lower_sequence<'t>(
                     }
                     active.pend_all();
                 }
-                if let Element::WikidotBlockFrame {
-                    collapsible_link: Some(link),
-                    ..
-                } = &mut element
+                if let Element::WikidotBlockFrame(frame) = &mut element
+                    && let Some(link) = &mut frame.collapsible_link
                 {
                     link.spans = if link.heading.is_some() {
                         active
@@ -7679,16 +7672,12 @@ fn lower_sequence<'t>(
                     leading.append(c.elements_mut());
                     *c.elements_mut() = leading;
                 }
-                if let Element::Collapsible {
-                    show_bottom: true,
-                    wikidot_label_spans,
-                    wikidot_bottom_label_spans,
-                    ..
-                } = &mut element
+                if let Element::Collapsible(collapsible) = &mut element
+                    && collapsible.show_bottom
                 {
                     let after_spans = active.wikidot_collapsible_label_spans();
-                    if after_spans != *wikidot_label_spans {
-                        *wikidot_bottom_label_spans = Some(after_spans);
+                    if after_spans != collapsible.wikidot_label_spans {
+                        collapsible.wikidot_bottom_label_spans = Some(after_spans);
                     }
                 }
                 active.heading.next_is_reopen_collapsible = previous_next_reopen;
@@ -8640,12 +8629,10 @@ fn emptied_block_vanishes(element: &Element<'_>) -> bool {
                 && container.elements().is_empty()
     ) || matches!(
         element,
-        Element::WikidotBlockFrame {
-            attributes,
-            children,
-            collapsible_link: None,
-            ..
-        } if attributes.get().is_empty() && children.is_empty()
+        Element::WikidotBlockFrame(frame)
+            if frame.collapsible_link.is_none()
+                && frame.attributes.get().is_empty()
+                && frame.children.is_empty()
     )
 }
 
@@ -8898,10 +8885,7 @@ fn html_joins_open_inline_scope(
 fn is_wikidot_aligned_image(element: &Element<'_>) -> bool {
     matches!(
         element,
-        Element::Image {
-            alignment: Some(_),
-            ..
-        }
+        Element::Image(image) if image.alignment.is_some()
     )
 }
 
@@ -8922,25 +8906,15 @@ fn is_wikidot_reopened_heading_image_div(element: &Element<'_>) -> bool {
 }
 
 fn wikidot_aligned_image_div<'t>(element: Element<'t>) -> Element<'t> {
-    let Element::Image {
-        source,
-        link,
-        alignment: Some(align),
-        attributes,
-        target,
-    } = element
-    else {
+    let Element::Image(mut img) = element else {
         return element;
+    };
+    let Some(align) = img.alignment.take() else {
+        return Element::Image(img);
     };
     let mut div_attributes = AttributeMap::new();
     div_attributes.insert("class", align.wikidot_image_container_class());
-    let inner = Element::Image {
-        source,
-        link,
-        alignment: None,
-        attributes,
-        target,
-    };
+    let inner = Element::Image(img);
     Element::Container(Container::new(
         ContainerType::Div,
         vec![inner],
@@ -9317,12 +9291,9 @@ fn attach_wikidot_block_label_spans<'t>(
                 active.retire_size_scopes();
             }
         }
-        Element::Math {
-            wikidot_label_spans,
-            ..
-        } => {
+        Element::Math(math) => {
             if let Some(outermost) = label_spans.first() {
-                *wikidot_label_spans = vec![outermost.clone()];
+                math.wikidot_label_spans = vec![outermost.clone()];
             }
             if has_size {
                 active.retire_size_scopes();
@@ -9734,12 +9705,10 @@ fn is_vanished_empty_div(element: &Element<'_>) -> bool {
                 && container.elements().is_empty()
     ) || matches!(
         element,
-        Element::WikidotBlockFrame {
-            attributes,
-            children,
-            collapsible_link: None,
-            ..
-        } if attributes.get().is_empty() && children.is_empty()
+        Element::WikidotBlockFrame(frame)
+            if frame.collapsible_link.is_none()
+                && frame.attributes.get().is_empty()
+                && frame.children.is_empty()
     )
 }
 
@@ -9933,26 +9902,25 @@ fn is_wikidot_reopen_collapsible_frame(element: &Element<'_>) -> bool {
         elements.iter().any(|child| {
             matches!(
                 child,
-                Element::WikidotBlockFrame {
-                    collapsible_link: Some(link),
-                    ..
-                } if link.heading.is_some()
-            ) || matches!(
-                child,
-                Element::WikidotBlockFrame { children, .. }
-                    if children_have_heading_link(children)
+                Element::WikidotBlockFrame(frame)
+                    if frame
+                        .collapsible_link
+                        .as_ref()
+                        .is_some_and(|link| link.heading.is_some())
+                        || children_have_heading_link(&frame.children)
             )
         })
     }
 
     matches!(
         element,
-        Element::WikidotBlockFrame { attributes, children, .. }
-            if attributes
+        Element::WikidotBlockFrame(frame)
+            if frame
+                .attributes
                 .get()
                 .get("class")
                 .is_some_and(|class| class.as_ref() == "collapsible-block")
-                && children_have_heading_link(children)
+                && children_have_heading_link(&frame.children)
     )
 }
 
@@ -10435,8 +10403,9 @@ fn lower_children<'t>(
         Element::Container(container) if matches!(container.ctype(), ContainerType::Align(_))
     ) || matches!(
         element,
-        Element::WikidotBlockFrame { attributes, .. }
-            if attributes
+        Element::WikidotBlockFrame(frame)
+            if frame
+                .attributes
                 .get()
                 .get("style")
                 .is_some_and(|style| style.contains("text-align:"))
@@ -10502,15 +10471,16 @@ fn lower_children<'t>(
     {
         container.elements_mut().remove(0);
     }
-    let is_enclosing_block = matches!(element, Element::Collapsible { .. })
+    let is_enclosing_block = matches!(element, Element::Collapsible(_))
         || matches!(
             element,
             Element::Container(container) if container.ctype() == ContainerType::Div
         )
         || matches!(
             element,
-            Element::WikidotBlockFrame { attributes, .. }
-                if !attributes
+            Element::WikidotBlockFrame(frame)
+                if !frame
+                    .attributes
                     .get()
                     .get("style")
                     .is_some_and(|style| style.contains("text-align:"))
@@ -10752,8 +10722,9 @@ fn lower_children<'t>(
                         Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
                     ) || matches!(
                         prev,
-                        Element::WikidotBlockFrame { attributes, .. }
-                            if attributes
+                        Element::WikidotBlockFrame(frame)
+                            if frame
+                                .attributes
                                 .get()
                                 .get("style")
                                 .is_some_and(|style| style.contains("text-align:"))
@@ -10816,22 +10787,16 @@ fn lower_children<'t>(
     // content div instead of outside it (live hoists the tail out of
     // `collapsible-block-content` but keeps it inside the unfolded wrapper).
     // Re-derive the split from the lowered children.
-    if let Element::Collapsible {
-        elements,
-        unfolded_tail_start: start_slot @ Some(_),
-        ..
-    } = element
-        && let Some(split) = lowered_row_suffix_split(elements)
+    if let Element::Collapsible(collapsible) = element
+        && collapsible.unfolded_tail_start.is_some()
+        && let Some(split) = lowered_row_suffix_split(&collapsible.elements)
     {
-        *start_slot = Some(split);
+        collapsible.unfolded_tail_start = Some(split);
     }
-    if let Element::WikidotBlockFrame {
-        outer_close_eof: true,
-        children,
-        ..
-    } = element
+    if let Element::WikidotBlockFrame(frame) = element
+        && frame.outer_close_eof
     {
-        fix_outer_close_eof_breaks(children, frame_post_list_close);
+        fix_outer_close_eof_breaks(&mut frame.children, frame_post_list_close);
     }
     lowered
 }
@@ -10915,11 +10880,12 @@ pub(crate) fn visit_children<'t>(
                 visit(item.elements());
             }
         }
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => visit(elements),
-        Element::WikidotBlockFrame { children, .. } => visit(children),
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            visit(elements)
+        }
+        Element::Collapsible(collapsible) => visit(&collapsible.elements),
+        Element::Include(include) => visit(&include.elements),
+        Element::WikidotBlockFrame(frame) => visit(&frame.children),
         Element::List { items, .. } => {
             for item in items {
                 match item {
@@ -11017,11 +10983,12 @@ fn visit_children_mut_inner<'t>(
                 visit(item.elements_mut());
             }
         }
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => visit(elements),
-        Element::WikidotBlockFrame { children, .. } => visit(children),
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            visit(elements)
+        }
+        Element::Collapsible(collapsible) => visit(&mut collapsible.elements),
+        Element::Include(include) => visit(&mut include.elements),
+        Element::WikidotBlockFrame(frame) => visit(&mut frame.children),
         Element::List { items, .. } => {
             for item in items {
                 match item {
@@ -11771,13 +11738,15 @@ impl<'t> WikidotFrameAssembly<'t> {
             spans: Vec::new(),
             heading,
         };
-        self.top().push(Element::WikidotBlockFrame {
-            attributes,
-            children: Vec::new(),
-            collapsible_link: Some(link),
-            omit_close: false,
-            outer_close_eof: false,
-        });
+        self.top().push(Element::WikidotBlockFrame(Box::new(
+            crate::tree::WikidotBlockFrameElement {
+                attributes,
+                children: Vec::new(),
+                collapsible_link: Some(link),
+                omit_close: false,
+                outer_close_eof: false,
+            },
+        )));
     }
 
     fn close_kind(&mut self, kind: WikidotBlockCloseKind<'t>) {
@@ -11810,9 +11779,10 @@ impl<'t> WikidotFrameAssembly<'t> {
                         self.top().as_slice(),
                         [
                             ..,
-                            Element::WikidotBlockFrame { attributes, .. },
+                            Element::WikidotBlockFrame(frame),
                             Element::LineBreak,
-                        ] if attributes
+                        ] if frame
+                            .attributes
                             .get()
                             .get("class")
                             .is_some_and(|class| {
@@ -11888,10 +11858,9 @@ impl<'t> WikidotFrameAssembly<'t> {
                             false,
                             None,
                         );
-                        if let Some(Element::WikidotBlockFrame {
-                            collapsible_link: Some(link),
-                            ..
-                        }) = self.top().last_mut()
+                        if let Some(Element::WikidotBlockFrame(frame)) =
+                            self.top().last_mut()
+                            && let Some(link) = &mut frame.collapsible_link
                         {
                             link.spans.push(AttributeMap::new());
                         }
@@ -11940,10 +11909,9 @@ impl<'t> WikidotFrameAssembly<'t> {
             WikidotBlockCloseKind::BibliographyCrossed { frames, .. } => {
                 for _ in 0..frames {
                     self.pop_frame(false);
-                    if let Some(Element::WikidotBlockFrame { omit_close, .. }) =
-                        self.top().last_mut()
+                    if let Some(Element::WikidotBlockFrame(frame)) = self.top().last_mut()
                     {
-                        *omit_close = true;
+                        frame.omit_close = true;
                     }
                 }
             }
@@ -12101,13 +12069,14 @@ impl<'t> WikidotFrameAssembly<'t> {
         if kept_break {
             frame.children.push(Element::LineBreak);
         }
-        let element = Element::WikidotBlockFrame {
-            attributes: frame.attributes,
-            children: frame.children,
-            collapsible_link: frame.link,
-            omit_close,
-            outer_close_eof: frame.outer_close_eof,
-        };
+        let element =
+            Element::WikidotBlockFrame(Box::new(crate::tree::WikidotBlockFrameElement {
+                attributes: frame.attributes,
+                children: frame.children,
+                collapsible_link: frame.link,
+                omit_close,
+                outer_close_eof: frame.outer_close_eof,
+            }));
         self.top().push(element);
         self.top().extend(suffix);
     }
@@ -12217,13 +12186,15 @@ impl<'t> WikidotFrameAssembly<'t> {
             if frame.link.is_none() && !frame.scored_div {
                 form_wikidot_frame_paragraphs(&mut frame.children);
             }
-            let element = Element::WikidotBlockFrame {
-                attributes: frame.attributes,
-                children: frame.children,
-                collapsible_link: frame.link,
-                omit_close: false,
-                outer_close_eof: frame.outer_close_eof,
-            };
+            let element = Element::WikidotBlockFrame(Box::new(
+                crate::tree::WikidotBlockFrameElement {
+                    attributes: frame.attributes,
+                    children: frame.children,
+                    collapsible_link: frame.link,
+                    omit_close: false,
+                    outer_close_eof: frame.outer_close_eof,
+                },
+            ));
             self.top().push(element);
             self.top().extend(suffix);
         }
@@ -12267,13 +12238,15 @@ impl<'t> WikidotFrameAssembly<'t> {
             if frame.link.is_none() && !frame.scored_div {
                 form_wikidot_frame_paragraphs(&mut frame.children);
             }
-            let element = Element::WikidotBlockFrame {
-                attributes: frame.attributes,
-                children: frame.children,
-                collapsible_link: None,
-                omit_close,
-                outer_close_eof: frame.outer_close_eof,
-            };
+            let element = Element::WikidotBlockFrame(Box::new(
+                crate::tree::WikidotBlockFrameElement {
+                    attributes: frame.attributes,
+                    children: frame.children,
+                    collapsible_link: None,
+                    omit_close,
+                    outer_close_eof: frame.outer_close_eof,
+                },
+            ));
             self.top().push(element);
             self.top().extend(suffix);
         }
@@ -13017,11 +12990,9 @@ fn form_wikidot_frame_paragraphs<'t>(children: &mut Vec<Element<'t>>) {
         .unwrap_or(children.len());
     fn is_void(element: &Element<'_>) -> bool {
         match element {
-            Element::WikidotBlockFrame {
-                children,
-                collapsible_link: None,
-                ..
-            } => children.iter().all(is_void),
+            Element::WikidotBlockFrame(frame) if frame.collapsible_link.is_none() => {
+                frame.children.iter().all(is_void)
+            }
             Element::Container(container) => container.elements().iter().all(is_void),
             Element::Text(text) => text.is_empty(),
             _ => false,

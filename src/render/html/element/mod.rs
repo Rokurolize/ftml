@@ -288,18 +288,15 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     ) || matches!(
                         (element, elements.get(index)),
                         (
-                            Element::Math {
-                                environment: prev_env,
-                                latex_source: prev_src,
-                                ..
-                            },
-                            Some(Element::Math {
-                                environment: next_env,
-                                latex_source: next_src,
-                                ..
-                            }),
-                        ) if self::math::wikidot_math_number_will_render(prev_env.as_deref(), prev_src)
-                            && self::math::wikidot_math_number_will_render(next_env.as_deref(), next_src)
+                            Element::Math(prev_math),
+                            Some(Element::Math(next_math)),
+                        ) if self::math::wikidot_math_number_will_render(
+                            prev_math.environment.as_deref(),
+                            &prev_math.latex_source,
+                        ) && self::math::wikidot_math_number_will_render(
+                            next_math.environment.as_deref(),
+                            &next_math.latex_source,
+                        )
                     ) || matches!(
                         (element, elements.get(index)),
                         (Element::Container(prev), Some(Element::Container(next)))
@@ -622,13 +619,14 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             target,
         } => render_link(ctx, link, label, *target, *ltype),
         Element::FileLink { file, label } => render_file_link(ctx, file, label),
-        Element::Image {
-            source,
-            link,
-            alignment,
-            attributes,
-            target,
-        } => render_image(ctx, source, link, *alignment, attributes, *target),
+        Element::Image(image) => render_image(
+            ctx,
+            &image.source,
+            &image.link,
+            image.alignment,
+            &image.attributes,
+            image.target,
+        ),
         Element::Audio {
             source,
             alignment,
@@ -656,47 +654,31 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             checked,
             attributes,
         } => render_checkbox(ctx, *checked, attributes),
-        Element::Collapsible {
-            elements,
-            unfolded_tail_start,
-            wikidot_label_spans,
-            wikidot_bottom_label_spans,
-            wikidot_block_open_elements,
-            attributes,
-            start_open,
-            show_text,
-            hide_text,
-            show_top,
-            show_bottom,
-        } => render_collapsible(
+        Element::Collapsible(collapsible) => render_collapsible(
             ctx,
             Collapsible {
-                elements,
-                unfolded_tail_start: *unfolded_tail_start,
-                wikidot_label_spans,
-                wikidot_bottom_label_spans: wikidot_bottom_label_spans.as_deref(),
-                wikidot_block_open_elements,
-                attributes,
-                start_open: *start_open,
-                show_text: ref_cow!(show_text),
-                hide_text: ref_cow!(hide_text),
-                show_top: *show_top,
-                show_bottom: *show_bottom,
+                elements: &collapsible.elements,
+                unfolded_tail_start: collapsible.unfolded_tail_start,
+                wikidot_label_spans: &collapsible.wikidot_label_spans,
+                wikidot_bottom_label_spans: collapsible
+                    .wikidot_bottom_label_spans
+                    .as_deref(),
+                wikidot_block_open_elements: &collapsible.wikidot_block_open_elements,
+                attributes: &collapsible.attributes,
+                start_open: collapsible.start_open,
+                show_text: ref_cow!(&collapsible.show_text),
+                hide_text: ref_cow!(&collapsible.hide_text),
+                show_top: collapsible.show_top,
+                show_bottom: collapsible.show_bottom,
             },
         ),
-        Element::WikidotBlockFrame {
-            attributes,
-            children,
-            collapsible_link,
-            omit_close,
-            ..
-        } => render_block_frame(
+        Element::WikidotBlockFrame(frame) => render_block_frame(
             ctx,
             BlockFrame {
-                attributes,
-                children,
-                collapsible_link: collapsible_link.as_ref(),
-                omit_close: *omit_close,
+                attributes: &frame.attributes,
+                children: &frame.children,
+                collapsible_link: frame.collapsible_link.as_ref(),
+                omit_close: frame.omit_close,
             },
         ),
         Element::TableOfContents { align, attributes } => {
@@ -749,48 +731,43 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             elements,
             ..
         } => render_color(ctx, color, *background, elements),
-        Element::Code(CodeBlock {
-            contents,
-            language,
-            name,
-            show_lines,
-            show_link,
-            wikidot_block_open_elements,
-            wikidot_label_spans,
-            wikidot_code_format_wrappers,
-        }) => render_code(
-            ctx,
-            ref_cow!(language),
-            contents,
-            CodeDisplay {
-                name: ref_cow!(name),
-                show_lines: show_lines.unwrap_or(true),
-                show_link: show_link.unwrap_or(true),
-            },
-            wikidot_block_open_elements,
-            wikidot_label_spans,
-            wikidot_code_format_wrappers,
-        ),
-        Element::Math {
-            name,
-            latex_source,
-            environment,
-            wikidot_block_open_elements,
-            wikidot_label_spans,
-            wikidot_capture_eq,
-            ..
-        } => render_math_block(
+        Element::Code(code_block) => {
+            let CodeBlock {
+                contents,
+                language,
+                name,
+                show_lines,
+                show_link,
+                wikidot_block_open_elements,
+                wikidot_label_spans,
+                wikidot_code_format_wrappers,
+            } = code_block.as_ref();
+            render_code(
+                ctx,
+                ref_cow!(language),
+                contents,
+                CodeDisplay {
+                    name: ref_cow!(name),
+                    show_lines: show_lines.unwrap_or(true),
+                    show_link: show_link.unwrap_or(true),
+                },
+                wikidot_block_open_elements,
+                wikidot_label_spans,
+                wikidot_code_format_wrappers,
+            );
+        }
+        Element::Math(math) => render_math_block(
             ctx,
             self::math::MathBlockRender {
                 assigned_index: ctx
                     .wikidot_equation_number(std::ptr::from_ref(element) as usize),
-                name: ref_cow!(name),
-                latex_source,
-                environment: ref_cow!(environment),
-                open_elements: wikidot_block_open_elements,
-                label_spans: wikidot_label_spans,
+                name: ref_cow!(&math.name),
+                latex_source: &math.latex_source,
+                environment: ref_cow!(&math.environment),
+                open_elements: &math.wikidot_block_open_elements,
+                label_spans: &math.wikidot_label_spans,
                 suppress_number: false,
-                capture_eq: *wikidot_capture_eq,
+                capture_eq: math.wikidot_capture_eq,
             },
         ),
         Element::MathInline { latex_source } => render_math_inline(ctx, latex_source),
@@ -801,12 +778,12 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             attributes,
         } => render_html(ctx, contents, attributes),
         Element::Iframe { url, attributes } => render_iframe(ctx, url, attributes),
-        Element::Include {
-            variables,
-            location,
-            elements,
-            ..
-        } => render_include(ctx, location, variables, elements),
+        Element::Include(include) => render_include(
+            ctx,
+            &include.location,
+            &include.variables,
+            &include.elements,
+        ),
         Element::Style(css) => render_style(ctx, css),
         Element::LineBreak => render_line_break(ctx),
         Element::LineBreaks(amount) => {

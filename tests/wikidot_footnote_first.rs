@@ -47,10 +47,11 @@ fn contains_empty_owner(elements: &[Element<'_>]) -> bool {
             contains_empty_owner(&item.key_elements)
                 || contains_empty_owner(&item.value_elements)
         }),
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => contains_empty_owner(elements),
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            contains_empty_owner(elements)
+        }
+        Element::Collapsible(collapsible) => contains_empty_owner(&collapsible.elements),
+        Element::Include(include) => contains_empty_owner(&include.elements),
         _ => false,
     })
 }

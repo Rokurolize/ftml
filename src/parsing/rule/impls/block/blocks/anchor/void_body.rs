@@ -914,7 +914,6 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
     }
 }
 
-#[inline(never)]
 fn finish_wikidot_scored_anchor_void_block_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body_elements: Vec<Element<'t>>,

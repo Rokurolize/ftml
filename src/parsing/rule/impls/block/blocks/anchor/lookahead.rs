@@ -166,7 +166,6 @@ pub(super) fn wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
 /// REFCORR259 (#705): when a scored `[[a_]]...[[/a]]` is preceded by a
 /// demoted `[[div]]\n` opener and followed by `\n\n[[ul]]/[[ol]]...[[/ul]]/[[/ol]]\n[[/div]]`,
 /// the trailing `[[/div]]` keeps the preceding `<p>[[div]]<a ...>x</a></p>` wrapped.
-#[inline(never)]
 pub(super) fn wikidot_scored_anchor_in_demoted_div_before_explicit_list(
     source: &str,
     opener_start: usize,
@@ -1489,7 +1488,6 @@ pub(super) fn wikidot_simulate_anchor_opener(
     }
 }
 
-#[inline(never)]
 pub(super) fn wikidot_prefix_has_unclosed_span_or_size(prefix: &str) -> bool {
     let lower = prefix.to_ascii_lowercase();
     let span_opens = lower.matches("[[span").count();
@@ -1499,7 +1497,6 @@ pub(super) fn wikidot_prefix_has_unclosed_span_or_size(prefix: &str) -> bool {
     span_opens > span_closes || size_opens > size_closes
 }
 
-#[inline(never)]
 pub(super) fn wikidot_deferred_outer_anchor_duplicate_prefix<'t>(
     source: &'t str,
     opener_start: usize,
@@ -1685,7 +1682,6 @@ pub(super) fn wikidot_scored_anchor_followed_by_bare_block(
 /// REFCORR302 (#877): a `[[div]]`/`[[div_]]` whose next line starts with a
 /// scored `[[a_]]`/`[[span_]]` (or that lacks a matching `[[/div]]`) is demoted
 /// to literal text on live Wikidot and does not act as a bare following block.
-#[inline(never)]
 fn wikidot_div_head_is_not_demoted_by_scored_child(after_nl: &str) -> bool {
     let Some(nl_pos) = after_nl.find('\n') else {
         return false;
@@ -1698,7 +1694,6 @@ fn wikidot_div_head_is_not_demoted_by_scored_child(after_nl: &str) -> bool {
 /// REFCORR307 (#896): skip leading single newline and/or HTML comment before
 /// horizontal whitespace inside a scored `[[a_]]` that joined onto a preceding
 /// line across a blank line (`\n\n`) when multiline or comment-prefixed.
-#[inline(never)]
 pub(super) fn wikidot_skip_scored_anchor_blank_leading_ws<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
@@ -1787,7 +1782,6 @@ pub(super) fn wikidot_line_starts_block(after_nl: &str) -> bool {
     false
 }
 
-#[inline(never)]
 pub(super) fn wikidot_preceded_by_native_list_or_deflist_line(before: &str) -> bool {
     let trimmed = before.trim_end_matches([' ', '\t', '\r', '\n']);
     let line = trimmed.rsplit('\n').next().unwrap_or(trimmed);

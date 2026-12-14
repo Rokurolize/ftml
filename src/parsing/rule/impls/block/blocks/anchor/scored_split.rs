@@ -34,7 +34,6 @@ use crate::parsing::wikidot_visibility::is_wikidot_void_block_line;
 use crate::tree::{AnchorTarget, AttributeMap};
 use std::borrow::Cow;
 
-#[inline(never)]
 pub(super) fn wikidot_classify_unscored_anchor_native_list_scored_split(
     source: &str,
     opener_start: usize,
@@ -137,7 +136,6 @@ pub(super) fn wikidot_classify_unscored_anchor_native_list_scored_split(
     Some((openers, closers))
 }
 
-#[inline(never)]
 pub(super) fn parse_wikidot_unscored_anchor_native_list_scored_split<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outer_attributes: AttributeMap<'t>,
@@ -1486,7 +1484,6 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
     ok!(!innermost_scored; Elements::Multiple(out), errors)
 }
 
-#[inline(never)]
 pub(super) fn wikidot_classify_scored_anchor_inline_bq_nested_anchor(
     source: &str,
     opener_start: usize,
@@ -1542,7 +1539,6 @@ pub(super) fn wikidot_classify_scored_anchor_inline_bq_nested_anchor(
     Some((inner_open_start, inner_close_start, outer_close_start))
 }
 
-#[inline(never)]
 pub(super) fn parse_wikidot_scored_anchor_inline_bq_nested_anchor<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outer_attributes: AttributeMap<'t>,
@@ -1594,7 +1590,6 @@ pub(super) fn parse_wikidot_scored_anchor_inline_bq_nested_anchor<'r, 't>(
     ok!(false; Elements::Multiple(out), errors)
 }
 
-#[inline(never)]
 pub(super) fn wikidot_classify_unscored_anchor_distant_scored_split(
     source: &str,
     body_start: usize,
@@ -1667,7 +1662,6 @@ pub(super) fn wikidot_classify_unscored_anchor_distant_scored_split(
     Some((inner_open_start, inner_close_start, outer_close_start))
 }
 
-#[inline(never)]
 pub(super) fn parse_wikidot_unscored_anchor_distant_scored_split<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outer_attributes: AttributeMap<'t>,
@@ -1777,7 +1771,6 @@ pub(super) struct WikidotSiblingNativeListSpec {
 /// and a sibling scored `[[a_]]...[[/a]]` followed by `\n* Item1\n* Item2\n[[/a]]`
 /// (or `# `) emits `<p><a>Out</a> <a>In1</a> <a>In2</a>* Item1</p>` followed by
 /// a native `<ul>`/`<ol>` for the remaining list items.
-#[inline(never)]
 pub(super) fn wikidot_classify_scored_anchor_sibling_native_list_split(
     source: &str,
     body_start: usize,
@@ -1850,7 +1843,6 @@ pub(super) fn wikidot_classify_scored_anchor_sibling_native_list_split(
     })
 }
 
-#[inline(never)]
 pub(super) fn parse_wikidot_scored_anchor_sibling_native_list_split<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outer_attributes: AttributeMap<'t>,
@@ -2005,7 +1997,6 @@ pub(super) struct WikidotNestedUnscoredNativeListSpec {
 /// the 1–2 leading newlines after inner `[[/a]]` so the first list line joins
 /// inline onto `<p><a></a><a>...</a>* ...</p>` and subsequent list lines parse
 /// as a native list.
-#[inline(never)]
 pub(super) fn wikidot_classify_scored_anchor_nested_unscored_native_list_split(
     source: &str,
     body_start: usize,
@@ -2073,7 +2064,6 @@ pub(super) fn wikidot_classify_scored_anchor_nested_unscored_native_list_split(
     })
 }
 
-#[inline(never)]
 pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outer_attributes: AttributeMap<'t>,
@@ -2215,7 +2205,6 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
     ok!(false; Elements::Multiple(out), errors)
 }
 
-#[inline(never)]
 pub(super) fn wikidot_post_block_scored_anchor_blank_tail(
     source: &str,
     body_start: usize,
@@ -2264,7 +2253,6 @@ pub(super) fn wikidot_post_block_scored_anchor_blank_tail(
     Some((close_start, close_end))
 }
 
-#[inline(never)]
 pub(super) fn parse_wikidot_post_block_scored_anchor_blank_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     attributes: AttributeMap<'t>,
@@ -2334,7 +2322,6 @@ pub(super) struct WikidotNestedDeflistSiblingSpec {
 /// strips the 1–2 newlines after inner `[[/a]]` so the sibling anchor glues
 /// directly onto the final `<dd>` of the definition list (and any following
 /// scored sibling glues onto the preceding native list item).
-#[inline(never)]
 pub(super) fn wikidot_classify_scored_anchor_nested_deflist_sibling_split(
     source: &str,
     body_start: usize,
@@ -2471,7 +2458,6 @@ pub(super) fn wikidot_classify_scored_anchor_nested_deflist_sibling_split(
     })
 }
 
-#[inline(never)]
 pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outer_attributes: AttributeMap<'t>,

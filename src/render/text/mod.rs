@@ -357,7 +357,7 @@ mod tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
         let elements = vec![
-            Element::Code(CodeBlock {
+            Element::Code(Box::new(CodeBlock {
                 contents: Cow::Borrowed(""),
                 language: None,
                 name: None,
@@ -366,8 +366,8 @@ mod tests {
                 wikidot_block_open_elements: Vec::new(),
                 wikidot_label_spans: Vec::new(),
                 wikidot_code_format_wrappers: Vec::new(),
-            }),
-            Element::Code(CodeBlock {
+            })),
+            Element::Code(Box::new(CodeBlock {
                 contents: Cow::Borrowed("body"),
                 language: None,
                 name: None,
@@ -376,7 +376,7 @@ mod tests {
                 wikidot_block_open_elements: Vec::new(),
                 wikidot_label_spans: Vec::new(),
                 wikidot_code_format_wrappers: Vec::new(),
-            }),
+            })),
         ];
 
         assert_eq!(

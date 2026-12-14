@@ -1627,14 +1627,14 @@ fn simple_table_row_block_interior<'t>(
     fn is_row_block(element: &Element<'_>) -> bool {
         match element {
             Element::Container(container) => container.ctype() == ContainerType::Note,
-            Element::Collapsible { .. } => true,
+            Element::Collapsible(_) => true,
             _ => false,
         }
     }
     fn interior<'t>(element: Element<'t>) -> Vec<Element<'t>> {
         match element {
             Element::Container(container) => container.into(),
-            Element::Collapsible { elements, .. } => elements,
+            Element::Collapsible(collapsible) => collapsible.elements,
             other => vec![other],
         }
     }

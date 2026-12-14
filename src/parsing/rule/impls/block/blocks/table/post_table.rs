@@ -1038,7 +1038,6 @@ pub(super) fn rescue_straddle_tail<'t>(
     Ok(elements)
 }
 
-#[inline(never)]
 pub(super) fn wikidot_table_unclosed_explicit_list_item(
     table_source: &str,
 ) -> Option<(bool, bool)> {
@@ -1125,7 +1124,6 @@ pub(super) fn wikidot_skip_blank_line_prefix(s: &str) -> Option<usize> {
     Some(i)
 }
 
-#[inline(never)]
 pub(super) fn consume_wikidot_post_table_crossed_explicit_list_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     is_ol: bool,
@@ -1255,7 +1253,6 @@ where
     ))
 }
 
-#[inline(never)]
 pub(super) fn consume_wikidot_post_table_spaced_paragraph<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Option<(Element<'t>, Vec<ParseError>)>

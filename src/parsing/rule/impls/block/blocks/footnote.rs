@@ -921,7 +921,6 @@ fn wikidot_footnote_edge_control_witness(byte: u8) -> bool {
     matches!(byte, 0x01..=0x08 | 0x0c | 0x0e..=0x1a | 0x1c..=0x1f)
 }
 
-#[inline(never)]
 fn wikidot_footnote_apply_trailing_underscore_break<'t>(
     body: &'t str,
     elements: &mut Vec<Element<'t>>,
@@ -2112,8 +2111,8 @@ fn wikidot_scope_open_at(elements: &[Element<'_>]) -> bool {
                     block,
                     formats,
                 ),
-                Element::WikidotBlockFrame { children, .. } => {
-                    scan(children, span, size, color, anchor, block, formats)
+                Element::WikidotBlockFrame(frame) => {
+                    scan(&frame.children, span, size, color, anchor, block, formats)
                 }
                 Element::Partial(PartialElement::WikidotFoster(children))
                 | Element::Partial(PartialElement::WikidotCollapsibleTail(children)) => {

@@ -489,13 +489,13 @@ const OPS: &[&str] = &[
 ];
 
 fn image(alignment: Option<FloatAlignment>) -> Element<'static> {
-    Element::Image {
+    Element::Image(Box::new(crate::tree::ImageElement {
         source: ImageSource::Direct(FileSource::Url("https://example.test/a.png".into())),
         link: None,
         alignment,
         attributes: AttributeMap::new(),
         target: None,
-    }
+    }))
 }
 
 fn simple_table() -> Element<'static> {

@@ -118,7 +118,7 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let element = Element::Math {
+    let element = Element::Math(Box::new(crate::tree::MathElement {
         name: head.name,
         latex_source,
         environment: head.environment,
@@ -126,7 +126,7 @@ fn parse_fn<'r, 't>(
         wikidot_block_open_elements: Vec::new(),
         wikidot_label_spans: Vec::new(),
         wikidot_capture_eq: false,
-    };
+    }));
 
     success_elements(element)
 }

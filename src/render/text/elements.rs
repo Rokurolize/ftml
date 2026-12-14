@@ -29,8 +29,8 @@ use crate::render::html::element::text::{
     wikidot_obfuscated_email_described,
 };
 use crate::tree::{
-    CodeBlock, ContainerType, DefinitionListItem, Element, ListItem, Module,
-    PartialElement, TabViewItem,
+    ContainerType, DefinitionListItem, Element, ListItem, Module, PartialElement,
+    TabViewItem,
 };
 
 pub fn render_elements(ctx: &mut TextContext, elements: &[Element]) {
@@ -270,12 +270,12 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             ctx.add_newline();
         }
         Element::RadioButton { .. } | Element::CheckBox { .. } => {}
-        Element::Collapsible { elements, .. } => {
-            render_elements(ctx, elements);
+        Element::Collapsible(collapsible) => {
+            render_elements(ctx, &collapsible.elements);
         }
-        Element::WikidotBlockFrame { children, .. } => {
+        Element::WikidotBlockFrame(frame) => {
             ctx.add_newline();
-            render_elements(ctx, children);
+            render_elements(ctx, &frame.children);
             ctx.add_newline();
         }
         Element::TableOfContents { .. } => {}
@@ -330,9 +330,9 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             ctx.push_str(&formatted);
         }
         Element::Color { elements, .. } => render_elements(ctx, elements),
-        Element::Code(CodeBlock { contents, .. }) => {
+        Element::Code(code_block) => {
             ctx.add_newline();
-            ctx.push_str(contents);
+            ctx.push_str(&code_block.contents);
             ctx.add_newline();
         }
         Element::Math { .. } => {}
@@ -351,19 +351,15 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             }
         }
         Element::Embed(_) | Element::Html { .. } | Element::Iframe { .. } => {}
-        Element::Include {
-            variables,
-            elements,
-            ..
-        } => {
+        Element::Include(include) => {
             debug!(
                 "Rendering include (variables length {}, elements length {})",
-                variables.len(),
-                elements.len(),
+                include.variables.len(),
+                include.elements.len(),
             );
 
-            ctx.variables_mut().push_scope(variables);
-            render_elements(ctx, elements);
+            ctx.variables_mut().push_scope(&include.variables);
+            render_elements(ctx, &include.elements);
             ctx.variables_mut().pop_scope();
         }
         Element::Style(_) | Element::ClearFloat(_) => {}
@@ -468,8 +464,8 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
     use crate::render::Render;
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{
-        Alignment, AttributeMap, Container, ContainerType, ListType, Module, SyntaxTree,
-        VariableMap,
+        Alignment, AttributeMap, Container, ContainerType, IncludeElement, ListType,
+        Module, SyntaxTree, VariableMap,
     };
 
     let page_info = PageInfo::dummy();
@@ -486,12 +482,12 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
                 AttributeMap::new(),
             )),
             Element::Module(Module::Rate),
-            Element::Include {
+            Element::Include(Box::new(IncludeElement {
                 paragraph_safe: true,
                 variables,
                 location: PageRef::page_only(cow!("component:text")),
                 elements: vec![Element::Variable(cow!("name"))],
-            },
+            })),
             Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),

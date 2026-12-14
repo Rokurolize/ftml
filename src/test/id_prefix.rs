@@ -22,8 +22,8 @@ use crate::data::{PageInfo, ScoreValue};
 use crate::layout::Layout;
 use crate::settings::{EMPTY_INTERWIKI, WikitextMode, WikitextSettings};
 use crate::tree::{
-    AttributeMap, Container, ContainerType, Element, FileSource, ImageSource, LinkLabel,
-    LinkLocation, LinkType, ListItem, ListType,
+    AttributeMap, CollapsibleElement, Container, ContainerType, Element, FileSource,
+    ImageElement, ImageSource, LinkLabel, LinkLocation, LinkType, ListItem, ListType,
 };
 use std::borrow::Cow;
 
@@ -196,7 +196,7 @@ fn isolate_user_ids() {
 
     test!(
         r#"[[image example.png class="apple" id="banana"]]"#,
-        vec![Element::Image {
+        vec![Element::Image(Box::new(ImageElement {
             source: ImageSource::Direct(FileSource::File1 {
                 file: cow!("example.png"),
             }),
@@ -207,11 +207,11 @@ fn isolate_user_ids() {
                 cow!("id") => cow!("u-banana"),
             }),
             target: None,
-        }],
+        }))],
     );
     test!(
         r#"[[image example.png class="u-apple" id="u-banana"]]"#,
-        vec![Element::Image {
+        vec![Element::Image(Box::new(ImageElement {
             source: ImageSource::Direct(FileSource::File1 {
                 file: cow!("example.png"),
             }),
@@ -222,7 +222,7 @@ fn isolate_user_ids() {
                 cow!("id") => cow!("u-banana"),
             }),
             target: None,
-        }],
+        }))],
     );
 
     test!(
@@ -373,7 +373,7 @@ fn isolate_user_ids() {
 
     test!(
         r#"[[collapsible class="apple" id="banana"]]X[[/collapsible]]"#,
-        vec![Element::Collapsible {
+        vec![Element::Collapsible(Box::new(CollapsibleElement {
             elements: vec![Element::Container(Container::new(
                 ContainerType::Paragraph,
                 vec![text!("X")],
@@ -392,11 +392,11 @@ fn isolate_user_ids() {
             hide_text: None,
             show_top: true,
             show_bottom: false,
-        }],
+        }))],
     );
     test!(
         r#"[[collapsible class="u-apple" id="u-banana"]]X[[/collapsible]]"#,
-        vec![Element::Collapsible {
+        vec![Element::Collapsible(Box::new(CollapsibleElement {
             elements: vec![Element::Container(Container::new(
                 ContainerType::Paragraph,
                 vec![text!("X")],
@@ -415,7 +415,7 @@ fn isolate_user_ids() {
             hide_text: None,
             show_top: true,
             show_bottom: false,
-        }],
+        }))],
     );
 
     test!(

@@ -24,7 +24,6 @@ use crate::parsing::{ParseError, Parser, Token};
 use crate::tree::{AttributeMap, Container, ContainerType, Element, ListItem};
 use std::borrow::Cow;
 
-#[inline(never)]
 pub(super) fn flatten_wikidot_scored_div_breached_list<'t>(
     list: Element<'t>,
     out: &mut Vec<Element<'t>>,

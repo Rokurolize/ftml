@@ -205,24 +205,14 @@ fn formula_body_preserves_literal_bytes_in_the_math_element() {
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
 
     assert!(errors.is_empty(), "{errors:#?}");
-    let [
-        Element::Math {
-            name,
-            latex_source,
-            environment,
-            wikidot_block_open_elements,
-            wikidot_label_spans,
-            ..
-        },
-    ] = tree.elements.as_slice()
-    else {
+    let [Element::Math(math)] = tree.elements.as_slice() else {
         panic!("expected one math element, got {:#?}", tree.elements);
     };
-    assert!(wikidot_block_open_elements.is_empty());
-    assert!(wikidot_label_spans.is_empty());
-    assert!(name.is_none());
-    assert!(environment.is_none());
-    assert_eq!(latex_source, "A  [[bold]]B[[/bold]]\tC");
+    assert!(math.wikidot_block_open_elements.is_empty());
+    assert!(math.wikidot_label_spans.is_empty());
+    assert!(math.name.is_none());
+    assert!(math.environment.is_none());
+    assert_eq!(math.latex_source, "A  [[bold]]B[[/bold]]\tC");
 }
 
 #[test]

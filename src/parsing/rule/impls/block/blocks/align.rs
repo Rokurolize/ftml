@@ -612,10 +612,14 @@ fn append_align_closer_to_last_heading<'t>(
                     return true;
                 }
             }
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
                 if append_align_closer_to_last_heading(elements, literal) {
+                    return true;
+                }
+            }
+            Element::Collapsible(collapsible) => {
+                if append_align_closer_to_last_heading(&mut collapsible.elements, literal)
+                {
                     return true;
                 }
             }

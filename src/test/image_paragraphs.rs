@@ -61,7 +61,7 @@ fn with_wikidot_tree(input: &str, check: impl FnOnce(&SyntaxTree<'_>)) {
 
 fn image_alignment(element: &Element<'_>) -> Option<FloatAlignment> {
     match element {
-        Element::Image { alignment, .. } => *alignment,
+        Element::Image(image) => image.alignment,
         _ => panic!("expected an image element, got {element:?}"),
     }
 }

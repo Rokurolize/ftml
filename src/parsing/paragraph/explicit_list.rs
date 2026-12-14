@@ -78,7 +78,6 @@ pub(super) fn consume_wikidot_pipe_swallowed_list_close(
     Ok(true)
 }
 
-#[inline(never)]
 pub(super) fn wikidot_unscored_explicit_list_has_internal_blank_at_eof(
     full_text: &str,
     rule_start: usize,
@@ -92,7 +91,6 @@ pub(super) fn wikidot_unscored_explicit_list_has_internal_blank_at_eof(
             .is_some_and(|r| r.bytes().all(|b| b == b'\n'))
 }
 
-#[inline(never)]
 pub(super) fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     full_text: &str,
     rule_start: usize,
@@ -382,7 +380,6 @@ pub(super) fn wikidot_explicit_list_has_scored_anchor_trailing_text(
         && wikidot_after_scored_anchor_has_trailing_text(&rest[rest_leading_nls..])
 }
 
-#[inline(never)]
 pub(super) fn wikidot_handle_continued_block_boundary(
     parser: &mut Parser<'_, '_>,
     stack: &mut ParagraphStack<'_>,
@@ -395,7 +392,6 @@ pub(super) fn wikidot_handle_continued_block_boundary(
     false
 }
 
-#[inline(never)]
 pub(super) fn wikidot_continued_div_is_demoted(parser: &Parser<'_, '_>) -> bool {
     let Some(after) = parser.full_text().inner().get(parser.current().span.end..) else {
         return false;
@@ -424,7 +420,6 @@ pub(super) fn wikidot_continued_div_is_demoted(parser: &Parser<'_, '_>) -> bool 
     scored_child || !body.to_ascii_lowercase().contains("[[/div]]")
 }
 
-#[inline(never)]
 pub(super) fn wikidot_scored_explicit_list_should_suppress_pre_dissolve(
     full_text: &str,
     rule_start: usize,
@@ -449,7 +444,6 @@ pub(super) fn wikidot_scored_explicit_list_should_suppress_pre_dissolve(
 /// (`[[ul_]]`/`[[ol_]]`) is wrapped directly inside an empty `[[a_ ...]]\n...\n[[/a]]`
 /// (scored) vs `[[a ...]]\n...\n[[/a]]` (unscored), live Wikidot leaves the
 /// scored `<a ...></a>` bare and wraps the unscored `<p><a ...></a></p>`.
-#[inline(never)]
 pub(super) fn wikidot_explicit_list_anchor_wrapper_score(
     full_text: &str,
     rule_start: usize,

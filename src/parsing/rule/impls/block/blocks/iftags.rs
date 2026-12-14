@@ -1126,7 +1126,11 @@ fn parse_fn<'r, 't>(
 
 fn flush_quote_gate_block<'t>(
     units: &mut Vec<crate::parsing::parser::QuoteEscapedUnit<'t>>,
-    open: &mut Option<(usize, bool, crate::parsing::paragraph::ParagraphStack<'t>)>,
+    open: &mut Option<(
+        usize,
+        bool,
+        Box<crate::parsing::paragraph::ParagraphStack<'t>>,
+    )>,
     required_depth: usize,
 ) {
     use crate::parsing::parser::QuoteEscapedUnit;
@@ -1194,7 +1198,7 @@ fn gather_iftags_body_in_quote<'r, 't>(
     let escaped_present = !escaped.is_empty();
     if escaped_present {
         let mut units: Vec<QuoteEscapedUnit<'t>> = Vec::new();
-        let mut open: Option<(usize, bool, ParagraphStack<'t>)> = None;
+        let mut open: Option<(usize, bool, Box<ParagraphStack<'t>>)> = None;
         for segment in escaped {
             match segment.kind {
                 QuoteGateSegmentKind::EscapedPlain => {
@@ -1220,7 +1224,11 @@ fn gather_iftags_body_in_quote<'r, 't>(
                         );
                     if !continues {
                         flush_quote_gate_block(&mut units, &mut open, required_depth);
-                        open = Some((depth, stripped, ParagraphStack::new_wikidot()));
+                        open = Some((
+                            depth,
+                            stripped,
+                            Box::new(ParagraphStack::new_wikidot()),
+                        ));
                     }
                     let stack = &mut open.as_mut().expect("open quote block present").2;
                     let safe = segment.paragraph_safe;

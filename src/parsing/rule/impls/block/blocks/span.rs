@@ -731,7 +731,6 @@ fn delayed_attribute_key<'a>(
     (!key.is_empty()).then_some(key)
 }
 
-#[inline(never)]
 fn wikidot_scored_span_single_list_line_before_blank_list(
     source: &str,
     from: usize,
@@ -820,7 +819,6 @@ fn wikidot_separator_hits_segment_edge(parser: &Parser<'_, '_>) -> bool {
 // list item right before `\n+> `, parse it as a complete span element so `list.rs`
 // does not swallow `> ` as literal text inside `<li>`; `blockquote.rs` then unwraps
 // the following blockquote to `<p>...</p>`.
-#[inline(never)]
 fn wikidot_scored_span_ends_list_into_size_line(
     source: &str,
     from: usize,
@@ -866,7 +864,6 @@ fn wikidot_scored_span_ends_list_into_size_line(
     Some(from + body_offset + close_rel)
 }
 
-#[inline(never)]
 fn parse_wikidot_scored_span_ends_list_into_size_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     mut attributes: crate::tree::AttributeMap<'t>,

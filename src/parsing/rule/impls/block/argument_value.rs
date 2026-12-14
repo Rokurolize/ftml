@@ -235,18 +235,17 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:#?}");
-        let [
-            Element::Image {
-                link, attributes, ..
-            },
-        ] = tree.elements.as_slice()
-        else {
+        let [Element::Image(image)] = tree.elements.as_slice() else {
             panic!("expected direct image, got {:?}", tree.elements);
         };
 
-        assert_eq!(link, &None);
+        assert_eq!(image.link, None);
         assert_eq!(
-            attributes.get().get("style").map(|value| value.as_ref()),
+            image
+                .attributes
+                .get()
+                .get("style")
+                .map(|value| value.as_ref()),
             Some("width:70%;"),
         );
     }

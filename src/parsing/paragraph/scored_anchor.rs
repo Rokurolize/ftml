@@ -28,7 +28,6 @@ use super::*;
 /// - For an unscored outer `[[a]]` with a scored inner `[[a_]]` whose distant
 ///   closer lands in a later paragraph across `\n\n`, unwrap that trailing
 ///   paragraph and drop its unmatched `InlineAnchorClose`.
-#[inline(never)]
 pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
     elements: &mut Vec<Element<'t>>,
 ) {
@@ -195,7 +194,6 @@ pub(super) fn is_wikidot_scored_anchor_open(elem: &Element<'_>) -> bool {
     )
 }
 
-#[inline(never)]
 pub(super) fn maybe_push_wikidot_split_scored_anchor_list_break<'r, 't>(
     parser: &Parser<'r, 't>,
     stack: &mut ParagraphStack<'t>,
@@ -230,7 +228,6 @@ pub(super) fn maybe_push_wikidot_split_scored_anchor_list_break<'r, 't>(
     }
 }
 
-#[inline(never)]
 pub(super) fn wikidot_list_ends_with_split_scored_anchor_tail(span: &str) -> bool {
     let Some(before_close) = span.strip_suffix("[[/a]]") else {
         return false;
@@ -1374,7 +1371,6 @@ pub(super) fn elements_contain_anchor(elems: &[Element<'_>]) -> bool {
 ///   trailing paragraph (`refcorr330-07/10`).
 /// - Strip the single `<br />` between an inner anchor closer and literal
 ///   `[[/tab]]` inside a dissolved scored-anchor `[[tabview]]` (`refcorr330-08/09`).
-#[inline(never)]
 pub(super) fn elems_concat_contains(elems: &[Element<'_>], needle: &str) -> bool {
     let mut buf = String::new();
     for e in elems {
@@ -1633,7 +1629,6 @@ pub(super) fn lower_wikidot_anchor_table_and_tail_fixes<'t>(
     }
 }
 
-#[inline(never)]
 pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
     pair: &mut [Element<'t>],
     outer_attrs: &AttributeMap<'t>,

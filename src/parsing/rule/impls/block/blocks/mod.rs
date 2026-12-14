@@ -1021,16 +1021,11 @@ fn scan_element_source_offset<'t>(
                 scan_element_source_offset(anchor, child, result);
             }
         }
-        Element::Collapsible {
-            elements,
-            show_text,
-            hide_text,
-            ..
-        } => {
-            for child in elements {
+        Element::Collapsible(collapsible) => {
+            for child in &collapsible.elements {
                 scan_element_source_offset(anchor, child, result);
             }
-            for optional in [show_text, hide_text] {
+            for optional in [&collapsible.show_text, &collapsible.hide_text] {
                 if let Some(std::borrow::Cow::Borrowed(text)) = optional {
                     consider_source_ptr(anchor, result, text.as_ptr() as usize);
                 }

@@ -350,12 +350,12 @@ fn exercise_element_helpers(element: &Element<'_>) -> usize {
                     + exercise_elements_helpers(&item.value_elements)
             })
             .sum(),
-        Element::Collapsible { elements, .. } => exercise_elements_helpers(elements),
-        Element::WikidotBlockFrame { children, .. } => {
-            exercise_elements_helpers(children)
+        Element::Collapsible(collapsible) => {
+            exercise_elements_helpers(&collapsible.elements)
         }
+        Element::WikidotBlockFrame(frame) => exercise_elements_helpers(&frame.children),
         Element::Color { elements, .. } => exercise_elements_helpers(elements),
-        Element::Include { elements, .. } => exercise_elements_helpers(elements),
+        Element::Include(include) => exercise_elements_helpers(&include.elements),
         Element::Partial(partial) => exercise_partial_element_helpers(partial),
         _ => 0,
     };

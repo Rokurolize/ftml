@@ -1580,7 +1580,6 @@ where
     }
 }
 
-#[inline(never)]
 fn wikidot_table_cell_closer_swallowed_by_pipe_anchor(
     source: &str,
     opener_start: usize,

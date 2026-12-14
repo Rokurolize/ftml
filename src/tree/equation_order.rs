@@ -106,24 +106,24 @@ impl WikidotEquationOrder {
                         stack.push((item.key_elements.as_slice(), 0));
                     }
                 }
-                Element::Collapsible {
-                    elements,
-                    unfolded_tail_start,
-                    wikidot_block_open_elements,
-                    ..
-                } => {
-                    let (elements, unfolded_tail) = unfolded_tail_start
-                        .map(|start| elements.split_at(start.min(elements.len())))
-                        .unwrap_or((elements, &[]));
+                Element::Collapsible(collapsible) => {
+                    let (elements, unfolded_tail) = collapsible
+                        .unfolded_tail_start
+                        .map(|start| {
+                            collapsible
+                                .elements
+                                .split_at(start.min(collapsible.elements.len()))
+                        })
+                        .unwrap_or((&collapsible.elements, &[]));
                     stack.push((unfolded_tail, 0));
                     stack.push((elements, 0));
-                    stack.push((wikidot_block_open_elements.as_slice(), 0));
+                    stack.push((collapsible.wikidot_block_open_elements.as_slice(), 0));
                 }
-                Element::WikidotBlockFrame { children, .. } => {
-                    stack.push((children.as_slice(), 0))
+                Element::WikidotBlockFrame(frame) => {
+                    stack.push((frame.children.as_slice(), 0))
                 }
                 Element::Color { elements, .. } => stack.push((elements.as_slice(), 0)),
-                Element::Include { elements, .. } => stack.push((elements.as_slice(), 0)),
+                Element::Include(include) => stack.push((include.elements.as_slice(), 0)),
                 Element::Footnote(reference) => {
                     let number = reference.index;
                     if let Some(walked) = number
@@ -154,9 +154,9 @@ impl WikidotEquationOrder {
                         }
                     }
                 }
-                Element::Math { name, .. } => {
+                Element::Math(math) => {
                     self.named
-                        .insert(name.as_deref().unwrap_or("").to_owned(), self.next);
+                        .insert(math.name.as_deref().unwrap_or("").to_owned(), self.next);
                     self.assigned
                         .push((std::ptr::from_ref(element) as usize, self.next));
                     self.next = NonZeroUsize::new(self.next.get() + 1).unwrap();

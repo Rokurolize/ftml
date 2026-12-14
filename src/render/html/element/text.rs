@@ -872,8 +872,8 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
         let tree = SyntaxTree {
             elements: vec![
-                Element::Code(named_code("a", "dup")),
-                Element::Code(named_code("b", "dup")),
+                Element::Code(Box::new(named_code("a", "dup"))),
+                Element::Code(Box::new(named_code("b", "dup"))),
             ],
             ..Default::default()
         };
@@ -892,7 +892,7 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
         let block = named_code("a", "dup");
         let mut tree = SyntaxTree {
-            elements: vec![Element::Code(block.clone())],
+            elements: vec![Element::Code(Box::new(block.clone()))],
             code_blocks: vec![block],
             ..Default::default()
         };

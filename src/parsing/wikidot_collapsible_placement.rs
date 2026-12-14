@@ -56,14 +56,17 @@ fn visit_elements_mut<'t>(
             Element::Container(container) => {
                 visit_elements_mut(container.elements_mut(), transform)
             }
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => {
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
                 visit_elements_mut(elements, transform)
             }
-            Element::WikidotBlockFrame { children, .. } => {
-                visit_elements_mut(children, transform)
+            Element::Collapsible(collapsible) => {
+                visit_elements_mut(&mut collapsible.elements, transform)
+            }
+            Element::Include(include) => {
+                visit_elements_mut(&mut include.elements, transform)
+            }
+            Element::WikidotBlockFrame(frame) => {
+                visit_elements_mut(&mut frame.children, transform)
             }
             Element::List { items, .. } => {
                 for item in items {
@@ -181,24 +184,19 @@ fn repair_swapped_walk<'t>(
     let mut index = 0;
     while index < elements.len() {
         let (is_region, empty_content) = match &elements[index] {
-            Element::WikidotBlockFrame {
-                attributes,
-                children,
-                collapsible_link,
-                ..
-            } => {
-                let is_content = attributes
-                    .get()
-                    .get("class")
-                    .is_some_and(|class| class.as_ref() == "collapsible-block-content");
+            Element::WikidotBlockFrame(frame) => {
+                let is_content =
+                    frame.attributes.get().get("class").is_some_and(|class| {
+                        class.as_ref() == "collapsible-block-content"
+                    });
                 (
                     is_content,
-                    is_content && children.is_empty() && collapsible_link.is_none(),
+                    is_content
+                        && frame.children.is_empty()
+                        && frame.collapsible_link.is_none(),
                 )
             }
-            Element::Collapsible {
-                elements: inner, ..
-            } => (true, inner.is_empty()),
+            Element::Collapsible(collapsible) => (true, collapsible.elements.is_empty()),
             _ => (false, false),
         };
         let swapped = if is_region {
@@ -232,14 +230,17 @@ fn repair_swapped_walk_into<'t>(
         Element::Container(container) => {
             repair_swapped_walk(container.elements_mut(), flags, region)
         }
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => {
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
             repair_swapped_walk(elements, flags, region)
         }
-        Element::WikidotBlockFrame { children, .. } => {
-            repair_swapped_walk(children, flags, region)
+        Element::Collapsible(collapsible) => {
+            repair_swapped_walk(&mut collapsible.elements, flags, region)
+        }
+        Element::Include(include) => {
+            repair_swapped_walk(&mut include.elements, flags, region)
+        }
+        Element::WikidotBlockFrame(frame) => {
+            repair_swapped_walk(&mut frame.children, flags, region)
         }
         Element::List { items, .. } => {
             for item in items {
@@ -347,8 +348,9 @@ fn unwrap_heading_collapsible_list_follower_spans<'t>(elements: &mut Vec<Element
             Element::Container(header) if matches!(header.ctype(), ContainerType::Header(_))
         ) && matches!(
             &elements[index - 2],
-            Element::WikidotBlockFrame { attributes, .. }
-                if attributes
+            Element::WikidotBlockFrame(frame)
+                if frame
+                    .attributes
                     .get()
                     .get("class")
                     .is_some_and(|class| class.as_ref() == "collapsible-block")
@@ -677,14 +679,19 @@ fn repair_quote_elements_inner<'t>(
                 child_in_quote,
                 flags,
             ),
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => {
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
                 repair_quote_elements_inner(elements, child_in_quote, flags)
             }
-            Element::WikidotBlockFrame { children, .. } => {
-                repair_quote_elements_inner(children, child_in_quote, flags)
+            Element::Collapsible(collapsible) => repair_quote_elements_inner(
+                &mut collapsible.elements,
+                child_in_quote,
+                flags,
+            ),
+            Element::Include(include) => {
+                repair_quote_elements_inner(&mut include.elements, child_in_quote, flags)
+            }
+            Element::WikidotBlockFrame(frame) => {
+                repair_quote_elements_inner(&mut frame.children, child_in_quote, flags)
             }
             Element::List { items, .. } => {
                 for item in items {
@@ -769,18 +776,15 @@ fn relocate_empty_collapsible_list_tail<'t>(elements: &mut Vec<Element<'t>>) {
                 ..
             } = &mut items[0]
             && item_elements.len() == 1
-            && let Some(Element::Collapsible {
-                elements: collapsible_elements,
-                ..
-            }) = item_elements.first_mut()
-            && collapsible_elements.len() == 1
+            && let Some(Element::Collapsible(collapsible)) = item_elements.first_mut()
+            && collapsible.elements.len() == 1
             && matches!(
-                collapsible_elements.first(),
+                collapsible.elements.first(),
                 Some(Element::Container(container))
                     if container.ctype() == ContainerType::Paragraph
             )
         {
-            let Element::Container(container) = collapsible_elements.remove(0) else {
+            let Element::Container(container) = collapsible.elements.remove(0) else {
                 unreachable!();
             };
             tail = Some(container.elements().to_vec());
@@ -797,7 +801,7 @@ fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0;
     while index < elements.len() {
         let Some(body_empty) = (match &elements[index] {
-            Element::Collapsible { elements: body, .. } => Some(body.is_empty()),
+            Element::Collapsible(collapsible) => Some(collapsible.elements.is_empty()),
             _ => None,
         }) else {
             index += 1;
@@ -834,12 +838,8 @@ fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
             if newline {
                 elements.remove(index + 1);
             }
-            if let Element::Collapsible {
-                elements: collapsible_elements,
-                ..
-            } = &mut elements[index]
-            {
-                *collapsible_elements = vec![Element::Container(Container::new(
+            if let Element::Collapsible(collapsible) = &mut elements[index] {
+                collapsible.elements = vec![Element::Container(Container::new(
                     ContainerType::Paragraph,
                     vec![body],
                     AttributeMap::new(),
@@ -899,8 +899,9 @@ fn paragraph_heading_collapsible_continuation<'t>(elements: &mut Vec<Element<'t>
     let mut index = 1;
     while index < elements.len() {
         let follows_collapsible = match &elements[index - 1] {
-            Element::Collapsible { .. } => true,
-            Element::WikidotBlockFrame { attributes, .. } => attributes
+            Element::Collapsible(_) => true,
+            Element::WikidotBlockFrame(frame) => frame
+                .attributes
                 .get()
                 .get("class")
                 .is_some_and(|class| class.as_ref().starts_with("collapsible-block")),
@@ -1184,14 +1185,17 @@ fn element_has_visible_text(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             container.elements().iter().any(element_has_visible_text)
         }
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => {
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
             elements.iter().any(element_has_visible_text)
         }
-        Element::WikidotBlockFrame { children, .. } => {
-            children.iter().any(element_has_visible_text)
+        Element::Collapsible(collapsible) => {
+            collapsible.elements.iter().any(element_has_visible_text)
+        }
+        Element::Include(include) => {
+            include.elements.iter().any(element_has_visible_text)
+        }
+        Element::WikidotBlockFrame(frame) => {
+            frame.children.iter().any(element_has_visible_text)
         }
         _ => false,
     }
@@ -1199,18 +1203,19 @@ fn element_has_visible_text(element: &Element<'_>) -> bool {
 
 fn element_has_empty_collapsible_content(element: &Element<'_>) -> bool {
     match element {
-        Element::Collapsible { elements, .. } => elements.is_empty(),
-        Element::WikidotBlockFrame {
-            attributes,
-            children,
-            ..
-        } => {
-            let empty_content = attributes
+        Element::Collapsible(collapsible) => collapsible.elements.is_empty(),
+        Element::WikidotBlockFrame(frame) => {
+            let empty_content = frame
+                .attributes
                 .get()
                 .get("class")
                 .is_some_and(|class| class.as_ref() == "collapsible-block-content")
-                && children.is_empty();
-            empty_content || children.iter().any(element_has_empty_collapsible_content)
+                && frame.children.is_empty();
+            empty_content
+                || frame
+                    .children
+                    .iter()
+                    .any(element_has_empty_collapsible_content)
         }
         Element::Container(container) => container
             .elements()
@@ -1233,21 +1238,18 @@ fn push_into_empty_collapsible_content<'t>(
     paragraph: Element<'t>,
 ) -> bool {
     match element {
-        Element::WikidotBlockFrame {
-            attributes,
-            children,
-            ..
-        } => {
-            let empty_content = attributes
+        Element::WikidotBlockFrame(frame) => {
+            let empty_content = frame
+                .attributes
                 .get()
                 .get("class")
                 .is_some_and(|class| class.as_ref() == "collapsible-block-content")
-                && children.is_empty();
+                && frame.children.is_empty();
             if empty_content {
-                children.push(paragraph);
+                frame.children.push(paragraph);
                 return true;
             }
-            for child in children {
+            for child in &mut frame.children {
                 if push_into_empty_collapsible_content(child, paragraph.clone()) {
                     return true;
                 }

@@ -819,7 +819,6 @@ pub(super) fn restore_nested_table_cell_seams<'t>(
 /// after `Element::Table` and the cell continues with further content (e.g.
 /// `after`), move that residual to the end of the cell after `<br />` and
 /// unwrap the trailing paragraph so live Wikidot's bare-tail layout matches.
-#[inline(never)]
 pub(super) fn lift_triple_nested_table_stray_closer<'t>(elements: &mut Vec<Element<'t>>) {
     let Some(Element::Table(mid_table)) = elements.last_mut() else {
         return;

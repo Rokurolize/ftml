@@ -51,10 +51,8 @@ fn wikidot_term_renders_empty(elements: &[Element]) -> bool {
 
 fn wikidot_term_has_block_element(elements: &[Element]) -> bool {
     elements.iter().any(|element| match element {
-        Element::Image {
-            alignment: Some(_), ..
-        }
-        | Element::Table(_)
+        Element::Image(image) if image.alignment.is_some() => true,
+        Element::Table(_)
         | Element::List { .. }
         | Element::DefinitionList(_)
         | Element::Code(_)

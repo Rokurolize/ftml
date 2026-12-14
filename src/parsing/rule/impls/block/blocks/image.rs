@@ -156,10 +156,10 @@ fn parse_fn<'r, 't>(
             Some(value) => {
                 let (value, target) = split_wikidot_image_link_target(value)
                     .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
-                if value.starts_with(['\u{000b}', '\u{000c}', '\r', '\n']) {
+                if value.starts_with(['\r', '\n']) {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
-                let value = discard_wikidot_controls(value);
+                let value = discard_wikidot_image_link_controls_keep_vt_ff(value);
                 let link = parse_wikidot_image_link_target(value)
                     .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
                 (Some(link), target)
@@ -673,6 +673,26 @@ fn split_wikidot_image_source_target<'t>(
     (source, Some(AnchorTarget::NewTab))
 }
 
+#[inline(never)]
+fn discard_wikidot_image_link_controls_keep_vt_ff<'t>(
+    value: Cow<'t, str>,
+) -> Cow<'t, str> {
+    let needs_strip = value
+        .bytes()
+        .any(|b| matches!(b, 0x00..=0x08 | 0x0e..=0x1a | 0x1c..=0x1f));
+    if !needs_strip {
+        return value;
+    }
+    let filtered: String = value
+        .chars()
+        .filter(|&ch| {
+            let cp = ch as u32;
+            !matches!(cp, 0x00..=0x08 | 0x0e..=0x1a | 0x1c..=0x1f)
+        })
+        .collect();
+    Cow::Owned(filtered)
+}
+
 fn split_wikidot_image_link_target<'t>(
     value: Cow<'t, str>,
 ) -> Option<(Cow<'t, str>, Option<AnchorTarget>)> {
@@ -763,6 +783,9 @@ fn parse_wikidot_image_link_target<'t>(target: Cow<'t, str>) -> Option<LinkLocat
         encoded.push('/');
     }
     for byte in target.bytes() {
+        if matches!(byte, b'\x0b' | b'\x0c') {
+            continue;
+        }
         if matches!(byte, b' ' | b'\\') || !byte.is_ascii() {
             encoded.push('%');
             encoded.push(char::from(HEX[usize::from(byte >> 4)]));
@@ -2259,11 +2282,27 @@ mod tests {
         );
         assert_eq!(
             render("[[image a.jpg link=\"\u{000b}x\"]]"),
-            "<p>[[image a.jpg link=&quot;x&quot;]]</p>",
+            "<a href=\"/x\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></a>",
         );
         assert_eq!(
             render("[[image a.jpg link=\"\u{000c}x\"]]"),
-            "<p>[[image a.jpg link=&quot;x&quot;]]</p>",
+            "<a href=\"/x\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></a>",
+        );
+        assert_eq!(
+            render("[[image p.png link=\"\u{000c}/dest\"]]"),
+            "<a href=\"//dest\"><img src=\"/local--files/some-page/p.png\" alt=\"p.png\" class=\"image\"></a>",
+        );
+        assert_eq!(
+            render("[[image p.png link=\"\u{000b}/dest\"]]"),
+            "<a href=\"//dest\"><img src=\"/local--files/some-page/p.png\" alt=\"p.png\" class=\"image\"></a>",
+        );
+        assert_eq!(
+            render("[[image p.png link=\"\u{000b}\u{000c}/dest\"]]"),
+            "<a href=\"//dest\"><img src=\"/local--files/some-page/p.png\" alt=\"p.png\" class=\"image\"></a>",
+        );
+        assert_eq!(
+            render("[[image p.png link=\"a\u{000c}b\"]]"),
+            "<a href=\"/ab\"><img src=\"/local--files/some-page/p.png\" alt=\"p.png\" class=\"image\"></a>",
         );
         assert_eq!(
             render("[[image a.jpg link=\" x\"]]"),

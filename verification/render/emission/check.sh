@@ -15,9 +15,9 @@ FILTER=(
 
 cargo_emit() {
   if [[ -f "$HEAVY" ]]; then
-    bash "$HEAVY" cargo test --manifest-path "$REPO/Cargo.toml" --lib -- --test-threads=8 "${FILTER[@]}"
+    bash "$HEAVY" cargo test --manifest-path "$REPO/Cargo.toml" -p ftml-render --lib -- --test-threads=8 "${FILTER[@]}"
   else
-    cargo test --manifest-path "$REPO/Cargo.toml" --lib -- --test-threads=8 "${FILTER[@]}"
+    cargo test --manifest-path "$REPO/Cargo.toml" -p ftml-render --lib -- --test-threads=8 "${FILTER[@]}"
   fi
 }
 
@@ -68,14 +68,14 @@ if [[ "${1:-}" == "mutations" ]]; then
   status=0
   step=0
   scratch "mathml mismatched close is emitted" \
-    "$REPO/src/render/html/element/math.rs" \
+    "$REPO/crates/ftml-render/src/math.rs" \
     'Some(MathmlTag::Close { name }) if stack.last().copied() == Some(name)' \
     'Some(MathmlTag::Close { name }) if true' \
     || step=$?
   if [[ $step -gt $status ]]; then status=$step; fi
   step=0
   scratch "highlight tokens drop the tail" \
-    "$REPO/src/render/html/element/highlight.rs" \
+    "$REPO/crates/ftml-render/src/highlight.rs" \
     'pos = endpos + endlen;
         } else {
             emit(last_inner, pos, len);' \

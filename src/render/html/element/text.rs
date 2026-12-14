@@ -367,23 +367,7 @@ pub fn render_code(
         });
 }
 
-/// Escapes plain (unhighlighted) code bodies for the Wikidot layout the way
-/// live does: `&`, `<`, `>`, and `"` are escaped, while `'` is left as-is.
-/// (The shared escaped-content path would render `'` as `&#39;`, which live
-/// never emits inside code.)
-pub(crate) fn escape_wikidot_code(contents: &str) -> String {
-    let mut out = String::with_capacity(contents.len());
-    for ch in contents.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
+pub(crate) use ftml_render::highlight::escape_wikidot_code;
 
 fn render_wikidot_code(
     ctx: &mut HtmlContext,
@@ -411,7 +395,7 @@ fn render_wikidot_code(
                 // the type maps to a highlighter; plain and unmapped code
                 // render nothing inside the code div.
                 if let Some(language) = language
-                    && super::highlight::is_highlighted_language(language)
+                    && ftml_render::highlight::is_highlighted_language(language)
                 {
                     ctx.html()
                         .div()
@@ -446,7 +430,7 @@ fn render_wikidot_code(
 
             match language {
                 Some(language) => {
-                    match super::highlight::highlight_code(language, contents) {
+                    match ftml_render::highlight::highlight_code(language, contents) {
                         Some(highlighted) => {
                             ctx.html().div().attr(attr!("class" => "hl-main")).inner(
                                 |ctx| {

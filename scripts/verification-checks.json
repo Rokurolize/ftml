@@ -22,7 +22,8 @@
       "script": "verification/render/emission/check.sh",
       "paths": [
         "src/render/html/element/math.rs",
-        "src/render/html/element/highlight.rs"
+        "crates/ftml-render/src/math.rs",
+        "crates/ftml-render/src/highlight.rs"
       ],
       "formalDirs": ["verification/render/emission/"],
       "proofs": ["mutations"],

@@ -1,0 +1,29 @@
+[package]
+name = "ftml-render"
+description = "HTML, CSS, MathML, and syntax-highlight rendering helpers for FTML"
+license = "AGPL-3.0-or-later"
+version = "1.42.1+roku.20261123.31"
+authors = ["Emmie Smith <emmie.maeda@gmail.com>"]
+edition = "2024"
+rust-version = "1.95.0"
+publish = false
+
+[features]
+default = ["html", "mathml"]
+html = ["lightningcss"]
+mathml = ["html", "latex2mathml"]
+
+[dependencies]
+cfg-if = "1"
+latex2mathml = { version = "0.2", optional = true }
+lightningcss = { version = "=1.0.0-alpha.72", optional = true }
+log = "0.4"
+regex = "1"
+
+[dev-dependencies]
+proptest = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tarpaulin)"] }

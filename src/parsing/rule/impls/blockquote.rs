@@ -5617,6 +5617,21 @@ fn push_native_quote_row<'t>(
         }
         return;
     }
+    let scored_anchor_block_join = wikidot
+        && !row.paragraph_safe
+        && matches!(row.elements.first(), Some(Element::Text(t)) if t.as_ref() == " ")
+        && matches!(
+            row.elements.get(1),
+            Some(Element::Anchor { elements, .. }) if elements.is_empty()
+        )
+        && row
+            .elements
+            .iter()
+            .skip(2)
+            .any(|element| !element.paragraph_safe());
+    if scored_anchor_block_join {
+        stack.mark_current_unwrapped();
+    }
     let leaves_following_content_unwrapped = row
         .elements
         .iter()
@@ -5625,6 +5640,7 @@ fn push_native_quote_row<'t>(
         || (wikidot && note_block)
         || wikidot_block_close_row
         || wikidot_tabview_row_end
+        || scored_anchor_block_join
         || quote_row_explicit_list_leaves_residue_bare(wikidot, &row.elements);
     let has_simple_table = row.elements.iter().any(|element| {
         matches!(
@@ -5635,7 +5651,8 @@ fn push_native_quote_row<'t>(
     let per_element = (!row.paragraph_safe
         && crate::parsing::paragraph::batch_is_seam_bounded(&row.elements)
         && row.elements.iter().any(|element| !element.paragraph_safe()))
-        || wikidot_block_close_row;
+        || wikidot_block_close_row
+        || scored_anchor_block_join;
     let keep_quote_paragraph =
         quote_row_explicit_list_leaves_residue_bare(wikidot, &row.elements)
             && row_has_quote_residue(&row.elements);
@@ -7330,6 +7347,24 @@ mod tests {
         assert_eq!(
             render("> q1 [[a_ href=\"https://example.com\"]]\n~~~~<\n[[/a]]\n\nend"),
             "<blockquote>q1 <a href=\"https://example.com\"></a></blockquote><div style=\"clear:left; height: 0px; font-size: 1px\"><a href=\"https://example.com\"></a></div>\nend",
+        );
+        assert_eq!(
+            render(
+                "> q1\n> [[a_ href=\"https://example.com/1\"]]\n> ++ H2\n> ----\n> [[/a]]\n\nend"
+            ),
+            "<blockquote>q1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H2</span></a></h2><hr></blockquote><p>end</p>",
+        );
+        assert_eq!(
+            render(
+                "> q1\n> [[a_ href=\"https://example.com/1\"]]\n> ++ H2\n> ~~~~\n> [[/a]]\n\nend"
+            ),
+            "<blockquote>q1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H2</span></a></h2><div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"https://example.com/1\"></a></div></blockquote><p>end</p>",
+        );
+        assert_eq!(
+            render(
+                "> q1\n> [[a_ href=\"https://example.com/1\"]]\n> ++ H2\n> ----\n> [[/a]]\n> q2\n\nend"
+            ),
+            "<blockquote>q1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H2</span></a></h2><hr>q2</blockquote><p>end</p>",
         );
     }
 }

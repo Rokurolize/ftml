@@ -1270,6 +1270,1786 @@ fn ordered_boundary_close_shell(closed: bool, scored: bool) -> Element<'static> 
     }
 }
 
+struct QuoteRunState<'t> {
+    depths: Vec<(usize, (), NativeQuoteRow<'t>)>,
+    gate_escaped_segments: Vec<(Vec<Element<'t>>, bool)>,
+    pending_rows: Vec<(usize, Vec<Element<'t>>, bool)>,
+    escaped_rows: Vec<NativeQuoteRow<'t>>,
+    escaped_elements: Vec<Element<'t>>,
+    errors: Vec<ParseError>,
+    consumed_pruned_row: bool,
+    quote_run_active: bool,
+    fold_following_into_tab_segment: bool,
+    flatten_following_rows: bool,
+    append_unquoted_close_break: bool,
+    append_from_list_boundary: bool,
+    append_from_ordered_list_boundary: bool,
+    append_from_scored_list_boundary: bool,
+    append_from_scored_ordered_list_boundary: bool,
+    absorb_unquoted_close_break: bool,
+    flat_split: Option<QuoteFlatSplit<'t>>,
+    first_row_depth: Option<usize>,
+    pending_paired_close_quoted_follower_paragraph: bool,
+    // BRIEF-BL69b: surplus quote markers carried from the paired-[[/li]] /
+    // paired-[[/ul]] close lines, heading for the next content row of
+    // this run (live merges them into the follower paragraph).
+    pending_paired_close_remnant_elements: Vec<Element<'t>>,
+    // BRIEF-N1ROW: depth of a bare literal `[[/li]]` row awaiting a merge
+    // with the next row, plus the `depths` length when armed (the paired
+    // close row must be the only row pushed since), or `None`.
+    pending_literal_close_merge: Option<(usize, usize)>,
+}
+
+impl<'t> QuoteRunState<'t> {
+    fn new() -> Self {
+        Self {
+            depths: Vec::new(),
+            gate_escaped_segments: Vec::new(),
+            pending_rows: Vec::new(),
+            escaped_rows: Vec::new(),
+            escaped_elements: Vec::new(),
+            errors: Vec::new(),
+            consumed_pruned_row: false,
+            quote_run_active: true,
+            fold_following_into_tab_segment: false,
+            flatten_following_rows: false,
+            append_unquoted_close_break: false,
+            append_from_list_boundary: false,
+            append_from_ordered_list_boundary: false,
+            append_from_scored_list_boundary: false,
+            append_from_scored_ordered_list_boundary: false,
+            absorb_unquoted_close_break: false,
+            flat_split: None,
+            first_row_depth: None,
+            pending_paired_close_quoted_follower_paragraph: false,
+            pending_paired_close_remnant_elements: Vec::new(),
+            pending_literal_close_merge: None,
+        }
+    }
+}
+
+struct MarkerRowFlags {
+    marker_row: bool,
+    marker_next_is_quote: bool,
+    marker_deeper_quote: bool,
+    marker_shallower_quote: bool,
+    marker_spaced_before_depth_change: bool,
+    marker_final: bool,
+}
+
+fn check_virtual_gate_quote_leader<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    errors: Vec<ParseError>,
+) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError> {
+    if parser.settings().layout.legacy()
+        && let Some(gate_quote) = virtual_gate_quote_leader(parser)
+    {
+        if gate_quote.tight {
+            if gate_quote.strict_line_start {
+                while !matches!(
+                    parser.current().token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                ) {
+                    parser.step()?;
+                }
+                return Ok(Some(ParseSuccess::new(Elements::None, errors, false)));
+            }
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        } else if parser.native_blockquote_depth().is_some()
+            || parser.quote_body_cursor().is_some()
+        {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+    }
+    Ok(None)
+}
+
+fn apply_lost_owner_hoist_tail<'r, 't>(
+    parser: &Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+    lost_hoisted_list: bool,
+    lost_append_unquoted_close_break: bool,
+    lost_body: Vec<Element<'t>>,
+    mark_prev_row_bare: bool,
+) {
+    if mark_prev_row_bare && let Some((_, _, row)) = state.depths.last_mut() {
+        // A list hoisted out of the quote interrupts the row paragraph:
+        // live leaves the preceding row bare with its line break.
+        row.paragraph_safe = false;
+        row.tail.keep_trailing_break = true;
+        if !matches!(row.elements.last(), Some(Element::LineBreak)) {
+            row.elements.push(Element::LineBreak);
+        }
+    }
+    state.escaped_elements.extend(lost_body);
+    if lost_append_unquoted_close_break
+        || (lost_hoisted_list && next_line_starts_block(parser))
+    {
+        // A following quote line keeps this break in live even when
+        // the element after it would absorb a plain post-list break
+        // (a second hoisted list); the counted form is not absorbed.
+        if lost_hoisted_list
+            && parser.current().token == Token::LineBreak
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::Quote)
+        {
+            state
+                .escaped_elements
+                .push(Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()));
+        } else {
+            state.escaped_elements.push(Element::LineBreak);
+        }
+    }
+}
+
+fn handle_lost_owner_quote_row<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+    physical_depth: usize,
+    depth: usize,
+    row_indent: usize,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy() {
+        return Ok(false);
+    }
+    let Some(lost) = try_consume_lost_owner_block(
+        parser,
+        LineOwner::Quote {
+            depth: physical_depth,
+        },
+    )?
+    else {
+        return Ok(false);
+    };
+    state.errors.extend(lost.errors);
+    let had_control = lost.control.is_some();
+    if let Some(control) = lost.control {
+        state.depths.push((
+            depth - 1,
+            (),
+            NativeQuoteRow {
+                indent: row_indent,
+                ..NativeQuoteRow::content(vec![control], false)
+            },
+        ));
+    } else {
+        state.consumed_pruned_row = true;
+    }
+    apply_lost_owner_hoist_tail(
+        parser,
+        state,
+        lost.hoisted_list,
+        lost.append_unquoted_close_break,
+        lost.body,
+        lost.hoisted_list && !had_control,
+    );
+    Ok(true)
+}
+
+fn handle_midline_lost_owner_quote_row<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+    absolute_depth: usize,
+    physical_depth: usize,
+    depth: usize,
+    row_indent: usize,
+) -> bool
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy() {
+        return false;
+    }
+    let Some(midline) =
+        try_midline_lost_owner_list(parser, absolute_depth, physical_depth)
+    else {
+        return false;
+    };
+    let MidlineHoist {
+        prefix,
+        prefix_errors,
+        committed,
+        lost,
+    } = midline;
+    state.errors.extend(prefix_errors);
+    state.errors.extend(lost.errors);
+    let prefix_empty = prefix.is_empty();
+    if prefix_empty {
+        state.consumed_pruned_row = true;
+    } else {
+        if lost.hoisted_list
+            && let Some((_, _, row)) = state.depths.last_mut()
+        {
+            row.paragraph_safe = false;
+            row.tail.keep_trailing_break = true;
+            if !matches!(row.elements.last(), Some(Element::LineBreak)) {
+                row.elements.push(Element::LineBreak);
+            }
+        }
+        state.depths.push((
+            depth - 1,
+            (),
+            NativeQuoteRow {
+                indent: row_indent,
+                ..NativeQuoteRow::content(prefix, false)
+            },
+        ));
+    }
+    parser.update(&committed);
+    apply_lost_owner_hoist_tail(
+        parser,
+        state,
+        lost.hoisted_list,
+        lost.append_unquoted_close_break,
+        lost.body,
+        prefix_empty && lost.hoisted_list,
+    );
+    true
+}
+
+fn detect_paired_close_row(parser: &Parser<'_, '_>, row_source: &str) -> (bool, usize) {
+    if !(parser.settings().layout.legacy() && parser.wikidot_pending_paired_list_close())
+    {
+        return (false, 0);
+    }
+    let trimmed = row_source.trim();
+    if trimmed.eq_ignore_ascii_case("[[/ul]]") || trimmed.eq_ignore_ascii_case("[[/ol]]")
+    {
+        return (true, 0);
+    }
+    let after_prefix = row_source.trim_start_matches(['>', ' ', '\t']);
+    let prefix = row_source.strip_suffix(after_prefix).unwrap_or(row_source);
+    let quotes = prefix.matches('>').count();
+    let remainder = after_prefix.trim();
+    (
+        quotes > 0
+            && (remainder.eq_ignore_ascii_case("[[/ul]]")
+                || remainder.eq_ignore_ascii_case("[[/ol]]")),
+        quotes,
+    )
+}
+
+fn apply_paired_close_row_remnants<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+    depth: usize,
+    row_extra_quotes: usize,
+    elements: &mut Vec<Element<'t>>,
+    paragraph_safe: &mut bool,
+) -> usize {
+    // v2m: when the previous row of this fresh run already ends with
+    // a break (`> [[li]]b` + break), drop that break and keep only the
+    // paired close's empty-list break (single break, bare).
+    if let Some((_, _, prev_row)) = state.depths.last_mut()
+        && matches!(
+            prev_row.elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        )
+    {
+        prev_row.elements.pop();
+    }
+    // BRIEF-BL69b: surplus `>`s from the `[[/li]]` close line
+    // (carried in the scan cache) plus this close line's own
+    // extra quotes render as remnant text on the break row. When
+    // a follower row follows, they ride into it instead (live
+    // merges them into the follower paragraph, with a space
+    // before the follower's content).
+    let remnant_quotes =
+        parser.take_wikidot_li_close_remnant_quotes() as usize + row_extra_quotes;
+    if remnant_quotes > 0 && parser.current().token == Token::Quote {
+        let mut rem = remnant_text_elements(remnant_quotes);
+        rem.push(Element::Text(std::borrow::Cow::Borrowed(" ")));
+        state.pending_paired_close_remnant_elements = rem;
+        *elements = vec![Element::LineBreak];
+    } else {
+        let mut rem = remnant_text_elements(remnant_quotes);
+        rem.push(Element::LineBreak);
+        *elements = rem;
+    }
+    *paragraph_safe = false;
+    // BRIEF-N1ROW: arm the literal-closer merge when the row this
+    // paired close follows is a bare literal `[[/li]]` row at this
+    // depth and the close came from the plain pending flag (no
+    // quoted-follower paragraph, no surplus remnants). The next row
+    // consumes the arm (merge, demote, or drop).
+    if !state.pending_paired_close_quoted_follower_paragraph
+        && remnant_quotes == 0
+        && state.pending_paired_close_remnant_elements.is_empty()
+        && let Some((prev_depth, _, prev_row)) = state.depths.last()
+        && *prev_depth + 1 == depth
+        && row_is_bare_literal_li_close(prev_row)
+    {
+        state.pending_literal_close_merge = Some((depth, state.depths.len()));
+    }
+    remnant_quotes
+}
+
+fn compute_marker_row_flags(
+    parser: &Parser<'_, '_>,
+    content_start: usize,
+    line_text_end: usize,
+    depth: usize,
+    ends_quote_run: bool,
+    elements: &mut [Element<'_>],
+) -> MarkerRowFlags {
+    let marker_row = parser.settings().layout.legacy()
+        && matches!(
+            elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        )
+        && quote_row_line_ends_with_marker(
+            parser.full_text().inner(),
+            content_start,
+            line_text_end,
+        );
+    let marker_next_is_quote = !ends_quote_run && parser.current().token == Token::Quote;
+    let marker_deeper_quote = marker_row
+        && marker_next_is_quote
+        && parser.current().slice.len() > depth
+        && matches!(elements.last(), Some(Element::LineBreak));
+    let marker_shallower_quote = marker_row
+        && marker_next_is_quote
+        && parser.current().slice.len() < depth
+        && matches!(elements.last(), Some(Element::LineBreak));
+    let marker_spaced_before_depth_change = marker_row
+        && !ends_quote_run
+        && parser.current().token == Token::LineBreak
+        && parser.look_ahead(0).is_some_and(|token| {
+            token.token == Token::Quote && token.slice.len() != depth
+        })
+        && matches!(elements.last(), Some(Element::LineBreak));
+    if marker_deeper_quote && let Some(last) = elements.last_mut() {
+        *last = Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap());
+    }
+    let marker_final = marker_deeper_quote
+        || (marker_row
+            && marker_next_is_quote
+            && matches!(
+                elements.last(),
+                Some(Element::LineBreaks(count)) if count.get() >= 2
+            ))
+        || (marker_row
+            && !marker_next_is_quote
+            && !marker_spaced_before_depth_change
+            && parser.current().token != Token::LineBreak
+            && (parser.current().token != Token::InputEnd
+                || matches!(elements.last(), Some(Element::LineBreaks(_)))));
+    MarkerRowFlags {
+        marker_row,
+        marker_next_is_quote,
+        marker_deeper_quote,
+        marker_shallower_quote,
+        marker_spaced_before_depth_change,
+        marker_final,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn absorb_unquoted_footnote_and_tail<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+    elements: &mut Vec<Element<'t>>,
+    paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
+    paragraph_safe: &mut bool,
+    row_is_empty: bool,
+    content_start: usize,
+    physical_line_end: usize,
+    absolute_depth: usize,
+    original_depth: Option<usize>,
+    close: &[ParseCondition],
+) -> Result<(bool, bool), ParseError>
+where
+    'r: 't,
+{
+    let mut absorbed_unquoted_footnote = false;
+    if parser.settings().layout.legacy() && starts_footnote(parser) {
+        let mut candidate = parser.clone_with_rule(RULE_BLOCKQUOTE);
+        if let Ok(footnote) = super::RULE_BLOCK.try_consume(&mut candidate)
+            && let Elements::Single(Element::Footnote(index)) = footnote.item
+        {
+            state.errors.extend(footnote.errors);
+            parser.update(&candidate);
+            if row_is_empty {
+                state.consumed_pruned_row = true;
+                return Ok((true, false));
+            }
+            elements.push(Element::Footnote(index));
+            if let Some(counts) = paragraph_split
+                && let Some(last) = counts.last_mut()
+            {
+                last.0 += 1;
+            }
+            absorbed_unquoted_footnote = true;
+        }
+    }
+    if parser.settings().layout.legacy()
+        && wikidot_unquoted_quote_footnote_tail(parser, content_start, physical_line_end)
+    {
+        parser.set_native_blockquote_depth(Some(absolute_depth));
+        let tail = collect_native_blockquote_line(parser, close, None);
+        parser.set_native_blockquote_depth(original_depth);
+        let ParseSuccess {
+            item: tail_line,
+            errors: tail_errors,
+            paragraph_safe: tail_safe,
+            ..
+        } = tail?;
+        state.errors.extend(tail_errors);
+        *paragraph_safe &= tail_safe;
+        if let Some(counts) = paragraph_split
+            && let Some(last) = counts.last_mut()
+        {
+            last.0 += tail_line.elements.len();
+            last.1 &= tail_safe;
+        }
+        elements.extend(tail_line.elements);
+    }
+    Ok((false, absorbed_unquoted_footnote))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_tail_row_content<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+    elements: &mut Vec<Element<'t>>,
+    paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
+    paragraph_safe: &mut bool,
+    depth: usize,
+    absolute_depth: usize,
+    original_depth: Option<usize>,
+    close: &[ParseCondition],
+) -> Result<(), ParseError>
+where
+    'r: 't,
+{
+    parser.set_native_blockquote_depth(Some(absolute_depth));
+    let tail = collect_native_blockquote_line(parser, close, Some(depth));
+    parser.set_native_blockquote_depth(original_depth);
+    let ParseSuccess {
+        item: tail_line,
+        errors: tail_errors,
+        paragraph_safe: tail_safe,
+        ..
+    } = tail?;
+    state.errors.extend(tail_errors);
+    *paragraph_safe &= tail_safe;
+    let tail_len = tail_line.elements.len();
+    if tail_len > 0 {
+        match (&mut *paragraph_split, tail_line.paragraph_split) {
+            (None, Some(counts)) => *paragraph_split = Some(counts),
+            (Some(counts), Some(mut tail_counts)) => {
+                let last = counts.last_mut().expect("split is non-empty");
+                let joined = tail_counts.remove(0);
+                last.0 += joined.0;
+                last.1 &= joined.1;
+                counts.extend(tail_counts);
+            }
+            (Some(counts), None) => {
+                let last = counts.last_mut().expect("split is non-empty");
+                last.0 += tail_len;
+                last.1 &= tail_safe;
+            }
+            (None, None) => {}
+        }
+    }
+    for unit in tail_line.escaped_units {
+        match unit {
+            QuoteEscapedUnit::Elements(unit_elements, safe) => {
+                state.gate_escaped_segments.push((unit_elements, safe));
+            }
+            QuoteEscapedUnit::Row(row_depth, unit_elements, safe) => {
+                state.pending_rows.push((row_depth, unit_elements, safe));
+            }
+        }
+    }
+    elements.extend(tail_line.elements);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_boundary_list_and_line_break_rules<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+    elements: &mut Vec<Element<'t>>,
+    paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
+    marker_flags: &MarkerRowFlags,
+    depth: usize,
+    content_start: usize,
+    line_text_end: usize,
+    paragraph_safe: bool,
+    consumed_past_line: bool,
+    empty_spaced_row: bool,
+    absorbed_unquoted_footnote: bool,
+) -> (bool, bool, Option<usize>) {
+    let alignment_block = elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if matches!(container.ctype(), ContainerType::Align(_))
+        )
+    });
+    let note_row = row_has_note(elements);
+    let collapsible_row = matches!(elements.first(), Some(Element::Collapsible { .. }));
+
+    let wikidot_block_close_line = parser.settings().layout.legacy()
+        && (elements.iter().any(|element| {
+            matches!(
+                element,
+                Element::Partial(PartialElement::WikidotBlockClose(_))
+            )
+        }) || row_ends_with_formed_div(elements));
+    // A tabview ending the row keeps the row break: live renders the
+    // line after the tabview in the same inline flow ("</div><br>\noutro").
+    let wikidot_tabview_line = parser.settings().layout.legacy()
+        && elements
+            .iter()
+            .rev()
+            .find(|element| **element != Element::LineBreak)
+            .is_some_and(|element| matches!(element, Element::TabView(_)));
+    let span_owns_div_break = parser.settings().layout.legacy()
+        && parser.in_wikidot_span_body()
+        && elements.iter().any(|element| {
+            matches!(
+                element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Div
+            )
+        });
+    let mut keep_line_break = if parser.settings().layout.legacy() {
+        paragraph_safe
+            || alignment_block
+            || note_row
+            || collapsible_row
+            || wikidot_block_close_line
+            || wikidot_tabview_line
+            || span_owns_div_break
+    } else {
+        !consumed_past_line || paragraph_safe
+    };
+
+    if marker_flags.marker_row
+        && (marker_flags.marker_next_is_quote
+            || marker_flags.marker_spaced_before_depth_change
+            || matches!(elements.last(), Some(Element::LineBreaks(_))))
+    {
+        keep_line_break = false;
+    }
+    if parser.settings().layout.legacy()
+        && matches!(
+            elements
+                .iter()
+                .rev()
+                .find(|element| **element != Element::LineBreak),
+            Some(Element::Image(image)) if image.alignment.is_some()
+        )
+    {
+        keep_line_break = false;
+    }
+    let quote_end_list_row = parser.settings().layout.legacy()
+        && parser.current().token != Token::Quote
+        && matches!(
+            elements.iter().rev().find(|element| {
+                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            }),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        );
+    let quote_end_ordered_list_row = quote_end_list_row
+        && matches!(
+            elements.iter().rev().find(|element| {
+                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            }),
+            Some(Element::List {
+                ltype: ListType::Numbered,
+                ..
+            })
+        );
+    let boundary_list_close = parser.take_wikidot_quote_boundary_list_close();
+    let shallower_list_close_depth = parser
+        .take_wikidot_quote_shallower_close_depth()
+        .filter(|&closer_depth| closer_depth > 0 && closer_depth < depth);
+    let li_auto_close = parser.take_wikidot_quote_boundary_li_auto_close();
+    let _ = parser.take_wikidot_quote_boundary_quoted_li_close();
+    let text_hoist = parser.take_wikidot_quote_boundary_unquoted_close_text();
+    let li_closed = parser.take_wikidot_quote_boundary_li_closed();
+    let unquoted_list_close_line =
+        quote_end_list_row && parser.current().token == Token::InputEnd && {
+            let text = parser.full_text().inner();
+            let mut pos = parser.current().span.start.min(text.len());
+            if pos > 0 && text.as_bytes()[pos - 1] == b'\n' {
+                pos -= 1;
+            }
+            let line_start = text[..pos].rfind('\n').map_or(0, |index| index + 1);
+            let line_end = text[line_start..]
+                .find('\n')
+                .map_or(text.len(), |index| line_start + index);
+            crate::preproc::quote_depth_and_body(&text[line_start..line_end]).0 == 0
+        };
+    // A hoisted shallow text line carries its own break; the unquoted
+    // closer of a DEGRADED item absorbs its row's break (live renders
+    // none). The paired (LI closed) family keeps it (BRIEF-UQ57d).
+    state.absorb_unquoted_close_break |= text_hoist && !li_closed;
+    let scored_explicit_list_row = parser.settings().layout.legacy()
+        && wikidot_row_starts_with_scored_explicit_list(
+            &parser.full_text().inner()[content_start..line_text_end],
+            elements,
+        );
+    let step_up_ul_closed = parser.settings().layout.legacy()
+        && quote_end_list_row
+        && !quote_end_ordered_list_row
+        && cleanup_step_up_quoted_ul_close(elements, scored_explicit_list_row);
+    let quote_end_list_break = quote_end_list_row
+        && !scored_explicit_list_row
+        && !boundary_list_close
+        && !unquoted_list_close_line
+        && !li_auto_close
+        && !text_hoist
+        && !step_up_ul_closed;
+    let shallower_list_close_break_depth = if quote_end_list_break {
+        shallower_list_close_depth
+    } else {
+        None
+    };
+    let quote_end_list_break =
+        quote_end_list_break && shallower_list_close_break_depth.is_none();
+    if quote_end_list_row && (boundary_list_close || unquoted_list_close_line) {
+        if unquoted_list_close_line && matches!(elements.last(), Some(Element::LineBreak))
+        {
+            elements.pop();
+        }
+        state.append_unquoted_close_break = true;
+        state.append_from_list_boundary = true;
+        state.append_from_ordered_list_boundary = quote_end_ordered_list_row;
+        state.append_from_scored_list_boundary = scored_explicit_list_row;
+        state.append_from_scored_ordered_list_boundary =
+            quote_end_ordered_list_row && scored_explicit_list_row;
+    }
+    // A boundary list close followed by a quoted line ends the quote run
+    // there: live starts a new blockquote for the follower and the
+    // migrated break (or the ordered degraded shell) lands between the
+    // two blockquotes.
+    let boundary_list_row = parser.settings().layout.legacy()
+        && !quote_end_list_row
+        && boundary_list_close
+        && parser.current().token == Token::Quote
+        && matches!(
+            elements.iter().rev().find(|element| {
+                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            }),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        );
+    if boundary_list_row {
+        state.append_unquoted_close_break = true;
+        state.append_from_list_boundary = true;
+        state.append_from_ordered_list_boundary = matches!(
+            elements.iter().rev().find(|element| {
+                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            }),
+            Some(Element::List {
+                ltype: ListType::Numbered,
+                ..
+            })
+        );
+        state.append_from_scored_list_boundary = scored_explicit_list_row;
+        state.append_from_scored_ordered_list_boundary =
+            state.append_from_ordered_list_boundary && scored_explicit_list_row;
+        state.quote_run_active = false;
+    }
+    // BRIEF-QR45: a UL/OL that soft-ended at a shallower `[[/li]]`
+    // boundary also ends the run here, but with no break between the
+    // blockquotes — the paired quoted close renders inside the fresh
+    // run instead (break or nothing, per part (b)).
+    let li_auto_list_row = parser.settings().layout.legacy()
+        && li_auto_close
+        && parser.current().token == Token::Quote
+        && {
+            let source = parser.full_text().inner();
+            let pos = parser.current().span.start;
+            source[pos..]
+                .lines()
+                .find_map(|line| {
+                    let (line_depth, body) = crate::preproc::quote_depth_and_body(line);
+                    let body_trim = body.trim();
+                    if body_trim.eq_ignore_ascii_case("[[/ol]]")
+                        || body_trim.eq_ignore_ascii_case("[[/ul]]")
+                    {
+                        Some(line_depth > 0)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(true)
+        }
+        && matches!(
+            elements.iter().rev().find(|element| {
+                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            }),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        );
+    if li_auto_list_row {
+        state.quote_run_active = false;
+    }
+    if quote_end_list_break && !matches!(elements.last(), Some(Element::LineBreak)) {
+        elements.push(Element::LineBreak);
+    }
+    if !empty_spaced_row
+        && keep_line_break
+        && !absorbed_unquoted_footnote
+        && !parser.pending_wikidot_collapsible_closer()
+        && !parser.pending_wikidot_div_closer()
+    {
+        elements.push(Element::LineBreak);
+        if let Some(counts) = paragraph_split {
+            let index = counts
+                .iter()
+                .rposition(|(count, _, _)| *count > 0)
+                .unwrap_or(counts.len() - 1);
+            counts[index].0 += 1;
+        }
+    }
+    (
+        quote_end_list_break,
+        scored_explicit_list_row,
+        shallower_list_close_break_depth,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_handle_flat_split_row<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+    elements: &mut Vec<Element<'t>>,
+    depth: usize,
+    row_indent: usize,
+    content_start: usize,
+    line_text_end: usize,
+    paragraph_safe: bool,
+    empty_spaced_row: bool,
+    empty_space_padded_row: bool,
+    escaped_after_deeper_close: bool,
+) -> bool {
+    if state.flat_split.is_none()
+        && !state.flatten_following_rows
+        && parser.settings().layout.legacy()
+        && let Some(close_index) = find_external_flat_close(parser, elements)
+    {
+        if matches!(elements.last(), Some(Element::LineBreak)) {
+            elements.pop();
+        }
+        let mut rest = elements.split_off(close_index);
+        let close = rest.remove(0);
+        trim_wikidot_flat_close_rest(&mut rest);
+        if state.first_row_depth.is_none() {
+            state.first_row_depth = Some(depth);
+        }
+        let base_depth = state.first_row_depth.unwrap_or(depth);
+        if !elements.is_empty() {
+            let source_line = if row_indent > 0 {
+                Some(&parser.full_text().inner()[content_start..line_text_end])
+            } else {
+                None
+            };
+            let cut_boundary = parser.take_wikidot_table_cut_boundary();
+            let before_safe = elements.iter().all(Element::paragraph_safe);
+            elements.push(Element::LineBreak);
+            state.depths.push((
+                depth - 1,
+                (),
+                NativeQuoteRow {
+                    indent: row_indent,
+                    source_line,
+                    boundary: QuoteRowBoundary {
+                        cut_boundary,
+                        ..Default::default()
+                    },
+                    ..NativeQuoteRow::content(std::mem::take(elements), before_safe)
+                },
+            ));
+        }
+        state.flat_split = Some(QuoteFlatSplit {
+            close,
+            rest,
+            rows: Vec::new(),
+            base_depth,
+        });
+        push_quote_row_units(
+            &mut state.depths,
+            &mut state.escaped_rows,
+            state.flatten_following_rows,
+            std::mem::take(&mut state.pending_rows),
+        );
+        state.flatten_following_rows |= escaped_after_deeper_close;
+        return true;
+    }
+    if let Some(split) = state.flat_split.as_mut() {
+        if matches!(elements.last(), Some(Element::LineBreak)) {
+            elements.pop();
+        }
+        let source_line = if row_indent > 0 {
+            Some(&parser.full_text().inner()[content_start..line_text_end])
+        } else {
+            None
+        };
+        let _ = parser.take_wikidot_table_cut_boundary();
+        split.rows.push((
+            depth,
+            NativeQuoteRow {
+                kind: QuoteRowKind::from_flags(
+                    empty_spaced_row,
+                    empty_space_padded_row,
+                    false,
+                ),
+                indent: row_indent,
+                source_line,
+                ..NativeQuoteRow::content(std::mem::take(elements), paragraph_safe)
+            },
+        ));
+        push_quote_row_units(
+            &mut state.depths,
+            &mut state.escaped_rows,
+            state.flatten_following_rows,
+            std::mem::take(&mut state.pending_rows),
+        );
+        state.flatten_following_rows |= escaped_after_deeper_close;
+        return true;
+    }
+    false
+}
+
+fn apply_literal_close_merge<'t>(
+    state: &mut QuoteRunState<'t>,
+    elements: &mut Vec<Element<'t>>,
+    paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
+    depth: usize,
+    paragraph_safe: bool,
+    quoted_close_paragraph_follower: bool,
+    is_paired_close_row: bool,
+) {
+    // BRIEF-N1ROW: consume the literal-closer arm set at the paired
+    // close row. A same-depth all-text row merges into the closer's
+    // paragraph with a space join (live `<p>[[/li]] y</p>`); a deeper
+    // all-text row demotes the closer to bare instead (live keeps
+    // `[[/li]]<br />` before the nested run). Anything else drops the
+    // arm and keeps current behavior. The #1273 follower path wins on
+    // conflict (its pins own that shape).
+    // NOTE: `!is_paired_close_row` comes first so the row that armed
+    // this flag does not consume it in the same iteration.
+    if !is_paired_close_row
+        && let Some((merge_depth, merge_len)) = state.pending_literal_close_merge.take()
+        && !quoted_close_paragraph_follower
+        && state.pending_rows.is_empty()
+        && state.depths.len() == merge_len + 1
+        && row_elements_are_plain_text(elements)
+        && depth >= merge_depth
+        && state
+            .depths
+            .last()
+            .is_some_and(|(paired_tag, _, paired_row)| {
+                *paired_tag + 1 == merge_depth
+                    && paired_row.elements.iter().all(|element| {
+                        matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                    })
+            })
+        && state
+            .depths
+            .iter()
+            .rev()
+            .nth(1)
+            .is_some_and(|(closer_tag, _, closer_row)| {
+                *closer_tag + 1 == merge_depth
+                    && closer_row.paragraph_safe
+                    && row_is_bare_literal_li_close(closer_row)
+            })
+    {
+        if depth == merge_depth && paragraph_safe {
+            let _ = state.depths.pop();
+            if let Some((_, _, closer_row)) = state.depths.pop() {
+                let mut merged = Vec::new();
+                for element in closer_row.elements {
+                    if !matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
+                        merged.push(element);
+                    }
+                }
+                merged.push(Element::Text(std::borrow::Cow::Borrowed(" ")));
+                merged.append(elements);
+                *elements = merged;
+                *paragraph_split = None;
+            }
+        } else if depth == merge_depth + 1
+            && let Some((_, _, closer_row)) = state.depths.iter_mut().rev().nth(1)
+        {
+            closer_row.paragraph_safe = false;
+            closer_row.paragraph_split = None;
+            if !matches!(
+                closer_row.elements.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                closer_row.elements.push(Element::LineBreak);
+            }
+        }
+    }
+}
+
+fn consume_quote_run_row<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &mut QuoteRunState<'t>,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    if consume_deeper_collapsible_close(parser)? {
+        return Ok(false);
+    }
+    if state.fold_following_into_tab_segment && !following_quote_line_is_prose(parser) {
+        return Ok(false);
+    }
+    let current = parser.current();
+    let physical_depth = current.slice.len();
+    let (depth, absolute_depth) = parser.native_blockquote_depths(physical_depth);
+    debug_assert!(depth > 0, "residual quote depth must be positive");
+    parser.step()?;
+    let single_space_after_marker = parser.current().slice == " ";
+    let spaced_after_marker = parser.current().token == Token::Whitespace;
+    let pre_space = parser.clone();
+    let leave_indented_whitespace = parser.settings().layout.legacy()
+        && spaced_after_marker
+        && !single_space_after_marker
+        && parser.look_ahead(0).is_some_and(|token| {
+            !matches!(
+                token.token,
+                Token::Quote
+                    | Token::LineBreak
+                    | Token::ParagraphBreak
+                    | Token::InputEnd
+                    | Token::BulletItem
+                    | Token::NumberedItem
+            )
+        });
+    parser.get_optional_space()?;
+    if parser.current().token != Token::Quote {
+        parser.mark_virtual_start_of_line();
+    }
+    let content_start = parser.current().span.start;
+    let row_indent = quote_row_indent(parser.full_text().inner(), content_start);
+
+    if absolute_depth > MAX_BLOCKQUOTE_DEPTH {
+        return Err(parser.make_err(ParseErrorKind::BlockquoteDepthExceeded));
+    }
+
+    if parser.settings().layout.legacy()
+        && try_consume_wikidot_scored_anchor_literal_row(
+            parser,
+            content_start,
+            physical_depth,
+            depth,
+            row_indent,
+            &mut state.depths,
+            &mut state.quote_run_active,
+        )?
+    {
+        return Ok(true);
+    }
+
+    if parser.settings().layout.legacy()
+        && physical_depth >= 2
+        && parser.current().token == Token::LeftBlock
+        && try_consume_step_down_quoted_explicit_list(
+            parser,
+            physical_depth,
+            depth,
+            &mut state.depths,
+            &mut state.first_row_depth,
+        )?
+    {
+        return Ok(true);
+    }
+
+    if handle_lost_owner_quote_row(parser, state, physical_depth, depth, row_indent)? {
+        return Ok(false);
+    }
+
+    if leave_indented_whitespace {
+        parser.update(&pre_space);
+    }
+
+    let close_conditions = [
+        ParseCondition::current(Token::LineBreak),
+        ParseCondition::current(Token::ParagraphBreak),
+        ParseCondition::current(Token::InputEnd),
+    ];
+    let close = &close_conditions;
+    let mut paragraph_safe = true;
+    let original_depth = parser.native_blockquote_depth();
+    let (physical_line_end, line_text_end, ends_quote_run) =
+        std::iter::once(parser.current())
+            .chain(parser.remaining().iter())
+            .find(|token| {
+                matches!(
+                    token.token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                )
+            })
+            .map(|token| {
+                (
+                    token.span.end,
+                    token.span.start,
+                    token.token == Token::ParagraphBreak,
+                )
+            })
+            .expect("tokenization always ends with input-end");
+    if handle_midline_lost_owner_quote_row(
+        parser,
+        state,
+        absolute_depth,
+        physical_depth,
+        depth,
+        row_indent,
+    ) {
+        return Ok(false);
+    }
+
+    parser.clear_wikidot_quote_boundary_list_close();
+    parser.clear_wikidot_quote_shallower_close_depth();
+    let _ = parser.take_wikidot_quote_boundary_li_auto_close();
+    parser.set_native_blockquote_depth(Some(absolute_depth));
+    let result = collect_native_blockquote_line(parser, close, Some(physical_depth));
+    parser.set_native_blockquote_depth(original_depth);
+    let errors_before = state.errors.len();
+    let ParseSuccess {
+        item: line,
+        errors: line_errors,
+        paragraph_safe: line_safe,
+        ..
+    } = result?;
+    state.errors.extend(line_errors);
+    paragraph_safe &= line_safe;
+    let ends_quote_run = if line.crossed_multiline_inline {
+        line.ended_at_paragraph_break
+    } else {
+        ends_quote_run || line.ended_at_paragraph_break
+    };
+    let row_source = parser
+        .full_text()
+        .inner()
+        .get(content_start..line_text_end)
+        .unwrap_or("");
+    let (is_paired_close_row, row_extra_quotes) =
+        detect_paired_close_row(parser, row_source);
+    if is_paired_close_row {
+        state.errors.truncate(errors_before);
+        let quoted_follower =
+            parser.take_wikidot_pending_paired_list_close_quoted_follower();
+        let _ = parser.take_wikidot_pending_paired_list_close();
+        state.pending_paired_close_quoted_follower_paragraph = quoted_follower;
+    }
+    for unit in line
+        .escaped_units
+        .into_iter()
+        .chain(parser.take_quote_escaped_units())
+    {
+        match unit {
+            QuoteEscapedUnit::Elements(elements, safe) => {
+                state.gate_escaped_segments.push((elements, safe));
+            }
+            QuoteEscapedUnit::Row(row_depth, elements, safe) => {
+                state.pending_rows.push((row_depth, elements, safe));
+            }
+        }
+    }
+    let mut elements = line.elements;
+    let paired_close_remnant_quotes = if is_paired_close_row {
+        apply_paired_close_row_remnants(
+            parser,
+            state,
+            depth,
+            row_extra_quotes,
+            &mut elements,
+            &mut paragraph_safe,
+        )
+    } else {
+        0
+    };
+    let marker_flags = compute_marker_row_flags(
+        parser,
+        content_start,
+        line_text_end,
+        depth,
+        ends_quote_run,
+        &mut elements,
+    );
+    let mut paragraph_split = line.paragraph_split;
+    if is_paired_close_row {
+        paragraph_split = None;
+    }
+    if leave_indented_whitespace
+        && elements.len() > 1
+        && matches!(elements.first(), Some(Element::Text(text)) if text.chars().all(|c| c.is_ascii_whitespace()))
+        && !matches!(elements.get(1), Some(Element::Text(_)))
+    {
+        elements.remove(0);
+        if let Some(counts) = &mut paragraph_split {
+            counts[0].0 -= 1;
+        }
+    }
+    if parser.settings().layout.legacy()
+        && unowned_footnote_first(parser, content_start, physical_line_end, &elements)
+    {
+        let len_before_footnote_removal = elements.len();
+        let removed = remove_first_footnote(&mut elements);
+        if elements.len() != len_before_footnote_removal {
+            paragraph_split = None;
+        }
+        debug_assert!(removed, "footnote-first classification found no footnote");
+        if removed
+            && !elements.is_empty()
+            && footnote_closes_on_line(
+                parser.full_text().inner(),
+                content_start,
+                physical_line_end,
+            )
+        {
+            state.consumed_pruned_row = true;
+            return Ok(true);
+        }
+    }
+
+    let stopped_at_footnote_close = wikidot_footnote_close_ahead(parser);
+    if stopped_at_footnote_close && elements.is_empty() {
+        state.consumed_pruned_row = true;
+        return Ok(true);
+    }
+
+    let stopped_at_div_close = wikidot_div_close_ahead(parser);
+    if stopped_at_div_close && elements.is_empty() {
+        state.consumed_pruned_row = true;
+        return Ok(true);
+    }
+
+    if parser.settings().layout.legacy() {
+        let tabview_end = parser
+            .current()
+            .span
+            .start
+            .min(parser.full_text().inner().len());
+        if let Some(tabview_source) =
+            parser.full_text().inner().get(content_start..tabview_end)
+        {
+            for element in &mut elements {
+                if let Element::TabView(tabs) = element {
+                    repair_quoted_tabview_native_lists(
+                        tabs,
+                        tabview_source,
+                        physical_depth,
+                    );
+                }
+            }
+        }
+    }
+
+    let opened_tab_tail = parser.settings().layout.legacy()
+        && !state.gate_escaped_segments.is_empty()
+        && elements
+            .iter()
+            .any(|element| matches!(element, Element::TabView(_)));
+    if opened_tab_tail {
+        state.fold_following_into_tab_segment = true;
+    }
+    state.quote_run_active = !ends_quote_run
+        && !stopped_at_footnote_close
+        && !stopped_at_div_close
+        && (state.gate_escaped_segments.is_empty()
+            || state.fold_following_into_tab_segment);
+    if state.fold_following_into_tab_segment && !opened_tab_tail {
+        append_prose_to_tab_segment(&mut state.gate_escaped_segments, elements);
+        return Ok(true);
+    }
+
+    // A quote line whose only content is @@@@ is a complete empty raw
+    // line. Live keeps its break in the paragraph. The element list is
+    // empty, and that must not make the line the empty spaced row that
+    // ends the paragraph.
+    let complete_empty_raw_line = parser.settings().layout.legacy()
+        && parser
+            .full_text()
+            .inner()
+            .get(content_start..line_text_end)
+            .is_some_and(|line| line.trim_end_matches([' ', '\t']) == "@@@@");
+    let control_only_row = parser.settings().layout.legacy()
+        && parser
+            .full_text()
+            .inner()
+            .get(content_start..line_text_end)
+            .is_some_and(|line| {
+                !line.is_empty()
+                    && line.chars().all(|character| {
+                        character == ' '
+                            || character == '\t'
+                            || matches!(character as u32,
+                                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f)
+                    })
+                    && line.chars().any(|character| {
+                        matches!(character as u32,
+                            0x01..=0x08 | 0x0e..=0x1a | 0x1c..=0x1f)
+                    })
+            });
+    let empty_list_marker_boundary = parser.take_wikidot_empty_list_marker_boundary();
+    let colon_line_vanished = parser.take_wikidot_colon_line_vanished();
+    let retained_empty_quote = parser.settings().layout.legacy()
+        && empty_list_marker_boundary
+        && elements.is_empty();
+    let row_is_empty = elements.is_empty()
+        && state.errors.len() == errors_before
+        && !complete_empty_raw_line
+        && !control_only_row
+        && !colon_line_vanished;
+    let (pruned, absorbed_unquoted_footnote) = absorb_unquoted_footnote_and_tail(
+        parser,
+        state,
+        &mut elements,
+        &mut paragraph_split,
+        &mut paragraph_safe,
+        row_is_empty,
+        content_start,
+        physical_line_end,
+        absolute_depth,
+        original_depth,
+        close,
+    )?;
+    if pruned {
+        return Ok(true);
+    }
+
+    let consumed_past_line = parser.current().span.start > physical_line_end;
+    let escaped_after_deeper_close = parser.settings().layout.legacy()
+        && consumed_past_line
+        && matches!(elements.first(), Some(Element::Collapsible { .. }))
+        && consumed_deeper_collapsible_close(
+            parser,
+            physical_line_end,
+            parser.current().span.start,
+            absolute_depth,
+        );
+    state.append_unquoted_close_break |= parser.settings().layout.legacy()
+        && consumed_past_line
+        && matches!(elements.first(), Some(Element::Collapsible { .. }))
+        && consumed_unquoted_collapsible_close(
+            parser,
+            physical_line_end,
+            parser.current().span.start,
+        );
+    if parser.settings().layout.legacy()
+        && consumed_past_line
+        && parser.current().token == Token::LineBreak
+    {
+        parser.step()?;
+    } else if parser.settings().layout.legacy()
+        && consumed_past_line
+        && parser.current().token == Token::ParagraphBreak
+    {
+        state.quote_run_active = false;
+    }
+    let tail_line_is_row_content = parser.settings().layout.legacy()
+        && consumed_past_line
+        && !matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd | Token::Quote
+        )
+        && {
+            let source = parser.full_text().inner();
+            let position = parser.current().span.start.min(source.len());
+            let line_start = source[..position].rfind('\n').map_or(0, |index| index + 1);
+            let prefix = &source[line_start..position];
+            !prefix.trim().is_empty() && quote_line_marker_count(prefix) == depth
+        };
+    if tail_line_is_row_content {
+        collect_tail_row_content(
+            parser,
+            state,
+            &mut elements,
+            &mut paragraph_split,
+            &mut paragraph_safe,
+            depth,
+            absolute_depth,
+            original_depth,
+            close,
+        )?;
+    }
+    let empty_spaced_row =
+        row_is_empty && spaced_after_marker && single_space_after_marker;
+    let empty_space_padded_row = row_is_empty
+        && !retained_empty_quote
+        && !consumed_past_line
+        && spaced_after_marker
+        && !single_space_after_marker;
+    if row_is_empty
+        && !retained_empty_quote
+        && (consumed_past_line || !spaced_after_marker)
+    {
+        state.consumed_pruned_row = true;
+        return Ok(true);
+    }
+
+    let (
+        quote_end_list_break,
+        scored_explicit_list_row,
+        shallower_list_close_break_depth,
+    ) = apply_boundary_list_and_line_break_rules(
+        parser,
+        state,
+        &mut elements,
+        &mut paragraph_split,
+        &marker_flags,
+        depth,
+        content_start,
+        line_text_end,
+        paragraph_safe,
+        consumed_past_line,
+        empty_spaced_row,
+        absorbed_unquoted_footnote,
+    );
+
+    if try_handle_flat_split_row(
+        parser,
+        state,
+        &mut elements,
+        depth,
+        row_indent,
+        content_start,
+        line_text_end,
+        paragraph_safe,
+        empty_spaced_row,
+        empty_space_padded_row,
+        escaped_after_deeper_close,
+    ) {
+        return Ok(true);
+    }
+
+    let source_line = if row_indent > 0 {
+        Some(&parser.full_text().inner()[content_start..line_text_end])
+    } else {
+        None
+    };
+    let quoted_close_paragraph_follower =
+        state.pending_paired_close_quoted_follower_paragraph && !is_paired_close_row;
+    if quoted_close_paragraph_follower {
+        state.pending_paired_close_quoted_follower_paragraph = false;
+    }
+    // BRIEF-BL69b: surplus close-line remnant quotes ride into the
+    // quoted-close follower row (its paragraph wrap lands below).
+    if quoted_close_paragraph_follower
+        && !state.pending_paired_close_remnant_elements.is_empty()
+    {
+        let mut rem = std::mem::take(&mut state.pending_paired_close_remnant_elements);
+        rem.append(&mut elements);
+        elements = rem;
+    }
+    apply_literal_close_merge(
+        state,
+        &mut elements,
+        &mut paragraph_split,
+        depth,
+        paragraph_safe,
+        quoted_close_paragraph_follower,
+        is_paired_close_row,
+    );
+    let paragraph_split = paragraph_split.filter(|counts| {
+        counts.len() >= 2
+            && counts.iter().map(|entry| entry.0).sum::<usize>() == elements.len()
+    });
+    let cut_boundary = parser.take_wikidot_table_cut_boundary();
+    let at_quote_end = ends_quote_run
+        || parser.current().token == Token::InputEnd
+        || (parser.current().token != Token::Quote
+            && !(parser.current().token == Token::LineBreak
+                && parser
+                    .look_ahead(0)
+                    .is_some_and(|token| token.token == Token::Quote)));
+    let degraded_upper_list_break = parser.settings().layout.legacy()
+        && at_quote_end
+        && !paragraph_safe
+        && wikidot_row_starts_with_upper_explicit_list(
+            &parser.full_text().inner()[content_start..line_text_end],
+        );
+    if degraded_upper_list_break
+        && !matches!(
+            elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        )
+    {
+        elements.push(Element::LineBreak);
+    }
+    let keep_trailing_break = quote_end_list_break
+        || degraded_upper_list_break
+        || marker_flags.marker_deeper_quote
+        || marker_flags.marker_shallower_quote
+        || marker_flags.marker_spaced_before_depth_change
+        || (marker_flags.marker_final
+            && !matches!(elements.last(), Some(Element::LineBreaks(_))))
+        // BRIEF-BL69b: a paired-close row carrying surplus remnant
+        // quotes keeps its trailing break (live renders them bare
+        // with a trailing `<br />`, not via the empty-list break).
+        || (is_paired_close_row && paired_close_remnant_quotes > 0);
+    let residual_block = parser.settings().layout.legacy()
+        && match elements.iter().position(|element| {
+            matches!(
+                element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Div
+            )
+        }) {
+            Some(position) if position > 0 => elements[..position]
+                .iter()
+                .all(|element| quote_residue_text(element, true)),
+            _ => false,
+        };
+    if parser.settings().layout.legacy()
+        && !state.flatten_following_rows
+        && let Some(raw_span) = parser
+            .full_text()
+            .inner()
+            .get(content_start..parser.current().span.start)
+        && split_wikidot_unquoted_scored_anchor_void_block(
+            &mut elements,
+            &mut state.escaped_elements,
+            raw_span,
+        )
+    {
+        paragraph_safe = false;
+        state.quote_run_active = false;
+        if parser.current().token == Token::LineBreak
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::Quote)
+        {
+            let _ = parser.step();
+        }
+    }
+    let mut row = NativeQuoteRow {
+        elements,
+        paragraph_safe,
+        paragraph_split,
+        kind: QuoteRowKind::from_flags(
+            empty_spaced_row,
+            empty_space_padded_row,
+            control_only_row,
+        ),
+        indent: row_indent,
+        source_line,
+        boundary: QuoteRowBoundary {
+            cut_boundary,
+            residual_block,
+            quoted_close_paragraph_follower,
+            scored_explicit_list: scored_explicit_list_row,
+            colon_line_vanished,
+        },
+        tail: QuoteRowTail {
+            keep_trailing_break,
+            marker_final: marker_flags.marker_final,
+            retained_empty_quote,
+        },
+    };
+    if state.flatten_following_rows {
+        state.escaped_rows.push(row);
+    } else {
+        if state.first_row_depth.is_none() {
+            state.first_row_depth = Some(depth);
+        }
+        if parser.settings().layout.legacy()
+            && depth >= 2
+            && parser
+                .full_text()
+                .inner()
+                .get(content_start..parser.current().span.start)
+                .is_some_and(|raw| raw.to_ascii_lowercase().contains("[[a_"))
+            && let Some(pos) = row.elements.iter().position(|el| {
+                matches!(el, Element::Partial(PartialElement::InlineAnchorOpen(..)))
+            })
+            && pos > 0
+            && !matches!(
+                &row.elements[pos - 1],
+                Element::Text(t) if t.ends_with([' ', '\t'])
+            )
+        {
+            row.elements.insert(pos, text!(" "));
+        }
+        state.depths.push((depth - 1, (), row));
+        if let Some(close_depth) = shallower_list_close_break_depth {
+            state.depths.push((
+                close_depth - 1,
+                (),
+                NativeQuoteRow {
+                    tail: QuoteRowTail {
+                        keep_trailing_break: true,
+                        ..Default::default()
+                    },
+                    ..NativeQuoteRow::content(vec![Element::LineBreak], false)
+                },
+            ));
+        }
+    }
+    push_quote_row_units(
+        &mut state.depths,
+        &mut state.escaped_rows,
+        state.flatten_following_rows,
+        std::mem::take(&mut state.pending_rows),
+    );
+    state.flatten_following_rows |= escaped_after_deeper_close;
+    Ok(true)
+}
+
+fn emit_unquoted_close_boundary_break<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    state: &QuoteRunState<'t>,
+    elements: &mut Vec<Element<'t>>,
+    merged_ordered_shell: bool,
+) -> bool {
+    if !(state.append_unquoted_close_break
+        && !(state.append_from_list_boundary
+            && migrated_break_dropped_before_following_line(parser)))
+    {
+        return false;
+    }
+    match state
+        .append_from_list_boundary
+        .then(|| migrated_break_follower_after_blank_line(parser))
+    {
+        // BRIEF-UQ89 (b): when the hoisted shallow run merges into
+        // the following paragraph, the boundary break between the
+        // run and the follower stays inside that paragraph; it
+        // must not also lead it.
+        Some(BlankFollowerLead::Paragraph) if !parser.wikidot_merge_follow() => {
+            parser.mark_wikidot_quote_boundary_break_leads_paragraph();
+            false
+        }
+        Some(BlankFollowerLead::Paragraph) | Some(BlankFollowerLead::Suppress) => false,
+        _ if state.append_from_ordered_list_boundary => {
+            if !merged_ordered_shell {
+                elements.push(ordered_boundary_close_shell(
+                    parser.current().token == Token::Quote,
+                    state.append_from_scored_ordered_list_boundary,
+                ));
+                true
+            } else {
+                false
+            }
+        }
+        _ => {
+            if !state.absorb_unquoted_close_break {
+                elements.push(Element::LineBreak);
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
+fn try_emit_unquoted_close_tail<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    elements: &mut Vec<Element<'t>>,
+    errors: Vec<ParseError>,
+) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError> {
+    let unquoted_ol = {
+        let text = parser.full_text().inner();
+        let pos = parser.current().span.start.min(text.len());
+        let before = text[..pos].strip_suffix('\n').unwrap_or("");
+        let mut lines = before.rsplit('\n');
+        let prev1 = lines.next().unwrap_or("");
+        let prev2 = lines.next().unwrap_or("");
+        let prev1_trim = prev1.trim();
+        let prev1_unquoted = !prev1.trim_start().starts_with('>');
+        let prev2_quoted = prev2.trim_start().starts_with('>');
+        if prev1_unquoted && prev2_quoted {
+            if prev1_trim.eq_ignore_ascii_case("[[/ol]]") {
+                Some(true)
+            } else if prev1_trim.eq_ignore_ascii_case("[[/ul]]") {
+                Some(false)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    let Some(unquoted_ol) = unquoted_ol else {
+        return Ok(None);
+    };
+    let text = parser.full_text().inner();
+    let pos = parser.current().span.start.min(text.len());
+    let rest = &text[pos..];
+    if rest.contains('\n') {
+        return Ok(None);
+    }
+    let mut tail_elements = Vec::new();
+    while parser.current().token != Token::InputEnd {
+        tail_elements.push(Element::Text(cow!(parser.current().slice)));
+        parser.step()?;
+    }
+    if unquoted_ol {
+        let mut item_attributes = AttributeMap::new();
+        item_attributes.insert("style", cow!("list-style: none"));
+        elements.push(Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: tail_elements,
+                attributes: item_attributes,
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: true,
+        });
+    } else {
+        elements.extend(tail_elements);
+    }
+    Ok(Some(ParseSuccess::new(
+        Elements::Multiple(std::mem::take(elements)),
+        errors,
+        false,
+    )))
+}
+
+fn finalize_quote_run<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    mut state: QuoteRunState<'t>,
+    unwrap_list_scored_inline_blockquote: bool,
+    prev_bare_div_literal: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    if state.depths.is_empty()
+        && state.escaped_elements.is_empty()
+        && state.gate_escaped_segments.is_empty()
+        && state.pending_rows.is_empty()
+        && !parser.quote_escaped_units_pending()
+        && state.flat_split.is_none()
+    {
+        if state.consumed_pruned_row {
+            return ok!(false; Elements::None, state.errors);
+        }
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if parser.settings().layout.legacy() && !unwrap_list_scored_inline_blockquote {
+        let _ = parser.take_wikidot_bare_div_literal();
+    }
+    if prev_bare_div_literal {
+        parser.mark_wikidot_bare_div_literal();
+    }
+    let wikidot = parser.settings().layout.legacy();
+    if wikidot {
+        normalize_wikidot_pipe_table_scored_inline_rows(
+            &mut state.depths,
+            &mut state.escaped_rows,
+        );
+        normalize_wikidot_scored_anchor_quote_rows(&mut state.depths);
+    }
+    let depth_lists = process_depths((), std::mem::take(&mut state.depths));
+    let mut elements: Vec<Element> = depth_lists
+        .into_iter()
+        .filter_map(|(_, depth_list)| build_blockquote_element(depth_list, wikidot))
+        .collect();
+    if unwrap_list_scored_inline_blockquote {
+        let mut unwrapped = Vec::with_capacity(elements.len());
+        for element in elements {
+            match element {
+                Element::Container(mut container)
+                    if container.ctype() == ContainerType::Blockquote =>
+                {
+                    unwrapped.extend(std::mem::take(container.elements_mut()));
+                }
+                other => unwrapped.push(other),
+            }
+        }
+        elements = unwrapped;
+    }
+    if !state.escaped_rows.is_empty() {
+        elements.extend(build_flattened_quote_rows(
+            std::mem::take(&mut state.escaped_rows),
+            wikidot,
+        ));
+    }
+    elements.extend(std::mem::take(&mut state.escaped_elements));
+    let mut escaped_segments = Vec::new();
+    if let Some(split) = state.flat_split.take() {
+        escaped_segments = build_flat_split_segments(split, wikidot);
+    }
+    escaped_segments.extend(std::mem::take(&mut state.gate_escaped_segments));
+    escaped_segments.extend(std::mem::take(&mut state.pending_rows).into_iter().map(
+        |(depth, row_elements, _)| (form_quote_row_unit(row_elements, depth), false),
+    ));
+    for unit in parser.take_quote_escaped_units() {
+        match unit {
+            QuoteEscapedUnit::Elements(segment, segment_safe) => {
+                escaped_segments.push((segment, segment_safe));
+            }
+            QuoteEscapedUnit::Row(depth, row_elements, _) => {
+                escaped_segments.push((form_quote_row_unit(row_elements, depth), false));
+            }
+        }
+    }
+    if escaped_segments.is_empty() {
+        if wikidot
+            && parser.native_blockquote_depth().is_none()
+            && migrated_break_dropped_before_following_line(parser)
+            && let Some(tail_result) = try_emit_unquoted_close_tail(
+                parser,
+                &mut elements,
+                std::mem::take(&mut state.errors),
+            )?
+        {
+            return Ok(tail_result);
+        }
+        emit_unquoted_close_boundary_break(parser, &state, &mut elements, false);
+        return ok!(false; elements, state.errors);
+    }
+    let merged_ordered_shell = if wikidot && state.append_from_list_boundary {
+        rewrite_hoisted_explicit_li_segments(
+            &mut escaped_segments,
+            state.append_from_ordered_list_boundary,
+            state.append_from_scored_list_boundary,
+            parser.current().token == Token::Quote,
+        )
+    } else {
+        false
+    };
+    let mut split_counts: Vec<ParagraphSplitEntry> =
+        vec![(elements.len(), false, ParagraphSplitKind::Paragraph)];
+    for (segment, segment_safe) in escaped_segments {
+        split_counts.push((segment.len(), segment_safe, ParagraphSplitKind::Paragraph));
+        elements.extend(segment);
+    }
+
+    // A hoisted shallow text line carries its own break (BRIEF-UQ57d): an
+    // unordered list whose item did NOT pair absorbs the boundary break; a
+    // paired item keeps it. An ordered list keeps its degraded shell either
+    // way; the absorbing break rides inside it.
+    if emit_unquoted_close_boundary_break(
+        parser,
+        &state,
+        &mut elements,
+        merged_ordered_shell,
+    ) && let Some(last) = split_counts.last_mut()
+    {
+        last.0 += 1;
+    }
+    let mut result = ok!(false; elements, state.errors);
+    if let Ok(success) = &mut result {
+        success.paragraph_split = Some(split_counts);
+    }
+    result
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -1292,1467 +3072,28 @@ fn try_consume_fn<'r, 't>(
             quote_start,
         );
 
-    let mut depths = Vec::new();
-    let mut gate_escaped_segments: Vec<(Vec<Element<'t>>, bool)> = Vec::new();
-    let mut pending_rows: Vec<(usize, Vec<Element<'t>>, bool)> = Vec::new();
-    let mut escaped_rows = Vec::new();
-    let mut escaped_elements = Vec::new();
-    let mut errors = Vec::new();
-    let mut consumed_pruned_row = false;
-    let mut quote_run_active = true;
-    let mut fold_following_into_tab_segment = false;
-    let mut flatten_following_rows = false;
-    let mut append_unquoted_close_break = false;
-    let mut append_from_list_boundary = false;
-    let mut append_from_ordered_list_boundary = false;
-    let mut append_from_scored_list_boundary = false;
-    let mut append_from_scored_ordered_list_boundary = false;
-    let mut absorb_unquoted_close_break = false;
-    let mut flat_split: Option<QuoteFlatSplit<'t>> = None;
-    let mut first_row_depth: Option<usize> = None;
-    let mut pending_paired_close_quoted_follower_paragraph = false;
-    // BRIEF-BL69b: surplus quote markers carried from the paired-[[/li]] /
-    // paired-[[/ul]] close lines, heading for the next content row of
-    // this run (live merges them into the follower paragraph).
-    let mut pending_paired_close_remnant_elements: Vec<Element> = Vec::new();
-    // BRIEF-N1ROW: depth of a bare literal `[[/li]]` row awaiting a merge
-    // with the next row, plus the `depths` length when armed (the paired
-    // close row must be the only row pushed since), or `None`.
-    let mut pending_literal_close_merge: Option<(usize, usize)> = None;
-
-    if parser.settings().layout.legacy()
-        && let Some(gate_quote) = virtual_gate_quote_leader(parser)
+    let mut state = QuoteRunState::new();
+    if let Some(early) =
+        check_virtual_gate_quote_leader(parser, std::mem::take(&mut state.errors))?
     {
-        if gate_quote.tight {
-            if gate_quote.strict_line_start {
-                while !matches!(
-                    parser.current().token,
-                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-                ) {
-                    parser.step()?;
-                }
-                return ok!(false; Elements::None, errors);
-            }
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
-        } else if parser.native_blockquote_depth().is_some()
-            || parser.quote_body_cursor().is_some()
-        {
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
-        }
+        return Ok(early);
     }
 
-    while quote_run_active
+    while state.quote_run_active
         && parser.prepare_quote_body_line()? != QuoteBodyLineStatus::Boundary
         && parser.current().token == Token::Quote
     {
-        if consume_deeper_collapsible_close(parser)? {
+        if !consume_quote_run_row(parser, &mut state)? {
             break;
         }
-        if fold_following_into_tab_segment && !following_quote_line_is_prose(parser) {
-            break;
-        }
-        let current = parser.current();
-
-        let physical_depth = current.slice.len();
-        let (depth, absolute_depth) = parser.native_blockquote_depths(physical_depth);
-        debug_assert!(depth > 0, "residual quote depth must be positive");
-        parser.step()?;
-        let single_space_after_marker = parser.current().slice == " ";
-        let spaced_after_marker = parser.current().token == Token::Whitespace;
-        let pre_space = parser.clone();
-        let leave_indented_whitespace = parser.settings().layout.legacy()
-            && spaced_after_marker
-            && !single_space_after_marker
-            && parser.look_ahead(0).is_some_and(|token| {
-                !matches!(
-                    token.token,
-                    Token::Quote
-                        | Token::LineBreak
-                        | Token::ParagraphBreak
-                        | Token::InputEnd
-                        | Token::BulletItem
-                        | Token::NumberedItem
-                )
-            });
-        parser.get_optional_space()?;
-        if parser.current().token != Token::Quote {
-            parser.mark_virtual_start_of_line();
-        }
-        let content_start = parser.current().span.start;
-        let row_indent = quote_row_indent(parser.full_text().inner(), content_start);
-
-        if absolute_depth > MAX_BLOCKQUOTE_DEPTH {
-            return Err(parser.make_err(ParseErrorKind::BlockquoteDepthExceeded));
-        }
-
-        if parser.settings().layout.legacy()
-            && try_consume_wikidot_scored_anchor_literal_row(
-                parser,
-                content_start,
-                physical_depth,
-                depth,
-                row_indent,
-                &mut depths,
-                &mut quote_run_active,
-            )?
-        {
-            continue;
-        }
-
-        if parser.settings().layout.legacy()
-            && physical_depth >= 2
-            && parser.current().token == Token::LeftBlock
-            && try_consume_step_down_quoted_explicit_list(
-                parser,
-                physical_depth,
-                depth,
-                &mut depths,
-                &mut first_row_depth,
-            )?
-        {
-            continue;
-        }
-
-        if parser.settings().layout.legacy()
-            && let Some(lost) = try_consume_lost_owner_block(
-                parser,
-                LineOwner::Quote {
-                    depth: physical_depth,
-                },
-            )?
-        {
-            errors.extend(lost.errors);
-            let had_control = lost.control.is_some();
-            if let Some(control) = lost.control {
-                depths.push((
-                    depth - 1,
-                    (),
-                    NativeQuoteRow {
-                        indent: row_indent,
-                        ..NativeQuoteRow::content(vec![control], false)
-                    },
-                ));
-            } else {
-                consumed_pruned_row = true;
-            }
-            if lost.hoisted_list
-                && !had_control
-                && let Some((_, _, row)) = depths.last_mut()
-            {
-                // A list hoisted out of the quote interrupts the row paragraph:
-                // live leaves the preceding row bare with its line break.
-                row.paragraph_safe = false;
-                row.tail.keep_trailing_break = true;
-                if !matches!(row.elements.last(), Some(Element::LineBreak)) {
-                    row.elements.push(Element::LineBreak);
-                }
-            }
-            escaped_elements.extend(lost.body);
-            if lost.append_unquoted_close_break
-                || lost.hoisted_list && next_line_starts_block(parser)
-            {
-                // A following quote line keeps this break in live even when
-                // the element after it would absorb a plain post-list break
-                // (a second hoisted list); the counted form is not absorbed.
-                if lost.hoisted_list
-                    && parser.current().token == Token::LineBreak
-                    && parser
-                        .look_ahead(0)
-                        .is_some_and(|token| token.token == Token::Quote)
-                {
-                    escaped_elements
-                        .push(Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()));
-                } else {
-                    escaped_elements.push(Element::LineBreak);
-                }
-            }
-            break;
-        }
-
-        if leave_indented_whitespace {
-            parser.update(&pre_space);
-        }
-
-        let close_conditions = [
-            ParseCondition::current(Token::LineBreak),
-            ParseCondition::current(Token::ParagraphBreak),
-            ParseCondition::current(Token::InputEnd),
-        ];
-        let close = &close_conditions;
-        let mut paragraph_safe = true;
-        let original_depth = parser.native_blockquote_depth();
-        let (physical_line_end, line_text_end, ends_quote_run) =
-            std::iter::once(parser.current())
-                .chain(parser.remaining().iter())
-                .find(|token| {
-                    matches!(
-                        token.token,
-                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-                    )
-                })
-                .map(|token| {
-                    (
-                        token.span.end,
-                        token.span.start,
-                        token.token == Token::ParagraphBreak,
-                    )
-                })
-                .expect("tokenization always ends with input-end");
-        if parser.settings().layout.legacy()
-            && let Some(midline) =
-                try_midline_lost_owner_list(parser, absolute_depth, physical_depth)
-        {
-            let MidlineHoist {
-                prefix,
-                prefix_errors,
-                committed,
-                lost,
-            } = midline;
-            errors.extend(prefix_errors);
-            errors.extend(lost.errors);
-            if lost.hoisted_list
-                && let Some((_, _, row)) = depths.last_mut()
-            {
-                row.paragraph_safe = false;
-                row.tail.keep_trailing_break = true;
-                if !matches!(row.elements.last(), Some(Element::LineBreak)) {
-                    row.elements.push(Element::LineBreak);
-                }
-            }
-            if prefix.is_empty() {
-                consumed_pruned_row = true;
-            } else {
-                depths.push((
-                    depth - 1,
-                    (),
-                    NativeQuoteRow {
-                        indent: row_indent,
-                        ..NativeQuoteRow::content(prefix, false)
-                    },
-                ));
-            }
-            parser.update(&committed);
-            escaped_elements.extend(lost.body);
-            if lost.append_unquoted_close_break
-                || lost.hoisted_list && next_line_starts_block(parser)
-            {
-                if lost.hoisted_list
-                    && parser.current().token == Token::LineBreak
-                    && parser
-                        .look_ahead(0)
-                        .is_some_and(|token| token.token == Token::Quote)
-                {
-                    escaped_elements
-                        .push(Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()));
-                } else {
-                    escaped_elements.push(Element::LineBreak);
-                }
-            }
-            break;
-        }
-
-        parser.clear_wikidot_quote_boundary_list_close();
-        parser.clear_wikidot_quote_shallower_close_depth();
-        let _ = parser.take_wikidot_quote_boundary_li_auto_close();
-        parser.set_native_blockquote_depth(Some(absolute_depth));
-        let result = collect_native_blockquote_line(parser, close, Some(physical_depth));
-        parser.set_native_blockquote_depth(original_depth);
-        let errors_before = errors.len();
-        let ParseSuccess {
-            item: line,
-            errors: line_errors,
-            paragraph_safe: line_safe,
-            ..
-        } = result?;
-        errors.extend(line_errors);
-        paragraph_safe &= line_safe;
-        let ends_quote_run = if line.crossed_multiline_inline {
-            line.ended_at_paragraph_break
-        } else {
-            ends_quote_run || line.ended_at_paragraph_break
-        };
-        // BRIEF-QR45 part (b): the fresh run's paired `[[ /ul]]`/`[[ /ol]]`
-        // row renders as an empty-list-style break, not literal text. The
-        // pending flag survives across non-close rows (v2m `> [[li]]b` first)
-        // and is consumed by the first matching close row.
-        let row_source = parser
-            .full_text()
-            .inner()
-            .get(content_start..line_text_end)
-            .unwrap_or("");
-        // BRIEF-BL69b: a `[[/ul]]`/`[[ /ol]]` close quoted DEEPER than
-        // this run's level still pairs on live (its surplus leading `>`s
-        // reappear as remnant text next to it). The base row starts after
-        // this run's own level was stepped over, so count the row's
-        // extra leading quotes beyond that level.
-        let (is_paired_close_row, row_extra_quotes) =
-            if !(parser.settings().layout.legacy()
-                && parser.wikidot_pending_paired_list_close())
-            {
-                (false, 0)
-            } else {
-                let trimmed = row_source.trim();
-                if trimmed.eq_ignore_ascii_case("[[/ul]]")
-                    || trimmed.eq_ignore_ascii_case("[[/ol]]")
-                {
-                    (true, 0)
-                } else {
-                    let after_prefix = row_source.trim_start_matches(['>', ' ', '\t']);
-                    let prefix =
-                        row_source.strip_suffix(after_prefix).unwrap_or(row_source);
-                    let quotes = prefix.matches('>').count();
-                    let remainder = after_prefix.trim();
-                    (
-                        quotes > 0
-                            && (remainder.eq_ignore_ascii_case("[[/ul]]")
-                                || remainder.eq_ignore_ascii_case("[[/ol]]")),
-                        quotes,
-                    )
-                }
-            };
-        if is_paired_close_row {
-            errors.truncate(errors_before);
-            let quoted_follower =
-                parser.take_wikidot_pending_paired_list_close_quoted_follower();
-            let _ = parser.take_wikidot_pending_paired_list_close();
-            pending_paired_close_quoted_follower_paragraph = quoted_follower;
-        }
-        for unit in line
-            .escaped_units
-            .into_iter()
-            .chain(parser.take_quote_escaped_units())
-        {
-            match unit {
-                QuoteEscapedUnit::Elements(elements, safe) => {
-                    gate_escaped_segments.push((elements, safe));
-                }
-                QuoteEscapedUnit::Row(depth, elements, safe) => {
-                    pending_rows.push((depth, elements, safe));
-                }
-            }
-        }
-        let mut elements = line.elements;
-        let mut paired_close_remnant_quotes = 0usize;
-        if is_paired_close_row {
-            // v2m: when the previous row of this fresh run already ends with
-            // a break (`> [[li]]b` + break), drop that break and keep only the
-            // paired close's empty-list break (single break, bare).
-            if let Some((_, _, prev_row)) = depths.last_mut()
-                && matches!(
-                    prev_row.elements.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                )
-            {
-                prev_row.elements.pop();
-            }
-            // BRIEF-BL69b: surplus `>`s from the `[[/li]]` close line
-            // (carried in the scan cache) plus this close line's own
-            // extra quotes render as remnant text on the break row. When
-            // a follower row follows, they ride into it instead (live
-            // merges them into the follower paragraph, with a space
-            // before the follower's content).
-            paired_close_remnant_quotes =
-                parser.take_wikidot_li_close_remnant_quotes() as usize + row_extra_quotes;
-            let remnant_quotes = paired_close_remnant_quotes;
-            if remnant_quotes > 0 && parser.current().token == Token::Quote {
-                let mut rem = remnant_text_elements(remnant_quotes);
-                rem.push(Element::Text(std::borrow::Cow::Borrowed(" ")));
-                pending_paired_close_remnant_elements = rem;
-                elements = vec![Element::LineBreak];
-            } else {
-                let mut rem = remnant_text_elements(remnant_quotes);
-                rem.push(Element::LineBreak);
-                elements = rem;
-            }
-            paragraph_safe = false;
-        }
-        // BRIEF-N1ROW: arm the literal-closer merge when the row this
-        // paired close follows is a bare literal `[[/li]]` row at this
-        // depth and the close came from the plain pending flag (no
-        // quoted-follower paragraph, no surplus remnants). The next row
-        // consumes the arm (merge, demote, or drop).
-        if is_paired_close_row
-            && !pending_paired_close_quoted_follower_paragraph
-            && paired_close_remnant_quotes == 0
-            && pending_paired_close_remnant_elements.is_empty()
-            && let Some((prev_depth, _, prev_row)) = depths.last()
-            && *prev_depth + 1 == depth
-            && row_is_bare_literal_li_close(prev_row)
-        {
-            pending_literal_close_merge = Some((depth, depths.len()));
-        }
-        let marker_row = parser.settings().layout.legacy()
-            && matches!(
-                elements.last(),
-                Some(Element::LineBreak | Element::LineBreaks(_))
-            )
-            && quote_row_line_ends_with_marker(
-                parser.full_text().inner(),
-                content_start,
-                line_text_end,
-            );
-        let marker_next_is_quote =
-            !ends_quote_run && parser.current().token == Token::Quote;
-        let marker_deeper_quote = marker_row
-            && marker_next_is_quote
-            && parser.current().slice.len() > depth
-            && matches!(elements.last(), Some(Element::LineBreak));
-        let marker_shallower_quote = marker_row
-            && marker_next_is_quote
-            && parser.current().slice.len() < depth
-            && matches!(elements.last(), Some(Element::LineBreak));
-        let marker_spaced_before_depth_change = marker_row
-            && !ends_quote_run
-            && parser.current().token == Token::LineBreak
-            && parser.look_ahead(0).is_some_and(|token| {
-                token.token == Token::Quote && token.slice.len() != depth
-            })
-            && matches!(elements.last(), Some(Element::LineBreak));
-        if marker_deeper_quote && let Some(last) = elements.last_mut() {
-            *last = Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap());
-        }
-        let marker_final = marker_deeper_quote
-            || (marker_row
-                && marker_next_is_quote
-                && matches!(
-                    elements.last(),
-                    Some(Element::LineBreaks(count)) if count.get() >= 2
-                ))
-            || (marker_row
-                && !marker_next_is_quote
-                && !marker_spaced_before_depth_change
-                && parser.current().token != Token::LineBreak
-                && (parser.current().token != Token::InputEnd
-                    || matches!(elements.last(), Some(Element::LineBreaks(_)))));
-        let mut paragraph_split = line.paragraph_split;
-        if is_paired_close_row {
-            paragraph_split = None;
-        }
-        if leave_indented_whitespace
-            && elements.len() > 1
-            && matches!(elements.first(), Some(Element::Text(text)) if text.chars().all(|c| c.is_ascii_whitespace()))
-            && !matches!(elements.get(1), Some(Element::Text(_)))
-        {
-            elements.remove(0);
-            if let Some(counts) = &mut paragraph_split {
-                counts[0].0 -= 1;
-            }
-        }
-        if parser.settings().layout.legacy()
-            && unowned_footnote_first(parser, content_start, physical_line_end, &elements)
-        {
-            let len_before_footnote_removal = elements.len();
-            let removed = remove_first_footnote(&mut elements);
-            if elements.len() != len_before_footnote_removal {
-                paragraph_split = None;
-            }
-            debug_assert!(removed, "footnote-first classification found no footnote");
-            if removed
-                && !elements.is_empty()
-                && footnote_closes_on_line(
-                    parser.full_text().inner(),
-                    content_start,
-                    physical_line_end,
-                )
-            {
-                consumed_pruned_row = true;
-                continue;
-            }
-        }
-
-        let stopped_at_footnote_close = wikidot_footnote_close_ahead(parser);
-        if stopped_at_footnote_close && elements.is_empty() {
-            consumed_pruned_row = true;
-            continue;
-        }
-
-        let stopped_at_div_close = wikidot_div_close_ahead(parser);
-        if stopped_at_div_close && elements.is_empty() {
-            consumed_pruned_row = true;
-            continue;
-        }
-
-        if parser.settings().layout.legacy() {
-            let tabview_end = parser
-                .current()
-                .span
-                .start
-                .min(parser.full_text().inner().len());
-            if let Some(tabview_source) =
-                parser.full_text().inner().get(content_start..tabview_end)
-            {
-                for element in &mut elements {
-                    if let Element::TabView(tabs) = element {
-                        repair_quoted_tabview_native_lists(
-                            tabs,
-                            tabview_source,
-                            physical_depth,
-                        );
-                    }
-                }
-            }
-        }
-
-        let opened_tab_tail = parser.settings().layout.legacy()
-            && !gate_escaped_segments.is_empty()
-            && elements
-                .iter()
-                .any(|element| matches!(element, Element::TabView(_)));
-        if opened_tab_tail {
-            fold_following_into_tab_segment = true;
-        }
-        quote_run_active = !ends_quote_run
-            && !stopped_at_footnote_close
-            && !stopped_at_div_close
-            && (gate_escaped_segments.is_empty() || fold_following_into_tab_segment);
-        if fold_following_into_tab_segment && !opened_tab_tail {
-            append_prose_to_tab_segment(&mut gate_escaped_segments, elements);
-            continue;
-        }
-
-        // A quote line whose only content is @@@@ is a complete empty raw
-        // line. Live keeps its break in the paragraph. The element list is
-        // empty, and that must not make the line the empty spaced row that
-        // ends the paragraph.
-        let complete_empty_raw_line = parser.settings().layout.legacy()
-            && parser
-                .full_text()
-                .inner()
-                .get(content_start..line_text_end)
-                .is_some_and(|line| line.trim_end_matches([' ', '\t']) == "@@@@");
-        let control_only_row = parser.settings().layout.legacy()
-            && parser
-                .full_text()
-                .inner()
-                .get(content_start..line_text_end)
-                .is_some_and(|line| {
-                    !line.is_empty()
-                        && line.chars().all(|character| {
-                            character == ' '
-                                || character == '\t'
-                                || matches!(character as u32,
-                                    0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f)
-                        })
-                        && line.chars().any(|character| {
-                            matches!(character as u32,
-                                0x01..=0x08 | 0x0e..=0x1a | 0x1c..=0x1f)
-                        })
-                });
-        let empty_list_marker_boundary = parser.take_wikidot_empty_list_marker_boundary();
-        let colon_line_vanished = parser.take_wikidot_colon_line_vanished();
-        let retained_empty_quote = parser.settings().layout.legacy()
-            && empty_list_marker_boundary
-            && elements.is_empty();
-        let row_is_empty = elements.is_empty()
-            && errors.len() == errors_before
-            && !complete_empty_raw_line
-            && !control_only_row
-            && !colon_line_vanished;
-        let mut absorbed_unquoted_footnote = false;
-        if parser.settings().layout.legacy() && starts_footnote(parser) {
-            let mut candidate = parser.clone_with_rule(RULE_BLOCKQUOTE);
-            if let Ok(footnote) = super::RULE_BLOCK.try_consume(&mut candidate)
-                && let Elements::Single(Element::Footnote(index)) = footnote.item
-            {
-                errors.extend(footnote.errors);
-                parser.update(&candidate);
-                if row_is_empty {
-                    consumed_pruned_row = true;
-                    continue;
-                }
-                elements.push(Element::Footnote(index));
-                if let Some(counts) = &mut paragraph_split
-                    && let Some(last) = counts.last_mut()
-                {
-                    last.0 += 1;
-                }
-                absorbed_unquoted_footnote = true;
-            }
-        }
-        if parser.settings().layout.legacy()
-            && wikidot_unquoted_quote_footnote_tail(
-                parser,
-                content_start,
-                physical_line_end,
-            )
-        {
-            parser.set_native_blockquote_depth(Some(absolute_depth));
-            let tail = collect_native_blockquote_line(parser, close, None);
-            parser.set_native_blockquote_depth(original_depth);
-            let ParseSuccess {
-                item: tail_line,
-                errors: tail_errors,
-                paragraph_safe: tail_safe,
-                ..
-            } = tail?;
-            errors.extend(tail_errors);
-            paragraph_safe &= tail_safe;
-            if let Some(counts) = &mut paragraph_split
-                && let Some(last) = counts.last_mut()
-            {
-                last.0 += tail_line.elements.len();
-                last.1 &= tail_safe;
-            }
-            elements.extend(tail_line.elements);
-        }
-        let consumed_past_line = parser.current().span.start > physical_line_end;
-        let escaped_after_deeper_close = parser.settings().layout.legacy()
-            && consumed_past_line
-            && matches!(elements.first(), Some(Element::Collapsible { .. }))
-            && consumed_deeper_collapsible_close(
-                parser,
-                physical_line_end,
-                parser.current().span.start,
-                absolute_depth,
-            );
-        append_unquoted_close_break |= parser.settings().layout.legacy()
-            && consumed_past_line
-            && matches!(elements.first(), Some(Element::Collapsible { .. }))
-            && consumed_unquoted_collapsible_close(
-                parser,
-                physical_line_end,
-                parser.current().span.start,
-            );
-        if parser.settings().layout.legacy()
-            && consumed_past_line
-            && parser.current().token == Token::LineBreak
-        {
-            parser.step()?;
-        } else if parser.settings().layout.legacy()
-            && consumed_past_line
-            && parser.current().token == Token::ParagraphBreak
-        {
-            quote_run_active = false;
-        }
-        let tail_line_is_row_content = parser.settings().layout.legacy()
-            && consumed_past_line
-            && !matches!(
-                parser.current().token,
-                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd | Token::Quote
-            )
-            && {
-                let source = parser.full_text().inner();
-                let position = parser.current().span.start.min(source.len());
-                let line_start =
-                    source[..position].rfind('\n').map_or(0, |index| index + 1);
-                let prefix = &source[line_start..position];
-                !prefix.trim().is_empty() && quote_line_marker_count(prefix) == depth
-            };
-        if tail_line_is_row_content {
-            parser.set_native_blockquote_depth(Some(absolute_depth));
-            let tail = collect_native_blockquote_line(parser, close, Some(depth));
-            parser.set_native_blockquote_depth(original_depth);
-            let ParseSuccess {
-                item: tail_line,
-                errors: tail_errors,
-                paragraph_safe: tail_safe,
-                ..
-            } = tail?;
-            errors.extend(tail_errors);
-            paragraph_safe &= tail_safe;
-            let tail_len = tail_line.elements.len();
-            if tail_len > 0 {
-                match (&mut paragraph_split, tail_line.paragraph_split) {
-                    (None, Some(counts)) => paragraph_split = Some(counts),
-                    (Some(counts), Some(mut tail_counts)) => {
-                        let last = counts.last_mut().expect("split is non-empty");
-                        let joined = tail_counts.remove(0);
-                        last.0 += joined.0;
-                        last.1 &= joined.1;
-                        counts.extend(tail_counts);
-                    }
-                    (Some(counts), None) => {
-                        let last = counts.last_mut().expect("split is non-empty");
-                        last.0 += tail_len;
-                        last.1 &= tail_safe;
-                    }
-                    (None, None) => {}
-                }
-            }
-            for unit in tail_line.escaped_units {
-                match unit {
-                    QuoteEscapedUnit::Elements(unit_elements, safe) => {
-                        gate_escaped_segments.push((unit_elements, safe));
-                    }
-                    QuoteEscapedUnit::Row(depth, unit_elements, safe) => {
-                        pending_rows.push((depth, unit_elements, safe));
-                    }
-                }
-            }
-            elements.extend(tail_line.elements);
-        }
-        let empty_spaced_row =
-            row_is_empty && spaced_after_marker && single_space_after_marker;
-        let empty_space_padded_row = row_is_empty
-            && !retained_empty_quote
-            && !consumed_past_line
-            && spaced_after_marker
-            && !single_space_after_marker;
-        if row_is_empty
-            && !retained_empty_quote
-            && (consumed_past_line || !spaced_after_marker)
-        {
-            consumed_pruned_row = true;
-            continue;
-        }
-
-        let alignment_block = elements.iter().any(|element| {
-            matches!(
-                element,
-                Element::Container(container)
-                    if matches!(container.ctype(), ContainerType::Align(_))
-            )
-        });
-        let note_row = row_has_note(&elements);
-        let collapsible_row =
-            matches!(elements.first(), Some(Element::Collapsible { .. }));
-
-        let wikidot_block_close_line = parser.settings().layout.legacy()
-            && (elements.iter().any(|element| {
-                matches!(
-                    element,
-                    Element::Partial(PartialElement::WikidotBlockClose(_))
-                )
-            }) || row_ends_with_formed_div(&elements));
-        // A tabview ending the row keeps the row break: live renders the
-        // line after the tabview in the same inline flow ("</div><br>\noutro").
-        let wikidot_tabview_line = parser.settings().layout.legacy()
-            && elements
-                .iter()
-                .rev()
-                .find(|element| **element != Element::LineBreak)
-                .is_some_and(|element| matches!(element, Element::TabView(_)));
-        let span_owns_div_break = parser.settings().layout.legacy()
-            && parser.in_wikidot_span_body()
-            && elements.iter().any(|element| {
-                matches!(
-                    element,
-                    Element::Container(container)
-                        if container.ctype() == ContainerType::Div
-                )
-            });
-        let mut keep_line_break = if parser.settings().layout.legacy() {
-            paragraph_safe
-                || alignment_block
-                || note_row
-                || collapsible_row
-                || wikidot_block_close_line
-                || wikidot_tabview_line
-                || span_owns_div_break
-        } else {
-            !consumed_past_line || paragraph_safe
-        };
-
-        if marker_row
-            && (marker_next_is_quote
-                || marker_spaced_before_depth_change
-                || matches!(elements.last(), Some(Element::LineBreaks(_))))
-        {
-            keep_line_break = false;
-        }
-        if parser.settings().layout.legacy()
-            && matches!(
-                elements
-                    .iter()
-                    .rev()
-                    .find(|element| **element != Element::LineBreak),
-                Some(Element::Image(image)) if image.alignment.is_some()
-            )
-        {
-            keep_line_break = false;
-        }
-        let quote_end_list_row = parser.settings().layout.legacy()
-            && parser.current().token != Token::Quote
-            && matches!(
-                elements.iter().rev().find(|element| {
-                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                }),
-                Some(Element::List {
-                    wikidot_explicit_block: true,
-                    ..
-                })
-            );
-        let quote_end_ordered_list_row = quote_end_list_row
-            && matches!(
-                elements.iter().rev().find(|element| {
-                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                }),
-                Some(Element::List {
-                    ltype: ListType::Numbered,
-                    ..
-                })
-            );
-        let boundary_list_close = parser.take_wikidot_quote_boundary_list_close();
-        let shallower_list_close_depth = parser
-            .take_wikidot_quote_shallower_close_depth()
-            .filter(|&closer_depth| closer_depth > 0 && closer_depth < depth);
-        let li_auto_close = parser.take_wikidot_quote_boundary_li_auto_close();
-        let _ = parser.take_wikidot_quote_boundary_quoted_li_close();
-        let text_hoist = parser.take_wikidot_quote_boundary_unquoted_close_text();
-        let li_closed = parser.take_wikidot_quote_boundary_li_closed();
-        let unquoted_list_close_line =
-            quote_end_list_row && parser.current().token == Token::InputEnd && {
-                let text = parser.full_text().inner();
-                let mut pos = parser.current().span.start.min(text.len());
-                if pos > 0 && text.as_bytes()[pos - 1] == b'\n' {
-                    pos -= 1;
-                }
-                let line_start = text[..pos].rfind('\n').map_or(0, |index| index + 1);
-                let line_end = text[line_start..]
-                    .find('\n')
-                    .map_or(text.len(), |index| line_start + index);
-                crate::preproc::quote_depth_and_body(&text[line_start..line_end]).0 == 0
-            };
-        // A hoisted shallow text line carries its own break; the unquoted
-        // closer of a DEGRADED item absorbs its row's break (live renders
-        // none). The paired (LI closed) family keeps it (BRIEF-UQ57d).
-        absorb_unquoted_close_break |= text_hoist && !li_closed;
-        let scored_explicit_list_row = parser.settings().layout.legacy()
-            && wikidot_row_starts_with_scored_explicit_list(
-                &parser.full_text().inner()[content_start..line_text_end],
-                &elements,
-            );
-        let step_up_ul_closed = parser.settings().layout.legacy()
-            && quote_end_list_row
-            && !quote_end_ordered_list_row
-            && cleanup_step_up_quoted_ul_close(&mut elements, scored_explicit_list_row);
-        let quote_end_list_break = quote_end_list_row
-            && !scored_explicit_list_row
-            && !boundary_list_close
-            && !unquoted_list_close_line
-            && !li_auto_close
-            && !text_hoist
-            && !step_up_ul_closed;
-        let shallower_list_close_break_depth = if quote_end_list_break {
-            shallower_list_close_depth
-        } else {
-            None
-        };
-        let quote_end_list_break =
-            quote_end_list_break && shallower_list_close_break_depth.is_none();
-        if quote_end_list_row && (boundary_list_close || unquoted_list_close_line) {
-            if unquoted_list_close_line
-                && matches!(elements.last(), Some(Element::LineBreak))
-            {
-                elements.pop();
-            }
-            append_unquoted_close_break = true;
-            append_from_list_boundary = true;
-            append_from_ordered_list_boundary = quote_end_ordered_list_row;
-            append_from_scored_list_boundary = scored_explicit_list_row;
-            append_from_scored_ordered_list_boundary =
-                quote_end_ordered_list_row && scored_explicit_list_row;
-        }
-        // A boundary list close followed by a quoted line ends the quote run
-        // there: live starts a new blockquote for the follower and the
-        // migrated break (or the ordered degraded shell) lands between the
-        // two blockquotes.
-        let boundary_list_row = parser.settings().layout.legacy()
-            && !quote_end_list_row
-            && boundary_list_close
-            && parser.current().token == Token::Quote
-            && matches!(
-                elements.iter().rev().find(|element| {
-                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                }),
-                Some(Element::List {
-                    wikidot_explicit_block: true,
-                    ..
-                })
-            );
-        if boundary_list_row {
-            append_unquoted_close_break = true;
-            append_from_list_boundary = true;
-            append_from_ordered_list_boundary = matches!(
-                elements.iter().rev().find(|element| {
-                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                }),
-                Some(Element::List {
-                    ltype: ListType::Numbered,
-                    ..
-                })
-            );
-            append_from_scored_list_boundary = scored_explicit_list_row;
-            append_from_scored_ordered_list_boundary =
-                append_from_ordered_list_boundary && scored_explicit_list_row;
-            quote_run_active = false;
-        }
-        // BRIEF-QR45: a UL/OL that soft-ended at a shallower `[[/li]]`
-        // boundary also ends the run here, but with no break between the
-        // blockquotes — the paired quoted close renders inside the fresh
-        // run instead (break or nothing, per part (b)).
-        let li_auto_list_row = parser.settings().layout.legacy()
-            && li_auto_close
-            && parser.current().token == Token::Quote
-            && {
-                let source = parser.full_text().inner();
-                let pos = parser.current().span.start;
-                source[pos..]
-                    .lines()
-                    .find_map(|line| {
-                        let (depth, body) = crate::preproc::quote_depth_and_body(line);
-                        let body_trim = body.trim();
-                        if body_trim.eq_ignore_ascii_case("[[/ol]]")
-                            || body_trim.eq_ignore_ascii_case("[[/ul]]")
-                        {
-                            Some(depth > 0)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(true)
-            }
-            && matches!(
-                elements.iter().rev().find(|element| {
-                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                }),
-                Some(Element::List {
-                    wikidot_explicit_block: true,
-                    ..
-                })
-            );
-        if li_auto_list_row {
-            quote_run_active = false;
-        }
-        if quote_end_list_break && !matches!(elements.last(), Some(Element::LineBreak)) {
-            elements.push(Element::LineBreak);
-        }
-        if !empty_spaced_row
-            && keep_line_break
-            && !absorbed_unquoted_footnote
-            && !parser.pending_wikidot_collapsible_closer()
-            && !parser.pending_wikidot_div_closer()
-        {
-            elements.push(Element::LineBreak);
-            if let Some(counts) = &mut paragraph_split {
-                let index = counts
-                    .iter()
-                    .rposition(|(count, _, _)| *count > 0)
-                    .unwrap_or(counts.len() - 1);
-                counts[index].0 += 1;
-            }
-        }
-
-        if flat_split.is_none()
-            && !flatten_following_rows
-            && parser.settings().layout.legacy()
-            && let Some(close_index) = find_external_flat_close(parser, &elements)
-        {
-            if matches!(elements.last(), Some(Element::LineBreak)) {
-                elements.pop();
-            }
-            let mut rest = elements.split_off(close_index);
-            let close = rest.remove(0);
-            trim_wikidot_flat_close_rest(&mut rest);
-            if first_row_depth.is_none() {
-                first_row_depth = Some(depth);
-            }
-            let base_depth = first_row_depth.unwrap_or(depth);
-            if !elements.is_empty() {
-                let source_line = if row_indent > 0 {
-                    Some(&parser.full_text().inner()[content_start..line_text_end])
-                } else {
-                    None
-                };
-                let cut_boundary = parser.take_wikidot_table_cut_boundary();
-                let before_safe = elements.iter().all(Element::paragraph_safe);
-                elements.push(Element::LineBreak);
-                depths.push((
-                    depth - 1,
-                    (),
-                    NativeQuoteRow {
-                        indent: row_indent,
-                        source_line,
-                        boundary: QuoteRowBoundary {
-                            cut_boundary,
-                            ..Default::default()
-                        },
-                        ..NativeQuoteRow::content(elements, before_safe)
-                    },
-                ));
-            }
-            flat_split = Some(QuoteFlatSplit {
-                close,
-                rest,
-                rows: Vec::new(),
-                base_depth,
-            });
-            push_quote_row_units(
-                &mut depths,
-                &mut escaped_rows,
-                flatten_following_rows,
-                std::mem::take(&mut pending_rows),
-            );
-            flatten_following_rows |= escaped_after_deeper_close;
-            continue;
-        }
-        if let Some(split) = flat_split.as_mut() {
-            if matches!(elements.last(), Some(Element::LineBreak)) {
-                elements.pop();
-            }
-            let source_line = if row_indent > 0 {
-                Some(&parser.full_text().inner()[content_start..line_text_end])
-            } else {
-                None
-            };
-            let _ = parser.take_wikidot_table_cut_boundary();
-            split.rows.push((
-                depth,
-                NativeQuoteRow {
-                    kind: QuoteRowKind::from_flags(
-                        empty_spaced_row,
-                        empty_space_padded_row,
-                        false,
-                    ),
-                    indent: row_indent,
-                    source_line,
-                    ..NativeQuoteRow::content(elements, paragraph_safe)
-                },
-            ));
-            push_quote_row_units(
-                &mut depths,
-                &mut escaped_rows,
-                flatten_following_rows,
-                std::mem::take(&mut pending_rows),
-            );
-            flatten_following_rows |= escaped_after_deeper_close;
-            continue;
-        }
-
-        let source_line = if row_indent > 0 {
-            Some(&parser.full_text().inner()[content_start..line_text_end])
-        } else {
-            None
-        };
-        let quoted_close_paragraph_follower =
-            pending_paired_close_quoted_follower_paragraph && !is_paired_close_row;
-        if quoted_close_paragraph_follower {
-            pending_paired_close_quoted_follower_paragraph = false;
-        }
-        // BRIEF-BL69b: surplus close-line remnant quotes ride into the
-        // quoted-close follower row (its paragraph wrap lands below).
-        if quoted_close_paragraph_follower
-            && !pending_paired_close_remnant_elements.is_empty()
-        {
-            let mut rem = std::mem::take(&mut pending_paired_close_remnant_elements);
-            rem.append(&mut elements);
-            elements = rem;
-        }
-        // BRIEF-N1ROW: consume the literal-closer arm set at the paired
-        // close row. A same-depth all-text row merges into the closer's
-        // paragraph with a space join (live `<p>[[/li]] y</p>`); a deeper
-        // all-text row demotes the closer to bare instead (live keeps
-        // `[[/li]]<br />` before the nested run). Anything else drops the
-        // arm and keeps current behavior. The #1273 follower path wins on
-        // conflict (its pins own that shape).
-        // NOTE: `!is_paired_close_row` comes first so the row that armed
-        // this flag does not consume it in the same iteration.
-        if !is_paired_close_row
-            && let Some((merge_depth, merge_len)) = pending_literal_close_merge.take()
-            && !quoted_close_paragraph_follower
-            && pending_rows.is_empty()
-            && depths.len() == merge_len + 1
-            && row_elements_are_plain_text(&elements)
-            && depth >= merge_depth
-            && depths.last().is_some_and(|(paired_tag, _, paired_row)| {
-                *paired_tag + 1 == merge_depth
-                    && paired_row.elements.iter().all(|element| {
-                        matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                    })
-            })
-            && depths
-                .iter()
-                .rev()
-                .nth(1)
-                .is_some_and(|(closer_tag, _, closer_row)| {
-                    *closer_tag + 1 == merge_depth
-                        && closer_row.paragraph_safe
-                        && row_is_bare_literal_li_close(closer_row)
-                })
-        {
-            if depth == merge_depth && paragraph_safe {
-                let _ = depths.pop();
-                if let Some((_, _, closer_row)) = depths.pop() {
-                    let mut merged = Vec::new();
-                    for element in closer_row.elements {
-                        if !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                        {
-                            merged.push(element);
-                        }
-                    }
-                    merged.push(Element::Text(std::borrow::Cow::Borrowed(" ")));
-                    merged.extend(elements);
-                    elements = merged;
-                    paragraph_split = None;
-                }
-            } else if depth == merge_depth + 1
-                && let Some((_, _, closer_row)) = depths.iter_mut().rev().nth(1)
-            {
-                closer_row.paragraph_safe = false;
-                closer_row.paragraph_split = None;
-                if !matches!(
-                    closer_row.elements.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    closer_row.elements.push(Element::LineBreak);
-                }
-            }
-        }
-        let paragraph_split = paragraph_split.filter(|counts| {
-            counts.len() >= 2
-                && counts.iter().map(|entry| entry.0).sum::<usize>() == elements.len()
-        });
-        let cut_boundary = parser.take_wikidot_table_cut_boundary();
-        let at_quote_end = ends_quote_run
-            || parser.current().token == Token::InputEnd
-            || (parser.current().token != Token::Quote
-                && !(parser.current().token == Token::LineBreak
-                    && parser
-                        .look_ahead(0)
-                        .is_some_and(|token| token.token == Token::Quote)));
-        let degraded_upper_list_break = parser.settings().layout.legacy()
-            && at_quote_end
-            && !paragraph_safe
-            && wikidot_row_starts_with_upper_explicit_list(
-                &parser.full_text().inner()[content_start..line_text_end],
-            );
-        if degraded_upper_list_break
-            && !matches!(
-                elements.last(),
-                Some(Element::LineBreak | Element::LineBreaks(_))
-            )
-        {
-            elements.push(Element::LineBreak);
-        }
-        let keep_trailing_break = quote_end_list_break
-            || degraded_upper_list_break
-            || marker_deeper_quote
-            || marker_shallower_quote
-            || marker_spaced_before_depth_change
-            || (marker_final && !matches!(elements.last(), Some(Element::LineBreaks(_))))
-            // BRIEF-BL69b: a paired-close row carrying surplus remnant
-            // quotes keeps its trailing break (live renders them bare
-            // with a trailing `<br />`, not via the empty-list break).
-            || (is_paired_close_row && paired_close_remnant_quotes > 0);
-        let residual_block = parser.settings().layout.legacy()
-            && match elements.iter().position(|element| {
-                matches!(
-                    element,
-                    Element::Container(container)
-                        if container.ctype() == ContainerType::Div
-                )
-            }) {
-                Some(position) if position > 0 => elements[..position]
-                    .iter()
-                    .all(|element| quote_residue_text(element, true)),
-                _ => false,
-            };
-        if parser.settings().layout.legacy()
-            && !flatten_following_rows
-            && let Some(raw_span) = parser
-                .full_text()
-                .inner()
-                .get(content_start..parser.current().span.start)
-            && split_wikidot_unquoted_scored_anchor_void_block(
-                &mut elements,
-                &mut escaped_elements,
-                raw_span,
-            )
-        {
-            paragraph_safe = false;
-            quote_run_active = false;
-            if parser.current().token == Token::LineBreak
-                && parser
-                    .look_ahead(0)
-                    .is_some_and(|token| token.token == Token::Quote)
-            {
-                let _ = parser.step();
-            }
-        }
-        let mut row = NativeQuoteRow {
-            elements,
-            paragraph_safe,
-            paragraph_split,
-            kind: QuoteRowKind::from_flags(
-                empty_spaced_row,
-                empty_space_padded_row,
-                control_only_row,
-            ),
-            indent: row_indent,
-            source_line,
-            boundary: QuoteRowBoundary {
-                cut_boundary,
-                residual_block,
-                quoted_close_paragraph_follower,
-                scored_explicit_list: scored_explicit_list_row,
-                colon_line_vanished,
-            },
-            tail: QuoteRowTail {
-                keep_trailing_break,
-                marker_final,
-                retained_empty_quote,
-            },
-        };
-        if flatten_following_rows {
-            escaped_rows.push(row);
-        } else {
-            if first_row_depth.is_none() {
-                first_row_depth = Some(depth);
-            }
-            if parser.settings().layout.legacy()
-                && depth >= 2
-                && parser
-                    .full_text()
-                    .inner()
-                    .get(content_start..parser.current().span.start)
-                    .is_some_and(|raw| raw.to_ascii_lowercase().contains("[[a_"))
-                && let Some(pos) = row.elements.iter().position(|el| {
-                    matches!(el, Element::Partial(PartialElement::InlineAnchorOpen(..)))
-                })
-                && pos > 0
-                && !matches!(
-                    &row.elements[pos - 1],
-                    Element::Text(t) if t.ends_with([' ', '\t'])
-                )
-            {
-                row.elements.insert(pos, text!(" "));
-            }
-            depths.push((depth - 1, (), row));
-            if let Some(close_depth) = shallower_list_close_break_depth {
-                depths.push((
-                    close_depth - 1,
-                    (),
-                    NativeQuoteRow {
-                        tail: QuoteRowTail {
-                            keep_trailing_break: true,
-                            ..Default::default()
-                        },
-                        ..NativeQuoteRow::content(vec![Element::LineBreak], false)
-                    },
-                ));
-            }
-        }
-        push_quote_row_units(
-            &mut depths,
-            &mut escaped_rows,
-            flatten_following_rows,
-            std::mem::take(&mut pending_rows),
-        );
-        flatten_following_rows |= escaped_after_deeper_close;
     }
 
-    if depths.is_empty()
-        && escaped_elements.is_empty()
-        && gate_escaped_segments.is_empty()
-        && pending_rows.is_empty()
-        && !parser.quote_escaped_units_pending()
-        && flat_split.is_none()
-    {
-        if consumed_pruned_row {
-            return ok!(false; Elements::None, errors);
-        }
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-
-    if parser.settings().layout.legacy() && !unwrap_list_scored_inline_blockquote {
-        let _ = parser.take_wikidot_bare_div_literal();
-    }
-    if prev_bare_div_literal {
-        parser.mark_wikidot_bare_div_literal();
-    }
-    let wikidot = parser.settings().layout.legacy();
-    if wikidot {
-        normalize_wikidot_pipe_table_scored_inline_rows(&mut depths, &mut escaped_rows);
-        normalize_wikidot_scored_anchor_quote_rows(&mut depths);
-    }
-    let depth_lists = process_depths((), depths);
-    let mut elements: Vec<Element> = depth_lists
-        .into_iter()
-        .filter_map(|(_, depth_list)| build_blockquote_element(depth_list, wikidot))
-        .collect();
-    if unwrap_list_scored_inline_blockquote {
-        let mut unwrapped = Vec::with_capacity(elements.len());
-        for element in elements {
-            match element {
-                Element::Container(mut container)
-                    if container.ctype() == ContainerType::Blockquote =>
-                {
-                    unwrapped.extend(std::mem::take(container.elements_mut()));
-                }
-                other => unwrapped.push(other),
-            }
-        }
-        elements = unwrapped;
-    }
-    if !escaped_rows.is_empty() {
-        elements.extend(build_flattened_quote_rows(escaped_rows, wikidot));
-    }
-    elements.extend(escaped_elements);
-    let mut escaped_segments = Vec::new();
-    if let Some(split) = flat_split {
-        escaped_segments = build_flat_split_segments(split, wikidot);
-    }
-    escaped_segments.extend(gate_escaped_segments);
-    escaped_segments.extend(pending_rows.into_iter().map(|(depth, row_elements, _)| {
-        (form_quote_row_unit(row_elements, depth), false)
-    }));
-    for unit in parser.take_quote_escaped_units() {
-        match unit {
-            QuoteEscapedUnit::Elements(segment, segment_safe) => {
-                escaped_segments.push((segment, segment_safe));
-            }
-            QuoteEscapedUnit::Row(depth, row_elements, _) => {
-                escaped_segments.push((form_quote_row_unit(row_elements, depth), false));
-            }
-        }
-    }
-    if escaped_segments.is_empty() {
-        if wikidot
-            && parser.native_blockquote_depth().is_none()
-            && migrated_break_dropped_before_following_line(parser)
-            && let Some(unquoted_ol) = {
-                let text = parser.full_text().inner();
-                let pos = parser.current().span.start.min(text.len());
-                let before = text[..pos].strip_suffix('\n').unwrap_or("");
-                let mut lines = before.rsplit('\n');
-                let prev1 = lines.next().unwrap_or("");
-                let prev2 = lines.next().unwrap_or("");
-                let prev1_trim = prev1.trim();
-                let prev1_unquoted = !prev1.trim_start().starts_with('>');
-                let prev2_quoted = prev2.trim_start().starts_with('>');
-                if prev1_unquoted && prev2_quoted {
-                    if prev1_trim.eq_ignore_ascii_case("[[/ol]]") {
-                        Some(true)
-                    } else if prev1_trim.eq_ignore_ascii_case("[[/ul]]") {
-                        Some(false)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-        {
-            let text = parser.full_text().inner();
-            let pos = parser.current().span.start.min(text.len());
-            let rest = &text[pos..];
-            if !rest.contains('\n') {
-                let mut tail_elements = Vec::new();
-                while parser.current().token != Token::InputEnd {
-                    tail_elements.push(Element::Text(cow!(parser.current().slice)));
-                    parser.step()?;
-                }
-                if unquoted_ol {
-                    let mut item_attributes = AttributeMap::new();
-                    item_attributes.insert("style", cow!("list-style: none"));
-                    elements.push(Element::List {
-                        ltype: ListType::Bullet,
-                        items: vec![ListItem::Elements {
-                            elements: tail_elements,
-                            attributes: item_attributes,
-                        }],
-                        attributes: AttributeMap::new(),
-                        wikidot_explicit_block: false,
-                        wikidot_marker_head_spawn: false,
-                        wikidot_unclosed: true,
-                    });
-                } else {
-                    elements.extend(tail_elements);
-                }
-                return ok!(false; elements, errors);
-            }
-        }
-        if append_unquoted_close_break
-            && !(append_from_list_boundary
-                && migrated_break_dropped_before_following_line(parser))
-        {
-            match append_from_list_boundary
-                .then(|| migrated_break_follower_after_blank_line(parser))
-            {
-                // BRIEF-UQ89 (b): when the hoisted shallow run merges into
-                // the following paragraph, the boundary break between the
-                // run and the follower stays inside that paragraph; it
-                // must not also lead it.
-                Some(BlankFollowerLead::Paragraph) if !parser.wikidot_merge_follow() => {
-                    parser.mark_wikidot_quote_boundary_break_leads_paragraph();
-                }
-                Some(BlankFollowerLead::Paragraph) => {}
-                Some(BlankFollowerLead::Suppress) => {}
-                _ if append_from_ordered_list_boundary => {
-                    elements.push(ordered_boundary_close_shell(
-                        parser.current().token == Token::Quote,
-                        append_from_scored_ordered_list_boundary,
-                    ));
-                }
-                _ => {
-                    if !absorb_unquoted_close_break {
-                        elements.push(Element::LineBreak);
-                    }
-                }
-            }
-        }
-        return ok!(false; elements, errors);
-    }
-    let merged_ordered_shell = if wikidot && append_from_list_boundary {
-        rewrite_hoisted_explicit_li_segments(
-            &mut escaped_segments,
-            append_from_ordered_list_boundary,
-            append_from_scored_list_boundary,
-            parser.current().token == Token::Quote,
-        )
-    } else {
-        false
-    };
-    let mut split_counts: Vec<ParagraphSplitEntry> =
-        vec![(elements.len(), false, ParagraphSplitKind::Paragraph)];
-    for (segment, segment_safe) in escaped_segments {
-        split_counts.push((segment.len(), segment_safe, ParagraphSplitKind::Paragraph));
-        elements.extend(segment);
-    }
-
-    // A hoisted shallow text line carries its own break (BRIEF-UQ57d): an
-    // unordered list whose item did NOT pair absorbs the boundary break; a
-    // paired item keeps it. An ordered list keeps its degraded shell either
-    // way; the absorbing break rides inside it.
-    if append_unquoted_close_break
-        && !(append_from_list_boundary
-            && migrated_break_dropped_before_following_line(parser))
-    {
-        match append_from_list_boundary
-            .then(|| migrated_break_follower_after_blank_line(parser))
-        {
-            // BRIEF-UQ89 (b): a merging hoisted run keeps the boundary
-            // break inside the merged paragraph, not leading it.
-            Some(BlankFollowerLead::Paragraph) if !parser.wikidot_merge_follow() => {
-                parser.mark_wikidot_quote_boundary_break_leads_paragraph();
-            }
-            Some(BlankFollowerLead::Paragraph) => {}
-            Some(BlankFollowerLead::Suppress) => {}
-            _ => {
-                if append_from_ordered_list_boundary {
-                    if !merged_ordered_shell {
-                        elements.push(ordered_boundary_close_shell(
-                            parser.current().token == Token::Quote,
-                            append_from_scored_ordered_list_boundary,
-                        ));
-                        if let Some(last) = split_counts.last_mut() {
-                            last.0 += 1;
-                        }
-                    }
-                } else if !absorb_unquoted_close_break {
-                    elements.push(Element::LineBreak);
-                    if let Some(last) = split_counts.last_mut() {
-                        last.0 += 1;
-                    }
-                }
-            }
-        }
-    }
-    let mut result = ok!(false; elements, errors);
-    if let Ok(success) = &mut result {
-        success.paragraph_split = Some(split_counts);
-    }
-    result
+    finalize_quote_run(
+        parser,
+        state,
+        unwrap_list_scored_inline_blockquote,
+        prev_bare_div_literal,
+    )
 }
 
 fn wikidot_footnote_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool

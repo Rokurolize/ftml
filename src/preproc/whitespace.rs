@@ -3115,7 +3115,9 @@ fn join_continued_lines(
             {
                 let removed = buffer.pop();
                 debug_assert_eq!(removed, Some('\\'));
-                buffer.push(' ');
+                if !text[index + 1..].contains('\n') {
+                    buffer.push(' ');
+                }
             } else if in_raw_body
                 || continued_div_opener
                 || (wikidot_compatibility && index + 1 == text.len())
@@ -4362,6 +4364,11 @@ fn wikidot_continuation_singleline_div_and_iframe_parity() {
             "control-unclosed-standalone-div",
             "a\\\n[[div class=\"d\"]]",
             "<p>a [[div class=&quot;d&quot;]]</p>",
+        ),
+        (
+            "refcorr303::rc303-09-unclosed-continued-div-with-body",
+            "foo\\\n[[div]]\n[[span_]]bar[[/span]]\n[[/div]]\n\nbaz\\\n[[div]]\nunclosed",
+            "<p>foo[[div]]<span>bar</span>[[/div]]</p><p>baz[[div]]<br />\nunclosed</p>",
         ),
         (
             "refcorr115::ao4-z2-concat-vs-iframe",

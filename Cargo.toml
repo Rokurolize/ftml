@@ -36,11 +36,11 @@ ftml-render = { path = "crates/ftml-render", default-features = false }
 cfg-if = "1"
 enum-map = "3"
 entities = "1"
-icu_calendar = "2.2"
-icu_decimal = "2.2"
-icu_datetime = { version = "2.2", features = ["compiled_data"] }
+icu_calendar = "2.4"
+icu_decimal = "2.4"
+icu_datetime = { version = "2.4", features = ["compiled_data"] }
 icu_experimental = { version = "0.7", features = ["compiled_data"] }
-icu_locale = "2.2"
+icu_locale = "2.4"
 log = "0.4"
 maplit = "1"
 pest = "2"
@@ -57,7 +57,7 @@ sha1 = "0.11"
 str-macro = "1"
 strum = "0.28"
 strum_macros = "0.28"
-time = { version = ">=0.3.47, <0.4", features = ["formatting", "large-dates", "macros", "parsing", "serde", "serde-human-readable"], default-features = false }
+time = { version = ">=0.3.55, <0.4", features = ["formatting", "large-dates", "macros", "parsing", "serde", "serde-human-readable"], default-features = false }
 unicase = "2"
 unicode-normalization = "0.1"
 wikidot-normalize = "0.12"

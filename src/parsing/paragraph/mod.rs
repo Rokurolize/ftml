@@ -1303,6 +1303,12 @@ where
                         after_start,
                     ) {
                         stack.mark_current_unwrapped();
+                    } else if wikidot_unscored_explicit_list_has_internal_blank_at_eof(
+                        full_text,
+                        rule_start,
+                        after_start,
+                    ) {
+                        stack.suppress_wikidot_explicit_pre_dissolve();
                     }
                 }
                 if let Some(mut counts) = split_batch {
@@ -4168,6 +4174,21 @@ fn consume_wikidot_pipe_swallowed_list_close(
     Ok(true)
 }
 
+#[inline(never)]
+fn wikidot_unscored_explicit_list_has_internal_blank_at_eof(
+    full_text: &str,
+    rule_start: usize,
+    after_start: usize,
+) -> bool {
+    full_text
+        .get(rule_start..after_start)
+        .is_some_and(|c| c.contains("\n\n") || c.contains("\r\n\r\n"))
+        && full_text
+            .get(after_start..)
+            .is_some_and(|r| r.bytes().all(|b| b == b'\n'))
+}
+
+#[inline(never)]
 fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     full_text: &str,
     rule_start: usize,
@@ -4176,9 +4197,16 @@ fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     let Some(before) = full_text.get(..rule_start) else {
         return false;
     };
-    let Some(before_nl) = before.strip_suffix('\n') else {
+    let consumed = full_text.get(rule_start..after_start).unwrap_or("");
+    let rest = full_text.get(after_start..).unwrap_or("");
+    let at_eof = rest.bytes().all(|b| b == b'\n');
+    if !before.ends_with('\n') {
         return false;
-    };
+    }
+    if consumed.contains("\n\n") || consumed.contains("\r\n\r\n") {
+        return false;
+    }
+    let before_nl = &before[..before.len() - 1];
     if before_nl.ends_with('\n') {
         return false;
     }
@@ -4188,10 +4216,7 @@ fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     if before_nl[..prev_nl].trim().is_empty() {
         return false;
     }
-
-    let consumed = full_text.get(rule_start..after_start).unwrap_or("");
-    let rest = full_text.get(after_start..).unwrap_or("");
-    if rest.bytes().all(|b| b == b'\n') {
+    if at_eof {
         return true;
     }
     let consumed_trailing_nls =
@@ -6443,6 +6468,50 @@ mod tests {
                 "@@@@ @<>@\n\n@<>@ @<>@\n\n@@@@ [!-- c --] @@@@"
             ),
             "<p></p><p></p><p></p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_note_scored_ol_with_pipe_table_keeps_lead_paragraph() {
+        let html = render_wikidot_allowing_errors(
+            "[[note]]\nleadtxt\n[[ol_]][[li]]||a||b||\n[[/li]][[/ol]]\n[[/note]]",
+        );
+        assert!(
+            html.contains("<p>leadtxt</p>"),
+            "leadtxt should stay in <p>: {html:?}"
+        );
+    }
+
+    #[test]
+    fn wikidot_unscored_ul_followed_by_block_dissolves_plain_lead() {
+        let html = render_wikidot_allowing_errors(
+            "lead\n[[ul]][[li]]a[[/li]][[/ul]]\n[[div]]\ntail\n[[/div]]",
+        );
+        assert!(
+            !html.contains("<p>lead"),
+            "lead before [[ul]] + [[div]] should dissolve: {html:?}"
+        );
+    }
+
+    #[test]
+    fn wikidot_unscored_explicit_list_with_internal_blank_line_at_eof_keeps_lead_paragraph()
+     {
+        let html =
+            render_wikidot_allowing_errors("p1\n\np2\n[[ul]][[li]]a\n\nb[[/li]][[/ul]]");
+        assert!(
+            html.contains("<p>p2<br /></p>"),
+            "p2 before unscored list with internal blank line should stay in <p>: {html:?}"
+        );
+    }
+
+    #[test]
+    fn wikidot_div_followed_by_scored_explicit_list_drops_lone_break() {
+        let html = render_wikidot_allowing_errors(
+            "[[div]]\na\n[[/div]]\n[[ul_]][[li]]b[[/li]][[/ul]]",
+        );
+        assert!(
+            !html.contains("</div><br /><ul>") && !html.contains("</div>\n<br />\n<ul>"),
+            "lone break between div and scored list should be dropped: {html:?}"
         );
     }
 }

@@ -3,6 +3,7 @@ name: Format and per-PR checks
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  merge_group:
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -24,14 +25,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Fetch the pull-request base for the agent text policy
+        run: git fetch --depth=1 origin "+${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}:refs/remotes/ci/pr-base"
+
       - name: Collect pull-request prose for the agent text policy
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --jq '.[].commit.message + "\n---\n"' > /tmp/pr-commit-messages.txt
-
-      - name: Fetch the pull-request base for the agent text policy
-        run: git fetch --depth=1 origin "+${{ github.event.pull_request.base.sha }}:refs/remotes/ci/pr-base"
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            git fetch --depth=1000 origin "+${{ github.event.merge_group.base_sha }}:refs/remotes/ci/pr-base" "+${{ github.sha }}:refs/remotes/ci/pr-head"
+            git log --no-merges --format="%B%n---" "refs/remotes/ci/pr-base..refs/remotes/ci/pr-head" > /tmp/pr-commit-messages.txt
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --jq '.[].commit.message + "\n---\n"' > /tmp/pr-commit-messages.txt
+          fi
 
       - name: Check the agent text policy
         run: python3 scripts/check_agent_text.py --base refs/remotes/ci/pr-base --github-event "$GITHUB_EVENT_PATH" --prose-file /tmp/pr-commit-messages.txt --no-commit-messages
@@ -40,7 +48,10 @@ jobs:
         run: python3 -m unittest scripts/check_agent_text_test.py
 
   verification-formal:
-    if: github.event.action != 'edited'
+    if: github.event_name == 'merge_group' || github.event.action != 'edited'
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      CARGO_INCREMENTAL: "0"
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -54,8 +65,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            git fetch --depth=1 origin "+${{ github.event.merge_group.base_sha }}:refs/remotes/ci/pr-base"
+            git diff --name-only refs/remotes/ci/pr-base HEAD > /tmp/pr-changed-files.txt
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
+          fi
           selection="$(python3 scripts/select_verification_checks.py --paths-file /tmp/pr-changed-files.txt)"
           echo "selection=$selection"
           if [ "$selection" != '{"checks":[],"proofs":[]}' ]; then echo selected=1 >> "$GITHUB_OUTPUT"; fi
@@ -72,13 +89,30 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         if: steps.select.outputs.selected == '1'
 
+      - name: Start sccache
+        if: steps.select.outputs.selected == '1'
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Cache the Cargo registry
+        if: steps.select.outputs.selected == '1'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ hashFiles('rust-toolchain.toml') }}
+          restore-keys: cargo-registry-
+
       - name: Run selected verification checks
         if: steps.select.outputs.selected == '1'
         env:
+          RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+          CARGO_INCREMENTAL: "0"
         run: python3 scripts/run_selected_verification.py --paths-file /tmp/pr-changed-files.txt
 
   pr-evidence:
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -99,7 +133,7 @@ jobs:
         run: python3 -m unittest scripts/check_pr_evidence_test.py
 
   cargo-target-policy:
-    if: github.event.action != 'edited'
+    if: github.event_name == 'merge_group' || github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -107,14 +141,14 @@ jobs:
       - run: python3 -m unittest scripts/check_cargo_target_policy_test.py
 
   workflow-concurrency-policy:
-    if: github.event.action != 'edited'
+    if: github.event_name == 'merge_group' || github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: python3 -m unittest scripts/check_workflow_concurrency_test.py
 
   parity-metadata:
-    if: github.event.action != 'edited'
+    if: github.event_name == 'merge_group' || github.event.action != 'edited'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -122,7 +156,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Fetch the pull-request base for parity selection
-        run: git fetch --depth=1 origin "+${{ github.event.pull_request.base.sha }}:refs/remotes/ci/pr-base"
+        run: git fetch --depth=1 origin "+${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}:refs/remotes/ci/pr-base"
 
       - name: Select cross-repository parity validation
         id: select
@@ -151,7 +185,7 @@ jobs:
         run: python3 -m unittest scripts/check_parity_metadata_test.py
 
   fmt:
-    if: github.event.action != 'edited'
+    if: github.event_name == 'merge_group' || github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

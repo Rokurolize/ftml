@@ -18,10 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-macro_rules! cow {
-    ($value:expr $(,)?) => {{ std::borrow::Cow::Borrowed($value) }};
-}
-
 macro_rules! text {
     ($value:expr $(,)?) => {{ crate::tree::Element::Text(cow!($value)) }};
 }

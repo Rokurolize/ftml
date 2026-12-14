@@ -18,8 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::data::PageRef;
-use crate::tree::VariableMap;
+use ftml_core::VariableMap;
+use ftml_core::data::PageRef;
 use std::borrow::Cow;
 
 pub type IncludeArguments<'t> = Vec<(Cow<'t, str>, Cow<'t, str>)>;

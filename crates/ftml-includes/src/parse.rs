@@ -23,14 +23,14 @@ mod parser {
     #![allow(clippy::empty_docs)]
 
     #[derive(Parser, Debug)]
-    #[grammar = "includes/grammar.pest"]
+    #[grammar = "grammar.pest"]
     pub struct IncludeParser;
 }
 
 use self::parser::*;
 use super::IncludeRef;
-use crate::data::{PageRef, PageRefParseError};
-use crate::tree::VariableMap;
+use ftml_core::VariableMap;
+use ftml_core::data::{PageRef, PageRefParseError};
 use pest::Parser;
 use pest::iterators::Pairs;
 use std::borrow::Cow;
@@ -60,7 +60,7 @@ pub fn parse_include_block<'t>(
     text: &'t str,
     start: usize,
 ) -> Result<(IncludeRef<'t>, usize), IncludeParseError> {
-    crate::work::observe_input(text.len());
+    ftml_core::work::observe_input(text.len());
     match IncludeParser::parse(Rule::include, &text[start..]) {
         Ok(mut pairs) => {
             let first = pairs.next().expect("No pairs returned on successful parse");
@@ -100,7 +100,7 @@ fn process_pairs(mut pairs: Pairs<Rule>) -> Result<IncludeRef, IncludeParseError
     let mut arguments = Vec::new();
     let mut variables = VariableMap::new();
     for raw in &raw_arguments {
-        crate::work::record_work(1);
+        ftml_core::work::record_work(1);
         if raw.authored_empty_value {
             continue;
         }
@@ -119,7 +119,7 @@ fn scan_include_arguments<'t>(
     arguments: &mut Vec<RawIncludeArgument<'t>>,
 ) {
     for segment in tail.split('|') {
-        crate::work::record_work(1);
+        ftml_core::work::record_work(1);
         scan_include_argument_segment(segment, arguments);
     }
 }
@@ -159,7 +159,7 @@ fn include_argument_key_end(source: &str) -> usize {
     let mut index = 0;
 
     while index < bytes.len() {
-        crate::work::record_work(1);
+        ftml_core::work::record_work(1);
         if bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'-' | b'_') {
             index += 1;
             continue;
@@ -172,7 +172,7 @@ fn include_argument_key_end(source: &str) -> usize {
                 && (bytes[index].is_ascii_alphanumeric()
                     || matches!(bytes[index], b'-' | b'_'))
             {
-                crate::work::record_work(1);
+                ftml_core::work::record_work(1);
                 index += 1;
             }
             if index == name_start || bytes.get(index) != Some(&b'}') {
@@ -199,7 +199,7 @@ fn trim_include_space_start(source: &str) -> &str {
         bytes.get(index),
         Some(b' ' | b'\n' | b'\t' | b'\r' | b'\0' | b'\x0b')
     ) {
-        crate::work::record_work(1);
+        ftml_core::work::record_work(1);
         index += 1;
     }
 
@@ -421,7 +421,7 @@ mod tests {
         }
         source.push_str("|x=winner]]");
 
-        crate::reset_work();
+        ftml_core::work::reset_work();
         let (include, end) =
             parse_include_block(&source, 0).expect("long include should parse");
         assert_eq!(end, source.len());
@@ -430,10 +430,10 @@ mod tests {
             Some("winner"),
         );
         assert!(
-            crate::work_within_linear_bound(256, 4096),
+            ftml_core::work::work_within_linear_bound(256, 4096),
             "work {} exceeded linear bound for {} input bytes",
-            crate::work_units(),
-            crate::input_bytes(),
+            ftml_core::work::work_units(),
+            ftml_core::work::input_bytes(),
         );
 
         let mut unterminated = String::from("[[include page ");
@@ -441,15 +441,15 @@ mod tests {
             unterminated.push_str("|FLAG|x=|日本語=1|\"A|B\"|[!--");
         }
         unterminated.push_str("]]");
-        crate::reset_work();
+        ftml_core::work::reset_work();
         let (_, end) = parse_include_block(&unterminated, 0)
             .expect("unterminated comments should not reject an include");
         assert_eq!(end, unterminated.len());
         assert!(
-            crate::work_within_linear_bound(256, 4096),
+            ftml_core::work::work_within_linear_bound(256, 4096),
             "work {} exceeded linear bound for {} input bytes",
-            crate::work_units(),
-            crate::input_bytes(),
+            ftml_core::work::work_units(),
+            ftml_core::work::input_bytes(),
         );
     }
 

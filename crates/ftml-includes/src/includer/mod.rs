@@ -22,12 +22,12 @@ mod debug;
 mod null;
 
 mod prelude {
-    pub use crate::data::PageRef;
-    pub use crate::includes::{FetchedPage, IncludeRef, Includer};
+    pub use crate::{FetchedPage, IncludeRef, Includer};
+    pub use ftml_core::data::PageRef;
     pub use std::borrow::Cow;
 }
 
-use crate::includes::{IncludeRef, PageRef};
+use crate::{IncludeRef, PageRef};
 use std::borrow::Cow;
 
 pub use self::debug::DebugIncluder;

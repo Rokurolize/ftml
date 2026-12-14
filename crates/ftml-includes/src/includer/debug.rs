@@ -19,7 +19,7 @@
  */
 
 use super::prelude::*;
-use crate::tree::VariableMap;
+use ftml_core::VariableMap;
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::convert::Infallible;

@@ -19,10 +19,10 @@
  */
 
 use super::clone::string_map_to_owned;
+#[cfg(test)]
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
-pub type VariableMap<'t> = BTreeMap<Cow<'t, str>, Cow<'t, str>>;
+pub use ftml_core::VariableMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VariableScopes {

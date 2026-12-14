@@ -73,6 +73,9 @@
 //! [`wasm-pack`]: https://rustwasm.github.io/docs/wasm-pack/
 
 #[macro_use]
+extern crate ftml_core;
+
+#[macro_use]
 extern crate cfg_if;
 
 #[macro_use]
@@ -83,9 +86,6 @@ extern crate log;
 
 #[macro_use]
 extern crate maplit;
-
-#[macro_use]
-extern crate pest_derive;
 
 #[macro_use]
 extern crate serde;
@@ -111,40 +111,31 @@ mod compat_scan_probe;
 #[macro_use]
 mod macros;
 
-mod id_prefix;
-mod next_index;
-mod non_empty_vec;
+pub use ftml_core::{
+    id_prefix, next_index, non_empty_vec, utf16, wikidot_code, wikidot_raw_escape,
+};
 mod text;
 mod url;
-mod utf16;
-mod wikidot_code;
-mod wikidot_raw_escape;
 
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
-pub mod data;
+pub use ftml_core::{data, layout, settings, work};
+pub use ftml_includes as includes;
 pub mod delayed;
-pub mod includes;
 pub mod info;
-pub mod layout;
 pub mod parsing;
 pub mod preproc;
 pub mod render;
-pub mod settings;
 pub mod tokenizer;
 pub mod tree;
 
 #[doc(hidden)]
-pub mod work;
-
-#[doc(hidden)]
-pub use work::{
+pub use ftml_core::work::{
     input_bytes, reset_work, work_units, work_within_linear_bound,
     work_within_quadratic_bound,
 };
 
-pub use self::includes::include;
 pub use self::parsing::parse;
 pub use self::preproc::{
     WikidotParserFunctionOptions, WikidotZeroOperatorPolicy, preprocess,
@@ -153,6 +144,7 @@ pub use self::preproc::{
 };
 pub use self::tokenizer::{Tokenization, tokenize};
 pub use self::utf16::Utf16IndexMap;
+pub use ftml_includes::include;
 
 pub mod prelude {
     pub use super::data::{PageInfo, ScoreValue};

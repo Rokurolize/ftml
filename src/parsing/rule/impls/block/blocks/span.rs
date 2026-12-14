@@ -275,6 +275,49 @@ fn parse_fn<'r, 't>(
         }
         if flag_score
             && !post_footnoteblock_close
+            && parser.in_wikidot_anchor_body()
+            && let Some(close_start) =
+                wikidot_scored_span_single_list_line_before_blank_list(
+                    parser.full_text().inner(),
+                    parser.current().span.start,
+                )
+        {
+            if parser.current().token == Token::LineBreak {
+                parser.step()?;
+            }
+            parser.clear_start_of_line();
+            let mut body_elements = Vec::new();
+            let mut errors = Vec::new();
+            let prev_single = parser.in_wikidot_single_line_content();
+            parser.set_in_wikidot_single_line_content(true);
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < close_start
+            {
+                let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
+                errors.extend(errs);
+                body_elements.extend(elems);
+            }
+            parser.set_in_wikidot_single_line_content(prev_single);
+            while matches!(
+                body_elements.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                body_elements.pop();
+            }
+            let _ = parser.get_end_block()?;
+            while matches!(
+                parser.current().token,
+                Token::LineBreak | Token::ParagraphBreak
+            ) {
+                parser.step()?;
+            }
+            parser.clear_start_of_line();
+            let container =
+                Container::new(ContainerType::Span, body_elements, attributes);
+            return ok!(true; Element::Container(container), errors);
+        }
+        if flag_score
+            && !post_footnoteblock_close
             && wikidot_scored_span_list_before_blockquote(
                 parser.full_text().inner(),
                 opener_start,
@@ -667,6 +710,41 @@ fn delayed_attribute_key<'a>(
         .map_or(0, |position| position + 1);
     let key = &prefix[key_start..equals];
     (!key.is_empty()).then_some(key)
+}
+
+#[inline(never)]
+fn wikidot_scored_span_single_list_line_before_blank_list(
+    source: &str,
+    from: usize,
+) -> Option<usize> {
+    let rest = source.get(from..)?;
+    let (body_offset, after_nl) = if let Some(s) = rest.strip_prefix('\n') {
+        (1usize, s)
+    } else {
+        (0usize, rest)
+    };
+    let close_rel = after_nl
+        .as_bytes()
+        .windows(9)
+        .position(|w| w.eq_ignore_ascii_case(b"[[/span]]"))?;
+    let body = after_nl[..close_rel].strip_suffix('\n')?;
+    if body.contains('\n') {
+        return None;
+    }
+    let trimmed = body.trim_start_matches([' ', '\t']);
+    if !(trimmed.starts_with("* ") || trimmed.starts_with("# ")) {
+        return None;
+    }
+    let after_close = &after_nl[close_rel + 9..];
+    if !after_close.starts_with("\n\n") {
+        return None;
+    }
+    let next = after_close.trim_start_matches('\n');
+    let next_trimmed = next.trim_start_matches([' ', '\t']);
+    if !(next_trimmed.starts_with("* ") || next_trimmed.starts_with("# ")) {
+        return None;
+    }
+    Some(from + body_offset + close_rel)
 }
 
 fn wikidot_body_leading_separator(parser: &Parser<'_, '_>, opener_start: usize) -> bool {
@@ -1805,6 +1883,11 @@ mod tests {
                 "i518-ctrl-plain-span-indented-comment",
                 "[[span]]\n   [!-- in plain --]\ns\n[[/span]]",
                 "<p><span><br />\n<br />\ns<br /></span></p>",
+            ),
+            (
+                "refcorr334-12-scored-span-list-in-anchor",
+                "[[a href=\"#w170\"]]\n# o170\n## oo170 [[span_ class=\"s170\"]]y170[[/span]]\n\n[[span_ class=\"s171\"]]\n# sl171\n[[/span]]\n\n* u172\n[[/a]]",
+                "<p><a href=\"#w170\"></a></p><ol>\n<li><a href=\"#w170\">o170</a></li>\n</ol><p><a href=\"#w170\">## oo170 <span class=\"s170\">y170</span><span class=\"s171\"># sl171</span>* u172<br /></a></p>",
             ),
         ];
         let mut failures = Vec::new();

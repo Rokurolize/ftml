@@ -704,13 +704,17 @@ where
         && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
         && !in_wikidot_bibliography_body(parser)
         && !parser.bibliography_split_tail()
-        && value_elements.iter().any(|el| {
+        && (value_elements.iter().any(|el| {
             matches!(
                 el,
                 Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
                     if attrs.get().contains_key("data-ftml-score-anchor")
             )
-        })
+        }) || (parser.in_wikidot_anchor_body()
+            && super::list::wikidot_innermost_anchor_before_is_scored(
+                parser.full_text().inner(),
+                parser.current().span.start,
+            )))
     {
         let mut close_probe = parser.clone();
         while matches!(
@@ -747,15 +751,17 @@ where
             ) {
                 let _ = parser.step();
             }
-            let _ = super::list::absorb_wikidot_scored_alias_line(
-                parser,
-                &mut value_elements,
-                &mut errors,
-                &mut false,
-                false,
-                true,
-                Some(trailing_after_dl),
-            )?;
+            if parser.current().token != Token::Quote {
+                let _ = super::list::absorb_wikidot_scored_alias_line(
+                    parser,
+                    &mut value_elements,
+                    &mut errors,
+                    &mut false,
+                    false,
+                    true,
+                    Some(trailing_after_dl),
+                )?;
+            }
         }
     }
     let ends_with_scored_alias = consumed_trailing_scored_anchor_close
@@ -2920,6 +2926,11 @@ mod tests {
                 ": t1 : d1\n[[a_ href=\"https://example.com/1\"]]\n++ H1\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n++ H2\n----\n[[/a]]\n\nend"
             ),
             "<dl>\n<dt>t1</dt>\n<dd>d1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H1</span></a></h2><h2 id=\"toc1\"><a href=\"https://example.com/2\"><span>H2</span></a></h2></dd>\n</dl>\n<hr>end",
+        );
+
+        assert_eq!(
+            render("> q1 [[a_ href=\"#a1\"]]\n> q2\n: t1 : d1\n[[/a]]\n> q3"),
+            "<blockquote><p>q1 <a href=\"#a1\">q2</a></p></blockquote><dl>\n<dt><a href=\"#a1\">t1</a></dt>\n<dd><a href=\"#a1\">d1</a></dd>\n</dl>\n<p>q3</p>",
         );
     }
 }

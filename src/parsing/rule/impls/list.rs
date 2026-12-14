@@ -1295,9 +1295,17 @@ where
                 trimmed.len() >= 12
                     && trimmed[trimmed.len() - 12..].eq_ignore_ascii_case("[[/a]][[/a]]")
             });
+        let line_ends_scored_anchor_close = !trailing_space_before_break
+            && !ends_with_nested_anchor_close
+            && wikidot_line_ends_with_scored_anchor_close(
+                sub_parser.full_text().inner(),
+                content_start,
+                content_end,
+            );
         let absorb_close = !trailing_space_before_break
             && !ends_with_nested_anchor_close
-            && ParagraphStack::wikidot_run_ends_with_scored_alias(&elements);
+            && (ParagraphStack::wikidot_run_ends_with_scored_alias(&elements)
+                || line_ends_scored_anchor_close);
         let absorb_lead =
             !absorb_close && wikidot_scored_alias_open_at_list_next_line(&sub_parser);
         let absorb_after_anchor = absorbed_scored_anchor_close
@@ -1310,7 +1318,7 @@ where
                 &mut item_errors,
                 &mut item_paragraph_safe,
                 absorb_lead,
-                absorb_after_anchor,
+                absorb_after_anchor || line_ends_scored_anchor_close,
                 Some(&mut absorbed_escaped),
             )?;
         }
@@ -1407,6 +1415,28 @@ where
     Ok(ListItemStep::Item((depth, list_type, elements), ends_run))
 }
 
+#[inline(never)]
+fn wikidot_line_ends_with_scored_anchor_close(
+    source: &str,
+    content_start: usize,
+    content_end: usize,
+) -> bool {
+    let Some(line) = source.get(content_start..content_end) else {
+        return false;
+    };
+    let trimmed = line.trim_end_matches(['\r', '\n']);
+    if trimmed.len() < 6 || !trimmed[trimmed.len() - 6..].eq_ignore_ascii_case("[[/a]]") {
+        return false;
+    }
+    let before_close = &trimmed[..trimmed.len() - 6];
+    let lower = before_close.to_ascii_lowercase();
+    let Some(open_pos) = lower.rfind("[[a_") else {
+        return false;
+    };
+    let after_open = &lower[open_pos + 4..];
+    !after_open.contains("[[/a]]")
+}
+
 fn next_line_opens_list(parser: &Parser) -> bool {
     let mut probe = parser.clone();
     if probe.current().token == Token::Whitespace && probe.step().is_err() {
@@ -1500,7 +1530,10 @@ where
     Ok(true)
 }
 
-fn wikidot_innermost_anchor_before_is_scored(source: &str, pos: usize) -> bool {
+pub(super) fn wikidot_innermost_anchor_before_is_scored(
+    source: &str,
+    pos: usize,
+) -> bool {
     let prefix = source.get(..pos).unwrap_or("");
     let lower = prefix.to_ascii_lowercase();
     let bytes = lower.as_bytes();
@@ -2581,7 +2614,21 @@ where
                 match block_elements {
                     Elements::None => {}
                     Elements::Single(el) => {
-                        wikidot_split_crossed_container_element(el, elements, escaped);
+                        if wikidot_split_crossed_container_element(el, elements, escaped)
+                            && parser.in_wikidot_anchor_body()
+                            && parser
+                                .full_text()
+                                .inner()
+                                .get(parser.current().span.start..)
+                                .is_some_and(|rest| {
+                                    let t =
+                                        rest.trim_start_matches([' ', '\t', '\r', '\n']);
+                                    t.get(..6)
+                                        .is_some_and(|h| h.eq_ignore_ascii_case("[[/a]]"))
+                                })
+                        {
+                            escaped.push(Element::LineBreak);
+                        }
                     }
                     Elements::Multiple(list) => {
                         let mut iter = list.into_iter();
@@ -2619,9 +2666,11 @@ where
     let mut ends_run = false;
     let mut ends_at_break;
     let mut first = true;
+    let mut just_closed_scored_anchor = false;
     loop {
         let lead = absorb_lead && first;
-        let forced = force_first && first;
+        let forced = (force_first && first) || just_closed_scored_anchor;
+        just_closed_scored_anchor = false;
         first = false;
         let prev_ends_scored =
             ParagraphStack::wikidot_run_ends_with_scored_alias(elements);
@@ -2630,6 +2679,30 @@ where
         }
         let quote_depth = parser.native_blockquote_depth();
         if !lead && !forced && !prev_ends_scored {
+            if quote_depth.is_none()
+                && wikidot_has_unclosed_inline_anchor_open(elements)
+                && wikidot_innermost_anchor_before_is_scored(
+                    parser.full_text().inner(),
+                    parser.current().span.start,
+                )
+                && parser
+                    .full_text()
+                    .inner()
+                    .get(parser.current().span.start..)
+                    .and_then(|rest| {
+                        let trimmed = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+                        trimmed
+                            .get(..6)
+                            .filter(|head| head.eq_ignore_ascii_case("[[/a]]"))
+                            .map(|_| &trimmed[6..])
+                    })
+                    .is_some_and(|after| !after.trim().is_empty())
+                && absorb_scored_anchor_close_line(parser, elements)?
+            {
+                ends_run = true;
+                just_closed_scored_anchor = true;
+                continue;
+            }
             let mut probe = parser.clone();
             if let Some(depth) = quote_depth {
                 if !consume_matching_quote_prefix(&mut probe, depth)? {
@@ -2672,7 +2745,7 @@ where
             }
         }
         if quote_depth.is_none()
-            && prev_ends_scored
+            && (prev_ends_scored || forced)
             && let Some(handled_break) = absorb_wikidot_scored_prespan_block(
                 parser,
                 elements,
@@ -3874,6 +3947,25 @@ mod tests {
                 "# li1\n[[a_ href=\"https://example.com/1\"]]\n++ H1\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n++ H2\n----\n[[/a]]\n\nend"
             ),
             "<ol>\n<li>li1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H1</span></a></h2><h2 id=\"toc1\"><a href=\"https://example.com/2\"><span>H2</span></a></h2></li>\n</ol><hr>end",
+        );
+
+        assert_eq!(
+            render(
+                "* a\n[[a_ href=\"https://example.com\"]]\n[[a_ href=\"https://example.com\"]]b[[/a]] x\n[[/a]]\n[[div]]\ny\n[[/div]]"
+            ),
+            "<ul>\n<li>a<a href=\"https://example.com\"></a><a href=\"https://example.com\">b</a> x</li>\n</ul><p>y</p>",
+        );
+        assert_eq!(
+            render(
+                "# a\n[[a_ href=\"https://example.com\"]]\n[[a_ href=\"https://example.com\"]]b[[/a]] x\n[[/a]]\n\n~~~~"
+            ),
+            "<ol>\n<li>a<a href=\"https://example.com\"></a><a href=\"https://example.com\">b</a> x<div style=\"clear:both; height: 0px; font-size: 1px\"></div></li>\n</ol>",
+        );
+        assert_eq!(
+            render(
+                "[[a href=\"#a0\"]]\n* [[a href=\"#u\"]]ua[[/a]] [[a_ href=\"#k\"]]sa[[/a]]\n[[div]]\nd\n[[/div]]\n[[/a]]"
+            ),
+            "<p><a href=\"#a0\"></a></p><ul>\n<li><a href=\"#a0\"></a><a href=\"#a0\"></a><a href=\"#u\">ua</a> <a href=\"#k\">sa</a></li>\n</ul><p>d</p><br />\n",
         );
     }
 }

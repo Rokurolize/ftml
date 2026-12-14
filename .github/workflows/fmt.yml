@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
 
-  agent-text:
+  pr-policy:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -47,10 +47,65 @@ jobs:
       - name: Run agent text policy tests
         run: python3 -m unittest scripts/check_agent_text_test.py
 
+      - name: Collect changed paths
+        if: github.event_name != 'merge_group'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
+
+      - name: Check pull-request evidence
+        if: github.event_name != 'merge_group'
+        run: python3 scripts/check_pr_evidence.py --github-event "$GITHUB_EVENT_PATH" --paths-file /tmp/pr-changed-files.txt
+
+      - name: Run pull-request evidence tests
+        if: github.event_name != 'merge_group'
+        run: python3 -m unittest scripts/check_pr_evidence_test.py
+
+      - name: Check the Cargo target policy
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        run: python3 scripts/check_cargo_target_policy.py
+
+      - name: Run Cargo target policy tests
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        run: python3 -m unittest scripts/check_cargo_target_policy_test.py
+
+      - name: Run workflow concurrency policy tests
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        run: python3 -m unittest scripts/check_workflow_concurrency_test.py
+
+      - name: Select cross-repository parity validation
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        id: select
+        run: |
+          git diff --name-only refs/remotes/ci/pr-base HEAD > /tmp/pr-changed-files.txt
+          needed="$(python3 scripts/check_parity_metadata.py --paths-file /tmp/pr-changed-files.txt --print-wikijump-needed)"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+      - name: Check out Wikijump contract sources
+        if: steps.select.outputs.needed == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: Rokurolize/wikijump
+          ref: develop
+          path: wikijump
+
+      - name: Validate parity metadata
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        run: |
+          arguments=()
+          if [ "${{ steps.select.outputs.needed }}" = "true" ]; then
+            arguments+=(--wikijump-root wikijump)
+          fi
+          python3 scripts/check_parity_metadata.py "${arguments[@]}"
+
+      - name: Run parity metadata tests
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        run: python3 -m unittest scripts/check_parity_metadata_test.py
+
   verification-formal:
     if: github.event_name == 'merge_group' || github.event.action != 'edited'
     env:
-      SCCACHE_GHA_ENABLED: "true"
       CARGO_INCREMENTAL: "0"
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -89,100 +144,12 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         if: steps.select.outputs.selected == '1'
 
-      - name: Start sccache
-        if: steps.select.outputs.selected == '1'
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-
-      - name: Cache the Cargo registry
-        if: steps.select.outputs.selected == '1'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-registry-${{ hashFiles('rust-toolchain.toml') }}
-          restore-keys: cargo-registry-
-
       - name: Run selected verification checks
         if: steps.select.outputs.selected == '1'
         env:
-          RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
           CARGO_INCREMENTAL: "0"
         run: python3 scripts/run_selected_verification.py --paths-file /tmp/pr-changed-files.txt
-
-  pr-evidence:
-    if: github.event_name != 'merge_group'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Collect changed paths
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
-
-      - name: Check pull-request evidence
-        run: python3 scripts/check_pr_evidence.py --github-event "$GITHUB_EVENT_PATH" --paths-file /tmp/pr-changed-files.txt
-
-      - name: Run pull-request evidence tests
-        run: python3 -m unittest scripts/check_pr_evidence_test.py
-
-  cargo-target-policy:
-    if: github.event_name == 'merge_group' || github.event.action != 'edited'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: python3 scripts/check_cargo_target_policy.py
-      - run: python3 -m unittest scripts/check_cargo_target_policy_test.py
-
-  workflow-concurrency-policy:
-    if: github.event_name == 'merge_group' || github.event.action != 'edited'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: python3 -m unittest scripts/check_workflow_concurrency_test.py
-
-  parity-metadata:
-    if: github.event_name == 'merge_group' || github.event.action != 'edited'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Fetch the pull-request base for parity selection
-        run: git fetch --depth=1 origin "+${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}:refs/remotes/ci/pr-base"
-
-      - name: Select cross-repository parity validation
-        id: select
-        run: |
-          git diff --name-only refs/remotes/ci/pr-base HEAD > /tmp/pr-changed-files.txt
-          needed="$(python3 scripts/check_parity_metadata.py --paths-file /tmp/pr-changed-files.txt --print-wikijump-needed)"
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
-
-      - name: Check out Wikijump contract sources
-        if: steps.select.outputs.needed == 'true'
-        uses: actions/checkout@v7
-        with:
-          repository: Rokurolize/wikijump
-          ref: develop
-          path: wikijump
-
-      - name: Validate parity metadata
-        run: |
-          arguments=()
-          if [ "${{ steps.select.outputs.needed }}" = "true" ]; then
-            arguments+=(--wikijump-root wikijump)
-          fi
-          python3 scripts/check_parity_metadata.py "${arguments[@]}"
-
-      - name: Run parity metadata tests
-        run: python3 -m unittest scripts/check_parity_metadata_test.py
 
   fmt:
     if: github.event_name == 'merge_group' || github.event.action != 'edited'

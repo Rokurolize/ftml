@@ -49,7 +49,7 @@ pub fn work_within_quadratic_bound(inverse_factor: usize, slack: usize) -> bool 
 }
 
 #[inline]
-pub(crate) fn record_work(units: usize) {
+pub fn record_work(units: usize) {
     if cfg!(any(test, feature = "test-support")) {
         WORK_UNITS.with(|counter| counter.set(counter.get().saturating_add(units)));
     }

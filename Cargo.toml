@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "crates/ftml-core", "crates/ftml-includes"]
+
 [package]
 name = "ftml"
 description = "Foundation Text Markup Language - a library to render Wikidot text as HTML"
@@ -24,9 +27,11 @@ default  = ["html", "mathml"]
 html     = ["lightningcss"]
 # Adds LaTeX -> MathML support for rendering.
 mathml   = ["html", "latex2mathml"]
-test-support = []
+test-support = ["ftml-core/test-support"]
 
 [dependencies]
+ftml-core = { path = "crates/ftml-core" }
+ftml-includes = { path = "crates/ftml-includes" }
 cfg-if = "1"
 enum-map = "3"
 entities = "1"
@@ -63,6 +68,7 @@ writeable = "0.6"
 built = { version = "0.9", features = ["jiff"] }
 
 [dev-dependencies]
+ftml-core = { path = "crates/ftml-core", features = ["test-support"] }
 clap = "4"
 criterion = { version = "0.8", features = ["html_reports"] }
 proptest = "1"

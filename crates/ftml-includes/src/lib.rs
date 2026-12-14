@@ -18,6 +18,19 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#[cfg(test)]
+#[macro_use]
+extern crate maplit;
+
+#[macro_use]
+extern crate log;
+#[macro_use]
+extern crate pest_derive;
+#[macro_use]
+extern crate serde;
+#[macro_use]
+extern crate str_macro;
+
 #[warn(missing_docs)]
 #[cfg(test)]
 mod test;
@@ -30,8 +43,8 @@ pub use self::include_ref::{IncludeArguments, IncludeRef};
 pub use self::includer::{DebugIncluder, FetchedPage, Includer, NullIncluder};
 
 use self::parse::parse_include_block;
-use crate::data::PageRef;
-use crate::settings::WikitextSettings;
+use ftml_core::data::PageRef;
+use ftml_core::settings::WikitextSettings;
 use regex::{Regex, RegexBuilder};
 use std::sync::LazyLock;
 
@@ -57,7 +70,7 @@ where
     I: Includer<'t, Error = E>,
     F: FnOnce() -> E,
 {
-    crate::work::observe_input(input.len());
+    ftml_core::work::observe_input(input.len());
     if !settings.enable_page_syntax {
         debug!("Includes are disabled for this input, skipping");
 
@@ -75,7 +88,7 @@ where
     let mut search_start = 0;
 
     loop {
-        crate::work::record_work(1);
+        ftml_core::work::record_work(1);
         let Some(mtch) = INCLUDE_REGEX.find_at(input, search_start) else {
             break;
         };
@@ -136,7 +149,7 @@ where
     let mut pages = Vec::new();
 
     for (range, (include, fetched)) in replacements.into_iter().rev() {
-        crate::work::record_work(1);
+        ftml_core::work::record_work(1);
         let (page_ref, arguments): (PageRef, IncludeArguments<'t>) = include.into();
 
         let range_start = range.start;
@@ -208,7 +221,7 @@ fn find_include_end(input: &str, start: usize, end_bound: usize) -> Option<usize
     let mut index = start;
 
     while index + 2 <= end_bound {
-        crate::work::record_work(1);
+        ftml_core::work::record_work(1);
         let end = index + 2;
         if bytes[index] == b']'
             && bytes[index + 1] == b']'
@@ -228,7 +241,7 @@ fn find_include_end(input: &str, start: usize, end_bound: usize) -> Option<usize
 
 fn replace_variables(content: &mut String, arguments: &IncludeArguments<'_>) {
     for (key, value) in arguments {
-        crate::work::record_work(1);
+        ftml_core::work::record_work(1);
         let placeholder = format!("{{${key}}}");
         if content.contains(&placeholder) {
             *content = content.replace(&placeholder, value);

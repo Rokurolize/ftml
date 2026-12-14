@@ -22,20 +22,17 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WikidotCodeCandidate {
-    pub(crate) body: Range<usize>,
-    pub(crate) owner_end: usize,
-    pub(crate) end_blocks_to_skip: usize,
+pub struct WikidotCodeCandidate {
+    pub body: Range<usize>,
+    pub owner_end: usize,
+    pub end_blocks_to_skip: usize,
 }
 
-pub(crate) fn candidate_at(
-    source: &str,
-    opener_start: usize,
-) -> Option<WikidotCodeCandidate> {
+pub fn candidate_at(source: &str, opener_start: usize) -> Option<WikidotCodeCandidate> {
     candidates(source).remove(&opener_start)
 }
 
-pub(crate) fn candidate_at_owned_opener(
+pub fn candidate_at_owned_opener(
     source: &str,
     opener_start: usize,
     allow_inner: bool,
@@ -119,7 +116,7 @@ fn find_byte_pair(bytes: &[u8], b0: u8, b1: u8) -> Option<usize> {
     None
 }
 
-pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
+pub fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
     #[derive(Debug)]
     struct OpenCode {
         opener_start: usize,
@@ -203,12 +200,12 @@ pub(crate) fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> 
     output
 }
 
-pub(crate) fn active_ranges(source: &str) -> Vec<Range<usize>> {
+pub fn active_ranges(source: &str) -> Vec<Range<usize>> {
     let candidates = candidates(source);
     active_ranges_from_candidates(source, &candidates)
 }
 
-pub(crate) fn active_ranges_from_candidates(
+pub fn active_ranges_from_candidates(
     source: &str,
     candidates: &BTreeMap<usize, WikidotCodeCandidate>,
 ) -> Vec<Range<usize>> {
@@ -230,7 +227,7 @@ pub(crate) fn active_ranges_from_candidates(
     ranges
 }
 
-pub(crate) fn active_body_ranges(source: &str) -> Vec<Range<usize>> {
+pub fn active_body_ranges(source: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let candidates = candidates(source);
     let bytes = source.as_bytes();

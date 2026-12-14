@@ -31,6 +31,8 @@ mod lexer {
     // Since pest generates some code that clippy doesn't like
     #![allow(clippy::upper_case_acronyms, clippy::empty_docs)]
 
+    use pest_derive::Parser;
+
     #[derive(Parser, Debug)]
     #[grammar = "parsing/lexer.pest"]
     pub struct TokenLexer;

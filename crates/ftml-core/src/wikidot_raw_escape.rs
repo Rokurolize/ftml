@@ -32,14 +32,14 @@
 //! byte spelling only where live exposes it.
 
 /// Opening sentinel of an escaped raw placeholder (`0xFF` in live).
-pub(crate) const PLACEHOLDER_OPEN: char = '\u{E000}';
+pub const PLACEHOLDER_OPEN: char = '\u{E000}';
 
 /// Closing sentinel of an escaped raw placeholder (`0xFF` in live).
-pub(crate) const PLACEHOLDER_CLOSE: char = '\u{E001}';
+pub const PLACEHOLDER_CLOSE: char = '\u{E001}';
 
 /// A complete raw inline construct as live's pre-parse escape pass finds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RawEscape {
+pub struct RawEscape {
     pub start: usize,
     pub end: usize,
 }
@@ -167,7 +167,7 @@ fn scan_raw_at_escapes(source: &str, html: &[RawEscape]) -> Vec<RawEscape> {
 
 /// All raw inline constructs live escapes, in live's numbering order: the
 /// `@<...>@` pass runs first, then the `@@...@@` pass.
-pub(crate) fn raw_escapes(source: &str) -> Vec<RawEscape> {
+pub fn raw_escapes(source: &str) -> Vec<RawEscape> {
     let html = scan_raw_html_escapes(source);
     let mut escapes = html.clone();
     escapes.extend(scan_raw_at_escapes(source, &html));
@@ -176,13 +176,13 @@ pub(crate) fn raw_escapes(source: &str) -> Vec<RawEscape> {
 
 /// A raw escape paired with the placeholder ordinal live assigns it.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct NumberedEscape {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-    pub(crate) ordinal: usize,
+pub struct NumberedEscape {
+    pub start: usize,
+    pub end: usize,
+    pub ordinal: usize,
 }
 
-pub(crate) fn rawold_escapes(source: &str) -> Vec<RawEscape> {
+pub fn rawold_escapes(source: &str) -> Vec<RawEscape> {
     let html = scan_raw_html_escapes(source);
     let at = scan_raw_at_escapes(source, &html);
     scan_rawold_escapes(source, &html, &at)
@@ -195,7 +195,7 @@ pub(crate) fn rawold_escapes(source: &str) -> Vec<RawEscape> {
 /// escapes in document order, including those inside comments, and finally
 /// numbers `` ``...`` `` escapes. Reserved code-block numbers emit no
 /// placeholder themselves.
-pub(crate) fn numbered_escapes(source: &str) -> Vec<NumberedEscape> {
+pub fn numbered_escapes(source: &str) -> Vec<NumberedEscape> {
     let html = scan_raw_html_escapes(source);
     let at = scan_raw_at_escapes(source, &html);
     let html: Vec<RawEscape> = html
@@ -301,7 +301,7 @@ fn scan_rawold_escapes(
 
 /// Append `text` to `output` using live's date-format percent encoding,
 /// spelling escaped placeholders as their `%FF<ordinal>%FF` byte run.
-pub(crate) fn push_percent_encoded_placeholders(output: &mut String, text: &str) {
+pub fn push_percent_encoded_placeholders(output: &mut String, text: &str) {
     fn push_plain(output: &mut String, character: char) {
         for byte in character.to_string().bytes() {
             match byte {

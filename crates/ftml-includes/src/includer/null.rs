@@ -87,16 +87,15 @@ fn null_includer_removes_include_blocks() {
     let input = "Before
 [[include component:example]]
 after";
-    let settings = crate::settings::WikitextSettings::from_mode(
-        crate::settings::WikitextMode::Page,
-        crate::layout::Layout::Wikidot,
+    let settings = ftml_core::settings::WikitextSettings::from_mode(
+        ftml_core::settings::WikitextMode::Page,
+        ftml_core::layout::Layout::Wikidot,
     );
 
-    let (output, pages) =
-        crate::includes::include(input, &settings, NullIncluder, || {
-            unreachable!("null includer should return one page for each include")
-        })
-        .unwrap_or_else(|error| match error {});
+    let (output, pages) = crate::include(input, &settings, NullIncluder, || {
+        unreachable!("null includer should return one page for each include")
+    })
+    .unwrap_or_else(|error| match error {});
 
     assert_eq!(
         output,

@@ -19,8 +19,8 @@
  */
 
 use super::{DebugIncluder, FetchedPage, IncludeRef, Includer, PageRef, include};
-use crate::layout::Layout;
-use crate::settings::{WikitextMode, WikitextSettings};
+use ftml_core::layout::Layout;
+use ftml_core::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
 use std::convert::Infallible;
 
@@ -865,7 +865,7 @@ fn quoted_include_scanner_handles_many_one_line_includes_in_bounded_time() {
         input.push_str(">[[include component:box]]\n");
     }
 
-    crate::reset_work();
+    ftml_core::work::reset_work();
     let (output, pages) = include(
         &input,
         &settings,
@@ -877,10 +877,10 @@ fn quoted_include_scanner_handles_many_one_line_includes_in_bounded_time() {
     assert!(pages.is_empty());
     assert_eq!(output, input);
     assert!(
-        crate::work_within_linear_bound(256, 4096),
+        ftml_core::work::work_within_linear_bound(256, 4096),
         "work {} exceeded linear bound for {} input bytes",
-        crate::work_units(),
-        crate::input_bytes(),
+        ftml_core::work::work_units(),
+        ftml_core::work::input_bytes(),
     );
 }
 

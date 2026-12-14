@@ -60,7 +60,7 @@ pub struct PageInfo<'a> {
 }
 
 impl PageInfo<'_> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn dummy() -> Self {
         PageInfo {
             page: cow!("some-page"),

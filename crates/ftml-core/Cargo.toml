@@ -1,0 +1,29 @@
+[package]
+name = "ftml-core"
+description = "Core data types, settings, and utilities for FTML"
+license = "AGPL-3.0-or-later"
+version = "1.42.1+roku.20261123.31"
+authors = ["Emmie Smith <emmie.maeda@gmail.com>"]
+edition = "2024"
+rust-version = "1.95.0"
+publish = false
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+maplit = "1"
+serde = { version = "1", features = ["derive"] }
+serde_repr = "0.1"
+str-macro = "1"
+wikidot-normalize = "0.12"
+
+[dev-dependencies]
+proptest = "1"
+ref-map = "0.2"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tarpaulin)"] }

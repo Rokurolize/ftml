@@ -372,6 +372,7 @@ pub struct ParagraphStack<'t> {
     next_paragraph_leading_br: NextParagraphLeadingBr,
     wikidot_row_suffix_break: bool,
     wikidot_last_was_scored_div_native_list: bool,
+    wikidot_scored_explicit_list_pending: bool,
 
     finished: Vec<Element<'t>>,
 
@@ -593,6 +594,29 @@ impl<'t> ParagraphStack<'t> {
         if self.wikidot {
             self.wikidot_bare_after_explicit_list = true;
         }
+    }
+
+    #[inline(never)]
+    pub(crate) fn mark_wikidot_scored_explicit_list_pending(&mut self) {
+        if self.wikidot {
+            self.wikidot_scored_explicit_list_pending = true;
+        }
+    }
+
+    #[inline(never)]
+    fn wikidot_last_line_has_pipe(elements: &[Element<'_>]) -> bool {
+        let mut slice = elements;
+        if matches!(slice.last(), Some(Element::LineBreak)) {
+            slice = &slice[..slice.len() - 1];
+        }
+        for element in slice.iter().rev() {
+            match element {
+                Element::LineBreak | Element::LineBreaks(_) => break,
+                Element::Text(text) if text.contains('|') => return true,
+                _ => {}
+            }
+        }
+        false
     }
 
     #[inline(never)]
@@ -2810,6 +2834,14 @@ impl<'t> ParagraphStack<'t> {
             {
                 self.wikidot_scored_list_lead = (0, 0);
             }
+            let is_scored_explicit_list = if is_explicit_list {
+                mem::take(&mut self.wikidot_scored_explicit_list_pending)
+            } else {
+                if !matches!(element, Element::LineBreak) {
+                    self.wikidot_scored_explicit_list_pending = false;
+                }
+                false
+            };
             if is_explicit_list
                 && self.wikidot_advanced_table_cell
                 && !paragraph_break_separated
@@ -2817,6 +2849,14 @@ impl<'t> ParagraphStack<'t> {
             {
                 if Self::wikidot_explicit_list_has_paragraph(&element) {
                     self.pop_line_break();
+                } else if is_scored_explicit_list
+                    && !Self::wikidot_last_line_has_pipe(&self.current)
+                {
+                    // REFCORR256 #695: a scored explicit list after plain prose
+                    // inside a `[[cell]]`/`[[hcell]]` consumes the separating
+                    // newline (no `<br />`), while pipe-table lead lines keep it.
+                    self.pop_line_break();
+                    self.current_run.unwrapped = true;
                 } else {
                     if self.next_element_started_line
                         && !matches!(self.current.last(), Some(Element::LineBreak))

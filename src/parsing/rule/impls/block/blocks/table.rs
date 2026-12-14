@@ -2423,12 +2423,55 @@ fn legacy_some_cell_closer_reaches_row_uncached(
     reaches
 }
 
+fn cell_closer_joined_via_scored_anchor_to_list_or_deflist(
+    source: &str,
+    byte: usize,
+    from: usize,
+) -> bool {
+    if byte <= from || byte > source.len() {
+        return false;
+    }
+    let prefix = &source[from..byte];
+    let Some(nl_before_closer) = prefix.rfind('\n') else {
+        return false;
+    };
+    if !prefix[nl_before_closer + 1..]
+        .bytes()
+        .all(|b| b == b' ' || b == b'\t')
+    {
+        return false;
+    }
+    let before_nl = &prefix[..nl_before_closer];
+    let anchor_line_start = before_nl.rfind('\n').map_or(0, |i| i + 1);
+    let anchor_line = before_nl[anchor_line_start..].trim_matches([' ', '\t', '\r']);
+    let is_scored_anchor_line =
+        strip_ascii_prefix_ignore_case(anchor_line, "[[a_").is_some_and(|rest| {
+            rest.starts_with("]]")
+                || rest.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        }) && strip_ascii_suffix_ignore_case(anchor_line, "[[/a]]").is_some();
+    if !is_scored_anchor_line || anchor_line_start == 0 {
+        return false;
+    }
+    let before_anchor = &before_nl[..anchor_line_start - 1];
+    let prev_line_start = before_anchor.rfind('\n').map_or(0, |i| i + 1);
+    let prev_line = before_anchor[prev_line_start..].trim_end_matches('\r');
+    let trimmed_prev = prev_line.trim_start_matches([' ', '\t']);
+    trimmed_prev.starts_with("* ")
+        || trimmed_prev.starts_with("# ")
+        || (prev_line.starts_with(": ") && prev_line[2..].contains(" : "))
+}
+
 fn cell_closer_on_line_block(parser: &Parser<'_, '_>, byte: usize, from: usize) -> bool {
     parser.wikidot_byte_on_list_item_line(byte)
         || (parser.wikidot_byte_in_quote_run(byte)
             && !parser.wikidot_byte_in_quote_run(from))
         || (parser.wikidot_byte_on_heading_line(byte)
             && !parser.wikidot_byte_on_heading_line(from))
+        || cell_closer_joined_via_scored_anchor_to_list_or_deflist(
+            parser.full_text().inner(),
+            byte,
+            from,
+        )
 }
 
 fn cell_closer_on_native_table_row_line(
@@ -2862,6 +2905,169 @@ fn wikidot_attributed_table_has_multiple_leading_plain_openers(
     plain_count >= 2
 }
 
+fn wikidot_scan_table_opener(source: &str, pos: usize) -> Option<(usize, bool)> {
+    let rest = source.get(pos..)?;
+    let after_name = strip_ascii_prefix_ignore_case(rest, "[[table")?;
+    if after_name.starts_with("]]") {
+        return Some((pos + "[[table]]".len(), false));
+    }
+    if !after_name
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        return None;
+    }
+    let bytes = after_name.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                    if i < bytes.len() && bytes[i] == b'"' {
+                        i += 1;
+                    }
+                }
+            }
+            b']' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b']' {
+                    return Some((pos + "[[table".len() + i + 2, true));
+                }
+                return None;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn wikidot_is_consecutive_opener_seam(
+    source: &str,
+    head_end: usize,
+    has_attrs: bool,
+) -> bool {
+    if has_attrs {
+        return false;
+    }
+    let bytes = source.as_bytes();
+    let mut i = head_end;
+    let mut had_hspace = false;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        had_hspace = true;
+        i += 1;
+    }
+    let mut had_nl = false;
+    if i < bytes.len() && bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+        had_nl = true;
+        i += 2;
+    } else if i < bytes.len() && bytes[i] == b'\n' {
+        had_nl = true;
+        i += 1;
+    }
+    if had_nl {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+            i += 1;
+        }
+    }
+    let Some((_, inner_has_attrs)) = wikidot_scan_table_opener(source, i) else {
+        return false;
+    };
+    !inner_has_attrs || had_nl || !had_hspace
+}
+
+fn wikidot_consecutive_opener_run_last_start(
+    source: &str,
+    run_start: usize,
+) -> Option<usize> {
+    let (head_end, has_attrs) = wikidot_scan_table_opener(source, run_start)?;
+    if !wikidot_is_consecutive_opener_seam(source, head_end, has_attrs) {
+        return None;
+    }
+    let bytes = source.as_bytes();
+    let mut cur_end = head_end;
+    let mut last_start = run_start;
+    loop {
+        let mut next = cur_end;
+        while next < bytes.len() && matches!(bytes[next], b' ' | b'\t' | b'\n' | b'\r') {
+            next += 1;
+        }
+        let Some((next_end, _)) = wikidot_scan_table_opener(source, next) else {
+            break;
+        };
+        last_start = next;
+        cur_end = next_end;
+    }
+    (last_start > run_start).then_some(last_start)
+}
+
+fn wikidot_plain_opener_run_role(source: &str, opener_start: usize) -> Option<bool> {
+    let mut earliest_plain_start = None;
+    let mut cursor = opener_start;
+    if let Some((head_end, has_attrs)) = wikidot_scan_table_opener(source, opener_start)
+        && wikidot_is_consecutive_opener_seam(source, head_end, has_attrs)
+    {
+        earliest_plain_start = Some(opener_start);
+    }
+    let bytes = source.as_bytes();
+    loop {
+        let mut prev_end = cursor;
+        while prev_end > 0 && matches!(bytes[prev_end - 1], b' ' | b'\t' | b'\n' | b'\r')
+        {
+            prev_end -= 1;
+        }
+        if prev_end < 2 || &bytes[prev_end - 2..prev_end] != b"]]" {
+            break;
+        }
+        let Some(prev_open) = rfind_ascii_ignore_case(&source[..prev_end], "[[table")
+        else {
+            break;
+        };
+        let Some((scanned_end, prev_has_attrs)) =
+            wikidot_scan_table_opener(source, prev_open)
+        else {
+            break;
+        };
+        if scanned_end != prev_end {
+            break;
+        }
+        if !prev_has_attrs
+            && wikidot_is_consecutive_opener_seam(source, scanned_end, false)
+        {
+            earliest_plain_start = Some(prev_open);
+        }
+        cursor = prev_open;
+    }
+    let run_start = earliest_plain_start?;
+    let last_start = wikidot_consecutive_opener_run_last_start(source, run_start)?;
+    if opener_start < last_start {
+        Some(false)
+    } else if opener_start == last_start {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn wikidot_attributed_table_has_leading_attributed_opener(
+    source: &str,
+    opener_start: usize,
+) -> bool {
+    let Some((head_end, true)) = wikidot_scan_table_opener(source, opener_start) else {
+        return false;
+    };
+    let rest = source[head_end..].trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let inner_pos = source.len() - rest.len();
+    matches!(
+        wikidot_scan_table_opener(source, inner_pos),
+        Some((_, true))
+    )
+}
+
 fn wikidot_remaining_table_closers(source: &str, start: usize, needed: usize) -> bool {
     let mut rest = &source[start..];
     let mut count = 0usize;
@@ -3113,17 +3319,35 @@ fn parse_table<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    let legacy_plain_run_role = parser
+        .settings()
+        .layout
+        .legacy()
+        .then(|| wikidot_plain_opener_run_role(parser.full_text().inner(), opener_start))
+        .flatten();
+    if legacy_plain_run_role == Some(false) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let legacy_active_table = parser.settings().layout.legacy()
+        && ACTIVE_ROW_SPANS.with(|frames| !frames.borrow().is_empty());
     if parser.settings().layout.legacy()
         && parser.wikidot_in_literal_table_range(opener_start)
+        && legacy_plain_run_role != Some(true)
         && !wikidot_attributed_table_has_multiple_leading_plain_openers(
             parser.full_text().inner(),
             opener_start,
             name.len(),
         )
+        && !wikidot_attributed_table_has_leading_attributed_opener(
+            parser.full_text().inner(),
+            opener_start,
+        )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()
+        && legacy_active_table
+        && legacy_plain_run_role != Some(true)
         && parser.wikidot_demoted_table_lead_at(opener_start)
     {
         parser.get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)?;
@@ -8709,6 +8933,60 @@ stray[[/table]]
                 "[[table]]\n[[row]]\n[[cell]]\n[[a_ href=\"https://example.com/1\"]]a1[[/a]]\n||p1||p2||\n[[a_ href=\"https://example.com/2\"]]a2[[/a]]\n[[/cell]]\n[[/row]]\n[[/table]]"
             ),
             "<table>\n<tr>\n<td><a href=\"https://example.com/1\">a1</a>||p1||p2||<a href=\"https://example.com/2\">a2</a></td>\n</tr>\n</table>"
+        );
+    }
+
+    #[test]
+    fn wikidot_consecutive_table_opener_seams_and_scored_anchor_cell_guard() {
+        // Plain outer + attributed inner (glued, single-LF, triple, unclosed, in div).
+        assert_eq!(
+            render(
+                "[[table]][[table class=\"t\"]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]]"
+            ),
+            "<p>[[table]]</p><table class=\"t\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>"
+        );
+        assert_eq!(
+            render(
+                "[[table]]\n[[table class=\"t\"]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]][[/table]]"
+            ),
+            "<p>[[table]]</p><table class=\"t\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>"
+        );
+        assert_eq!(
+            render(
+                "[[table]][[table class=\"a\"]][[table class=\"b\"]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]][[/table]]"
+            ),
+            "<p>[[table]][[table class=&quot;a&quot;]]</p><table class=\"b\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]][[/table]]</p>"
+        );
+        assert_eq!(
+            render(
+                "[[table]][[table]]\n\n[[table class=\"t\"]][[row]][[cell]]x[[/cell]][[/row]][[/table]]"
+            ),
+            "<p>[[table]][[table]]</p><table class=\"t\">\n<tr>\n<td>x</td>\n</tr>\n</table>"
+        );
+        // Attributed outer + attributed inner (glued, space, single-LF).
+        for src in [
+            "[[table class=\"a\"]][[table class=\"b\"]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]]",
+            "[[table class=\"a\"]] [[table class=\"b\"]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]]",
+            "[[table class=\"a\"]]\n[[table class=\"b\"]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]][[/table]]",
+        ] {
+            assert_eq!(
+                render(src),
+                "<table class=\"a\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>",
+                "case: {src}"
+            );
+        }
+        // Negative controls stay literal.
+        assert!(render("[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]").starts_with("<p>[[table]]"));
+        assert!(render("[[table class=\"a\"]][[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]]").starts_with("<p>[[table class=&quot;a&quot;]]"));
+        assert!(render("[[table]]\n\n[[table class=\"t\"]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]][[/table]]").starts_with("<p>[[table]]</p>"));
+        // Scored anchor joining cell closer onto native list / deflist breaks table.
+        assert!(
+            render("[[table]]\n[[row]]\n[[cell]]\n* li1\n* li2\n[[a_ href=\"https://example.com\"]]lk[[/a]]\n[[/cell]]\n[[/row]]\n[[/table]]")
+                .contains("<li>li2<a href=\"https://example.com\">lk</a>[[/cell]]</li>")
+        );
+        assert!(
+            render("[[table]]\n[[row]]\n[[cell]]\n: t1 : d1\n[[a_ href=\"https://example.com\"]]lk[[/a]]\n[[/cell]]\n[[/row]]\n[[/table]]")
+                .contains("<dd>d1<a href=\"https://example.com\">lk</a>[[/cell]]</dd>")
         );
     }
 }

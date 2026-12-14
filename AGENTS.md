@@ -21,6 +21,7 @@ Develop and open PRs on `Rokurolize/ftml` (`gh pr create --repo Rokurolize/ftml`
 - **Tests & pins:** Check existing tests/helpers first and add positive/negative regressions. Pin live-confirmed behavior once as a corpus fixture (no duplicate per-shape Rust test) and check existing pins/captures before probing live. Revert unrelated `FTML_UPDATE_TESTS=1` (`rel="noopener"`) rewrites before committing.
 - **Structure & state:** Prefer simple local invariants, split overgrown modules, use RAII scope guards when mutating parser state so early `?`/`Err` returns never leak state, and clean up temporary branches, worktrees, and build artifacts.
 - **Cargo targets:** Use canonical `target/` (`[profile.dev]` sets `debug = false`; `--profile debugging` for full symbols) and `CARGO_INCREMENTAL=0` for one-shot CI (`scripts/check_cargo_target_policy.py`, `docs/development/cargo-target-policy.md`).
+- **Worktrees & shared caches:** Create isolated slots with `scripts/worktree_slot.sh create <slot> <branch>`, run `eval "$(scripts/worktree_slot.sh env <slot>)"` (keeps canonical in-worktree `target/` while sharing compiled dependencies via `RUSTC_WRAPPER=sccache` against host `sccache.service` — never copy `target/` across worktrees), iterate locally with `./scripts/fast_check.sh --quick`, and remove finished slots with `scripts/worktree_slot.sh clean <slot>`.
 
 ## Style, comments, docs, and prose
 

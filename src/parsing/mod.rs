@@ -49,7 +49,10 @@ mod unmatched_close_scan;
 mod wikidot_block_shapes;
 mod wikidot_collapsible_placement;
 mod wikidot_iftags;
+mod wikidot_scan;
+mod wikidot_scored;
 mod wikidot_text;
+mod wikidot_visibility;
 
 mod prelude {
     pub use crate::parsing::{

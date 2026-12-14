@@ -3324,6 +3324,23 @@ fn wikidot_div_preserves_spaced_empty_inline_paragraph(raw_body: &str) -> bool {
 }
 
 #[inline(never)]
+fn wikidot_is_control_only_empty_paragraph(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Paragraph {
+        return false;
+    }
+    let attrs = container.attributes().get();
+    attrs.len() == 1
+        && attrs.contains_key(crate::tree::WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER)
+        && container
+            .elements()
+            .iter()
+            .all(wikidot_element_has_no_visible_output)
+}
+
+#[inline(never)]
 fn wikidot_element_has_no_visible_output(element: &Element<'_>) -> bool {
     match element {
         Element::Text(text) => text
@@ -3533,6 +3550,23 @@ where
                 p_attrs,
             ))];
         }
+    }
+    if parser.settings().layout.legacy()
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && attributes.get().is_empty()
+        && !elements.is_empty()
+        && elements.iter().all(wikidot_is_control_only_empty_paragraph)
+        && parser
+            .full_text()
+            .inner()
+            .get(body_start_byte..closer_byte)
+            .is_some_and(|raw_body| {
+                !wikidot_div_preserves_spaced_empty_inline_paragraph(raw_body)
+            })
+    {
+        elements.clear();
     }
     let scored_div_trailing_native_ltype = if parser.settings().layout.legacy()
         && flag_score
@@ -7003,5 +7037,23 @@ W9-COMBO hidden text
 
         let scored = render_wikidot(": a : b\\\n[[div_]]\n* x\n[[/div]]");
         assert!(scored.contains("<div>"));
+    }
+
+    #[test]
+    fn wikidot_unattributed_div_prunes_empty_raw_pair_paragraph() {
+        assert_eq!(render_wikidot("[[div]]\n@@@@ @@@@\n[[/div]]"), "");
+        assert_eq!(render_wikidot("[[div_]]\n@@@@ @@@@\n[[/div]]"), "");
+        assert_eq!(
+            render_wikidot("[[div]]\n[[div]]\n@@@@ @@@@\n[[/div]]\n[[/div]]"),
+            ""
+        );
+        assert_eq!(
+            render_wikidot("[[div class=\"x\"]]\n@@@@ @@@@\n[[/div]]"),
+            "<div class=\"x\"><p></p></div>"
+        );
+        assert_eq!(
+            render_wikidot("[[div]]\n@@@@\n@@@@\n[[/div]]"),
+            "<div><p><br /></p></div>"
+        );
     }
 }

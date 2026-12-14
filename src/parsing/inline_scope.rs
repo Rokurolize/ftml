@@ -296,6 +296,8 @@ struct ActiveScopes<'t> {
     nested_scored_anchor_closers: usize,
     nested_scored_span_closers: usize,
     nested_scored_inner_anchor_closers: usize,
+    nested_unscored_anchor_closers: usize,
+    istack_unlinked_unscored_anchor_closers: usize,
     nested_scored_anchor_crossed_block: bool,
     killed_scored_anchor_closers: usize,
     in_blockquote_children: bool,
@@ -478,13 +480,17 @@ impl<'t> ActiveScopes<'t> {
         for position in self.active_positions() {
             let scope = &self.scopes[position];
             let tag = scope.wrapper.tag();
-            let keep = scope.kind == ScopeKind::Anchor
-                || (!seen.contains(&tag)
-                    && self.istack.iter().any(|entry| entry.tag() == tag));
+            let keep = !seen.contains(&tag)
+                && self.istack.iter().any(|entry| entry.tag() == tag);
             if keep {
                 seen.push(tag);
             } else {
+                let unlinked_unscored_anchor =
+                    scope.kind == ScopeKind::Anchor && !scope.scored;
                 self.unlink(position);
+                if unlinked_unscored_anchor {
+                    self.istack_unlinked_unscored_anchor_closers += 1;
+                }
             }
         }
     }
@@ -5798,7 +5804,8 @@ fn lower_root_sequence<'t>(
                             | Element::ClearFloat(_)
                             | Element::Module(_)
                             | Element::Style(_)
-                    ) || element.is_content_separator()
+                    ) || is_wikidot_clear_float_div(element)
+                        || element.is_content_separator()
                 });
             let follows_table = matches!(
                 output.last(),
@@ -8627,13 +8634,23 @@ fn lower_sequence<'t>(
                     true,
                 ) {
                     flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+                    if scored && active.istack_unlinked_unscored_anchor_closers > 0 {
+                        active.nested_scored_inner_anchor_closers +=
+                            active.istack_unlinked_unscored_anchor_closers;
+                        active.istack_unlinked_unscored_anchor_closers = 0;
+                    } else if !scored {
+                        active.istack_unlinked_unscored_anchor_closers = 0;
+                    }
                 } else {
                     if closed_scored_anchor {
                         active.nested_scored_anchor_closers += 1;
                     }
                     if scored {
-                        active.nested_scored_inner_anchor_closers += 1;
+                        active.nested_scored_inner_anchor_closers +=
+                            1 + active.nested_unscored_anchor_closers;
+                        active.nested_unscored_anchor_closers = 0;
                     } else {
+                        active.nested_unscored_anchor_closers += 1;
                         active.nested_scored_inner_anchor_closers = 0;
                     }
                 }
@@ -8903,6 +8920,13 @@ fn lower_sequence<'t>(
                         effects.scored_span_closed_at_start |= closed_at_start;
                         *trim_next_break = true;
                     }
+                } else if resolved.is_none()
+                    && active.istack_unlinked_unscored_anchor_closers > 0
+                {
+                    active.istack_unlinked_unscored_anchor_closers -= 1;
+                } else if resolved.is_none() && active.nested_unscored_anchor_closers > 0
+                {
+                    active.nested_unscored_anchor_closers -= 1;
                 }
                 if scored || outer_scored_block_close {
                     effects.scored_span_closed = true;
@@ -9585,6 +9609,28 @@ fn lower_sequence<'t>(
                                 active.kill_from(position);
                             }
                         }
+                    } else if let Element::Table(table) = &element
+                        && active.enclosing_block_depth > 0
+                        && let Some(position) = active.anchor_position()
+                        && !active.scope_is_scored(position)
+                    {
+                        let has_scored_anchor = table.rows.iter().any(|row| {
+                            row.cells.iter().any(|cell| {
+                                cell.elements.iter().any(|el| {
+                                    matches!(
+                                        el,
+                                        Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                                            if attrs.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+                                    )
+                                })
+                            })
+                        });
+                        output.extend(active.nested_empty_copies());
+                        active.pop_istack_through_anchor();
+                        active.kill_from(position);
+                        if has_scored_anchor {
+                            active.nested_scored_inner_anchor_closers += 1;
+                        }
                     }
                 } else if is_paragraph && segment {
                     if !matches!(output.last(), Some(Element::Table(_))) {
@@ -9895,7 +9941,19 @@ fn lower_sequence<'t>(
             }
             flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             saw_block = true;
-            if !is_vanished_empty_div(&element) {
+            if let Element::ClearFloat(clear_float) = element
+                && active
+                    .anchor_position()
+                    .is_some_and(|position| !active.scope_is_scored(position))
+            {
+                let mut attrs = AttributeMap::new();
+                attrs.insert("style", Cow::Borrowed(clear_float.wd_html_style()));
+                output.push(Element::Container(Container::new(
+                    ContainerType::Div,
+                    active.nested_empty_copies(),
+                    attrs,
+                )));
+            } else if !is_vanished_empty_div(&element) {
                 output.push(element);
             }
             last_run_outer_scope.reset();
@@ -9997,6 +10055,13 @@ fn inline_scope_parts<'t>(
             ScopeWrapper::Color {
                 color: color.clone(),
                 background: *background,
+            },
+        )),
+        Element::Raw(_) | Element::AngleRaw(_) => Some((
+            InlineTag::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes: AttributeMap::new(),
             },
         )),
         _ => None,
@@ -11373,6 +11438,23 @@ fn end_anchor_at_explicit_list<'t>(
     // those open across the list.
     active.pop_istack_through_anchor();
     active.kill_from(position);
+}
+
+/// Whether this element is a Wikidot clear-float div container.
+fn is_wikidot_clear_float_div(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::Container(container)
+            if container.ctype() == ContainerType::Div
+                && container.attributes().get().get("style").is_some_and(|style| {
+                    matches!(
+                        style.as_ref(),
+                        "clear:left; height: 0px; font-size: 1px"
+                            | "clear:right; height: 0px; font-size: 1px"
+                            | "clear:both; height: 0px; font-size: 1px"
+                    )
+                })
+    )
 }
 
 /// Whether this element is a Wikidot heading container.
@@ -18647,6 +18729,32 @@ para",
                 "[[ol]][[li]]a[[/li]][[li]][[size 115%]]big[[/size]][[/li]][[/ol]]\n\n[[[start|Home]]] tail"
             ),
             "<ol>\n<li>a</li>\n<li><span style=\"font-size:115%;\">big</span></li>\n</ol><br />\n<a href=\"/start\">Home</a> tail",
+        );
+    }
+
+    #[test]
+    fn wikidot_anchor_scope_raw_istack_nested_table_and_clear_float() {
+        assert_eq!(
+            render_wikidot(
+                "[[span class=\"w0\"]]\n[[a href=\"#a1\"]]\n# @@**raw**@@\n# [[a_ href=\"#k\"]]sa[[/a]] x\n[[/a]]\n[[/span]]"
+            ),
+            "<p><span class=\"w0\"><br />\n<a href=\"#a1\"></a></span></p><ol>\n<li><span class=\"w0\"><a href=\"#a1\"><span style=\"white-space: pre-wrap;\">**raw**</span></a></span></li>\n<li><span class=\"w0\"><a href=\"#k\">sa</a> x</span></li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[a href=\"#a0\"]]\n[[div class=\"d1\"]]\n|| [[a_ href=\"#k\"]]sa[[/a]] || b ||\n[[/div]]\n[[/a]]"
+            ),
+            "<p><a href=\"#a0\"></a></p><div class=\"d1\"><a href=\"#a0\"></a><table class=\"wiki-content-table\">\n<tr>\n<td><a href=\"#k\">sa</a></td>\n<td>b</td>\n</tr>\n</table></div>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[span class=\"w0\"]]\n[[a href=\"#a1\"]]\n# item1\n# [[a href=\"#k1\"]]k1 [[a_ href=\"#k2\"]]k2[[/a]][[/a]] tail\n[[/a]]\n[[/span]]"
+            ),
+            "<p><span class=\"w0\"><br />\n<a href=\"#a1\"></a></span></p><ol>\n<li><span class=\"w0\"><a href=\"#a1\">item1</a></span></li>\n<li><span class=\"w0\"><a href=\"#a1\"></a><a href=\"#k1\">k1</a> <a href=\"#k2\">k2</a> tail</span></li>\n</ol>",
+        );
+        assert_eq!(
+            render_wikidot("* li1 [[a href=\"#a1\"]]\n----\n~~~~\n[[/a]]"),
+            "<ul>\n<li>li1 <a href=\"#a1\"></a></li>\n</ul><hr><div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"#a1\"></a></div><p><a href=\"#a1\"></a></p>",
         );
     }
 }

@@ -1653,12 +1653,56 @@ pub(super) fn wikidot_innermost_anchor_before_is_scored(
     depth_stack.last().copied().unwrap_or(false)
 }
 
-fn wikidot_list_suppressed_by_scored_anchor_close(source: &str, start: usize) -> bool {
-    if !wikidot_innermost_anchor_before_is_scored(source, start) {
-        return false;
+#[inline(never)]
+fn wikidot_first_nested_anchor_chain_is_scored(slice: &str) -> bool {
+    let lower = slice.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut cursor = 0usize;
+    let mut depth = 0usize;
+    let mut started = false;
+    let mut last_opened_scored = false;
+    while let Some(rel) = lower.get(cursor..).and_then(|rest| rest.find("[[")) {
+        let start = cursor + rel;
+        let rest = &lower[start + 2..];
+        if let Some(after_slash) = rest.strip_prefix('/') {
+            if let Some(close_rel) = after_slash.find("]]") {
+                let name = after_slash[..close_rel].trim();
+                if (name == "a" || name == "anchor") && depth > 0 {
+                    depth -= 1;
+                    if depth == 0 && started {
+                        return last_opened_scored;
+                    }
+                }
+                cursor = start + 3 + close_rel + 2;
+                continue;
+            }
+        } else if rest.starts_with('a') {
+            let after_a = start + 3;
+            let scored = bytes.get(after_a) == Some(&b'_');
+            let after_flag = if scored { after_a + 1 } else { after_a };
+            let valid_head = bytes.get(after_flag..after_flag + 2)
+                == Some(b"]]".as_slice())
+                || bytes
+                    .get(after_flag)
+                    .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+            if valid_head && let Some(end_rel) = lower[after_flag..].find("]]") {
+                started = true;
+                depth += 1;
+                last_opened_scored = scored;
+                cursor = after_flag + end_rel + 2;
+                continue;
+            }
+        }
+        cursor = start + 2;
     }
+    false
+}
+
+fn wikidot_list_suppressed_by_scored_anchor_close(source: &str, start: usize) -> bool {
+    let outer_scored = wikidot_innermost_anchor_before_is_scored(source, start);
     let mut cursor = start;
     let mut saw_item = false;
+    let mut last_item_line = "";
     while cursor < source.len() {
         let rest = &source[cursor..];
         let line_end = rest.find('\n').map_or(source.len(), |rel| cursor + rel);
@@ -1675,6 +1719,7 @@ fn wikidot_list_suppressed_by_scored_anchor_close(source: &str, start: usize) ->
                 .is_some_and(|b| matches!(b, b' ' | b'\t'))
         {
             saw_item = true;
+            last_item_line = line;
             cursor = if line_end < source.len() {
                 line_end + 1
             } else {
@@ -1685,6 +1730,9 @@ fn wikidot_list_suppressed_by_scored_anchor_close(source: &str, start: usize) ->
         break;
     }
     if !saw_item {
+        return false;
+    }
+    if !outer_scored && !wikidot_first_nested_anchor_chain_is_scored(last_item_line) {
         return false;
     }
     let tail = source[cursor..].trim_start_matches([' ', '\t']);
@@ -4068,6 +4116,23 @@ mod tests {
                 "[[a href=\"#a0\"]]\n* [[a href=\"#u\"]]ua[[/a]] [[a_ href=\"#k\"]]sa[[/a]]\n[[div]]\nd\n[[/div]]\n[[/a]]"
             ),
             "<p><a href=\"#a0\"></a></p><ul>\n<li><a href=\"#a0\"></a><a href=\"#a0\"></a><a href=\"#u\">ua</a> <a href=\"#k\">sa</a></li>\n</ul><p>d</p><br />\n",
+        );
+        // Unscored outer anchor wrapping [[code]] + list item whose first nested
+        // anchor chain ends in scored [[a_]] before EOF [[/a]] keeps `# ` literal.
+        let rc326_15 = render(
+            "[[a href=\"#a0\"]]\n[[code]]\nx = 1\n[[/code]]\n# [[a_ href=\"#k\"]]sa[[/a]]\n[[/a]]",
+        );
+        assert!(
+            !rc326_15.contains("<ol>") && rc326_15.contains("<br />\n# "),
+            "expected literal `# ` after code inside outer anchor, got: {rc326_15}"
+        );
+        // Negative control: first nested anchor chain is unscored (sibling [[a_]] follows).
+        let sibling_after_code = render(
+            "[[a href=\"#a0\"]]\n[[code]]\nx = 1\n[[/code]]\n# [[a href=\"#u\"]]ua[[/a]] [[a_ href=\"#k\"]]sa[[/a]]\n[[/a]]",
+        );
+        assert!(
+            sibling_after_code.contains("<ol>\n<li>"),
+            "expected `<ol><li>` when first nested anchor is unscored, got: {sibling_after_code}"
         );
     }
 }

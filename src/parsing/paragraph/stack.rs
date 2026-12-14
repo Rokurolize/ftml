@@ -1445,14 +1445,141 @@ impl<'t> ParagraphStack<'t> {
                 Element::Text(text) if text == " " => saw_space = true,
                 Element::Delayed(delayed) if delayed.is_suppression_seam() => {}
                 _ => {
-                    return saw_space
-                        && Self::wikidot_run_ends_with_scored_alias(
-                            &self.current[..=index],
-                        );
+                    if !saw_space {
+                        return false;
+                    }
+                    if Self::wikidot_run_ends_with_scored_alias(&self.current[..=index]) {
+                        return true;
+                    }
+                    return Self::wikidot_unmatched_close_has_scored_open_in_finished(
+                        &self.current[..=index],
+                        &self.finished,
+                    );
                 }
             }
         }
         false
+    }
+
+    fn wikidot_unmatched_close_has_scored_open_in_finished(
+        current: &[Element<'_>],
+        finished: &[Element<'_>],
+    ) -> bool {
+        let mut rest = current;
+        while let Some((last, head)) = rest.split_last() {
+            let skip = match last {
+                Element::LineBreak | Element::LineBreaks(_) => true,
+                Element::Delayed(delayed) => delayed.is_suppression_seam(),
+                _ => false,
+            };
+            if !skip {
+                break;
+            }
+            rest = head;
+        }
+        let scored_kind = match rest.last() {
+            Some(Element::Partial(PartialElement::InlineSpanClose(_))) => 0u8,
+            Some(Element::Partial(PartialElement::InlineAnchorClose(_))) => 1u8,
+            _ => return false,
+        };
+        let mut depth = 0usize;
+        for element in rest.iter().rev() {
+            match element {
+                Element::Partial(PartialElement::InlineSpanClose(_))
+                    if scored_kind == 0 =>
+                {
+                    depth += 1;
+                }
+                Element::Partial(PartialElement::InlineAnchorClose(_))
+                    if scored_kind == 1 =>
+                {
+                    depth += 1;
+                }
+                Element::Partial(PartialElement::InlineSpanOpen(..))
+                    if scored_kind == 0 =>
+                {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                Element::Partial(PartialElement::InlineAnchorOpen(..))
+                    if scored_kind == 1 =>
+                {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if depth == 0 {
+            return false;
+        }
+        fn find_scored_open_in_elements(
+            elements: &[Element<'_>],
+            scored_kind: u8,
+            depth: &mut usize,
+        ) -> Option<bool> {
+            for element in elements.iter().rev() {
+                match element {
+                    Element::Partial(PartialElement::InlineSpanClose(_))
+                        if scored_kind == 0 =>
+                    {
+                        *depth += 1;
+                    }
+                    Element::Partial(PartialElement::InlineAnchorClose(_))
+                        if scored_kind == 1 =>
+                    {
+                        *depth += 1;
+                    }
+                    Element::Partial(PartialElement::InlineSpanOpen(attributes, ..))
+                        if scored_kind == 0 =>
+                    {
+                        if *depth > 0 {
+                            *depth -= 1;
+                            if *depth == 0 {
+                                return Some(
+                                    attributes.get().contains_key("data-ftml-score-span"),
+                                );
+                            }
+                        }
+                    }
+                    Element::Partial(PartialElement::InlineAnchorOpen(
+                        attributes,
+                        ..,
+                    )) if scored_kind == 1 => {
+                        if *depth > 0 {
+                            *depth -= 1;
+                            if *depth == 0 {
+                                return Some(attributes.get().contains_key(
+                                    crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                                ));
+                            }
+                        }
+                    }
+                    Element::Container(container) => {
+                        if let Some(found) = find_scored_open_in_elements(
+                            container.elements(),
+                            scored_kind,
+                            depth,
+                        ) {
+                            return Some(found);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        find_scored_open_in_elements(finished, scored_kind, &mut depth).unwrap_or(false)
     }
 
     fn wikidot_element_is_content(element: &Element<'_>) -> bool {

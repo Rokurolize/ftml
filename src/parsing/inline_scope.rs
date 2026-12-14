@@ -5807,14 +5807,18 @@ fn lower_root_sequence<'t>(
                     ) || is_wikidot_clear_float_div(element)
                         || element.is_content_separator()
                 });
-            let follows_table = matches!(
-                output.last(),
-                Some(
-                    Element::Table(_)
-                        | Element::BibliographyBlock { .. }
-                        | Element::List { .. }
-                )
-            );
+            let follows_table =
+                matches!(
+                    output.last(),
+                    Some(
+                        Element::Table(_)
+                            | Element::BibliographyBlock { .. }
+                            | Element::List { .. }
+                    )
+                ) || (matches!(output.last(), Some(Element::DefinitionList(_)))
+                    && active
+                        .anchor_position()
+                        .is_some_and(|position| !active.scope_is_scored(position)));
             if (empty_footnote_tail_bare || label_break || tail_lead)
                 && !output.is_empty()
                 && paragraph_group.is_none()
@@ -10499,12 +10503,14 @@ fn drop_empty_inline_scopes(elements: &mut Vec<Element>) {
                             .get()
                             .contains_key(WIKIDOT_WS_MONO_VANISH_MARKER)
             );
+            let before_clear_float =
+                matches!(elements.get(index + 1), Some(Element::ClearFloat(_)));
             let forward_deletes = (dropped_color || dropped_empty_mono)
                 && vanished_scope_deletes_preceding_run(elements, index);
             elements.remove(index);
-            if (dropped_color || dropped_empty_mono) && index > 0 {
+            if (dropped_color || dropped_empty_mono || before_clear_float) && index > 0 {
                 let preceding_is_text = matches!(&elements[index - 1], Element::Text(_));
-                if !preceding_is_text || forward_deletes {
+                if !preceding_is_text || forward_deletes || before_clear_float {
                     strip_vanish_run_tail(&mut elements[index - 1]);
                     if matches!(
                         &elements[index - 1],
@@ -13062,6 +13068,10 @@ fn lower_children<'t>(
             active.nested_scored_anchor_closers += opened_inner_scored_anchor;
             if opened_inner_anchor && !scope_crosses_heading {
                 let wrapper = active.push_heading_wrapper();
+                if opened_inner_scored_anchor == 0 {
+                    active.scopes[wrapper].lifecycle.ever_materialized = true;
+                    active.pend_all();
+                }
                 active.ensure_scope_in_istack(wrapper);
                 active.heading.wrapper = Some(wrapper);
             }
@@ -18755,6 +18765,32 @@ para",
         assert_eq!(
             render_wikidot("* li1 [[a href=\"#a1\"]]\n----\n~~~~\n[[/a]]"),
             "<ul>\n<li>li1 <a href=\"#a1\"></a></li>\n</ul><hr><div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"#a1\"></a></div><p><a href=\"#a1\"></a></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_heading_deflist_crossed_inline_and_clear_float_trailing_space() {
+        assert_eq!(
+            render_wikidot("+* Head 1\\\n[[span_]]\nplain\n[[/span]] \n\n+* Head 2"),
+            "<h1><span>Head 1</span></h1><p>plain</p><h1><span>Head 2</span></h1>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "+* Head A\\\n[[a href=\"https://example.com\"]]\nbody\n[[/a]]"
+            ),
+            "<h1><span>Head A<a href=\"https://example.com\"></a></span></h1><p><span>body<br /></span></p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                ": t1 : d1 [[span_ class=\"s1\"]]y1[[/span]]\n[[a href=\"#w1\"]]\nbody\n[[/a]]"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>d1 <span class=\"s1\">y1</span><a href=\"#w1\"></a></dd>\n</dl>\n<p><a href=\"#w1\">body<br /></a></p>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "* li1 [[a_ href=\"#a1\"]]\n----\n~~~~\n[[/a]]\n: t1 : d1 [[span_ class=\"s1\"]]\n~~~~<\n----\n[[/span]]"
+            ),
+            "<ul>\n<li>li1 <a href=\"#a1\"></a><hr></li>\n</ul><div style=\"clear:both; height: 0px; font-size: 1px\"></div>: t1 : d1<div style=\"clear:left; height: 0px; font-size: 1px\"></div><hr>",
         );
     }
 }

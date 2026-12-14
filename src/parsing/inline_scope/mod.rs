@@ -21,7 +21,8 @@ use crate::tree::{
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER, WIKIDOT_WS_MONO_VANISH_MARKER,
-    WikidotBlockCloseKind, WikidotBlockShell, WikidotFrameLink, WikidotTrailingRawShape,
+    WikidotBlockCloseKind, WikidotBlockShell, WikidotFrameLink, WikidotInternalFlags,
+    WikidotTrailingRawShape,
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -6278,12 +6279,7 @@ fn lower_sequence<'t>(
                             ctype: ContainerType::Span,
                             attributes,
                         } if attributes.get().contains_key("id") => {
-                            let mut attributes = attributes.clone();
-                            attributes.insert(
-                                WIKIDOT_RETAIN_EMPTY_SPAN_MARKER,
-                                Cow::Borrowed(""),
-                            );
-                            Some(attributes)
+                            Some(attributes.clone())
                         }
                         _ => None,
                     }
@@ -6412,11 +6408,10 @@ fn lower_sequence<'t>(
             }
             preserve_space_before_footnote |= preserve_empty_owner_space;
             if let Some(attributes) = empty_id_attributes {
-                run.push(Element::Container(Container::new(
-                    ContainerType::Span,
-                    Vec::new(),
-                    attributes,
-                )));
+                let mut container =
+                    Container::new(ContainerType::Span, Vec::new(), attributes);
+                container.set_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
+                run.push(Element::Container(container));
                 flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
             }
             continue;
@@ -8234,9 +8229,7 @@ fn empty_inline_scope_vanishes(element: &Element<'_>) -> bool {
                 && !(container.ctype() == ContainerType::Span
                     && (container.attributes().get().contains_key("id")
                         || container
-                            .attributes()
-                            .get()
-                            .contains_key(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER)))
+                            .has_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN)))
                 && !container
                     .attributes()
                     .get()
@@ -8255,14 +8248,13 @@ fn wikidot_class_style_only_retain_span(element: &Element<'_>) -> bool {
         return false;
     }
     let attributes = container.attributes().get();
-    attributes.contains_key(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER)
+    container.has_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN)
         && attributes
             .keys()
             .any(|key| key.as_ref() == "class" || key.as_ref() == "style")
-        && attributes.keys().all(|key| {
-            matches!(key.as_ref(), "class" | "style")
-                || key.as_ref() == WIKIDOT_RETAIN_EMPTY_SPAN_MARKER
-        })
+        && attributes
+            .keys()
+            .all(|key| matches!(key.as_ref(), "class" | "style"))
 }
 
 fn wikidot_colon_definition_shell_before(
@@ -8578,9 +8570,7 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
             container
                 .attributes_mut()
                 .remove(WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER);
-            container
-                .attributes_mut()
-                .remove(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER);
+            container.clear_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
             container
                 .attributes_mut()
                 .remove(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER);
@@ -9560,9 +9550,7 @@ fn trim_trailing_space(elements: &mut Vec<Element<'_>>) {
             && !(container.ctype() == ContainerType::Span
                 && (container.attributes().get().contains_key("id")
                     || container
-                        .attributes()
-                        .get()
-                        .contains_key(WIKIDOT_RETAIN_EMPTY_SPAN_MARKER)))
+                        .has_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN)))
         {
             elements.pop();
             if was_empty_mono && let Some(previous) = elements.last_mut() {

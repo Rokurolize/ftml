@@ -129,7 +129,7 @@ pub(crate) mod inline_pairs;
 mod wikidot_state;
 use self::closer_scan::CloserScanCache;
 pub(crate) use self::wikidot_state::RowSuffixCut;
-use self::wikidot_state::WikidotState;
+use self::wikidot_state::{WikidotBoundaryState, WikidotState};
 
 pub(crate) const DEFAULT_MAX_RECURSION_DEPTH: usize = 100;
 pub(crate) const DEEP_MAX_RECURSION_DEPTH: usize = 1024;
@@ -426,11 +426,7 @@ pub(crate) struct RuleAttemptKey {
     depth: Option<usize>,
     accepts_partial: AcceptsPartial,
     accepts_partial_offset: Option<isize>,
-    in_footnote: bool,
-    in_note: bool,
-    in_color: bool,
-    has_footnote_block: bool,
-    start_of_line: bool,
+    boundary: WikidotBoundaryState,
     native_blockquote_depth: Option<usize>,
     quote_body: Option<QuoteBodyCursor>,
     inline_bodies: u64,
@@ -449,11 +445,7 @@ pub(crate) struct RuleAttemptSuccess<'t> {
     consumed: usize,
     accepts_partial: AcceptsPartial,
     accepts_partial_offset: Option<isize>,
-    in_footnote: bool,
-    in_note: bool,
-    in_color: bool,
-    has_footnote_block: bool,
-    start_of_line: bool,
+    boundary: WikidotBoundaryState,
     native_blockquote_depth: u32,
     quote_body_cursor: Option<QuoteBodyCursor>,
     wikidot: WikidotState,
@@ -797,11 +789,7 @@ pub struct Parser<'r, 't> {
 
     accepts_partial: AcceptsPartial,
     accepts_partial_depth: u16,
-    in_footnote: bool,
-    in_note: bool,
-    in_color: bool,
-    has_footnote_block: bool,
-    start_of_line: bool,
+    boundary: WikidotBoundaryState,
     native_blockquote_depth: u32,
     quote_body_cursor: Option<QuoteBodyCursor>,
     wikidot: WikidotState,
@@ -1187,11 +1175,7 @@ impl<'r, 't> Parser<'r, 't> {
             module_line_start_closer: false,
             accepts_partial: AcceptsPartial::None,
             accepts_partial_depth: 0,
-            in_footnote: false,
-            in_note: false,
-            in_color: false,
-            has_footnote_block: tokenization.footnote_block_consumed(),
-            start_of_line: true,
+            boundary: WikidotBoundaryState::new(tokenization.footnote_block_consumed()),
             native_blockquote_depth: NATIVE_BLOCKQUOTE_DEPTH_NONE,
             quote_body_cursor: None,
             wikidot: WikidotState::default(),
@@ -3076,37 +3060,37 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub fn in_note(&self) -> bool {
-        self.in_note
+        self.boundary.in_note
     }
 
     #[inline]
     pub fn set_note_flag(&mut self, value: bool) {
-        self.in_note = value;
+        self.boundary.in_note = value;
     }
 
     #[inline]
     pub fn in_color(&self) -> bool {
-        self.in_color
+        self.boundary.in_color
     }
 
     #[inline]
     pub fn set_color_flag(&mut self, value: bool) {
-        self.in_color = value;
+        self.boundary.in_color = value;
     }
 
     #[inline]
     pub fn in_footnote(&self) -> bool {
-        self.in_footnote
+        self.boundary.in_footnote
     }
 
     #[inline]
     pub fn has_footnote_block(&self) -> bool {
-        self.has_footnote_block
+        self.boundary.has_footnote_block
     }
 
     #[inline]
     pub fn start_of_line(&self) -> bool {
-        self.start_of_line
+        self.boundary.start_of_line
     }
 
     pub(crate) fn source_line_start_at(&self, byte: usize) -> usize {
@@ -4449,7 +4433,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn rule_attempt_context(&self) -> Option<RuleAttemptKey> {
         let mut key = self.rule_attempt_key("")?;
         key.remaining = 0;
-        key.start_of_line = false;
+        key.boundary = key.boundary.for_attempt_key();
         key.depth = Some(self.depth);
         Some(key)
     }
@@ -4472,11 +4456,7 @@ impl<'r, 't> Parser<'r, 't> {
             depth: None,
             accepts_partial: self.accepts_partial,
             accepts_partial_offset,
-            in_footnote: self.in_footnote,
-            in_note: self.in_note,
-            in_color: self.in_color,
-            has_footnote_block: self.has_footnote_block,
-            start_of_line: self.start_of_line,
+            boundary: self.boundary,
             native_blockquote_depth: self.native_blockquote_depth(),
             quote_body: self.quote_body_cursor,
             inline_bodies: self.inline_container_body_key(),
@@ -4722,11 +4702,7 @@ impl<'r, 't> Parser<'r, 't> {
             accepts_partial: sub_parser.accepts_partial,
             accepts_partial_offset: (sub_parser.accepts_partial_depth != 0)
                 .then(|| sub_parser.accepts_partial_depth as isize - self.depth as isize),
-            in_footnote: sub_parser.in_footnote,
-            in_note: sub_parser.in_note,
-            in_color: sub_parser.in_color,
-            has_footnote_block: sub_parser.has_footnote_block,
-            start_of_line: sub_parser.start_of_line,
+            boundary: sub_parser.boundary,
             native_blockquote_depth: sub_parser.native_blockquote_depth,
             quote_body_cursor: sub_parser.quote_body_cursor,
             wikidot: sub_parser.wikidot,
@@ -4777,11 +4753,7 @@ impl<'r, 't> Parser<'r, 't> {
         self.accepts_partial_depth = success.accepts_partial_offset.map_or(0, |offset| {
             u16::try_from((self.depth as isize + offset).max(0)).unwrap_or(u16::MAX)
         });
-        self.in_footnote = success.in_footnote;
-        self.in_note = success.in_note;
-        self.in_color = success.in_color;
-        self.has_footnote_block = success.has_footnote_block;
-        self.start_of_line = success.start_of_line;
+        self.boundary = success.boundary;
         self.native_blockquote_depth = success.native_blockquote_depth;
         self.quote_body_cursor = success.quote_body_cursor;
         self.wikidot.apply_cached_success(success.wikidot);
@@ -5282,7 +5254,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub(crate) fn mark_virtual_start_of_line(&mut self) {
-        self.start_of_line = true;
+        self.boundary.start_of_line = true;
     }
 
     /// Mark the current token as logically mid-line. Used where live Wikidot
@@ -5290,7 +5262,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// the line-leading rules must not fire on what follows.
     #[inline]
     pub(crate) fn clear_start_of_line(&mut self) {
-        self.start_of_line = false;
+        self.boundary.start_of_line = false;
     }
 
     #[inline]
@@ -5411,12 +5383,12 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[inline]
     pub fn set_footnote_flag(&mut self, value: bool) {
-        self.in_footnote = value;
+        self.boundary.in_footnote = value;
     }
 
     #[inline]
     pub fn set_footnote_block(&mut self) {
-        self.has_footnote_block = true;
+        self.boundary.has_footnote_block = true;
     }
 
     pub fn get_mutable_state(&self) -> ParserMutableState {
@@ -5426,7 +5398,7 @@ impl<'r, 't> Parser<'r, 't> {
             code_block_index: self.code_blocks.borrow().len(),
             table_of_contents_index: self.table_of_contents.borrow().entries.len(),
             bibliography_index: self.bibliographies.borrow().next_index(),
-            has_footnote_block: self.has_footnote_block,
+            has_footnote_block: self.boundary.has_footnote_block,
         }
     }
 
@@ -5452,7 +5424,7 @@ impl<'r, 't> Parser<'r, 't> {
         table_of_contents.raw.truncate(table_of_contents_index);
         let mut bibliographies = self.bibliographies.borrow_mut();
         bibliographies.truncate(bibliography_index);
-        self.has_footnote_block = has_footnote_block;
+        self.boundary.has_footnote_block = has_footnote_block;
     }
 
     pub(crate) fn snapshot_shared_registries(&self) -> SharedRegistries<'t> {
@@ -5769,11 +5741,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub fn update(&mut self, parser: &Parser<'r, 't>) {
         self.accepts_partial = parser.accepts_partial;
         self.accepts_partial_depth = parser.accepts_partial_depth;
-        self.in_footnote = parser.in_footnote;
-        self.in_note = parser.in_note;
-        self.in_color = parser.in_color;
-        self.has_footnote_block = parser.has_footnote_block;
-        self.start_of_line = parser.start_of_line;
+        self.boundary = parser.boundary;
         self.native_blockquote_depth = parser.native_blockquote_depth;
         self.quote_body_cursor = parser.quote_body_cursor;
         self.wikidot = parser.wikidot;
@@ -5792,7 +5760,7 @@ impl<'r, 't> Parser<'r, 't> {
         let previous = index
             .checked_sub(1)
             .map_or(self.current, |before| &self.remaining[before]);
-        self.start_of_line = token_starts_line(previous.token);
+        self.boundary.start_of_line = token_starts_line(previous.token);
         if let Some(cursor) = self.quote_body_cursor.as_mut()
             && std::iter::once(self.current)
                 .chain(&self.remaining[..index])
@@ -5809,7 +5777,7 @@ impl<'r, 't> Parser<'r, 't> {
     #[inline]
     pub fn step(&mut self) -> Result<&'r ExtractedToken<'t>, ParseError> {
         crate::work::record_work(1);
-        self.start_of_line = token_starts_line(self.current.token);
+        self.boundary.start_of_line = token_starts_line(self.current.token);
 
         if matches!(self.current.token, Token::LineBreak | Token::ParagraphBreak)
             && let Some(cursor) = self.quote_body_cursor.as_mut()
@@ -5995,7 +5963,7 @@ impl<'r, 't> Parser<'r, 't> {
             .checked_sub(2)
             .map(|index| &self.remaining[index])
             .unwrap_or(self.current);
-        self.start_of_line = token_starts_line(previous.token);
+        self.boundary.start_of_line = token_starts_line(previous.token);
         self.current = input_end;
         self.remaining = &self.remaining[self.remaining.len()..];
     }
@@ -6491,7 +6459,7 @@ fn parser_mutable_state_helpers_reset_and_remove_collections() {
     assert!(parser.remove_code_blocks().is_empty());
     assert!(parser.remove_table_of_contents().is_empty());
     assert!(parser.remove_bibliographies().is_empty());
-    assert!(!parser.has_footnote_block);
+    assert!(!parser.has_footnote_block());
 
     parser.push_footnote(vec![text!("after")]);
     assert_eq!(parser.footnote_count(), 1);

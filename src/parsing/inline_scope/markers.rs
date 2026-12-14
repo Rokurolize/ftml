@@ -3,8 +3,6 @@ use super::*;
 pub(crate) const WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE: &str =
     "data-ftml-score-span-own-line";
 
-pub(super) const WIKIDOT_RETAIN_EMPTY_SPAN_MARKER: &str = "data-ftml-retain-empty-span";
-
 pub(super) const WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER: &str =
     "data-ftml-preserve-trailing-space";
 

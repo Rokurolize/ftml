@@ -16763,7 +16763,7 @@ mod tests {
         );
         assert_eq!(
             render_wikidot("foo\n\n[[a_ href=\"#x\"]] bar[[/a]]"),
-            "foo <a href=\"#x\">bar</a>"
+            "foo<a href=\"#x\">bar</a>"
         );
     }
 

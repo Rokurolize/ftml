@@ -169,8 +169,9 @@ def bulk_wiki_violation(file_entry, removed_counts=None):
         remaining = Counter(removed_counts)
         net_added = []
         for line in added:
-            if remaining.get(line, 0) > 0:
-                remaining[line] -= 1
+            key = line.lstrip()
+            if remaining.get(key, 0) > 0:
+                remaining[key] -= 1
             else:
                 net_added.append(line)
         added = net_added
@@ -227,7 +228,7 @@ def instruction_reference_violations(files, root):
 
 def lint_change_set(rows, files, prose_inputs=(), root=Path.cwd()):
     violations = []
-    removed_counts = Counter(line for entry in files for line in entry.get("removed", ()))
+    removed_counts = Counter(line.lstrip() for entry in files for line in entry.get("removed", ()))
     for row in rows:
         violations.extend(documentation_violation(row))
     violations.extend(attribution_violations(rows))

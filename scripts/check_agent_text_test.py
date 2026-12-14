@@ -43,7 +43,7 @@ class AgentTextTest(unittest.TestCase):
 
     def test_relocated_bulk_wikidot_content_is_allowed(self):
         lines = ["[[div]]", "[[module ListPages]]", "[[include component:x]]", "[[span]]", "[[table]]", "[[tabview]]", "[[collapsible]]", "[[iftags]]", "x" * 21000]
-        removed = "\n".join(f"-{line}" for line in lines)
+        removed = "\n".join(f"-    {line}" for line in lines)
         added = "\n".join(f"+{line}" for line in lines)
         diff = (
             f"diff --git a/src/parsing/inline_scope.rs b/src/parsing/inline_scope.rs\n--- a/src/parsing/inline_scope.rs\n+++ /dev/null\n@@ -1,{len(lines)} +0,0 @@\n{removed}\n"

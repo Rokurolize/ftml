@@ -3293,6 +3293,41 @@ fn parse_list_block_impl<'r, 't>(
             parser.step()?;
             return ok!(false; element, errors);
         }
+        if wikidot
+            && flag_score
+            && !nested
+            && !parser.in_wikidot_simple_table_cell()
+            && parser.current().token == Token::ParagraphBreak
+            && let Some(next_tok) = parser.look_ahead(0)
+            && next_tok.token == Token::Colon
+            && let Some(after_break) =
+                parser.full_text().inner().get(next_tok.span.start..)
+            && {
+                let first_line = after_break.split('\n').next().unwrap_or("");
+                first_line.starts_with(':') && first_line.contains(" : ")
+            }
+        {
+            parser.step()?;
+            let mut output = vec![element, Element::Text(Cow::Borrowed("\n"))];
+            // Emit the leading `:` literally so `definition_list` does not
+            // form `<dl>` after a scored explicit list, then consume the rest
+            // of the line as inline text.
+            output.push(text!(":"));
+            parser.step()?;
+            while !matches!(
+                parser.current().token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            ) {
+                let before = parser.current().span.start;
+                let consumed = crate::parsing::consume::consume(parser)?;
+                errors.extend(consumed.errors);
+                output.extend(consumed.item);
+                if parser.current().span.start <= before {
+                    break;
+                }
+            }
+            return ok!(false; output, errors);
+        }
         maybe_stamp_post_list_blank_gap(parser, &mut element, list_end);
         if close_upper_in_cell_blank
             && let Some(trailing) = split_wikidot_upper_cell_blank_paragraph(&mut element)
@@ -6332,7 +6367,7 @@ fn wikidot_after_scored_close_has_blank_line_prose(after: &str) -> bool {
                 && !trimmed.starts_with("[[")
                 && !trimmed.starts_with('+')
                 && !trimmed.starts_with("----")
-                && !trimmed.starts_with(':');
+                && (!trimmed.starts_with(':') || trimmed.contains(" : "));
         }
     }
     false
@@ -14460,6 +14495,26 @@ Alpha
         assert!(
             rc254_14.contains("<li>ab</li>"),
             "preceding prose before root [[ul]] should collapse final inline segment: {rc254_14:?}"
+        );
+    }
+
+    #[test]
+    fn wikidot_scored_list_blank_line_deflist_stays_literal() {
+        let ol_only = render_wikidot("[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n\n: term : def");
+        assert_eq!(ol_only, "<ol>\n<li>a</li>\n</ol>\n: term : def");
+
+        let ol_with_para =
+            render_wikidot("[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n\n: term : def\n\ntail");
+        assert_eq!(
+            ol_with_para,
+            "<ol>\n<li>a</li>\n</ol>\n: term : def<p>tail</p>"
+        );
+
+        let ul_with_para =
+            render_wikidot("[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n: term : def\n\ntail");
+        assert_eq!(
+            ul_with_para,
+            "<ul>\n<li>a</li>\n</ul>\n: term : def<p>tail</p>"
         );
     }
 }

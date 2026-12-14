@@ -101,6 +101,81 @@ fn wikidot_crossed_heading_close_on_line(parser: &Parser<'_, '_>) -> bool {
     source[start..end].contains(crate::preproc::WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL)
 }
 
+#[inline(never)]
+fn wikidot_heading_ends_with_spaced_empty_inline(
+    source: &str,
+    content_start: usize,
+) -> bool {
+    let Some(rest) = source.get(content_start..) else {
+        return false;
+    };
+    let line_end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+    let mut slice = &rest[..line_end];
+
+    // Strip trailing horizontal whitespace and Wikidot comments `[!-- ... --]`.
+    loop {
+        let trimmed = slice.trim_end_matches([' ', '\t']);
+        if trimmed.len() != slice.len() {
+            slice = trimmed;
+            continue;
+        }
+        if let Some(before_close) = slice.strip_suffix("--]")
+            && let Some(open_idx) = before_close.rfind("[!--")
+        {
+            slice = &slice[..open_idx];
+            continue;
+        }
+        break;
+    }
+
+    // Strip one or more trailing empty inline directives:
+    // `[[span...]][[/span]]`, `[[a...]][[/a]]`, `[[size...]][[/size]]`.
+    let mut stripped_any = false;
+    while let Some(before_close) = slice.strip_suffix("]]") {
+        let Some(close_open) = before_close.rfind("[[/") else {
+            break;
+        };
+        let close_name = &before_close[close_open + 3..];
+        let valid_name = close_name.eq_ignore_ascii_case("span")
+            || close_name.eq_ignore_ascii_case("a")
+            || close_name.eq_ignore_ascii_case("size");
+        if !valid_name {
+            break;
+        }
+        let before_closer = &slice[..close_open];
+        let Some(before_open_end) = before_closer.strip_suffix("]]") else {
+            break;
+        };
+        let Some(open_start) = before_open_end.rfind("[[") else {
+            break;
+        };
+        let head = &before_open_end[open_start + 2..];
+        if head.contains(']') || head.contains('[') {
+            break;
+        }
+        let name_end = head
+            .find(|ch: char| !(ch.is_ascii_alphabetic() || ch == '_'))
+            .unwrap_or(head.len());
+        let raw_open_name = &head[..name_end];
+        let base_open_name = raw_open_name.strip_suffix('_').unwrap_or(raw_open_name);
+        if !base_open_name.eq_ignore_ascii_case(close_name) {
+            break;
+        }
+        let after_name = &head[name_end..];
+        if !after_name.is_empty() && !after_name.starts_with([' ', '\t']) {
+            break;
+        }
+        slice = &slice[..open_start];
+        stripped_any = true;
+    }
+
+    if !stripped_any {
+        return false;
+    }
+    let before_ws = slice.trim_end_matches([' ', '\t']);
+    before_ws.len() < slice.len() && !before_ws.is_empty()
+}
+
 fn wikidot_heading_line_is_whitespace_only(source: &str, start: usize) -> bool {
     let start = start.min(source.len());
     let end = source[start..]
@@ -268,6 +343,31 @@ fn consume_header_once<'r, 't>(
         }
         parser.mark_wikidot_empty_list_marker_boundary();
         return ok!(true; Elements::None, all_errors);
+    }
+
+    if parser.settings().layout.legacy()
+        && let Elements::Single(Element::Container(container)) = &mut elements
+        && !container.elements().is_empty()
+        && wikidot_heading_ends_with_spaced_empty_inline(
+            parser.full_text().inner(),
+            content_start,
+        )
+    {
+        let already_trailing_space = match container.elements().last() {
+            Some(Element::Text(text)) => text.ends_with([' ', '\t']),
+            Some(Element::Partial(
+                crate::tree::PartialElement::WikidotEmptyInlineOwner,
+            )) => true,
+            _ => false,
+        };
+        if !already_trailing_space {
+            container
+                .elements_mut()
+                .push(Element::Text(Cow::Borrowed(" ")));
+            container.elements_mut().push(Element::Partial(
+                crate::tree::PartialElement::WikidotEmptyInlineOwner,
+            ));
+        }
     }
 
     if heading.has_toc {
@@ -1344,6 +1444,42 @@ mod tests {
         assert_eq!(
             render("hello _\n+* \nafter"),
             "hello<br />\n<br />\n<p>after</p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_heading_preserves_trailing_space_before_empty_inline_directives() {
+        let render = |source: &str| {
+            let mut preprocessed = source.to_string();
+            crate::preprocess(&mut preprocessed);
+            let tokens = crate::tokenize(&preprocessed);
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body
+        };
+        assert_eq!(
+            render("+ Head [[span]][[/span]]"),
+            "<h1 id=\"toc0\"><span>Head </span></h1>",
+        );
+        assert_eq!(
+            render("+ Head [[span]][[/span]][!-- c --]"),
+            "<h1 id=\"toc0\"><span>Head </span></h1>",
+        );
+        assert_eq!(
+            render("+ Head [[span]][[a]][[/a]][[/span]]"),
+            "<h1 id=\"toc0\"><span>Head <span><a href=\"\"></a></span></span></h1>",
+        );
+        assert_eq!(
+            render("+ Plain   "),
+            "<h1 id=\"toc0\"><span>Plain</span></h1>",
         );
     }
 }

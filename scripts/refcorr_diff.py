@@ -22,6 +22,11 @@ REFCORR_DIR_RE = re.compile(r"^conformance/(refcorr(\d+))$")
 BIBCITE_ID_RE = re.compile(r'id="bibcite-(\d+)-(?:[0-9a-f-]+|SEED)"')
 SEED_REF_ID_RE = re.compile(r'\b(footnoteref|footnote|bibitem)-SEED-(\d+)\b')
 HTML_IFRAME_SLUG_RE = re.compile(r'src="/syntax-differential/html/')
+HTML_IFRAME_HASH_RAND_RE = re.compile(
+    r'src="(?:/[^"/]+)?/html/([0-9a-f]{40})-\d+"'
+)
+LOCAL_FILES_PAGE_SLUG_RE = re.compile(r'src="/local--files/[^"/]*/')
+HEADING_TOC_ID_RE = re.compile(r'(<h[1-6])\s+id="toc\d+"')
 GALLERY_BOX_ID_RE = re.compile(r"gallery-box-\d+")
 CDN_JS_RE = re.compile(
     r'https?://[a-z0-9.-]+\.cloudfront\.net/v--[0-9a-f]+(/common--javascript/)'
@@ -48,6 +53,9 @@ def normalize_html(html: str) -> str:
     s = BIBCITE_ID_RE.sub(r'id="bibcite-\1-ID"', s)
     s = SEED_REF_ID_RE.sub(r'\1-\2', s)
     s = HTML_IFRAME_SLUG_RE.sub('src="/html/', s)
+    s = HTML_IFRAME_HASH_RAND_RE.sub(r'src="/html/\1-RAND"', s)
+    s = LOCAL_FILES_PAGE_SLUG_RE.sub('src="/local--files/PAGE/', s)
+    s = HEADING_TOC_ID_RE.sub(r'\1', s)
     s = GALLERY_BOX_ID_RE.sub("gallery-box-ID", s)
     s = CDN_JS_RE.sub(r"\1", s)
     s = TABVIEW_ID_RE.sub('id="wiki-tabview-ID"', s)

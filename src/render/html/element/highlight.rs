@@ -36,7 +36,7 @@
 
 use regex::bytes::{Regex, RegexBuilder};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 #[allow(dead_code, unused_imports)]
 mod tables {
@@ -292,28 +292,32 @@ fn compile_pattern(pattern: &str) -> Regex {
         .expect("invalid highlight pattern")
 }
 
-fn static_regex(pattern: &'static str) -> Regex {
-    compile_pattern(pattern)
+fn py_ident_re() -> &'static Regex {
+    static RE: LazyLock<Regex> = LazyLock::new(|| compile_pattern("(?i)[a-z_]\\w*"));
+    &RE
 }
 
-fn py_ident_re() -> Regex {
-    static_regex("(?i)[a-z_]\\w*")
+fn dtd_tag_re() -> &'static Regex {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| compile_pattern("!(ENTITY|ATTLIST|ELEMENT|NOTATION)\\b"));
+    &RE
 }
 
-fn dtd_tag_re() -> Regex {
-    static_regex("!(ENTITY|ATTLIST|ELEMENT|NOTATION)\\b")
+fn html_tag_re() -> &'static Regex {
+    static RE: LazyLock<Regex> = LazyLock::new(|| compile_pattern("(?i)[\\w\\-\\:]+"));
+    &RE
 }
 
-fn html_tag_re() -> Regex {
-    static_regex("(?i)[\\w\\-\\:]+")
+fn css_selector_re() -> &'static Regex {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| compile_pattern("(?i)((\\.|#)?[a-z]+[a-z\\d\\-]*|(\\*))"));
+    &RE
 }
 
-fn css_selector_re() -> Regex {
-    static_regex("(?i)((\\.|#)?[a-z]+[a-z\\d\\-]*|(\\*))")
-}
-
-fn diff_norm_re() -> Regex {
-    static_regex("(?m)^[ad]\\d+\\s\\d+")
+fn diff_norm_re() -> &'static Regex {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| compile_pattern("(?m)^[ad]\\d+\\s\\d+"));
+    &RE
 }
 
 fn is_perl_space(byte: u8) -> bool {

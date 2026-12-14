@@ -2,22 +2,16 @@
 path = "junit.xml"
 
 [profile.default]
-default-filter = "not (test(=test::ast::ast) or test(=parsing::footnote::tests::explicit_block_normalization_handles_deep_container_trees_iteratively) or test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=wikidot_blockquote_boundaries::repeated_lost_owner_sections_stay_bounded) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations))"
+default-filter = "not (test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations))"
 slow-timeout = { period = "15s", terminate-after = 1 }
 
-# Known-red tests documented in .github/workflows/test.yml: the six
-# live-capture pins surfacing through test::ast::ast (#1419, item 93);
-# the footnote-normalization case
-# explicit_block_normalization_handles_deep_container_trees_iteratively
-# (issue #1442); and the three super-linear corpus/adversarial fixtures
+# Known-red tests documented in .github/workflows/test.yml: the two remaining
+# adversarial fixtures
 # super_linear_families::crossed_list_collapsible_prefix_stays_bounded,
-# wikidot_blockquote_boundaries::repeated_lost_owner_sections_stay_bounded, and
 # wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations.
-# The default profile excludes them; the quarantine profile runs only
-# them (cargo nextest run --profile quarantine), for example as the
-# continue-on-error informational step in the nightly workflow.
+# The default profile excludes them; the quarantine profile runs only them.
 [profile.quarantine]
-default-filter = "test(=test::ast::ast) or test(=parsing::footnote::tests::explicit_block_normalization_handles_deep_container_trees_iteratively) or test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=wikidot_blockquote_boundaries::repeated_lost_owner_sections_stay_bounded) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations)"
+default-filter = "test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations)"
 slow-timeout = { period = "15s", terminate-after = 1 }
 
 # Corpus-scale fixtures: the corpus AST comparison, the surface-helpers walk and

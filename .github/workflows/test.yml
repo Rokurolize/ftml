@@ -6,29 +6,15 @@ name: Full test suite
 # Clippy runs in this release-tier workflow (and at the wikijump pin-bump /
 # Standing promotion boundaries), not on per-PR checks.
 # Known-red tests documented here are quarantined in .config/nextest.toml:
-# the six live-capture pins diverged when #1419 dropped the newline before a
-# closing tag (item 93) and surface through test::ast::ast; one
-# footnote-normalization case
-# (parsing::footnote::tests::explicit_block_normalization_handles_deep_container_trees_iteratively)
-# is product-cost on an accidental O(n^3) dissolve path (issue #1442); and the
-# three super-linear corpus/adversarial fixtures
-# (super_linear_families::crossed_list_collapsible_prefix_stays_bounded,
-# wikidot_blockquote_boundaries::repeated_lost_owner_sections_stay_bounded, and
-# wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations)
-# never return, so they are terminated at the per-test 15s bound with the test
-# name attached. The default nextest profile excludes the quarantined set, so
-# the main Full test suite step can pass and the doc-test step executes; the
-# quarantined set runs in a separate continue-on-error informational step.
-# All are routed for the parser/parity campaigns; this workflow reports them,
-# it does not adjudicate them.
+# super_linear_families::crossed_list_collapsible_prefix_stays_bounded and
+# wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations.
+# The default nextest profile excludes the quarantined set so the main Full
+# test suite step can pass and the doc-test step executes; the quarantined set
+# runs in a separate continue-on-error informational step.
 
 env:
-  # sccache: store the cache in the GitHub Actions cache service so it
-  # survives the runner. Without this the sccache-action's server keeps
-  # its cache on the ephemeral local disk and every run misses (measured
-  # 2026-11-26: 228 compile requests executed, 0 hits).
-  SCCACHE_GHA_ENABLED: "true"
   CARGO_INCREMENTAL: "0"
+  PROPTEST_DISABLE_FAILURE_PERSISTENCE: "1"
 
 on:
   schedule:
@@ -68,48 +54,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes mold
 
-      - name: Start sccache
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-
-      - name: Cache the Cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-registry-${{ hashFiles('rust-toolchain.toml') }}
-          restore-keys: cargo-registry-
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
 
       - name: Install cargo-nextest
-        run: |
-          set -euo pipefail
-          nextest="cargo-nextest-0.9.152-x86_64-unknown-linux-gnu"
-          curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.tar.gz"
-          curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.sha256"
-          test "$(cut -d ' ' -f 1 < "${nextest}.sha256")" = "$(sha256sum "${nextest}.tar.gz" | cut -d ' ' -f 1)"
-          mkdir -p /tmp/nextest-bin
-          tar -xzf "${nextest}.tar.gz" -C /tmp/nextest-bin
-          install -m 0755 "$(find /tmp/nextest-bin -name cargo-nextest -type f | head -1)" "$HOME/.cargo/bin/cargo-nextest"
-          cargo nextest --version
+        uses: taiki-e/install-action@nextest
 
       - name: Run the full test suite
         env:
-          RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
           CARGO_INCREMENTAL: "0"
-        run: cargo nextest run --tests
+        run: cargo nextest run --tests --no-fail-fast
 
       - name: Run quarantined known-red tests (informational)
         continue-on-error: true
         env:
-          RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
           CARGO_INCREMENTAL: "0"
-        run: cargo nextest run --tests --profile quarantine
+        run: cargo nextest run --tests --profile quarantine --no-fail-fast
 
       - name: Run the doc tests
         env:
-          RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
           CARGO_INCREMENTAL: "0"
         run: cargo test --doc
@@ -130,21 +95,11 @@ jobs:
           rustup default "$channel"
           rustup show active-toolchain
 
-      - name: Start sccache
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-
-      - name: Cache the Cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-registry-${{ hashFiles('rust-toolchain.toml') }}
-          restore-keys: cargo-registry-
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
 
       - name: Build the documentation
         env:
-          RUSTC_WRAPPER: sccache
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps
 
@@ -164,19 +119,8 @@ jobs:
           rustup default "$channel"
           rustup show active-toolchain
 
-      - name: Start sccache
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-
-      - name: Cache the Cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-registry-${{ hashFiles('rust-toolchain.toml') }}
-          restore-keys: cargo-registry-
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
 
       - name: Run Clippy
-        env:
-          RUSTC_WRAPPER: sccache
         run: cargo clippy --all-targets -- -D warnings

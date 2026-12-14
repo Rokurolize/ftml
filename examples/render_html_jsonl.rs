@@ -28,6 +28,8 @@ use ftml::settings::{WikitextMode, WikitextSettings};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::io::{self, BufRead, BufWriter, Write};
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const INPUT_SCHEMA: &str = "wikijump_syntax_differential.syntax_case.v1";
 const OUTPUT_SCHEMA: &str = "wikijump_syntax_differential.ftml_render_result.v1";
@@ -185,43 +187,145 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
     }
 }
 
+fn render_line(row: Result<&str, &str>, html_only: bool) -> RenderResult {
+    match row {
+        Ok(trimmed) => match serde_json::from_str(trimmed) {
+            Ok(case) => render_case(case, html_only),
+            Err(error) => RenderResult::input_error(None, error.to_string()),
+        },
+        Err(error) => RenderResult::input_error(None, error),
+    }
+}
+
+fn default_jobs() -> usize {
+    std::thread::available_parallelism().map_or(1, NonZeroUsize::get)
+}
+
+fn parse_jobs_value(raw: &str) -> io::Result<usize> {
+    raw.parse::<NonZeroUsize>()
+        .map(NonZeroUsize::get)
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid --jobs value {raw:?}; expected positive integer"),
+            )
+        })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CliOptions {
+    html_only: bool,
+    jobs: usize,
+}
+
+fn parse_args(args: impl IntoIterator<Item = String>) -> io::Result<CliOptions> {
+    let mut html_only = false;
+    let mut jobs = default_jobs();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--html-only" {
+            html_only = true;
+        } else if arg == "--jobs" {
+            let value = iter.next().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "--jobs requires a value")
+            })?;
+            jobs = parse_jobs_value(&value)?;
+        } else if let Some(value) = arg.strip_prefix("--jobs=") {
+            jobs = parse_jobs_value(value)?;
+        }
+    }
+    Ok(CliOptions { html_only, jobs })
+}
+
 fn process_lines_with_options(
     mut input: impl BufRead,
     mut output: impl Write,
     html_only: bool,
+    jobs: usize,
 ) -> io::Result<()> {
+    let mut rows: Vec<Result<String, String>> = Vec::new();
     let mut line = String::new();
     loop {
         line.clear();
-        let result = match input.read_line(&mut line) {
+        match input.read_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {
                 let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-                match serde_json::from_str(trimmed) {
-                    Ok(case) => render_case(case, html_only),
-                    Err(error) => RenderResult::input_error(None, error.to_string()),
-                }
+                rows.push(Ok(trimmed.to_owned()));
             }
-            Err(error) => RenderResult::input_error(None, error.to_string()),
-        };
-
-        serde_json::to_writer(&mut output, &result).map_err(io::Error::other)?;
-        output.write_all(b"\n")?;
-        output.flush()?;
+            Err(error) => rows.push(Err(error.to_string())),
+        }
     }
 
+    let worker_count = jobs.max(1).min(rows.len());
+    if worker_count <= 1 {
+        for row in &rows {
+            let result = render_line(row.as_deref().map_err(String::as_str), html_only);
+            serde_json::to_writer(&mut output, &result).map_err(io::Error::other)?;
+            output.write_all(b"\n")?;
+        }
+        output.flush()?;
+        return Ok(());
+    }
+
+    let next_index = AtomicUsize::new(0);
+    let rows_ref = rows.as_slice();
+    let worker_batches: Vec<io::Result<Vec<(usize, String)>>> =
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
+                handles.push(scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let idx = next_index.fetch_add(1, Ordering::Relaxed);
+                        if idx >= rows_ref.len() {
+                            break;
+                        }
+                        let result = render_line(
+                            rows_ref[idx].as_deref().map_err(String::as_str),
+                            html_only,
+                        );
+                        let serialized =
+                            serde_json::to_string(&result).map_err(io::Error::other)?;
+                        local.push((idx, serialized));
+                    }
+                    Ok(local)
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("render worker panicked"))
+                .collect()
+        });
+
+    let mut ordered: Vec<Option<String>> = vec![None; rows.len()];
+    for batch in worker_batches {
+        for (idx, serialized) in batch? {
+            ordered[idx] = Some(serialized);
+        }
+    }
+    for serialized in ordered.into_iter().flatten() {
+        output.write_all(serialized.as_bytes())?;
+        output.write_all(b"\n")?;
+    }
+    output.flush()?;
     Ok(())
 }
 
 #[cfg(test)]
 fn process_lines(input: impl BufRead, output: impl Write) -> io::Result<()> {
-    process_lines_with_options(input, output, false)
+    process_lines_with_options(input, output, false, 1)
 }
 
 fn main() -> io::Result<()> {
-    let html_only = std::env::args().any(|arg| arg == "--html-only");
+    let options = parse_args(std::env::args().skip(1))?;
     let writer = BufWriter::with_capacity(256 * 1024, io::stdout().lock());
-    process_lines_with_options(io::stdin().lock(), writer, html_only)
+    process_lines_with_options(
+        io::stdin().lock(),
+        writer,
+        options.html_only,
+        options.jobs,
+    )
 }
 
 #[cfg(test)]
@@ -356,5 +460,53 @@ mod tests {
         );
         assert_eq!(info.site, "sandbox-for-codex");
         assert_eq!(info.page, "");
+    }
+
+    #[test]
+    fn parallel_jobs_preserve_exact_input_order_and_bytes() {
+        let mut input = String::new();
+        for idx in 0..32 {
+            if idx == 11 {
+                input.push_str("{not json}\n");
+            } else {
+                input.push_str(&format!(
+                    r#"{{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"case-{idx}","source":"**Item {idx}**","title":"Title {idx}"}}"#
+                ));
+                input.push('\n');
+            }
+        }
+        let mut single = Vec::new();
+        let mut parallel = Vec::new();
+        process_lines_with_options(Cursor::new(&input), &mut single, true, 1)
+            .expect("single-threaded render");
+        process_lines_with_options(Cursor::new(&input), &mut parallel, true, 4)
+            .expect("parallel render");
+        assert_eq!(single, parallel);
+    }
+
+    #[test]
+    fn parse_args_supports_jobs_flags() {
+        let parsed = parse_args([
+            "--html-only".to_owned(),
+            "--jobs".to_owned(),
+            "4".to_owned(),
+        ])
+        .expect("parse --jobs N");
+        assert_eq!(
+            parsed,
+            CliOptions {
+                html_only: true,
+                jobs: 4,
+            }
+        );
+        let parsed_eq = parse_args(["--jobs=2".to_owned()]).expect("parse --jobs=N");
+        assert_eq!(
+            parsed_eq,
+            CliOptions {
+                html_only: false,
+                jobs: 2,
+            }
+        );
+        assert!(parse_args(["--jobs".to_owned(), "0".to_owned()]).is_err());
     }
 }

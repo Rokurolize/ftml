@@ -1,0 +1,442 @@
+/*
+ * parsing/paragraph/stack/explicit_pre.rs
+ *
+ * ftml - Library to parse Wikidot text
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use super::*;
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ExplicitPreState {
+    pub(crate) candidate: bool,
+    pub(crate) suppress_dissolve: bool,
+    pub(crate) dissolved_candidate: bool,
+    pub(crate) started_line: bool,
+}
+
+impl ExplicitPreState {
+    pub(crate) fn suppress(&mut self) {
+        self.suppress_dissolve = true;
+    }
+
+    pub(crate) fn arm_formed(&mut self, started_line: bool) {
+        self.candidate = true;
+        self.started_line = started_line;
+    }
+
+    pub(crate) fn arm_dissolved(&mut self) {
+        self.dissolved_candidate = true;
+    }
+
+    pub(crate) fn take_formed_for_dissolve(&mut self) -> bool {
+        self.candidate = false;
+        self.started_line = false;
+        !self.suppress_dissolve
+    }
+
+    pub(crate) fn take_dissolved_for_dissolve(&mut self) -> bool {
+        self.dissolved_candidate = false;
+        !self.suppress_dissolve
+    }
+
+    pub(crate) fn clear_candidates(&mut self) {
+        self.candidate = false;
+        self.started_line = false;
+        self.dissolved_candidate = false;
+    }
+}
+
+impl<'t> ParagraphStack<'t> {
+    pub(super) fn wikidot_explicit_pre_dissolver(
+        element: &Element<'_>,
+        attached: bool,
+    ) -> bool {
+        // d4-46 (b): frame boundaries (note close) do not dissolve the
+        // pre-list paragraph; the close only ends the frame.
+        if matches!(
+            element,
+            Element::Partial(
+                PartialElement::WikidotBlockOpen(_)
+                    | PartialElement::WikidotBlockClose(_)
+                    | PartialElement::WikidotCollapsibleTail(_)
+                    | PartialElement::WikidotCollapsibleHeadingEnd
+            )
+        ) {
+            return false;
+        }
+        if !attached {
+            return match element {
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+                | Element::TabView(_) => true,
+                Element::Table(table) => table.table_type == TableType::Simple,
+                _ => false,
+            };
+        }
+        match element {
+            Element::List {
+                wikidot_explicit_block: false,
+                ..
+            }
+            | Element::Code(_) => false,
+            Element::Table(table) => table.table_type == TableType::Simple,
+            _ => true,
+        }
+    }
+
+    pub(super) fn wikidot_dissolve_explicit_pre_candidate(
+        &mut self,
+        from_block_follower: bool,
+    ) {
+        if !self.explicit_pre.take_formed_for_dissolve() {
+            return;
+        }
+        let len = self.finished.len();
+        if len < 2 {
+            return;
+        }
+        let paragraph_index = if matches!(self.finished[len - 1], Element::LineBreak) {
+            if len < 3 {
+                return;
+            }
+            len - 3
+        } else {
+            len - 2
+        };
+        if !matches!(
+            self.finished.get(paragraph_index),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Paragraph
+        ) || !matches!(
+            self.finished.get(paragraph_index + 1),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        ) {
+            return;
+        }
+        if let Some(Element::Container(container)) = self.finished.get(paragraph_index)
+            && (paragraph_is_only_quote_residue(container)
+                || (!container.elements().is_empty()
+                    && container.elements().iter().all(|el| {
+                        matches!(el, Element::FootnoteBlock { .. } | Element::LineBreak)
+                    })))
+        {
+            return;
+        }
+        // d446-neighbors: when the list's items hold a div/note/block-quote/
+        // heading/code/collapsible/rule, live keeps the pre-list paragraph
+        // even at stream end (w3-w6/w8/w12/w13); only plain, nested-list,
+        // table, and tabview lists dissolve it at end (w1/w2/w7/w14).
+        if let Some(list) = self.finished.get(paragraph_index + 1) {
+            if Self::wikidot_list_holds_nondissolving_block(list) {
+                return;
+            }
+            let is_plain_text_lead = matches!(
+                self.finished.get(paragraph_index),
+                Some(Element::Container(container))
+                    if !container.elements().is_empty()
+                        && container.elements().iter().all(|el| {
+                            match el {
+                                Element::Text(t) => {
+                                    !t.starts_with('[')
+                                        && !t.contains("**")
+                                        && !t.contains("//")
+                                        && !t.contains("__")
+                                        && !t.contains("--")
+                                        && !t.contains("{{")
+                                        && !t.contains("^^")
+                                        && !t.contains(",,")
+                                }
+                                Element::LineBreak => true,
+                                _ => false,
+                            }
+                        })
+                        && container
+                            .elements()
+                            .iter()
+                            .any(|el| matches!(el, Element::Text(t) if !t.trim().is_empty()))
+            );
+            if !from_block_follower
+                && let Element::List { ltype, items, .. } = list
+                && *ltype == ListType::Bullet
+                && is_plain_text_lead
+                && !items.is_empty()
+                && items.iter().all(|item| match item {
+                    ListItem::Elements {
+                        elements,
+                        attributes,
+                    } => {
+                        attributes
+                            .get()
+                            .get("style")
+                            .is_none_or(|v| !v.as_ref().starts_with("list-style: none"))
+                            && !elements
+                                .iter()
+                                .any(|el| matches!(el, Element::List { .. }))
+                    }
+                    ListItem::SubList { .. } => false,
+                })
+            {
+                return;
+            }
+        }
+        let paragraph = self.finished.remove(paragraph_index);
+        self.shift_wikidot_div_literal_run_before(paragraph_index);
+        let Element::Container(container) = paragraph else {
+            return;
+        };
+        let elements: Vec<Element<'t>> = container.into();
+        for (offset, element) in elements.into_iter().enumerate() {
+            self.finished.insert(paragraph_index + offset, element);
+        }
+    }
+
+    /// The dissolved analog of `wikidot_dissolve_explicit_pre_candidate`:
+    /// at page root live keeps a paragraph parked directly before an
+    /// all-empty explicit list bare (`x<br><br>`), not only before a
+    /// formed list. Only a trailing run of LineBreaks may follow the
+    /// paragraph; any real content after the dissolved list keeps it
+    /// wrapped. Body gathers suppress this, like the formed rule.
+    pub(super) fn wikidot_dissolve_empty_list_pre_candidate(&mut self) {
+        if !self.explicit_pre.take_dissolved_for_dissolve() {
+            return;
+        }
+        let mut tail = self.finished.len();
+        while tail > 0 && self.finished[tail - 1] == Element::LineBreak {
+            tail -= 1;
+        }
+        if tail == self.finished.len() || tail == 0 {
+            return;
+        }
+        let paragraph_index = tail - 1;
+        if !matches!(
+            self.finished.get(paragraph_index),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Paragraph
+        ) {
+            return;
+        }
+        if let Some(Element::Container(container)) = self.finished.get(paragraph_index)
+            && paragraph_is_only_quote_residue(container)
+        {
+            return;
+        }
+        let paragraph = self.finished.remove(paragraph_index);
+        self.shift_wikidot_div_literal_run_before(paragraph_index);
+        let Element::Container(container) = paragraph else {
+            return;
+        };
+        let elements: Vec<Element<'t>> = container.into();
+        for (offset, element) in elements.into_iter().enumerate() {
+            self.finished.insert(paragraph_index + offset, element);
+        }
+    }
+
+    pub(super) fn wikidot_note_explicit_pre_candidate(&mut self, pre_attached: bool) {
+        if !self.wikidot
+            || self.explicit_pre.suppress_dissolve
+            || !pre_attached
+            || self.finished.len() < 2
+        {
+            return;
+        }
+        let len = self.finished.len();
+        if matches!(
+            self.finished[len - 2],
+            Element::Container(ref container)
+                if container.ctype() == ContainerType::Paragraph
+        ) {
+            self.explicit_pre
+                .arm_formed(self.wikidot_run_started_at_line_start);
+        }
+    }
+
+    pub(super) fn wikidot_clear_post_explicit_list_state(&mut self) {
+        self.wikidot_bare_after_explicit_list = false;
+        self.explicit_pre.clear_candidates();
+        self.wikidot_post_empty_list_break = false;
+    }
+
+    pub(super) fn wikidot_absorb_post_list_break_for_prose(&mut self, attached: bool) {
+        if !self.wikidot {
+            return;
+        }
+        let dissolve = self.explicit_pre.candidate
+            && !self.wikidot_explicit_pre_is_bold_marker()
+            && self.wikidot_explicit_pre_is_plain_text()
+            && !self.wikidot_explicit_pre_is_pair_marker()
+            && self.wikidot_explicit_pre_is_sameline()
+            && self.explicit_pre.started_line
+            && self
+                .wikidot_explicit_pre_list()
+                .is_some_and(Self::wikidot_explicit_pre_list_holds_dissolving_content);
+        if attached {
+            self.wikidot_pop_post_list_break();
+        }
+        if dissolve {
+            self.wikidot_dissolve_explicit_pre_candidate(false);
+        }
+        self.explicit_pre.clear_candidates();
+    }
+
+    pub(super) fn wikidot_explicit_pre_paragraph(&self) -> Option<&Container<'t>> {
+        let len = self.finished.len();
+        let paragraph_index = if matches!(
+            self.finished.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            len.checked_sub(3)?
+        } else {
+            len.checked_sub(2)?
+        };
+        match self.finished.get(paragraph_index) {
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                Some(container)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn wikidot_explicit_pre_list(&self) -> Option<&Element<'t>> {
+        let len = self.finished.len();
+        let list_index = if matches!(
+            self.finished.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            len.checked_sub(2)?
+        } else {
+            len.checked_sub(1)?
+        };
+        match self.finished.get(list_index) {
+            Some(
+                element @ Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                },
+            ) => Some(element),
+            _ => None,
+        }
+    }
+
+    pub(super) fn wikidot_explicit_pre_is_sameline(&self) -> bool {
+        self.wikidot_explicit_pre_paragraph()
+            .is_some_and(|container| {
+                container
+                    .elements()
+                    .iter()
+                    .rev()
+                    .find_map(|element| match element {
+                        Element::Delayed(delayed) if delayed.is_suppression_seam() => {
+                            None
+                        }
+                        Element::LineBreak | Element::LineBreaks(_) => Some(false),
+                        _ => Some(true),
+                    })
+                    .unwrap_or(false)
+            })
+    }
+
+    pub(super) fn wikidot_explicit_pre_is_bold_marker(&self) -> bool {
+        self.wikidot_explicit_pre_paragraph()
+            .is_some_and(|container| {
+                paragraph_is_only_marker(container, "**")
+                    || paragraph_starts_with_glued_bold_block(container)
+            })
+    }
+
+    pub(super) fn wikidot_explicit_pre_is_plain_text(&self) -> bool {
+        self.wikidot_explicit_pre_paragraph()
+            .is_some_and(|container| {
+                container.elements().iter().all(|element| match element {
+                    Element::Text(_) | Element::Raw(_) => true,
+                    Element::LineBreak | Element::LineBreaks(_) => true,
+                    Element::Delayed(delayed) => delayed.is_suppression_seam(),
+                    _ => false,
+                })
+            })
+    }
+
+    pub(super) fn wikidot_explicit_pre_is_pair_marker(&self) -> bool {
+        self.wikidot_explicit_pre_paragraph()
+            .is_some_and(|container| {
+                let mut text = String::new();
+                for element in container.elements() {
+                    match element {
+                        Element::Text(content) | Element::Raw(content) => {
+                            text.push_str(content);
+                        }
+                        Element::LineBreak | Element::LineBreaks(_) => {}
+                        Element::Delayed(delayed) if delayed.is_suppression_seam() => {}
+                        _ => return false,
+                    }
+                }
+                let trimmed = text.trim();
+                !trimmed.is_empty()
+                    && (trimmed == "@@"
+                        || crate::parsing::inline_scope::format_open_marker(trimmed))
+            })
+    }
+
+    pub(super) fn wikidot_explicit_pre_list_holds_dissolving_content(
+        element: &Element<'_>,
+    ) -> bool {
+        let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = element
+        else {
+            return false;
+        };
+        items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => elements
+                .iter()
+                .any(Self::wikidot_element_holds_dissolving_content),
+            ListItem::SubList { element } => {
+                Self::wikidot_element_holds_dissolving_content(element)
+            }
+        })
+    }
+
+    pub(super) fn wikidot_element_holds_dissolving_content(
+        element: &Element<'_>,
+    ) -> bool {
+        match element {
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            } => false,
+            Element::List { .. } | Element::Table(_) | Element::TabView(_) => true,
+            Element::Container(container) => container
+                .elements()
+                .iter()
+                .any(Self::wikidot_element_holds_dissolving_content),
+            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+                elements
+                    .iter()
+                    .any(Self::wikidot_element_holds_dissolving_content)
+            }
+            _ => false,
+        }
+    }
+}

@@ -3349,6 +3349,793 @@ fn split_lists_out_of_paragraphs(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+struct RootSequenceState<'t> {
+    output: Vec<Element<'t>>,
+    paragraph_group: Option<ParagraphGroup<'t>>,
+    previous_scored_close: bool,
+    bare_scored_span_close_after_list: bool,
+    trim_break_after_scored_anchor_div: bool,
+    previous_heading_collapsible_tail: bool,
+    previous_was_aligned_image: bool,
+    pending: Vec<Element<'t>>,
+    list_close_tail: Option<SpanListCloseTail>,
+    understrike_list_close_tail: Option<SpanListCloseTail>,
+    label_list_close_tail: Option<SpanListCloseTail>,
+    scope_closed_in_last_list: bool,
+    stopped_tail_blank: bool,
+    span_blank_armed: bool,
+    has_footnotes: bool,
+}
+
+struct PendingFlushEvidence {
+    pending_had_content: bool,
+    pending_has_no_scope_close: bool,
+    pending_trailing_blank: bool,
+    post_list_position: bool,
+    tail_scope_open: bool,
+    loose_split_paragraph: bool,
+    flushed: bool,
+}
+
+fn apply_second_list_sptail_gates<'t>(
+    state: &mut RootSequenceState<'t>,
+    active: &mut ActiveScopes<'t>,
+    element: &Element<'t>,
+    ev: &PendingFlushEvidence,
+) {
+    if ev.pending_had_content
+        && matches!(
+            element,
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            }
+        )
+        && state
+            .output
+            .last()
+            .is_some_and(|tail| !is_block_boundary(tail))
+    {
+        if state.understrike_list_close_tail == Some(SpanListCloseTail::Fold)
+            || (state.understrike_list_close_tail.is_none() && state.stopped_tail_blank)
+        {
+            active.retire_span_scopes();
+            active.retire_size_scopes();
+            active.drop_anchor_scopes();
+            if !state.stopped_tail_blank {
+                state.output.push(Element::LineBreak);
+            }
+        } else if state.span_blank_armed && ev.tail_scope_open && ev.post_list_position {
+            push_post_list_blank_break(&mut state.output);
+            state.span_blank_armed = false;
+        } else if state.list_close_tail.is_none()
+            && state.understrike_list_close_tail.is_none()
+            && state.label_list_close_tail.is_none()
+            && !state.span_blank_armed
+            && ev.pending_trailing_blank
+            && ev.tail_scope_open
+            && ev.post_list_position
+        {
+            push_post_list_blank_break(&mut state.output);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_root_paragraph_element<'t>(
+    state: &mut RootSequenceState<'t>,
+    container: &mut Container<'t>,
+    next_element: Option<&Element<'t>>,
+    ev: &PendingFlushEvidence,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    bib: &mut Option<BibliographyLowering<'_, 't>>,
+) {
+    if !ev.flushed
+        && let Some(pos) = active.active_tail
+        && active.scopes[pos].loose.post_center_segment
+        && !active.scopes[pos].loose.post_center_has_inline_content
+    {
+        active.scopes[pos].loose.post_center_segment = false;
+    }
+    state.scope_closed_in_last_list = false;
+    if state.paragraph_group.is_none() || !state.previous_scored_close {
+        active.sync_chain_to_istack();
+    }
+    if state.paragraph_group.is_none()
+        && let Some(position) = active.anchor_position()
+        && !active.scope_is_pending(position)
+    {
+        let dying: Vec<usize> = {
+            let positions = active.active_positions();
+            let index = positions
+                .iter()
+                .position(|entry| *entry == position)
+                .unwrap_or(positions.len());
+            positions[index..].to_vec()
+        };
+        if dying.iter().any(|entry| !active.scope_materialized(*entry)) {
+            state.output.append(&mut active.copies_from(position));
+        } else if active.scored_anchor_after_list_position == Some(position)
+            && matches!(
+                container.elements().first(),
+                Some(Element::Partial(PartialElement::InlineAnchorOpen(..)))
+            )
+            && let Some(Element::Anchor { elements, .. }) = state.output.last_mut()
+            && !elements.is_empty()
+        {
+            elements.push(Element::LineBreak);
+            elements.push(Element::LineBreak);
+        }
+        if active.scored_anchor_after_list_position == Some(position) {
+            active.scored_anchor_after_list_position = None;
+        }
+        active.kill_from(position);
+    }
+    let mut paragraph_attributes = container.attributes().clone();
+    let collapsible_heading_tail = paragraph_attributes
+        .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER)
+        .is_some();
+    let collapsible_heading_tail_paragraph = paragraph_attributes
+        .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_PARAGRAPH_MARKER)
+        .is_some();
+    let collapsible_heading_body = paragraph_attributes
+        .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER)
+        .is_some()
+        || collapsible_heading_tail_paragraph;
+    let heading_line_ended = paragraph_attributes
+        .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER)
+        .is_some();
+    let empty_footnote_tail_bare = paragraph_attributes
+        .remove(WIKIDOT_EMPTY_FOOTNOTE_TAIL_BARE_MARKER)
+        .is_some();
+    if active.heading.wrapper_dying {
+        active.heading.wrapper_dying = false;
+        if let Some(wrapper) = active.heading.wrapper.take() {
+            active.kill_scope(wrapper);
+        }
+    }
+    if state.previous_heading_collapsible_tail
+        && !collapsible_heading_tail
+        && !collapsible_heading_tail_paragraph
+        && let Some(wrapper) = active.heading.wrapper.take()
+    {
+        active.kill_scope(wrapper);
+    }
+    let span_tail = state.list_close_tail.take();
+    if matches!(span_tail, Some(SpanListCloseTail::Break)) {
+        while matches!(container.elements().first(), Some(Element::LineBreak)) {
+            container.elements_mut().remove(0);
+        }
+    }
+    let close_only_paragraph = matches!(
+        container.elements(),
+        [Element::Partial(
+            PartialElement::InlineSpanClose(_) | PartialElement::InlineSizeClose(_)
+        )]
+    );
+    let close_led_paragraph = matches!(
+        container.elements().first(),
+        Some(Element::Partial(
+            PartialElement::InlineSpanClose(_) | PartialElement::InlineSizeClose(_)
+        ))
+    );
+    let tail_break = matches!(span_tail, Some(SpanListCloseTail::Break))
+        && (close_only_paragraph || close_led_paragraph);
+    let tail_bare =
+        matches!(span_tail, Some(SpanListCloseTail::Bare)) && !close_only_paragraph;
+    let tail_lead =
+        matches!(span_tail, Some(SpanListCloseTail::Lead)) && !close_only_paragraph;
+    let tail_fold =
+        matches!(span_tail, Some(SpanListCloseTail::Fold)) && close_only_paragraph;
+    let label_tail = state.label_list_close_tail.take();
+    let label_break = matches!(label_tail, Some(SpanListCloseTail::Break));
+    let label_bare = matches!(label_tail, Some(SpanListCloseTail::Bare));
+    let understrike_tail = state.understrike_list_close_tail.take();
+    let understrike_break = matches!(understrike_tail, Some(SpanListCloseTail::Break));
+    let understrike_bare = matches!(understrike_tail, Some(SpanListCloseTail::Bare));
+    let understrike_lead = matches!(understrike_tail, Some(SpanListCloseTail::Lead));
+    let understrike_fold = matches!(understrike_tail, Some(SpanListCloseTail::Fold));
+    let understrike_fold_bare =
+        understrike_fold && (!state.stopped_tail_blank || close_only_paragraph);
+    if understrike_break || understrike_bare || understrike_fold || understrike_lead {
+        active.retire_span_scopes();
+        active.retire_size_scopes();
+        active.drop_anchor_scopes();
+        if (understrike_break || understrike_lead)
+            && !matches!(container.elements().first(), Some(Element::LineBreak))
+        {
+            container.elements_mut().insert(0, Element::LineBreak);
+        }
+    }
+    let span_blank = mem::replace(&mut state.span_blank_armed, false);
+    let blank_tail_split = paragraph_has_scope_close(container)
+        && ev.post_list_position
+        && ev.tail_scope_open
+        && ev.pending_had_content
+        && ev.pending_has_no_scope_close
+        && (span_blank
+            || ev.pending_trailing_blank
+                && span_tail.is_none()
+                && label_tail.is_none()
+                && understrike_tail.is_none());
+    if blank_tail_split {
+        push_post_list_blank_break(&mut state.output);
+    }
+    let starts_in_scored_span = active.has_scored_scope();
+    let starts_in_inline_scope = active.has_active_scope();
+    let previous_is_own_chunk_block = collapsible_heading_body
+        || state.previous_heading_collapsible_tail
+        || state.previous_was_aligned_image
+        || matches!(
+            state.output.last(),
+            Some(Element::List { .. } | Element::Table(_) | Element::Collapsible { .. })
+        )
+        || matches!(
+            state.output.last(),
+            Some(Element::Container(container))
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Header(_)
+                        | ContainerType::Blockquote
+                        | ContainerType::Align(_)
+                        | ContainerType::Note
+                )
+        );
+    let reopens_paragraph_after_separator = starts_in_inline_scope
+        && state.output.last().is_some_and(|element| {
+            matches!(
+                element,
+                Element::HorizontalRule
+                    | Element::ClearFloat(_)
+                    | Element::Module(_)
+                    | Element::Style(_)
+            ) || is_wikidot_clear_float_div(element)
+                || element.is_content_separator()
+        });
+    let follows_table = matches!(
+        state.output.last(),
+        Some(
+            Element::Table(_) | Element::BibliographyBlock { .. } | Element::List { .. }
+        )
+    ) || (matches!(
+        state.output.last(),
+        Some(Element::DefinitionList(_))
+    ) && active
+        .anchor_position()
+        .is_some_and(|position| !active.scope_is_scored(position)));
+    if (empty_footnote_tail_bare || label_break || tail_lead)
+        && !state.output.is_empty()
+        && state.paragraph_group.is_none()
+    {
+        if !matches!(container.elements().first(), Some(Element::LineBreak)) {
+            container.elements_mut().insert(0, Element::LineBreak);
+        }
+    } else if starts_in_inline_scope
+        && !ev.loose_split_paragraph
+        && !collapsible_heading_tail
+        && !reopens_paragraph_after_separator
+        && (!follows_table || tail_break)
+        && !tail_bare
+        && !tail_fold
+        && !blank_tail_split
+        && (!previous_is_own_chunk_block || tail_break)
+        && !state.output.is_empty()
+        && state.paragraph_group.is_none()
+        && !(close_only_paragraph
+            && (post_span_ends_with_literal_color_close(&state.output)
+                || matches!(state.output.last(), Some(Element::FootnoteBlock { .. }))))
+    {
+        container.elements_mut().insert(0, Element::LineBreak);
+    }
+    let continued_from_paragraph =
+        state.paragraph_group.is_some() || previous_is_own_chunk_block;
+    let trailing_aligned_image_id_spans =
+        if state.previous_was_aligned_image && close_only_paragraph {
+            active_id_span_wrappers(active)
+        } else {
+            None
+        };
+    let open_only_before_aligned_image = !container.elements().is_empty()
+        && container.elements().iter().all(|item| {
+            matches!(
+                item,
+                Element::Partial(
+                    PartialElement::InlineSpanOpen(..)
+                        | PartialElement::InlineSizeOpen(..)
+                )
+            )
+        })
+        && next_element.is_some_and(is_wikidot_aligned_image);
+    active.leading_space_moves_out = false;
+    let had_elements = !container.elements().is_empty();
+    let effects = lower_sequence(
+        container.elements_mut(),
+        valid,
+        ordinal,
+        active,
+        trim_next_break,
+        bib,
+        LowerSeqFlags {
+            root_structural_boundary: false,
+            segment: !open_only_before_aligned_image,
+            bare_root: false,
+            after_collapsible: matches!(
+                state.output.last(),
+                Some(Element::Collapsible { .. })
+            ),
+            after_table: matches!(state.output.last(), Some(Element::Table(_))),
+            after_blockquote: matches!(state.output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
+        },
+    );
+    active.pend_all();
+    let is_centered_paragraph = paragraph_attributes.get().contains_key("style");
+    let scored_anchor_empty_before_div = !effects.scored_span_closed_anywhere
+        && matches!(
+            container.elements().last(),
+            Some(Element::Anchor { elements, .. })
+                if elements.iter().all(|item| {
+                    matches!(
+                        item,
+                        Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    )
+                })
+        )
+        && active
+            .anchor_position()
+            .is_some_and(|position| active.scope_is_scored(position))
+        && next_element.is_some_and(|next| {
+            matches!(
+                next,
+                Element::Code(_) | Element::HorizontalRule | Element::ClearFloat(_)
+            ) || matches!(
+                next,
+                Element::Container(next)
+                    if matches!(
+                        next.ctype(),
+                        ContainerType::Div | ContainerType::Blockquote
+                    )
+            )
+        });
+    let scored_anchor_empty_before_non_div = scored_anchor_empty_before_div
+        && !matches!(
+            next_element,
+            Some(Element::Container(next)) if next.ctype() == ContainerType::Div
+        );
+    let scored_anchor_empty_before_code =
+        scored_anchor_empty_before_div && matches!(next_element, Some(Element::Code(_)));
+    if scored_anchor_empty_before_div && let Some(position) = active.anchor_position() {
+        active.pop_istack_through_anchor();
+        active.kill_from(position);
+        if scored_anchor_empty_before_non_div {
+            active.nested_scored_anchor_closers += 1;
+            active.nested_scored_anchor_crossed_block = true;
+        }
+        if !scored_anchor_empty_before_code {
+            state.trim_break_after_scored_anchor_div = true;
+        }
+    }
+    let scored_anchor_before_footnote_block = state.has_footnotes
+        && !scored_anchor_empty_before_div
+        && matches!(next_element, Some(Element::FootnoteBlock { .. }))
+        && matches!(
+            container.elements().last(),
+            Some(Element::Anchor { elements, .. })
+                if elements.iter().all(|item| {
+                    matches!(
+                        item,
+                        Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    )
+                })
+        )
+        && active
+            .anchor_position()
+            .is_some_and(|position| active.scope_is_scored(position));
+    if scored_anchor_before_footnote_block
+        && let Some(position) = active.anchor_position()
+    {
+        active.pop_istack_through_anchor();
+        active.kill_from(position);
+        active.nested_scored_anchor_closers += 1;
+        active.nested_scored_anchor_crossed_block = true;
+    }
+    let scored_close_anchor_before_bibliography = effects.scored_span_closed_at_start
+        && state.paragraph_group.is_none()
+        && matches!(state.output.last(), Some(Element::FootnoteBlock { .. }))
+        && matches!(next_element, Some(Element::BibliographyBlock { .. }))
+        && container.elements().len() == 1
+        && matches!(
+            container.elements().first(),
+            Some(Element::Anchor { elements, .. })
+                if elements.iter().all(|item| {
+                    matches!(
+                        item,
+                        Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    )
+                })
+        );
+    if scored_close_anchor_before_bibliography
+        && let Some(position) = active.anchor_position()
+    {
+        active.pop_istack_through_anchor();
+        active.kill_from(position);
+    }
+    let scored_anchor_after_anchor = effects.scored_anchor_opened_at_start
+        && !state.previous_scored_close
+        && state.paragraph_group.as_ref().is_some_and(|group| {
+            matches!(group.elements.last(), Some(Element::Anchor { .. }))
+        });
+    let scored_span_after_span = effects.scored_span_opened_at_start
+        && !effects.scored_anchor_opened_at_start
+        && !state.previous_scored_close
+        && state
+            .paragraph_group
+            .as_ref()
+            .is_some_and(|group| group.ends_with_plain_span_close);
+    let joins_previous = !is_centered_paragraph
+        && !scored_anchor_after_anchor
+        && !scored_span_after_span
+        && (state.previous_scored_close
+            || effects.scored_span_opened_at_start
+            || effects.scored_span_closed_at_start);
+
+    if !joins_previous {
+        flush_paragraph_group(&mut state.output, &mut state.paragraph_group, false);
+    }
+    let scored_span_follows_horizontal_rule = effects.scored_span_opened_at_start
+        && state.paragraph_group.is_none()
+        && matches!(state.output.last(), Some(Element::HorizontalRule));
+    let scored_span_follows_div = effects.scored_span_opened_at_start
+        && state.paragraph_group.is_none()
+        && matches!(
+            state.output.last(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Div
+        );
+    let scored_anchor_follows_heading = effects.scored_anchor_opened_at_start
+        && state.paragraph_group.is_none()
+        && matches!(
+            state.output.last(),
+            Some(Element::Container(container))
+                if matches!(container.ctype(), ContainerType::Header(_))
+        );
+    let scored_anchor_follows_footnote_block_ws_break = effects
+        .scored_anchor_opened_at_start
+        && state.paragraph_group.is_none()
+        && state.has_footnotes
+        && matches!(
+            state.output.as_slice(),
+            [
+                ..,
+                Element::FootnoteBlock {
+                    wikidot_inline_suffix: true,
+                    wikidot_tail_attached: false,
+                    ..
+                },
+                Element::LineBreak,
+            ]
+        );
+    if scored_anchor_follows_footnote_block_ws_break {
+        state.output.pop();
+    }
+    let scored_anchor_follows_footnote_block =
+        scored_anchor_follows_footnote_block_ws_break
+            || (effects.scored_anchor_opened_at_start
+                && state.paragraph_group.is_none()
+                && state.has_footnotes
+                && matches!(
+                    state.output.last(),
+                    Some(Element::FootnoteBlock {
+                        wikidot_inline_suffix: false,
+                        ..
+                    })
+                ));
+    let scored_close_at_start_bare = effects.scored_span_closed_at_start
+        && state.paragraph_group.is_none()
+        && container.elements().is_empty();
+    let scored_span_before_note = !starts_in_scored_span
+        && active.has_scored_scope()
+        && !effects.scored_span_closed_anywhere
+        && matches!(
+            next_element,
+            Some(Element::Container(next)) if next.ctype() == ContainerType::Note
+        );
+    let group = state.paragraph_group.get_or_insert_with(|| ParagraphGroup {
+        wrapped: is_centered_paragraph
+            || (!scored_anchor_empty_before_div
+                && !state.bare_scored_span_close_after_list
+                && !scored_anchor_before_footnote_block
+                && !scored_close_anchor_before_bibliography
+                && !scored_span_before_note
+                && !scored_close_at_start_bare
+                && !scored_span_follows_horizontal_rule
+                && !scored_span_follows_div
+                && !scored_anchor_follows_heading
+                && !scored_anchor_follows_footnote_block
+                && !empty_footnote_tail_bare
+                && !collapsible_heading_tail
+                && !tail_break
+                && !tail_bare
+                && !tail_lead
+                && !tail_fold
+                && !label_break
+                && !label_bare
+                && !understrike_break
+                && !understrike_bare
+                && !understrike_lead
+                && !understrike_fold_bare
+                && (follows_table
+                    || reopens_paragraph_after_separator
+                    || blank_tail_split && !close_only_paragraph
+                    || ev.loose_split_paragraph
+                    || starts_in_scored_span
+                    || !starts_in_inline_scope
+                    || continued_from_paragraph)),
+        attributes: paragraph_attributes,
+        elements: Vec::new(),
+        ends_with_scored_span: false,
+        ends_with_plain_span_close: false,
+        ends_at_advanced_table: false,
+    });
+    let paragraph_has_visible_size_content = container
+        .elements()
+        .iter()
+        .any(element_has_visible_size_content);
+    group.elements.append(container.elements_mut());
+    if group.elements.is_empty()
+        && let Some(id_spans) = trailing_aligned_image_id_spans
+    {
+        group.elements = wrap_scope_elements(&id_spans, Vec::new());
+    }
+    if ((effects.saw_empty_inline_owner && !active.drop_empty_inline_owner_paragraph)
+        || (is_centered_paragraph && had_elements))
+        && group.elements.is_empty()
+    {
+        group
+            .attributes
+            .insert(WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, Cow::Borrowed(""));
+    }
+    group.ends_with_scored_span = effects.scored_span_at_end;
+    group.ends_with_plain_span_close = effects.plain_span_closed_at_end;
+    state.previous_scored_close =
+        effects.scored_span_at_end || effects.scored_inner_anchor_join_at_end;
+    state.bare_scored_span_close_after_list = false;
+    if paragraph_has_visible_size_content {
+        active.advance_size_empty_raw_unit();
+    }
+    state.previous_heading_collapsible_tail = collapsible_heading_tail
+        || collapsible_heading_tail_paragraph
+        || heading_line_ended;
+    state.previous_was_aligned_image = false;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_root_block_element<'t>(
+    state: &mut RootSequenceState<'t>,
+    mut element: Element<'t>,
+    next_element: Option<&Element<'t>>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    bib: &mut Option<BibliographyLowering<'_, 't>>,
+) {
+    if matches!(
+        &element,
+        Element::Table(table) if table.table_type == TableType::Advanced
+    ) && let Some(group) = state.paragraph_group.as_mut()
+    {
+        group.ends_at_advanced_table = true;
+    }
+    flush_paragraph_group(&mut state.output, &mut state.paragraph_group, false);
+    if align_head_joins_previous_chunk(&state.output, &element, active)
+        && let Some(position) = active.anchor_position()
+    {
+        active.kill_from(position);
+    }
+    strip_redundant_align_head_breaks(&mut element, active);
+    let current_is_aligned_image = is_wikidot_aligned_image(&element)
+        || is_wikidot_reopened_heading_image_div(&element);
+    if state.previous_was_aligned_image
+        && is_wikidot_heading(&element)
+        && let Some(wrapper) = active.heading.wrapper.take()
+    {
+        active.kill_scope(wrapper);
+        active.heading.wrapper_dying = false;
+    }
+    let scope_before = active.outer_active_position();
+    let is_explicit_block_list = matches!(
+        &element,
+        Element::List {
+            wikidot_explicit_block: true,
+            ..
+        }
+    );
+    let block_kind = (
+        matches!(&element, Element::Container(c) if c.ctype() == ContainerType::Align(Alignment::Center)),
+        matches!(&element, Element::HorizontalRule),
+    );
+    match &mut element {
+        Element::List { attributes, .. } => {
+            state.list_close_tail = span_list_close_tail_of(attributes);
+            state.understrike_list_close_tail =
+                understrike_list_close_tail_of(attributes);
+            state.label_list_close_tail = format_label_list_close_tail_of(attributes);
+            state.stopped_tail_blank = understrike_tail_blank_of(attributes);
+            state.span_blank_armed = span_blank_tail_of(attributes);
+            state.scope_closed_in_last_list = active.has_span_or_size_scope()
+                && list_items_close_inline_scope(&element);
+        }
+        _ => {
+            state.list_close_tail = None;
+            state.understrike_list_close_tail = None;
+            state.label_list_close_tail = None;
+            state.stopped_tail_blank = false;
+            state.span_blank_armed = false;
+            state.scope_closed_in_last_list = false;
+        }
+    }
+    let previous_next_reopen = active.heading.next_is_reopen_collapsible;
+    let previous_next_reopen_image = active.heading.next_is_reopen_heading_image;
+    let previous_in_reopen_image = active.heading.in_reopen_heading_image;
+    active.heading.next_is_reopen_collapsible = is_wikidot_heading(&element)
+        && next_element.is_some_and(is_wikidot_reopen_collapsible_frame);
+    active.heading.next_is_reopen_heading_image = is_wikidot_heading(&element)
+        && next_element.is_some_and(is_wikidot_reopened_heading_image_div);
+    active.heading.in_reopen_heading_image =
+        is_wikidot_reopened_heading_image_div(&element);
+    if active.has_active_scope()
+        && matches!(
+            state.output.last(),
+            Some(Element::Container(prev))
+                if prev.ctype() == ContainerType::Paragraph
+                    && prev
+                        .attributes()
+                        .get()
+                        .contains_key(WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER)
+        )
+        && let Element::Collapsible(collapsible) = &mut element
+        && !matches!(
+            collapsible.elements.first(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        )
+    {
+        collapsible.elements.insert(
+            0,
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+        );
+    }
+    let prev_needs_id_span_sep = match state.output.last() {
+        Some(Element::DefinitionList(_)) => true,
+        Some(Element::Container(prev))
+            if matches!(prev.ctype(), ContainerType::Align(_)) =>
+        {
+            true
+        }
+        Some(Element::Container(prev))
+            if prev.ctype() == ContainerType::Paragraph
+                && !prev.elements().is_empty()
+                && !prev.elements().iter().all(is_break_only_inline_tree) =>
+        {
+            true
+        }
+        _ => false,
+    };
+    if prev_needs_id_span_sep
+        && matches!(
+            &element,
+            Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
+        )
+        && let Some(id_spans) = active_id_span_wrappers(active)
+    {
+        state.output.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            wrap_scope_elements(&id_spans, Vec::new()),
+            AttributeMap::new(),
+        )));
+    }
+    let is_bottom_hide_link = matches!(
+        &element,
+        Element::WikidotBlockFrame(frame)
+            if frame.collapsible_link.is_some()
+                && frame
+                    .attributes
+                    .get()
+                    .get("class")
+                    .is_some_and(|c| c.as_ref() == "collapsible-block-unfolded-link")
+    );
+    let is_bare_span_close_after_explicit_list = matches!(
+        &element,
+        Element::Partial(PartialElement::InlineSpanClose(_))
+    ) && matches!(
+        state.output.last(),
+        Some(Element::List {
+            wikidot_explicit_block: true,
+            ..
+        })
+    );
+    let mut sequence = vec![element];
+    let seq_effects = lower_sequence(
+        &mut sequence,
+        valid,
+        ordinal,
+        active,
+        trim_next_break,
+        bib,
+        LowerSeqFlags {
+            root_structural_boundary: true,
+            segment: true,
+            bare_root: true,
+            after_collapsible: matches!(
+                state.output.last(),
+                Some(Element::Collapsible { .. })
+            ),
+            after_table: matches!(state.output.last(), Some(Element::Table(_))),
+            after_blockquote: matches!(state.output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
+        },
+    );
+    active.heading.next_is_reopen_collapsible = previous_next_reopen;
+    active.heading.next_is_reopen_heading_image = previous_next_reopen_image;
+    active.heading.in_reopen_heading_image = previous_in_reopen_image;
+    if is_explicit_block_list {
+        fold_scope_break_unit(&mut state.output, &mut sequence);
+    }
+    if matches!(
+        state.output.last(),
+        Some(
+            Element::DefinitionList(_)
+                | Element::List {
+                    wikidot_explicit_block: false,
+                    ..
+                }
+        )
+    ) && scope_before.is_some_and(|pos| {
+        active.scopes[pos].kind == ScopeKind::Anchor && active.scopes[pos].scored
+    }) && sequence.len() == 1
+        && matches!(
+            &sequence[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Blockquote
+                    && matches!(
+                        container.elements(),
+                        [
+                            Element::Anchor { elements, .. },
+                            Element::Container(paragraph),
+                        ] if elements.is_empty()
+                            && paragraph.ctype() == ContainerType::Paragraph
+                    )
+        )
+        && let Element::Container(mut container) = sequence.pop().unwrap()
+    {
+        let paragraph = container.elements_mut().pop().unwrap();
+        sequence.push(paragraph);
+    }
+    record_loose_scope_block(active, block_kind.0, block_kind.1);
+    let scope_continues =
+        scope_before.is_some() && scope_before == active.outer_active_position();
+    append_root_sequence(&mut state.output, &mut sequence, scope_continues);
+    if state.previous_heading_collapsible_tail
+        && is_bottom_hide_link
+        && let Some(wrapper) = active.heading.wrapper.take()
+    {
+        active.kill_scope(wrapper);
+    }
+    if state.trim_break_after_scored_anchor_div {
+        state.trim_break_after_scored_anchor_div = false;
+        *trim_next_break = true;
+    }
+    if current_is_aligned_image {
+        active.advance_size_empty_raw_unit();
+    }
+    state.previous_scored_close = false;
+    state.bare_scored_span_close_after_list =
+        is_bare_span_close_after_explicit_list && seq_effects.scored_span_at_end;
+    state.previous_heading_collapsible_tail = false;
+    state.previous_was_aligned_image = current_is_aligned_image;
+}
+
 fn lower_root_sequence<'t>(
     elements: &mut Vec<Element<'t>>,
     valid: &BTreeSet<usize>,
@@ -3364,42 +4151,23 @@ fn lower_root_sequence<'t>(
         .iter()
         .any(|element| matches!(element, Element::FootnoteBlock { .. }))
         && elements.iter().any(subtree_contains_footnote);
-    let mut output = Vec::with_capacity(elements.len());
-    let mut paragraph_group: Option<ParagraphGroup<'t>> = None;
-    let mut previous_scored_close = false;
-    let mut bare_scored_span_close_after_list = false;
-    let mut trim_break_after_scored_anchor_div = false;
-    let mut previous_heading_collapsible_tail = false;
-    let mut previous_was_aligned_image = false;
-    let mut pending: Vec<Element<'t>> = Vec::new();
-    // Tail shape of a span-content format pair that closed beyond the
-    // explicit list just processed (spanin family); consumed by the next
-    // root paragraph.
-    let mut list_close_tail: Option<SpanListCloseTail> = None;
-    // Tail shape of a stopped underline/strikethrough pair that closed
-    // beyond the explicit list just processed; consumed by the next root
-    // paragraph like the spanin tail above.
-    let mut understrike_list_close_tail: Option<SpanListCloseTail> = None;
-    // Tail shape of a span/size scope inside a format pair that closed
-    // beyond the explicit list just processed (inverse strong-x shape);
-    // consumed by the next root paragraph like the tails above.
-    let mut label_list_close_tail: Option<SpanListCloseTail> = None;
-    // Whether the explicit list just appended to `output` carries an
-    // inline span/size scope close inside its items (item 84(e)); the
-    // pending tail of a rejected pair drops its separator break only then.
-    // Recorded from the raw (pre-lowering) element: lowering resolves the
-    // close partial into a scope container.
-    let mut scope_closed_in_last_list = false;
-    // Sptail blank-gap companion of a stopped fold tail, recorded from the
-    // raw list element alongside the tail marks below: the gap after the
-    // stopped pair's closer held a blank line. Read by the second-list gate
-    // and the paragraph arm; cleared wherever the tail marks are cleared.
-    let mut stopped_tail_blank = false;
-    // Sptail blank-gap spanin tail, recorded the same way: a bold/italics
-    // pair crossed the list and the gap after its closer held a blank line.
-    // Single-shot like the tail marks: the paragraph arm consumes it, the
-    // list arms overwrite it.
-    let mut span_blank_armed = false;
+    let mut state = RootSequenceState {
+        output: Vec::with_capacity(elements.len()),
+        paragraph_group: None,
+        previous_scored_close: false,
+        bare_scored_span_close_after_list: false,
+        trim_break_after_scored_anchor_div: false,
+        previous_heading_collapsible_tail: false,
+        previous_was_aligned_image: false,
+        pending: Vec::new(),
+        list_close_tail: None,
+        understrike_list_close_tail: None,
+        label_list_close_tail: None,
+        scope_closed_in_last_list: false,
+        stopped_tail_blank: false,
+        span_blank_armed: false,
+        has_footnotes,
+    };
 
     let mut iter = mem::take(elements).into_iter().peekable();
     while let Some(mut element) = iter.next() {
@@ -3410,25 +4178,24 @@ fn lower_root_sequence<'t>(
         );
         let treat_aligned_image_as_block = is_wikidot_aligned_image(&element)
             && (active.has_active_scope()
-                || paragraph_group.is_some()
-                || pending.iter().any(contains_inline_scope_control));
+                || state.paragraph_group.is_some()
+                || state.pending.iter().any(contains_inline_scope_control));
         if !is_paragraph && element.paragraph_safe() && !treat_aligned_image_as_block {
-            pending.push(element);
+            state.pending.push(element);
             continue;
         }
-        // Sptail post-list tail evidence, captured before the pending flush
-        // below takes `pending` and appends to `output`.
-        let pending_had_content = pending_tail_has_content(pending.as_slice());
+        let pending_had_content = pending_tail_has_content(state.pending.as_slice());
         let pending_has_visible_size_content =
-            pending.iter().any(element_has_visible_size_content);
-        let pending_has_no_scope_close = !pending.iter().any(is_scope_close_partial);
-        let pending_trailing_blank = pending.last().is_some_and(|tail| {
+            state.pending.iter().any(element_has_visible_size_content);
+        let pending_has_no_scope_close =
+            !state.pending.iter().any(is_scope_close_partial);
+        let pending_trailing_blank = state.pending.last().is_some_and(|tail| {
             matches!(tail, Element::Text(text) if text.trim().is_empty() && text.contains('\n'))
         });
-        let post_list_position = output_ends_with_explicit_list(&output);
+        let post_list_position = output_ends_with_explicit_list(&state.output);
         let tail_scope_open = active.has_span_or_size_scope();
         let pending_closes_scored_span_after_list = post_list_position
-            && pending.iter().all(|el| {
+            && state.pending.iter().all(|el| {
                 matches!(
                     el,
                     Element::LineBreak
@@ -3436,7 +4203,7 @@ fn lower_root_sequence<'t>(
                         | Element::Partial(PartialElement::InlineSpanClose(_))
                 ) || matches!(el, Element::Text(text) if text.trim().is_empty())
             })
-            && pending.iter().any(|el| {
+            && state.pending.iter().any(|el| {
                 matches!(el, Element::Partial(PartialElement::InlineSpanClose(_)))
             })
             && active
@@ -3444,35 +4211,36 @@ fn lower_root_sequence<'t>(
                 .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
         let pending_closes_scored_anchor_after_blockquote =
             matches!(
-                output.last(),
+                state.output.last(),
                 Some(Element::Container(container))
                     if container.ctype() == ContainerType::Blockquote
-            ) && pending.iter().any(|el| {
+            ) && state.pending.iter().any(|el| {
                 matches!(
                     el,
                     Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
                         if attrs.get().contains_key("data-ftml-score-anchor")
                 )
-            }) && pending.iter().any(|el| {
+            }) && state.pending.iter().any(|el| {
                 matches!(el, Element::Partial(PartialElement::InlineAnchorClose(_)))
             });
-        let pending_closes_scored_anchor_after_footnote = matches!(
-            output.as_slice(),
-            [.., Element::Anchor { .. }, Element::FootnoteBlock { .. }]
-        ) && pending.iter().all(|el| {
+        let pending_closes_scored_anchor_after_footnote =
             matches!(
-                el,
-                Element::LineBreak
-                    | Element::LineBreaks(_)
-                    | Element::Partial(PartialElement::InlineAnchorClose(_))
-            ) || matches!(el, Element::Text(text) if text.trim().is_empty())
-        }) && pending.iter().any(
-            |el| matches!(el, Element::Partial(PartialElement::InlineAnchorClose(_))),
-        );
+                state.output.as_slice(),
+                [.., Element::Anchor { .. }, Element::FootnoteBlock { .. }]
+            ) && state.pending.iter().all(|el| {
+                matches!(
+                    el,
+                    Element::LineBreak
+                        | Element::LineBreaks(_)
+                        | Element::Partial(PartialElement::InlineAnchorClose(_))
+                ) || matches!(el, Element::Text(text) if text.trim().is_empty())
+            }) && state.pending.iter().any(|el| {
+                matches!(el, Element::Partial(PartialElement::InlineAnchorClose(_)))
+            });
         let pending_flush = flush_root_pending(
-            &mut output,
-            &mut paragraph_group,
-            &mut pending,
+            &mut state.output,
+            &mut state.paragraph_group,
+            &mut state.pending,
             RootFlushState {
                 valid,
                 ordinal,
@@ -3481,842 +4249,64 @@ fn lower_root_sequence<'t>(
                 bib,
             },
             Some(&element),
-            scope_closed_in_last_list,
+            state.scope_closed_in_last_list,
         );
-        let loose_split_paragraph = pending_flush.loose_split_paragraph;
         if pending_flush.flushed {
-            previous_scored_close = false;
-            bare_scored_span_close_after_list = (pending_closes_scored_span_after_list
-                && !active
-                    .iter_active_rev()
-                    .any(|scope| scope.kind == ScopeKind::Span && scope.scored))
-                || ((pending_closes_scored_anchor_after_blockquote
-                    || pending_closes_scored_anchor_after_footnote)
-                    && !active.has_anchor_scope());
+            state.previous_scored_close = false;
+            state.bare_scored_span_close_after_list =
+                (pending_closes_scored_span_after_list
+                    && !active
+                        .iter_active_rev()
+                        .any(|scope| scope.kind == ScopeKind::Span && scope.scored))
+                    || ((pending_closes_scored_anchor_after_blockquote
+                        || pending_closes_scored_anchor_after_footnote)
+                        && !active.has_anchor_scope());
             if pending_has_visible_size_content {
                 active.advance_size_empty_raw_unit();
             }
         }
-        // Sptail second-list gates: the pending tail was just flushed above;
-        // the armed marks still hold the previous list's tail shape (the
-        // list match below overwrites them).
-        if pending_had_content
-            && matches!(
-                &element,
-                Element::List {
-                    wikidot_explicit_block: true,
-                    ..
-                }
-            )
-            && output.last().is_some_and(|tail| !is_block_boundary(tail))
-        {
-            if understrike_list_close_tail == Some(SpanListCloseTail::Fold)
-                || (understrike_list_close_tail.is_none() && stopped_tail_blank)
-            {
-                // Stopped pair's post-list segment followed by a second
-                // list: live retires the enclosing scope at the tail and
-                // keeps the tail break outside it (`<span>b</span><br><ul>`
-                // with bare second-list items); a blank gap drops the break.
-                // A blank-classified gap stamps no stopped tail (fr73 spans
-                // the span family only), so the companion alone arms the
-                // same retire-without-break here. The retired scope also
-                // suppresses the separator break the second list's lowering
-                // would otherwise synthesize.
-                active.retire_span_scopes();
-                active.retire_size_scopes();
-                active.drop_anchor_scopes();
-                if !stopped_tail_blank {
-                    output.push(Element::LineBreak);
-                }
-            } else if span_blank_armed && tail_scope_open && post_list_position {
-                // Spanin blank tail followed by a second list: the blank
-                // break stays inside the tail scope and the scope continues
-                // into the second list.
-                push_post_list_blank_break(&mut output);
-                span_blank_armed = false;
-            } else if list_close_tail.is_none()
-                && understrike_list_close_tail.is_none()
-                && label_list_close_tail.is_none()
-                && !span_blank_armed
-                && pending_trailing_blank
-                && tail_scope_open
-                && post_list_position
-            {
-                push_post_list_blank_break(&mut output);
-            }
-        }
+        let ev = PendingFlushEvidence {
+            pending_had_content,
+            pending_has_no_scope_close,
+            pending_trailing_blank,
+            post_list_position,
+            tail_scope_open,
+            loose_split_paragraph: pending_flush.loose_split_paragraph,
+            flushed: pending_flush.flushed,
+        };
+        apply_second_list_sptail_gates(&mut state, active, &element, &ev);
         if let Element::Container(container) = &mut element
             && container.ctype() == ContainerType::Paragraph
         {
-            // If a blank line immediately follows a completed centered block
-            // inside a loose scope (no intervening inline text), consume the
-            // post-center segment without emitting extra breaks.
-            if !pending_flush.flushed
-                && let Some(pos) = active.active_tail
-                && active.scopes[pos].loose.post_center_segment
-                && !active.scopes[pos].loose.post_center_has_inline_content
-            {
-                active.scopes[pos].loose.post_center_segment = false;
-            }
-            scope_closed_in_last_list = false;
-            if paragraph_group.is_none() || !previous_scored_close {
-                active.sync_chain_to_istack();
-            }
-            if paragraph_group.is_none()
-                && let Some(position) = active.anchor_position()
-                && !active.scope_is_pending(position)
-            {
-                let dying: Vec<usize> = {
-                    let positions = active.active_positions();
-                    let index = positions
-                        .iter()
-                        .position(|entry| *entry == position)
-                        .unwrap_or(positions.len());
-                    positions[index..].to_vec()
-                };
-                if dying.iter().any(|entry| !active.scope_materialized(*entry)) {
-                    output.append(&mut active.copies_from(position));
-                } else if active.scored_anchor_after_list_position == Some(position)
-                    && matches!(
-                        container.elements().first(),
-                        Some(Element::Partial(PartialElement::InlineAnchorOpen(..)))
-                    )
-                    && let Some(Element::Anchor { elements, .. }) = output.last_mut()
-                    && !elements.is_empty()
-                {
-                    elements.push(Element::LineBreak);
-                    elements.push(Element::LineBreak);
-                }
-                if active.scored_anchor_after_list_position == Some(position) {
-                    active.scored_anchor_after_list_position = None;
-                }
-                active.kill_from(position);
-            }
-            let mut paragraph_attributes = container.attributes().clone();
-            // A collapsible body paragraph after a heading-line collapsible
-            // head begins live's next chunk: it wraps even though a block
-            // frame (not a heading/list/table) precedes it.
-            let collapsible_heading_tail = paragraph_attributes
-                .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER)
-                .is_some();
-            let collapsible_heading_tail_paragraph = paragraph_attributes
-                .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_PARAGRAPH_MARKER)
-                .is_some();
-            let collapsible_heading_body = paragraph_attributes
-                .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER)
-                .is_some()
-                || collapsible_heading_tail_paragraph;
-            let heading_line_ended = paragraph_attributes
-                .remove(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER)
-                .is_some();
-            let empty_footnote_tail_bare = paragraph_attributes
-                .remove(WIKIDOT_EMPTY_FOOTNOTE_TAIL_BARE_MARKER)
-                .is_some();
-            if active.heading.wrapper_dying {
-                active.heading.wrapper_dying = false;
-                if let Some(wrapper) = active.heading.wrapper.take() {
-                    active.kill_scope(wrapper);
-                }
-            }
-            if previous_heading_collapsible_tail
-                && !collapsible_heading_tail
-                && !collapsible_heading_tail_paragraph
-                && let Some(wrapper) = active.heading.wrapper.take()
-            {
-                active.kill_scope(wrapper);
-            }
-            // Spanin family: the paragraph right after an explicit list that
-            // a format pair of the span content closed beyond carries the
-            // pair's tail shape from the list element's marker.
-            let span_tail = list_close_tail.take();
-            if matches!(span_tail, Some(SpanListCloseTail::Break)) {
-                while matches!(container.elements().first(), Some(Element::LineBreak)) {
-                    container.elements_mut().remove(0);
-                }
-            }
-            let close_only_paragraph = matches!(
-                container.elements(),
-                [Element::Partial(
-                    PartialElement::InlineSpanClose(_)
-                        | PartialElement::InlineSizeClose(_)
-                )]
-            );
-            // A close-led paragraph (the scope close opens it, with content
-            // after: live `<span><br></span>y`) carries the break tail like
-            // a close-only one: bare, with no inserted lead break.
-            let close_led_paragraph = matches!(
-                container.elements().first(),
-                Some(Element::Partial(
-                    PartialElement::InlineSpanClose(_)
-                        | PartialElement::InlineSizeClose(_)
-                ))
-            );
-            let tail_break = matches!(span_tail, Some(SpanListCloseTail::Break))
-                && (close_only_paragraph || close_led_paragraph);
-            let tail_bare = matches!(span_tail, Some(SpanListCloseTail::Bare))
-                && !close_only_paragraph;
-            let tail_lead = matches!(span_tail, Some(SpanListCloseTail::Lead))
-                && !close_only_paragraph;
-            // pw90 frozen shape (item-21 l2 remainder): the pair's closer is
-            // immediately followed by the enclosing span/size close. Live
-            // closes the scope right after the pair's post-list segment, so
-            // no continuation break is materialised inside the closing
-            // segment (`<span><strong>c</strong></span>`).
-            let tail_fold = matches!(span_tail, Some(SpanListCloseTail::Fold))
-                && close_only_paragraph;
-            // Inverse strong-x tail: the following paragraph renders bare
-            // (with a leading break for the `Break` shape; see the insert
-            // below). The spanin `Break` gate above keys on a close-only
-            // paragraph; this shape's paragraph is the text line that
-            // follows the pair close, so it is gated only on the marker.
-            let label_tail = label_list_close_tail.take();
-            let label_break = matches!(label_tail, Some(SpanListCloseTail::Break));
-            let label_bare = matches!(label_tail, Some(SpanListCloseTail::Bare));
-            // Stopped underline/strikethrough tail: the after-list content
-            // renders bare, outside the inline scope (live `b<br>` / `<br>`
-            // after the list, with no scope tags).
-            let understrike_tail = understrike_list_close_tail.take();
-            let understrike_break =
-                matches!(understrike_tail, Some(SpanListCloseTail::Break));
-            let understrike_bare =
-                matches!(understrike_tail, Some(SpanListCloseTail::Bare));
-            let understrike_lead =
-                matches!(understrike_tail, Some(SpanListCloseTail::Lead));
-            // Fold shape: the stopped pair's post-list segment has content
-            // (live closes the scope at the pair's close marker, right after
-            // it). The pending post-list run is flushed into the still-open
-            // scope before this retirement runs, so the segment renders
-            // inside the scope; the after-list paragraph retires it and
-            // renders bare (no scope tags, no paragraph wrapper). Fires for
-            // close-only after-list paragraphs too — live closes the scope
-            // there as well.
-            let understrike_fold =
-                matches!(understrike_tail, Some(SpanListCloseTail::Fold));
-            // Sptail: a blank-separated fold tail wraps a following content
-            // paragraph (live `<span>b</span><p>z<br></p>`); other folds
-            // stay bare, and close-only paragraphs always do (an empty
-            // wrapped group must never materialise a `<p></p>`).
-            let understrike_fold_bare =
-                understrike_fold && (!stopped_tail_blank || close_only_paragraph);
-            if understrike_break
-                || understrike_bare
-                || understrike_fold
-                || understrike_lead
-            {
-                active.retire_span_scopes();
-                active.retire_size_scopes();
-                active.drop_anchor_scopes();
-                // Like the spanin lead insert below: the gap break may
-                // already lead the paragraph (pushed directly so a
-                // following list keeps it); inserting again doubles it.
-                if (understrike_break || understrike_lead)
-                    && !matches!(container.elements().first(), Some(Element::LineBreak))
-                {
-                    container.elements_mut().insert(0, Element::LineBreak);
-                }
-            }
-            // Sptail post-list blank tail (plain span/size with no tail
-            // marks, or spanin bold/italics with the blank mark): the
-            // pending tail flushed above ends the scope's run with a blank
-            // line. Live keeps the blank break inside the tail scope and
-            // starts the content after it as a fresh paragraph with the
-            // scope reopened; a lone scope close only needs the extra break.
-            // Single-shot like the tail marks: consumed every paragraph.
-            let span_blank = mem::replace(&mut span_blank_armed, false);
-            let blank_tail_split = paragraph_has_scope_close(container)
-                && post_list_position
-                && tail_scope_open
-                && pending_had_content
-                && pending_has_no_scope_close
-                && (span_blank
-                    || pending_trailing_blank
-                        && span_tail.is_none()
-                        && label_tail.is_none()
-                        && understrike_tail.is_none());
-            if blank_tail_split {
-                push_post_list_blank_break(&mut output);
-            }
-            let starts_in_scored_span = active.has_scored_scope();
-            let starts_in_inline_scope = active.has_active_scope();
-            let previous_is_own_chunk_block = collapsible_heading_body
-                || previous_heading_collapsible_tail
-                || previous_was_aligned_image
-                || matches!(
-                    output.last(),
-                    Some(
-                        Element::List { .. }
-                            | Element::Table(_)
-                            | Element::Collapsible { .. }
-                    )
-                )
-                || matches!(
-                    output.last(),
-                    Some(Element::Container(container))
-                        if matches!(
-                            container.ctype(),
-                            ContainerType::Header(_)
-                                | ContainerType::Blockquote
-                                | ContainerType::Align(_)
-                                | ContainerType::Note
-                        )
-                );
-            let reopens_paragraph_after_separator = starts_in_inline_scope
-                && output.last().is_some_and(|element| {
-                    matches!(
-                        element,
-                        Element::HorizontalRule
-                            | Element::ClearFloat(_)
-                            | Element::Module(_)
-                            | Element::Style(_)
-                    ) || is_wikidot_clear_float_div(element)
-                        || element.is_content_separator()
-                });
-            let follows_table =
-                matches!(
-                    output.last(),
-                    Some(
-                        Element::Table(_)
-                            | Element::BibliographyBlock { .. }
-                            | Element::List { .. }
-                    )
-                ) || (matches!(output.last(), Some(Element::DefinitionList(_)))
-                    && active
-                        .anchor_position()
-                        .is_some_and(|position| !active.scope_is_scored(position)));
-            if (empty_footnote_tail_bare || label_break || tail_lead)
-                && !output.is_empty()
-                && paragraph_group.is_none()
-            {
-                if !matches!(container.elements().first(), Some(Element::LineBreak)) {
-                    container.elements_mut().insert(0, Element::LineBreak);
-                }
-            } else if starts_in_inline_scope
-                && !loose_split_paragraph
-                && !collapsible_heading_tail
-                && !reopens_paragraph_after_separator
-                && (!follows_table || tail_break)
-                && !tail_bare
-                && !tail_fold
-                && !blank_tail_split
-                && (!previous_is_own_chunk_block || tail_break)
-                && !output.is_empty()
-                && paragraph_group.is_none()
-                && !(close_only_paragraph
-                    && (post_span_ends_with_literal_color_close(&output)
-                        || matches!(output.last(), Some(Element::FootnoteBlock { .. }))))
-            {
-                container.elements_mut().insert(0, Element::LineBreak);
-            }
-            let continued_from_paragraph =
-                paragraph_group.is_some() || previous_is_own_chunk_block;
-            let trailing_aligned_image_id_spans =
-                if previous_was_aligned_image && close_only_paragraph {
-                    active_id_span_wrappers(active)
-                } else {
-                    None
-                };
-            let open_only_before_aligned_image = !container.elements().is_empty()
-                && container.elements().iter().all(|item| {
-                    matches!(
-                        item,
-                        Element::Partial(
-                            PartialElement::InlineSpanOpen(..)
-                                | PartialElement::InlineSizeOpen(..)
-                        )
-                    )
-                })
-                && iter.peek().is_some_and(is_wikidot_aligned_image);
-            active.leading_space_moves_out = false;
-            let had_elements = !container.elements().is_empty();
-            let effects = lower_sequence(
-                container.elements_mut(),
+            lower_root_paragraph_element(
+                &mut state,
+                container,
+                iter.peek(),
+                &ev,
                 valid,
                 ordinal,
                 active,
                 trim_next_break,
                 bib,
-                LowerSeqFlags {
-                    root_structural_boundary: false,
-                    segment: !open_only_before_aligned_image,
-                    bare_root: false,
-                    after_collapsible: matches!(
-                        output.last(),
-                        Some(Element::Collapsible { .. })
-                    ),
-                    after_table: matches!(output.last(), Some(Element::Table(_))),
-                    after_blockquote: matches!(output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
-                },
             );
-            active.pend_all();
-            let is_centered_paragraph = paragraph_attributes.get().contains_key("style");
-            let scored_anchor_empty_before_div = !effects.scored_span_closed_anywhere
-                && matches!(
-                    container.elements().last(),
-                    Some(Element::Anchor { elements, .. })
-                        if elements.iter().all(|item| {
-                            matches!(
-                                item,
-                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
-                            )
-                        })
-                )
-                && active
-                    .anchor_position()
-                    .is_some_and(|position| active.scope_is_scored(position))
-                && iter.peek().is_some_and(|next| {
-                    matches!(
-                        next,
-                        Element::Code(_)
-                            | Element::HorizontalRule
-                            | Element::ClearFloat(_)
-                    ) || matches!(
-                        next,
-                        Element::Container(next)
-                            if matches!(
-                                next.ctype(),
-                                ContainerType::Div | ContainerType::Blockquote
-                            )
-                    )
-                });
-            let scored_anchor_empty_before_non_div = scored_anchor_empty_before_div
-                && !matches!(
-                    iter.peek(),
-                    Some(Element::Container(next))
-                        if next.ctype() == ContainerType::Div
-                );
-            let scored_anchor_empty_before_code = scored_anchor_empty_before_div
-                && matches!(iter.peek(), Some(Element::Code(_)));
-            if scored_anchor_empty_before_div
-                && let Some(position) = active.anchor_position()
-            {
-                active.pop_istack_through_anchor();
-                active.kill_from(position);
-                if scored_anchor_empty_before_non_div {
-                    active.nested_scored_anchor_closers += 1;
-                    active.nested_scored_anchor_crossed_block = true;
-                }
-                if !scored_anchor_empty_before_code {
-                    trim_break_after_scored_anchor_div = true;
-                }
-            }
-            let scored_anchor_before_footnote_block = has_footnotes
-                && !scored_anchor_empty_before_div
-                && matches!(iter.peek(), Some(Element::FootnoteBlock { .. }))
-                && matches!(
-                    container.elements().last(),
-                    Some(Element::Anchor { elements, .. })
-                        if elements.iter().all(|item| {
-                            matches!(
-                                item,
-                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
-                            )
-                        })
-                )
-                && active
-                    .anchor_position()
-                    .is_some_and(|position| active.scope_is_scored(position));
-            if scored_anchor_before_footnote_block
-                && let Some(position) = active.anchor_position()
-            {
-                active.pop_istack_through_anchor();
-                active.kill_from(position);
-                active.nested_scored_anchor_closers += 1;
-                active.nested_scored_anchor_crossed_block = true;
-            }
-            let scored_close_anchor_before_bibliography = effects
-                .scored_span_closed_at_start
-                && paragraph_group.is_none()
-                && matches!(output.last(), Some(Element::FootnoteBlock { .. }))
-                && matches!(iter.peek(), Some(Element::BibliographyBlock { .. }))
-                && container.elements().len() == 1
-                && matches!(
-                    container.elements().first(),
-                    Some(Element::Anchor { elements, .. })
-                        if elements.iter().all(|item| {
-                            matches!(
-                                item,
-                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
-                            )
-                        })
-                );
-            if scored_close_anchor_before_bibliography
-                && let Some(position) = active.anchor_position()
-            {
-                active.pop_istack_through_anchor();
-                active.kill_from(position);
-            }
-            let scored_anchor_after_anchor = effects.scored_anchor_opened_at_start
-                && !previous_scored_close
-                && paragraph_group.as_ref().is_some_and(|group| {
-                    matches!(group.elements.last(), Some(Element::Anchor { .. }))
-                });
-            let scored_span_after_span = effects.scored_span_opened_at_start
-                && !effects.scored_anchor_opened_at_start
-                && !previous_scored_close
-                && paragraph_group
-                    .as_ref()
-                    .is_some_and(|group| group.ends_with_plain_span_close);
-            let joins_previous = !is_centered_paragraph
-                && !scored_anchor_after_anchor
-                && !scored_span_after_span
-                && (previous_scored_close
-                    || effects.scored_span_opened_at_start
-                    || effects.scored_span_closed_at_start);
-
-            if !joins_previous {
-                flush_paragraph_group(&mut output, &mut paragraph_group, false);
-            }
-            let scored_span_follows_horizontal_rule = effects.scored_span_opened_at_start
-                && paragraph_group.is_none()
-                && matches!(output.last(), Some(Element::HorizontalRule));
-            let scored_span_follows_div = effects.scored_span_opened_at_start
-                && paragraph_group.is_none()
-                && matches!(
-                    output.last(),
-                    Some(Element::Container(container))
-                        if container.ctype() == ContainerType::Div
-                );
-            let scored_anchor_follows_heading = effects.scored_anchor_opened_at_start
-                && paragraph_group.is_none()
-                && matches!(
-                    output.last(),
-                    Some(Element::Container(container))
-                        if matches!(container.ctype(), ContainerType::Header(_))
-                );
-            let scored_anchor_follows_footnote_block_ws_break = effects
-                .scored_anchor_opened_at_start
-                && paragraph_group.is_none()
-                && has_footnotes
-                && matches!(
-                    output.as_slice(),
-                    [
-                        ..,
-                        Element::FootnoteBlock {
-                            wikidot_inline_suffix: true,
-                            wikidot_tail_attached: false,
-                            ..
-                        },
-                        Element::LineBreak,
-                    ]
-                );
-            if scored_anchor_follows_footnote_block_ws_break {
-                output.pop();
-            }
-            let scored_anchor_follows_footnote_block =
-                scored_anchor_follows_footnote_block_ws_break
-                    || (effects.scored_anchor_opened_at_start
-                        && paragraph_group.is_none()
-                        && has_footnotes
-                        && matches!(
-                            output.last(),
-                            Some(Element::FootnoteBlock {
-                                wikidot_inline_suffix: false,
-                                ..
-                            })
-                        ));
-            let scored_close_at_start_bare = effects.scored_span_closed_at_start
-                && paragraph_group.is_none()
-                && container.elements().is_empty();
-            let scored_span_before_note = !starts_in_scored_span
-                && active.has_scored_scope()
-                && !effects.scored_span_closed_anywhere
-                && matches!(
-                    iter.peek(),
-                    Some(Element::Container(next))
-                        if next.ctype() == ContainerType::Note
-                );
-            let group = paragraph_group.get_or_insert_with(|| ParagraphGroup {
-                wrapped: is_centered_paragraph
-                    || (!scored_anchor_empty_before_div
-                        && !bare_scored_span_close_after_list
-                        && !scored_anchor_before_footnote_block
-                        && !scored_close_anchor_before_bibliography
-                        && !scored_span_before_note
-                        && !scored_close_at_start_bare
-                        && !scored_span_follows_horizontal_rule
-                        && !scored_span_follows_div
-                        && !scored_anchor_follows_heading
-                        && !scored_anchor_follows_footnote_block
-                        && !empty_footnote_tail_bare
-                        && !collapsible_heading_tail
-                        && !tail_break
-                        && !tail_bare
-                        && !tail_lead
-                        && !tail_fold
-                        && !label_break
-                        && !label_bare
-                        && !understrike_break
-                        && !understrike_bare
-                        && !understrike_lead
-                        && !understrike_fold_bare
-                        && (follows_table
-                            || reopens_paragraph_after_separator
-                            || blank_tail_split && !close_only_paragraph
-                            || loose_split_paragraph
-                            || starts_in_scored_span
-                            || !starts_in_inline_scope
-                            || continued_from_paragraph)),
-                attributes: paragraph_attributes,
-                elements: Vec::new(),
-                ends_with_scored_span: false,
-                ends_with_plain_span_close: false,
-                ends_at_advanced_table: false,
-            });
-            let paragraph_has_visible_size_content = container
-                .elements()
-                .iter()
-                .any(element_has_visible_size_content);
-            group.elements.append(container.elements_mut());
-            if group.elements.is_empty()
-                && let Some(id_spans) = trailing_aligned_image_id_spans
-            {
-                group.elements = wrap_scope_elements(&id_spans, Vec::new());
-            }
-            if ((effects.saw_empty_inline_owner
-                && !active.drop_empty_inline_owner_paragraph)
-                || (is_centered_paragraph && had_elements))
-                && group.elements.is_empty()
-            {
-                group
-                    .attributes
-                    .insert(WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, Cow::Borrowed(""));
-            }
-            group.ends_with_scored_span = effects.scored_span_at_end;
-            group.ends_with_plain_span_close = effects.plain_span_closed_at_end;
-            previous_scored_close =
-                effects.scored_span_at_end || effects.scored_inner_anchor_join_at_end;
-            bare_scored_span_close_after_list = false;
-            if paragraph_has_visible_size_content {
-                active.advance_size_empty_raw_unit();
-            }
-            previous_heading_collapsible_tail = collapsible_heading_tail
-                || collapsible_heading_tail_paragraph
-                || heading_line_ended;
-            previous_was_aligned_image = false;
             continue;
         }
-
-        if matches!(
-            &element,
-            Element::Table(table) if table.table_type == TableType::Advanced
-        ) && let Some(group) = paragraph_group.as_mut()
-        {
-            group.ends_at_advanced_table = true;
-        }
-        flush_paragraph_group(&mut output, &mut paragraph_group, false);
-        if align_head_joins_previous_chunk(&output, &element, active)
-            && let Some(position) = active.anchor_position()
-        {
-            active.kill_from(position);
-        }
-        strip_redundant_align_head_breaks(&mut element, active);
-        let current_is_aligned_image = is_wikidot_aligned_image(&element)
-            || is_wikidot_reopened_heading_image_div(&element);
-        if previous_was_aligned_image
-            && is_wikidot_heading(&element)
-            && let Some(wrapper) = active.heading.wrapper.take()
-        {
-            active.kill_scope(wrapper);
-            active.heading.wrapper_dying = false;
-        }
-        let scope_before = active.outer_active_position();
-        let is_explicit_block_list = matches!(
-            &element,
-            Element::List {
-                wikidot_explicit_block: true,
-                ..
-            }
-        );
-        let block_kind = (
-            matches!(&element, Element::Container(c) if c.ctype() == ContainerType::Align(Alignment::Center)),
-            matches!(&element, Element::HorizontalRule),
-        );
-        // Arm the spanin tail state from a list a span-content format pair
-        // closed beyond; any other root element clears it.
-        match &mut element {
-            Element::List { attributes, .. } => {
-                list_close_tail = span_list_close_tail_of(attributes);
-                understrike_list_close_tail = understrike_list_close_tail_of(attributes);
-                label_list_close_tail = format_label_list_close_tail_of(attributes);
-                stopped_tail_blank = understrike_tail_blank_of(attributes);
-                span_blank_armed = span_blank_tail_of(attributes);
-                scope_closed_in_last_list = active.has_span_or_size_scope()
-                    && list_items_close_inline_scope(&element);
-            }
-            _ => {
-                list_close_tail = None;
-                understrike_list_close_tail = None;
-                label_list_close_tail = None;
-                stopped_tail_blank = false;
-                span_blank_armed = false;
-                scope_closed_in_last_list = false;
-            }
-        }
-        let previous_next_reopen = active.heading.next_is_reopen_collapsible;
-        let previous_next_reopen_image = active.heading.next_is_reopen_heading_image;
-        let previous_in_reopen_image = active.heading.in_reopen_heading_image;
-        active.heading.next_is_reopen_collapsible = is_wikidot_heading(&element)
-            && iter.peek().is_some_and(is_wikidot_reopen_collapsible_frame);
-        active.heading.next_is_reopen_heading_image = is_wikidot_heading(&element)
-            && iter
-                .peek()
-                .is_some_and(is_wikidot_reopened_heading_image_div);
-        active.heading.in_reopen_heading_image =
-            is_wikidot_reopened_heading_image_div(&element);
-        if active.has_active_scope()
-            && matches!(
-                output.last(),
-                Some(Element::Container(prev))
-                    if prev.ctype() == ContainerType::Paragraph
-                        && prev
-                            .attributes()
-                            .get()
-                            .contains_key(WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER)
-            )
-            && let Element::Collapsible(collapsible) = &mut element
-            && !matches!(
-                collapsible.elements.first(),
-                Some(Element::LineBreak | Element::LineBreaks(_))
-            )
-        {
-            collapsible.elements.insert(
-                0,
-                Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
-            );
-        }
-        let prev_needs_id_span_sep = match output.last() {
-            Some(Element::DefinitionList(_)) => true,
-            Some(Element::Container(prev))
-                if matches!(prev.ctype(), ContainerType::Align(_)) =>
-            {
-                true
-            }
-            Some(Element::Container(prev))
-                if prev.ctype() == ContainerType::Paragraph
-                    && !prev.elements().is_empty()
-                    && !prev.elements().iter().all(is_break_only_inline_tree) =>
-            {
-                true
-            }
-            _ => false,
-        };
-        if prev_needs_id_span_sep
-            && matches!(
-                &element,
-                Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
-            )
-            && let Some(id_spans) = active_id_span_wrappers(active)
-        {
-            output.push(Element::Container(Container::new(
-                ContainerType::Paragraph,
-                wrap_scope_elements(&id_spans, Vec::new()),
-                AttributeMap::new(),
-            )));
-        }
-        let is_bottom_hide_link = matches!(
-            &element,
-            Element::WikidotBlockFrame(frame)
-                if frame.collapsible_link.is_some()
-                    && frame
-                        .attributes
-                        .get()
-                        .get("class")
-                        .is_some_and(|c| c.as_ref() == "collapsible-block-unfolded-link")
-        );
-        let is_bare_span_close_after_explicit_list = matches!(
-            &element,
-            Element::Partial(PartialElement::InlineSpanClose(_))
-        ) && matches!(
-            output.last(),
-            Some(Element::List {
-                wikidot_explicit_block: true,
-                ..
-            })
-        );
-        let mut sequence = vec![element];
-        let seq_effects = lower_sequence(
-            &mut sequence,
+        lower_root_block_element(
+            &mut state,
+            element,
+            iter.peek(),
             valid,
             ordinal,
             active,
             trim_next_break,
             bib,
-            LowerSeqFlags {
-                root_structural_boundary: true,
-                segment: true,
-                bare_root: true,
-                after_collapsible: matches!(
-                    output.last(),
-                    Some(Element::Collapsible { .. })
-                ),
-                after_table: matches!(output.last(), Some(Element::Table(_))),
-                after_blockquote: matches!(output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
-            },
         );
-        active.heading.next_is_reopen_collapsible = previous_next_reopen;
-        active.heading.next_is_reopen_heading_image = previous_next_reopen_image;
-        active.heading.in_reopen_heading_image = previous_in_reopen_image;
-        if is_explicit_block_list {
-            fold_scope_break_unit(&mut output, &mut sequence);
-        }
-        if matches!(
-            output.last(),
-            Some(
-                Element::DefinitionList(_)
-                    | Element::List {
-                        wikidot_explicit_block: false,
-                        ..
-                    }
-            )
-        ) && scope_before.is_some_and(|pos| {
-            active.scopes[pos].kind == ScopeKind::Anchor && active.scopes[pos].scored
-        }) && sequence.len() == 1
-            && matches!(
-                &sequence[0],
-                Element::Container(container)
-                    if container.ctype() == ContainerType::Blockquote
-                        && matches!(
-                            container.elements(),
-                            [
-                                Element::Anchor { elements, .. },
-                                Element::Container(paragraph),
-                            ] if elements.is_empty()
-                                && paragraph.ctype() == ContainerType::Paragraph
-                        )
-            )
-            && let Element::Container(mut container) = sequence.pop().unwrap()
-        {
-            let paragraph = container.elements_mut().pop().unwrap();
-            sequence.push(paragraph);
-        }
-        record_loose_scope_block(active, block_kind.0, block_kind.1);
-        let scope_continues =
-            scope_before.is_some() && scope_before == active.outer_active_position();
-        append_root_sequence(&mut output, &mut sequence, scope_continues);
-        if previous_heading_collapsible_tail
-            && is_bottom_hide_link
-            && let Some(wrapper) = active.heading.wrapper.take()
-        {
-            active.kill_scope(wrapper);
-        }
-        if trim_break_after_scored_anchor_div {
-            trim_break_after_scored_anchor_div = false;
-            *trim_next_break = true;
-        }
-        if current_is_aligned_image {
-            active.advance_size_empty_raw_unit();
-        }
-        previous_scored_close = false;
-        bare_scored_span_close_after_list =
-            is_bare_span_close_after_explicit_list && seq_effects.scored_span_at_end;
-        previous_heading_collapsible_tail = false;
-        previous_was_aligned_image = current_is_aligned_image;
     }
 
     flush_root_pending(
-        &mut output,
-        &mut paragraph_group,
-        &mut pending,
+        &mut state.output,
+        &mut state.paragraph_group,
+        &mut state.pending,
         RootFlushState {
             valid,
             ordinal,
@@ -4325,11 +4315,11 @@ fn lower_root_sequence<'t>(
             bib,
         },
         None,
-        scope_closed_in_last_list,
+        state.scope_closed_in_last_list,
     );
-    flush_paragraph_group(&mut output, &mut paragraph_group, false);
-    top_up_crossing_anchor_color_breaks(&mut output);
-    *elements = output;
+    flush_paragraph_group(&mut state.output, &mut state.paragraph_group, false);
+    top_up_crossing_anchor_color_breaks(&mut state.output);
+    *elements = state.output;
 }
 
 fn count_trailing_breaks(elements: &[Element<'_>]) -> usize {
@@ -4655,7 +4645,6 @@ fn record_loose_scope_block(active: &mut ActiveScopes<'_>, centered: bool, horiz
     }
 }
 
-#[inline(never)]
 fn strip_redundant_align_head_breaks(
     element: &mut Element<'_>,
     active: &ActiveScopes<'_>,
@@ -4698,7 +4687,6 @@ fn strip_redundant_align_head_breaks(
     }
 }
 
-#[inline(never)]
 fn element_matches_scope_wrapper(
     element: &Element<'_>,
     wrapper: &ScopeWrapper<'_>,
@@ -4720,7 +4708,6 @@ fn element_matches_scope_wrapper(
     }
 }
 
-#[inline(never)]
 fn append_loose_breaks_for_active_scopes<'t>(
     active: &ActiveScopes<'t>,
     sequence: &mut Vec<Element<'t>>,
@@ -5809,6 +5796,1735 @@ fn paragraph_ends_with_unmatched_close(elements: &[Element<'_>]) -> Option<Scope
     (depth < 0).then_some(kind)
 }
 
+struct SequenceLoweringState<'t> {
+    output: Vec<Element<'t>>,
+    run: Vec<Element<'t>>,
+    run_has_content: bool,
+    saw_table_block: bool,
+    stopped_anchor_commit: bool,
+    saw_block: bool,
+    effects: SequenceEffects,
+    last_run_outer_scope: RunMergeState,
+    preserve_space_before_footnote: bool,
+    opened_unscored_in_sequence: bool,
+    prev_plain_span_close: bool,
+}
+
+impl<'t> SequenceLoweringState<'t> {
+    fn new(capacity: usize, bare_root: bool) -> Self {
+        Self {
+            output: Vec::with_capacity(capacity),
+            run: Vec::new(),
+            run_has_content: false,
+            saw_table_block: false,
+            stopped_anchor_commit: false,
+            saw_block: bare_root,
+            effects: SequenceEffects::default(),
+            last_run_outer_scope: RunMergeState::default(),
+            preserve_space_before_footnote: false,
+            opened_unscored_in_sequence: false,
+            prev_plain_span_close: false,
+        }
+    }
+}
+
+fn move_leading_space_out_of_scope<'t>(
+    state: &mut SequenceLoweringState<'t>,
+    active: &mut ActiveScopes<'t>,
+    element: &mut Element<'t>,
+) -> bool {
+    let floor = active.innermost_scope_keeping_leading_space();
+    let starts_with_space = matches!(
+        element,
+        Element::Text(text) if text.starts_with([' ', '\t'])
+    );
+    if !starts_with_space {
+        return false;
+    }
+    let Element::Text(text) = mem::replace(element, Element::LineBreak) else {
+        unreachable!("text element checked above")
+    };
+    let source_text: &str = &text;
+    let rest = source_text.trim_start_matches([' ', '\t']);
+    let ws_len = source_text.len() - rest.len();
+    let whitespace = source_text[..ws_len].to_owned();
+    let remainder = rest.to_owned();
+    drop(text);
+    let saved_tail = active.active_tail;
+    let saved_next = floor.and_then(|f| active.scopes[f].next_active);
+    match floor {
+        Some(f) => {
+            active.scopes[f].next_active = None;
+            active.active_tail = Some(f);
+        }
+        None => active.active_tail = None,
+    }
+    state.run.push(Element::Text(Cow::Owned(whitespace)));
+    flush_run(
+        &mut state.output,
+        &mut state.run,
+        active,
+        &mut state.last_run_outer_scope,
+    );
+    if let Some(f) = floor {
+        active.scopes[f].next_active = saved_next;
+    }
+    active.active_tail = saved_tail;
+    if remainder.is_empty() {
+        return true;
+    }
+    *element = Element::Text(Cow::Owned(remainder));
+    false
+}
+
+type ElementSource<'t> = std::iter::Peekable<std::vec::IntoIter<Element<'t>>>;
+
+#[allow(clippy::too_many_arguments)]
+fn lower_inline_size_open<'t>(
+    state: &mut SequenceLoweringState<'t>,
+    source: &mut ElementSource<'t>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    style: Cow<'t, str>,
+    head_source: Cow<'t, str>,
+    empty_raw_units: Option<usize>,
+) {
+    let at_start = state.output.is_empty() && state.run.is_empty();
+    flush_run(
+        &mut state.output,
+        &mut state.run,
+        active,
+        &mut state.last_run_outer_scope,
+    );
+    let current = *ordinal;
+    *ordinal += 1;
+    if valid.contains(&current) {
+        let leading_space =
+            matches!(source.peek(), Some(Element::Text(text)) if text == " ");
+        if leading_space {
+            source.next();
+            hoist_span_leading_space(
+                at_start,
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
+        }
+        let mut attributes = AttributeMap::new();
+        attributes.insert("style", style);
+        active.push(
+            ScopeKind::Size,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Size,
+                attributes,
+            },
+            false,
+        );
+        if let Some(tail) = active.active_tail {
+            active.scopes[tail].empty_raw_remaining_units = empty_raw_units;
+        }
+        active.record_open_instance(current);
+        emit_align_led_loose_opener_breaks(&state.output, source, &mut state.run, active);
+    } else if !head_source.is_empty() {
+        state.run.push(Element::Text(head_source));
+        state.run_has_content = true;
+    }
+}
+
+fn lower_inline_size_close<'t, I>(
+    state: &mut SequenceLoweringState<'t>,
+    source: &mut std::iter::Peekable<I>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    close_source: Cow<'t, str>,
+) where
+    I: Iterator<Item = Element<'t>>,
+{
+    let resolved = active.resolve_close(*ordinal, InlineTag::Span);
+    let empty = !resolved.is_some_and(|position| active.scope_has_content(position))
+        && state.run.is_empty();
+    let trailing_space =
+        matches!(state.run.last(), Some(Element::Text(text)) if text == " ");
+    let trailing_break = matches!(state.run.last(), Some(Element::LineBreak));
+    let next_starts_with_space = matches!(
+        source.peek(),
+        Some(Element::Text(text)) if text.starts_with(' ')
+    );
+    let next_is_break = matches!(
+        source.peek(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    );
+    if valid.contains(ordinal)
+        && resolved.is_some_and(|position| active.has_anchor_above(position))
+    {
+        active.pop_istack_through_anchor();
+        *ordinal += 1;
+        return;
+    }
+    let current = *ordinal;
+    *ordinal += 1;
+    if valid.contains(&current) {
+        if trailing_space {
+            state.run.pop();
+        }
+        flush_close_run(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+            &mut state.run_has_content,
+        );
+        let hoisted_trailing_space =
+            matches!(state.output.last(), Some(Element::Text(text)) if text == " ");
+        let (last_is_space, rest_ends_with_space, rest_has_content) =
+            match state.output.split_last() {
+                Some((Element::Text(text), rest)) if text == " " => (
+                    true,
+                    elements_end_with_space(rest),
+                    rest.iter().any(element_has_real_content),
+                ),
+                _ => (false, false, false),
+            };
+        let keep_empty_space_in_inline = source.peek().is_none()
+            && rest_has_content
+            && active
+                .istack
+                .iter()
+                .any(|entry| matches!(entry, IstEntry::Inline { .. }));
+        let keep_empty_space = empty
+            && last_is_space
+            && !next_starts_with_space
+            && !rest_ends_with_space
+            && (!matches!(
+                source.peek(),
+                None | Some(Element::LineBreak | Element::LineBreaks(_))
+            ) || keep_empty_space_in_inline);
+        if keep_empty_space && keep_empty_space_in_inline {
+            active.preserved_trailing_space_in_inline = true;
+        }
+        if !keep_empty_space {
+            trim_trailing_space(&mut state.output);
+        }
+        if resolved.is_none() && active.early_closed_size_closers > 0 {
+            active.early_closed_size_closers -= 1;
+        } else if resolved.is_some() || active.has_active_scope() {
+            active.tidy_close(InlineTag::Span);
+        }
+        if (trailing_space || hoisted_trailing_space)
+            && !next_starts_with_space
+            && !next_is_break
+            && !empty
+        {
+            if source.peek().is_some() {
+                state.run.push(text!(" "));
+                state.run_has_content = true;
+                state.preserve_space_before_footnote |=
+                    matches!(source.peek(), Some(Element::Footnote(_)));
+            } else if active.hoist_trailing_space_at_end {
+                active.hoisted_trailing_space_out = true;
+            }
+        }
+        if trailing_break
+            && !next_starts_with_space
+            && !next_is_break
+            && !empty
+            && source.peek().is_some()
+            && (!state.saw_block || state.saw_table_block)
+        {
+            state.output.push(text!(" "));
+        }
+    } else {
+        if !close_source.trim().is_empty() {
+            state.run_has_content = true;
+        }
+        state.run.push(Element::Text(close_source));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_inline_span_open<'t>(
+    state: &mut SequenceLoweringState<'t>,
+    source: &mut ElementSource<'t>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    mut attributes: AttributeMap<'t>,
+    head_source: Cow<'t, str>,
+    body_separator: bool,
+) {
+    let at_start = state.output.is_empty() && state.run.is_empty();
+    let scored = attributes.remove("data-ftml-score-span").is_some();
+    let keep_preceding_break = attributes
+        .remove(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE)
+        .is_some();
+    let definition_term_nested = attributes
+        .remove(WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER)
+        .is_some();
+    let _ = attributes
+        .remove(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE)
+        .is_some();
+    let keep_breaks_after_plain_span = state.prev_plain_span_close
+        && state
+            .run
+            .iter()
+            .all(|item| matches!(item, Element::LineBreak | Element::LineBreaks(_)));
+    state.prev_plain_span_close = false;
+    if scored && !keep_breaks_after_plain_span {
+        let mut popped = false;
+        while matches!(
+            state.run.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            state.run.pop();
+            popped = true;
+        }
+        if keep_preceding_break && popped {
+            state.run.push(Element::LineBreak);
+        }
+    }
+    flush_run(
+        &mut state.output,
+        &mut state.run,
+        active,
+        &mut state.last_run_outer_scope,
+    );
+    let current = *ordinal;
+    *ordinal += 1;
+    if valid.contains(&current) {
+        if body_separator {
+            state.run.push(text!(" "));
+            flush_run(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
+        }
+        let leading_space =
+            matches!(source.peek(), Some(Element::Text(text)) if text == " ");
+        if leading_space {
+            source.next();
+            if !scored {
+                hoist_span_leading_space(
+                    at_start,
+                    &mut state.output,
+                    &mut state.run,
+                    active,
+                    &mut state.last_run_outer_scope,
+                );
+            }
+        }
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes,
+            },
+            scored,
+        );
+        if definition_term_nested && let Some(tail) = active.active_tail {
+            active.scopes[tail].definition_term_nested = true;
+        }
+        active.record_open_instance(current);
+        if scored {
+            state.effects.scored_span_opened_at_start |=
+                at_start && !state.opened_unscored_in_sequence;
+            *trim_next_break = true;
+        } else {
+            state.opened_unscored_in_sequence = true;
+            if !body_separator {
+                emit_align_led_loose_opener_breaks(
+                    &state.output,
+                    source,
+                    &mut state.run,
+                    active,
+                );
+            }
+        }
+    } else if !scored && !head_source.is_empty() {
+        state.run.push(Element::Text(head_source));
+        state.run_has_content = true;
+    }
+}
+
+fn lower_inline_span_close<'t, I>(
+    state: &mut SequenceLoweringState<'t>,
+    source: &mut std::iter::Peekable<I>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    close_source: Cow<'t, str>,
+) where
+    I: Iterator<Item = Element<'t>>,
+{
+    let current = *ordinal;
+    *ordinal += 1;
+    if !valid.contains(&current) {
+        if !close_source.trim().is_empty() {
+            state.run_has_content = true;
+        }
+        state.run.push(Element::Text(close_source));
+        return;
+    }
+    let resolved = active.resolve_close(current, InlineTag::Span);
+    let crosses_barrier = match active.wrap_suppression {
+        ScopeWrapSuppression::Inactive => false,
+        ScopeWrapSuppression::BeforeOrdinal(watermark) => {
+            resolved.is_none_or(|position| position < watermark)
+        }
+    };
+    if crosses_barrier {
+        if let Some(position) = active.pop_pending_above_heading_wrapper() {
+            active.kill_scope(position);
+        }
+        return;
+    }
+    let outer_scored_span_close =
+        resolved.is_none() && active.nested_scored_span_closers > 0;
+    if outer_scored_span_close {
+        active.nested_scored_span_closers -= 1;
+    }
+    let scored = resolved.is_some_and(|position| active.scope_is_scored(position))
+        || outer_scored_span_close;
+    let closed_at_start = state.output.is_empty() && state.run.is_empty();
+    let empty = !resolved.is_some_and(|position| active.scope_has_content(position))
+        && state.run.is_empty();
+    let empty_id_attributes = if empty || closed_at_start {
+        resolved.and_then(|position| {
+            let scope = &active.scopes[position];
+            match &scope.wrapper {
+                ScopeWrapper::Container {
+                    ctype: ContainerType::Span,
+                    attributes,
+                } if attributes.get().contains_key("id") => Some(attributes.clone()),
+                _ => None,
+            }
+        })
+    } else {
+        None
+    };
+    let trailing_space =
+        !scored && matches!(state.run.last(), Some(Element::Text(text)) if text == " ");
+    let trailing_break = !scored && matches!(state.run.last(), Some(Element::LineBreak));
+    let next_starts_with_space = matches!(
+        source.peek(),
+        Some(Element::Text(text)) if text.starts_with(' ')
+    );
+    if resolved.is_some_and(|position| active.has_anchor_above(position)) {
+        active.pop_istack_through_anchor();
+        return;
+    }
+    if scored {
+        while matches!(
+            state.run.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            state.run.pop();
+        }
+    } else if trailing_space && next_starts_with_space {
+        state.run.pop();
+    }
+    flush_close_run(
+        &mut state.output,
+        &mut state.run,
+        active,
+        &mut state.last_run_outer_scope,
+        &mut state.run_has_content,
+    );
+    let preserve_empty_owner_space = empty
+        && !scored
+        && matches!(source.peek(), Some(Element::Footnote(_)))
+        && sequence_starts_with_repeated_list_marker(&state.output, &state.run)
+        && sequence_ends_with_space(&state.output, &state.run);
+    let hoisted_trailing_space =
+        matches!(state.output.last(), Some(Element::Text(text)) if text == " ");
+    let (last_is_space, rest_ends_with_space, rest_has_content) =
+        match state.output.split_last() {
+            Some((Element::Text(text), rest)) if text == " " => (
+                true,
+                elements_end_with_space(rest),
+                rest.iter().any(element_has_real_content),
+            ),
+            _ => (false, false, false),
+        };
+    let keep_empty_space_in_inline = source.peek().is_none()
+        && rest_has_content
+        && active
+            .istack
+            .iter()
+            .any(|entry| matches!(entry, IstEntry::Inline { .. }));
+    let keep_empty_space = empty
+        && !scored
+        && last_is_space
+        && !next_starts_with_space
+        && !rest_ends_with_space
+        && (!matches!(
+            source.peek(),
+            None | Some(Element::LineBreak | Element::LineBreaks(_))
+        ) || keep_empty_space_in_inline);
+    if keep_empty_space && keep_empty_space_in_inline {
+        active.preserved_trailing_space_in_inline = true;
+    }
+    let retain_empty_span = empty_id_attributes.is_some();
+    if empty
+        && !scored
+        && !preserve_empty_owner_space
+        && !keep_empty_space
+        && !retain_empty_span
+    {
+        trim_trailing_space(&mut state.output);
+    }
+    if !(preserve_empty_owner_space || empty && scored)
+        && !keep_empty_space
+        && !retain_empty_span
+    {
+        trim_trailing_space(&mut state.output);
+    }
+    if resolved.is_some() || active.has_active_scope() {
+        active.tidy_close(InlineTag::Span);
+    }
+    if (trailing_space || hoisted_trailing_space)
+        && !next_starts_with_space
+        && !matches!(
+            source.peek(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        )
+        && !empty
+        && !scored
+    {
+        if source.peek().is_some() {
+            state.output.push(text!(" "));
+        } else if active.hoist_trailing_space_at_end {
+            active.hoisted_trailing_space_out = true;
+        }
+    }
+    if trailing_break
+        && !next_starts_with_space
+        && !matches!(
+            source.peek(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        )
+        && !empty
+        && !scored
+        && source.peek().is_some()
+        && (!state.saw_block || state.saw_table_block)
+    {
+        state.output.push(text!(" "));
+    }
+    if scored {
+        state.effects.scored_span_closed = true;
+        state.effects.scored_span_closed_anywhere = true;
+        state.effects.scored_span_closed_at_start |= closed_at_start;
+        state.effects.scored_span_content_after = false;
+        *trim_next_break = true;
+    } else {
+        state.effects.plain_span_closed_at_end = true;
+        state.prev_plain_span_close = true;
+    }
+    state.preserve_space_before_footnote |= preserve_empty_owner_space;
+    if let Some(attributes) = empty_id_attributes {
+        let mut container = Container::new(ContainerType::Span, Vec::new(), attributes);
+        container.set_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
+        state.run.push(Element::Container(container));
+        flush_run(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_inline_anchor_open<'t>(
+    state: &mut SequenceLoweringState<'t>,
+    source: &mut ElementSource<'t>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    mut attributes: AttributeMap<'t>,
+    target: Option<AnchorTarget>,
+) {
+    if let Some(literal_source) =
+        attributes.remove(WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE)
+    {
+        *ordinal += 1;
+        if !literal_source.is_empty() {
+            state.run.push(Element::Text(literal_source));
+            state.run_has_content = true;
+        }
+        return;
+    }
+    let at_start = state.output.is_empty() && state.run.is_empty();
+    let scored = attributes.remove(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE).is_some();
+    let keep_preceding_break = attributes
+        .remove(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE)
+        .is_some();
+    let keep_closing_break = attributes
+        .remove(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE)
+        .is_some();
+    let keep_trailing_break = attributes
+        .remove(WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE)
+        .is_some();
+    let scored_after_list = attributes
+        .remove(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE)
+        .is_some();
+    let scored_after_anchor_break = attributes
+        .remove(WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE)
+        .is_some();
+    let _ = attributes
+        .remove(WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE)
+        .is_some();
+    let _ = attributes
+        .remove(WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE)
+        .is_some();
+    let follows_anchor_break =
+        matches!(state.output.last(), Some(Element::Anchor { .. }))
+            && !state.run.is_empty()
+            && state
+                .run
+                .iter()
+                .all(|item| matches!(item, Element::LineBreak | Element::LineBreaks(_)));
+    if scored && !follows_anchor_break {
+        let mut popped = false;
+        while matches!(
+            state.run.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            state.run.pop();
+            popped = true;
+        }
+        if keep_preceding_break && popped {
+            state.run.push(Element::LineBreak);
+        }
+    }
+    let current = *ordinal;
+    *ordinal += 1;
+    if valid.contains(&current) {
+        if scored
+            && scored_after_anchor_break
+            && !state.effects.scored_span_closed
+            && matches!(state.output.last(), Some(Element::Anchor { .. }))
+            && !state.run.is_empty()
+            && state
+                .run
+                .iter()
+                .all(|item| matches!(item, Element::Text(text) if text.trim().is_empty()))
+        {
+            state.run.clear();
+        }
+        let closed_scored_anchor = active
+            .anchor_position()
+            .is_some_and(|position| active.scope_is_scored(position));
+        if !wikidot_close_anchor_scope(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+            true,
+        ) {
+            flush_run(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
+            if scored && active.istack_unlinked_unscored_anchor_closers > 0 {
+                active.nested_scored_inner_anchor_closers +=
+                    active.istack_unlinked_unscored_anchor_closers;
+                active.istack_unlinked_unscored_anchor_closers = 0;
+            } else if !scored {
+                active.istack_unlinked_unscored_anchor_closers = 0;
+            }
+        } else {
+            if closed_scored_anchor {
+                active.nested_scored_anchor_closers += 1;
+            }
+            if scored {
+                active.nested_scored_inner_anchor_closers +=
+                    1 + active.nested_unscored_anchor_closers;
+                active.nested_unscored_anchor_closers = 0;
+            } else {
+                active.nested_unscored_anchor_closers += 1;
+                active.nested_scored_inner_anchor_closers = 0;
+            }
+        }
+        if scored
+            && scored_after_anchor_break
+            && !state.effects.scored_span_closed
+            && matches!(state.output.last(), Some(Element::Anchor { .. }))
+        {
+            state.output.push(Element::LineBreak);
+        }
+        let leading_space =
+            matches!(source.peek(), Some(Element::Text(text)) if text == " ");
+        if leading_space {
+            source.next();
+            let at_start = state.output.is_empty() && state.run.is_empty();
+            let empty_scored_anchor_body = scored
+                && matches!(
+                    source.peek(),
+                    Some(Element::Partial(PartialElement::InlineAnchorClose(_)))
+                );
+            if !empty_scored_anchor_body
+                && span_leading_space_hoists(at_start, active, &state.output)
+            {
+                state.run.push(text!(" "));
+                flush_run(
+                    &mut state.output,
+                    &mut state.run,
+                    active,
+                    &mut state.last_run_outer_scope,
+                );
+            }
+        }
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor { attributes, target },
+            scored,
+        );
+        if let Some(scope) = active.scopes.last_mut() {
+            scope.keep_closing_break = keep_closing_break;
+            scope.keep_trailing_break = keep_trailing_break;
+        }
+        if scored {
+            if scored_after_list {
+                active.scored_anchor_after_list_position = active.anchor_position();
+            }
+            state.effects.scored_span_opened_at_start |=
+                at_start && !state.opened_unscored_in_sequence;
+            state.effects.scored_anchor_opened_at_start |=
+                at_start && !state.opened_unscored_in_sequence;
+            *trim_next_break = true;
+        } else {
+            state.opened_unscored_in_sequence = true;
+        }
+    } else {
+        flush_run(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_inline_anchor_close<'t, I>(
+    state: &mut SequenceLoweringState<'t>,
+    source: &mut std::iter::Peekable<I>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    after_collapsible: bool,
+    after_table: bool,
+    after_blockquote: bool,
+    close_source: Cow<'t, str>,
+) where
+    I: Iterator<Item = Element<'t>>,
+{
+    let resolved = active.peek_close(InlineTag::Anchor);
+    if valid.contains(&*ordinal)
+        && matches!(
+            active.wrap_suppression,
+            ScopeWrapSuppression::BeforeOrdinal(watermark)
+                if resolved.is_some_and(|position| position < watermark)
+        )
+    {
+        *ordinal += 1;
+        return;
+    }
+    if valid.contains(&*ordinal)
+        && !pending_block_closer_literal(&state.output, &state.run)
+    {
+        let crosses_list = match resolved {
+            Some(position) => {
+                active.scopes[position].origin < active.list_crossing.last_list_ordinal
+            }
+            None => true,
+        };
+        if crosses_list {
+            active.list_crossing.post_list_crossed_close = true;
+        }
+    }
+    let scored = resolved.is_some_and(|position| active.scope_is_scored(position));
+    let keep_closing_break =
+        resolved.is_some_and(|position| active.scopes[position].keep_closing_break);
+    let keep_trailing_break =
+        resolved.is_some_and(|position| active.scopes[position].keep_trailing_break);
+    let outer_scored_inner_close = resolved.is_none()
+        && valid.contains(ordinal)
+        && active.nested_scored_inner_anchor_closers > 0;
+    let outer_scored_anchor_close = resolved.is_none()
+        && valid.contains(ordinal)
+        && (active.nested_scored_anchor_closers > 0
+            || active.nested_scored_inner_anchor_closers > 0);
+    let closed_at_start = state.output.is_empty() && state.run.is_empty();
+    let empty = !resolved.is_some_and(|position| active.scope_has_content(position))
+        && state.run.iter().all(
+            |element| matches!(element, Element::Text(text) if text.trim().is_empty()),
+        );
+    let trailing_space =
+        !scored && matches!(state.run.last(), Some(Element::Text(text)) if text == " ");
+    let trailing_break = !scored
+        && !outer_scored_anchor_close
+        && matches!(state.run.last(), Some(Element::LineBreak));
+    let next_starts_with_space = matches!(
+        source.peek(),
+        Some(Element::Text(text)) if text.starts_with(' ')
+    );
+    if trailing_space && resolved.is_none() && valid.contains(ordinal) {
+        state.run.pop();
+    }
+    if (scored && !keep_closing_break) || outer_scored_anchor_close {
+        let mut popped_break = false;
+        while matches!(
+            state.run.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            state.run.pop();
+            popped_break = true;
+        }
+        if popped_break && outer_scored_inner_close {
+            while let Some(Element::Text(text)) = state.run.last_mut() {
+                let trimmed = text.trim_end_matches([' ', '\t']);
+                if trimmed.is_empty() {
+                    state.run.pop();
+                } else {
+                    if trimmed.len() != text.len() {
+                        let new_len = trimmed.len();
+                        text.to_mut().truncate(new_len);
+                    }
+                    break;
+                }
+            }
+        }
+    } else if trailing_space && next_starts_with_space {
+        state.run.pop();
+    }
+    flush_close_run(
+        &mut state.output,
+        &mut state.run,
+        active,
+        &mut state.last_run_outer_scope,
+        &mut state.run_has_content,
+    );
+    let preserve_empty_owner_space = empty
+        && !scored
+        && matches!(source.peek(), Some(Element::Footnote(_)))
+        && sequence_starts_with_repeated_list_marker(&state.output, &state.run)
+        && sequence_ends_with_space(&state.output, &state.run);
+    let hoisted_trailing_space =
+        matches!(state.output.last(), Some(Element::Text(text)) if text == " ");
+    let scope_materialized =
+        resolved.is_some_and(|position| active.scope_has_content(position));
+    let current = *ordinal;
+    *ordinal += 1;
+    if valid.contains(&current) {
+        if !(preserve_empty_owner_space || empty && scored) && scope_materialized {
+            trim_trailing_space(&mut state.output);
+        }
+        if let Some(position) = resolved {
+            let crossed_collapsible_empty_close = active.scope_is_pending(position)
+                && (after_collapsible
+                    || matches!(state.output.last(), Some(Element::Collapsible { .. })));
+            let crossed_table_scored_empty_close =
+                scored && active.scope_is_pending(position) && after_table;
+            let crossed_blockquote_scored_empty_close = scored
+                && active.scope_is_pending(position)
+                && active.scope_has_content(position)
+                && after_blockquote;
+            if !crossed_collapsible_empty_close
+                && !crossed_table_scored_empty_close
+                && !crossed_blockquote_scored_empty_close
+                && (!active.scope_has_content(position)
+                    || !active.scope_materialized(position))
+            {
+                state
+                    .run
+                    .push(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
+                flush_run(
+                    &mut state.output,
+                    &mut state.run,
+                    active,
+                    &mut state.last_run_outer_scope,
+                );
+            }
+            if active.scored_anchor_after_list_position == Some(position) {
+                active.scored_anchor_after_list_position = None;
+            }
+            active.commit_close_no_reopen(position);
+            active.pop_istack_through_anchor();
+            if crossed_table_scored_empty_close {
+                if active.nested_scored_anchor_closers > 0 {
+                    active.nested_scored_anchor_crossed_block = true;
+                }
+                if state.output.is_empty()
+                    && state.run.is_empty()
+                    && let Some(Element::Text(text)) = source.peek_mut()
+                {
+                    let trimmed = text.trim_start_matches([' ', '\t']);
+                    if trimmed.is_empty() {
+                        source.next();
+                    } else if trimmed.len() != text.len() {
+                        *text = Cow::Owned(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+        if (trailing_space || hoisted_trailing_space || trailing_break)
+            && !next_starts_with_space
+            && !matches!(
+                source.peek(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+            && !empty
+            && !scored
+            && !outer_scored_inner_close
+            && (!trailing_break || !state.saw_block || state.saw_table_block)
+        {
+            if source.peek().is_some() {
+                state.output.push(text!(" "));
+            } else if !trailing_break && active.hoist_trailing_space_at_end {
+                active.hoisted_trailing_space_out = true;
+            }
+        }
+        let mut outer_scored_block_close = false;
+        if resolved.is_none() && active.killed_scored_anchor_closers > 0 {
+            active.killed_scored_anchor_closers -= 1;
+            outer_scored_block_close = true;
+        }
+        if resolved.is_none() && active.nested_scored_anchor_closers > 0 {
+            active.nested_scored_anchor_closers -= 1;
+            if active.nested_scored_anchor_crossed_block {
+                outer_scored_block_close = true;
+                if active.nested_scored_anchor_closers == 0 {
+                    active.nested_scored_anchor_crossed_block = false;
+                }
+            }
+        }
+        if resolved.is_none() && active.nested_scored_inner_anchor_closers > 0 {
+            active.nested_scored_inner_anchor_closers -= 1;
+            if !outer_scored_block_close {
+                state.effects.scored_inner_anchor_closed = true;
+                state.effects.scored_inner_anchor_content_after = false;
+                state.effects.scored_span_closed_at_start |= closed_at_start;
+                *trim_next_break = true;
+            }
+        } else if resolved.is_none() && active.istack_unlinked_unscored_anchor_closers > 0
+        {
+            active.istack_unlinked_unscored_anchor_closers -= 1;
+        } else if resolved.is_none() && active.nested_unscored_anchor_closers > 0 {
+            active.nested_unscored_anchor_closers -= 1;
+        }
+        if scored || outer_scored_block_close {
+            state.effects.scored_span_closed = true;
+            state.effects.scored_span_closed_anywhere = true;
+            state.effects.scored_span_closed_at_start |= closed_at_start;
+            state.effects.scored_span_content_after = false;
+            if !keep_trailing_break {
+                *trim_next_break = true;
+            }
+        }
+        state.preserve_space_before_footnote |= preserve_empty_owner_space;
+    } else {
+        if !close_source.trim().is_empty() {
+            state.run_has_content = true;
+        }
+        state.run.push(Element::Text(close_source));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_self_contained_inline_scope_element<'t, I>(
+    state: &mut SequenceLoweringState<'t>,
+    source: &mut std::iter::Peekable<I>,
+    mut element: Element<'t>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    bib: &mut Option<BibliographyLowering<'_, 't>>,
+    is_stopped_pre: bool,
+    stopped_carries_anchor_close: bool,
+) where
+    I: Iterator<Item = Element<'t>>,
+{
+    let mut nested_active = ActiveScopes::default();
+    let root_parts = inline_scope_parts(&element);
+    if let Some((tag, wrapper)) = &root_parts {
+        nested_active.istack.clone_from(&active.istack);
+        nested_active.istack_push_inline(*tag, wrapper.clone());
+        let outer_next_is_break = matches!(
+            source.peek(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        );
+        let outer_next_starts_with_space = matches!(
+            source.peek(),
+            Some(Element::Text(text)) if text.starts_with(' ')
+        );
+        nested_active.hoist_trailing_space_at_end = (source.peek().is_some()
+            && !outer_next_is_break
+            && !outer_next_starts_with_space)
+            || (source.peek().is_none() && active.hoist_trailing_space_at_end);
+    }
+    let lowered = lower_children(
+        &mut element,
+        valid,
+        ordinal,
+        &mut nested_active,
+        trim_next_break,
+        false,
+        bib,
+    );
+    if lowered {
+        if is_stopped_pre {
+            clear_stop_marker(&mut element);
+        } else if let Some((tag, wrapper)) = &root_parts {
+            let stolen = nested_active.has_active_scope();
+            if stolen {
+                nested_active.tidy_close(*tag);
+            }
+            nested_active.istack.pop();
+            active.istack = std::mem::take(&mut nested_active.istack);
+            if stolen {
+                flush_run(
+                    &mut state.output,
+                    &mut state.run,
+                    active,
+                    &mut state.last_run_outer_scope,
+                );
+                active.push_with_origin(
+                    scope_kind_of_wrapper(wrapper),
+                    wrapper.clone(),
+                    false,
+                    *ordinal,
+                );
+                let children = match &mut element {
+                    Element::Container(data) => std::mem::take(data.elements_mut()),
+                    Element::Color { elements, .. } => std::mem::take(elements),
+                    _ => Vec::new(),
+                };
+                state.run.extend(children);
+                state.run_has_content = true;
+                flush_run(
+                    &mut state.output,
+                    &mut state.run,
+                    active,
+                    &mut state.last_run_outer_scope,
+                );
+                let leftovers: Vec<(ScopeKind, ScopeWrapper<'t>, bool, usize)> =
+                    nested_active
+                        .iter_active_rev()
+                        .map(|scope| {
+                            (
+                                scope.kind,
+                                scope.wrapper.clone(),
+                                scope.scored,
+                                scope.origin,
+                            )
+                        })
+                        .collect();
+                for (kind, leftover_wrapper, scored, origin) in
+                    leftovers.into_iter().rev()
+                {
+                    active.push_with_origin(kind, leftover_wrapper, scored, origin);
+                }
+                return;
+            }
+        }
+        if nested_active.preserved_trailing_space_in_inline {
+            mark_preserve_trailing_space(&mut element);
+        }
+        state.run.push(element);
+        state.run_has_content = true;
+        if nested_active.hoisted_trailing_space_out {
+            if source.peek().is_some() {
+                state.run.push(text!(" "));
+                state.preserve_space_before_footnote |=
+                    matches!(source.peek(), Some(Element::Footnote(_)));
+            } else if active.hoist_trailing_space_at_end {
+                active.hoisted_trailing_space_out = true;
+            }
+        }
+        state.stopped_anchor_commit = stopped_carries_anchor_close;
+    } else {
+        flush_run(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+        );
+        state.output.push(element);
+        state.last_run_outer_scope.reset();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_list_child_in_sequence<'t>(
+    state: &mut SequenceLoweringState<'t>,
+    element: &mut Element<'t>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    segment: bool,
+    bib: &mut Option<BibliographyLowering<'_, 't>>,
+    blank_anchor_reopen: bool,
+    stopped_pair_ends_at_list: bool,
+) {
+    let native_list_takes_run_breaks = matches!(
+        element,
+        Element::List {
+            wikidot_explicit_block: false,
+            ..
+        }
+    ) && active.has_span_or_size_scope()
+        && !matches!(
+            state.run.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        )
+        && state.run.iter().any(|run_element| match run_element {
+            Element::LineBreak | Element::LineBreaks(_) => false,
+            Element::Text(text) => !text.trim().is_empty(),
+            _ => true,
+        });
+    if native_list_takes_run_breaks {
+        state.run.push(Element::LineBreak);
+        state.run.push(Element::LineBreak);
+    }
+    flush_run(
+        &mut state.output,
+        &mut state.run,
+        active,
+        &mut state.last_run_outer_scope,
+    );
+    if matches!(
+        element,
+        Element::List {
+            wikidot_explicit_block: true,
+            ..
+        }
+    ) {
+        end_anchor_at_explicit_list(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+            blank_anchor_reopen,
+        );
+    }
+    let synthetic_non_empty_before: Vec<bool> = match element {
+        Element::List {
+            items,
+            wikidot_unclosed: false,
+            ..
+        } => items
+            .iter()
+            .map(|item| match item {
+                ListItem::Elements {
+                    elements,
+                    attributes,
+                } => {
+                    !elements.is_empty()
+                        && attributes.get().get("style").is_some_and(|s| {
+                            s == "list-style: none"
+                                || s == "list-style: none; display: inline"
+                        })
+                }
+                _ => false,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    lower_children(
+        element,
+        valid,
+        ordinal,
+        active,
+        trim_next_break,
+        segment,
+        bib,
+    );
+    if !synthetic_non_empty_before.is_empty()
+        && let Element::List { items, .. } = element
+        && items.len() == synthetic_non_empty_before.len()
+    {
+        let mut idx = 0usize;
+        items.retain(|item| {
+            let was_non_empty = synthetic_non_empty_before[idx];
+            idx += 1;
+            !(was_non_empty
+                && matches!(
+                    item,
+                    ListItem::Elements { elements, .. } if elements.is_empty()
+                ))
+        });
+    }
+    if stopped_pair_ends_at_list {
+        active.retire_span_scopes();
+        active.retire_size_scopes();
+        active.drop_anchor_scopes();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_block_or_container_in_sequence<'t, I>(
+    state: &mut SequenceLoweringState<'t>,
+    source: &mut std::iter::Peekable<I>,
+    mut element: Element<'t>,
+    valid: &BTreeSet<usize>,
+    ordinal: &mut usize,
+    active: &mut ActiveScopes<'t>,
+    trim_next_break: &mut bool,
+    bib: &mut Option<BibliographyLowering<'_, 't>>,
+    root_structural_boundary: bool,
+    segment: bool,
+    bare_root: bool,
+) where
+    I: Iterator<Item = Element<'t>>,
+{
+    if matches!(element, Element::Table(_)) {
+        state.saw_table_block = true;
+    }
+    state.saw_block = true;
+    let list_scope_wrappers = if root_structural_boundary
+        && active.has_active_scope()
+        && matches!(
+            &element,
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            }
+        ) {
+        let wrappers = active.scope_wrappers();
+        if wrappers.is_empty() {
+            None
+        } else {
+            Some(wrappers)
+        }
+    } else {
+        None
+    };
+    let list_legacy = matches!(element, Element::List { .. });
+    let mut blank_anchor_reopen = false;
+    let mut vanished_empty_explicit_list = false;
+    let stopped_pair_ends_at_list = if list_legacy {
+        if let Element::List { attributes, .. } = &mut element {
+            blank_anchor_reopen = attributes
+                .remove(WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER)
+                .is_some();
+            vanished_empty_explicit_list = attributes
+                .remove(WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER)
+                .is_some();
+            let stopped = attributes
+                .remove(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
+                .is_some();
+            if stopped {
+                strip_span_list_close_tail_markers(attributes);
+                strip_understrike_list_close_tail_markers(attributes);
+                strip_format_label_list_close_tail_markers(attributes);
+            }
+            stopped
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    let mut child_hoisted_trailing_space = false;
+    if list_legacy {
+        lower_list_child_in_sequence(
+            state,
+            &mut element,
+            valid,
+            ordinal,
+            active,
+            trim_next_break,
+            segment,
+            bib,
+            blank_anchor_reopen,
+            stopped_pair_ends_at_list,
+        );
+    } else {
+        if active.in_blockquote_children
+            && let Element::Container(mut container) = element
+        {
+            let unwrap_scored_anchor_open = container.ctype() == ContainerType::Paragraph
+                && source.peek().is_none()
+                && matches!(
+                    container.elements().last(),
+                    Some(Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)))
+                        if attrs.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+                );
+            let unwrap_scored_close = unwrap_scored_anchor_open
+                || (container.ctype() == ContainerType::Paragraph
+                    && match paragraph_ends_with_unmatched_close(container.elements()) {
+                        Some(ScopeKind::Anchor) => {
+                            active
+                                .anchor_position()
+                                .is_some_and(|p| active.scope_is_scored(p))
+                                || active.nested_scored_anchor_closers > 0
+                                || active.killed_scored_anchor_closers > 0
+                        }
+                        Some(ScopeKind::Span) => active
+                            .iter_active_rev()
+                            .any(|s| s.kind == ScopeKind::Span && s.scored),
+                        _ => false,
+                    });
+            if unwrap_scored_close {
+                flush_run(
+                    &mut state.output,
+                    &mut state.run,
+                    active,
+                    &mut state.last_run_outer_scope,
+                );
+                let prev_bq = active.in_blockquote_children;
+                active.in_blockquote_children = false;
+                lower_sequence(
+                    container.elements_mut(),
+                    valid,
+                    ordinal,
+                    active,
+                    trim_next_break,
+                    bib,
+                    LowerSeqFlags {
+                        root_structural_boundary: false,
+                        segment,
+                        bare_root: false,
+                        after_collapsible: false,
+                        after_table: false,
+                        after_blockquote: false,
+                    },
+                );
+                active.in_blockquote_children = prev_bq;
+                state.output.append(container.elements_mut());
+                return;
+            }
+            element = Element::Container(container);
+        }
+        let block_boundary = is_block_boundary(&element);
+        let last_is_pb = matches!(
+            state.output.last(),
+            Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
+        ) || state.output.last().is_some_and(is_block_boundary);
+        let next_is_block_boundary_not_align = matches!(
+            source.peek(),
+            Some(next) if is_block_boundary(next)
+                && !matches!(next, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
+        );
+        if block_boundary
+            && !matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
+            && !state.run.is_empty()
+            && last_is_pb
+            && active.has_active_scope()
+            && state
+                .run
+                .iter()
+                .all(|e| matches!(e, Element::LineBreak | Element::LineBreaks(_)))
+        {
+            state.run.clear();
+        }
+        if is_break_only_span(&element)
+            && last_is_pb
+            && next_is_block_boundary_not_align
+            && active.has_active_scope()
+        {
+            return;
+        }
+        if block_boundary && active.has_active_scope() {
+            strip_trailing_space_from_vec(&mut state.run);
+        }
+        if is_wikidot_heading(&element) {
+            emit_heading_inline_closure(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
+        }
+        flush_run(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+        );
+        if matches!(element, Element::TabView(_)) {
+            emit_tabview_lead_segment(&mut state.output, active);
+        }
+        if !bare_root
+            && matches!(
+                &element,
+                Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
+            )
+            && state.output.last().is_some_and(is_break_only_span)
+            && let Some(id_spans) = active_id_span_wrappers(active)
+        {
+            state.output.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                wrap_scope_elements(&id_spans, Vec::new()),
+                AttributeMap::new(),
+            )));
+        }
+        let is_paragraph = matches!(
+            &element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+        );
+        let mut skip_lower_children = false;
+        if block_boundary {
+            if !segment {
+                active.drop_anchor_scopes();
+            } else if !matches!(element, Element::Table(_)) {
+                if align_head_joins_previous_chunk(&state.output, &element, active)
+                    && let Some(position) = active.anchor_position()
+                {
+                    active.kill_from(position);
+                }
+                close_live_anchor(
+                    &mut state.output,
+                    &mut state.run,
+                    active,
+                    &mut state.last_run_outer_scope,
+                );
+                active.enter_block();
+                if matches!(
+                    &element,
+                    Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
+                ) {
+                    active.sync_chain_to_istack();
+                }
+                if let Element::Collapsible(collapsible) = &mut element
+                    && active.has_anchor_scope()
+                {
+                    collapsible.wikidot_block_open_elements =
+                        active.nested_empty_copies();
+                    if let Some(position) = active.anchor_position() {
+                        active.kill_from(position);
+                    }
+                }
+                if let Element::Code(code_block) = &mut element
+                    && active.has_anchor_scope()
+                {
+                    code_block.wikidot_block_open_elements = active.nested_empty_copies();
+                    if let Some(position) = active.anchor_position() {
+                        active.kill_from(position);
+                    }
+                }
+                if let Element::Math(math) = &mut element
+                    && active.has_anchor_scope()
+                {
+                    math.wikidot_block_open_elements = active.nested_empty_copies();
+                    if let Some(position) = active.anchor_position() {
+                        active.kill_from(position);
+                    }
+                }
+                if is_wikidot_embed_no_match_error_block(&element)
+                    && let Some(position) = active.anchor_position()
+                {
+                    active.kill_from(position);
+                }
+                if rewrite_unknown_module_under_anchor(
+                    &mut element,
+                    active,
+                    trim_next_break,
+                ) {
+                    skip_lower_children = true;
+                } else if matches!(element, Element::Module(_) | Element::Style(_)) {
+                    *trim_next_break = true;
+                    if active.has_anchor_scope()
+                        && let Some(position) = active.anchor_position()
+                    {
+                        active.kill_from(position);
+                    }
+                }
+            } else if let Element::Table(table) = &element
+                && active.enclosing_block_depth > 0
+                && let Some(position) = active.anchor_position()
+                && !active.scope_is_scored(position)
+            {
+                let has_scored_anchor = table.rows.iter().any(|row| {
+                    row.cells.iter().any(|cell| {
+                        cell.elements.iter().any(|el| {
+                            matches!(
+                                el,
+                                Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                                    if attrs.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
+                            )
+                        })
+                    })
+                });
+                state.output.extend(active.nested_empty_copies());
+                active.pop_istack_through_anchor();
+                active.kill_from(position);
+                if has_scored_anchor {
+                    active.nested_scored_inner_anchor_closers += 1;
+                }
+            }
+        } else if is_paragraph && segment {
+            if !matches!(state.output.last(), Some(Element::Table(_))) {
+                active.sync_chain_to_istack();
+            }
+            if active.in_blockquote_children
+                && matches!(
+                    state.output.last(),
+                    Some(Element::Container(prev_bq))
+                        if prev_bq.ctype() == ContainerType::Blockquote
+                            && matches!(
+                                prev_bq.elements().last(),
+                                Some(Element::Anchor { elements, .. })
+                                    if !elements.is_empty()
+                            )
+                )
+                && let Some(position) = active.anchor_position()
+                && active.scope_is_scored(position)
+                && active.scope_is_pending(position)
+            {
+                state.output.append(&mut active.copies_from(position));
+                active.kill_from(position);
+                active.killed_scored_anchor_closers += 1;
+            }
+            close_live_anchor(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
+            if active.heading.wrapper_dying {
+                active.heading.wrapper_dying = false;
+                if let Some(wrapper) = active.heading.wrapper.take() {
+                    active.kill_scope(wrapper);
+                }
+            }
+            active.pend_all();
+        }
+        if let Element::WikidotBlockFrame(frame) = &mut element
+            && let Some(link) = &mut frame.collapsible_link
+        {
+            link.spans = if link.heading.is_some() {
+                active
+                    .wikidot_size_label_spans()
+                    .into_iter()
+                    .take(1)
+                    .collect()
+            } else {
+                active.wikidot_collapsible_label_spans()
+            };
+        }
+        attach_wikidot_block_label_spans(&mut element, active, trim_next_break);
+        let watermark = if block_boundary {
+            Some(active.begin_watch())
+        } else {
+            None
+        };
+        if is_wikidot_reopen_collapsible_frame(&element) {
+            let mut anchor_positions = Vec::new();
+            for position in active.active_positions() {
+                if active.scopes[position].kind == ScopeKind::Anchor {
+                    anchor_positions.push(position);
+                }
+            }
+            for position in anchor_positions {
+                active.kill_scope(position);
+            }
+        }
+        let root_parts = inline_scope_parts(&element);
+        let mut pushed_inline = false;
+        if let Some((tag, wrapper)) = &root_parts {
+            pushed_inline = !active.istack.iter().any(|entry| entry.tag() == *tag);
+            active.istack_push_inline(*tag, wrapper.clone());
+        }
+        let prev_hoist_at_end = active.hoist_trailing_space_at_end;
+        let prev_hoisted_out = active.hoisted_trailing_space_out;
+        let prev_preserved_trailing_space = active.preserved_trailing_space_in_inline;
+        if root_parts.is_some() {
+            let outer_next_is_break = matches!(
+                source.peek(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            );
+            let outer_next_starts_with_space = matches!(
+                source.peek(),
+                Some(Element::Text(text)) if text.starts_with(' ')
+            );
+            active.hoist_trailing_space_at_end = (source.peek().is_some()
+                && !outer_next_is_break
+                && !outer_next_starts_with_space)
+                || (source.peek().is_none() && prev_hoist_at_end);
+        } else {
+            active.hoist_trailing_space_at_end = false;
+        }
+        active.hoisted_trailing_space_out = false;
+        active.preserved_trailing_space_in_inline = false;
+        let previous_next_reopen = active.heading.next_is_reopen_collapsible;
+        active.heading.next_is_reopen_collapsible = previous_next_reopen
+            || (is_wikidot_heading(&element)
+                && source
+                    .peek()
+                    .is_some_and(is_wikidot_reopen_collapsible_frame));
+        if !skip_lower_children {
+            lower_children(
+                &mut element,
+                valid,
+                ordinal,
+                active,
+                trim_next_break,
+                segment,
+                bib,
+            );
+        }
+        child_hoisted_trailing_space =
+            root_parts.is_some() && active.hoisted_trailing_space_out;
+        if root_parts.is_some() && active.preserved_trailing_space_in_inline {
+            mark_preserve_trailing_space(&mut element);
+        }
+        active.hoist_trailing_space_at_end = prev_hoist_at_end;
+        active.hoisted_trailing_space_out = prev_hoisted_out;
+        active.preserved_trailing_space_in_inline = prev_preserved_trailing_space;
+        if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
+            && let Some(id_spans) = active_id_span_wrappers(active)
+            && let Element::Container(c) = &mut element
+            && !c.elements().is_empty()
+        {
+            c.elements_mut().push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                wrap_scope_elements(&id_spans, Vec::new()),
+                AttributeMap::new(),
+            )));
+        }
+        if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
+            && active
+                .anchor_position()
+                .is_some_and(|position| active.scope_is_scored(position))
+            && let Element::Container(c) = &mut element
+        {
+            let elems = c.elements_mut();
+            if let Some(Element::Anchor {
+                elements: anchor_elems,
+                ..
+            }) = elems.last_mut()
+                && !anchor_elems.is_empty()
+            {
+                anchor_elems
+                    .push(Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()));
+                let len = elems.len();
+                if len >= 3
+                    && matches!(
+                        &elems[len - 3],
+                        Element::Container(prev)
+                            if matches!(prev.ctype(), ContainerType::Align(_))
+                    )
+                    && matches!(elems[len - 2], Element::LineBreak)
+                {
+                    elems[len - 2] =
+                        Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap());
+                }
+            }
+        }
+        if matches!(&element, Element::Container(c) if c.ctype() == ContainerType::Div)
+            && let Some(id_spans) = active_id_span_wrappers(active)
+            && let Element::Container(c) = &mut element
+            && matches!(
+                c.elements().first(),
+                Some(Element::Container(first))
+                    if first.ctype() == ContainerType::Paragraph
+            )
+        {
+            let mut leading = wrap_scope_elements(&id_spans, Vec::new());
+            leading.append(c.elements_mut());
+            *c.elements_mut() = leading;
+        }
+        if let Element::Collapsible(collapsible) = &mut element
+            && collapsible.show_bottom
+        {
+            let after_spans = active.wikidot_collapsible_label_spans();
+            if after_spans != collapsible.wikidot_label_spans {
+                collapsible.wikidot_bottom_label_spans = Some(after_spans);
+            }
+        }
+        active.heading.next_is_reopen_collapsible = previous_next_reopen;
+        if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
+            && matches!(
+                state.output.as_slice(),
+                [.., boundary, last]
+                    if is_break_only_span(last) && is_block_boundary(boundary)
+            )
+            && let Element::Container(c) = &mut element
+        {
+            while matches!(c.elements().first(), Some(e) if is_break_only_span(e)) {
+                c.elements_mut().remove(0);
+            }
+        }
+        clear_format_label_inside_marker(&mut element);
+        if let Some((tag, _)) = root_parts {
+            if stopped_pre_segment(&element) {
+                clear_stop_marker(&mut element);
+            } else if pushed_inline {
+                active.istack_retract_inline(tag);
+            }
+        }
+        if let Some(watermark) = watermark {
+            let completed = active.end_watch();
+            active.drop_block_boundary_scopes(watermark, &completed);
+        }
+        if matches!(element, Element::Math { .. })
+            || (matches!(element, Element::TabView(_))
+                && subtree_contains_block_math_or_heading(&element))
+        {
+            active.retire_span_scopes();
+        }
+    }
+    if let Some(scopes) = list_scope_wrappers {
+        let active_after = active.label_scope_count();
+        if active_after == scopes.len() {
+            let wrapped = wrap_scope_elements(&scopes, vec![Element::LineBreak]);
+            state.output.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                wrapped,
+                AttributeMap::new(),
+            )));
+            state.last_run_outer_scope.reset();
+        } else if active_after == 0 {
+            state
+                .output
+                .extend(wrap_scope_elements(&scopes, vec![Element::LineBreak]));
+            state.last_run_outer_scope.reset();
+        }
+    }
+    let is_tabview = matches!(element, Element::TabView(_));
+    let is_vanished_empty_list =
+        matches!(&element, Element::List { items, .. } if items.is_empty());
+    if !vanished_empty_explicit_list
+        && !is_empty_paragraph(&element)
+        && !is_vanished_empty_div(&element)
+        && !is_vanished_empty_list
+    {
+        state.output.push(element);
+        state.last_run_outer_scope.reset();
+        if child_hoisted_trailing_space {
+            if source.peek().is_some() {
+                state.run.push(text!(" "));
+                state.run_has_content = true;
+                state.preserve_space_before_footnote |=
+                    matches!(source.peek(), Some(Element::Footnote(_)));
+            } else if active.hoist_trailing_space_at_end {
+                active.hoisted_trailing_space_out = true;
+            }
+        }
+    } else if vanished_empty_explicit_list || is_vanished_empty_div(&element) {
+        state.last_run_outer_scope.reset();
+    }
+    if is_tabview {
+        emit_tabview_trail_segment(&mut state.output, source.peek(), active);
+    }
+}
+
 fn lower_sequence<'t>(
     elements: &mut Vec<Element<'t>>,
     valid: &BTreeSet<usize>,
@@ -5827,22 +7543,7 @@ fn lower_sequence<'t>(
         after_blockquote,
     } = flags;
     split_code_children_of_format_containers(elements);
-    let mut output = Vec::with_capacity(elements.len());
-    let mut run = Vec::new();
-    let mut run_has_content = false;
-    // A block-boundary element passed through this call: everything
-    // after it is a fresh block-level chunk, not inline flow. Live
-    // renders no seam space in that chunk. A table instead continues
-    // inline flow after its fostered cell content (live keeps the
-    // seam space).
-    let mut saw_table_block = false;
-    let mut stopped_anchor_commit = false;
-    let mut saw_block = bare_root;
-    let mut effects = SequenceEffects::default();
-    let mut last_run_outer_scope = RunMergeState::default();
-    let mut preserve_space_before_footnote = false;
-    let mut opened_unscored_in_sequence = false;
-    let mut prev_plain_span_close = false;
+    let mut state = SequenceLoweringState::new(elements.len(), bare_root);
 
     let mut source = mem::take(elements).into_iter().peekable();
     while let Some(mut element) = source.next() {
@@ -5858,7 +7559,7 @@ fn lower_sequence<'t>(
         if matches!(element, Element::List { .. }) {
             active.list_crossing.last_list_ordinal = *ordinal;
         }
-        if effects.scored_span_closed_anywhere
+        if state.effects.scored_span_closed_anywhere
             && !matches!(
                 element,
                 Element::LineBreak
@@ -5872,9 +7573,9 @@ fn lower_sequence<'t>(
             ) && active.nested_scored_inner_anchor_closers > 0
                 && valid.contains(ordinal))
         {
-            effects.scored_span_content_after = true;
+            state.effects.scored_span_content_after = true;
         }
-        if effects.scored_inner_anchor_closed
+        if state.effects.scored_inner_anchor_closed
             && !matches!(
                 element,
                 Element::LineBreak
@@ -5883,9 +7584,9 @@ fn lower_sequence<'t>(
                     | Element::Partial(PartialElement::InlineSpanClose(_))
             )
         {
-            effects.scored_inner_anchor_content_after = true;
+            state.effects.scored_inner_anchor_content_after = true;
         }
-        if effects.plain_span_closed_at_end
+        if state.effects.plain_span_closed_at_end
             && !matches!(
                 element,
                 Element::LineBreak
@@ -5893,9 +7594,9 @@ fn lower_sequence<'t>(
                     | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
             )
         {
-            effects.plain_span_closed_at_end = false;
+            state.effects.plain_span_closed_at_end = false;
         }
-        if prev_plain_span_close
+        if state.prev_plain_span_close
             && !matches!(
                 element,
                 Element::LineBreak
@@ -5903,45 +7604,12 @@ fn lower_sequence<'t>(
                     | Element::Partial(PartialElement::InlineSpanOpen(..))
             )
         {
-            prev_plain_span_close = false;
+            state.prev_plain_span_close = false;
         }
-        if mem::take(&mut active.leading_space_moves_out) {
-            let floor = active.innermost_scope_keeping_leading_space();
-            let starts_with_space = matches!(
-                &element,
-                Element::Text(text) if text.starts_with([' ', '\t'])
-            );
-            if starts_with_space {
-                let Element::Text(text) = mem::replace(&mut element, Element::LineBreak)
-                else {
-                    unreachable!("text element checked above")
-                };
-                let source_text: &str = &text;
-                let rest = source_text.trim_start_matches([' ', '\t']);
-                let ws_len = source_text.len() - rest.len();
-                let whitespace = source_text[..ws_len].to_owned();
-                let remainder = rest.to_owned();
-                drop(text);
-                let saved_tail = active.active_tail;
-                let saved_next = floor.and_then(|f| active.scopes[f].next_active);
-                match floor {
-                    Some(f) => {
-                        active.scopes[f].next_active = None;
-                        active.active_tail = Some(f);
-                    }
-                    None => active.active_tail = None,
-                }
-                run.push(Element::Text(Cow::Owned(whitespace)));
-                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-                if let Some(f) = floor {
-                    active.scopes[f].next_active = saved_next;
-                }
-                active.active_tail = saved_tail;
-                if remainder.is_empty() {
-                    continue;
-                }
-                element = Element::Text(Cow::Owned(remainder));
-            }
+        if mem::take(&mut active.leading_space_moves_out)
+            && move_leading_space_out_of_scope(&mut state, active, &mut element)
+        {
+            continue;
         }
         if *trim_next_break {
             if matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
@@ -5954,7 +7622,7 @@ fn lower_sequence<'t>(
             Element::Delayed(delayed)
                 if delayed.is_wikidot_discarded_control_before_footnote()
         ) {
-            preserve_space_before_footnote =
+            state.preserve_space_before_footnote =
                 matches!(source.peek(), Some(Element::Footnote(_)));
             continue;
         }
@@ -5962,11 +7630,14 @@ fn lower_sequence<'t>(
             element,
             Element::Partial(PartialElement::WikidotEmptyInlineOwner)
         ) {
-            effects.saw_empty_inline_owner = true;
-            preserve_space_before_footnote =
+            state.effects.saw_empty_inline_owner = true;
+            state.preserve_space_before_footnote =
                 matches!(source.peek(), Some(Element::Footnote(_)))
-                    && sequence_starts_with_repeated_list_marker(&output, &run)
-                    && sequence_ends_with_space(&output, &run);
+                    && sequence_starts_with_repeated_list_marker(
+                        &state.output,
+                        &state.run,
+                    )
+                    && sequence_ends_with_space(&state.output, &state.run);
             continue;
         }
         if let Element::Partial(PartialElement::InlineSizeOpen(
@@ -5975,162 +7646,40 @@ fn lower_sequence<'t>(
             empty_raw_units,
         )) = element
         {
-            let at_start = output.is_empty() && run.is_empty();
-            flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-            let current = *ordinal;
-            *ordinal += 1;
-            if valid.contains(&current) {
-                let leading_space =
-                    matches!(source.peek(), Some(Element::Text(text)) if text == " ");
-                if leading_space {
-                    source.next();
-                    hoist_span_leading_space(
-                        at_start,
-                        &mut output,
-                        &mut run,
-                        active,
-                        &mut last_run_outer_scope,
-                    );
-                }
-                let mut attributes = AttributeMap::new();
-                attributes.insert("style", style);
-                active.push(
-                    ScopeKind::Size,
-                    ScopeWrapper::Container {
-                        ctype: ContainerType::Size,
-                        attributes,
-                    },
-                    false,
-                );
-                if let Some(tail) = active.active_tail {
-                    active.scopes[tail].empty_raw_remaining_units = empty_raw_units;
-                }
-                active.record_open_instance(current);
-                emit_align_led_loose_opener_breaks(
-                    &output,
-                    &mut source,
-                    &mut run,
-                    active,
-                );
-            } else if !head_source.is_empty() {
-                run.push(Element::Text(head_source));
-                run_has_content = true;
-            }
+            lower_inline_size_open(
+                &mut state,
+                &mut source,
+                valid,
+                ordinal,
+                active,
+                style,
+                head_source,
+                empty_raw_units,
+            );
             continue;
         }
         if let Element::Partial(PartialElement::InlineSizeClose(close_source)) = element {
-            let resolved = active.resolve_close(*ordinal, InlineTag::Span);
-            let empty = !resolved
-                .is_some_and(|position| active.scope_has_content(position))
-                && run.is_empty();
-            let trailing_space =
-                matches!(run.last(), Some(Element::Text(text)) if text == " ");
-            let trailing_break = matches!(run.last(), Some(Element::LineBreak));
-            let next_starts_with_space = matches!(
-                source.peek(),
-                Some(Element::Text(text)) if text.starts_with(' ')
+            lower_inline_size_close(
+                &mut state,
+                &mut source,
+                valid,
+                ordinal,
+                active,
+                close_source,
             );
-            let next_is_break = matches!(
-                source.peek(),
-                Some(Element::LineBreak | Element::LineBreaks(_))
-            );
-            if valid.contains(ordinal)
-                && resolved.is_some_and(|position| active.has_anchor_above(position))
-            {
-                active.pop_istack_through_anchor();
-                *ordinal += 1;
-                continue;
-            }
-            let current = *ordinal;
-            *ordinal += 1;
-            if valid.contains(&current) {
-                if trailing_space {
-                    run.pop();
-                }
-                flush_close_run(
-                    &mut output,
-                    &mut run,
-                    active,
-                    &mut last_run_outer_scope,
-                    &mut run_has_content,
-                );
-                let hoisted_trailing_space =
-                    matches!(output.last(), Some(Element::Text(text)) if text == " ");
-                let (last_is_space, rest_ends_with_space, rest_has_content) =
-                    match output.split_last() {
-                        Some((Element::Text(text), rest)) if text == " " => (
-                            true,
-                            elements_end_with_space(rest),
-                            rest.iter().any(element_has_real_content),
-                        ),
-                        _ => (false, false, false),
-                    };
-                let keep_empty_space_in_inline = source.peek().is_none()
-                    && rest_has_content
-                    && active
-                        .istack
-                        .iter()
-                        .any(|entry| matches!(entry, IstEntry::Inline { .. }));
-                let keep_empty_space = empty
-                    && last_is_space
-                    && !next_starts_with_space
-                    && !rest_ends_with_space
-                    && (!matches!(
-                        source.peek(),
-                        None | Some(Element::LineBreak | Element::LineBreaks(_))
-                    ) || keep_empty_space_in_inline);
-                if keep_empty_space && keep_empty_space_in_inline {
-                    active.preserved_trailing_space_in_inline = true;
-                }
-                if !keep_empty_space {
-                    trim_trailing_space(&mut output);
-                }
-                if resolved.is_none() && active.early_closed_size_closers > 0 {
-                    active.early_closed_size_closers -= 1;
-                } else if resolved.is_some() || active.has_active_scope() {
-                    active.tidy_close(InlineTag::Span);
-                }
-                if (trailing_space || hoisted_trailing_space)
-                    && !next_starts_with_space
-                    && !next_is_break
-                    && !empty
-                {
-                    if source.peek().is_some() {
-                        run.push(text!(" "));
-                        run_has_content = true;
-                        preserve_space_before_footnote |=
-                            matches!(source.peek(), Some(Element::Footnote(_)));
-                    } else if active.hoist_trailing_space_at_end {
-                        active.hoisted_trailing_space_out = true;
-                    }
-                }
-                if trailing_break
-                    && !next_starts_with_space
-                    && !next_is_break
-                    && !empty
-                    && source.peek().is_some()
-                    && (!saw_block || saw_table_block)
-                {
-                    output.push(text!(" "));
-                }
-            } else {
-                if !close_source.trim().is_empty() {
-                    run_has_content = true;
-                }
-                run.push(Element::Text(close_source));
-            }
             continue;
         }
         if let Element::Footnote(reference) = &element {
-            if matches!(run.last(), Some(Element::LineBreak))
-                && sequence_starts_with_repeated_list_marker(&output, &run)
+            if matches!(state.run.last(), Some(Element::LineBreak))
+                && sequence_starts_with_repeated_list_marker(&state.output, &state.run)
             {
-                run.pop();
+                state.run.pop();
             }
-            if preserve_space_before_footnote || reference.preserve_preceding_space {
-                preserve_space_before_footnote = false;
+            if state.preserve_space_before_footnote || reference.preserve_preceding_space
+            {
+                state.preserve_space_before_footnote = false;
             } else {
-                trim_one_trailing_text_space(&mut run);
+                trim_one_trailing_text_space(&mut state.run);
             }
         }
         if active.has_active_scope()
@@ -6146,671 +7695,74 @@ fn lower_sequence<'t>(
             *wikidot_wrappers = active.bibliography_wrappers();
         }
         if let Element::Partial(PartialElement::InlineSpanOpen(
-            mut attributes,
+            attributes,
             head_source,
             body_separator,
         )) = element
         {
-            let at_start = output.is_empty() && run.is_empty();
-            let scored = attributes.remove("data-ftml-score-span").is_some();
-            let keep_preceding_break = attributes
-                .remove(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE)
-                .is_some();
-            let definition_term_nested = attributes
-                .remove(WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER)
-                .is_some();
-            let _ = attributes
-                .remove(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE)
-                .is_some();
-            let keep_breaks_after_plain_span = prev_plain_span_close
-                && run.iter().all(|item| {
-                    matches!(item, Element::LineBreak | Element::LineBreaks(_))
-                });
-            prev_plain_span_close = false;
-            if scored && !keep_breaks_after_plain_span {
-                let mut popped = false;
-                while matches!(
-                    run.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    run.pop();
-                    popped = true;
-                }
-                if keep_preceding_break && popped {
-                    run.push(Element::LineBreak);
-                }
-            }
-            flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-            let current = *ordinal;
-            *ordinal += 1;
-            if valid.contains(&current) {
-                if body_separator {
-                    run.push(text!(" "));
-                    flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-                }
-                let leading_space =
-                    matches!(source.peek(), Some(Element::Text(text)) if text == " ");
-                if leading_space {
-                    source.next();
-                    if !scored {
-                        hoist_span_leading_space(
-                            at_start,
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                    }
-                }
-                active.push(
-                    ScopeKind::Span,
-                    ScopeWrapper::Container {
-                        ctype: ContainerType::Span,
-                        attributes,
-                    },
-                    scored,
-                );
-                if definition_term_nested && let Some(tail) = active.active_tail {
-                    active.scopes[tail].definition_term_nested = true;
-                }
-                active.record_open_instance(current);
-                if scored {
-                    effects.scored_span_opened_at_start |=
-                        at_start && !opened_unscored_in_sequence;
-                    *trim_next_break = true;
-                } else {
-                    opened_unscored_in_sequence = true;
-                    if !body_separator {
-                        emit_align_led_loose_opener_breaks(
-                            &output,
-                            &mut source,
-                            &mut run,
-                            active,
-                        );
-                    }
-                }
-            } else if !scored && !head_source.is_empty() {
-                run.push(Element::Text(head_source));
-                run_has_content = true;
-            }
+            lower_inline_span_open(
+                &mut state,
+                &mut source,
+                valid,
+                ordinal,
+                active,
+                trim_next_break,
+                attributes,
+                head_source,
+                body_separator,
+            );
             continue;
         }
         if let Element::Partial(PartialElement::InlineSpanClose(close_source)) = element {
-            let current = *ordinal;
-            *ordinal += 1;
-            if !valid.contains(&current) {
-                if !close_source.trim().is_empty() {
-                    run_has_content = true;
-                }
-                run.push(Element::Text(close_source));
-                continue;
-            }
-            let resolved = active.resolve_close(current, InlineTag::Span);
-            let crosses_barrier = match active.wrap_suppression {
-                ScopeWrapSuppression::Inactive => false,
-                ScopeWrapSuppression::BeforeOrdinal(watermark) => {
-                    resolved.is_none_or(|position| position < watermark)
-                }
-            };
-            if crosses_barrier {
-                if let Some(position) = active.pop_pending_above_heading_wrapper() {
-                    active.kill_scope(position);
-                }
-                continue;
-            }
-            let outer_scored_span_close =
-                resolved.is_none() && active.nested_scored_span_closers > 0;
-            if outer_scored_span_close {
-                active.nested_scored_span_closers -= 1;
-            }
-            let scored = resolved
-                .is_some_and(|position| active.scope_is_scored(position))
-                || outer_scored_span_close;
-            let closed_at_start = output.is_empty() && run.is_empty();
-            let empty = !resolved
-                .is_some_and(|position| active.scope_has_content(position))
-                && run.is_empty();
-            let empty_id_attributes = if empty || closed_at_start {
-                resolved.and_then(|position| {
-                    let scope = &active.scopes[position];
-                    match &scope.wrapper {
-                        ScopeWrapper::Container {
-                            ctype: ContainerType::Span,
-                            attributes,
-                        } if attributes.get().contains_key("id") => {
-                            Some(attributes.clone())
-                        }
-                        _ => None,
-                    }
-                })
-            } else {
-                None
-            };
-            let trailing_space =
-                !scored && matches!(run.last(), Some(Element::Text(text)) if text == " ");
-            let trailing_break =
-                !scored && matches!(run.last(), Some(Element::LineBreak));
-            let next_starts_with_space = matches!(
-                source.peek(),
-                Some(Element::Text(text)) if text.starts_with(' ')
-            );
-            if resolved.is_some_and(|position| active.has_anchor_above(position)) {
-                active.pop_istack_through_anchor();
-                continue;
-            }
-            if scored {
-                while matches!(
-                    run.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    run.pop();
-                }
-            } else if trailing_space && next_starts_with_space {
-                run.pop();
-            }
-            flush_close_run(
-                &mut output,
-                &mut run,
+            lower_inline_span_close(
+                &mut state,
+                &mut source,
+                valid,
+                ordinal,
                 active,
-                &mut last_run_outer_scope,
-                &mut run_has_content,
+                trim_next_break,
+                close_source,
             );
-            let preserve_empty_owner_space = empty
-                && !scored
-                && matches!(source.peek(), Some(Element::Footnote(_)))
-                && sequence_starts_with_repeated_list_marker(&output, &run)
-                && sequence_ends_with_space(&output, &run);
-            let hoisted_trailing_space =
-                matches!(output.last(), Some(Element::Text(text)) if text == " ");
-            let (last_is_space, rest_ends_with_space, rest_has_content) =
-                match output.split_last() {
-                    Some((Element::Text(text), rest)) if text == " " => (
-                        true,
-                        elements_end_with_space(rest),
-                        rest.iter().any(element_has_real_content),
-                    ),
-                    _ => (false, false, false),
-                };
-            let keep_empty_space_in_inline = source.peek().is_none()
-                && rest_has_content
-                && active
-                    .istack
-                    .iter()
-                    .any(|entry| matches!(entry, IstEntry::Inline { .. }));
-            let keep_empty_space = empty
-                && !scored
-                && last_is_space
-                && !next_starts_with_space
-                && !rest_ends_with_space
-                && (!matches!(
-                    source.peek(),
-                    None | Some(Element::LineBreak | Element::LineBreaks(_))
-                ) || keep_empty_space_in_inline);
-            if keep_empty_space && keep_empty_space_in_inline {
-                active.preserved_trailing_space_in_inline = true;
-            }
-            let retain_empty_span = empty_id_attributes.is_some();
-            if empty
-                && !scored
-                && !preserve_empty_owner_space
-                && !keep_empty_space
-                && !retain_empty_span
-            {
-                trim_trailing_space(&mut output);
-            }
-            if !(preserve_empty_owner_space || empty && scored)
-                && !keep_empty_space
-                && !retain_empty_span
-            {
-                trim_trailing_space(&mut output);
-            }
-            if resolved.is_some() || active.has_active_scope() {
-                active.tidy_close(InlineTag::Span);
-            }
-            if (trailing_space || hoisted_trailing_space)
-                && !next_starts_with_space
-                && !matches!(
-                    source.peek(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                )
-                && !empty
-                && !scored
-            {
-                if source.peek().is_some() {
-                    output.push(text!(" "));
-                } else if active.hoist_trailing_space_at_end {
-                    active.hoisted_trailing_space_out = true;
-                }
-            }
-            if trailing_break
-                && !next_starts_with_space
-                && !matches!(
-                    source.peek(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                )
-                && !empty
-                && !scored
-                && source.peek().is_some()
-                && (!saw_block || saw_table_block)
-            {
-                output.push(text!(" "));
-            }
-            if scored {
-                effects.scored_span_closed = true;
-                effects.scored_span_closed_anywhere = true;
-                effects.scored_span_closed_at_start |= closed_at_start;
-                effects.scored_span_content_after = false;
-                *trim_next_break = true;
-            } else {
-                effects.plain_span_closed_at_end = true;
-                prev_plain_span_close = true;
-            }
-            preserve_space_before_footnote |= preserve_empty_owner_space;
-            if let Some(attributes) = empty_id_attributes {
-                let mut container =
-                    Container::new(ContainerType::Span, Vec::new(), attributes);
-                container.set_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
-                run.push(Element::Container(container));
-                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-            }
             continue;
         }
-        if let Element::Partial(PartialElement::InlineAnchorOpen(
-            mut attributes,
-            target,
-        )) = element
+        if let Element::Partial(PartialElement::InlineAnchorOpen(attributes, target)) =
+            element
         {
-            if let Some(literal_source) =
-                attributes.remove(WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE)
-            {
-                *ordinal += 1;
-                if !literal_source.is_empty() {
-                    run.push(Element::Text(literal_source));
-                    run_has_content = true;
-                }
-                continue;
-            }
-            let at_start = output.is_empty() && run.is_empty();
-            let scored = attributes.remove(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE).is_some();
-            let keep_preceding_break = attributes
-                .remove(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE)
-                .is_some();
-            let keep_closing_break = attributes
-                .remove(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE)
-                .is_some();
-            let keep_trailing_break = attributes
-                .remove(WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE)
-                .is_some();
-            let scored_after_list = attributes
-                .remove(WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE)
-                .is_some();
-            let scored_after_anchor_break = attributes
-                .remove(WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE)
-                .is_some();
-            let _ = attributes
-                .remove(WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE)
-                .is_some();
-            let _ = attributes
-                .remove(WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE)
-                .is_some();
-            let follows_anchor_break =
-                matches!(output.last(), Some(Element::Anchor { .. }))
-                    && !run.is_empty()
-                    && run.iter().all(|item| {
-                        matches!(item, Element::LineBreak | Element::LineBreaks(_))
-                    });
-            if scored && !follows_anchor_break {
-                let mut popped = false;
-                while matches!(
-                    run.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    run.pop();
-                    popped = true;
-                }
-                if keep_preceding_break && popped {
-                    run.push(Element::LineBreak);
-                }
-            }
-            let current = *ordinal;
-            *ordinal += 1;
-            if valid.contains(&current) {
-                if scored
-                    && scored_after_anchor_break
-                    && !effects.scored_span_closed
-                    && matches!(output.last(), Some(Element::Anchor { .. }))
-                    && !run.is_empty()
-                    && run.iter().all(|item| {
-                        matches!(item, Element::Text(text) if text.trim().is_empty())
-                    })
-                {
-                    run.clear();
-                }
-                let closed_scored_anchor = active
-                    .anchor_position()
-                    .is_some_and(|position| active.scope_is_scored(position));
-                if !wikidot_close_anchor_scope(
-                    &mut output,
-                    &mut run,
-                    active,
-                    &mut last_run_outer_scope,
-                    true,
-                ) {
-                    flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-                    if scored && active.istack_unlinked_unscored_anchor_closers > 0 {
-                        active.nested_scored_inner_anchor_closers +=
-                            active.istack_unlinked_unscored_anchor_closers;
-                        active.istack_unlinked_unscored_anchor_closers = 0;
-                    } else if !scored {
-                        active.istack_unlinked_unscored_anchor_closers = 0;
-                    }
-                } else {
-                    if closed_scored_anchor {
-                        active.nested_scored_anchor_closers += 1;
-                    }
-                    if scored {
-                        active.nested_scored_inner_anchor_closers +=
-                            1 + active.nested_unscored_anchor_closers;
-                        active.nested_unscored_anchor_closers = 0;
-                    } else {
-                        active.nested_unscored_anchor_closers += 1;
-                        active.nested_scored_inner_anchor_closers = 0;
-                    }
-                }
-                if scored
-                    && scored_after_anchor_break
-                    && !effects.scored_span_closed
-                    && matches!(output.last(), Some(Element::Anchor { .. }))
-                {
-                    output.push(Element::LineBreak);
-                }
-                let leading_space =
-                    matches!(source.peek(), Some(Element::Text(text)) if text == " ");
-                if leading_space {
-                    source.next();
-                    let at_start = output.is_empty() && run.is_empty();
-                    let empty_scored_anchor_body = scored
-                        && matches!(
-                            source.peek(),
-                            Some(Element::Partial(PartialElement::InlineAnchorClose(_)))
-                        );
-                    if !empty_scored_anchor_body
-                        && span_leading_space_hoists(at_start, active, &output)
-                    {
-                        run.push(text!(" "));
-                        flush_run(
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                    }
-                }
-                active.push(
-                    ScopeKind::Anchor,
-                    ScopeWrapper::Anchor { attributes, target },
-                    scored,
-                );
-                if let Some(scope) = active.scopes.last_mut() {
-                    scope.keep_closing_break = keep_closing_break;
-                    scope.keep_trailing_break = keep_trailing_break;
-                }
-                if scored {
-                    if scored_after_list {
-                        active.scored_anchor_after_list_position =
-                            active.anchor_position();
-                    }
-                    effects.scored_span_opened_at_start |=
-                        at_start && !opened_unscored_in_sequence;
-                    effects.scored_anchor_opened_at_start |=
-                        at_start && !opened_unscored_in_sequence;
-                    *trim_next_break = true;
-                } else {
-                    opened_unscored_in_sequence = true;
-                }
-            } else {
-                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-            }
+            lower_inline_anchor_open(
+                &mut state,
+                &mut source,
+                valid,
+                ordinal,
+                active,
+                trim_next_break,
+                attributes,
+                target,
+            );
             continue;
         }
         if let Element::Partial(PartialElement::InlineAnchorClose(close_source)) = element
         {
-            let resolved = active.peek_close(InlineTag::Anchor);
-            // The heading barrier's post-closer tail: the heading block already
-            // closed the open element on live, so this closer finds nothing to
-            // close. It is consumed and the anchor stays on the inline stack,
-            // reopening on later content (aw-anchor-close-on-heading:
-            // <p><a></a></p> after the heading, then the post-list wrapper
-            // inside the anchor). A scope the tail opened itself closes
-            // normally (resolved position is at or above the watermark).
-            if valid.contains(&*ordinal)
-                && matches!(
-                    active.wrap_suppression,
-                    ScopeWrapSuppression::BeforeOrdinal(watermark)
-                        if resolved.is_some_and(|position| position < watermark)
-                )
-            {
-                *ordinal += 1;
-                continue;
-            }
-            // B2 (item 82 residual): an anchor whose scope crossed an explicit
-            // list and closes inside the frame after it pops the post-list
-            // heading wrapper on live (the post-list content lands bare). Only
-            // a close *before* the frame's own closer line counts; a close
-            // after the literal is the crossing-anchor shape, which keeps the
-            // wrapper (fix_crossing_anchor_breaks). Closes in a nested
-            // sequence (a list item) never see a list in their own output.
-            if valid.contains(&*ordinal) && !pending_block_closer_literal(&output, &run) {
-                let crosses_list = match resolved {
-                    Some(position) => {
-                        active.scopes[position].origin
-                            < active.list_crossing.last_list_ordinal
-                    }
-                    None => true,
-                };
-                if crosses_list {
-                    active.list_crossing.post_list_crossed_close = true;
-                }
-            }
-            let scored =
-                resolved.is_some_and(|position| active.scope_is_scored(position));
-            let keep_closing_break = resolved
-                .is_some_and(|position| active.scopes[position].keep_closing_break);
-            let keep_trailing_break = resolved
-                .is_some_and(|position| active.scopes[position].keep_trailing_break);
-            let outer_scored_inner_close = resolved.is_none()
-                && valid.contains(ordinal)
-                && active.nested_scored_inner_anchor_closers > 0;
-            let outer_scored_anchor_close = resolved.is_none()
-                && valid.contains(ordinal)
-                && (active.nested_scored_anchor_closers > 0
-                    || active.nested_scored_inner_anchor_closers > 0);
-            let closed_at_start = output.is_empty() && run.is_empty();
-            let empty = !resolved
-                .is_some_and(|position| active.scope_has_content(position))
-                && run.iter().all(|element| {
-                    matches!(element, Element::Text(text) if text.trim().is_empty())
-                });
-            let trailing_space =
-                !scored && matches!(run.last(), Some(Element::Text(text)) if text == " ");
-            let trailing_break = !scored
-                && !outer_scored_anchor_close
-                && matches!(run.last(), Some(Element::LineBreak));
-            let next_starts_with_space = matches!(
-                source.peek(),
-                Some(Element::Text(text)) if text.starts_with(' ')
-            );
-            if trailing_space && resolved.is_none() && valid.contains(ordinal) {
-                run.pop();
-            }
-            if (scored && !keep_closing_break) || outer_scored_anchor_close {
-                let mut popped_break = false;
-                while matches!(
-                    run.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    run.pop();
-                    popped_break = true;
-                }
-                if popped_break && outer_scored_inner_close {
-                    while let Some(Element::Text(text)) = run.last_mut() {
-                        let trimmed = text.trim_end_matches([' ', '\t']);
-                        if trimmed.is_empty() {
-                            run.pop();
-                        } else {
-                            if trimmed.len() != text.len() {
-                                let new_len = trimmed.len();
-                                text.to_mut().truncate(new_len);
-                            }
-                            break;
-                        }
-                    }
-                }
-            } else if trailing_space && next_starts_with_space {
-                run.pop();
-            }
-            flush_close_run(
-                &mut output,
-                &mut run,
+            lower_inline_anchor_close(
+                &mut state,
+                &mut source,
+                valid,
+                ordinal,
                 active,
-                &mut last_run_outer_scope,
-                &mut run_has_content,
+                trim_next_break,
+                after_collapsible,
+                after_table,
+                after_blockquote,
+                close_source,
             );
-            let preserve_empty_owner_space = empty
-                && !scored
-                && matches!(source.peek(), Some(Element::Footnote(_)))
-                && sequence_starts_with_repeated_list_marker(&output, &run)
-                && sequence_ends_with_space(&output, &run);
-            let hoisted_trailing_space =
-                matches!(output.last(), Some(Element::Text(text)) if text == " ");
-            let scope_materialized =
-                resolved.is_some_and(|position| active.scope_has_content(position));
-            let current = *ordinal;
-            *ordinal += 1;
-            if valid.contains(&current) {
-                if !(preserve_empty_owner_space || empty && scored) && scope_materialized
-                {
-                    trim_trailing_space(&mut output);
-                }
-                if let Some(position) = resolved {
-                    let crossed_collapsible_empty_close = active
-                        .scope_is_pending(position)
-                        && (after_collapsible
-                            || matches!(
-                                output.last(),
-                                Some(Element::Collapsible { .. })
-                            ));
-                    let crossed_table_scored_empty_close =
-                        scored && active.scope_is_pending(position) && after_table;
-                    let crossed_blockquote_scored_empty_close = scored
-                        && active.scope_is_pending(position)
-                        && active.scope_has_content(position)
-                        && after_blockquote;
-                    if !crossed_collapsible_empty_close
-                        && !crossed_table_scored_empty_close
-                        && !crossed_blockquote_scored_empty_close
-                        && (!active.scope_has_content(position)
-                            || !active.scope_materialized(position))
-                    {
-                        run.push(Element::Partial(
-                            PartialElement::WikidotEmptyInlineOwner,
-                        ));
-                        flush_run(
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                    }
-                    if active.scored_anchor_after_list_position == Some(position) {
-                        active.scored_anchor_after_list_position = None;
-                    }
-                    active.commit_close_no_reopen(position);
-                    active.pop_istack_through_anchor();
-                    if crossed_table_scored_empty_close {
-                        if active.nested_scored_anchor_closers > 0 {
-                            active.nested_scored_anchor_crossed_block = true;
-                        }
-                        if output.is_empty()
-                            && run.is_empty()
-                            && let Some(Element::Text(text)) = source.peek_mut()
-                        {
-                            let trimmed = text.trim_start_matches([' ', '\t']);
-                            if trimmed.is_empty() {
-                                source.next();
-                            } else if trimmed.len() != text.len() {
-                                *text = Cow::Owned(trimmed.to_owned());
-                            }
-                        }
-                    }
-                }
-                if (trailing_space || hoisted_trailing_space || trailing_break)
-                    && !next_starts_with_space
-                    && !matches!(
-                        source.peek(),
-                        Some(Element::LineBreak | Element::LineBreaks(_))
-                    )
-                    && !empty
-                    && !scored
-                    && !outer_scored_inner_close
-                    && (!trailing_break || !saw_block || saw_table_block)
-                {
-                    if source.peek().is_some() {
-                        output.push(text!(" "));
-                    } else if !trailing_break && active.hoist_trailing_space_at_end {
-                        active.hoisted_trailing_space_out = true;
-                    }
-                }
-                let mut outer_scored_block_close = false;
-                if resolved.is_none() && active.killed_scored_anchor_closers > 0 {
-                    active.killed_scored_anchor_closers -= 1;
-                    outer_scored_block_close = true;
-                }
-                if resolved.is_none() && active.nested_scored_anchor_closers > 0 {
-                    active.nested_scored_anchor_closers -= 1;
-                    if active.nested_scored_anchor_crossed_block {
-                        outer_scored_block_close = true;
-                        if active.nested_scored_anchor_closers == 0 {
-                            active.nested_scored_anchor_crossed_block = false;
-                        }
-                    }
-                }
-                if resolved.is_none() && active.nested_scored_inner_anchor_closers > 0 {
-                    active.nested_scored_inner_anchor_closers -= 1;
-                    if !outer_scored_block_close {
-                        effects.scored_inner_anchor_closed = true;
-                        effects.scored_inner_anchor_content_after = false;
-                        effects.scored_span_closed_at_start |= closed_at_start;
-                        *trim_next_break = true;
-                    }
-                } else if resolved.is_none()
-                    && active.istack_unlinked_unscored_anchor_closers > 0
-                {
-                    active.istack_unlinked_unscored_anchor_closers -= 1;
-                } else if resolved.is_none() && active.nested_unscored_anchor_closers > 0
-                {
-                    active.nested_unscored_anchor_closers -= 1;
-                }
-                if scored || outer_scored_block_close {
-                    effects.scored_span_closed = true;
-                    effects.scored_span_closed_anywhere = true;
-                    effects.scored_span_closed_at_start |= closed_at_start;
-                    effects.scored_span_content_after = false;
-                    if !keep_trailing_break {
-                        *trim_next_break = true;
-                    }
-                }
-                preserve_space_before_footnote |= preserve_empty_owner_space;
-            } else {
-                if !close_source.trim().is_empty() {
-                    run_has_content = true;
-                }
-                run.push(Element::Text(close_source));
-            }
             continue;
         }
         if let Element::Partial(PartialElement::InlineFormatOpen(kind)) = element {
-            flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+            flush_run(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
             let current = *ordinal;
             *ordinal += 1;
             if valid.contains(&current) {
@@ -6824,8 +7776,10 @@ fn lower_sequence<'t>(
                 );
                 active.record_open_instance(current);
             } else {
-                run.push(Element::Text(Cow::Borrowed(kind.open_marker())));
-                run_has_content = true;
+                state
+                    .run
+                    .push(Element::Text(Cow::Borrowed(kind.open_marker())));
+                state.run_has_content = true;
             }
             continue;
         }
@@ -6833,13 +7787,14 @@ fn lower_sequence<'t>(
             let current = *ordinal;
             *ordinal += 1;
             if valid.contains(&current) {
-                let had_trailing_break = matches!(run.last(), Some(Element::LineBreak));
+                let had_trailing_break =
+                    matches!(state.run.last(), Some(Element::LineBreak));
                 close_flattened_scope(
-                    &mut output,
-                    &mut run,
+                    &mut state.output,
+                    &mut state.run,
                     active,
-                    &mut last_run_outer_scope,
-                    &mut run_has_content,
+                    &mut state.last_run_outer_scope,
+                    &mut state.run_has_content,
                     FlattenedScopeClose {
                         tag: inline_tag_for_ctype(kind.container_type()),
                         close_kind: ScopeKind::Format(kind),
@@ -6848,26 +7803,35 @@ fn lower_sequence<'t>(
                     },
                 );
                 if had_trailing_break
-                    && matches!(run.last(), Some(Element::LineBreak))
+                    && matches!(state.run.last(), Some(Element::LineBreak))
                     && matches!(source.peek(), Some(Element::Text(text)) if text.starts_with(' '))
                     && let Some(Element::Text(text)) = source.next()
                 {
                     let trimmed = text.trim_start_matches(' ');
                     if !trimmed.is_empty() {
-                        run.push(Element::Text(Cow::Owned(trimmed.to_owned())));
-                        run_has_content = true;
+                        state
+                            .run
+                            .push(Element::Text(Cow::Owned(trimmed.to_owned())));
+                        state.run_has_content = true;
                     }
                 }
             } else {
-                run.push(Element::Text(Cow::Borrowed(kind.close_marker())));
-                run_has_content = true;
+                state
+                    .run
+                    .push(Element::Text(Cow::Borrowed(kind.close_marker())));
+                state.run_has_content = true;
             }
             continue;
         }
         if let Element::Partial(PartialElement::InlineColorOpen(color, background)) =
             element
         {
-            flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+            flush_run(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
             let current = *ordinal;
             *ordinal += 1;
             if valid.contains(&current) {
@@ -6885,11 +7849,11 @@ fn lower_sequence<'t>(
             *ordinal += 1;
             if valid.contains(&current) {
                 close_flattened_scope(
-                    &mut output,
-                    &mut run,
+                    &mut state.output,
+                    &mut state.run,
                     active,
-                    &mut last_run_outer_scope,
-                    &mut run_has_content,
+                    &mut state.last_run_outer_scope,
+                    &mut state.run_has_content,
                     FlattenedScopeClose {
                         tag: InlineTag::Span,
                         close_kind: ScopeKind::Color,
@@ -6898,8 +7862,8 @@ fn lower_sequence<'t>(
                     },
                 );
             } else {
-                run.push(text!("##"));
-                run_has_content = true;
+                state.run.push(text!("##"));
+                state.run_has_content = true;
             }
             continue;
         }
@@ -6907,13 +7871,18 @@ fn lower_sequence<'t>(
             && let Some(context) = bib.as_mut()
             && !context.lowered.get(*index).copied().unwrap_or(true)
         {
-            flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+            flush_run(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
             if active.has_anchor_scope() {
                 close_live_anchor(
-                    &mut output,
-                    &mut run,
+                    &mut state.output,
+                    &mut state.run,
                     active,
-                    &mut last_run_outer_scope,
+                    &mut state.last_run_outer_scope,
                 );
                 let ghosts = active.nested_empty_copies();
                 if let Some(bibliography) =
@@ -6932,28 +7901,10 @@ fn lower_sequence<'t>(
                 active,
                 trim_next_break,
             );
-            output.push(element);
-            last_run_outer_scope.reset();
+            state.output.push(element);
+            state.last_run_outer_scope.reset();
             continue;
         }
-        let list_scope_wrappers = if root_structural_boundary
-            && active.has_active_scope()
-            && matches!(
-                &element,
-                Element::List {
-                    wikidot_explicit_block: true,
-                    ..
-                }
-            ) {
-            let wrappers = active.scope_wrappers();
-            if wrappers.is_empty() {
-                None
-            } else {
-                Some(wrappers)
-            }
-        } else {
-            None
-        };
         let is_stopped_pre = stopped_pre_segment(&element);
         let stopped_carries_anchor_close =
             is_stopped_pre && subtree_contains_anchor_close_partial(&element);
@@ -6965,138 +7916,45 @@ fn lower_sequence<'t>(
             && contains_inline_scope_control(&element)
             && (inline_scope_controls_are_self_contained(&element) || is_stopped_pre)
         {
-            let mut nested_active = ActiveScopes::default();
-            let root_parts = inline_scope_parts(&element);
-            if let Some((tag, wrapper)) = &root_parts {
-                nested_active.istack.clone_from(&active.istack);
-                nested_active.istack_push_inline(*tag, wrapper.clone());
-                let outer_next_is_break = matches!(
-                    source.peek(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                );
-                let outer_next_starts_with_space = matches!(
-                    source.peek(),
-                    Some(Element::Text(text)) if text.starts_with(' ')
-                );
-                nested_active.hoist_trailing_space_at_end = (source.peek().is_some()
-                    && !outer_next_is_break
-                    && !outer_next_starts_with_space)
-                    || (source.peek().is_none() && active.hoist_trailing_space_at_end);
-            }
-            let lowered = lower_children(
-                &mut element,
+            lower_self_contained_inline_scope_element(
+                &mut state,
+                &mut source,
+                element,
                 valid,
                 ordinal,
-                &mut nested_active,
+                active,
                 trim_next_break,
-                false,
                 bib,
+                is_stopped_pre,
+                stopped_carries_anchor_close,
             );
-            if lowered {
-                if is_stopped_pre {
-                    clear_stop_marker(&mut element);
-                } else if let Some((tag, wrapper)) = &root_parts {
-                    let stolen = nested_active.has_active_scope();
-                    if stolen {
-                        nested_active.tidy_close(*tag);
-                    }
-                    nested_active.istack.pop();
-                    active.istack = std::mem::take(&mut nested_active.istack);
-                    if stolen {
-                        flush_run(
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                        active.push_with_origin(
-                            scope_kind_of_wrapper(wrapper),
-                            wrapper.clone(),
-                            false,
-                            *ordinal,
-                        );
-                        let children = match &mut element {
-                            Element::Container(data) => {
-                                std::mem::take(data.elements_mut())
-                            }
-                            Element::Color { elements, .. } => std::mem::take(elements),
-                            _ => Vec::new(),
-                        };
-                        run.extend(children);
-                        run_has_content = true;
-                        flush_run(
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                        let leftovers: Vec<(ScopeKind, ScopeWrapper<'t>, bool, usize)> =
-                            nested_active
-                                .iter_active_rev()
-                                .map(|scope| {
-                                    (
-                                        scope.kind,
-                                        scope.wrapper.clone(),
-                                        scope.scored,
-                                        scope.origin,
-                                    )
-                                })
-                                .collect();
-                        for (kind, leftover_wrapper, scored, origin) in
-                            leftovers.into_iter().rev()
-                        {
-                            active.push_with_origin(
-                                kind,
-                                leftover_wrapper,
-                                scored,
-                                origin,
-                            );
-                        }
-                        continue;
-                    }
-                }
-                if nested_active.preserved_trailing_space_in_inline {
-                    mark_preserve_trailing_space(&mut element);
-                }
-                run.push(element);
-                run_has_content = true;
-                if nested_active.hoisted_trailing_space_out {
-                    if source.peek().is_some() {
-                        run.push(text!(" "));
-                        preserve_space_before_footnote |=
-                            matches!(source.peek(), Some(Element::Footnote(_)));
-                    } else if active.hoist_trailing_space_at_end {
-                        active.hoisted_trailing_space_out = true;
-                    }
-                }
-                stopped_anchor_commit = stopped_carries_anchor_close;
-            } else {
-                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-                output.push(element);
-                last_run_outer_scope.reset();
-            }
         } else if !matches!(element, Element::Partial(_))
             && element.paragraph_safe()
             && !contains_inline_scope_control(&element)
             && !format_label_inside_segment(&element)
         {
-            if stopped_anchor_commit
+            if state.stopped_anchor_commit
                 && matches!(element, Element::LineBreak | Element::LineBreaks(_))
             {
-                stopped_anchor_commit = false;
-                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+                state.stopped_anchor_commit = false;
+                flush_run(
+                    &mut state.output,
+                    &mut state.run,
+                    active,
+                    &mut state.last_run_outer_scope,
+                );
                 if let Some(position) = active.anchor_position() {
                     active.commit_close_no_reopen(position);
                     active.pop_istack_through_anchor();
                 }
-                output.push(element);
-                last_run_outer_scope.reset();
+                state.output.push(element);
+                state.last_run_outer_scope.reset();
                 continue;
             }
             if matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                && matches!(run.last(), Some(Element::Text(text)) if text == " ")
+                && matches!(state.run.last(), Some(Element::Text(text)) if text == " ")
             {
-                run.pop();
+                state.run.pop();
             }
             if inline_scope_parts(&element).is_some() {
                 active.apply_subtree_istack(&mut element);
@@ -7106,10 +7964,10 @@ fn lower_sequence<'t>(
                     .anchor_position()
                     .is_some_and(|position| active.scope_is_scored(position));
                 let closed = wikidot_close_anchor_scope(
-                    &mut output,
-                    &mut run,
+                    &mut state.output,
+                    &mut state.run,
                     active,
-                    &mut last_run_outer_scope,
+                    &mut state.last_run_outer_scope,
                     false,
                 );
                 if closed && closed_scored_anchor {
@@ -7119,8 +7977,8 @@ fn lower_sequence<'t>(
                     reference.broke_anchor = true;
                 }
             }
-            run.push(element);
-            run_has_content = true;
+            state.run.push(element);
+            state.run_has_content = true;
         } else if has_lowerable_children(&element)
             || (is_wikidot_heading(&element) && active.heading.wrapper.is_some())
             || matches!(
@@ -7139,661 +7997,52 @@ fn lower_sequence<'t>(
                         .contains_key(WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER)
             )
         {
-            if matches!(element, Element::Table(_)) {
-                saw_table_block = true;
-            }
-            saw_block = true;
-            let list_legacy = matches!(element, Element::List { .. });
-            // Tail markers stay on non-stopped lists for the rewrite pass
-            // (fr73 consumes crossed-pair tails lowering never sees; the
-            // rewrite strips leftovers, so none reaches the tree). Stopped
-            // lists are cleaned here with the stops marker.
-            let mut blank_anchor_reopen = false;
-            let mut vanished_empty_explicit_list = false;
-            let stopped_pair_ends_at_list = if list_legacy {
-                if let Element::List { attributes, .. } = &mut element {
-                    blank_anchor_reopen = attributes
-                        .remove(WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER)
-                        .is_some();
-                    vanished_empty_explicit_list = attributes
-                        .remove(WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER)
-                        .is_some();
-                    let stopped = attributes
-                        .remove(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
-                        .is_some();
-                    if stopped {
-                        strip_span_list_close_tail_markers(attributes);
-                        strip_understrike_list_close_tail_markers(attributes);
-                        strip_format_label_list_close_tail_markers(attributes);
-                    }
-                    stopped
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            let mut child_hoisted_trailing_space = false;
-            if list_legacy {
-                let native_list_takes_run_breaks = matches!(
-                    element,
-                    Element::List {
-                        wikidot_explicit_block: false,
-                        ..
-                    }
-                ) && active.has_span_or_size_scope()
-                    && !matches!(
-                        run.last(),
-                        Some(Element::LineBreak | Element::LineBreaks(_))
-                    )
-                    && run.iter().any(|run_element| match run_element {
-                        Element::LineBreak | Element::LineBreaks(_) => false,
-                        Element::Text(text) => !text.trim().is_empty(),
-                        _ => true,
-                    });
-                if native_list_takes_run_breaks {
-                    run.push(Element::LineBreak);
-                    run.push(Element::LineBreak);
-                }
-                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-                if matches!(
-                    element,
-                    Element::List {
-                        wikidot_explicit_block: true,
-                        ..
-                    }
-                ) {
-                    end_anchor_at_explicit_list(
-                        &mut output,
-                        &mut run,
-                        active,
-                        &mut last_run_outer_scope,
-                        blank_anchor_reopen,
-                    );
-                }
-                let synthetic_non_empty_before: Vec<bool> =
-                    match &element {
-                        Element::List {
-                            items,
-                            wikidot_unclosed: false,
-                            ..
-                        } => items
-                            .iter()
-                            .map(|item| match item {
-                                ListItem::Elements {
-                                    elements,
-                                    attributes,
-                                } => !elements.is_empty()
-                                    && attributes.get().get("style").is_some_and(|s| {
-                                        s == "list-style: none"
-                                            || s == "list-style: none; display: inline"
-                                    }),
-                                _ => false,
-                            })
-                            .collect(),
-                        _ => Vec::new(),
-                    };
-                lower_children(
-                    &mut element,
-                    valid,
-                    ordinal,
-                    active,
-                    trim_next_break,
-                    segment,
-                    bib,
-                );
-                if !synthetic_non_empty_before.is_empty()
-                    && let Element::List { items, .. } = &mut element
-                    && items.len() == synthetic_non_empty_before.len()
-                {
-                    let mut idx = 0usize;
-                    items.retain(|item| {
-                        let was_non_empty = synthetic_non_empty_before[idx];
-                        idx += 1;
-                        !(was_non_empty
-                            && matches!(
-                                item,
-                                ListItem::Elements { elements, .. } if elements.is_empty()
-                            ))
-                    });
-                }
-                if stopped_pair_ends_at_list {
-                    // A stopped pair whose body is only breaks + the list ends
-                    // at the list: live retires the enclosing span/size scopes
-                    // there (and drops any anchor), so only the item reopen
-                    // carries them; later content is unstyled.
-                    active.retire_span_scopes();
-                    active.retire_size_scopes();
-                    active.drop_anchor_scopes();
-                }
-            } else {
-                if active.in_blockquote_children
-                    && let Element::Container(mut container) = element
-                {
-                    let unwrap_scored_anchor_open = container.ctype()
-                        == ContainerType::Paragraph
-                        && source.peek().is_none()
-                        && matches!(
-                            container.elements().last(),
-                            Some(Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)))
-                                if attrs.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
-                        );
-                    let unwrap_scored_close = unwrap_scored_anchor_open
-                        || (container.ctype() == ContainerType::Paragraph
-                            && match paragraph_ends_with_unmatched_close(
-                                container.elements(),
-                            ) {
-                                Some(ScopeKind::Anchor) => {
-                                    active
-                                        .anchor_position()
-                                        .is_some_and(|p| active.scope_is_scored(p))
-                                        || active.nested_scored_anchor_closers > 0
-                                        || active.killed_scored_anchor_closers > 0
-                                }
-                                Some(ScopeKind::Span) => active
-                                    .iter_active_rev()
-                                    .any(|s| s.kind == ScopeKind::Span && s.scored),
-                                _ => false,
-                            });
-                    if unwrap_scored_close {
-                        flush_run(
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                        let prev_bq = active.in_blockquote_children;
-                        active.in_blockquote_children = false;
-                        lower_sequence(
-                            container.elements_mut(),
-                            valid,
-                            ordinal,
-                            active,
-                            trim_next_break,
-                            bib,
-                            LowerSeqFlags {
-                                root_structural_boundary: false,
-                                segment,
-                                bare_root: false,
-                                after_collapsible: false,
-                                after_table: false,
-                                after_blockquote: false,
-                            },
-                        );
-                        active.in_blockquote_children = prev_bq;
-                        output.append(container.elements_mut());
-                        continue;
-                    }
-                    element = Element::Container(container);
-                }
-                let block_boundary = is_block_boundary(&element);
-                // 62(b) defect 2 (align-div-in-item): a break-only scope segment
-                // at a paragraph/block→block boundary is owned by block assembly.
-                // Live swallows it; crossed-scope lowering otherwise emits it as
-                // a bare `<span><br>…</span>`. Drop a discrete break-only span
-                // element, or a break-only run, when bracketed by a paragraph or
-                // block-boundary output and a block-boundary (sibling/next).
-                let last_is_pb = matches!(
-                    output.last(),
-                    Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
-                ) || output.last().is_some_and(is_block_boundary);
-                let next_is_block_boundary_not_align = matches!(
-                    source.peek(),
-                    Some(next) if is_block_boundary(next)
-                        && !matches!(next, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
-                );
-                if block_boundary
-                    && !matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
-                    && !run.is_empty()
-                    && last_is_pb
-                    && active.has_active_scope()
-                    && run
-                        .iter()
-                        .all(|e| matches!(e, Element::LineBreak | Element::LineBreaks(_)))
-                {
-                    run.clear();
-                }
-                if is_break_only_span(&element)
-                    && last_is_pb
-                    && next_is_block_boundary_not_align
-                    && active.has_active_scope()
-                {
-                    continue;
-                }
-                if block_boundary && active.has_active_scope() {
-                    strip_trailing_space_from_vec(&mut run);
-                }
-                if is_wikidot_heading(&element) {
-                    emit_heading_inline_closure(
-                        &mut output,
-                        &mut run,
-                        active,
-                        &mut last_run_outer_scope,
-                    );
-                }
-                flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-                if matches!(element, Element::TabView(_)) {
-                    emit_tabview_lead_segment(&mut output, active);
-                }
-                if !bare_root
-                    && matches!(
-                        &element,
-                        Element::Container(c)
-                            if matches!(c.ctype(), ContainerType::Align(_))
-                    )
-                    && output.last().is_some_and(is_break_only_span)
-                    && let Some(id_spans) = active_id_span_wrappers(active)
-                {
-                    output.push(Element::Container(Container::new(
-                        ContainerType::Paragraph,
-                        wrap_scope_elements(&id_spans, Vec::new()),
-                        AttributeMap::new(),
-                    )));
-                }
-                let is_paragraph = matches!(
-                    &element,
-                    Element::Container(container)
-                        if container.ctype() == ContainerType::Paragraph
-                );
-                let mut skip_lower_children = false;
-                if block_boundary {
-                    if !segment {
-                        active.drop_anchor_scopes();
-                    } else if !matches!(element, Element::Table(_)) {
-                        if align_head_joins_previous_chunk(&output, &element, active)
-                            && let Some(position) = active.anchor_position()
-                        {
-                            active.kill_from(position);
-                        }
-                        close_live_anchor(
-                            &mut output,
-                            &mut run,
-                            active,
-                            &mut last_run_outer_scope,
-                        );
-                        active.enter_block();
-                        if matches!(
-                            &element,
-                            Element::Container(c)
-                                if matches!(c.ctype(), ContainerType::Align(_))
-                        ) {
-                            active.sync_chain_to_istack();
-                        }
-                        if let Element::Collapsible(collapsible) = &mut element
-                            && active.has_anchor_scope()
-                        {
-                            collapsible.wikidot_block_open_elements =
-                                active.nested_empty_copies();
-                            if let Some(position) = active.anchor_position() {
-                                active.kill_from(position);
-                            }
-                        }
-                        if let Element::Code(code_block) = &mut element
-                            && active.has_anchor_scope()
-                        {
-                            code_block.wikidot_block_open_elements =
-                                active.nested_empty_copies();
-                            if let Some(position) = active.anchor_position() {
-                                active.kill_from(position);
-                            }
-                        }
-                        if let Element::Math(math) = &mut element
-                            && active.has_anchor_scope()
-                        {
-                            math.wikidot_block_open_elements =
-                                active.nested_empty_copies();
-                            if let Some(position) = active.anchor_position() {
-                                active.kill_from(position);
-                            }
-                        }
-                        if is_wikidot_embed_no_match_error_block(&element)
-                            && let Some(position) = active.anchor_position()
-                        {
-                            active.kill_from(position);
-                        }
-                        if rewrite_unknown_module_under_anchor(
-                            &mut element,
-                            active,
-                            trim_next_break,
-                        ) {
-                            skip_lower_children = true;
-                        } else if matches!(
-                            element,
-                            Element::Module(_) | Element::Style(_)
-                        ) {
-                            *trim_next_break = true;
-                            if active.has_anchor_scope()
-                                && let Some(position) = active.anchor_position()
-                            {
-                                active.kill_from(position);
-                            }
-                        }
-                    } else if let Element::Table(table) = &element
-                        && active.enclosing_block_depth > 0
-                        && let Some(position) = active.anchor_position()
-                        && !active.scope_is_scored(position)
-                    {
-                        let has_scored_anchor = table.rows.iter().any(|row| {
-                            row.cells.iter().any(|cell| {
-                                cell.elements.iter().any(|el| {
-                                    matches!(
-                                        el,
-                                        Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
-                                            if attrs.get().contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE)
-                                    )
-                                })
-                            })
-                        });
-                        output.extend(active.nested_empty_copies());
-                        active.pop_istack_through_anchor();
-                        active.kill_from(position);
-                        if has_scored_anchor {
-                            active.nested_scored_inner_anchor_closers += 1;
-                        }
-                    }
-                } else if is_paragraph && segment {
-                    if !matches!(output.last(), Some(Element::Table(_))) {
-                        active.sync_chain_to_istack();
-                    }
-                    if active.in_blockquote_children
-                        && matches!(
-                            output.last(),
-                            Some(Element::Container(prev_bq))
-                                if prev_bq.ctype() == ContainerType::Blockquote
-                                    && matches!(
-                                        prev_bq.elements().last(),
-                                        Some(Element::Anchor { elements, .. })
-                                            if !elements.is_empty()
-                                    )
-                        )
-                        && let Some(position) = active.anchor_position()
-                        && active.scope_is_scored(position)
-                        && active.scope_is_pending(position)
-                    {
-                        output.append(&mut active.copies_from(position));
-                        active.kill_from(position);
-                        active.killed_scored_anchor_closers += 1;
-                    }
-                    close_live_anchor(
-                        &mut output,
-                        &mut run,
-                        active,
-                        &mut last_run_outer_scope,
-                    );
-                    if active.heading.wrapper_dying {
-                        active.heading.wrapper_dying = false;
-                        if let Some(wrapper) = active.heading.wrapper.take() {
-                            active.kill_scope(wrapper);
-                        }
-                    }
-                    active.pend_all();
-                }
-                if let Element::WikidotBlockFrame(frame) = &mut element
-                    && let Some(link) = &mut frame.collapsible_link
-                {
-                    link.spans = if link.heading.is_some() {
-                        active
-                            .wikidot_size_label_spans()
-                            .into_iter()
-                            .take(1)
-                            .collect()
-                    } else {
-                        active.wikidot_collapsible_label_spans()
-                    };
-                }
-                attach_wikidot_block_label_spans(
-                    &mut element,
-                    active,
-                    &mut *trim_next_break,
-                );
-                let watermark = if block_boundary {
-                    Some(active.begin_watch())
-                } else {
-                    None
-                };
-                let is_reopen_collapsible = is_wikidot_reopen_collapsible_frame(&element);
-                if is_reopen_collapsible {
-                    let mut anchor_positions = Vec::new();
-                    for position in active.active_positions() {
-                        if active.scopes[position].kind == ScopeKind::Anchor {
-                            anchor_positions.push(position);
-                        }
-                    }
-                    for position in anchor_positions {
-                        active.kill_scope(position);
-                    }
-                }
-                let root_parts = inline_scope_parts(&element);
-                let mut pushed_inline = false;
-                if let Some((tag, wrapper)) = &root_parts {
-                    pushed_inline =
-                        !active.istack.iter().any(|entry| entry.tag() == *tag);
-                    active.istack_push_inline(*tag, wrapper.clone());
-                }
-                let prev_hoist_at_end = active.hoist_trailing_space_at_end;
-                let prev_hoisted_out = active.hoisted_trailing_space_out;
-                let prev_preserved_trailing_space =
-                    active.preserved_trailing_space_in_inline;
-                if root_parts.is_some() {
-                    let outer_next_is_break = matches!(
-                        source.peek(),
-                        Some(Element::LineBreak | Element::LineBreaks(_))
-                    );
-                    let outer_next_starts_with_space = matches!(
-                        source.peek(),
-                        Some(Element::Text(text)) if text.starts_with(' ')
-                    );
-                    active.hoist_trailing_space_at_end = (source.peek().is_some()
-                        && !outer_next_is_break
-                        && !outer_next_starts_with_space)
-                        || (source.peek().is_none() && prev_hoist_at_end);
-                } else {
-                    active.hoist_trailing_space_at_end = false;
-                }
-                active.hoisted_trailing_space_out = false;
-                active.preserved_trailing_space_in_inline = false;
-                let previous_next_reopen = active.heading.next_is_reopen_collapsible;
-                active.heading.next_is_reopen_collapsible = previous_next_reopen
-                    || (is_wikidot_heading(&element)
-                        && source
-                            .peek()
-                            .is_some_and(is_wikidot_reopen_collapsible_frame));
-                if !skip_lower_children {
-                    lower_children(
-                        &mut element,
-                        valid,
-                        ordinal,
-                        active,
-                        trim_next_break,
-                        segment,
-                        bib,
-                    );
-                }
-                child_hoisted_trailing_space =
-                    root_parts.is_some() && active.hoisted_trailing_space_out;
-                if root_parts.is_some() && active.preserved_trailing_space_in_inline {
-                    mark_preserve_trailing_space(&mut element);
-                }
-                active.hoist_trailing_space_at_end = prev_hoist_at_end;
-                active.hoisted_trailing_space_out = prev_hoisted_out;
-                active.preserved_trailing_space_in_inline = prev_preserved_trailing_space;
-                if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
-                    && let Some(id_spans) = active_id_span_wrappers(active)
-                    && let Element::Container(c) = &mut element
-                    && !c.elements().is_empty()
-                {
-                    c.elements_mut().push(Element::Container(Container::new(
-                        ContainerType::Paragraph,
-                        wrap_scope_elements(&id_spans, Vec::new()),
-                        AttributeMap::new(),
-                    )));
-                }
-                if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
-                    && active
-                        .anchor_position()
-                        .is_some_and(|position| active.scope_is_scored(position))
-                    && let Element::Container(c) = &mut element
-                {
-                    let elems = c.elements_mut();
-                    if let Some(Element::Anchor {
-                        elements: anchor_elems,
-                        ..
-                    }) = elems.last_mut()
-                        && !anchor_elems.is_empty()
-                    {
-                        anchor_elems.push(Element::LineBreaks(
-                            std::num::NonZeroU32::new(2).unwrap(),
-                        ));
-                        let len = elems.len();
-                        if len >= 3
-                            && matches!(
-                                &elems[len - 3],
-                                Element::Container(prev)
-                                    if matches!(prev.ctype(), ContainerType::Align(_))
-                            )
-                            && matches!(elems[len - 2], Element::LineBreak)
-                        {
-                            elems[len - 2] = Element::LineBreaks(
-                                std::num::NonZeroU32::new(2).unwrap(),
-                            );
-                        }
-                    }
-                }
-                if matches!(&element, Element::Container(c) if c.ctype() == ContainerType::Div)
-                    && let Some(id_spans) = active_id_span_wrappers(active)
-                    && let Element::Container(c) = &mut element
-                    && matches!(
-                        c.elements().first(),
-                        Some(Element::Container(first))
-                            if first.ctype() == ContainerType::Paragraph
-                    )
-                {
-                    let mut leading = wrap_scope_elements(&id_spans, Vec::new());
-                    leading.append(c.elements_mut());
-                    *c.elements_mut() = leading;
-                }
-                if let Element::Collapsible(collapsible) = &mut element
-                    && collapsible.show_bottom
-                {
-                    let after_spans = active.wikidot_collapsible_label_spans();
-                    if after_spans != collapsible.wikidot_label_spans {
-                        collapsible.wikidot_bottom_label_spans = Some(after_spans);
-                    }
-                }
-                active.heading.next_is_reopen_collapsible = previous_next_reopen;
-                // 62(b) defect 2, B-open-P (adi4-note-then-align): when an
-                // align follows a block+preserved-break sibling, live drops the
-                // align body's leading break-only scope segment.
-                if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
-                    && matches!(
-                        output.as_slice(),
-                        [.., boundary, last]
-                            if is_break_only_span(last) && is_block_boundary(boundary)
-                    )
-                    && let Element::Container(c) = &mut element
-                {
-                    while matches!(c.elements().first(), Some(e) if is_break_only_span(e))
-                    {
-                        c.elements_mut().remove(0);
-                    }
-                }
-                clear_format_label_inside_marker(&mut element);
-                if let Some((tag, _)) = root_parts {
-                    if stopped_pre_segment(&element) {
-                        clear_stop_marker(&mut element);
-                    } else if pushed_inline {
-                        active.istack_retract_inline(tag);
-                    }
-                }
-                if let Some(watermark) = watermark {
-                    let completed = active.end_watch();
-                    active.drop_block_boundary_scopes(watermark, &completed);
-                }
-                if matches!(element, Element::Math { .. })
-                    || (matches!(element, Element::TabView(_))
-                        && subtree_contains_block_math_or_heading(&element))
-                {
-                    active.retire_span_scopes();
-                }
-            }
-            if let Some(scopes) = list_scope_wrappers {
-                let active_after = active.label_scope_count();
-                if active_after == scopes.len() {
-                    let wrapped = wrap_scope_elements(&scopes, vec![Element::LineBreak]);
-                    output.push(Element::Container(Container::new(
-                        ContainerType::Paragraph,
-                        wrapped,
-                        AttributeMap::new(),
-                    )));
-                    last_run_outer_scope.reset();
-                } else if active_after == 0 {
-                    output.extend(wrap_scope_elements(&scopes, vec![Element::LineBreak]));
-                    last_run_outer_scope.reset();
-                }
-            }
-            let is_tabview = matches!(element, Element::TabView(_));
-            let is_vanished_empty_list =
-                matches!(&element, Element::List { items, .. } if items.is_empty());
-            if !vanished_empty_explicit_list
-                && !is_empty_paragraph(&element)
-                && !is_vanished_empty_div(&element)
-                && !is_vanished_empty_list
-            {
-                output.push(element);
-                last_run_outer_scope.reset();
-                if child_hoisted_trailing_space {
-                    if source.peek().is_some() {
-                        run.push(text!(" "));
-                        run_has_content = true;
-                        preserve_space_before_footnote |=
-                            matches!(source.peek(), Some(Element::Footnote(_)));
-                    } else if active.hoist_trailing_space_at_end {
-                        active.hoisted_trailing_space_out = true;
-                    }
-                }
-            } else if vanished_empty_explicit_list || is_vanished_empty_div(&element) {
-                // A dropped empty div still segments the enclosing span:
-                // live splits the span at the vanished div (spannext b).
-                // The segment=true path gets the same effect by promoting
-                // the div with an owner; the footnote (segment=false) path
-                // would otherwise merge the segments across it.
-                last_run_outer_scope.reset();
-            }
-            if is_tabview {
-                emit_tabview_trail_segment(&mut output, source.peek(), active);
-            }
+            lower_block_or_container_in_sequence(
+                &mut state,
+                &mut source,
+                element,
+                valid,
+                ordinal,
+                active,
+                trim_next_break,
+                bib,
+                root_structural_boundary,
+                segment,
+                bare_root,
+            );
         } else if matches!(element, Element::Iframe { .. }) && active.has_active_scope() {
-            // Element::paragraph_safe() is false, so the leaf arm would emit
-            // the iframe beside the open scope. The legacy parse flag already
-            // kept it in the paragraph. The closer would then see an empty
-            // scope and drop the span, or emit the anchor after the iframe.
-            run.push(element);
-            run_has_content = true;
+            state.run.push(element);
+            state.run_has_content = true;
         } else if html_joins_open_inline_scope(&element, active) {
             let artifact = wikidot_html_structural_scope_artifact(active);
             if html_line_boundary
                 && artifact.is_some()
-                && matches!(run.last(), Some(Element::LineBreak))
+                && matches!(state.run.last(), Some(Element::LineBreak))
             {
-                run.pop();
+                state.run.pop();
             }
-            run.push(element);
+            state.run.push(element);
             if let Some(artifact) = artifact {
-                run.push(Element::Text(Cow::Owned(artifact)));
+                state.run.push(Element::Text(Cow::Owned(artifact)));
             }
-            run_has_content = true;
+            state.run_has_content = true;
         } else {
             if html_line_boundary
                 && matches!(
                     &element,
                     Element::Html { contents, .. } if !contents.contains("[[/")
                 )
-                && matches!(run.last(), Some(Element::LineBreak))
+                && matches!(state.run.last(), Some(Element::LineBreak))
             {
-                run.pop();
+                state.run.pop();
             }
-            flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
-            saw_block = true;
+            flush_run(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
+            state.saw_block = true;
             if let Element::ClearFloat(clear_float) = element
                 && active
                     .anchor_position()
@@ -7801,28 +8050,39 @@ fn lower_sequence<'t>(
             {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("style", Cow::Borrowed(clear_float.wd_html_style()));
-                output.push(Element::Container(Container::new(
+                state.output.push(Element::Container(Container::new(
                     ContainerType::Div,
                     active.nested_empty_copies(),
                     attrs,
                 )));
             } else if !is_vanished_empty_div(&element) {
-                output.push(element);
+                state.output.push(element);
             }
-            last_run_outer_scope.reset();
+            state.last_run_outer_scope.reset();
         }
     }
-    effects.scored_span_at_end =
-        effects.scored_span_closed_anywhere && !effects.scored_span_content_after;
-    effects.scored_inner_anchor_join_at_end =
-        effects.scored_inner_anchor_closed && !effects.scored_inner_anchor_content_after;
-    flush_run(&mut output, &mut run, active, &mut last_run_outer_scope);
+    state.effects.scored_span_at_end = state.effects.scored_span_closed_anywhere
+        && !state.effects.scored_span_content_after;
+    state.effects.scored_inner_anchor_join_at_end =
+        state.effects.scored_inner_anchor_closed
+            && !state.effects.scored_inner_anchor_content_after;
+    flush_run(
+        &mut state.output,
+        &mut state.run,
+        active,
+        &mut state.last_run_outer_scope,
+    );
     active.kill_definition_term_nested_span_scopes();
     if segment && active.any_live_unmaterialized() {
-        emit_segment_copies(&mut output, &mut run, active, &mut last_run_outer_scope);
+        emit_segment_copies(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+        );
     }
-    *elements = output;
-    effects
+    *elements = state.output;
+    state.effects
 }
 
 fn lower_bibliography_block<'t>(

@@ -198,18 +198,33 @@ fn parse_definition_list<'r, 't>(
         && escape.is_none()
         && trailing_after_dl.is_empty()
         && parser.current().token == Token::InputEnd
-        && matches!(
+    {
+        let multi_void = matches!(
             items[0].value_elements.last(),
             Some(Element::HorizontalRule | Element::ClearFloat(_))
-        )
-        && items[0]
+        ) && items[0]
             .value_elements
             .iter()
             .filter(|el| matches!(el, Element::HorizontalRule | Element::ClearFloat(_)))
             .count()
-            >= 2
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            >= 2;
+        let scored_heading_eof = !parser.full_text().inner().ends_with('\n')
+            && matches!(
+                items[0].value_elements.last(),
+                Some(Element::Container(c))
+                    if matches!(c.ctype(), crate::tree::ContainerType::Header(_))
+            )
+            && {
+                let trimmed = parser
+                    .full_text()
+                    .inner()
+                    .trim_end_matches([' ', '\t', '\r', '\n']);
+                trimmed.len() >= 6
+                    && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case("[[/a]]")
+            };
+        if multi_void || scored_heading_eof {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
     }
 
     if items.is_empty() {
@@ -652,12 +667,37 @@ where
         );
         should_break = true;
     }
-    if parser.settings().layout.legacy()
-        && let Some(bq_escaped) =
+    if parser.settings().layout.legacy() {
+        if let Some(split_idx) =
+            super::list::wikidot_scored_void_split_index(&value_elements)
+        {
+            let mut tail = value_elements.split_off(split_idx);
+            if matches!(
+                tail.first(),
+                Some(Element::Delayed(d)) if d.is_typography_boundary()
+            ) {
+                tail.remove(0);
+            }
+            if matches!(
+                tail.last(),
+                Some(Element::Container(c))
+                    if c.ctype() == crate::tree::ContainerType::Div
+                        && c.attributes()
+                            .get()
+                            .get("style")
+                            .is_some_and(|st| st.starts_with("clear:"))
+            ) {
+                parser.record_wikidot_crossed_ol_anchor_bare();
+            }
+            trailing_after_dl.extend(tail);
+            should_break = true;
+        }
+        if let Some(bq_escaped) =
             super::list::wikidot_split_scored_anchor_blockquote(&mut value_elements)
-    {
-        trailing_after_dl.extend(bq_escaped);
-        should_break = true;
+        {
+            trailing_after_dl.extend(bq_escaped);
+            should_break = true;
+        }
     }
     let mut consumed_trailing_scored_anchor_close = false;
     if parser.settings().layout.legacy()
@@ -2862,6 +2902,24 @@ mod tests {
                 ": t1 : d1\n[[a_ href=\"https://example.com/1\"]]\n----\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n~~~~\n[[/a]]\nend"
             ),
             "<dl>\n<dt>t1</dt>\n<dd>d1<a href=\"https://example.com/1\"></a><hr><a href=\"https://example.com/2\"></a><div style=\"clear:both; height: 0px; font-size: 1px\"></div>end</dd>\n</dl>\n",
+        );
+        assert_eq!(
+            render(
+                ": t1 : d1\n[[a_ href=\"https://example.com\"]]\n++ Head\n----\n[[/a]]\n\nend"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>d1 <a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2></dd>\n</dl>\n<hr>end",
+        );
+        assert_eq!(
+            render(
+                ": t1 : d1\n[[a_ href=\"https://example.com\"]]\n++ Head\n~~~~\n[[/a]]\n\nend"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>d1 <a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2></dd>\n</dl>\n<div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"https://example.com\"></a></div>\nend",
+        );
+        assert_eq!(
+            render(
+                ": t1 : d1\n[[a_ href=\"https://example.com/1\"]]\n++ H1\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n++ H2\n----\n[[/a]]\n\nend"
+            ),
+            "<dl>\n<dt>t1</dt>\n<dd>d1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H1</span></a></h2><h2 id=\"toc1\"><a href=\"https://example.com/2\"><span>H2</span></a></h2></dd>\n</dl>\n<hr>end",
         );
     }
 }

@@ -421,10 +421,14 @@ fn try_consume_fn<'r, 't>(
                 )
             )
                 && ParagraphStack::wikidot_run_ends_with_scored_alias(els);
-            let ends_scored_void_at_eof = matches!(
+            let ends_scored_void_at_eof = (matches!(
                 els.last(),
                 Some(Element::HorizontalRule | Element::ClearFloat(_))
-            ) && parser
+            ) || matches!(
+                els.last(),
+                Some(Element::Container(c))
+                    if matches!(c.ctype(), crate::tree::ContainerType::Header(_))
+            )) && parser
                 .full_text()
                 .inner()
                 .get(entry_parser.current().span.start..)
@@ -1358,7 +1362,16 @@ where
     parser.update(&sub_parser);
     if parser.settings().layout.legacy() {
         if let Some(split_idx) = wikidot_scored_void_split_index(&elements) {
-            let escaped = elements.split_off(split_idx);
+            let mut escaped = elements.split_off(split_idx);
+            if matches!(
+                escaped.first(),
+                Some(Element::Delayed(d)) if d.is_typography_boundary()
+            ) {
+                escaped.remove(0);
+            }
+            if escaped.last().is_some_and(is_wikidot_void_or_clear_div) {
+                parser.record_wikidot_crossed_ol_anchor_bare();
+            }
             return Ok(ListItemStep::Split {
                 control: Some((depth, list_type, elements)),
                 escaped,
@@ -2259,18 +2272,45 @@ fn wikidot_has_unclosed_inline_anchor_open(elements: &[Element<'_>]) -> bool {
 /// elements, Wikidot's `Horiz`/`ClearFloat` emits a blank line after the first
 /// void block, terminating the list run before subsequent blocks.
 #[inline(never)]
-fn wikidot_scored_void_split_index(elements: &[Element<'_>]) -> Option<usize> {
-    let first_void = elements
-        .iter()
-        .position(|el| matches!(el, Element::HorizontalRule | Element::ClearFloat(_)))?;
-    if matches!(
-        elements.get(first_void + 1),
-        Some(Element::HorizontalRule | Element::ClearFloat(_))
-    ) {
-        Some(first_void + 1)
-    } else {
-        None
+fn is_wikidot_void_or_clear_div(el: &Element<'_>) -> bool {
+    matches!(el, Element::HorizontalRule | Element::ClearFloat(_))
+        || matches!(
+            el,
+            Element::Container(c)
+                if c.ctype() == crate::tree::ContainerType::Div
+                    && c.attributes()
+                        .get()
+                        .get("style")
+                        .is_some_and(|st| st.starts_with("clear:"))
+        )
+}
+
+pub(crate) fn wikidot_scored_void_split_index(elements: &[Element<'_>]) -> Option<usize> {
+    for idx in 1..elements.len() {
+        if matches!(
+            &elements[idx],
+            Element::Delayed(d) if d.is_typography_boundary()
+        ) && matches!(
+            &elements[idx - 1],
+            Element::Container(c) if matches!(c.ctype(), crate::tree::ContainerType::Header(_))
+        ) && elements.get(idx + 1).is_some_and(|next| {
+            is_wikidot_void_or_clear_div(next)
+                || matches!(
+                    next,
+                    Element::Container(c) if matches!(c.ctype(), crate::tree::ContainerType::Header(_))
+                )
+        }) {
+            return Some(idx);
+        }
     }
+    if let Some(first_void) = elements.iter().position(is_wikidot_void_or_clear_div)
+        && elements
+            .get(first_void + 1)
+            .is_some_and(is_wikidot_void_or_clear_div)
+    {
+        return Some(first_void + 1);
+    }
+    None
 }
 
 /// If a scored anchor inside a list/definition item expanded into a
@@ -3816,6 +3856,24 @@ mod tests {
                 "* item 1\\\n[[a_ href=\"https://example.com\"]]\nin-a\n[[/a]]\n\n[[code]]\nline 1\n[[/code]]"
             ),
             "<ul>\n<li>item 1<a href=\"https://example.com\">in-a</a><div class=\"code\">\n<pre><code>line 1</code></pre></div></li>\n</ul>"
+        );
+        assert_eq!(
+            render(
+                "* li1\n[[a_ href=\"https://example.com\"]]\n++ Head\n----\n[[/a]]\n\nend"
+            ),
+            "<ul>\n<li>li1 <a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2></li>\n</ul><hr>end",
+        );
+        assert_eq!(
+            render(
+                "* li1\n[[a_ href=\"https://example.com\"]]\n++ Head\n~~~~\n[[/a]]\n\nend"
+            ),
+            "<ul>\n<li>li1 <a href=\"https://example.com\"></a><h2 id=\"toc0\"><a href=\"https://example.com\"><span>Head</span></a></h2></li>\n</ul><div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"https://example.com\"></a></div>\nend",
+        );
+        assert_eq!(
+            render(
+                "# li1\n[[a_ href=\"https://example.com/1\"]]\n++ H1\n[[/a]]\n[[a_ href=\"https://example.com/2\"]]\n++ H2\n----\n[[/a]]\n\nend"
+            ),
+            "<ol>\n<li>li1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H1</span></a></h2><h2 id=\"toc1\"><a href=\"https://example.com/2\"><span>H2</span></a></h2></li>\n</ol><hr>end",
         );
     }
 }

@@ -1,0 +1,3220 @@
+/*
+ * parsing/rule/impls/block/blocks/table/mod.rs
+ *
+ * ftml - Library to parse Wikidot text
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use super::merge_adjacent_native_lists;
+use super::prelude::*;
+use super::unwrap_wikidot_paragraph_after_explicit_list;
+use crate::parsing::ParserWrap;
+use crate::parsing::parser::{WikidotTableRegionScanKey, WikidotTableScanIndex};
+use crate::parsing::rule::impls::block::RULE_BLOCK;
+use crate::settings::WikitextMode;
+use crate::tree::{
+    AcceptsPartial, AttributeMap, Container, ContainerType, PartialElement, Table,
+    TableCell, TableRow, TableType, WikidotBlockShell,
+};
+use std::borrow::Cow;
+use std::num::NonZeroU32;
+
+mod cell_splice;
+mod post_table;
+
+#[cfg(test)]
+mod tests;
+
+use self::cell_splice::*;
+use self::post_table::*;
+
+pub const BLOCK_TABLE: BlockRule = BlockRule {
+    kind: BlockKind::Table,
+    name: "block-table",
+    accepts_names: &["table"],
+    accepts_star: false,
+    accepts_score: false,
+    accepts_newlines_outside_body: true,
+    parse_fn: parse_table,
+};
+
+pub const BLOCK_TABLE_ROW: BlockRule = BlockRule {
+    kind: BlockKind::TableRow,
+    name: "block-table-row",
+    accepts_names: &["row"],
+    accepts_star: false,
+    accepts_score: false,
+    accepts_newlines_outside_body: true,
+    parse_fn: parse_row,
+};
+
+pub const BLOCK_TABLE_CELL_REGULAR: BlockRule = BlockRule {
+    kind: BlockKind::TableCellRegular,
+    name: "block-table-cell-regular",
+    accepts_names: &["cell"],
+    accepts_star: false,
+    accepts_score: false,
+    accepts_newlines_outside_body: true,
+    parse_fn: parse_cell_regular,
+};
+
+pub const BLOCK_TABLE_CELL_HEADER: BlockRule = BlockRule {
+    kind: BlockKind::TableCellHeader,
+    name: "block-table-cell-header",
+    accepts_names: &["hcell"],
+    accepts_star: false,
+    accepts_score: false,
+    accepts_newlines_outside_body: true,
+    parse_fn: parse_cell_header,
+};
+
+const BLOCK_TABLE_CELL_BODY: BlockRule = BlockRule {
+    kind: BlockKind::TableCellBody,
+    name: "block-table-cell-body",
+    accepts_names: &["hcell", "cell"],
+    accepts_star: false,
+    accepts_score: false,
+    accepts_newlines_outside_body: true,
+    parse_fn: parse_cell_header,
+};
+
+#[derive(Debug)]
+struct ParsedBlock<'t> {
+    elements: Vec<Element<'t>>,
+    attributes: AttributeMap<'t>,
+    errors: Vec<ParseError>,
+    has_arguments: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdvancedTableElement {
+    Table,
+    Row,
+    Cell,
+}
+
+impl AdvancedTableElement {
+    fn accepts_attribute(self, key: &str, authored_value: &str) -> bool {
+        if authored_value.is_empty() && !key.starts_with("data-") {
+            return false;
+        }
+        if key.starts_with("data-") {
+            return true;
+        }
+
+        match self {
+            AdvancedTableElement::Cell => matches!(
+                key,
+                "id" | "class"
+                    | "style"
+                    | "role"
+                    | "type"
+                    | "colspan"
+                    | "rowspan"
+                    | "background"
+            ),
+            AdvancedTableElement::Table | AdvancedTableElement::Row => {
+                matches!(key, "id" | "class" | "style" | "role" | "type")
+            }
+        }
+    }
+}
+
+fn parse_block<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    name: &str,
+    flag_star: bool,
+    flag_score: bool,
+    in_head: bool,
+    (block_rule, description): (&BlockRule, &str),
+    attribute_owner: AdvancedTableElement,
+) -> Result<ParsedBlock<'t>, ParseError>
+where
+    'r: 't,
+    ParsedBlock<'t>: 't,
+{
+    debug!("Parsing {description} block (name '{name}', in-head {in_head})");
+    assert!(!flag_star, "{description} block doesn't allow star flag");
+    assert!(!flag_score, "{description} block doesn't allow score flag");
+    assert_block_name(block_rule, name);
+
+    if parser.settings().layout.legacy()
+        && in_head
+        && std::iter::once(parser.current())
+            .chain(parser.remaining())
+            .take_while(|token| {
+                !matches!(token.token, Token::RightBlock | Token::InputEnd)
+            })
+            .any(|token| {
+                matches!(
+                    token.token,
+                    Token::GeneratedPageLink
+                        | Token::GeneratedTagLinks
+                        | Token::RuntimeText
+                )
+            })
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    let (arguments, body_start) =
+        parser.get_head_map_with_body_start_wikidot(block_rule, in_head)?;
+    let has_arguments = arguments.has_source();
+    let attributes = if parser.settings().layout.legacy() {
+        arguments.to_attribute_map_without_bare_where(parser.settings(), |key, value| {
+            attribute_owner.accepts_attribute(key, value)
+        })
+    } else {
+        arguments.to_attribute_map(parser.settings())
+    };
+
+    let as_paragraphs = parser.settings().layout.legacy()
+        && attribute_owner == AdvancedTableElement::Cell;
+    let advanced_cell_body = parser.settings().layout.legacy()
+        && attribute_owner == AdvancedTableElement::Cell;
+    let body = {
+        let prev_in_cell_body = parser.in_wikidot_advanced_table_cell_body();
+        let _cell_depth_guard =
+            advanced_cell_body.then(WikidotTableCellDepthGuard::enter);
+        if advanced_cell_body {
+            parser.set_in_wikidot_advanced_table_cell_body(true);
+            parser.arm_wikidot_advanced_cell_paragraph();
+            if parser.current().token == Token::Equals {
+                parser.mark_virtual_start_of_line();
+            }
+        }
+        let body = parser.get_body_elements_with_context(
+            block_rule,
+            as_paragraphs,
+            body_start,
+            None,
+        );
+        if advanced_cell_body {
+            parser.set_in_wikidot_advanced_table_cell_body(prev_in_cell_body);
+            parser.clear_wikidot_advanced_cell_paragraph();
+        }
+        body
+    }?;
+    let (elements, errors, _) = body.into();
+
+    let parsed = ParsedBlock {
+        elements,
+        attributes,
+        errors,
+        has_arguments,
+    };
+    Ok(parsed)
+}
+
+type TableSpanFrameStack = std::cell::RefCell<Vec<Vec<(usize, usize)>>>;
+
+thread_local! {
+    static ACTIVE_ROW_SPANS: TableSpanFrameStack =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static ACTIVE_CELL_SPANS: TableSpanFrameStack =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct TableSpanFrameGuard {
+    stack: &'static std::thread::LocalKey<TableSpanFrameStack>,
+    finished: bool,
+}
+
+impl TableSpanFrameGuard {
+    fn push(stack: &'static std::thread::LocalKey<TableSpanFrameStack>) -> Self {
+        stack.with(|frames| frames.borrow_mut().push(Vec::new()));
+        Self {
+            stack,
+            finished: false,
+        }
+    }
+
+    fn finish(mut self) -> Vec<(usize, usize)> {
+        self.finished = true;
+        self.stack
+            .with(|frames| frames.borrow_mut().pop().unwrap_or_default())
+    }
+}
+
+impl Drop for TableSpanFrameGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.stack.with(|frames| {
+                frames.borrow_mut().pop();
+            });
+        }
+    }
+}
+
+fn record_active_span(
+    stack: &'static std::thread::LocalKey<TableSpanFrameStack>,
+    span: (usize, usize),
+) {
+    stack.with(|frames| {
+        if let Some(top) = frames.borrow_mut().last_mut() {
+            top.push(span);
+        }
+    });
+}
+
+const WIKIDOT_ROW_TRIM_CHARS: &[char] = &[' ', '\t', '\n', '\r', '\0', '\x0B'];
+
+std::thread_local! {
+    static WIKIDOT_TABLE_CELL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct WikidotTableCellDepthGuard;
+
+impl WikidotTableCellDepthGuard {
+    fn enter() -> Self {
+        WIKIDOT_TABLE_CELL_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+
+impl Drop for WikidotTableCellDepthGuard {
+    fn drop(&mut self) {
+        WIKIDOT_TABLE_CELL_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+fn wikidot_table_cell_depth() -> usize {
+    WIKIDOT_TABLE_CELL_DEPTH.with(std::cell::Cell::get)
+}
+
+type ExtractedTableRows<'t> = (Vec<TableRow<'t>>, Vec<Cow<'t, str>>, Vec<Element<'t>>);
+
+type ExtractedTableCells<'t> = (Vec<TableCell<'t>>, Vec<Cow<'t, str>>, Vec<Element<'t>>);
+
+fn extract_table_rows<'r, 't>(
+    parser: &Parser<'r, 't>,
+    elements: Vec<Element<'t>>,
+    row_spans: &[(usize, usize)],
+    table_source_span: Option<(usize, usize)>,
+    mut post_table_ejected: Option<&mut Vec<Element<'t>>>,
+) -> Result<ExtractedTableRows<'t>, ParseError> {
+    let legacy = parser.settings().layout.legacy();
+    let mut rows = Vec::new();
+    let mut residuals = Vec::new();
+    let mut foster = Vec::new();
+    let mut foster_has_splice = false;
+    let mut foster_has_inter_row = false;
+    let mut post_row_foster_start = 0usize;
+    let mut straddle_tail: Vec<Element<'t>> = Vec::new();
+    let mut pending_nested_row_closes = 0usize;
+    let mut after_seam = false;
+
+    for element in elements {
+        let was_seam = after_seam;
+        after_seam = false;
+        match element {
+            Element::Partial(PartialElement::TableRow(row)) => {
+                if pending_nested_row_closes > 0 {
+                    let closes = count_leading_row_closers(&straddle_tail);
+                    if closes < pending_nested_row_closes {
+                        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                    }
+                    pending_nested_row_closes = 0;
+                }
+                if !straddle_tail.is_empty() {
+                    if !legacy || rows.is_empty() {
+                        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                    }
+                    let Some(unclosed_wrappers) =
+                        straddle_nested_row_wrappers(&straddle_tail)
+                    else {
+                        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                    };
+                    pending_nested_row_closes = unclosed_wrappers;
+                    trim_inter_row_gap(&mut straddle_tail);
+                    if !straddle_tail.is_empty() {
+                        let gap_source = if rows.len() < row_spans.len() {
+                            let start = row_spans[rows.len() - 1].1;
+                            let end = row_spans[rows.len()].0;
+                            parser.full_text().inner().get(start..end)
+                        } else {
+                            None
+                        };
+                        collapse_wikidot_tableadv_blank_lines(
+                            &mut straddle_tail,
+                            gap_source,
+                        );
+                        if gap_source.is_some_and(gap_starts_with_blank_line) {
+                            straddle_tail.insert(0, Element::LineBreak);
+                        }
+                        foster.append(&mut straddle_tail);
+                        foster_has_inter_row = true;
+                    }
+                }
+                foster_has_splice = false;
+                rows.push(row);
+                post_row_foster_start = foster.len();
+            }
+
+            Element::Partial(PartialElement::WikidotFoster(_)) => {
+                foster.push(element);
+                foster_has_splice = true;
+            }
+
+            Element::Partial(
+                PartialElement::WikidotBlockOpen(_)
+                | PartialElement::WikidotBlockClose(_),
+            ) => {
+                foster.append(&mut straddle_tail);
+                foster.push(element);
+                foster_has_splice = true;
+            }
+
+            Element::Text(text) if is_cell_closer_residual(&text) => {
+                residuals.push(text);
+            }
+
+            Element::LineBreak if !straddle_tail.is_empty() => {
+                straddle_tail.push(element);
+            }
+
+            Element::LineBreak if foster_has_splice => {
+                foster.push(element);
+            }
+
+            Element::LineBreak if was_seam => {
+                after_seam = true;
+            }
+
+            Element::Text(ref text) if !text.trim().is_empty() => {
+                straddle_tail.push(element);
+            }
+
+            Element::Text(_) if !straddle_tail.is_empty() => {
+                straddle_tail.push(element);
+            }
+
+            Element::Container(ref container)
+                if container.ctype() == crate::tree::ContainerType::Paragraph =>
+            {
+                straddle_tail.push(element);
+            }
+
+            Element::Delayed(delayed) if delayed.is_suppression_seam() => {
+                after_seam = true;
+            }
+
+            element if element.is_whitespace() => {}
+
+            element
+                if legacy
+                    && !rows.is_empty()
+                    && (!matches!(element, Element::Partial(_))
+                        || matches!(
+                            element,
+                            Element::Partial(
+                                PartialElement::InlineSpanOpen(..)
+                                    | PartialElement::InlineSpanClose(_)
+                                    | PartialElement::InlineSizeOpen(..)
+                                    | PartialElement::InlineSizeClose(_)
+                                    | PartialElement::InlineAnchorOpen(..)
+                                    | PartialElement::InlineAnchorClose(_)
+                                    | PartialElement::InlineFormatOpen(_)
+                                    | PartialElement::InlineFormatClose(_)
+                                    | PartialElement::InlineColorOpen(..)
+                                    | PartialElement::InlineColorClose
+                            )
+                        )) =>
+            {
+                straddle_tail.push(element);
+            }
+
+            _element => {
+                return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+            }
+        }
+    }
+    if !straddle_tail.is_empty() {
+        if pending_nested_row_closes > 0 {
+            return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+        }
+        let preceding_source = if legacy {
+            row_spans
+                .first()
+                .zip(row_spans.last())
+                .and_then(|(first, last)| parser.full_text().inner().get(first.0..last.1))
+                .or(Some(""))
+        } else {
+            None
+        };
+        match rescue_straddle_tail(straddle_tail, preceding_source) {
+            Ok(fostered) => foster.extend(fostered),
+            Err(mut straddle_tail) => {
+                if legacy && !rows.is_empty() {
+                    let gap_source =
+                        table_source_span.and_then(|(_, end)| {
+                            let start = row_spans.get(rows.len() - 1)?.1;
+                            parser.full_text().inner().get(start..end).map(|slice| {
+                                strip_trailing_block_closer(slice, "[[/table]]")
+                            })
+                        });
+                    let table_preceding_source = table_source_span
+                        .and_then(|(table_start, _)| {
+                            let row_end = row_spans.get(rows.len() - 1)?.1;
+                            parser.full_text().inner().get(table_start..row_end)
+                        })
+                        .or(preceding_source);
+                    trim_inter_row_gap(&mut straddle_tail);
+                    if let Some(gap) = gap_source
+                        && !parser.in_wikidot_advanced_table_cell_body()
+                        && (is_trailing_cell_row_closers(gap, table_preceding_source)
+                            || split_nested_failed_table_trailing_gap(gap).is_some())
+                    {
+                        residuals.clear();
+                        foster.truncate(post_row_foster_start);
+                        push_wikidot_trailing_gap_lines(
+                            gap,
+                            &mut foster,
+                            &mut foster_has_inter_row,
+                            post_table_ejected.as_deref_mut(),
+                        );
+                    } else if let Some(gap) = gap_source
+                        && parser.in_wikidot_advanced_table_cell_body()
+                        && (row_spans.iter().any(|(start, end)| {
+                            parser
+                                .full_text()
+                                .inner()
+                                .get(*start..*end)
+                                .is_some_and(has_literal_table_opener)
+                        }) || table_source_span.is_some_and(|(_, table_end)| {
+                            has_enclosing_table_closers_after(
+                                parser.full_text().inner(),
+                                table_end,
+                                wikidot_table_cell_depth(),
+                            )
+                        }))
+                        && let Some((pre_gap, post_tail)) =
+                            split_nested_failed_table_trailing_gap(gap)
+                    {
+                        residuals.clear();
+                        foster.truncate(post_row_foster_start);
+                        push_wikidot_trailing_gap_lines(
+                            pre_gap,
+                            &mut foster,
+                            &mut foster_has_inter_row,
+                            None,
+                        );
+                        let tail_trimmed = post_tail.trim_matches(['\n', '\r']);
+                        if !tail_trimmed.is_empty()
+                            && let Some(ejected) = post_table_ejected
+                        {
+                            ejected.push(Element::Text(Cow::Owned(format!(
+                                "\n{tail_trimmed}"
+                            ))));
+                        }
+                    } else if let Some(gap) = gap_source
+                        && let Some((leading_gap, closer_tail)) =
+                            split_trailing_text_before_cell_row_closer(gap)
+                    {
+                        residuals.clear();
+                        foster.truncate(post_row_foster_start);
+                        let mut leading_elements =
+                            extract_leading_elements_before_cell_row_closer(
+                                straddle_tail,
+                            );
+                        collapse_wikidot_tableadv_blank_lines(
+                            &mut leading_elements,
+                            Some(leading_gap),
+                        );
+                        if !parser.in_wikidot_advanced_table_cell_body() {
+                            if !leading_elements.is_empty() {
+                                foster.append(&mut leading_elements);
+                                foster.push(Element::LineBreak);
+                            }
+                            push_wikidot_trailing_gap_lines(
+                                closer_tail,
+                                &mut foster,
+                                &mut foster_has_inter_row,
+                                post_table_ejected.as_deref_mut(),
+                            );
+                        } else {
+                            if !leading_elements.is_empty() {
+                                foster.append(&mut leading_elements);
+                                foster.push(Element::Text(Cow::Borrowed("\n")));
+                                foster_has_inter_row = true;
+                            }
+                            let tail_trimmed = closer_tail.trim_matches(['\n', '\r']);
+                            if !tail_trimmed.is_empty()
+                                && let Some(ejected) = post_table_ejected
+                            {
+                                ejected.push(Element::Text(Cow::Owned(format!(
+                                    "\n{tail_trimmed}"
+                                ))));
+                            }
+                        }
+                    } else if !straddle_tail.is_empty()
+                        && is_trailing_invalid_row_tail(&straddle_tail)
+                    {
+                        if !residuals.is_empty() {
+                            for (index, residual) in residuals.drain(..).enumerate() {
+                                if index > 0 {
+                                    foster.push(Element::LineBreak);
+                                }
+                                foster.push(Element::Text(residual));
+                            }
+                        }
+                        collapse_wikidot_tableadv_blank_lines(
+                            &mut straddle_tail,
+                            gap_source,
+                        );
+                        foster.append(&mut straddle_tail);
+                        foster_has_inter_row = true;
+                    } else {
+                        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                    }
+                } else {
+                    return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                }
+            }
+        }
+    }
+    if pending_nested_row_closes > 0 {
+        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+    }
+    if foster_has_inter_row
+        && !foster_has_splice
+        && !matches!(foster.last(), None | Some(Element::Text(_)))
+    {
+        foster.push(Element::Text(Cow::Borrowed("\n")));
+    }
+
+    Ok((rows, residuals, foster))
+}
+
+enum TableRegionScanStep {
+    Next(WikidotTableRegionScanKey),
+    End(usize),
+}
+
+fn table_region_scan_step(
+    parser: &Parser<'_, '_>,
+    index: &WikidotTableScanIndex,
+    source: &str,
+    (search, mut depth, mut in_cell, mut first_end): WikidotTableRegionScanKey,
+) -> TableRegionScanStep {
+    let closer = WikidotTableScanIndex::first_at_or_after(&index.table_closers, search);
+    let opener = WikidotTableScanIndex::first_at_or_after(&index.table_openers, search);
+    let cell_closer = index
+        .first_cell_closer_at_or_after(search)
+        .map(|(position, _)| position);
+    let next = [closer, opener, cell_closer].into_iter().flatten().min();
+    let Some(next) = next else {
+        return TableRegionScanStep::End(first_end.unwrap_or(source.len()));
+    };
+
+    if cell_closer == Some(next) {
+        if depth == 0 {
+            in_cell = false;
+        }
+        return TableRegionScanStep::Next((next + 2, depth, in_cell, first_end));
+    }
+    if opener == Some(next) {
+        if let Some(close) = closer
+            && next < close
+            && table_head_completes(index, next, close)
+        {
+            depth += 1;
+        }
+        return TableRegionScanStep::Next((next + 2, depth, in_cell, first_end));
+    }
+    let Some(at) = closer else {
+        return TableRegionScanStep::End(first_end.unwrap_or(source.len()));
+    };
+    let after = at + "[[/table]]".len();
+    if depth == 0 && in_cell {
+        return TableRegionScanStep::Next((after, depth, in_cell, first_end));
+    }
+    let content_of_cell = source[after..].starts_with("||");
+    let qualifies = !parser.wikidot_byte_on_list_item_line(at) && !content_of_cell;
+    if depth == 0 {
+        if qualifies {
+            return TableRegionScanStep::End(at);
+        }
+    } else {
+        if qualifies && first_end.is_none() {
+            first_end = Some(at);
+        }
+        depth -= 1;
+    }
+    TableRegionScanStep::Next((after, depth, in_cell, first_end))
+}
+
+fn legacy_table_region_end(parser: &Parser<'_, '_>, from: usize) -> usize {
+    let source = parser.full_text().inner();
+    let index = parser.wikidot_table_scan_index();
+    let initial = (from, 0, true, None);
+    if let Some(end) = parser.wikidot_table_region_end(initial) {
+        return end;
+    }
+    let mut path = Vec::new();
+    let mut key = initial;
+    let end = loop {
+        if let Some(end) = parser.wikidot_table_region_end(key) {
+            break end;
+        }
+        path.push(key);
+        match table_region_scan_step(parser, &index, source, key) {
+            TableRegionScanStep::Next(next) => key = next,
+            TableRegionScanStep::End(end) => break end,
+        }
+    };
+    parser.cache_wikidot_table_region_end_states(&path, end);
+    end
+}
+
+fn table_head_completes(
+    index: &WikidotTableScanIndex,
+    opener: usize,
+    closer: usize,
+) -> bool {
+    let limit = closer + "[[/table]]".len();
+    WikidotTableScanIndex::first_at_or_after(&index.right_brackets, opener)
+        .is_some_and(|brackets| brackets + 2 <= limit)
+}
+
+fn legacy_some_cell_closer_reaches_row(parser: &Parser<'_, '_>, from: usize) -> bool {
+    if let Some(reaches) = parser.wikidot_cell_closer_reaches_row(from) {
+        return reaches;
+    }
+    let reaches = legacy_some_cell_closer_reaches_row_uncached(parser, from);
+    parser.cache_wikidot_cell_closer_reaches_row(from, reaches);
+    reaches
+}
+
+fn legacy_some_cell_closer_reaches_row_uncached(
+    parser: &Parser<'_, '_>,
+    from: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let index = parser.wikidot_table_scan_index();
+    let region_end = legacy_table_region_end(parser, from);
+    let mut search = from;
+    let mut path = Vec::new();
+    let reaches = loop {
+        if search >= region_end {
+            break false;
+        }
+        let Some((closer, len)) = index
+            .first_cell_closer_at_or_after(search)
+            .filter(|(closer, len)| *closer < region_end && *closer + *len <= region_end)
+        else {
+            break false;
+        };
+        let key = (closer, region_end);
+        if let Some(reaches) = parser.wikidot_cell_row_scan(key) {
+            break reaches;
+        }
+        path.push(key);
+        let closer_end = closer + len;
+        if cell_closer_on_native_table_row_line(parser, closer, from) {
+            search = closer_end;
+            continue;
+        }
+        let Some(row) =
+            WikidotTableScanIndex::first_at_or_after(&index.row_closers, closer_end)
+                .filter(|row| *row < region_end && *row + "[[/row]]".len() <= region_end)
+        else {
+            break false;
+        };
+        let same_line = !source[closer_end..row].contains(['\n', '\r']);
+        if !same_line
+            && cell_closer_on_line_block(parser, closer, from)
+            && cell_opener_before_next_closer(source, closer_end, row, &index)
+        {
+            break false;
+        }
+        if gap_is_space_or_quote_or_iftags(parser, closer_end, row) {
+            let line_block = cell_closer_on_line_block(parser, closer, from);
+            if !line_block || same_line {
+                break true;
+            }
+        }
+        search = closer_end;
+    };
+    parser.cache_wikidot_cell_row_scan_states(&path, reaches);
+    reaches
+}
+
+fn cell_closer_joined_via_scored_anchor_to_list_or_deflist(
+    source: &str,
+    byte: usize,
+    from: usize,
+) -> bool {
+    if byte <= from || byte > source.len() {
+        return false;
+    }
+    let prefix = &source[from..byte];
+    let Some(nl_before_closer) = prefix.rfind('\n') else {
+        return false;
+    };
+    if !prefix[nl_before_closer + 1..]
+        .bytes()
+        .all(|b| b == b' ' || b == b'\t')
+    {
+        return false;
+    }
+    let before_nl = &prefix[..nl_before_closer];
+    let anchor_line_start = before_nl.rfind('\n').map_or(0, |i| i + 1);
+    let anchor_line = before_nl[anchor_line_start..].trim_matches([' ', '\t', '\r']);
+    let is_scored_anchor_line =
+        strip_ascii_prefix_ignore_case(anchor_line, "[[a_").is_some_and(|rest| {
+            rest.starts_with("]]")
+                || rest.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        }) && strip_ascii_suffix_ignore_case(anchor_line, "[[/a]]").is_some();
+    if !is_scored_anchor_line || anchor_line_start == 0 {
+        return false;
+    }
+    let before_anchor = &before_nl[..anchor_line_start - 1];
+    let prev_line_start = before_anchor.rfind('\n').map_or(0, |i| i + 1);
+    let prev_line = before_anchor[prev_line_start..].trim_end_matches('\r');
+    let trimmed_prev = prev_line.trim_start_matches([' ', '\t']);
+    trimmed_prev.starts_with("* ")
+        || trimmed_prev.starts_with("# ")
+        || (prev_line.starts_with(": ") && prev_line[2..].contains(" : "))
+}
+
+fn cell_closer_on_line_block(parser: &Parser<'_, '_>, byte: usize, from: usize) -> bool {
+    parser.wikidot_byte_on_list_item_line(byte)
+        || (parser.wikidot_byte_in_quote_run(byte)
+            && !parser.wikidot_byte_in_quote_run(from))
+        || (parser.wikidot_byte_on_heading_line(byte)
+            && !parser.wikidot_byte_on_heading_line(from))
+        || cell_closer_joined_via_scored_anchor_to_list_or_deflist(
+            parser.full_text().inner(),
+            byte,
+            from,
+        )
+}
+
+fn cell_closer_on_native_table_row_line(
+    parser: &Parser<'_, '_>,
+    byte: usize,
+    from: usize,
+) -> bool {
+    if !parser.wikidot_head_on_table_row_line(byte)
+        || parser.wikidot_head_on_table_row_line(from)
+    {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let line_start = source[..byte].rfind('\n').map_or(0, |index| index + 1);
+    let mut prefix = &source[line_start..byte];
+    while let Some(rest) = prefix.strip_prefix('>') {
+        prefix = rest.trim_start_matches([' ', '\t']);
+    }
+    prefix
+        .strip_prefix("||")
+        .is_some_and(|rest| rest.contains("||"))
+}
+
+fn cell_opener_before_next_closer(
+    source: &str,
+    from: usize,
+    row: usize,
+    index: &WikidotTableScanIndex,
+) -> bool {
+    let next_closer = index
+        .first_cell_closer_at_or_after(from)
+        .filter(|(closer, _)| *closer < row)
+        .map_or(row, |(closer, _)| closer);
+    let window = &source[from..next_closer];
+    find_ignore_ascii_case(window, "[[cell").is_some()
+        || find_ignore_ascii_case(window, "[[hcell").is_some()
+}
+
+fn gap_is_space_or_quote_or_iftags(
+    parser: &Parser<'_, '_>,
+    start: usize,
+    end: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let mut pos = start;
+    let mut at_line_start = true;
+    while pos < end {
+        if let Some(elision) = parser.wikidot_iftags_elision_at(pos) {
+            if elision.end <= end {
+                pos = elision.end;
+                at_line_start = false;
+                continue;
+            }
+            return false;
+        }
+        let rest = &source[pos..end];
+        if rest.starts_with("[[") {
+            if rest
+                .get(..11)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/iftags]]"))
+            {
+                pos += 11;
+                at_line_start = false;
+                continue;
+            }
+            if let Some(close_off) = rest.find("]]") {
+                let inner = rest[2..close_off].trim_start_matches([' ', '\t']);
+                if inner
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("iftags"))
+                    && inner
+                        .as_bytes()
+                        .get(6)
+                        .is_none_or(|b| b.is_ascii_whitespace())
+                {
+                    pos += close_off + 2;
+                    at_line_start = false;
+                    continue;
+                }
+            }
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        match ch {
+            '\n' | '\r' => {
+                pos += 1;
+                at_line_start = true;
+            }
+            '>' if at_line_start => {
+                pos += 1;
+            }
+            c if c.is_whitespace() => {
+                pos += c.len_utf8();
+                at_line_start = false;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn explicit_closer_name<'r: 't, 't>(
+    probe: &Parser<'r, 't>,
+    end: usize,
+) -> Option<String> {
+    let mut probe = (*probe).clone();
+    loop {
+        if probe.current().token == Token::LeftBlockEnd {
+            let mut close = probe.clone();
+            if let Ok(name) = close.get_end_block() {
+                let close_end = close.current().span.start;
+                let gap_is_blank = close_end <= end
+                    && probe.full_text().inner()[close_end..end]
+                        .bytes()
+                        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'));
+                if gap_is_blank {
+                    return Some(name.into_owned());
+                }
+            }
+        }
+        if probe.current().token == Token::InputEnd || probe.step().is_err() {
+            return None;
+        }
+    }
+}
+
+fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return Some(0);
+    }
+    h.windows(n.len()).position(|w| {
+        w.iter()
+            .zip(n.iter())
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    })
+}
+
+fn has_explicit_closer<'r: 't, 't>(
+    probe: &Parser<'r, 't>,
+    end: usize,
+    accepted: &[&str],
+) -> bool {
+    if let Some(name) = explicit_closer_name(probe, end) {
+        return accepted
+            .iter()
+            .any(|accepted| name.eq_ignore_ascii_case(accepted));
+    }
+    let full = probe.full_text().inner();
+    let source = &full[..end];
+    if accepted.iter().any(|name| {
+        let close = format!("[[/{name}]]]");
+        source
+            .get(source.len().saturating_sub(close.len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(&close))
+    }) {
+        return true;
+    }
+    if probe.settings().layout.legacy() && !probe.discarding_hidden_body() {
+        const BIB: &str = "[[/bibliography]]";
+        if full
+            .get(end..end + BIB.len())
+            .is_some_and(|slice| slice.eq_ignore_ascii_case(BIB))
+            && let Some(tail) = full.get(end + BIB.len()..)
+        {
+            return accepted.iter().any(|name| {
+                let needle = format!("[[/{name}]]");
+                find_ignore_ascii_case(tail, &needle).is_some()
+            });
+        }
+    }
+    false
+}
+
+fn table_opener_start(parser: &Parser<'_, '_>, opener_start: usize) -> Option<usize> {
+    if parser.discarding_hidden_body() {
+        None
+    } else {
+        Some(opener_start)
+    }
+}
+
+fn cached_underclosed_table_error(
+    parser: &Parser<'_, '_>,
+    rule: &'static str,
+    owner_start: Option<usize>,
+) -> Option<ParseError> {
+    let owner_start = owner_start?;
+    if let Some(error) = parser.deterministic_block_failure(rule, owner_start) {
+        return Some(error);
+    }
+    if !parser.settings().layout.legacy() && parser.settings().mode != WikitextMode::Page
+    {
+        return None;
+    }
+    if !parser.underclosed_block_failure_cached(rule, owner_start) {
+        return None;
+    }
+    Some(if parser.settings().layout.legacy() {
+        parser.make_err(ParseErrorKind::RuleFailed)
+    } else {
+        parser.make_end_of_input_err()
+    })
+}
+
+fn cache_table_end_of_input_error(
+    parser: &Parser<'_, '_>,
+    rule: &'static str,
+    owner_start: Option<usize>,
+    error: &ParseError,
+) {
+    if error.kind() == ParseErrorKind::EndOfInput
+        && let Some(owner_start) = owner_start
+    {
+        parser.cache_deterministic_block_failure(rule, owner_start, error);
+    }
+}
+
+fn legacy_opener_start(parser: &Parser<'_, '_>, opener_start: usize) -> Option<usize> {
+    if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
+        return None;
+    }
+
+    Some(opener_start)
+}
+
+fn legacy_block_name_is_spaced(parser: &Parser<'_, '_>, opener_start: usize) -> bool {
+    let Some(opener_start) = legacy_opener_start(parser, opener_start) else {
+        return false;
+    };
+    parser.full_text().inner()[opener_start + 2..]
+        .bytes()
+        .next()
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+}
+
+fn legacy_table_follows_heading_marker(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let Some(opener_start) = legacy_opener_start(parser, opener_start) else {
+        return false;
+    };
+    let source = parser.full_text().inner();
+    let line_start = source[..opener_start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let mut prefix = &source[line_start..opener_start];
+
+    while let Some(rest) = prefix.strip_prefix('>') {
+        prefix = rest.trim_start_matches([' ', '\t']);
+    }
+
+    let heading_markers = prefix.bytes().take_while(|byte| *byte == b'+').count();
+    let heading_spacing = &prefix[heading_markers..];
+    (1..=6).contains(&heading_markers)
+        && !heading_spacing.is_empty()
+        && heading_spacing
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t'))
+}
+
+fn recover_legacy_attributed_table<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<(Vec<TableRow<'t>>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    let mut rows = Vec::new();
+    let mut errors = Vec::new();
+
+    loop {
+        if scan.current().token == Token::InputEnd {
+            return None;
+        }
+
+        if !rows.is_empty() && scan.current().token == Token::LeftBlockEnd {
+            let mut end = scan.clone();
+            if end
+                .get_end_block()
+                .is_ok_and(|name| name.eq_ignore_ascii_case("table"))
+            {
+                parser.update(&end);
+                return Some((rows, errors));
+            }
+        } else if scan.current().token == Token::LeftBlock {
+            let mut head = scan.clone();
+            let is_row = head.get_block_name(false).is_ok_and(
+                |crate::parsing::rule::impls::block::BlockHeadName {
+                     name,
+                     had_segment: segment,
+                     ..
+                 }| {
+                    name.eq_ignore_ascii_case("row")
+                        && head.head_word_is_actionable(
+                            &name,
+                            matches!(name, Cow::Borrowed(_)),
+                            segment,
+                        )
+                },
+            );
+
+            if is_row {
+                let mut candidate = scan.clone();
+                if let Ok(success) = RULE_BLOCK.try_consume(&mut candidate)
+                    && let Elements::Single(Element::Partial(PartialElement::TableRow(
+                        row,
+                    ))) = success.item
+                {
+                    rows.push(row);
+                    errors.extend(success.errors);
+                    scan.update(&candidate);
+                    continue;
+                }
+            }
+        }
+
+        scan.step()
+            .expect("tokenization always ends with input-end");
+    }
+}
+
+fn wikidot_table_line_raw_segment_end<'r, 't>(scan: &mut Parser<'r, 't>) -> bool {
+    let mut probe = scan.clone();
+    if probe.step().is_err() {
+        return false;
+    }
+    loop {
+        match probe.current().token {
+            Token::Raw => {
+                if probe.step().is_err() {
+                    return false;
+                }
+                scan.update(&probe);
+                return true;
+            }
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
+                return false;
+            }
+            _ => {
+                if probe.step().is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+fn wikidot_table_body_end_ahead<'r, 't>(
+    parser: &Parser<'r, 't>,
+    block_rule: &BlockRule,
+) -> bool
+where
+    'r: 't,
+{
+    if parser.has_body_end_block(block_rule) {
+        return true;
+    }
+    // The generic body-end scan pairs a `@@` opener with the next `@@`
+    // anywhere in the input, so an opener left unclosed on its line inside
+    // a cell hides every table closer behind a later `@@` outside the
+    // table. Live Wikidot only treats `@@...@@` as raw when it closes on
+    // the same line (the same bound the raw rule and the escape pass
+    // use), so rescan with that bound before rejecting the table.
+    let mut scan = parser.clone();
+    let mut first = true;
+    loop {
+        if block_rule.kind != BlockKind::IfTags
+            && scan.skip_discarded_iftags_segment(false)
+        {
+            first = false;
+            continue;
+        }
+        if scan.current().token == Token::Raw
+            && wikidot_table_line_raw_segment_end(&mut scan)
+        {
+            first = false;
+            continue;
+        }
+        if scan.consume_body_end_block(first, block_rule) {
+            return true;
+        }
+        if scan.current().token == Token::InputEnd {
+            return false;
+        }
+        if scan.at_hard_body_end_boundary() {
+            return false;
+        }
+        if scan.step().is_err() {
+            return false;
+        }
+        first = false;
+    }
+}
+
+fn wikidot_single_line_table_closes_on_line(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let rest = &parser.full_text().inner()[opener_start..];
+    let line_end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+    find_ignore_ascii_case(&rest[..line_end], "[[/table]]").is_some()
+}
+
+fn wikidot_attributed_table_has_multiple_leading_plain_openers(
+    source: &str,
+    opener_start: usize,
+    name_len: usize,
+) -> bool {
+    let head_start = opener_start + 2 + name_len;
+    if !source
+        .as_bytes()
+        .get(head_start)
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        return false;
+    }
+    let Some(head_close) = source[head_start..].find("]]") else {
+        return false;
+    };
+    let mut rest =
+        source[head_start + head_close + 2..].trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let mut plain_count = 0usize;
+    while let Some(after) = strip_ascii_prefix_ignore_case(rest, "[[table]]") {
+        plain_count += 1;
+        rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+    }
+    plain_count >= 2
+}
+
+fn wikidot_scan_table_opener(source: &str, pos: usize) -> Option<(usize, bool)> {
+    let rest = source.get(pos..)?;
+    let after_name = strip_ascii_prefix_ignore_case(rest, "[[table")?;
+    if after_name.starts_with("]]") {
+        return Some((pos + "[[table]]".len(), false));
+    }
+    if !after_name
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        return None;
+    }
+    let bytes = after_name.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                    if i < bytes.len() && bytes[i] == b'"' {
+                        i += 1;
+                    }
+                }
+            }
+            b']' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b']' {
+                    return Some((pos + "[[table".len() + i + 2, true));
+                }
+                return None;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn wikidot_is_consecutive_opener_seam(
+    source: &str,
+    head_end: usize,
+    has_attrs: bool,
+) -> bool {
+    if has_attrs {
+        return false;
+    }
+    let bytes = source.as_bytes();
+    let mut i = head_end;
+    let mut had_hspace = false;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        had_hspace = true;
+        i += 1;
+    }
+    let mut had_nl = false;
+    if i < bytes.len() && bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+        had_nl = true;
+        i += 2;
+    } else if i < bytes.len() && bytes[i] == b'\n' {
+        had_nl = true;
+        i += 1;
+    }
+    if had_nl {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+            i += 1;
+        }
+    }
+    let Some((_, inner_has_attrs)) = wikidot_scan_table_opener(source, i) else {
+        return false;
+    };
+    !inner_has_attrs || had_nl || !had_hspace
+}
+
+fn wikidot_consecutive_opener_run_last_start(
+    source: &str,
+    run_start: usize,
+) -> Option<usize> {
+    let (head_end, has_attrs) = wikidot_scan_table_opener(source, run_start)?;
+    if !wikidot_is_consecutive_opener_seam(source, head_end, has_attrs) {
+        return None;
+    }
+    let bytes = source.as_bytes();
+    let mut cur_end = head_end;
+    let mut last_start = run_start;
+    loop {
+        let mut next = cur_end;
+        while next < bytes.len() && matches!(bytes[next], b' ' | b'\t' | b'\n' | b'\r') {
+            next += 1;
+        }
+        let Some((next_end, _)) = wikidot_scan_table_opener(source, next) else {
+            break;
+        };
+        last_start = next;
+        cur_end = next_end;
+    }
+    (last_start > run_start).then_some(last_start)
+}
+
+fn wikidot_plain_opener_run_role(source: &str, opener_start: usize) -> Option<bool> {
+    let mut earliest_plain_start = None;
+    let mut cursor = opener_start;
+    if let Some((head_end, has_attrs)) = wikidot_scan_table_opener(source, opener_start)
+        && wikidot_is_consecutive_opener_seam(source, head_end, has_attrs)
+    {
+        earliest_plain_start = Some(opener_start);
+    }
+    let bytes = source.as_bytes();
+    loop {
+        let mut prev_end = cursor;
+        while prev_end > 0 && matches!(bytes[prev_end - 1], b' ' | b'\t' | b'\n' | b'\r')
+        {
+            prev_end -= 1;
+        }
+        if prev_end < 2 || &bytes[prev_end - 2..prev_end] != b"]]" {
+            break;
+        }
+        let Some(prev_open) = rfind_ascii_ignore_case(&source[..prev_end], "[[table")
+        else {
+            break;
+        };
+        let Some((scanned_end, prev_has_attrs)) =
+            wikidot_scan_table_opener(source, prev_open)
+        else {
+            break;
+        };
+        if scanned_end != prev_end {
+            break;
+        }
+        if !prev_has_attrs
+            && wikidot_is_consecutive_opener_seam(source, scanned_end, false)
+        {
+            earliest_plain_start = Some(prev_open);
+        }
+        cursor = prev_open;
+    }
+    let run_start = earliest_plain_start?;
+    let last_start = wikidot_consecutive_opener_run_last_start(source, run_start)?;
+    if opener_start < last_start {
+        Some(false)
+    } else if opener_start == last_start {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn wikidot_attributed_table_has_leading_attributed_opener(
+    source: &str,
+    opener_start: usize,
+) -> bool {
+    let Some((head_end, true)) = wikidot_scan_table_opener(source, opener_start) else {
+        return false;
+    };
+    let rest = source[head_end..].trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let inner_pos = source.len() - rest.len();
+    matches!(
+        wikidot_scan_table_opener(source, inner_pos),
+        Some((_, true))
+    )
+}
+
+fn wikidot_remaining_table_closers(source: &str, start: usize, needed: usize) -> bool {
+    let mut rest = &source[start..];
+    let mut count = 0usize;
+    while let Some(pos) = find_ignore_ascii_case(rest, "[[/table]]") {
+        count += 1;
+        if count >= needed {
+            return true;
+        }
+        rest = &rest[pos + "[[/table]]".len()..];
+    }
+    false
+}
+
+thread_local! {
+    static FLAT_TABLE_SUPPRESS_RANGE: std::cell::RefCell<Option<(usize, usize)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct FlatTableSuppressGuard(Option<(usize, usize)>);
+
+impl FlatTableSuppressGuard {
+    fn push(start: usize, end: usize) -> Self {
+        let prev = FLAT_TABLE_SUPPRESS_RANGE
+            .with(|slot| slot.borrow_mut().replace((start, end)));
+        Self(prev)
+    }
+}
+
+impl Drop for FlatTableSuppressGuard {
+    fn drop(&mut self) {
+        FLAT_TABLE_SUPPRESS_RANGE.with(|slot| *slot.borrow_mut() = self.0);
+    }
+}
+
+fn wikidot_flat_table_suppresses_nested(opener_start: usize) -> bool {
+    FLAT_TABLE_SUPPRESS_RANGE.with(|slot| {
+        slot.borrow()
+            .is_some_and(|(start, end)| opener_start >= start && opener_start < end)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_recover_legacy_table_flat_to_first_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    probe: &Parser<'r, 't>,
+    opener_start: usize,
+    in_head: bool,
+    source_end: usize,
+) -> Option<ParseResult<'r, 't, Elements<'t>>>
+where
+    'r: 't,
+{
+    if FLAT_TABLE_SUPPRESS_RANGE.with(|slot| slot.borrow().is_some()) {
+        return None;
+    }
+    let mut fallback = probe.clone();
+    let (arguments, _) = fallback
+        .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let attributes = arguments
+        .to_attribute_map_without_bare_where(parser.settings(), |key, value| {
+            AdvancedTableElement::Table.accepts_attribute(key, value)
+        });
+    let body_start = fallback.current().span.start;
+    let closer_len = "[[/table]]".len();
+    let outer_close_start = source_end.checked_sub(closer_len)?;
+    if outer_close_start <= body_start {
+        return None;
+    }
+    let full_source = parser.full_text().inner();
+    let raw_body = full_source.get(body_start..outer_close_start)?;
+    find_ignore_ascii_case(raw_body, "[[table")?;
+    let first_close_rel = find_ignore_ascii_case(raw_body, "[[/table]]")?;
+    let after_first_close = &raw_body[first_close_rel + closer_len..];
+    // Preserve glued `[[/table]][[/table]]` controls (REFCORR85/118).
+    if after_first_close.is_empty() || !after_first_close.starts_with('\n') {
+        return None;
+    }
+    let first_close_start = body_start + first_close_rel;
+    let row_spans_guard = TableSpanFrameGuard::push(&ACTIVE_ROW_SPANS);
+    let _guard = FlatTableSuppressGuard::push(body_start, first_close_start);
+    let mut elements = Vec::new();
+    let mut errors = Vec::new();
+    while fallback.current().span.start < first_close_start
+        && fallback.current().token != Token::InputEnd
+    {
+        let before = fallback.current().span.start;
+        if fallback.current().token == Token::LeftBlock {
+            let mut candidate = fallback.clone();
+            let step = {
+                let mut wrapped =
+                    ParserWrap::new(&mut candidate, AcceptsPartial::TableRow);
+                RULE_BLOCK.try_consume(&mut wrapped)
+            };
+            if let Ok(step) = step
+                && candidate.current().span.start <= first_close_start
+            {
+                let (step_elements, step_errors, _) = step.into();
+                match step_elements {
+                    Elements::None => {}
+                    Elements::Single(el) => elements.push(el),
+                    Elements::Multiple(els) => elements.extend(els),
+                }
+                errors.extend(step_errors);
+                fallback.update(&candidate);
+                continue;
+            }
+        }
+        match fallback.current().token {
+            Token::LineBreak => elements.push(Element::LineBreak),
+            Token::ParagraphBreak => {
+                elements.push(Element::LineBreak);
+                elements.push(Element::LineBreak);
+            }
+            _ => elements.push(Element::Text(Cow::Borrowed(fallback.current().slice))),
+        }
+        if fallback.step().is_err() {
+            return None;
+        }
+        if fallback.current().span.start <= before {
+            return None;
+        }
+    }
+    let row_spans = row_spans_guard.finish();
+    if fallback.current().span.start != first_close_start {
+        return None;
+    }
+    let close_name = fallback.get_end_block().ok()?;
+    if !close_name.eq_ignore_ascii_case("table") {
+        return None;
+    }
+    let flat_source_end = fallback.current().span.start;
+    let Ok((mut rows, residuals, foster)) = extract_table_rows(
+        &fallback,
+        elements,
+        &row_spans,
+        Some((opener_start, flat_source_end)),
+        None,
+    ) else {
+        return None;
+    };
+    if rows.is_empty() {
+        return None;
+    }
+    clip_wikidot_table_anchor_scopes(&mut rows);
+    let element = Element::Table(Table {
+        rows,
+        attributes,
+        table_type: TableType::Advanced,
+    });
+    parser.update(&fallback);
+    if residuals.is_empty() && foster.is_empty() {
+        Some(ok!(false; element, errors))
+    } else {
+        let mut out = Vec::with_capacity(foster.len() + residuals.len() * 2 + 2);
+        out.extend(foster);
+        if !residuals.is_empty() {
+            let count = residuals.len();
+            let mut fostered = Vec::with_capacity(count * 2);
+            for (index, residual) in residuals.into_iter().enumerate() {
+                if index > 0 {
+                    fostered.push(Element::LineBreak);
+                }
+                if index + 1 == count {
+                    fostered.push(Element::Text(std::borrow::Cow::Owned(format!(
+                        "{residual}\n"
+                    ))));
+                } else {
+                    fostered.push(Element::Text(residual));
+                }
+            }
+            out.push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+        }
+        out.push(element);
+        Some(ok!(false; out, errors))
+    }
+}
+
+#[inline(never)]
+fn wikidot_table_cell_closer_swallowed_by_pipe_anchor(
+    source: &str,
+    opener_start: usize,
+    source_end: usize,
+) -> bool {
+    let Some(slice) = source.get(opener_start..source_end) else {
+        return false;
+    };
+    let lower = slice.to_ascii_lowercase();
+    let mut search = 0usize;
+    while let Some(rel) = lower[search..]
+        .find("[[/cell]]")
+        .into_iter()
+        .chain(lower[search..].find("[[/hcell]]"))
+        .min()
+    {
+        let close_pos = search + rel;
+        search = close_pos + 9;
+        let before = &slice[..close_pos];
+        let Some(before_nl) = before.strip_suffix('\n') else {
+            continue;
+        };
+        let before_nl = before_nl.strip_suffix('\r').unwrap_or(before_nl);
+        let anchor_line_start = before_nl.rfind('\n').map_or(0, |i| i + 1);
+        let anchor_line = before_nl[anchor_line_start..].trim_matches([' ', '\t', '\r']);
+        let anchor_lower = anchor_line.to_ascii_lowercase();
+        let is_single_line_scored_anchor = (anchor_lower.starts_with("[[a_")
+            || anchor_lower.starts_with("[[*a_"))
+            && anchor_lower.ends_with("[[/a]]");
+        if !is_single_line_scored_anchor || anchor_line_start == 0 {
+            continue;
+        }
+        let before_anchor = before_nl[..anchor_line_start - 1]
+            .strip_suffix('\r')
+            .unwrap_or(&before_nl[..anchor_line_start - 1]);
+        let prev_line_start = before_anchor.rfind('\n').map_or(0, |i| i + 1);
+        let prev_line = before_anchor[prev_line_start..].trim_start_matches([' ', '\t']);
+        if prev_line.starts_with("||") {
+            let glued_to_scored_prev = prev_line_start > 0 && {
+                let before_prev = before_anchor[..prev_line_start - 1]
+                    .strip_suffix('\r')
+                    .unwrap_or(&before_anchor[..prev_line_start - 1]);
+                let prev2_start = before_prev.rfind('\n').map_or(0, |i| i + 1);
+                let prev2 = before_prev[prev2_start..]
+                    .trim_matches([' ', '\t', '\r'])
+                    .to_ascii_lowercase();
+                (prev2.starts_with("[[a_")
+                    || prev2.starts_with("[[*a_")
+                    || prev2.starts_with("[[span_"))
+                    && (prev2.ends_with("[[/a]]") || prev2.ends_with("[[/span]]"))
+            };
+            if !glued_to_scored_prev {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn parse_table<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    name: &str,
+    opener_start: usize,
+    flag_star: bool,
+    flag_score: bool,
+    in_head: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.settings().layout.legacy()
+        && wikidot_flat_table_suppresses_nested(opener_start)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let legacy_plain_run_role = parser
+        .settings()
+        .layout
+        .legacy()
+        .then(|| wikidot_plain_opener_run_role(parser.full_text().inner(), opener_start))
+        .flatten();
+    if legacy_plain_run_role == Some(false) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let legacy_active_table = parser.settings().layout.legacy()
+        && ACTIVE_ROW_SPANS.with(|frames| !frames.borrow().is_empty());
+    if parser.settings().layout.legacy()
+        && parser.wikidot_in_literal_table_range(opener_start)
+        && legacy_plain_run_role != Some(true)
+        && !wikidot_attributed_table_has_multiple_leading_plain_openers(
+            parser.full_text().inner(),
+            opener_start,
+            name.len(),
+        )
+        && !wikidot_attributed_table_has_leading_attributed_opener(
+            parser.full_text().inner(),
+            opener_start,
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if parser.settings().layout.legacy()
+        && legacy_active_table
+        && legacy_plain_run_role != Some(true)
+        && parser.wikidot_demoted_table_lead_at(opener_start)
+    {
+        parser.get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)?;
+        if parser.current().token == Token::LineBreak {
+            parser.step()?;
+        }
+        return ok!(false; Elements::None);
+    }
+    let legacy_single_line =
+        parser.settings().layout.legacy() && parser.in_wikidot_single_line_content();
+    if legacy_single_line {
+        // Multi-line tables starting on a native list-item line stay literal,
+        // but a self-contained single-line `[[table]]...[[/table]]` renders
+        // inside the item (Text_Wiki_Parse_List runs before Tableadv).
+        if !wikidot_single_line_table_closes_on_line(parser, opener_start) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        parser.set_in_wikidot_single_line_content(false);
+        let result =
+            parse_table_inner(parser, name, opener_start, flag_star, flag_score, in_head);
+        parser.set_in_wikidot_single_line_content(true);
+        let result = result?;
+        let source_end = parser.current().span.start;
+        if parser.full_text().inner()[opener_start..source_end].contains(['\n', '\r']) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        return Ok(result);
+    }
+    parse_table_inner(parser, name, opener_start, flag_star, flag_score, in_head)
+}
+
+fn parse_table_inner<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    name: &str,
+    opener_start: usize,
+    flag_star: bool,
+    flag_score: bool,
+    in_head: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.settings().layout.legacy() && parser.in_wikidot_single_line_content() {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    let owner_start = table_opener_start(parser, opener_start);
+    if let Some(error) =
+        cached_underclosed_table_error(parser, BLOCK_TABLE.name, owner_start)
+    {
+        return Err(error);
+    }
+    if legacy_block_name_is_spaced(parser, opener_start)
+        || legacy_table_follows_heading_marker(parser, opener_start)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let parser = &mut ParserWrap::new(parser, AcceptsPartial::TableRow);
+    let block = (&BLOCK_TABLE, "table block");
+    let legacy = parser.settings().layout.legacy();
+    let probe = (**parser).clone();
+    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE) {
+        if let Some(result) = try_parse_table_with_list_line_close(parser, in_head) {
+            return result;
+        }
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if legacy {
+        let open_depth = ACTIVE_ROW_SPANS.with(|frames| frames.borrow().len());
+        if open_depth > 0
+            && !wikidot_remaining_table_closers(
+                parser.full_text().inner(),
+                opener_start,
+                open_depth + 1,
+            )
+        {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+    }
+    let row_spans_guard = legacy.then(|| TableSpanFrameGuard::push(&ACTIVE_ROW_SPANS));
+    let parsed = match parse_block(
+        parser,
+        name,
+        flag_star,
+        flag_score,
+        in_head,
+        block,
+        AdvancedTableElement::Table,
+    ) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            cache_table_end_of_input_error(parser, BLOCK_TABLE.name, owner_start, &error);
+            return Err(error);
+        }
+    };
+    let mut source_end = parser.current().span.start;
+    if legacy && !has_explicit_closer(&probe, source_end, &["table"]) {
+        if let Some(owner_start) = owner_start {
+            parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
+        }
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if legacy
+        && let Some(required_depth) = parser.native_blockquote_depth()
+        && wikidot_table_span_drops_below_quote_depth(
+            parser.full_text().inner(),
+            opener_start,
+            source_end,
+            required_depth,
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    // Live loses the table head's line when the whitespace before a
+    // `[[footnote]]` reference is stripped and the reference joins the head
+    // line: the head no longer owns a line, so both table markers stay
+    // literal text and the reference renders on its own. A body that opens
+    // with a footnote reference therefore never forms a legacy table.
+    if legacy && table_body_opens_with_footnote(&parsed.elements) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if legacy
+        && wikidot_table_cell_closer_swallowed_by_pipe_anchor(
+            parser.full_text().inner(),
+            opener_start,
+            source_end,
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    let row_spans = row_spans_guard
+        .map(TableSpanFrameGuard::finish)
+        .unwrap_or_default();
+    if legacy && let Some((_, last_end)) = row_spans.last().copied() {
+        let full_text = parser.full_text().inner();
+        let cell_depth = wikidot_table_cell_depth();
+        let row_has_literal_table = row_spans.iter().any(|(start, end)| {
+            full_text
+                .get(*start..*end)
+                .is_some_and(has_literal_table_opener)
+        });
+        let pre_close_gap_non_empty = full_text
+            .get(last_end..source_end)
+            .map(|slice| {
+                strip_trailing_block_closer(slice, "[[/table]]")
+                    .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+            })
+            .is_some_and(|gap| !gap.is_empty());
+        if pre_close_gap_non_empty
+            && let Some(outer_close_end) =
+                match_outer_nested_failed_table_close_end(full_text, source_end)
+            && (!parser.in_wikidot_advanced_table_cell_body()
+                || row_has_literal_table
+                || has_enclosing_table_closers_after(
+                    full_text,
+                    outer_close_end,
+                    cell_depth,
+                ))
+        {
+            while parser.current().span.start < outer_close_end
+                && parser.current().token != Token::InputEnd
+            {
+                let _ = parser.step();
+            }
+            source_end = parser.current().span.start;
+        }
+    }
+    let mut post_table_ejected = Vec::new();
+    let (attributes, mut rows, residuals, foster, mut errors) = match extract_table_rows(
+        parser,
+        parsed.elements,
+        &row_spans,
+        Some((opener_start, source_end)),
+        Some(&mut post_table_ejected),
+    ) {
+        Ok((rows, residuals, foster)) => {
+            (parsed.attributes, rows, residuals, foster, parsed.errors)
+        }
+        Err(error) => {
+            if legacy
+                && let Some(recovered) = try_recover_legacy_table_via_head_backtracking(
+                    parser,
+                    &probe,
+                    opener_start,
+                    name.len(),
+                    in_head,
+                    source_end,
+                )
+            {
+                recovered
+            } else {
+                if legacy
+                    && let Some(result) = try_recover_legacy_table_flat_to_first_close(
+                        parser,
+                        &probe,
+                        opener_start,
+                        in_head,
+                        source_end,
+                    )
+                {
+                    return result;
+                }
+                if let Some(owner_start) = owner_start {
+                    parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
+                }
+                return Err(error);
+            }
+        }
+    };
+    if rows.is_empty()
+        && parsed.has_arguments
+        && parser.settings().layout.legacy()
+        && let Some((recovered_rows, mut recovered_errors)) =
+            recover_legacy_attributed_table(parser)
+    {
+        rows = recovered_rows;
+        errors.append(&mut recovered_errors);
+    }
+    if rows.is_empty() && parser.settings().layout.legacy() {
+        if let Some(result) = try_recover_legacy_table_flat_to_first_close(
+            parser,
+            &probe,
+            opener_start,
+            in_head,
+            source_end,
+        ) {
+            return result;
+        }
+        if let Some(owner_start) = owner_start {
+            parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
+        }
+        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+    }
+    if legacy {
+        clip_wikidot_table_anchor_scopes(&mut rows);
+    }
+    if legacy {
+        flatten_quoted_nested_tables(
+            &parser.full_text().inner()[opener_start..source_end],
+            &mut rows,
+            &mut post_table_ejected,
+        );
+    }
+
+    let table_type = TableType::Advanced;
+    let table = Table {
+        rows,
+        attributes,
+        table_type,
+    };
+    let element = Element::Table(table);
+    let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_TABLE);
+    if legacy
+        && !fused_close
+        && post_table_ejected.is_empty()
+        && !parser.in_wikidot_single_line_content()
+        && !parser.in_wikidot_simple_table_cell()
+        && parser.native_blockquote_depth().is_none()
+        && !parser.in_wikidot_div_body()
+        && parser.body_end_boundary_depth() == 0
+        && let Some((is_ol, is_scored)) = wikidot_table_unclosed_explicit_list_item(
+            &parser.full_text().inner()[opener_start..source_end],
+        )
+        && let Some((paragraph, mut tail_errors)) =
+            consume_wikidot_post_table_crossed_explicit_list_tail(
+                parser, is_ol, is_scored,
+            )
+    {
+        post_table_ejected.push(paragraph);
+        errors.append(&mut tail_errors);
+    }
+    if legacy
+        && !fused_close
+        && post_table_ejected.is_empty()
+        && !parser.in_wikidot_single_line_content()
+        && !parser.in_wikidot_simple_table_cell()
+        && parser.native_blockquote_depth().is_none()
+        && !parser.in_wikidot_div_body()
+        && parser.body_end_boundary_depth() == 0
+        && parser.current().token == Token::Whitespace
+        && parser
+            .look_ahead(0)
+            .is_some_and(|next| next.token == Token::LineBreak)
+        && parser.look_ahead(1).is_some_and(|next| {
+            !matches!(
+                next.token,
+                Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
+            )
+        })
+        && let Some((paragraph, mut tail_errors)) =
+            consume_wikidot_post_table_spaced_paragraph(parser)
+    {
+        post_table_ejected.push(paragraph);
+        errors.append(&mut tail_errors);
+    }
+    if residuals.is_empty() && foster.is_empty() && post_table_ejected.is_empty() {
+        if fused_close {
+            ok!(false; vec![element, text!("]")], errors)
+        } else {
+            ok!(false; element, errors)
+        }
+    } else {
+        let mut elements = Vec::with_capacity(
+            foster.len() + residuals.len() * 2 + post_table_ejected.len() + 2,
+        );
+        elements.extend(foster);
+        if !residuals.is_empty() {
+            let count = residuals.len();
+            let mut fostered = Vec::with_capacity(count * 2 + 1);
+            for (index, residual) in residuals.into_iter().enumerate() {
+                let had_leading_blank = residual.starts_with('\n');
+                let text = residual.trim_start_matches('\n');
+                if index > 0 {
+                    fostered.push(Element::LineBreak);
+                    if had_leading_blank {
+                        fostered.push(Element::LineBreak);
+                    }
+                }
+                if index + 1 == count {
+                    fostered.push(Element::Text(std::borrow::Cow::Owned(format!(
+                        "{}\n",
+                        text
+                    ))));
+                } else if had_leading_blank {
+                    fostered
+                        .push(Element::Text(std::borrow::Cow::Owned(text.to_owned())));
+                } else {
+                    fostered.push(Element::Text(residual));
+                }
+            }
+            elements.push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+        }
+        elements.push(element);
+        if fused_close {
+            elements.push(text!("]"));
+        }
+        elements.extend(post_table_ejected);
+        ok!(false; Elements::Multiple(elements), errors)
+    }
+}
+
+fn stripslashes<'t>(value: &'t str) -> Cow<'t, str> {
+    if !value.contains('\\') {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('0') => out.push('\0'),
+                Some(next) => out.push(next),
+                None => {}
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn parse_wikidot_backtracked_head_attributes<'t>(
+    head: &'t str,
+    settings: &WikitextSettings,
+) -> AttributeMap<'t> {
+    const TRIM_CHARS: &[char] = &[' ', '\t', '\n', '\r', '\0', '\x0B'];
+    let trimmed = head.trim_matches(TRIM_CHARS);
+    let mut parts = trimmed.split("=\"");
+    let mut arguments = Arguments::new_case_sensitive();
+    if !trimmed.is_empty() {
+        arguments.mark_source_present();
+    }
+    let Some(first) = parts.next() else {
+        return AttributeMap::new();
+    };
+    let mut key = first.trim_matches(TRIM_CHARS);
+    for segment in parts {
+        let (value, next_key) = match segment.rfind('"') {
+            Some(quote) => (
+                &segment[..quote],
+                segment[quote + 1..].trim_matches(TRIM_CHARS),
+            ),
+            None => {
+                let next_start =
+                    segment.chars().next().map_or(segment.len(), char::len_utf8);
+                ("", segment[next_start..].trim_matches(TRIM_CHARS))
+            }
+        };
+        if !key.is_empty() {
+            arguments.insert(key, stripslashes(value));
+        }
+        key = next_key;
+    }
+    arguments.to_attribute_map_without_bare_where(settings, |key, value| {
+        AdvancedTableElement::Table.accepts_attribute(key, value)
+    })
+}
+
+type RecoveredTable<'t> = (
+    AttributeMap<'t>,
+    Vec<TableRow<'t>>,
+    Vec<Cow<'t, str>>,
+    Vec<Element<'t>>,
+    Vec<ParseError>,
+);
+
+/// In legacy Wikidot (`Text_Wiki_Parse_Tableadv`), an opener carrying leading
+/// ASCII whitespace (`[[table ...]]`) can backtrack its closing `]]` across
+/// one or more invalid leading `[[row]]` blocks up to the `]]` immediately
+/// preceding a later valid `[[row]]`, folding the skipped prefix into the table
+/// head (and hoisting any valid attributes parsed from it) while dropping the
+/// skipped rows. Attributeless `[[table]]` and tables whose trailing row is
+/// invalid cannot backtrack and remain literal.
+fn try_recover_legacy_table_via_head_backtracking<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    probe: &Parser<'r, 't>,
+    opener_start: usize,
+    name_len: usize,
+    in_head: bool,
+    table_source_end: usize,
+) -> Option<RecoveredTable<'t>>
+where
+    'r: 't,
+{
+    let full_source = parser.full_text().inner();
+    let head_start = opener_start + 2 + name_len;
+    if !full_source
+        .as_bytes()
+        .get(head_start)
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        return None;
+    }
+
+    let mut scan = probe.clone();
+    scan.get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let body_start_byte = scan.current().span.start;
+
+    let mut nested_table_depth = 0usize;
+    let mut saw_first_row = false;
+
+    while scan.current().span.start < table_source_end
+        && scan.current().token != Token::InputEnd
+    {
+        if scan.current().token == Token::LeftBlock {
+            let mut head = scan.clone();
+            if let Ok(crate::parsing::rule::impls::block::BlockHeadName {
+                name,
+                had_segment,
+                ..
+            }) = head.get_block_name(false)
+                && head.head_word_is_actionable(
+                    &name,
+                    matches!(name, Cow::Borrowed(_)),
+                    had_segment,
+                )
+            {
+                if name.eq_ignore_ascii_case("table") {
+                    if saw_first_row {
+                        nested_table_depth += 1;
+                    }
+                } else if nested_table_depth == 0 && name.eq_ignore_ascii_case("row") {
+                    let row_start = scan.current().span.start;
+                    let leading_is_empty =
+                        full_source[body_start_byte..row_start].trim().is_empty();
+                    if !saw_first_row && leading_is_empty {
+                        saw_first_row = true;
+                    } else {
+                        let skipped_trimmed = full_source[body_start_byte..row_start]
+                            .trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+                        if !saw_first_row
+                            && ((!skipped_trimmed
+                                .trim_start_matches(WIKIDOT_ROW_TRIM_CHARS)
+                                .starts_with("[[")
+                                && find_ignore_ascii_case(skipped_trimmed, "[[table")
+                                    .is_none())
+                                || !skipped_trimmed.ends_with("]]"))
+                        {
+                            return None;
+                        }
+                        saw_first_row = true;
+                        if skipped_trimmed.ends_with("]]") {
+                            let skipped_end = body_start_byte + skipped_trimmed.len();
+                            let gap_has_newline = full_source[skipped_end..row_start]
+                                .contains(['\n', '\r']);
+                            let body_start = if gap_has_newline {
+                                crate::parsing::rule::impls::block::BlockBodyStart::NextPhysicalLine
+                            } else {
+                                crate::parsing::rule::impls::block::BlockBodyStart::Inline
+                            };
+                            let mut candidate = scan.clone();
+                            let body_result = {
+                                let mut wrapped = ParserWrap::new(
+                                    &mut candidate,
+                                    AcceptsPartial::TableRow,
+                                );
+                                wrapped.get_body_elements_with_context(
+                                    &BLOCK_TABLE,
+                                    false,
+                                    body_start,
+                                    None,
+                                )
+                            };
+                            if let Ok(body) = body_result
+                                && candidate.current().span.start <= table_source_end
+                                && has_explicit_closer(
+                                    &scan,
+                                    candidate.current().span.start,
+                                    &["table"],
+                                )
+                            {
+                                let (elements, errors, _) = body.into();
+                                if let Ok((rows, residuals, foster)) = extract_table_rows(
+                                    &candidate,
+                                    elements,
+                                    &[],
+                                    None,
+                                    None,
+                                ) && !rows.is_empty()
+                                {
+                                    let folded_head =
+                                        &full_source[head_start..skipped_end - 2];
+                                    let attributes =
+                                        parse_wikidot_backtracked_head_attributes(
+                                            folded_head,
+                                            parser.settings(),
+                                        );
+                                    parser.update(&candidate);
+                                    return Some((
+                                        attributes, rows, residuals, foster, errors,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if scan.current().token == Token::LeftBlockEnd && nested_table_depth > 0 {
+            let mut end = scan.clone();
+            if end
+                .get_end_block()
+                .is_ok_and(|name| name.eq_ignore_ascii_case("table"))
+            {
+                nested_table_depth -= 1;
+            }
+        }
+
+        if scan.step().is_err() {
+            break;
+        }
+    }
+
+    None
+}
+
+fn table_body_opens_with_footnote(elements: &[Element<'_>]) -> bool {
+    for element in elements {
+        match element {
+            Element::LineBreak => continue,
+            Element::Text(text) if text.chars().all(char::is_whitespace) => continue,
+            Element::Footnote(_) => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn wikidot_table_span_drops_below_quote_depth(
+    source: &str,
+    opener_start: usize,
+    source_end: usize,
+    required_depth: usize,
+) -> bool {
+    let Some(span) = source.get(opener_start..source_end) else {
+        return false;
+    };
+    for line in span.lines().skip(1) {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        let depth = trimmed.bytes().take_while(|&b| b == b'>').count();
+        if depth < required_depth {
+            return true;
+        }
+    }
+    false
+}
+
+fn try_parse_table_with_list_line_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    in_head: bool,
+) -> Option<ParseResult<'r, 't, Elements<'t>>>
+where
+    'r: 't,
+{
+    let mut scan = parser.clone();
+    let (table_args, _) = scan
+        .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let table_attrs = table_args
+        .to_attribute_map_without_bare_where(scan.settings(), |key, value| {
+            AdvancedTableElement::Table.accepts_attribute(key, value)
+        });
+
+    let mut rows: Vec<TableRow<'t>> = Vec::new();
+    let mut errors: Vec<ParseError> = Vec::new();
+    let mut last_row_end: Option<usize> = None;
+
+    loop {
+        let _ = scan.get_optional_space();
+        match scan.current().token {
+            Token::LineBreak => {
+                scan.step().ok()?;
+            }
+            Token::LeftBlock => {
+                let mut row_probe = scan.clone();
+                let Ok(success) = RULE_BLOCK.try_consume(&mut row_probe) else {
+                    return None;
+                };
+                match success.item {
+                    Elements::Single(Element::Partial(PartialElement::TableRow(row))) => {
+                        rows.push(row);
+                        errors.extend(success.errors);
+                        last_row_end = Some(row_probe.current().span.start);
+                        scan.update(&row_probe);
+                    }
+                    _ => return None,
+                }
+            }
+            Token::LeftBlockEnd => {
+                let close_start = scan.current().span.start;
+                let row_end = last_row_end?;
+                if !scan.wikidot_byte_on_list_item_line(close_start) {
+                    return None;
+                }
+                let gap = &scan.full_text().inner()[row_end..close_start];
+                if gap.contains(['\n', '\r']) || !gap.chars().all(char::is_whitespace) {
+                    return None;
+                }
+                let mut close = scan.clone();
+                let end_name = close.get_end_block().ok()?;
+                if !end_name.eq_ignore_ascii_case("table") {
+                    return None;
+                }
+                scan.update(&close);
+                break;
+            }
+            _ => return None,
+        }
+    }
+
+    if rows.is_empty() {
+        return None;
+    }
+    clip_wikidot_table_anchor_scopes(&mut rows);
+
+    let table = Element::Table(Table {
+        rows,
+        attributes: table_attrs,
+        table_type: TableType::Advanced,
+    });
+    parser.update(&scan);
+    Some(ok!(false; table, errors))
+}
+
+fn quote_line_immediately_before_nested_table(source: &str) -> Option<(String, String)> {
+    let lines: Vec<&str> = source.lines().collect();
+    for window in lines.windows(3) {
+        let prev = window[0].trim_start_matches([' ', '\t']);
+        let table_line = window[1].trim();
+        let row_line = window[2].trim();
+        if prev.starts_with('>')
+            && table_line
+                .get(..7)
+                .is_some_and(|head| head.eq_ignore_ascii_case("[[table"))
+            && table_line.ends_with("]]")
+            && row_line
+                .get(..5)
+                .is_some_and(|head| head.eq_ignore_ascii_case("[[row"))
+            && row_line.ends_with("]]")
+        {
+            return Some((table_line.to_owned(), row_line.to_owned()));
+        }
+    }
+    None
+}
+
+fn parse_row<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    name: &str,
+    opener_start: usize,
+    flag_star: bool,
+    flag_score: bool,
+    in_head: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.settings().layout.legacy() && parser.in_wikidot_single_line_content() {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let owner_start = table_opener_start(parser, opener_start);
+    if let Some(error) =
+        cached_underclosed_table_error(parser, BLOCK_TABLE_ROW.name, owner_start)
+    {
+        return Err(error);
+    }
+    if legacy_block_name_is_spaced(parser, opener_start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let parser = &mut ParserWrap::new(parser, AcceptsPartial::TableCell);
+    let block = (&BLOCK_TABLE_ROW, "table row");
+    let legacy = parser.settings().layout.legacy();
+    let probe = (**parser).clone();
+    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE_ROW) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    if legacy {
+        parser.clear_wikidot_list_cut_by_cell_end();
+        parser.clear_wikidot_li_tail_transfer();
+        parser.clear_wikidot_explicit_list_yield_tail();
+        parser.clear_wikidot_cell_div_li_opener();
+        parser.clear_wikidot_cross_li_eject();
+        parser.clear_wikidot_cell_list_count();
+    }
+    let cell_spans_guard = legacy.then(|| TableSpanFrameGuard::push(&ACTIVE_CELL_SPANS));
+    let parsed = match parse_block(
+        parser,
+        name,
+        flag_star,
+        flag_score,
+        in_head,
+        block,
+        AdvancedTableElement::Row,
+    ) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            cache_table_end_of_input_error(
+                parser,
+                BLOCK_TABLE_ROW.name,
+                owner_start,
+                &error,
+            );
+            return Err(error);
+        }
+    };
+    let source_end = parser.current().span.start;
+    if legacy && !has_explicit_closer(&probe, source_end, &["row"]) {
+        if let Some(owner_start) = owner_start {
+            parser.cache_underclosed_block_failure(BLOCK_TABLE_ROW.name, owner_start);
+        }
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    let straddle_list_pending = legacy && parser.take_wikidot_list_cut_by_cell_end();
+    let li_tail_transfer = if legacy {
+        parser.take_wikidot_li_tail_transfer()
+    } else {
+        None
+    };
+    let li_yield_tail = legacy && parser.take_wikidot_explicit_list_yield_tail();
+    let cross_li_eject = if legacy {
+        parser.wikidot_cross_li_eject()
+    } else {
+        Vec::new()
+    };
+    let cross_li_outer = if legacy {
+        parser.take_wikidot_cross_li_outer()
+    } else {
+        None
+    };
+    let cell_spans = cell_spans_guard
+        .map(TableSpanFrameGuard::finish)
+        .unwrap_or_default();
+    let (mut cells, residuals, foster) = extract_table_cells(
+        parser,
+        parsed.elements,
+        straddle_list_pending,
+        li_tail_transfer,
+        li_yield_tail,
+        cross_li_eject,
+        cross_li_outer,
+        &cell_spans,
+        source_end,
+    )?;
+    if legacy {
+        absorb_nested_failed_table_sibling_cells(
+            parser.full_text().inner(),
+            &mut cells,
+            &cell_spans,
+            source_end,
+        );
+    }
+    if cells.is_empty() && parser.settings().layout.legacy() {
+        return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
+    }
+    let attributes = parsed.attributes;
+    let errors = parsed.errors;
+
+    if legacy {
+        record_active_span(&ACTIVE_ROW_SPANS, (opener_start, source_end));
+    }
+    let row = TableRow { cells, attributes };
+    let element = Element::Partial(PartialElement::TableRow(row));
+    if residuals.is_empty() && foster.is_empty() {
+        ok!(false; element, errors)
+    } else {
+        let mut elements = residuals.into_iter().map(Element::Text).collect::<Vec<_>>();
+        elements.push(element);
+        elements.extend(foster);
+        ok!(false; Elements::Multiple(elements), errors)
+    }
+}
+
+fn clip_wikidot_table_anchor_scopes(rows: &mut [TableRow<'_>]) {
+    let mut pending = 0usize;
+    for row in rows.iter_mut() {
+        for cell in row.cells.iter_mut() {
+            clip_wikidot_table_anchor_cell(&mut cell.elements, &mut pending);
+        }
+    }
+}
+
+fn clip_wikidot_table_anchor_cell<'t>(
+    elements: &mut Vec<Element<'t>>,
+    pending: &mut usize,
+) {
+    let mut anchors = 0usize;
+    elements.retain(|element| match element {
+        Element::Partial(PartialElement::InlineAnchorOpen(..)) => {
+            anchors += 1;
+            true
+        }
+        Element::Partial(PartialElement::InlineAnchorClose(_)) if *pending > 0 => {
+            *pending -= 1;
+            false
+        }
+        Element::Partial(PartialElement::InlineAnchorClose(_)) if anchors > 0 => {
+            anchors -= 1;
+            true
+        }
+        _ => true,
+    });
+    let mut nested_anchors = 0usize;
+    for element in elements.iter_mut() {
+        if let Element::Container(container) = element {
+            nested_anchors += close_nested_anchor_scopes(container.elements_mut());
+        }
+    }
+    for _ in 0..anchors {
+        elements.push(Element::Partial(PartialElement::InlineAnchorClose(
+            Cow::Borrowed(""),
+        )));
+    }
+    *pending += anchors + nested_anchors;
+}
+
+fn close_nested_anchor_scopes<'t>(elements: &mut Vec<Element<'t>>) -> usize {
+    let mut closed = 0usize;
+    for element in elements.iter_mut() {
+        if let Element::Container(container) = element {
+            closed += close_nested_anchor_scopes(container.elements_mut());
+        }
+    }
+    let mut anchors = 0usize;
+    for element in elements.iter() {
+        match element {
+            Element::Partial(PartialElement::InlineAnchorOpen(..)) => anchors += 1,
+            Element::Partial(PartialElement::InlineAnchorClose(_)) => {
+                anchors = anchors.saturating_sub(1)
+            }
+            _ => {}
+        }
+    }
+    for _ in 0..anchors {
+        elements.push(Element::Partial(PartialElement::InlineAnchorClose(
+            Cow::Borrowed(""),
+        )));
+    }
+    closed + anchors
+}
+
+fn cross_relocate_div_break<'t>(
+    parser: &Parser<'_, '_>,
+    cell_elements: &mut [Element<'t>],
+) {
+    if !parser.settings().layout.legacy() || !parser.wikidot_cross_li_fired() {
+        return;
+    }
+    let Some(ordinal) = parser.wikidot_div_list_ordinal() else {
+        return;
+    };
+    let Some(element) = cell_elements
+        .iter_mut()
+        .filter_map(|element| match element {
+            Element::List { .. } => Some(element),
+            _ => None,
+        })
+        .nth(ordinal)
+    else {
+        return;
+    };
+    let Element::List { items, .. } = element else {
+        return;
+    };
+    let mut relocated = false;
+    if let Some(crate::tree::ListItem::Elements { elements, .. }) = items.last_mut()
+        && matches!(elements.last(), Some(Element::LineBreak))
+    {
+        elements.pop();
+        relocated = true;
+    }
+    if relocated {
+        parser.prepend_wikidot_cross_li_eject(Element::LineBreak);
+    }
+}
+
+fn parse_cell_regular<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    name: &str,
+    opener_start: usize,
+    flag_star: bool,
+    flag_score: bool,
+    in_head: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let legacy = parser.settings().layout.legacy();
+    if legacy && parser.in_wikidot_single_line_content() {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if legacy && !legacy_some_cell_closer_reaches_row(parser, opener_start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let cache_rule = if legacy {
+        BLOCK_TABLE_CELL_BODY.name
+    } else {
+        BLOCK_TABLE_CELL_REGULAR.name
+    };
+    let owner_start = table_opener_start(parser, opener_start);
+    if let Some(error) = cached_underclosed_table_error(parser, cache_rule, owner_start) {
+        return Err(error);
+    }
+    if legacy_block_name_is_spaced(parser, opener_start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let block = if legacy {
+        (&BLOCK_TABLE_CELL_BODY, "table cell (regular)")
+    } else {
+        (&BLOCK_TABLE_CELL_REGULAR, "table cell (regular)")
+    };
+    let source_start = parser.current().span.start;
+    let probe = parser.clone();
+    if legacy {
+        parser.clear_wikidot_cell_div_li_opener();
+        parser.clear_wikidot_cell_list_count();
+    }
+    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE_CELL_BODY) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    let parsed = match parse_block(
+        parser,
+        name,
+        flag_star,
+        flag_score,
+        in_head,
+        block,
+        AdvancedTableElement::Cell,
+    ) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            if legacy
+                && let Some(recovered) = try_recover_line_block_cell_close(
+                    parser,
+                    &probe,
+                    opener_start,
+                    in_head,
+                    block.0,
+                )
+            {
+                return Ok(recovered);
+            }
+            cache_table_end_of_input_error(parser, cache_rule, owner_start, &error);
+            return Err(error);
+        }
+    };
+    let source_end = parser.current().span.start;
+    let source = &parser.full_text().inner()[source_start..source_end];
+    if legacy && !has_explicit_closer(&probe, source_end, &["cell", "hcell"]) {
+        if let Some(recovered) = try_recover_line_block_cell_close(
+            parser,
+            &probe,
+            opener_start,
+            in_head,
+            block.0,
+        ) {
+            return Ok(recovered);
+        }
+        if let Some(owner_start) = owner_start {
+            parser
+                .cache_underclosed_block_failure(BLOCK_TABLE_CELL_BODY.name, owner_start);
+        }
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let (mut cell_elements, foster, had_foster) =
+        split_wikidot_foster(parser, parsed.elements);
+    if legacy && parser.native_blockquote_depth().is_some() {
+        merge_adjacent_native_lists(&mut cell_elements);
+    }
+    if legacy {
+        cross_relocate_div_break(parser, &mut cell_elements);
+    }
+    let preserve_single_paragraph = legacy && (source.contains("\n\n") || had_foster);
+    let mut header = legacy && cell_closer_is_header(&probe, source_end);
+    let nested_stray_outer_closer = if legacy {
+        consume_nested_table_stray_cell_closer(&mut cell_elements, source, header).map(
+            |(stray_is_header, outer_closer)| {
+                header = stray_is_header;
+                outer_closer
+            },
+        )
+    } else {
+        None
+    };
+    if legacy {
+        record_active_span(&ACTIVE_CELL_SPANS, (opener_start, source_end));
+    }
+
+    parse_cell(
+        cell_elements,
+        parsed.attributes,
+        parsed.errors,
+        CellParseConfig {
+            header,
+            wikidot_paragraphs: legacy,
+            preserve_single_paragraph,
+            legacy,
+            cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
+            nested_stray_outer_closer,
+        },
+        foster,
+    )
+}
+
+fn parse_cell_header<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    name: &str,
+    opener_start: usize,
+    flag_star: bool,
+    flag_score: bool,
+    in_head: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let legacy = parser.settings().layout.legacy();
+    if legacy && parser.in_wikidot_single_line_content() {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if legacy && !legacy_some_cell_closer_reaches_row(parser, opener_start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let cache_rule = BLOCK_TABLE_CELL_BODY.name;
+    let owner_start = table_opener_start(parser, opener_start);
+    if let Some(error) = cached_underclosed_table_error(parser, cache_rule, owner_start) {
+        return Err(error);
+    }
+    if legacy_block_name_is_spaced(parser, opener_start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let block = (&BLOCK_TABLE_CELL_BODY, "table cell (header)");
+    let source_start = parser.current().span.start;
+    let probe = parser.clone();
+    if legacy {
+        parser.clear_wikidot_cell_div_li_opener();
+        parser.clear_wikidot_cell_list_count();
+    }
+    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE_CELL_BODY) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+
+    let parsed = match parse_block(
+        parser,
+        name,
+        flag_star,
+        flag_score,
+        in_head,
+        block,
+        AdvancedTableElement::Cell,
+    ) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            if legacy
+                && let Some(recovered) = try_recover_line_block_cell_close(
+                    parser,
+                    &probe,
+                    opener_start,
+                    in_head,
+                    block.0,
+                )
+            {
+                return Ok(recovered);
+            }
+            cache_table_end_of_input_error(parser, cache_rule, owner_start, &error);
+            return Err(error);
+        }
+    };
+    let source_end = parser.current().span.start;
+    let source = &parser.full_text().inner()[source_start..source_end];
+    if legacy && !has_explicit_closer(&probe, source_end, &["cell", "hcell"]) {
+        if let Some(recovered) = try_recover_line_block_cell_close(
+            parser,
+            &probe,
+            opener_start,
+            in_head,
+            block.0,
+        ) {
+            return Ok(recovered);
+        }
+        if let Some(owner_start) = owner_start {
+            parser
+                .cache_underclosed_block_failure(BLOCK_TABLE_CELL_BODY.name, owner_start);
+        }
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let (mut cell_elements, foster, had_foster) =
+        split_wikidot_foster(parser, parsed.elements);
+    if legacy && parser.native_blockquote_depth().is_some() {
+        merge_adjacent_native_lists(&mut cell_elements);
+    }
+    if legacy {
+        cross_relocate_div_break(parser, &mut cell_elements);
+    }
+    let preserve_single_paragraph = legacy && (source.contains("\n\n") || had_foster);
+    let mut header = cell_closer_is_header(&probe, source_end);
+    let nested_stray_outer_closer = if legacy {
+        consume_nested_table_stray_cell_closer(&mut cell_elements, source, header).map(
+            |(stray_is_header, outer_closer)| {
+                header = stray_is_header;
+                outer_closer
+            },
+        )
+    } else {
+        None
+    };
+    if legacy {
+        record_active_span(&ACTIVE_CELL_SPANS, (opener_start, source_end));
+    }
+
+    parse_cell(
+        cell_elements,
+        parsed.attributes,
+        parsed.errors,
+        CellParseConfig {
+            header,
+            wikidot_paragraphs: legacy,
+            preserve_single_paragraph,
+            legacy,
+            cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
+            nested_stray_outer_closer,
+        },
+        foster,
+    )
+}
+
+fn cell_closer_is_header<'r: 't, 't>(probe: &Parser<'r, 't>, end: usize) -> bool {
+    explicit_closer_name(probe, end).as_deref() == Some("hcell")
+}
+
+fn try_recover_line_block_cell_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    probe: &Parser<'r, 't>,
+    opener_start: usize,
+    in_head: bool,
+    block_rule: &BlockRule,
+) -> Option<ParseSuccess<'r, 't, Elements<'t>>>
+where
+    'r: 't,
+{
+    let mut head_scan = probe.clone();
+    let (arguments, _) = head_scan
+        .get_head_map_with_body_start_wikidot(block_rule, in_head)
+        .ok()?;
+    let body_byte_start = head_scan.current().span.start;
+    let source = probe.full_text().inner();
+    let index = probe.wikidot_table_scan_index();
+    let (closer_byte, closer_len) =
+        index.first_cell_closer_at_or_after(body_byte_start)?;
+    let closer_end = closer_byte + closer_len;
+    let on_list_or_heading = probe.wikidot_byte_on_list_item_line(closer_byte)
+        || (probe.wikidot_byte_on_heading_line(closer_byte)
+            && !probe.wikidot_byte_on_heading_line(opener_start));
+    if !on_list_or_heading
+        || cell_closer_on_native_table_row_line(probe, closer_byte, opener_start)
+    {
+        return None;
+    }
+    let row = WikidotTableScanIndex::first_at_or_after(&index.row_closers, closer_end)?;
+    if source[closer_end..row].contains(['\n', '\r'])
+        || !gap_is_space_or_quote_or_iftags(probe, closer_end, row)
+    {
+        return None;
+    }
+    let raw_body = &source[body_byte_start..closer_byte];
+    if text_contains_wikidot_row_closer(raw_body) {
+        return None;
+    }
+
+    let mut attributes = arguments
+        .to_attribute_map_without_bare_where(probe.settings(), |key, value| {
+            AdvancedTableElement::Cell.accepts_attribute(key, value)
+        });
+    if attributes
+        .get()
+        .get("colspan")
+        .is_some_and(|value| value == "0")
+    {
+        attributes.remove("colspan");
+    }
+    if attributes
+        .get()
+        .get("rowspan")
+        .is_some_and(|value| value == "0")
+    {
+        attributes.remove("rowspan");
+    }
+    let column_span = attributes
+        .get()
+        .get("colspan")
+        .and_then(|value| parse_column_span_semantic(value))
+        .unwrap_or_else(column_span_one);
+
+    let synthetic =
+        format!("[[table]][[row]][[cell]]{raw_body}\n[[/cell]][[/row]][[/table]]");
+    let tokens = crate::tokenize(&synthetic);
+    let (tree, _) = crate::parse(&tokens, probe.page_info(), probe.settings()).into();
+    let mut elements = tree.elements;
+    if elements.len() != 1 {
+        return None;
+    }
+    let Element::Table(table) = elements.remove(0) else {
+        return None;
+    };
+    if table.rows.len() != 1 || table.rows[0].cells.len() != 1 {
+        return None;
+    }
+    let recovered_elements = table.rows[0].cells[0].to_owned().elements;
+    let header = &source[closer_byte..closer_end] == "[[/hcell]]";
+
+    let mut end_scan = head_scan;
+    while end_scan.current().token != Token::InputEnd
+        && end_scan.current().span.start < closer_end
+    {
+        end_scan.step().ok()?;
+    }
+    if end_scan.current().span.start != closer_end {
+        return None;
+    }
+    parser.update(&end_scan);
+
+    let cell = TableCell {
+        header,
+        column_span,
+        align: None,
+        elements: recovered_elements,
+        attributes,
+    };
+    Some(ParseSuccess::new(
+        Elements::Single(Element::Partial(PartialElement::TableCell(cell))),
+        Vec::new(),
+        false,
+    ))
+}
+
+fn text_contains_wikidot_row_closer(text: &str) -> bool {
+    find_ignore_ascii_case(text, "[[/row]]").is_some()
+}
+
+struct CellParseConfig<'t> {
+    header: bool,
+    wikidot_paragraphs: bool,
+    preserve_single_paragraph: bool,
+    legacy: bool,
+    cell_body_source: Option<&'t str>,
+    nested_stray_outer_closer: Option<String>,
+}
+
+fn parse_cell<'r, 't>(
+    mut elements: Vec<Element<'t>>,
+    mut attributes: AttributeMap<'t>,
+    errors: Vec<ParseError>,
+    config: CellParseConfig<'t>,
+    foster: Vec<Element<'t>>,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let CellParseConfig {
+        header,
+        wikidot_paragraphs,
+        preserve_single_paragraph,
+        legacy,
+        cell_body_source,
+        nested_stray_outer_closer,
+    } = config;
+    let dissolved_pre =
+        wikidot_paragraphs && legacy && cell_starts_with_dissolved_pre(&elements);
+    let dissolved_leading =
+        wikidot_paragraphs && legacy && cell_starts_with_dissolved_leading(&elements);
+    trim_cell_whitespace(&mut elements);
+    if wikidot_paragraphs {
+        strip_cell_paragraph_boundaries(&mut elements);
+        if dissolved_pre {
+            unwrap_cell_paragraph_before_dissolved_break(&mut elements);
+        }
+        if dissolved_leading {
+            elements.insert(0, Element::LineBreak);
+        }
+        if !preserve_single_paragraph {
+            unwrap_single_cell_paragraph(&mut elements);
+            unwrap_cell_paragraph_before_centered(&mut elements);
+        }
+        if legacy {
+            unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
+            if let Some(body_source) = cell_body_source {
+                normalize_wikidot_cell_lead_before_scored_list(
+                    &mut elements,
+                    body_source,
+                );
+                restore_nested_table_cell_seams(&mut elements, body_source);
+            }
+            relocate_nested_failed_table_cell_residual(&mut elements);
+            lift_triple_nested_table_stray_closer(&mut elements);
+            if let Some(outer_closer) = nested_stray_outer_closer {
+                append_nested_table_stray_outer_closer(&mut elements, outer_closer);
+            }
+        }
+    }
+
+    let column_span = if legacy {
+        if attributes
+            .get()
+            .get("colspan")
+            .is_some_and(|value| value == "0")
+        {
+            attributes.remove("colspan");
+        }
+        if attributes
+            .get()
+            .get("rowspan")
+            .is_some_and(|value| value == "0")
+        {
+            attributes.remove("rowspan");
+        }
+        attributes
+            .get()
+            .get("colspan")
+            .and_then(|value| parse_column_span_semantic(value))
+            .unwrap_or_else(column_span_one)
+    } else {
+        match attributes.remove("colspan") {
+            Some(value) => match value.parse() {
+                Ok(value) => value,
+                Err(_) if value == "0" => column_span_one(),
+                Err(_) => {
+                    assert!(attributes.insert("colspan", value));
+                    column_span_one()
+                }
+            },
+            None => column_span_one(),
+        }
+    };
+
+    let cell = TableCell {
+        header,
+        column_span,
+        align: None,
+        elements,
+        attributes,
+    };
+    let element = Element::Partial(PartialElement::TableCell(cell));
+
+    if foster.is_empty() {
+        ok!(false; element, errors)
+    } else {
+        let mut elements = Vec::with_capacity(foster.len() + 1);
+        elements.push(element);
+        elements.extend(foster);
+        ok!(false; Elements::Multiple(elements), errors)
+    }
+}
+
+fn column_span_one() -> NonZeroU32 {
+    NonZeroU32::MIN
+}
+
+struct BoundedU32DecimalLexeme<'a> {
+    significant_digits: &'a str,
+}
+
+impl<'a> BoundedU32DecimalLexeme<'a> {
+    const MAX_SIGNIFICANT_DIGITS: usize = 10;
+
+    fn from_value(value: &'a str) -> Option<Self> {
+        let digits = value.strip_prefix('+').unwrap_or(value);
+        let significant_digits = digits.trim_start_matches('0');
+        if significant_digits.is_empty()
+            || significant_digits.len() > Self::MAX_SIGNIFICANT_DIGITS
+        {
+            return None;
+        }
+        Some(BoundedU32DecimalLexeme { significant_digits })
+    }
+
+    fn parse_non_zero(self) -> Option<NonZeroU32> {
+        self.significant_digits.parse().ok()
+    }
+}
+
+fn parse_column_span_semantic(value: &str) -> Option<NonZeroU32> {
+    BoundedU32DecimalLexeme::from_value(value)?.parse_non_zero()
+}
+
+fn extract_cell_body_source(source: &str, in_head: bool) -> &str {
+    let body = if in_head {
+        source.find("]]").map_or(source, |idx| &source[idx + 2..])
+    } else {
+        source
+    };
+    let body = strip_trailing_block_closer_exact(body, "[[/hcell]]");
+    strip_trailing_block_closer_exact(body, "[[/cell]]")
+}
+
+fn strip_trailing_block_closer_exact<'a>(slice: &'a str, closer: &str) -> &'a str {
+    let start = slice.len().saturating_sub(closer.len());
+    if slice.len() >= closer.len()
+        && slice.as_bytes()[start..].eq_ignore_ascii_case(closer.as_bytes())
+    {
+        &slice[..start]
+    } else {
+        slice
+    }
+}
+
+fn strip_wikidot_comments(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = source[cursor..].find("[!--") {
+        let start = cursor + rel;
+        out.push_str(&source[cursor..start]);
+        let after_open = start + 4;
+        if let Some(end_rel) = source[after_open..].find("--]") {
+            cursor = after_open + end_rel + 3;
+        } else {
+            out.push_str(&source[start..]);
+            return out;
+        }
+    }
+    out.push_str(&source[cursor..]);
+    out
+}
+
+fn find_table_opener_in_cell(source: &str) -> Option<usize> {
+    let lower = source.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("[[table") {
+        let pos = cursor + rel;
+        let after = pos + 7;
+        if bytes
+            .get(after)
+            .is_some_and(|b| matches!(b, b']' | b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            return Some(pos);
+        }
+        cursor = after;
+    }
+    None
+}
+
+fn is_horizontal_whitespace_seam(slice: &str) -> bool {
+    let Some((before, after)) = slice.split_once('\n') else {
+        return false;
+    };
+    let before = before.strip_suffix('\r').unwrap_or(before);
+    !before.is_empty()
+        && before.bytes().all(|b| matches!(b, b' ' | b'\t'))
+        && !after.is_empty()
+        && after.bytes().all(|b| matches!(b, b' ' | b'\t'))
+}
+
+fn has_leading_nested_table_break_paragraph(body_source: &str) -> bool {
+    let Some(table_pos) = find_table_opener_in_cell(body_source) else {
+        return false;
+    };
+    let prefix = strip_wikidot_comments(&body_source[..table_pos]);
+    // Explicit Wikidot break (` _\n`) immediately before nested `[[table]]`.
+    if let Some(before_break) = prefix
+        .strip_suffix(" _\n")
+        .or_else(|| prefix.strip_suffix(" _\r\n"))
+        && before_break
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        return true;
+    }
+    // Whitespace seam: horizontal whitespace after `[[cell ...]]` (with
+    // optional comments stripped above) + newline + horizontal indentation
+    // before nested `[[table]]`.
+    is_horizontal_whitespace_seam(&prefix)
+}
+
+fn has_trailing_nested_table_break_paragraph(body_source: &str) -> bool {
+    let lower = body_source.to_ascii_lowercase();
+    let Some(close_pos) = lower.rfind("[[/table]]") else {
+        return false;
+    };
+    let mut suffix = &body_source[close_pos + 10..];
+    // Horizontal whitespace must appear immediately after `[[/table]]`,
+    // before any comment or newline.
+    let leading_ws = suffix
+        .bytes()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count();
+    if leading_ws == 0 {
+        return false;
+    }
+    suffix = &suffix[leading_ws..];
+    while let Some(rest) = suffix.strip_prefix("[!--") {
+        let Some(end_rel) = rest.find("--]") else {
+            return false;
+        };
+        suffix = &rest[end_rel + 3..];
+    }
+    let Some(after_nl) = suffix
+        .strip_prefix("\r\n")
+        .or_else(|| suffix.strip_prefix('\n'))
+    else {
+        return false;
+    };
+    !after_nl.is_empty() && after_nl.bytes().all(|b| matches!(b, b' ' | b'\t'))
+}
+
+fn make_break_only_paragraph<'t>() -> Element<'t> {
+    Element::Container(Container::new(
+        ContainerType::Paragraph,
+        vec![Element::LineBreak],
+        AttributeMap::new(),
+    ))
+}

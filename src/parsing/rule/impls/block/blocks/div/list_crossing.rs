@@ -320,9 +320,8 @@ where
         if list_name == "ol"
             && collected.is_empty()
             && scan.current().token == Token::LeftBlock
-            && source
-                .get(scan.current().span.start..)
-                .is_some_and(|s| s.len() >= 6 && s[..6].eq_ignore_ascii_case("[[li]]"))
+            && SourceCursor::new(source, scan.current().span.start)
+                .is_some_and(|cursor| cursor.starts_with_ci("[[li]]"))
         {
             let mut li_open = scan.clone();
             let li_open_end = scan.current().span.start + 6;

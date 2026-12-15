@@ -196,7 +196,7 @@ impl<'t> SourceCursor<'t> {
             return false;
         };
         slice.starts_with("[[/")
-            && slice[3..3 + tag.len()].eq_ignore_ascii_case(tag)
+            && slice.as_bytes()[3..3 + tag.len()].eq_ignore_ascii_case(tag.as_bytes())
             && slice.ends_with("]]")
     }
 
@@ -209,6 +209,19 @@ impl<'t> SourceCursor<'t> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tag_prefixes_can_end_inside_multibyte_characters() {
+        let cursor = SourceCursor::new("[[/ab漢]]", 0).unwrap();
+        assert!(!cursor.starts_with_tag_close("div"));
+        let cursor = SourceCursor::new("[[漢字]]", 0).unwrap();
+        assert!(!cursor.starts_with_ci("[[li]]"));
+        assert!(
+            SourceCursor::new("[[Li]]", 0)
+                .unwrap()
+                .starts_with_ci("[[li]]")
+        );
+    }
 
     #[test]
     fn cursor_rejects_mid_utf8_boundary_and_handles_multibyte_lines() {

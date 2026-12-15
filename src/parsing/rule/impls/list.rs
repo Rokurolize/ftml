@@ -2562,7 +2562,9 @@ fn wikidot_unscored_crossed_container_open_here(source: &str, start: usize) -> b
     }
     let after = &rest[2..];
     for kw in ["div", "note", "collapsible"] {
-        if after.len() > kw.len() && after[..kw.len()].eq_ignore_ascii_case(kw) {
+        if after.len() > kw.len()
+            && after.as_bytes()[..kw.len()].eq_ignore_ascii_case(kw.as_bytes())
+        {
             let next = after.as_bytes()[kw.len()];
             if matches!(next, b']' | b' ' | b'\t' | b'\n' | b'\r') {
                 return true;
@@ -3815,4 +3817,13 @@ mod tests {
         };
         assert_eq!(items.len(), 2);
     }
+}
+
+#[test]
+fn crossed_container_prefix_handles_multibyte_text() {
+    assert!(!wikidot_unscored_crossed_container_open_here(
+        "[[a漢字]]",
+        0
+    ));
+    assert!(wikidot_unscored_crossed_container_open_here("[[DiV]]", 0));
 }

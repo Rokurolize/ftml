@@ -5138,7 +5138,7 @@ fn wikidot_next_quote_line_starts_with_scored_anchor(
     }
     let body = next_body.trim_start();
     body.len() >= 6
-        && body[..4].eq_ignore_ascii_case("[[a_")
+        && body.as_bytes()[..4].eq_ignore_ascii_case(b"[[a_")
         && matches!(body.as_bytes().get(4), Some(b']' | b' ' | b'\t'))
 }
 
@@ -6029,6 +6029,29 @@ fn push_native_quote_row<'t>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scored_anchor_lookahead_handles_utf8_quote_bodies() {
+        for body in [
+            "[[報告]]",
+            "[[雄大]]",
+            "中文測試",
+            "日本語",
+            "ab🙂",
+            "[[a]]",
+        ] {
+            let source = format!("> x\n> {body}");
+            assert!(!super::wikidot_next_quote_line_starts_with_scored_anchor(
+                &source, 3, 1
+            ));
+        }
+        for body in ["[[a_]]", "[[A_ href=仙]]"] {
+            let source = format!("> x\n> {body}");
+            assert!(super::wikidot_next_quote_line_starts_with_scored_anchor(
+                &source, 3, 1
+            ));
+        }
+    }
+
     use super::*;
     use crate::data::PageInfo;
     use crate::layout::Layout;

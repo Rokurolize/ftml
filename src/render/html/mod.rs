@@ -350,6 +350,35 @@ mod tests {
     }
 
     #[test]
+    fn wikidot_user_resolver_can_match_the_original_unicode_display_name() {
+        struct UnicodeUser;
+        impl UserInfoResolver for UnicodeUser {
+            fn user_info(&self, name: &str) -> Option<UserInfo<'static>> {
+                if name == "Éclair" {
+                    CanonicalUser.user_info("SYSTEM")
+                } else {
+                    None
+                }
+            }
+        }
+        let tree = SyntaxTree {
+            elements: vec![Element::User {
+                name: cow!("Éclair"),
+                show_avatar: false,
+            }],
+            ..SyntaxTree::default()
+        };
+        let output = HtmlRender.render_with_resolvers(
+            &tree,
+            &PageInfo::dummy(),
+            &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+            &Handle,
+            &UnicodeUser,
+        );
+        assert!(output.body.contains("userInfo(42)"));
+    }
+
+    #[test]
     fn wikidot_avatar_karma_image_preserves_live_http_url() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

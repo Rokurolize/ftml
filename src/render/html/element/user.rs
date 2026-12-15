@@ -28,8 +28,18 @@ fn wikidot_user_info<'a>(
     name: &str,
 ) -> Option<crate::data::UserInfo<'a>> {
     let lookup_name = wikidot_user_lookup_name(name);
-    ctx.user_info(lookup_name.as_ref())
-        .filter(|_| !wikidot_user_slug(lookup_name.as_ref()).is_empty())
+    if wikidot_user_slug(lookup_name.as_ref()).is_empty() {
+        return None;
+    }
+    // A database-backed resolver can be keyed by the original display name.
+    // Keep the standalone slug transliteration when it resolves successfully.
+    ctx.user_info(lookup_name.as_ref()).or_else(|| {
+        if lookup_name.as_ref() != name {
+            ctx.user_info(name)
+        } else {
+            None
+        }
+    })
 }
 
 fn wikidot_user_lookup_name(name: &str) -> Cow<'_, str> {

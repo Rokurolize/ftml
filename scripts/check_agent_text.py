@@ -16,6 +16,7 @@ DOCUMENTATION_ALLOWLIST = [
     re.compile(r"(?:^|/)LICENSE(?:\.md)?$"),
     re.compile(r"(?:^|/)LICENSES/[^/]+\.md$"),
     re.compile(r"^\.claude/skills/[^/]+/SKILL\.md$"),
+    re.compile(r"^\.github/pull_request_template\.md$"),
 ]
 ATTRIBUTION_ZONES = [
     ("test/harvest-", "LICENSES/ATTRIBUTION-test-corpus.json", lambda path: True),

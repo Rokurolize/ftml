@@ -82,7 +82,7 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 # I hate this and we should remove this once all child dependencies
 # stop depending on this version. Ugh.
 getrandom3 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
-self_cell = "1.0"
+self_cell = "1.3"
 serde-wasm-bindgen = "0.6"
 wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
 

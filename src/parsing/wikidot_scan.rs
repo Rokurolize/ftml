@@ -206,6 +206,582 @@ impl<'t> SourceCursor<'t> {
     }
 }
 
+use std::collections::HashMap;
+use std::ops::Range;
+
+const MAX_TABLE_SCAN_DEPTH: usize = 64;
+
+#[inline]
+fn is_pcre_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'\x0b')
+}
+
+fn table_opener_preceded_by_pipe_row(src: &str, pos: usize) -> bool {
+    let line_start = src[..pos].rfind('\n').map_or(0, |idx| idx + 1);
+    let mut prefix = src[line_start..pos].trim_start_matches([' ', '\t']);
+    while let Some(after) = prefix.strip_prefix('>') {
+        prefix = after.trim_start_matches([' ', '\t']);
+    }
+    if !prefix.starts_with("||") {
+        return false;
+    }
+    let line_end = src[pos..].find('\n').map_or(src.len(), |idx| pos + idx);
+    find_ascii_case_insensitive(&src[pos..line_end], "[[/table]]").is_none()
+}
+
+fn line_quote_depth_at(bytes: &[u8], pos: usize) -> usize {
+    let mut line_start = pos;
+    while line_start > 0 && bytes[line_start - 1] != b'\n' {
+        line_start -= 1;
+    }
+    let mut i = line_start;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    let mut depth = 0usize;
+    while i < bytes.len() && bytes[i] == b'>' {
+        depth += 1;
+        i += 1;
+    }
+    depth
+}
+
+fn skip_table_ws(bytes: &[u8], mut pos: usize, quote_depth: usize) -> Option<usize> {
+    loop {
+        let start = pos;
+        while pos < bytes.len() {
+            if bytes[pos] == b'\n' {
+                pos += 1;
+                if quote_depth > 0 {
+                    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+                        pos += 1;
+                    }
+                    let mut q = 0usize;
+                    while q < quote_depth && pos < bytes.len() && bytes[pos] == b'>' {
+                        q += 1;
+                        pos += 1;
+                    }
+                    if q < quote_depth {
+                        return None;
+                    }
+                }
+            } else if is_pcre_space(bytes[pos]) {
+                pos += 1;
+            } else {
+                break;
+            }
+        }
+        // Skip Wikidot comments `[!-- ... --]` in structural gaps.
+        if bytes.get(pos..pos + 4) == Some(b"[!--".as_slice()) {
+            let mut c = pos + 4;
+            let mut closed = false;
+            while c + 3 <= bytes.len() {
+                if bytes.get(c..c + 3) == Some(b"--]".as_slice()) {
+                    pos = c + 3;
+                    closed = true;
+                    break;
+                }
+                c += 1;
+            }
+            if !closed {
+                return None;
+            }
+        }
+        if pos == start {
+            return Some(pos);
+        }
+    }
+}
+
+#[inline]
+fn skip_pcre_space(bytes: &[u8], mut pos: usize) -> usize {
+    while pos < bytes.len() && is_pcre_space(bytes[pos]) {
+        pos += 1;
+    }
+    pos
+}
+
+#[inline]
+fn starts_with_ascii_ci(bytes: &[u8], pos: usize, needle: &[u8]) -> bool {
+    bytes
+        .get(pos..pos + needle.len())
+        .is_some_and(|slice| slice.eq_ignore_ascii_case(needle))
+}
+
+fn match_tag_open_no_rbracket(bytes: &[u8], pos: usize, tag: &[u8]) -> Option<usize> {
+    if !starts_with_ascii_ci(bytes, pos, b"[[")
+        || !starts_with_ascii_ci(bytes, pos + 2, tag)
+    {
+        return None;
+    }
+    let after = pos + 2 + tag.len();
+    if bytes.get(after..after + 2) == Some(b"]]".as_slice()) {
+        return Some(after + 2);
+    }
+    if bytes.get(after).is_some_and(|&b| is_pcre_space(b)) {
+        let mut i = after + 1;
+        while i < bytes.len() && bytes[i] != b']' {
+            i += 1;
+        }
+        if bytes.get(i..i + 2) == Some(b"]]".as_slice()) {
+            return Some(i + 2);
+        }
+    }
+    None
+}
+
+fn match_cell_open_no_rbracket(bytes: &[u8], pos: usize) -> Option<usize> {
+    match_tag_open_no_rbracket(bytes, pos, b"hcell")
+        .or_else(|| match_tag_open_no_rbracket(bytes, pos, b"cell"))
+}
+
+fn match_cell_close_tag(bytes: &[u8], pos: usize) -> Option<(usize, bool)> {
+    if starts_with_ascii_ci(bytes, pos, b"[[/hcell]]") {
+        let is_lower = &bytes[pos + 3..pos + 8] == b"hcell";
+        Some((pos + 10, is_lower))
+    } else if starts_with_ascii_ci(bytes, pos, b"[[/cell]]") {
+        Some((pos + 9, false))
+    } else {
+        None
+    }
+}
+
+fn match_row_and_cell_open(
+    bytes: &[u8],
+    mut pos: usize,
+    quote_depth: usize,
+) -> Option<usize> {
+    pos = skip_table_ws(bytes, pos, quote_depth)?;
+    pos = match_tag_open_no_rbracket(bytes, pos, b"row")?;
+    pos = skip_table_ws(bytes, pos, quote_depth)?;
+    match_cell_open_no_rbracket(bytes, pos)
+}
+
+/// Anchored match for the REFCORR358 advanced-table opener:
+/// `[[table(\s.*?)?]]\s*[[row(?:\s[^\]]*)?]]\s*[[h?cell(?:\s[^\]]*)?]]`
+/// Returns `(head_close, body_start)` where `head_close` is the byte offset of
+/// the `]]` closing the table head and `body_start` is right after `[[h?cell...]]`.
+pub(crate) fn match_table_open(src: &str, p: usize) -> Option<(usize, usize)> {
+    let bytes = src.as_bytes();
+    if !starts_with_ascii_ci(bytes, p, b"[[table") {
+        return None;
+    }
+    let quote_depth = line_quote_depth_at(bytes, p);
+    let after = p + 7;
+    if bytes.get(after..after + 2) == Some(b"]]".as_slice()) {
+        let body_start = match_row_and_cell_open(bytes, after + 2, quote_depth)?;
+        return Some((after, body_start));
+    }
+    if bytes.get(after).is_some_and(|&b| is_pcre_space(b)) {
+        let mut search = after + 1;
+        while let Some(rel) = src[search..].find("]]") {
+            let cand = search + rel;
+            if let Some(body_start) =
+                match_row_and_cell_open(bytes, cand + 2, quote_depth)
+            {
+                return Some((cand, body_start));
+            }
+            search = cand + 1;
+        }
+    }
+    None
+}
+
+/// Anchored match for the REFCORR358 advanced-table closer:
+/// `[[/h?cell]]\s*[[/row]]\s*[[/table]]`
+pub(crate) fn match_table_close(src: &str, pos: usize) -> Option<usize> {
+    let bytes = src.as_bytes();
+    let quote_depth = line_quote_depth_at(bytes, pos);
+    let (mut cur, _) = match_cell_close_tag(bytes, pos)?;
+    cur = skip_table_ws(bytes, cur, quote_depth)?;
+    if !starts_with_ascii_ci(bytes, cur, b"[[/row]]") {
+        return None;
+    }
+    cur = skip_table_ws(bytes, cur + 8, quote_depth)?;
+    if !starts_with_ascii_ci(bytes, cur, b"[[/table]]") {
+        return None;
+    }
+    Some(cur + 10)
+}
+
+/// One complete outermost or nested `[[table]]...[[/table]]` match produced by
+/// the REFCORR358 memoized paired scanner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PairedTableMatch {
+    /// Byte offset of `[[table`.
+    pub start: usize,
+    /// Byte offset right after `[[table` (`start + 7`).
+    pub head_start: usize,
+    /// Byte offset of the `]]` closing the table head.
+    pub head_close: usize,
+    /// Byte offset right after `[[table...]]\s*[[row...]]\s*[[h?cell...]]`.
+    pub body_start: usize,
+    /// Byte offset of the matched `[[/h?cell]]\s*[[/row]]\s*[[/table]]`.
+    pub close_start: usize,
+    /// Byte offset right after `[[/table]]`.
+    pub end: usize,
+}
+
+/// Memoization tables for `scan_table_block` / `scan_paired_tables`.
+#[derive(Debug, Default)]
+pub(crate) struct TableScanMemo {
+    blocks: HashMap<usize, Option<PairedTableMatch>>,
+    bodies: HashMap<usize, Option<(usize, usize)>>,
+}
+
+/// Memoized paired scan for one `[[table]]...[[/table]]` starting at byte `p`
+/// in `src` (REFCORR355 / REFCORR358 `WikidotRecursiveScanner::scanBlock`).
+pub(crate) fn scan_table_block(
+    src: &str,
+    p: usize,
+    memo: &mut TableScanMemo,
+) -> Option<PairedTableMatch> {
+    scan_table_block_depth(src, p, memo, 0)
+}
+
+fn scan_table_block_depth(
+    src: &str,
+    p: usize,
+    memo: &mut TableScanMemo,
+    depth: usize,
+) -> Option<PairedTableMatch> {
+    if depth > MAX_TABLE_SCAN_DEPTH || table_opener_preceded_by_pipe_row(src, p) {
+        return None;
+    }
+    if let Some(&cached) = memo.blocks.get(&p) {
+        return cached;
+    }
+    let Some((head_close, body_start)) = match_table_open(src, p) else {
+        memo.blocks.insert(p, None);
+        return None;
+    };
+    if find_ascii_case_insensitive(&src[body_start..], "[[/table]]").is_none() {
+        memo.blocks.insert(p, None);
+        return None;
+    }
+    let Some((close_start, end)) = scan_table_body_depth(src, body_start, memo, depth)
+    else {
+        memo.blocks.insert(p, None);
+        return None;
+    };
+    let matched = PairedTableMatch {
+        start: p,
+        head_start: p + 7,
+        head_close,
+        body_start,
+        close_start,
+        end,
+    };
+    memo.blocks.insert(p, Some(matched));
+    Some(matched)
+}
+
+fn scan_table_body_depth(
+    src: &str,
+    start_pos: usize,
+    memo: &mut TableScanMemo,
+    depth: usize,
+) -> Option<(usize, usize)> {
+    if start_pos >= src.len() || depth > MAX_TABLE_SCAN_DEPTH {
+        return None;
+    }
+    let bytes = src.as_bytes();
+    let mut visited = Vec::new();
+    let mut pos = start_pos;
+    let result = loop {
+        if pos >= bytes.len() {
+            break None;
+        }
+        if let Some(&cached) = memo.bodies.get(&pos) {
+            break cached;
+        }
+        if let Some(close_end) = match_table_close(src, pos) {
+            memo.bodies.insert(pos, Some((pos, close_end)));
+            break Some((pos, close_end));
+        }
+        visited.push(pos);
+        if starts_with_ascii_ci(bytes, pos, b"[[table")
+            && let Some(sub) = scan_table_block_depth(src, pos, memo, depth + 1)
+            && let Some(rest) = scan_table_body_depth(src, sub.end, memo, depth + 1)
+        {
+            break Some(rest);
+        }
+        let step = src[pos..].chars().next().map_or(1, char::len_utf8);
+        match src[pos + step..].find("[[") {
+            Some(rel) => pos = pos + step + rel,
+            None => break None,
+        }
+    };
+    for v in visited {
+        memo.bodies.insert(v, result);
+    }
+    result
+}
+
+/// Scan `src[range]` left-to-right for all outermost matched `[[table]]...[[/table]]`
+/// spans, returning absolute byte offsets into `src`.
+pub(crate) fn scan_paired_tables(
+    src: &str,
+    range: Range<usize>,
+) -> Vec<PairedTableMatch> {
+    let slice = &src[range.start..range.end];
+    let mut memo = TableScanMemo::default();
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos < slice.len() {
+        let Some(rel) = find_ascii_case_insensitive(&slice[pos..], "[[table") else {
+            break;
+        };
+        let cand = pos + rel;
+        if let Some(mut m) = scan_table_block(slice, cand, &mut memo) {
+            pos = m.end;
+            m.start += range.start;
+            m.head_start += range.start;
+            m.head_close += range.start;
+            m.body_start += range.start;
+            m.close_start += range.start;
+            m.end += range.start;
+            out.push(m);
+        } else {
+            pos = cand + 1;
+        }
+    }
+    out
+}
+
+/// One matched `[[row]]...[[/row]]` span from the REFCORR358 row pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PairedRowMatch {
+    pub start: usize,
+    pub head_end: usize,
+    pub inner_start: usize,
+    pub inner_end: usize,
+    pub close_start: usize,
+    pub close_end: usize,
+    pub match_end: usize,
+}
+
+/// One matched `[[h?cell]]...[[/h?cell]]` span from the REFCORR358 cell pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PairedCellMatch {
+    pub start: usize,
+    pub head_end: usize,
+    pub body_start: usize,
+    pub body_end: usize,
+    pub close_start: usize,
+    pub close_end: usize,
+    pub match_end: usize,
+    pub is_header: bool,
+}
+
+fn nested_table_at(nested: &[PairedTableMatch], pos: usize) -> Option<usize> {
+    let idx = nested.partition_point(|nt| nt.end <= pos);
+    nested
+        .get(idx)
+        .filter(|nt| nt.start <= pos && pos < nt.end)
+        .map(|nt| nt.end)
+}
+
+fn opaque_range_at(opaque: &[(usize, usize)], pos: usize) -> Option<usize> {
+    let idx = opaque.partition_point(|(start, _)| *start <= pos);
+    if idx == 0 {
+        return None;
+    }
+    let (_, end) = opaque[idx - 1];
+    (pos < end).then_some(end)
+}
+
+pub(crate) fn table_span_skip_end(
+    nested: &[PairedTableMatch],
+    opaque: &[(usize, usize)],
+    pos: usize,
+) -> Option<usize> {
+    match (nested_table_at(nested, pos), opaque_range_at(opaque, pos)) {
+        (Some(nested_end), Some(opaque_end)) => Some(nested_end.max(opaque_end)),
+        (Some(nested_end), None) => Some(nested_end),
+        (None, Some(opaque_end)) => Some(opaque_end),
+        (None, None) => None,
+    }
+}
+
+/// Scan `src[range]` for REFCORR358 `ROW` matches, treating `nested` table spans
+/// and `opaque` byte ranges as atomic tokens.
+pub(crate) fn scan_table_rows(
+    src: &str,
+    range: Range<usize>,
+    nested: &[PairedTableMatch],
+    opaque: &[(usize, usize)],
+) -> Vec<PairedRowMatch> {
+    let bytes = src.as_bytes();
+    let end = range.end;
+    let mut out = Vec::new();
+    let mut pos = range.start;
+    while pos < end {
+        if let Some(skip_end) = table_span_skip_end(nested, opaque, pos) {
+            pos = skip_end.min(end);
+            continue;
+        }
+        let Some(rel) = find_ascii_case_insensitive(&src[pos..end], "[[row") else {
+            break;
+        };
+        let row_start = pos + rel;
+        if let Some(skip_end) = table_span_skip_end(nested, opaque, row_start) {
+            pos = skip_end.min(end);
+            continue;
+        }
+        let Some(head_end) = match_tag_open_no_rbracket(bytes, row_start, b"row") else {
+            pos = row_start + 5;
+            continue;
+        };
+        if head_end > end {
+            break;
+        }
+        let quote_depth = line_quote_depth_at(bytes, row_start);
+        let Some(inner_start) = skip_table_ws(bytes, head_end, quote_depth) else {
+            pos = row_start + 5;
+            continue;
+        };
+        let inner_start = inner_start.min(end);
+        let Some(first_cell_head_end) = match_cell_open_no_rbracket(bytes, inner_start)
+        else {
+            pos = row_start + 5;
+            continue;
+        };
+        if first_cell_head_end > end {
+            break;
+        }
+        // Find the earliest `[[/h?cell]]\s*[[/row]]` outside nested tables.
+        let mut scan = first_cell_head_end;
+        let mut found = None;
+        while scan < end {
+            if let Some(skip_end) = table_span_skip_end(nested, opaque, scan) {
+                scan = skip_end.min(end);
+                continue;
+            }
+            let Some(rel_close) = src[scan..end].find("[[/") else {
+                break;
+            };
+            let cand = scan + rel_close;
+            if let Some(skip_end) = table_span_skip_end(nested, opaque, cand) {
+                scan = skip_end.min(end);
+                continue;
+            }
+            if let Some((after_cell_close, _)) = match_cell_close_tag(bytes, cand)
+                && after_cell_close <= end
+                && let Some(after_ws) =
+                    skip_table_ws(bytes, after_cell_close, quote_depth)
+                && after_ws + 8 <= end
+                && table_span_skip_end(nested, opaque, after_ws).is_none()
+                && starts_with_ascii_ci(bytes, after_ws, b"[[/row]]")
+            {
+                let close_end = after_ws + 8;
+                let match_end = if close_end < end && bytes[close_end] == b'\n' {
+                    close_end + 1
+                } else {
+                    close_end
+                };
+                found = Some(PairedRowMatch {
+                    start: row_start,
+                    head_end,
+                    inner_start,
+                    inner_end: after_ws,
+                    close_start: after_ws,
+                    close_end,
+                    match_end,
+                });
+                break;
+            }
+            scan = cand + 3;
+        }
+        if let Some(row) = found {
+            pos = row.match_end;
+            out.push(row);
+        } else {
+            pos = row_start + 5;
+        }
+    }
+    out
+}
+
+/// Scan `src[range]` for REFCORR358 `CELL` matches, treating `nested` table spans
+/// and `opaque` byte ranges as atomic tokens.
+pub(crate) fn scan_table_cells(
+    src: &str,
+    range: Range<usize>,
+    nested: &[PairedTableMatch],
+    opaque: &[(usize, usize)],
+) -> Vec<PairedCellMatch> {
+    let bytes = src.as_bytes();
+    let end = range.end;
+    let mut out = Vec::new();
+    let mut pos = range.start;
+    while pos < end {
+        if let Some(skip_end) = table_span_skip_end(nested, opaque, pos) {
+            pos = skip_end.min(end);
+            continue;
+        }
+        let Some(rel) = src[pos..end].find("[[") else {
+            break;
+        };
+        let cell_start = pos + rel;
+        if let Some(skip_end) = table_span_skip_end(nested, opaque, cell_start) {
+            pos = skip_end.min(end);
+            continue;
+        }
+        let Some(head_end) = match_cell_open_no_rbracket(bytes, cell_start) else {
+            pos = cell_start + 2;
+            continue;
+        };
+        if head_end > end {
+            break;
+        }
+        let mut scan = head_end;
+        let mut found = None;
+        while scan < end {
+            if let Some(skip_end) = table_span_skip_end(nested, opaque, scan) {
+                scan = skip_end.min(end);
+                continue;
+            }
+            let Some(rel_close) = src[scan..end].find("[[/") else {
+                break;
+            };
+            let cand = scan + rel_close;
+            if let Some(skip_end) = table_span_skip_end(nested, opaque, cand) {
+                scan = skip_end.min(end);
+                continue;
+            }
+            if let Some((close_end, is_header)) = match_cell_close_tag(bytes, cand)
+                && close_end <= end
+            {
+                let match_end = if close_end < end && bytes[close_end] == b'\n' {
+                    close_end + 1
+                } else {
+                    close_end
+                };
+                found = Some(PairedCellMatch {
+                    start: cell_start,
+                    head_end,
+                    body_start: head_end,
+                    body_end: cand,
+                    close_start: cand,
+                    close_end,
+                    match_end,
+                    is_header,
+                });
+                break;
+            }
+            scan = cand + 3;
+        }
+        if let Some(cell) = found {
+            pos = cell.match_end;
+            out.push(cell);
+        } else {
+            pos = cell_start + 2;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +845,161 @@ mod tests {
             WikidotLineKind::BlockTagClose
         );
         assert_eq!(classify_wikidot_line("plain text"), WikidotLineKind::Other);
+    }
+
+    #[test]
+    fn paired_table_scanner_handles_refcorr355_and_358_shapes() {
+        // REFCORR355: trailing gap before [[/table]] rejects the whole table.
+        let s = "[[table]][[row]][[cell]]abc[[/cell]][[/row]]end[[/table]]";
+        assert!(scan_paired_tables(s, 0..s.len()).is_empty());
+
+        // REFCORR358 bu01: malformed first table absorbs through second table closer.
+        let s = "[[table]][[row]][[cell]]a[[/cell]][[/row]]tail[[/table]][[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]";
+        let ms = scan_paired_tables(s, 0..s.len());
+        assert_eq!(ms.len(), 1);
+        assert_eq!((ms[0].start, ms[0].end), (0, s.len()));
+        let rows = scan_table_rows(s, ms[0].head_close + 2..ms[0].end - 10, &[], &[]);
+        assert_eq!(rows.len(), 2);
+
+        // REFCORR358 bz10: whitespace-introduced head extends past ]].
+        let s = "[[table class=\"first\"]][[row_]][[cell]]z[[/cell]][[/row]][[/table]]\n[[table class=\"second\"]][[row]][[cell]]Y[[/cell]][[/row]][[/table]]";
+        let ms = scan_paired_tables(s, 0..s.len());
+        assert_eq!(ms.len(), 1);
+        assert_eq!((ms[0].start, ms[0].end), (0, s.len()));
+        assert!(&s[ms[0].head_start..ms[0].head_close].contains("class=\"first\""));
+
+        // REFCORR358 cc05: bare [[table]] cannot extend past ]], inner table matches.
+        let s = "[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]";
+        let ms = scan_paired_tables(s, 0..s.len());
+        assert_eq!(ms.len(), 1);
+        assert_eq!(ms[0].start, 10);
+
+        // REFCORR358 bv15: inner table demoted when outer tail is invalid.
+        let s = "[[table]][[row]][[cell]]a[[table]][[row]][[cell]]0[[/cell]][[/row]][[/table]]z[[/cell]][[/row]]bad[[/table]]";
+        let ms = scan_paired_tables(s, 0..s.len());
+        assert_eq!(ms.len(), 1);
+        assert_eq!(ms[0].start, 0);
+        assert_eq!(&s[ms[0].end..], "z[[/cell]][[/row]]bad[[/table]]");
+    }
+    #[test]
+    fn pipe_row_table_opener_stays_out_of_paired_scanner() {
+        for source in [
+            "||[[table]]\n[[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            "x\n||[[table]]\n[[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            "  > || [[table]]\n[[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+        ] {
+            assert!(scan_paired_tables(source, 0..source.len()).is_empty());
+            let table = source.find("[[table").unwrap();
+            let mut memo = TableScanMemo::default();
+            assert!(scan_table_block(source, table, &mut memo).is_none());
+        }
+        let plain = "> [[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]";
+        let mut memo = TableScanMemo::default();
+        assert!(
+            scan_table_block(plain, plain.find("[[table").unwrap(), &mut memo).is_some()
+        );
+        let single_line = "|| [[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]] ||";
+        let mut memo = TableScanMemo::default();
+        assert!(
+            scan_table_block(
+                single_line,
+                single_line.find("[[table").unwrap(),
+                &mut memo
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn table_scanners_skip_opaque_ranges() {
+        let src = "[[cell]]a[[/cell]][[cell]]b[[/cell]]";
+        let first_open = 0;
+        let first_close = src.find("[[/cell]]").unwrap();
+        let second_open = src.rfind("[[cell]]").unwrap();
+        let second_close = src.rfind("[[/cell]]").unwrap();
+        let cells = scan_table_cells(
+            src,
+            0..src.len(),
+            &[],
+            &[(first_open, first_open + 8), (first_close, first_close + 9)],
+        );
+        assert_eq!(cells.len(), 1);
+        assert_eq!(cells[0].start, second_open);
+        assert_eq!(cells[0].close_start, second_close);
+        let candidate_src = "x[[cell]]a[[/cell]]";
+        let candidate_open = candidate_src.find("[[cell]]").unwrap();
+        assert!(
+            scan_table_cells(
+                candidate_src,
+                0..candidate_src.len(),
+                &[],
+                &[(candidate_open, candidate_open + 8)],
+            )
+            .is_empty()
+        );
+        let scan_start_src = "[[cell]]ab[[/cell]]";
+        let scan_start_close = scan_start_src.find("[[/cell]]").unwrap();
+        let scan_start_cells = scan_table_cells(
+            scan_start_src,
+            0..scan_start_src.len(),
+            &[],
+            &[("[[cell]]".len(), scan_start_close)],
+        );
+        assert_eq!(scan_start_cells.len(), 1);
+        assert_eq!(scan_start_cells[0].close_start, scan_start_close);
+
+        let row_src =
+            "[[row]][[cell]]a[[/cell]][[/row]][[row]][[cell]]b[[/cell]][[/row]]";
+        let first_row_close = row_src.find("[[/row]]").unwrap();
+        let second_row = row_src.rfind("[[row]]").unwrap();
+        let second_row_close = row_src.rfind("[[/row]]").unwrap();
+        let rows = scan_table_rows(
+            row_src,
+            0..row_src.len(),
+            &[],
+            &[(first_row_close, first_row_close + 8)],
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].close_start, second_row_close);
+        let rows =
+            scan_table_rows(row_src, 0..row_src.len(), &[], &[(0, "[[row]]".len())]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].start, second_row);
+        let candidate_row_src = "x[[row]][[cell]]a[[/cell]][[/row]]";
+        let candidate_row = candidate_row_src.find("[[row]]").unwrap();
+        assert!(
+            scan_table_rows(
+                candidate_row_src,
+                0..candidate_row_src.len(),
+                &[],
+                &[(candidate_row, candidate_row + "[[row]]".len())],
+            )
+            .is_empty()
+        );
+        let scan_start_row_src = "[[row]][[cell]]ab[[/cell]][[/row]]";
+        let scan_start_row_cells = "[[row]][[cell]]".len();
+        let scan_start_row_rows = scan_table_rows(
+            scan_start_row_src,
+            0..scan_start_row_src.len(),
+            &[],
+            &[(scan_start_row_cells, scan_start_row_cells + 1)],
+        );
+        assert_eq!(scan_start_row_rows.len(), 1);
+
+        let table = "[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]";
+        let nested = scan_paired_tables(table, 0..table.len());
+        assert_eq!(table_span_skip_end(&nested, &[], 0), Some(table.len()));
+        assert_eq!(table_span_skip_end(&[], &[(0, 4)], 0), Some(4));
+        assert_eq!(table_span_skip_end(&[], &[(5, 10)], 0), None);
+        assert_eq!(table_span_skip_end(&[], &[(5, 10)], 10), None);
+        assert_eq!(
+            table_span_skip_end(&nested, &[(0, table.len() + 3)], 0),
+            Some(table.len() + 3)
+        );
+        assert_eq!(
+            table_span_skip_end(&nested, &[(0, 2)], 0),
+            Some(table.len())
+        );
+        assert_eq!(table_span_skip_end(&[], &[], 0), None);
     }
 }

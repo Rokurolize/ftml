@@ -123,22 +123,10 @@ pub(crate) struct WikidotBlockPairs {
     iftags_elisions: Vec<Range<usize>>,
     heading_ranges: Vec<(usize, usize)>,
     closer_end_bytes: BTreeMap<usize, usize>,
-    demoted_table_lead_bytes: BTreeSet<usize>,
-    literal_table_ranges: Vec<(usize, usize)>,
     footnote_body_ranges: Vec<(usize, usize)>,
 }
 
 impl WikidotBlockPairs {
-    pub(crate) fn demotes_table_lead_at(&self, byte: usize) -> bool {
-        self.demoted_table_lead_bytes.contains(&byte)
-    }
-
-    pub(crate) fn in_literal_table_range(&self, byte: usize) -> bool {
-        self.literal_table_ranges
-            .iter()
-            .any(|(start, end)| *start <= byte && byte < *end)
-    }
-
     pub(crate) fn in_footnote_body_range(&self, byte: usize) -> bool {
         let index = self
             .footnote_body_ranges
@@ -265,25 +253,7 @@ impl WikidotBlockPairs {
     }
 }
 
-impl<'r, 't> Parser<'r, 't> {
-    pub(crate) fn wikidot_demoted_table_lead_at(&self, head_byte: usize) -> bool {
-        self.shared
-            .store
-            .memos
-            .borrow()
-            .wikidot_block_pairs
-            .demotes_table_lead_at(head_byte)
-    }
-
-    pub(crate) fn wikidot_in_literal_table_range(&self, byte: usize) -> bool {
-        self.shared
-            .store
-            .memos
-            .borrow()
-            .wikidot_block_pairs
-            .in_literal_table_range(byte)
-    }
-}
+impl<'r, 't> Parser<'r, 't> {}
 
 /// L85: outcome of the explicit-list cross scan (one outer `[[ul]]`/`[[ol]]`
 /// region). Records div/collapsible closers paired through list structure,
@@ -629,6 +599,117 @@ fn non_opaque_literal_start(text: &str) -> bool {
     name.eq_ignore_ascii_case("raw")
 }
 
+fn merge_opaque_ranges(ranges: &mut Vec<(usize, usize)>) {
+    ranges.sort_unstable();
+    let mut write = 0usize;
+    for read in 0..ranges.len() {
+        if write > 0 && ranges[read].0 <= ranges[write - 1].1 {
+            ranges[write - 1].1 = ranges[write - 1].1.max(ranges[read].1);
+        } else {
+            ranges[write] = ranges[read];
+            write += 1;
+        }
+    }
+    ranges.truncate(write);
+}
+
+fn contains_stray_row_opener(
+    source: &str,
+    range: Range<usize>,
+    nested: &[crate::parsing::wikidot_scan::PairedTableMatch],
+    opaque: &[(usize, usize)],
+) -> bool {
+    let bytes = source.as_bytes();
+    let end = range.end;
+    let mut pos = range.start;
+    while pos < end {
+        if let Some(skip_end) =
+            crate::parsing::wikidot_scan::table_span_skip_end(nested, opaque, pos)
+        {
+            pos = skip_end.min(end);
+            continue;
+        }
+        let Some(rel) = crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive(
+            &source[pos..end],
+            "[[row",
+        ) else {
+            return false;
+        };
+        let candidate = pos + rel;
+        if let Some(skip_end) =
+            crate::parsing::wikidot_scan::table_span_skip_end(nested, opaque, candidate)
+        {
+            pos = skip_end.min(end);
+            continue;
+        }
+        if !bytes
+            .get(candidate + 5)
+            .is_some_and(|byte| *byte == b']' || byte.is_ascii_whitespace())
+        {
+            pos = candidate + 5;
+            continue;
+        }
+        let mut close_search = candidate + 5;
+        let mut closed = false;
+        while close_search < end {
+            if let Some(skip_end) = crate::parsing::wikidot_scan::table_span_skip_end(
+                nested,
+                opaque,
+                close_search,
+            ) {
+                close_search = skip_end.min(end);
+                continue;
+            }
+            let Some(close_rel) =
+                crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive(
+                    &source[close_search..end],
+                    "[[/row]]",
+                )
+            else {
+                break;
+            };
+            let close_start = close_search + close_rel;
+            if let Some(skip_end) = crate::parsing::wikidot_scan::table_span_skip_end(
+                nested,
+                opaque,
+                close_start,
+            ) {
+                close_search = skip_end.min(end);
+                continue;
+            }
+            close_search = close_start + "[[/row]]".len();
+            closed = true;
+            break;
+        }
+        if !closed {
+            return true;
+        }
+        pos = close_search;
+    }
+    false
+}
+
+fn table_gaps_have_stray_row_opener(
+    source: &str,
+    trimmed_start: usize,
+    trimmed_end: usize,
+    rows: &[crate::parsing::wikidot_scan::PairedRowMatch],
+    nested: &[crate::parsing::wikidot_scan::PairedTableMatch],
+    opaque: &[(usize, usize)],
+) -> bool {
+    let mut gap_start = trimmed_start;
+    for row in rows {
+        if gap_start < row.start
+            && contains_stray_row_opener(source, gap_start..row.start, nested, opaque)
+        {
+            return true;
+        }
+        gap_start = row.close_end;
+    }
+    gap_start < trimmed_end
+        && contains_stray_row_opener(source, gap_start..trimmed_end, nested, opaque)
+}
+
 fn segment_head_name(
     tokens: &[ExtractedToken<'_>],
     start: usize,
@@ -715,8 +796,6 @@ struct ScanOutput {
     closer_event_bytes: BTreeSet<(WikidotBlockKind, usize)>,
     greedy_ranges: Vec<(usize, usize)>,
     iftags_elisions: Vec<Range<usize>>,
-    demoted_table_lead_bytes: BTreeSet<usize>,
-    literal_table_ranges: Vec<(usize, usize)>,
     footnote_body_ranges: std::cell::RefCell<BTreeSet<(usize, usize)>>,
 }
 
@@ -2948,9 +3027,7 @@ struct Measure {
     pairs: Vec<WikidotBlockPair>,
     children: Vec<(usize, usize)>,
     inter_tab_spans: Vec<(usize, usize)>,
-    demoted_table_leads: Vec<usize>,
     degraded: bool,
-    literal_table_range: Option<(usize, usize)>,
 }
 
 const MAX_SCAN_DEPTH: usize = 256;
@@ -3388,8 +3465,6 @@ impl<'a, 't> Scanner<'a, 't> {
             iftags_elisions: self.output.iftags_elisions,
             heading_ranges: self.index.heading_ranges,
             closer_end_bytes,
-            demoted_table_lead_bytes: self.output.demoted_table_lead_bytes,
-            literal_table_ranges: self.output.literal_table_ranges,
             footnote_body_ranges,
         }
     }
@@ -4442,14 +4517,8 @@ impl<'a, 't> Scanner<'a, 't> {
         events: &mut Vec<Event>,
         transparent: bool,
     ) {
-        if let Some(range) = measure.literal_table_range {
-            self.output.literal_table_ranges.push(range);
-        }
         if !measure.degraded {
             self.output.pairs.extend(measure.pairs);
-            self.output
-                .demoted_table_lead_bytes
-                .extend(measure.demoted_table_leads);
         }
         for (child_start, child_end) in measure.children {
             if transparent {
@@ -4468,9 +4537,6 @@ impl<'a, 't> Scanner<'a, 't> {
     ) {
         if !measure.degraded {
             self.output.pairs.extend(measure.pairs);
-            self.output
-                .demoted_table_lead_bytes
-                .extend(measure.demoted_table_leads);
         }
         let mut spans: Vec<(usize, usize)> =
             Vec::with_capacity(measure.inter_tab_spans.len() + measure.children.len());
@@ -5382,81 +5448,6 @@ impl<'a, 't> Scanner<'a, 't> {
         None
     }
 
-    fn find_cell_end(
-        &self,
-        start: usize,
-        limit: usize,
-        depth: usize,
-    ) -> Option<CloserTokenSpan> {
-        let mut j = start;
-        let mut nested_tables = 0usize;
-        while j < limit {
-            if let Some(zone_end) = self.zone_end(j) {
-                j = zone_end.min(limit);
-                continue;
-            }
-            match self.tokens[j].token {
-                Token::LeftComment => {
-                    j = self.skip_comment(j)?;
-                }
-                Token::LeftBlock | Token::LeftBlockStar => {
-                    if self.segment_at(j).is_none() && self.table_opener_at(j) {
-                        let head = self.read_head(j, false);
-                        match head.as_ref().and_then(|head| {
-                            self.measure_table(j, head, limit, depth + 1)
-                        }) {
-                            Some(measure) => j = measure.end,
-                            None => {
-                                nested_tables += 1;
-                                j = head.map_or(j + 1, |head| head.head_end);
-                            }
-                        }
-                    } else {
-                        j = self.skip_construct_in_body(j, limit, depth)?;
-                    }
-                }
-                Token::LeftBlockEnd => {
-                    if let Some(close) = self.read_head(j, true) {
-                        match self.classify(&close).and_then(Self::kind_of) {
-                            Some(WikidotBlockKind::Cell) => {
-                                return Some(CloserTokenSpan {
-                                    closer: j,
-                                    closer_end: close.head_end,
-                                });
-                            }
-                            Some(WikidotBlockKind::Table) => {
-                                nested_tables = nested_tables.saturating_sub(1);
-                                j = close.head_end;
-                            }
-                            Some(WikidotBlockKind::Row) => {
-                                return None;
-                            }
-                            _ => j = close.head_end,
-                        }
-                    } else {
-                        j += 1;
-                    }
-                }
-                _ => j += 1,
-            }
-        }
-        None
-    }
-
-    fn table_opener_at(&self, start: usize) -> bool {
-        let mut j = start + 1;
-        if self
-            .tokens
-            .get(j)
-            .is_some_and(|token| token.token == Token::Whitespace)
-        {
-            j += 1;
-        }
-        self.tokens.get(j).is_some_and(|token| {
-            token.token == Token::Identifier && token.slice.eq_ignore_ascii_case("table")
-        })
-    }
-
     fn find_tab_end(
         &self,
         start: usize,
@@ -5558,6 +5549,64 @@ impl<'a, 't> Scanner<'a, 't> {
         None
     }
 
+    fn collect_table_opaque_ranges(
+        &self,
+        trimmed_start: usize,
+        trimmed_end: usize,
+    ) -> Vec<(usize, usize)> {
+        let mut ranges = Vec::new();
+        for range in self.index.comment_literal_regions.ranges() {
+            if range.end <= trimmed_start {
+                continue;
+            }
+            if range.start >= trimmed_end {
+                break;
+            }
+            ranges.push((range.start.max(trimmed_start), range.end.min(trimmed_end)));
+        }
+        {
+            let footnote_ranges = self.output.footnote_body_ranges.borrow();
+            for &(start, end) in &*footnote_ranges {
+                if start >= trimmed_start && end <= trimmed_end {
+                    ranges.push((start, end));
+                }
+            }
+        }
+        let start_token = self.token_at_or_after(trimmed_start);
+        let end_token = self.token_at_or_after(trimmed_end);
+        let mut index = start_token;
+        while index < end_token {
+            match self.tokens[index].token {
+                Token::LeftComment => {
+                    let next =
+                        self.skip_comment(index).unwrap_or(index + 1).min(end_token);
+                    let start_byte = self.tokens[index].span.start.max(trimmed_start);
+                    let end_byte = self.tokens[next - 1].span.end.min(trimmed_end);
+                    ranges.push((start_byte, end_byte));
+                    index = next.max(index + 1);
+                }
+                Token::LeftBlock | Token::LeftBlockStar => {
+                    let head = self.read_head(index, false);
+                    if let Some(head) = head
+                        && self.is_exact_footnote_head(&head)
+                        && let Some(span) = self.measure_footnote(&head, end_token, 0)
+                    {
+                        let next = span.after.min(end_token).max(index + 1);
+                        let start_byte = self.tokens[index].span.start.max(trimmed_start);
+                        let end_byte = self.tokens[next - 1].span.end.min(trimmed_end);
+                        ranges.push((start_byte, end_byte));
+                        index = next;
+                        continue;
+                    }
+                    index += 1;
+                }
+                _ => index += 1,
+            }
+        }
+        merge_opaque_ranges(&mut ranges);
+        ranges
+    }
+
     fn measure_table(
         &self,
         head_index: usize,
@@ -5599,300 +5648,146 @@ impl<'a, 't> Scanner<'a, 't> {
         result
     }
 
-    fn second_table_closer_end(&self, mut pos: usize, limit: usize) -> Option<usize> {
-        let mut depth = 0usize;
-        let mut leading_closed = false;
-        loop {
-            pos = self.skip_structure_space(pos, limit)?;
-            if pos >= limit || pos >= self.tokens.len() {
-                return None;
-            }
-            if self.read_kind_head(pos, WikidotBlockKind::Table).is_some() {
-                depth += 1;
-                pos += 1;
-                continue;
-            }
-            let Some(close) = self.read_kind_closer(pos, WikidotBlockKind::Table) else {
-                let token = &self.tokens[pos];
-                pos = if token.span.end > token.span.start {
-                    self.token_at_or_after(token.span.end)
-                } else {
-                    pos + 1
-                };
-                continue;
-            };
-            if leading_closed {
-                if depth == 0 {
-                    return Some(close.head_end);
-                }
-                depth -= 1;
-            } else if depth == 0 {
-                leading_closed = true;
-            } else {
-                depth -= 1;
-            }
-            pos = close.head_end;
-        }
-    }
-
-    fn first_table_closer_end(&self, mut pos: usize, limit: usize) -> Option<usize> {
-        let mut depth = 0usize;
-        loop {
-            pos = self.skip_structure_space(pos, limit)?;
-            if pos >= limit || pos >= self.tokens.len() {
-                return None;
-            }
-            if self.read_kind_head(pos, WikidotBlockKind::Table).is_some() {
-                depth += 1;
-                pos += 1;
-                continue;
-            }
-            let Some(close) = self.read_kind_closer(pos, WikidotBlockKind::Table) else {
-                let token = &self.tokens[pos];
-                pos = if token.span.end > token.span.start {
-                    self.token_at_or_after(token.span.end)
-                } else {
-                    pos + 1
-                };
-                continue;
-            };
-            if depth == 0 {
-                return Some(close.head_end);
-            }
-            depth -= 1;
-            pos = close.head_end;
-        }
-    }
-
-    fn head_is_plain_table_opener(&self, index: usize, head: &HeadRead) -> bool {
-        if !head.name.eq_ignore_ascii_case("table") {
-            return false;
-        }
-        let Some(start) = self.tokens.get(index).map(|token| token.span.start) else {
-            return false;
-        };
-        let Some(end) = head
-            .head_end
-            .checked_sub(1)
-            .and_then(|last| self.tokens.get(last))
-            .map(|token| token.span.end)
-        else {
-            return false;
-        };
-        self.source
-            .get(start..end)
-            .is_some_and(|text| text.eq_ignore_ascii_case("[[table]]"))
-    }
-
-    fn table_opener_run_gap(&self, from: usize, to: usize) -> bool {
-        if from > to || to > self.source.len() {
-            return false;
-        }
-        let gap = &self.source[from..to];
-        gap.bytes()
-            .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-            && gap.bytes().filter(|byte| *byte == b'\n').count() <= 1
-    }
-
-    fn table_opener_run(&self, head_index: usize, head: &HeadRead) -> Option<usize> {
-        if !self.head_is_plain_table_opener(head_index, head) {
-            return None;
-        }
-        let mut last = head_index;
-        let mut next_index = head.head_end;
-        let mut previous_end = self.tokens.get(head.head_end - 1)?.span.end;
-        loop {
-            let mut scan = next_index;
-            while scan < self.tokens.len()
-                && matches!(
-                    self.tokens[scan].token,
-                    Token::Whitespace | Token::LineBreak
-                )
-            {
-                scan += 1;
-            }
-            let Some(next_head) = self.read_kind_head(scan, WikidotBlockKind::Table)
-            else {
-                break;
-            };
-            if !self.head_is_plain_table_opener(scan, &next_head) {
-                break;
-            }
-            if !self.table_opener_run_gap(previous_end, self.tokens[scan].span.start) {
-                break;
-            }
-            last = scan;
-            next_index = next_head.head_end;
-            previous_end = self.tokens.get(next_head.head_end - 1)?.span.end;
-        }
-        (last != head_index).then_some(last)
-    }
-
     fn measure_table_inner(
         &self,
         head_index: usize,
-        head: &HeadRead,
+        _head: &HeadRead,
         limit: usize,
         depth: usize,
     ) -> Option<Measure> {
         if depth > MAX_SCAN_DEPTH {
             return None;
         }
+        let table_start_byte = self.tokens.get(head_index)?.span.start;
+        let limit_byte = self
+            .tokens
+            .get(limit)
+            .map_or(self.source.len(), |token| token.span.start);
+        if table_start_byte >= limit_byte {
+            return None;
+        }
+        let mut memo = crate::parsing::wikidot_scan::TableScanMemo::default();
+        let matched = crate::parsing::wikidot_scan::scan_table_block(
+            &self.source[..limit_byte],
+            table_start_byte,
+            &mut memo,
+        )?;
+        let body_open_end_byte = matched.head_close + 2;
+        let close_table_byte = matched.end.checked_sub("[[/table]]".len())?;
+        if body_open_end_byte > close_table_byte {
+            return None;
+        }
+        let table_head_end_tok = self.token_at_or_after(body_open_end_byte);
+        let table_closer_tok = self.token_at_or_after(close_table_byte);
+        let table_closer_end_tok = self.token_at_or_after(matched.end);
+        if table_closer_tok >= limit || self.zone_end(table_closer_tok).is_some() {
+            return None;
+        }
+
+        let raw_body = &self.source[body_open_end_byte..close_table_byte];
+        let trimmed_lead = raw_body.len() - raw_body.trim_start().len();
+        let trimmed_start = body_open_end_byte + trimmed_lead;
+        let trimmed_end = trimmed_start + raw_body.trim().len();
+
+        let nested = crate::parsing::wikidot_scan::scan_paired_tables(
+            self.source,
+            trimmed_start..trimmed_end,
+        );
+        let opaque = self.collect_table_opaque_ranges(trimmed_start, trimmed_end);
+        let rows = crate::parsing::wikidot_scan::scan_table_rows(
+            self.source,
+            trimmed_start..trimmed_end,
+            &nested,
+            &opaque,
+        );
+        if rows.is_empty() {
+            return None;
+        }
+
         let mut measure = Measure {
-            end: 0,
+            end: table_closer_end_tok,
             pairs: Vec::new(),
             children: Vec::new(),
             inter_tab_spans: Vec::new(),
-            demoted_table_leads: Vec::new(),
             degraded: false,
-            literal_table_range: None,
         };
-        let mut rows = 0_usize;
-        let body_start_byte = self
-            .tokens
-            .get(head.head_end.saturating_sub(1))
-            .map_or(0, |token| token.span.end);
-        let outer_start = self.tokens[head_index].span.start;
-        if let Some(last_index) = self.table_opener_run(head_index, head) {
-            let last_head = self.read_kind_head(last_index, WikidotBlockKind::Table)?;
-            let last_start = self.tokens[last_index].span.start;
-            if let Some(mut inner) =
-                self.measure_table(last_index, &last_head, limit, depth + 1)
-            {
-                inner.literal_table_range = Some((outer_start, last_start));
-                return Some(inner);
-            }
-            if let Some(end) = self.first_table_closer_end(last_head.head_end, limit) {
-                measure.degraded = true;
-                measure.end = end;
-                measure.literal_table_range = Some((outer_start, end));
-                return Some(measure);
-            }
-            return None;
+        if table_gaps_have_stray_row_opener(
+            self.source,
+            trimmed_start,
+            trimmed_end,
+            &rows,
+            &nested,
+            &opaque,
+        ) {
+            measure.degraded = true;
         }
-        let mut leading_opener_end_byte = Some(body_start_byte);
-        let mut pos = head.head_end;
-        loop {
-            pos = self.skip_structure_space(pos, limit)?;
-            if let Some(mut previous_end) = leading_opener_end_byte {
-                while let Some(inner_head) =
-                    self.read_kind_head(pos, WikidotBlockKind::Table)
-                {
-                    let opener_byte = self.tokens[pos].span.start;
-                    if opener_byte < previous_end
-                        || !self.source[previous_end..opener_byte]
-                            .bytes()
-                            .all(|byte| byte.is_ascii_whitespace())
-                    {
-                        break;
-                    }
-                    measure.demoted_table_leads.push(opener_byte);
-                    previous_end = self.tokens[inner_head.head_end - 1].span.end;
-                    pos = self.skip_structure_space(inner_head.head_end, limit)?;
-                }
-                if !measure.demoted_table_leads.is_empty()
-                    && let Some(end) = self.second_table_closer_end(pos, limit)
-                {
-                    measure.degraded = true;
-                    measure.pairs.clear();
-                    measure.children.clear();
-                    measure.end = end;
-                    measure.literal_table_range =
-                        Some((self.tokens[head_index].span.start, end));
-                    return Some(measure);
-                }
-                leading_opener_end_byte = None;
+
+        for row in &rows {
+            let row_head_tok = self.token_at_or_after(row.start);
+            let row_head_end_tok = self.token_at_or_after(row.head_end);
+            let row_closer_tok = self.token_at_or_after(row.close_start);
+            let row_closer_end_tok = self.token_at_or_after(row.close_end);
+            let cells = crate::parsing::wikidot_scan::scan_table_cells(
+                self.source,
+                row.inner_start..row.inner_end,
+                &nested,
+                &opaque,
+            );
+            if cells.is_empty() {
+                continue;
             }
-            if let Some(close) = self.read_kind_closer(pos, WikidotBlockKind::Table) {
-                if rows == 0 {
-                    return None;
-                }
-                let head_byte = self.head_byte(head_index);
-                measure.pairs.push(WikidotBlockPair {
-                    kind: WikidotBlockKind::Table,
-                    scored: false,
-                    head: head_index,
-                    head_end: head.head_end,
-                    head_byte,
-                    closer: pos,
-                    closer_end: close.head_end,
-                    flat: false,
-                    exhibited: false,
-                    closer_byte: 0,
-                    body_start_byte: 0,
-                });
-                measure.end = close.head_end;
-                return Some(measure);
-            }
-            let row_head = self.read_kind_head(pos, WikidotBlockKind::Row)?;
-            let row_index = pos;
-            rows += 1;
-            let mut cells = 0_usize;
-            let mut rpos = row_head.head_end;
-            let mut surplus = false;
-            let (row_closer, row_closer_end) = loop {
-                rpos = self.skip_structure_space(rpos, limit)?;
-                if let Some(close) = self.read_kind_closer(rpos, WikidotBlockKind::Row) {
-                    if cells == 0 {
-                        return None;
-                    }
-                    break (rpos, close.head_end);
-                }
-                if let Some(close) = self.read_kind_closer(rpos, WikidotBlockKind::Cell) {
-                    if cells == 0 {
-                        return None;
-                    }
-                    surplus = true;
-                    rpos = close.head_end;
-                    continue;
-                }
-                if let Some(extra_head) = self.read_kind_head(rpos, WikidotBlockKind::Row)
-                {
-                    measure.degraded = true;
-                    rpos = extra_head.head_end;
-                    continue;
-                }
-                if surplus {
-                    return None;
-                }
-                cells += 1;
-                let cell_head = self.read_kind_head(rpos, WikidotBlockKind::Cell)?;
-                let cell_span = self.find_cell_end(cell_head.head_end, limit, depth)?;
-                measure
-                    .children
-                    .push((cell_head.head_end, cell_span.closer));
-                let head_byte = self.head_byte(rpos);
+            for cell in &cells {
+                let cell_head_tok = self.token_at_or_after(cell.start);
+                let cell_head_end_tok = self.token_at_or_after(cell.head_end);
+                let cell_closer_tok = self.token_at_or_after(cell.close_start);
+                let cell_closer_end_tok = self.token_at_or_after(cell.close_end);
                 measure.pairs.push(WikidotBlockPair {
                     kind: WikidotBlockKind::Cell,
                     scored: false,
-                    head: rpos,
-                    head_end: cell_head.head_end,
-                    head_byte,
-                    closer: cell_span.closer,
-                    closer_end: cell_span.closer_end,
+                    head: cell_head_tok,
+                    head_end: cell_head_end_tok,
+                    head_byte: cell.start,
+                    closer: cell_closer_tok,
+                    closer_end: cell_closer_end_tok,
                     flat: false,
                     exhibited: false,
-                    closer_byte: 0,
-                    body_start_byte: 0,
+                    closer_byte: cell.close_start,
+                    body_start_byte: cell.head_end,
                 });
-                rpos = cell_span.closer_end;
-            };
-            let head_byte = self.head_byte(row_index);
+            }
             measure.pairs.push(WikidotBlockPair {
                 kind: WikidotBlockKind::Row,
                 scored: false,
-                head: row_index,
-                head_end: row_head.head_end,
-                head_byte,
-                closer: row_closer,
-                closer_end: row_closer_end,
-                closer_byte: 0,
-                body_start_byte: 0,
+                head: row_head_tok,
+                head_end: row_head_end_tok,
+                head_byte: row.start,
+                closer: row_closer_tok,
+                closer_end: row_closer_end_tok,
                 flat: false,
                 exhibited: false,
+                closer_byte: row.close_start,
+                body_start_byte: row.head_end,
             });
-            pos = row_closer_end;
         }
+        if table_head_end_tok < table_closer_tok {
+            measure
+                .children
+                .push((table_head_end_tok, table_closer_tok));
+        }
+        measure.pairs.push(WikidotBlockPair {
+            kind: WikidotBlockKind::Table,
+            scored: false,
+            head: head_index,
+            head_end: table_head_end_tok,
+            head_byte: table_start_byte,
+            closer: table_closer_tok,
+            closer_end: table_closer_end_tok,
+            flat: false,
+            exhibited: false,
+            closer_byte: close_table_byte,
+            body_start_byte: body_open_end_byte,
+        });
+        Some(measure)
     }
 
     /// After a nested view's accepted closer: whether the enclosing view
@@ -6338,9 +6233,7 @@ impl<'a, 't> Scanner<'a, 't> {
             pairs: Vec::new(),
             children: Vec::new(),
             inter_tab_spans: Vec::new(),
-            demoted_table_leads: Vec::new(),
             degraded: false,
-            literal_table_range: None,
         };
         let head_depth = self.line_quote_depth(head_index);
         let mut tabs = 0_usize;
@@ -7306,17 +7199,18 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        assert!(
-            table_pairs(
-                "[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
-            )
-            .is_empty()
+        // REFCORR358 (cc05): bare `[[table]]` stays literal and allows the inner
+        // attributed or whitespace-headed table to pair.
+        let attributed = "[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]";
+        assert_eq!(
+            table_pairs(attributed),
+            vec![("[[table]] ".len(), attributed.len() - "[[/table]]".len())]
         );
-        assert!(
-            table_pairs(
-                "[[table]][[table ]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
-            )
-            .is_empty()
+        let spaced =
+            "[[table]][[table ]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]";
+        assert_eq!(
+            table_pairs(spaced),
+            vec![("[[table]]".len(), spaced.len() - "[[/table]]".len())]
         );
 
         let plain =
@@ -7377,5 +7271,216 @@ mod tests {
             align_flat(">  [[=]]\n> first\n\n>  [[/=]]\nafter"),
             vec![(WikidotBlockKind::AlignCenter, false)],
         );
+    }
+
+    #[test]
+    fn block_pairs_stray_row_opener_gap_emits_no_structural_pairs() {
+        let info = PageInfo::dummy();
+        let source =
+            include_str!("../../../test/table/doubled-row-opener-middle/input.ftml");
+        let tokenization = crate::tokenize(source);
+        let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
+        let structural: Vec<_> = pairs
+            .pairs()
+            .iter()
+            .filter(|pair| {
+                matches!(
+                    pair.kind,
+                    WikidotBlockKind::Table
+                        | WikidotBlockKind::Row
+                        | WikidotBlockKind::Cell
+                )
+            })
+            .collect();
+        assert!(structural.is_empty(), "{structural:?}");
+    }
+
+    #[test]
+    fn block_pairs_footnote_opaque_closer_skips_to_outer_cell() {
+        let info = PageInfo::dummy();
+        let source = include_str!(
+            "../../../test/footnote/cell-span-bullets-and-closing-star/input.ftml"
+        );
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let pairs = compute_wikidot_block_pairs(tokens, source, &info);
+        let cells: Vec<(usize, usize)> = pairs
+            .pairs()
+            .iter()
+            .filter(|pair| pair.kind == WikidotBlockKind::Cell)
+            .map(|pair| {
+                (
+                    tokens[pair.head].span.start,
+                    tokens[pair.closer_end - 1].span.end,
+                )
+            })
+            .collect();
+        assert!(cells.contains(&(32, 180)), "{cells:?}");
+        assert!(!cells.contains(&(32, 118)), "{cells:?}");
+    }
+
+    #[test]
+    fn block_pairs_table_opaque_ranges_skip_literal_and_comment_closers() {
+        let info = PageInfo::dummy();
+        for source in [
+            "[[code]]x[[/code]]\n[[table]][[row]][[cell]][[code]][[/cell]][[/code]][[/cell]][[/row]][[/table]]\n[[code]]y[[/code]]",
+            "[[table]][[row]][[cell]][!-- [[/cell]] --][[/cell]][[/row]][[/table]]",
+            "[[footnote]]f[[/footnote]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            "[[footnote]]\nx\n[[table]][[row]][[cell]]y[[/cell]][[/row]][[/table]]\n[[/footnote]]",
+            "[[table]][[row]][[cell]][[footnote]]x[[/cell]][[/row]][[/table]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
+            assert!(!pairs.pairs().is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn block_pairs_table_gap_helpers_cover_empty_and_stray_gaps() {
+        let mut ranges = Vec::new();
+        merge_opaque_ranges(&mut ranges);
+        assert!(ranges.is_empty());
+        let mut ranges = vec![(10, 20), (0, 5), (4, 12), (30, 40)];
+        merge_opaque_ranges(&mut ranges);
+        assert_eq!(ranges, vec![(0, 20), (30, 40)]);
+
+        for (source, opaque, expected) in [
+            ("[[row]]", vec![], true),
+            ("[[row ]]", vec![], true),
+            ("[[rowx", vec![], false),
+            ("[[row", vec![], false),
+            ("[[row]]", vec![(0, 7)], false),
+            ("x[[row]]", vec![(1, 8)], false),
+            ("[[row]][[/row]]", vec![], false),
+            ("[[row]][[/row]]", vec![(0, 7)], false),
+            ("[[row]][[/row]]", vec![(7, 15)], true),
+            ("[[row]][[/row]]", vec![(5, 15)], true),
+            ("[[row]][[/row]]x[[row]]", vec![], true),
+        ] {
+            assert_eq!(
+                contains_stray_row_opener(source, 0..source.len(), &[], &opaque),
+                expected,
+                "{source:?}"
+            );
+        }
+        let table_source = "[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]";
+        let nested = crate::parsing::wikidot_scan::scan_paired_tables(
+            table_source,
+            0..table_source.len(),
+        );
+        assert!(!contains_stray_row_opener(
+            table_source,
+            0..table_source.len(),
+            &nested,
+            &[],
+        ));
+
+        let leading = "[[row]]\n[[row]][[cell]]x[[/cell]][[/row]]";
+        let rows = crate::parsing::wikidot_scan::scan_table_rows(
+            leading,
+            0..leading.len(),
+            &[],
+            &[],
+        );
+        assert!(table_gaps_have_stray_row_opener(
+            leading,
+            0,
+            leading.len(),
+            &rows,
+            &[],
+            &[],
+        ));
+
+        let trailing = "[[row]][[cell]]x[[/cell]][[/row]]\n[[row]]";
+        let rows = crate::parsing::wikidot_scan::scan_table_rows(
+            trailing,
+            0..trailing.len(),
+            &[],
+            &[],
+        );
+        assert!(table_gaps_have_stray_row_opener(
+            trailing,
+            0,
+            trailing.len(),
+            &rows,
+            &[],
+            &[],
+        ));
+
+        let middle = "[[row]][[cell]]x[[/cell]][[/row]]\n[[row]]\n[[row]][[cell]]y[[/cell]][[/row]]";
+        let rows = crate::parsing::wikidot_scan::scan_table_rows(
+            middle,
+            0..middle.len(),
+            &[],
+            &[],
+        );
+        assert!(table_gaps_have_stray_row_opener(
+            middle,
+            0,
+            middle.len(),
+            &rows,
+            &[],
+            &[],
+        ));
+
+        for source in [
+            "[[row]][[cell]]x[[/cell]][[/row]]",
+            "[[row]][[cell]]x[[/cell]][[/row]]\n",
+        ] {
+            let rows = crate::parsing::wikidot_scan::scan_table_rows(
+                source,
+                0..source.len(),
+                &[],
+                &[],
+            );
+            assert!(!table_gaps_have_stray_row_opener(
+                source,
+                0,
+                source.len(),
+                &rows,
+                &[],
+                &[],
+            ));
+        }
+    }
+
+    #[test]
+    fn block_pairs_table_opaque_ranges_include_existing_footnote_ranges() {
+        let source = "[[table]]\n[[row]]\n[[cell]]\nf[[/cell]]\n[[/row]]\n[[/table]]";
+        let info = PageInfo::dummy();
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let code_candidates = crate::wikidot_code::candidates(source);
+        let literal = crate::preproc::LiteralRegionIndex::new_with_code_candidates(
+            source,
+            &code_candidates,
+        );
+        let comment_literal_regions =
+            crate::preproc::LiteralRegionIndex::for_comments_from_base(source, &literal);
+        let div_marks =
+            crate::parsing::parser::wikidot_state::compute_wikidot_div_stream_marks_with_literal(
+                tokens,
+                source,
+                &literal,
+            );
+        let scanner = Scanner::new(
+            tokens,
+            source,
+            &info,
+            &literal,
+            &comment_literal_regions,
+            &code_candidates,
+            &div_marks,
+        );
+        let trimmed_start = source.find("[[row]]").unwrap();
+        let trimmed_end = source.find("[[/table]]").unwrap();
+        let body_range = (trimmed_start + 2, trimmed_end - 2);
+        scanner
+            .output
+            .footnote_body_ranges
+            .borrow_mut()
+            .insert(body_range);
+        let opaque = scanner.collect_table_opaque_ranges(trimmed_start, trimmed_end);
+        assert!(opaque.contains(&body_range), "{opaque:?}");
     }
 }

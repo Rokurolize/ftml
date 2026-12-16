@@ -41,7 +41,7 @@ fn find_ignore_case_from(bytes: &[u8], start: usize, needle: &[u8]) -> Option<us
         .map(|offset| start + offset)
 }
 
-fn match_end(source: &[u8], start: usize) -> Option<usize> {
+fn match_end(source: &[u8], start: usize, require_eol_newline: bool) -> Option<usize> {
     let mut cursor = start + OPENER.len();
     let separator_start = cursor;
     while matches!(source.get(cursor), Some(b' ' | b'\t')) {
@@ -66,14 +66,29 @@ fn match_end(source: &[u8], start: usize) -> Option<usize> {
         return None;
     }
 
-    let Some(body_close) = find_ignore_case_from(source, head_close + 2, CLOSER) else {
-        return Some(head_close + 2);
+    let after_head = head_close + 2;
+    let body_search_start = if require_eol_newline {
+        let mut eol = after_head;
+        while matches!(source.get(eol), Some(b' ' | b'\t')) {
+            eol += 1;
+        }
+        if source.get(eol) != Some(&b'\n') {
+            return None;
+        }
+        eol + 1
+    } else {
+        after_head
+    };
+
+    let Some(body_close) = find_ignore_case_from(source, body_search_start, CLOSER)
+    else {
+        return Some(after_head);
     };
     Some(body_close + CLOSER.len())
 }
 
 pub(crate) fn rewrite(text: &mut String) {
-    if !text.contains("[[module654") {
+    if !text.contains("654") {
         return;
     }
 
@@ -84,15 +99,15 @@ pub(crate) fn rewrite(text: &mut String) {
 
     while pos + OPENER.len() <= source.len() {
         let at_line_start = pos == 0 || matches!(source[pos - 1], b'\n' | b'\r');
-        if at_line_start
-            && source[pos..].starts_with(OPENER)
-            && let Some(end) = match_end(source, pos)
-        {
-            output.push_str(&text[copied..pos]);
-            output.push_str("[[module");
-            copied = pos + OPENER.len();
-            pos = end;
-            continue;
+        if at_line_start && source[pos..pos + OPENER.len()].eq_ignore_ascii_case(OPENER) {
+            let exact_lower = &source[pos..pos + OPENER.len()] == OPENER;
+            if let Some(end) = match_end(source, pos, !exact_lower) {
+                output.push_str(&text[copied..pos]);
+                output.push_str("[[module");
+                copied = pos + OPENER.len();
+                pos = end;
+                continue;
+            }
         }
         pos += 1;
     }

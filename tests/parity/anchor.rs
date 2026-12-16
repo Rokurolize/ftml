@@ -529,19 +529,23 @@ fn wikidot_refcorr162_nested_scored_inner_anchor() {
 
 #[test]
 fn wikidot_refcorr158_list_heading_anchor_cross() {
+    // Reconciled by REFCORR364 (dn01/dn02/dn05/dn06/dn10): keep both split-anchor
+    // line breaks before the literal closing tags instead of stripping them.
     let source = "[[div]]\n[[ul]]\n[[li]]\nx\n[[a href=\"http://example.org\"]]\n\n[[a href=\"http://example.org\"]]\n+ h[[/div]]\n[[/a]]\n[[/a]]\n[[/li]]\n[[/ul]]\n[[/div]]\n";
     assert_eq!(
         render(source),
         concat!(
             "<div><ul>\n",
             "<li>x<br />\n",
-            "<a href=\"http://example.org\"></a>\n",
+            "<a href=\"http://example.org\"><br />\n",
+            "<br /></a>\n",
             "<p><a href=\"http://example.org\"></a></p>\n",
             "<h1 id=\"toc0\"><a href=\"http://example.org\"><span>h</span></a></h1>\n",
-            "<p><a href=\"http://example.org\"></a></p>\n",
+            "<p><a href=\"http://example.org\"></a><br />\n",
+            "<br /></p>\n",
             "</li>\n",
-            "</ul><br />\n",
-            "[[/div]]",
+            "</ul>\n",
+            "[[/div]]</div>",
         ),
     );
 }

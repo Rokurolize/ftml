@@ -85,13 +85,15 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: -A unused -D warnings
-    container:
-      image: xd009642/tarpaulin:develop-nightly
-      options: --security-opt seccomp=unconfined
 
     steps:
       - name: Checkout
         uses: actions/checkout@v2
+
+      - name: Rust Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          rustup default stable
 
       - name: Cargo Cache
         uses: actions/cache@v4
@@ -102,15 +104,19 @@ jobs:
             target
           key: ${{ runner.os }}-coverage-${{ hashFiles('**/Cargo.toml') }}
 
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
       - name: Generate Coverage
-        run: |
-          cargo +nightly tarpaulin --verbose --all-features --workspace --timeout 120 --out xml
+        run: cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info
 
       - name: Export Coverage
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: target/coverage/cobertura.xml
+          files: lcov.info
           fail_ci_if_error: true
           verbose: true
 

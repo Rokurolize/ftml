@@ -31,6 +31,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes mold
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.16"
+
       - name: Set up pinned Wikidot client
         shell: bash
         run: wikijump/install/local/wikidot-verification/scripts/setup-python-env.sh

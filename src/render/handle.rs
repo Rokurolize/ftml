@@ -57,9 +57,15 @@ impl Handle {
 
     pub fn get_user_info<'a>(&self, name: &'a str) -> Option<UserInfo<'a>> {
         debug!("Fetching user info (name '{name}')");
+
+        let slug = wikidot_user_slug(name);
+        if slug.is_empty() {
+            return None;
+        }
+
         let mut info = UserInfo::dummy();
-        info.user_name = cow!(name);
-        info.user_profile_url = Cow::Owned(format!("/user:info/{name}"));
+        info.user_name = Cow::Owned(slug.clone());
+        info.user_profile_url = Cow::Owned(format!("/user:info/{slug}"));
         Some(info)
     }
 
@@ -205,5 +211,70 @@ impl BuildSiteUrl for Handle {
         // TODO
         let extra = extra.unwrap_or("");
         format!("https://{site}.wikijump.com/{path}{extra}")
+    }
+}
+
+pub(crate) fn wikidot_user_slug(name: &str) -> String {
+    let mut slug = String::with_capacity(name.len());
+    let mut pending_separator = false;
+    let mut leading_underscore = false;
+    let mut seen_character = false;
+
+    for character in name.chars() {
+        if !seen_character {
+            seen_character = true;
+            leading_underscore = character == '_';
+        }
+
+        if character.is_ascii_alphanumeric() {
+            if pending_separator && !slug.is_empty() {
+                slug.push('-');
+            }
+            pending_separator = false;
+            slug.push(character.to_ascii_lowercase());
+        } else {
+            pending_separator = true;
+        }
+    }
+
+    if slug.is_empty() && leading_underscore {
+        slug.push('_');
+    }
+
+    slug
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_user_slugs_and_rejects_empty_slugs() {
+        let handle = Handle;
+
+        let basic = handle.get_user_info("Example User").unwrap();
+        assert_eq!(basic.user_name, "example-user");
+        assert_eq!(basic.user_profile_url, "/user:info/example-user");
+
+        let paren = handle.get_user_info("syutaro)").unwrap();
+        assert_eq!(paren.user_name, "syutaro");
+        assert_eq!(paren.user_profile_url, "/user:info/syutaro");
+
+        let double_dash = handle.get_user_info("dino--draws").unwrap();
+        assert_eq!(double_dash.user_name, "dino-draws");
+        assert_eq!(double_dash.user_profile_url, "/user:info/dino-draws");
+
+        let trailing_dash = handle.get_user_info("shirasutaro-").unwrap();
+        assert_eq!(trailing_dash.user_name, "shirasutaro");
+        assert_eq!(trailing_dash.user_profile_url, "/user:info/shirasutaro");
+
+        let underscore = handle.get_user_info("_").unwrap();
+        assert_eq!(underscore.user_name, "_");
+        assert_eq!(underscore.user_profile_url, "/user:info/_");
+
+        assert!(handle.get_user_info("日本語ユーザー").is_none());
+        assert!(handle.get_user_info("---").is_none());
+        assert!(handle.get_user_info("!@#").is_none());
+        assert!(handle.get_user_info("   ").is_none());
     }
 }

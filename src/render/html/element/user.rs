@@ -19,6 +19,15 @@
  */
 
 use super::prelude::*;
+use crate::data::UserInfo;
+use crate::render::handle::{wikidot_user_slug, Handle};
+
+fn lookup_user_info<'a>(handle: &Handle, name: &'a str) -> Option<UserInfo<'a>> {
+    if wikidot_user_slug(name).is_empty() {
+        return None;
+    }
+    handle.get_user_info(name)
+}
 
 pub fn render_user(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
     debug!("Rendering user block (name '{name}', show-avatar {show_avatar})");
@@ -32,7 +41,7 @@ pub fn render_user(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
 fn render_user_wikidot(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
     let handle = ctx.handle();
 
-    match handle.get_user_info(name) {
+    match lookup_user_info(handle, name) {
         Some(user_info) => {
             let printuser_class = if show_avatar {
                 "printuser avatarhover"
@@ -107,7 +116,7 @@ fn render_user_wikijump(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
     ctx.html()
         .span()
         .attr(attr!("class" => "wj-user-info"))
-        .inner(|ctx| match ctx.handle().get_user_info(name) {
+        .inner(|ctx| match lookup_user_info(ctx.handle(), name) {
             Some(info) => {
                 trace!(
                     "Got user information (user id {}, name {})",

@@ -46,7 +46,9 @@ fn parse_fn<'r, 't>(
     })?;
 
     let latex_source = parser.get_body_text(&BLOCK_MATH)?.trim();
-    if latex_source.is_empty() {
+    if latex_source.is_empty()
+        || contains_forbidden_latex_command(latex_source.as_bytes())
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -56,4 +58,81 @@ fn parse_fn<'r, 't>(
     };
 
     ok!(element)
+}
+
+fn is_pcre_ascii_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+fn contains_forbidden_latex_command(bytes: &[u8]) -> bool {
+    const COMMANDS: [&[u8]; 2] = [b"include", b"input"];
+
+    for start in 0..bytes.len() {
+        if !bytes[start].eq_ignore_ascii_case(&b'i') {
+            continue;
+        }
+        let tail = &bytes[start..];
+        for command in COMMANDS {
+            if tail.len() > command.len()
+                && tail[..command.len()].eq_ignore_ascii_case(command)
+            {
+                let mut idx = command.len();
+                while idx < tail.len() && is_pcre_ascii_whitespace(tail[idx]) {
+                    idx += 1;
+                }
+                if tail.get(idx) == Some(&b'{') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_forbidden_latex_command;
+
+    #[test]
+    fn rejects_forbidden_include_and_input_commands() {
+        let rejected = [
+            r"\include{x}",
+            r"\input{x}",
+            r"\INCLUDE{x}",
+            r"\InPuT{x}",
+            r"x \include{x} y",
+            "\\include {x}",
+            "\\include\t{x}",
+            "\\include\n{x}",
+            "\\include\x0b{x}",
+            "\\include\x0c{x}",
+            "include{x}",
+            "input{x}",
+            "foo_include{x}",
+        ];
+        for body in rejected {
+            assert!(
+                contains_forbidden_latex_command(body.as_bytes()),
+                "expected forbidden command to be rejected: {body:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn allows_non_command_include_and_input_prose() {
+        let allowed = [
+            "x + y = z",
+            "include x",
+            "input x",
+            "include\u{00a0}{x}",
+            "included{x}",
+            "inputs{x}",
+        ];
+        for body in allowed {
+            assert!(
+                !contains_forbidden_latex_command(body.as_bytes()),
+                "expected benign math body to be allowed: {body:?}"
+            );
+        }
+    }
 }

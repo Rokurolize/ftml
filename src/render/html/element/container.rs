@@ -274,6 +274,9 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         && bytes
             .get(WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER)
             .is_some();
+    let id_span_wrapper_div = layout.legacy()
+        && container.ctype() == ContainerType::Div
+        && bytes.get("data-ftml-id-span-wrapper").is_some();
     let heading_barrier = layout.legacy()
         && matches!(container.ctype(), ContainerType::Header(_))
         && (container
@@ -319,6 +322,10 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
     } else if footnote_literal_div_format {
         let mut attributes = container.attributes().clone();
         attributes.remove(WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER);
+        empty_quote_attributes.insert(attributes)
+    } else if id_span_wrapper_div {
+        let mut attributes = container.attributes().clone();
+        attributes.remove("data-ftml-id-span-wrapper");
         empty_quote_attributes.insert(attributes)
     } else if preserve_explicit_empty_values {
         let mut attributes = container.attributes().clone();
@@ -384,6 +391,23 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         )
     {
         tag.contents(elements);
+    } else if id_span_wrapper_div
+        && let Some(id_span) = wikidot_nested_empty_id_span(container.elements())
+    {
+        tag.inner(|ctx| {
+            render_container(ctx, id_span);
+            render_contents_dropping_final_break_newline(ctx, container.elements());
+        });
+    } else if layout.legacy()
+        && container.ctype() == ContainerType::Div
+        && !footnote_literal_div_format
+    {
+        tag.inner(|ctx| {
+            render_wikidot_div_contents_dropping_final_break_newline(
+                ctx,
+                container.elements(),
+            );
+        });
     } else if layout.legacy()
         && container_trailing_break_drops_newline(container.ctype())
         && !footnote_literal_div_format
@@ -449,6 +473,66 @@ fn wikidot_break_only_span_tree(element: &Element<'_>) -> bool {
             matches!(child, Element::LineBreak | Element::LineBreaks(_))
                 || wikidot_break_only_span_tree(child)
         })
+}
+
+fn wikidot_nested_empty_id_span<'a, 't>(
+    elements: &'a [Element<'t>],
+) -> Option<&'a Container<'t>> {
+    let first = elements.first()?;
+    let Element::Container(child) = first else {
+        return None;
+    };
+    if child.ctype() != ContainerType::Div {
+        return None;
+    }
+    if let [Element::Container(span)] = child.elements()
+        && span.ctype() == ContainerType::Span
+        && span.elements().iter().all(|el| {
+            matches!(
+                el,
+                Element::Partial(crate::tree::PartialElement::WikidotEmptyInlineOwner)
+            )
+        })
+        && span.attributes().get().contains_key("id")
+    {
+        return Some(span);
+    }
+    wikidot_nested_empty_id_span(child.elements())
+}
+
+fn render_wikidot_div_contents_dropping_final_break_newline(
+    ctx: &mut HtmlContext,
+    elements: &[Element],
+) {
+    let has_spurious_space_before_note = elements.windows(4).any(|w| {
+        matches!(w[0], Element::LineBreak | Element::LineBreaks(_))
+            && matches!(&w[1], Element::Text(t) if !t.is_empty() && t.bytes().all(|b| matches!(b, b' ' | b'\t')))
+            && matches!(&w[2], Element::Text(t) if t.as_ref() == "\n")
+            && matches!(&w[3], Element::Container(c) if c.ctype() == ContainerType::Note)
+    });
+    if !has_spurious_space_before_note {
+        render_contents_dropping_final_break_newline(ctx, elements);
+        return;
+    }
+    let mut i = 0;
+    while i < elements.len() {
+        if i + 3 < elements.len()
+            && matches!(elements[i], Element::LineBreak | Element::LineBreaks(_))
+            && matches!(&elements[i + 1], Element::Text(t) if !t.is_empty() && t.bytes().all(|b| matches!(b, b' ' | b'\t')))
+            && matches!(&elements[i + 2], Element::Text(t) if t.as_ref() == "\n")
+            && matches!(&elements[i + 3], Element::Container(c) if c.ctype() == ContainerType::Note)
+        {
+            render_elements(ctx, &elements[i..=i]);
+            i += 3;
+            continue;
+        }
+        if i + 1 == elements.len() {
+            render_contents_dropping_final_break_newline(ctx, &elements[i..=i]);
+        } else {
+            render_elements(ctx, &elements[i..=i]);
+        }
+        i += 1;
+    }
 }
 
 fn wikidot_inline_container_folds_html(container: &Container) -> bool {

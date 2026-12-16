@@ -64,46 +64,6 @@ use std::borrow::Cow;
 
 const WIKIJUMP_DIV_FAILURE_CACHE: &str = "wikijump-div-parse-failure";
 
-fn wikidot_div_heading_closer_in_nested_anchor_list(
-    source: &str,
-    opener_start: usize,
-    closer_byte: usize,
-) -> bool {
-    let Some(between) = source.get(opener_start..closer_byte) else {
-        return false;
-    };
-    let Some(after) = source.get(closer_byte..) else {
-        return false;
-    };
-    let has_list_open = (find_ascii_case_insensitive(between, "[[ul").is_some()
-        || find_ascii_case_insensitive(between, "[[ol").is_some())
-        && find_ascii_case_insensitive(between, "[[li").is_some();
-    if !has_list_open {
-        return false;
-    }
-    let Some(first_anchor) = find_ascii_case_insensitive(between, "[[a") else {
-        return false;
-    };
-    let after_first_anchor = &between[first_anchor + 3..];
-    let Some(blank_pos) = after_first_anchor.find("\n\n") else {
-        return false;
-    };
-    if find_ascii_case_insensitive(&after_first_anchor[blank_pos + 2..], "[[a").is_none()
-    {
-        return false;
-    }
-    let Some(li_close) = find_ascii_case_insensitive(after, "[[/li]]") else {
-        return false;
-    };
-    let after_li = &after[li_close + 7..];
-    let Some(list_close) = find_ascii_case_insensitive(after_li, "[[/ul]]")
-        .or_else(|| find_ascii_case_insensitive(after_li, "[[/ol]]"))
-    else {
-        return false;
-    };
-    find_ascii_case_insensitive(&after_li[list_close + 7..], "[[/div]]").is_some()
-}
-
 fn wikidot_attributed_inner_div_spends_outer_close(
     source: &str,
     head_end: usize,
@@ -1412,6 +1372,29 @@ fn normalize_wikidot_div_elements(
                 }
                 element => {
                     if index > 0
+                        && matches!(
+                            &element,
+                            Element::Container(container)
+                                if matches!(
+                                    container.ctype(),
+                                    ContainerType::Note | ContainerType::Div
+                                )
+                        )
+                        && unwrapped.len() >= 2
+                        && matches!(
+                            unwrapped.last(),
+                            Some(Element::Text(ws))
+                                if !ws.is_empty()
+                                    && ws.bytes().all(|b| matches!(b, b' ' | b'\t'))
+                        )
+                        && matches!(
+                            unwrapped.get(unwrapped.len() - 2),
+                            Some(Element::LineBreak | Element::LineBreaks(_))
+                        )
+                    {
+                        unwrapped.pop();
+                    }
+                    if index > 0
                         && !matches!(element, Element::LineBreak | Element::LineBreaks(_))
                         && !matches!(
                             unwrapped.last(),
@@ -2715,16 +2698,60 @@ fn parse_fn<'r, 't>(
                 Cow::Borrowed(""),
             );
         }
+        if (parser.wikidot_span_body_depth() > 0 || parser.in_wikidot_scored_span_body())
+            && !flag_score
+            && attributes.get().is_empty()
+            && list_line_marker.is_none()
+            && source
+                .get(parser.current().span.start..pair.closer_byte)
+                .is_some_and(|raw_body| {
+                    raw_body.trim_matches([' ', '\t', '\r', '\n']) == "@@@@"
+                })
+        {
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < pair.closer_byte
+            {
+                parser.step()?;
+            }
+            if parser
+                .get_end_block()
+                .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
+            {
+                let div = Element::Container(Container::new(
+                    ContainerType::Div,
+                    vec![Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        vec![Element::Container(Container::new(
+                            ContainerType::Span,
+                            Vec::new(),
+                            AttributeMap::new(),
+                        ))],
+                        AttributeMap::new(),
+                    ))],
+                    AttributeMap::new(),
+                ));
+                return ok!(false; div);
+            }
+        }
+        if parser.wikidot_span_body_depth() > 0
+            && attributes.get().is_empty()
+            && source
+                .get(parser.current().span.start..pair.closer_byte)
+                .is_some_and(|raw_body| {
+                    find_ascii_case_insensitive(raw_body, "[[div").is_some()
+                })
+            && wikidot_enclosing_span_has_id(source, opener_start)
+        {
+            attributes.insert_raw(
+                Cow::Borrowed("data-ftml-id-span-wrapper"),
+                Cow::Borrowed(""),
+            );
+        }
         let shell = WikidotBlockShell::Div {
             head: opener_start,
             attributes,
             scored: flag_score,
-            outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair)
-                && !wikidot_div_heading_closer_in_nested_anchor_list(
-                    source,
-                    opener_start,
-                    pair.closer_byte,
-                ),
+            outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
         };
         let open = Element::Partial(PartialElement::WikidotBlockOpen(shell));
         if let Some(marker) = list_line_marker {
@@ -3379,6 +3406,58 @@ where
             })
     {
         elements.clear();
+    }
+    if parser.settings().layout.legacy()
+        && !flag_score
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && attributes.get().is_empty()
+        && (parser.wikidot_span_body_depth() > 0 || parser.in_wikidot_scored_span_body())
+        && elements.iter().all(wikidot_element_has_no_visible_output)
+        && parser
+            .full_text()
+            .inner()
+            .get(body_start_byte..closer_byte)
+            .is_some_and(|raw_body| {
+                raw_body.trim_matches([' ', '\t', '\r', '\n']) == "@@@@"
+            })
+    {
+        elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Container(Container::new(
+                ContainerType::Span,
+                Vec::new(),
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ))];
+    }
+    if parser.settings().layout.legacy()
+        && parser.wikidot_span_body_depth() > 0
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && attributes.get().is_empty()
+        && !elements.is_empty()
+        && elements.iter().all(|el| {
+            matches!(
+                el,
+                Element::Container(c)
+                    if c.ctype() == ContainerType::Div
+                        && (c.attributes().get().is_empty()
+                            || (c.attributes().get().len() == 1
+                                && c.attributes()
+                                    .get()
+                                    .contains_key("data-ftml-id-span-wrapper")))
+            )
+        })
+        && wikidot_enclosing_span_has_id(parser.full_text().inner(), opener_start)
+    {
+        attributes.insert_raw(
+            Cow::Borrowed("data-ftml-id-span-wrapper"),
+            Cow::Borrowed(""),
+        );
     }
     let scored_div_trailing_native_ltype = if parser.settings().layout.legacy()
         && flag_score
@@ -4134,4 +4213,51 @@ fn wikidot_preceded_by_backslash_continued_deflist(
     trimmed
         .strip_prefix(": ")
         .is_some_and(|rest| rest.contains(" : "))
+}
+
+fn wikidot_enclosing_span_has_id(source: &str, opener_start: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut pos = 0usize;
+    let mut stack: Vec<bool> = Vec::new();
+    while pos < opener_start {
+        if bytes[pos] == b'[' && bytes.get(pos + 1) == Some(&b'[') {
+            let rest = &source[pos + 2..];
+            if let Some(after_slash) = rest.strip_prefix('/') {
+                if let Some(close_rel) = after_slash.find("]]") {
+                    let name = after_slash[..close_rel].trim();
+                    if name.eq_ignore_ascii_case("span") {
+                        stack.pop();
+                    }
+                    pos += 3 + close_rel + 2;
+                    continue;
+                }
+            } else if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("span") {
+                let after_name = if rest.as_bytes().get(4) == Some(&b'_') {
+                    5
+                } else {
+                    4
+                };
+                let valid = rest.as_bytes().get(after_name..after_name + 2)
+                    == Some(b"]]".as_slice())
+                    || rest
+                        .as_bytes()
+                        .get(after_name)
+                        .is_some_and(|b| b.is_ascii_whitespace());
+                if valid && let Some(end_rel) = rest[after_name..].find("]]") {
+                    let end = pos + 2 + after_name + end_rel + 2;
+                    if end <= opener_start {
+                        let attrs = &rest[after_name..after_name + end_rel];
+                        let has_id = attrs.split_ascii_whitespace().any(|tok| {
+                            tok.len() >= 3 && tok[..3].eq_ignore_ascii_case("id=")
+                        });
+                        stack.push(has_id);
+                        pos = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        pos += 1;
+    }
+    stack.into_iter().any(|has_id| has_id)
 }

@@ -1,5 +1,6 @@
 [workspace]
 members = [".", "crates/ftml-core", "crates/ftml-includes", "crates/ftml-render"]
+exclude = ["fuzz"]
 
 [package]
 name = "ftml"

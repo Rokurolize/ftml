@@ -20,7 +20,7 @@
 
 use super::prelude::*;
 use crate::data::UserInfo;
-use crate::render::handle::{wikidot_user_slug, Handle};
+use crate::render::handle::{Handle, wikidot_user_slug};
 
 fn lookup_user_info<'a>(handle: &Handle, name: &'a str) -> Option<UserInfo<'a>> {
     if wikidot_user_slug(name).is_empty() {

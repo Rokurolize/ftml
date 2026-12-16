@@ -599,6 +599,117 @@ fn non_opaque_literal_start(text: &str) -> bool {
     name.eq_ignore_ascii_case("raw")
 }
 
+fn merge_opaque_ranges(ranges: &mut Vec<(usize, usize)>) {
+    ranges.sort_unstable();
+    let mut write = 0usize;
+    for read in 0..ranges.len() {
+        if write > 0 && ranges[read].0 <= ranges[write - 1].1 {
+            ranges[write - 1].1 = ranges[write - 1].1.max(ranges[read].1);
+        } else {
+            ranges[write] = ranges[read];
+            write += 1;
+        }
+    }
+    ranges.truncate(write);
+}
+
+fn contains_stray_row_opener(
+    source: &str,
+    range: Range<usize>,
+    nested: &[crate::parsing::wikidot_scan::PairedTableMatch],
+    opaque: &[(usize, usize)],
+) -> bool {
+    let bytes = source.as_bytes();
+    let end = range.end;
+    let mut pos = range.start;
+    while pos < end {
+        if let Some(skip_end) =
+            crate::parsing::wikidot_scan::table_span_skip_end(nested, opaque, pos)
+        {
+            pos = skip_end.min(end);
+            continue;
+        }
+        let Some(rel) = crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive(
+            &source[pos..end],
+            "[[row",
+        ) else {
+            return false;
+        };
+        let candidate = pos + rel;
+        if let Some(skip_end) =
+            crate::parsing::wikidot_scan::table_span_skip_end(nested, opaque, candidate)
+        {
+            pos = skip_end.min(end);
+            continue;
+        }
+        if !bytes
+            .get(candidate + 5)
+            .is_some_and(|byte| *byte == b']' || byte.is_ascii_whitespace())
+        {
+            pos = candidate + 5;
+            continue;
+        }
+        let mut close_search = candidate + 5;
+        let mut closed = false;
+        while close_search < end {
+            if let Some(skip_end) = crate::parsing::wikidot_scan::table_span_skip_end(
+                nested,
+                opaque,
+                close_search,
+            ) {
+                close_search = skip_end.min(end);
+                continue;
+            }
+            let Some(close_rel) =
+                crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive(
+                    &source[close_search..end],
+                    "[[/row]]",
+                )
+            else {
+                break;
+            };
+            let close_start = close_search + close_rel;
+            if let Some(skip_end) = crate::parsing::wikidot_scan::table_span_skip_end(
+                nested,
+                opaque,
+                close_start,
+            ) {
+                close_search = skip_end.min(end);
+                continue;
+            }
+            close_search = close_start + "[[/row]]".len();
+            closed = true;
+            break;
+        }
+        if !closed {
+            return true;
+        }
+        pos = close_search;
+    }
+    false
+}
+
+fn table_gaps_have_stray_row_opener(
+    source: &str,
+    trimmed_start: usize,
+    trimmed_end: usize,
+    rows: &[crate::parsing::wikidot_scan::PairedRowMatch],
+    nested: &[crate::parsing::wikidot_scan::PairedTableMatch],
+    opaque: &[(usize, usize)],
+) -> bool {
+    let mut gap_start = trimmed_start;
+    for row in rows {
+        if gap_start < row.start
+            && contains_stray_row_opener(source, gap_start..row.start, nested, opaque)
+        {
+            return true;
+        }
+        gap_start = row.close_end;
+    }
+    gap_start < trimmed_end
+        && contains_stray_row_opener(source, gap_start..trimmed_end, nested, opaque)
+}
+
 fn segment_head_name(
     tokens: &[ExtractedToken<'_>],
     start: usize,
@@ -5438,6 +5549,64 @@ impl<'a, 't> Scanner<'a, 't> {
         None
     }
 
+    fn collect_table_opaque_ranges(
+        &self,
+        trimmed_start: usize,
+        trimmed_end: usize,
+    ) -> Vec<(usize, usize)> {
+        let mut ranges = Vec::new();
+        for range in self.index.comment_literal_regions.ranges() {
+            if range.end <= trimmed_start {
+                continue;
+            }
+            if range.start >= trimmed_end {
+                break;
+            }
+            ranges.push((range.start.max(trimmed_start), range.end.min(trimmed_end)));
+        }
+        {
+            let footnote_ranges = self.output.footnote_body_ranges.borrow();
+            for &(start, end) in &*footnote_ranges {
+                if start >= trimmed_start && end <= trimmed_end {
+                    ranges.push((start, end));
+                }
+            }
+        }
+        let start_token = self.token_at_or_after(trimmed_start);
+        let end_token = self.token_at_or_after(trimmed_end);
+        let mut index = start_token;
+        while index < end_token {
+            match self.tokens[index].token {
+                Token::LeftComment => {
+                    let next =
+                        self.skip_comment(index).unwrap_or(index + 1).min(end_token);
+                    let start_byte = self.tokens[index].span.start.max(trimmed_start);
+                    let end_byte = self.tokens[next - 1].span.end.min(trimmed_end);
+                    ranges.push((start_byte, end_byte));
+                    index = next.max(index + 1);
+                }
+                Token::LeftBlock | Token::LeftBlockStar => {
+                    let head = self.read_head(index, false);
+                    if let Some(head) = head
+                        && self.is_exact_footnote_head(&head)
+                        && let Some(span) = self.measure_footnote(&head, end_token, 0)
+                    {
+                        let next = span.after.min(end_token).max(index + 1);
+                        let start_byte = self.tokens[index].span.start.max(trimmed_start);
+                        let end_byte = self.tokens[next - 1].span.end.min(trimmed_end);
+                        ranges.push((start_byte, end_byte));
+                        index = next;
+                        continue;
+                    }
+                    index += 1;
+                }
+                _ => index += 1,
+            }
+        }
+        merge_opaque_ranges(&mut ranges);
+        ranges
+    }
+
     fn measure_table(
         &self,
         head_index: usize,
@@ -5524,10 +5693,12 @@ impl<'a, 't> Scanner<'a, 't> {
             self.source,
             trimmed_start..trimmed_end,
         );
+        let opaque = self.collect_table_opaque_ranges(trimmed_start, trimmed_end);
         let rows = crate::parsing::wikidot_scan::scan_table_rows(
             self.source,
             trimmed_start..trimmed_end,
             &nested,
+            &opaque,
         );
         if rows.is_empty() {
             return None;
@@ -5540,6 +5711,16 @@ impl<'a, 't> Scanner<'a, 't> {
             inter_tab_spans: Vec::new(),
             degraded: false,
         };
+        if table_gaps_have_stray_row_opener(
+            self.source,
+            trimmed_start,
+            trimmed_end,
+            &rows,
+            &nested,
+            &opaque,
+        ) {
+            measure.degraded = true;
+        }
 
         for row in &rows {
             let row_head_tok = self.token_at_or_after(row.start);
@@ -5550,6 +5731,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 self.source,
                 row.inner_start..row.inner_end,
                 &nested,
+                &opaque,
             );
             if cells.is_empty() {
                 continue;
@@ -7089,5 +7271,216 @@ mod tests {
             align_flat(">  [[=]]\n> first\n\n>  [[/=]]\nafter"),
             vec![(WikidotBlockKind::AlignCenter, false)],
         );
+    }
+
+    #[test]
+    fn block_pairs_stray_row_opener_gap_emits_no_structural_pairs() {
+        let info = PageInfo::dummy();
+        let source =
+            include_str!("../../../test/table/doubled-row-opener-middle/input.ftml");
+        let tokenization = crate::tokenize(source);
+        let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
+        let structural: Vec<_> = pairs
+            .pairs()
+            .iter()
+            .filter(|pair| {
+                matches!(
+                    pair.kind,
+                    WikidotBlockKind::Table
+                        | WikidotBlockKind::Row
+                        | WikidotBlockKind::Cell
+                )
+            })
+            .collect();
+        assert!(structural.is_empty(), "{structural:?}");
+    }
+
+    #[test]
+    fn block_pairs_footnote_opaque_closer_skips_to_outer_cell() {
+        let info = PageInfo::dummy();
+        let source = include_str!(
+            "../../../test/footnote/cell-span-bullets-and-closing-star/input.ftml"
+        );
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let pairs = compute_wikidot_block_pairs(tokens, source, &info);
+        let cells: Vec<(usize, usize)> = pairs
+            .pairs()
+            .iter()
+            .filter(|pair| pair.kind == WikidotBlockKind::Cell)
+            .map(|pair| {
+                (
+                    tokens[pair.head].span.start,
+                    tokens[pair.closer_end - 1].span.end,
+                )
+            })
+            .collect();
+        assert!(cells.contains(&(32, 180)), "{cells:?}");
+        assert!(!cells.contains(&(32, 118)), "{cells:?}");
+    }
+
+    #[test]
+    fn block_pairs_table_opaque_ranges_skip_literal_and_comment_closers() {
+        let info = PageInfo::dummy();
+        for source in [
+            "[[code]]x[[/code]]\n[[table]][[row]][[cell]][[code]][[/cell]][[/code]][[/cell]][[/row]][[/table]]\n[[code]]y[[/code]]",
+            "[[table]][[row]][[cell]][!-- [[/cell]] --][[/cell]][[/row]][[/table]]",
+            "[[footnote]]f[[/footnote]]\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            "[[footnote]]\nx\n[[table]][[row]][[cell]]y[[/cell]][[/row]][[/table]]\n[[/footnote]]",
+            "[[table]][[row]][[cell]][[footnote]]x[[/cell]][[/row]][[/table]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
+            assert!(!pairs.pairs().is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn block_pairs_table_gap_helpers_cover_empty_and_stray_gaps() {
+        let mut ranges = Vec::new();
+        merge_opaque_ranges(&mut ranges);
+        assert!(ranges.is_empty());
+        let mut ranges = vec![(10, 20), (0, 5), (4, 12), (30, 40)];
+        merge_opaque_ranges(&mut ranges);
+        assert_eq!(ranges, vec![(0, 20), (30, 40)]);
+
+        for (source, opaque, expected) in [
+            ("[[row]]", vec![], true),
+            ("[[row ]]", vec![], true),
+            ("[[rowx", vec![], false),
+            ("[[row", vec![], false),
+            ("[[row]]", vec![(0, 7)], false),
+            ("x[[row]]", vec![(1, 8)], false),
+            ("[[row]][[/row]]", vec![], false),
+            ("[[row]][[/row]]", vec![(0, 7)], false),
+            ("[[row]][[/row]]", vec![(7, 15)], true),
+            ("[[row]][[/row]]", vec![(5, 15)], true),
+            ("[[row]][[/row]]x[[row]]", vec![], true),
+        ] {
+            assert_eq!(
+                contains_stray_row_opener(source, 0..source.len(), &[], &opaque),
+                expected,
+                "{source:?}"
+            );
+        }
+        let table_source = "[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]";
+        let nested = crate::parsing::wikidot_scan::scan_paired_tables(
+            table_source,
+            0..table_source.len(),
+        );
+        assert!(!contains_stray_row_opener(
+            table_source,
+            0..table_source.len(),
+            &nested,
+            &[],
+        ));
+
+        let leading = "[[row]]\n[[row]][[cell]]x[[/cell]][[/row]]";
+        let rows = crate::parsing::wikidot_scan::scan_table_rows(
+            leading,
+            0..leading.len(),
+            &[],
+            &[],
+        );
+        assert!(table_gaps_have_stray_row_opener(
+            leading,
+            0,
+            leading.len(),
+            &rows,
+            &[],
+            &[],
+        ));
+
+        let trailing = "[[row]][[cell]]x[[/cell]][[/row]]\n[[row]]";
+        let rows = crate::parsing::wikidot_scan::scan_table_rows(
+            trailing,
+            0..trailing.len(),
+            &[],
+            &[],
+        );
+        assert!(table_gaps_have_stray_row_opener(
+            trailing,
+            0,
+            trailing.len(),
+            &rows,
+            &[],
+            &[],
+        ));
+
+        let middle = "[[row]][[cell]]x[[/cell]][[/row]]\n[[row]]\n[[row]][[cell]]y[[/cell]][[/row]]";
+        let rows = crate::parsing::wikidot_scan::scan_table_rows(
+            middle,
+            0..middle.len(),
+            &[],
+            &[],
+        );
+        assert!(table_gaps_have_stray_row_opener(
+            middle,
+            0,
+            middle.len(),
+            &rows,
+            &[],
+            &[],
+        ));
+
+        for source in [
+            "[[row]][[cell]]x[[/cell]][[/row]]",
+            "[[row]][[cell]]x[[/cell]][[/row]]\n",
+        ] {
+            let rows = crate::parsing::wikidot_scan::scan_table_rows(
+                source,
+                0..source.len(),
+                &[],
+                &[],
+            );
+            assert!(!table_gaps_have_stray_row_opener(
+                source,
+                0,
+                source.len(),
+                &rows,
+                &[],
+                &[],
+            ));
+        }
+    }
+
+    #[test]
+    fn block_pairs_table_opaque_ranges_include_existing_footnote_ranges() {
+        let source = "[[table]]\n[[row]]\n[[cell]]\nf[[/cell]]\n[[/row]]\n[[/table]]";
+        let info = PageInfo::dummy();
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let code_candidates = crate::wikidot_code::candidates(source);
+        let literal = crate::preproc::LiteralRegionIndex::new_with_code_candidates(
+            source,
+            &code_candidates,
+        );
+        let comment_literal_regions =
+            crate::preproc::LiteralRegionIndex::for_comments_from_base(source, &literal);
+        let div_marks =
+            crate::parsing::parser::wikidot_state::compute_wikidot_div_stream_marks_with_literal(
+                tokens,
+                source,
+                &literal,
+            );
+        let scanner = Scanner::new(
+            tokens,
+            source,
+            &info,
+            &literal,
+            &comment_literal_regions,
+            &code_candidates,
+            &div_marks,
+        );
+        let trimmed_start = source.find("[[row]]").unwrap();
+        let trimmed_end = source.find("[[/table]]").unwrap();
+        let body_range = (trimmed_start + 2, trimmed_end - 2);
+        scanner
+            .output
+            .footnote_body_ranges
+            .borrow_mut()
+            .insert(body_range);
+        let opaque = scanner.collect_table_opaque_ranges(trimmed_start, trimmed_end);
+        assert!(opaque.contains(&body_range), "{opaque:?}");
     }
 }

@@ -93,8 +93,6 @@ l8-preview-t-table-in-div-open-after	Div@0..81 descent-only
 l8-preview-t-table-in-div-open-after	Table@10..79 descent-only
 l8-preview-t-table-in-div-open-after	Row@20..57 descent-only
 l8-preview-t-table-in-div-open-after	Cell@28..48 descent-only
-corpus-test/table/stray-cell-opener-in-cell-body/input.ftml	Table@0..149 scan-only
-corpus-test/table/stray-cell-opener-in-cell-body/input.ftml	Table@0..117 descent-only
 corpus-test/table/cell-li-div-splice-transfer/input.ftml	Table@16..221 descent-only
 corpus-test/table/cell-li-div-splice-transfer/input.ftml	Row@26..210 descent-only
 corpus-test/table/cell-li-div-splice-transfer/input.ftml	Cell@34..145 descent-only

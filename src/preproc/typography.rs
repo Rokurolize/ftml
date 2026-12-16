@@ -86,13 +86,14 @@ fn collect_raw_span_ranges(text: &str, out: &mut Vec<Range<usize>>) {
                 i = end;
                 continue;
             }
-        } else if bytes[i] == b'@' && bytes[i + 1] == b'<' {
-            if let Some(rel) = text[i + 2..].find(">@") {
-                let end = i + 2 + rel + 2;
-                out.push(i..end);
-                i = end;
-                continue;
-            }
+        } else if bytes[i] == b'@'
+            && bytes[i + 1] == b'<'
+            && let Some(rel) = text[i + 2..].find(">@")
+        {
+            let end = i + 2 + rel + 2;
+            out.push(i..end);
+            i = end;
+            continue;
         }
         i += 1;
     }
@@ -123,12 +124,12 @@ fn collect_block_attr_ranges(text: &str, out: &mut Vec<Range<usize>>) {
 
             if let Some(close_rel) = line.find("]]") {
                 let inner = &line[..close_rel];
-                if inner.contains('=') {
-                    if let Some(ws_rel) = inner.find(|c: char| c.is_ascii_whitespace()) {
-                        let attr_start = i + 2 + ws_rel;
-                        let attr_end = i + 2 + close_rel + 2;
-                        out.push(attr_start..attr_end);
-                    }
+                if inner.contains('=')
+                    && let Some(ws_rel) = inner.find(|c: char| c.is_ascii_whitespace())
+                {
+                    let attr_start = i + 2 + ws_rel;
+                    let attr_end = i + 2 + close_rel + 2;
+                    out.push(attr_start..attr_end);
                 }
                 i += 2 + close_rel + 2;
                 continue;
@@ -151,11 +152,11 @@ fn collect_protected_ranges(text: &str) -> Vec<Range<usize>> {
     ranges.sort_unstable_by_key(|r| (r.start, r.end));
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for range in ranges {
-        if let Some(last) = merged.last_mut() {
-            if range.start <= last.end {
-                last.end = last.end.max(range.end);
-                continue;
-            }
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
         }
         merged.push(range);
     }
@@ -219,10 +220,10 @@ pub fn substitute(text: &mut String) {
                 break;
             };
             let idx_str = &after_start[..end];
-            if let Ok(idx) = idx_str.parse::<usize>() {
-                if let Some(original) = saved.get(idx) {
-                    text.push_str(original);
-                }
+            if let Ok(idx) = idx_str.parse::<usize>()
+                && let Some(original) = saved.get(idx)
+            {
+                text.push_str(original);
             }
             rest = &after_start[end + SENTINEL_END.len_utf8()..];
         }

@@ -23,7 +23,7 @@ use super::prelude::*;
 use crate::parsing::ParagraphSplitKind;
 use crate::parsing::rule::impls::block::parser::{
     BlockBodyStart, WikidotNestedModuleKind, classify_wikidot_nested_module,
-    wikidot_has_later_line_start_module_closer, wikidot_nested_module_disqualifies_body,
+    wikidot_has_later_line_start_module_closer,
 };
 use crate::tree::{
     AnchorTarget, AttributeMap, LinkLabel, LinkLocation, LinkType, Module,
@@ -176,7 +176,12 @@ fn parse_fn<'r, 't>(
                     }));
                 }
                 let mut body = body;
-                match classify_wikidot_nested_module(&body) {
+                let nested_kind = if wikidot_boundary.is_some() {
+                    WikidotNestedModuleKind::None
+                } else {
+                    classify_wikidot_nested_module(&body)
+                };
+                match nested_kind {
                     WikidotNestedModuleKind::None
                     | WikidotNestedModuleKind::EmptyInnerWhitespace => {}
                     WikidotNestedModuleKind::EmptyInnerZeroBytes
@@ -252,7 +257,6 @@ fn parse_fn<'r, 't>(
                 let mut probe = parser.clone();
                 if let Ok(body) = consume_wikidot_module_body_at(&mut probe, closer)
                     && !body.trim().is_empty()
-                    && !wikidot_nested_module_disqualifies_body(&body, &probe)
                 {
                     parser.update(&probe);
                 }
@@ -372,8 +376,16 @@ fn higher_precedence_ranges(
     candidates: &BTreeMap<usize, WikidotCodeCandidate>,
 ) -> Vec<Range<usize>> {
     crate::work::record_work(source.len());
-    let mut ranges =
-        crate::wikidot_code::active_ranges_from_candidates(source, candidates);
+    let code_ranges = crate::preproc::merge_sorted_ranges(
+        crate::wikidot_code::active_ranges_from_candidates(source, candidates),
+    );
+    let mut ranges = code_ranges.clone();
+    ranges.extend(
+        crate::parsing::rule::impls::block::blocks::form::wikidot_form_ranges(
+            source,
+            &code_ranges,
+        ),
+    );
     ranges.extend(simple_html_ranges(source));
     ranges.extend(simple_inline_raw_ranges(source, 0, source.len()));
     ranges.sort_by_key(|range| range.start);
@@ -446,7 +458,7 @@ fn has_line_module_opener(
         if line.len() >= "[[module ".len()
             && !hidden(cursor)
             && line.as_bytes()[.."[[module".len()].eq_ignore_ascii_case(b"[[module")
-            && matches!(line.as_bytes().get("[[module".len()), Some(b' ' | b'\t'))
+            && line["[[module".len()..].starts_with([' ', '\t', '\u{a0}'])
         {
             return true;
         }
@@ -462,10 +474,21 @@ fn has_complete_code_or_html_block(
     candidates: &BTreeMap<usize, WikidotCodeCandidate>,
 ) -> bool {
     let raw_ranges = simple_inline_raw_ranges(source, start, end);
-    let in_raw = |offset| raw_ranges.iter().any(|range| range.contains(&offset));
+    let code_ranges = crate::preproc::merge_sorted_ranges(
+        crate::wikidot_code::active_ranges_from_candidates(source, candidates),
+    );
+    let form_ranges =
+        crate::parsing::rule::impls::block::blocks::form::wikidot_form_ranges(
+            source,
+            &code_ranges,
+        );
+    let in_raw_or_form = |offset| {
+        raw_ranges.iter().any(|range| range.contains(&offset))
+            || form_ranges.iter().any(|range| range.contains(&offset))
+    };
     if candidates
         .range(start..end)
-        .any(|(open, candidate)| candidate.owner_end <= end && !in_raw(*open))
+        .any(|(open, candidate)| candidate.owner_end <= end && !in_raw_or_form(*open))
     {
         return true;
     }
@@ -477,7 +500,7 @@ fn has_complete_code_or_html_block(
             .map_or(end, |relative| cursor + relative);
         let line = &source[cursor..line_end];
         if line.len() >= "[[html".len()
-            && !in_raw(cursor)
+            && !in_raw_or_form(cursor)
             && line.as_bytes()[.."[[html".len()].eq_ignore_ascii_case(b"[[html")
             && matches!(
                 line.as_bytes().get("[[html".len()),

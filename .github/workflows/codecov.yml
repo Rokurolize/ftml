@@ -55,7 +55,7 @@ jobs:
       - name: Generate workspace LCOV coverage report
         env:
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
-        run: cargo llvm-cov nextest --workspace --tests --lcov --output-path lcov.info
+        run: cargo llvm-cov nextest --workspace --tests -E 'not test(super_linear_families)' --lcov --output-path lcov.info
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1

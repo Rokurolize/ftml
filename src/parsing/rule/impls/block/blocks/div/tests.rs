@@ -188,3 +188,58 @@ fn wikidot_refcorr150_div_closer_budget_and_double_close() {
         assert_eq!(actual, expected_pairs, "{id}");
     }
 }
+
+fn render_wikidot(source: &str) -> String {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut text = source.to_string();
+    crate::preprocess(&mut text);
+    let tokenization = crate::tokenize(&text);
+    let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    HtmlRender.render(&tree, &page_info, &settings).body
+}
+
+#[test]
+fn wikidot_refcorr357_cj04_scored_div_anchor_before_note() {
+    let source = concat!(
+        "[[DIV_ class=\"u1\"]]\n",
+        "  [!-- uc --]\n",
+        "[[A href=\"http://example.com/u1\"]]\n",
+        "upper1 [[A href=\"http://example.com/u2\"]]in[[/a]] tail\n",
+        "[[/a]]\n",
+        "[[NoTe]]\n",
+        "mixed note\n",
+        "[[/note]]\n",
+        "[[/div]]",
+    );
+    assert_eq!(
+        render_wikidot(source),
+        "<div class=\"u1\"><a href=\"http://example.com/u1\"><br />\nupper1</a> <a href=\"http://example.com/u2\">in</a> tail<br />\n<div class=\"wiki-note\"><p>mixed note</p></div></div>",
+    );
+}
+
+#[test]
+fn wikidot_refcorr362_nested_empty_divs_in_id_span_and_raw_empty_div() {
+    assert_eq!(
+        render_wikidot(
+            "[[span id=\"item\"]]x[[div]]\n[[div]]\n[[/div]]\n[[/div]]y[[/span]]"
+        ),
+        "<span id=\"u-item\">x</span><div><span id=\"u-item\"></span><div><span id=\"u-item\"></span></div></div><span id=\"u-item\">y</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[span id=\"nest\"]]x[[div]]\n[[div]]\n[[div]]\n[[/div]]\n[[/div]]\n[[/div]]z[[/span]]"
+        ),
+        "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span></div></div></div><span id=\"u-nest\">z</span>",
+    );
+    assert_eq!(
+        render_wikidot("[[span class=\"outer\"]]A[[div]]\n@@@@\n[[/div]]B[[/span]]"),
+        "<span class=\"outer\">A</span>B",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[span class=\"item\"]]x[[div]]\n[[div]]\n@@@@\n[[/div]]\n[[/div]]y[[/span]]"
+        ),
+        "<span class=\"item\">x</span>y",
+    );
+}

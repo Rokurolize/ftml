@@ -257,6 +257,28 @@ fn elide_comment_only_lines(text: &mut String, after_iftags: bool) {
             continue;
         }
         let line_start = text[..open].rfind('\n').map_or(0, |newline| newline + 1);
+        if text[line_start..open]
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t'))
+            && let Some(resume) = list_comment_run(
+                text,
+                line_start,
+                after_iftags,
+                &literal_regions,
+                &block_name_comments,
+                &spec_comments,
+                &iftags_delimiter_comments,
+                &code_closer_comments,
+                &module_head_comments,
+            )
+            && copied_until <= line_start
+        {
+            output.push_str(&text[copied_until..line_start]);
+            copied_until = resume;
+            scan = resume;
+            removed = true;
+            continue;
+        }
         if open != line_start {
             let Some(close) =
                 comment_close_end(text, open + "[!--".len(), &literal_regions)
@@ -397,6 +419,83 @@ fn table_comment_run(
         trailing_break,
         resume,
     })
+}
+
+fn list_marker_at(text: &str, line_start: usize) -> Option<u8> {
+    let line_end = text[line_start..]
+        .find('\n')
+        .map_or(text.len(), |offset| line_start + offset);
+    let trimmed = text[line_start..line_end].trim_start_matches([' ', '\t']);
+    if trimmed.starts_with("* ") {
+        Some(b'*')
+    } else if trimmed.starts_with("# ") {
+        Some(b'#')
+    } else {
+        None
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_comment_run(
+    text: &str,
+    run_start: usize,
+    after_iftags: bool,
+    literal_regions: &CommentLiteralRegions,
+    block_name_comments: &BTreeSet<usize>,
+    spec_comments: &BTreeSet<usize>,
+    iftags_delimiter_comments: &BTreeSet<usize>,
+    code_closer_comments: &BTreeSet<usize>,
+    module_head_comments: &BTreeSet<usize>,
+) -> Option<usize> {
+    let previous_start = previous_line_start(text, run_start)?;
+    let list_marker = list_marker_at(text, previous_start)?;
+    let bytes = text.as_bytes();
+    let mut cursor = run_start;
+    let mut saw_any_line = false;
+    loop {
+        let line_start = cursor;
+        let mut saw_comment = false;
+        while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b'\t') {
+            cursor += 1;
+        }
+        while text[cursor..].starts_with("[!--") {
+            if literal_regions.contains(cursor)
+                || block_name_comments.contains(&cursor)
+                || spec_comments.contains(&cursor)
+                || iftags_delimiter_comments.contains(&cursor)
+                || code_closer_comments.contains(&cursor)
+                || module_head_comments.contains(&cursor)
+            {
+                return None;
+            }
+            let close = comment_close_end(text, cursor + "[!--".len(), literal_regions)?;
+            if (!after_iftags && comment_contains_iftags_head(&text[cursor..close]))
+                || has_raw_escape(&text[cursor..close])
+            {
+                return None;
+            }
+            saw_comment = true;
+            cursor = close;
+            while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b'\t') {
+                cursor += 1;
+            }
+        }
+        if !saw_comment {
+            if !saw_any_line {
+                return None;
+            }
+            return (list_marker_at(text, line_start) == Some(list_marker))
+                .then_some(line_start);
+        }
+        if bytes.get(cursor) == Some(&b'\r') {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'\n') {
+            return None;
+        }
+        cursor += 1;
+        saw_any_line = true;
+    }
 }
 
 fn previous_line_start(text: &str, line_start: usize) -> Option<usize> {
@@ -1788,5 +1887,20 @@ mod tests {
             render("> [!----]\n> **"),
             "<blockquote><p>**</p></blockquote>"
         );
+    }
+
+    #[test]
+    fn wikidot_indented_list_comment_lines_keep_single_list_refcorr357() {
+        let (_, html_cg11) = preprocess_and_render("* a\n   [!--gap--]  \n* b");
+        assert_eq!(html_cg11, "<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
+
+        let (_, html_cg12) = preprocess_and_render("* a\n  [!--other--] [!--gap--]\n* b");
+        assert_eq!(html_cg12, "<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
+
+        let (_, html_num) = preprocess_and_render("# a\n   [!--gap--]  \n# b");
+        assert_eq!(html_num, "<ol>\n<li>a</li>\n<li>b</li>\n</ol>");
+
+        let (_, html_para) = preprocess_and_render("alpha\n   [!--gap--]  \nbeta");
+        assert_eq!(html_para, "<p>alpha<br />\n<br />\nbeta</p>");
     }
 }

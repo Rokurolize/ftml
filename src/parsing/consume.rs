@@ -80,6 +80,11 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
                 warn!("Rule failed, returning error: '{}'", error.kind().name());
                 // Rollback footnotes added during failed rule attempt
                 parser.truncate_footnotes(footnote_count);
+                if error.kind() == ParseErrorKind::RecursionDepthExceeded {
+                    error!("Found recursion depth error, failing");
+                    parser.depth_decrement();
+                    return Err(error);
+                }
                 all_errors.push(error);
             }
         }
@@ -88,14 +93,6 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     warn!("All rules exhausted, using generic text fallback");
     let element = text!(current.slice);
     parser.step()?;
-
-    // If we've hit the recursion limit, just bail
-    if let Some(error) = all_errors.last()
-        && error.kind() == ParseErrorKind::RecursionDepthExceeded
-    {
-        error!("Found recursion depth error, failing");
-        return Err(error.clone());
-    }
 
     // Add fallback error to errors list
     all_errors.push(ParseError::new(

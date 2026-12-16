@@ -198,6 +198,13 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
         // Because .all() is true for empty slices, this expression
         // checks both:
 
+        if !self.ctx.layout().legacy()
+            && key == "style"
+            && has_unsafe_inline_style_parts(value_parts)
+        {
+            return self;
+        }
+
         let has_value = !value_parts.iter().all(|s| s.is_empty());
 
         self.attr_key(key, has_value);
@@ -220,6 +227,7 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
             )
         }
 
+        let legacy = self.ctx.layout().legacy();
         let mut merged = HashSet::new();
         let mut merged_value = Vec::new();
 
@@ -229,6 +237,12 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
 
             for (key, value_parts) in filter_entries(&attributes) {
                 if let Some(map_value) = attribute_map.get(&cow!(key)) {
+                    if omit_unsafe_wikijump_style(legacy, key, map_value) {
+                        self.attr_single(key, value_parts);
+                        merged.insert(key);
+                        continue;
+                    }
+
                     // Merge keys by prepending value_parts before
                     // the attribute map value.
 
@@ -253,7 +267,9 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
         // Add attributes from user-provided map.
         if let Some(attribute_map) = attributes.map {
             for (key, value) in attribute_map.get() {
-                if !merged.contains(key.as_ref()) {
+                if !merged.contains(key.as_ref())
+                    && !omit_unsafe_wikijump_style(legacy, key, value)
+                {
                     self.attr_single(key, &[value]);
                 }
             }
@@ -314,4 +330,121 @@ fn is_alphanumeric(value: &str) -> bool {
 #[inline]
 fn should_close_tag(tag: &str) -> bool {
     !SOLO_HTML_TAGS.contains(&tag)
+}
+
+fn omit_unsafe_wikijump_style(legacy: bool, key: &str, value: &str) -> bool {
+    !legacy && key == "style" && has_unsafe_inline_style(value)
+}
+
+fn has_unsafe_inline_style_parts(value_parts: &[&str]) -> bool {
+    match value_parts {
+        [] => false,
+        [single] => has_unsafe_inline_style(single),
+        _ => {
+            let joined = value_parts.concat();
+            has_unsafe_inline_style(&joined)
+        }
+    }
+}
+
+pub(crate) fn has_unsafe_inline_style(value: &str) -> bool {
+    let normalized = normalize_css_for_security_probe(value);
+    [
+        "url(javascript:",
+        "url(vbscript:",
+        "url(data:",
+        "expression(",
+        "behavior:",
+        "-moz-binding",
+        "@import",
+    ]
+    .iter()
+    .any(|dangerous| normalized.contains(dangerous))
+}
+
+fn normalize_css_for_security_probe(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = String::with_capacity(value.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            i += 1;
+            if i >= bytes.len() {
+                break;
+            }
+            let hex_start = i;
+            while i < bytes.len() && i - hex_start < 6 && bytes[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            if i > hex_start {
+                if let Ok(code) = u32::from_str_radix(&value[hex_start..i], 16)
+                    && let Some(ch) = char::from_u32(code)
+                    && !ch.is_ascii_whitespace()
+                    && !ch.is_control()
+                    && !matches!(ch, '"' | '\'')
+                {
+                    out.push(ch.to_ascii_lowercase());
+                }
+                if bytes.get(i) == Some(&b'\r') && bytes.get(i + 1) == Some(&b'\n') {
+                    i += 2;
+                } else if bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                    i += 1;
+                }
+            } else {
+                let ch = value[i..].chars().next().unwrap();
+                i += ch.len_utf8();
+                if !ch.is_ascii_whitespace()
+                    && !ch.is_control()
+                    && !matches!(ch, '"' | '\'')
+                {
+                    out.push(ch.to_ascii_lowercase());
+                }
+            }
+            continue;
+        }
+        let ch = value[i..].chars().next().unwrap();
+        i += ch.len_utf8();
+        if !ch.is_ascii_whitespace() && !ch.is_control() && !matches!(ch, '"' | '\'') {
+            out.push(ch.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsafe_inline_styles_are_detected() {
+        assert!(has_unsafe_inline_style(
+            "background: url(javascript:alert(1))"
+        ));
+        assert!(has_unsafe_inline_style(
+            r"background: url(/*comment*/java\73 cript:alert(1))"
+        ));
+        assert!(has_unsafe_inline_style(
+            "background: url('data:text/html,<svg>')"
+        ));
+        assert!(has_unsafe_inline_style("width: expression(alert(1))"));
+        assert!(has_unsafe_inline_style("behavior: url(xss.htc)"));
+        assert!(has_unsafe_inline_style("-moz-binding: url(xss.xml#x)"));
+        assert!(has_unsafe_inline_style("@import url(evil.css)"));
+    }
+
+    #[test]
+    fn safe_inline_styles_are_preserved() {
+        assert!(!has_unsafe_inline_style("color: red; font-weight: bold"));
+        assert!(!has_unsafe_inline_style(
+            "background-image: url(https://example.com/bg.png)"
+        ));
+    }
 }

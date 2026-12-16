@@ -30,6 +30,84 @@ pub const BLOCK_FORM: BlockRule = BlockRule {
     parse_fn,
 };
 
+pub(crate) fn wikidot_form_ranges(
+    source: &str,
+    code_ranges: &[std::ops::Range<usize>],
+) -> Vec<std::ops::Range<usize>> {
+    if !source
+        .as_bytes()
+        .windows("[[form]]".len())
+        .any(|window| window.eq_ignore_ascii_case(b"[[form]]"))
+    {
+        return Vec::new();
+    }
+    let bytes = source.as_bytes();
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while cursor < source.len() {
+        let line_end = source[cursor..]
+            .find('\n')
+            .map_or(source.len(), |relative| cursor + relative);
+        if source
+            .get(cursor..cursor + "[[form]]".len())
+            .is_some_and(|head| head.eq_ignore_ascii_case("[[form]]"))
+            && !crate::preproc::index_in_ranges(code_ranges, cursor)
+        {
+            let mut pos = cursor + "[[form]]".len();
+            let mut body_start = None;
+            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                if bytes[pos] == b'\n' {
+                    body_start = Some(pos + 1);
+                    break;
+                }
+                pos += 1;
+            }
+            if let Some(body_start) = body_start {
+                let mut search = body_start;
+                let mut found_end = None;
+                while let Some(rel_close) = source[search..].find("\n[[/") {
+                    let close_start = search + rel_close + 1;
+                    let close_end = close_start + "[[/form]]".len();
+                    if source
+                        .get(close_start..close_end)
+                        .is_some_and(|head| head.eq_ignore_ascii_case("[[/form]]"))
+                    {
+                        let at_eol = bytes
+                            .get(close_end)
+                            .is_none_or(|byte| matches!(byte, b'\n' | b'\r'));
+                        if at_eol
+                            && !crate::preproc::index_in_ranges(code_ranges, close_start)
+                        {
+                            found_end = Some(close_end);
+                            break;
+                        }
+                        search = close_end;
+                    } else {
+                        search = close_start + "[[/".len();
+                    }
+                }
+                if let Some(close_end) = found_end {
+                    ranges.push(cursor..close_end);
+                    cursor = close_end;
+                    if cursor < source.len() && bytes[cursor] == b'\r' {
+                        cursor += 1;
+                    }
+                    if cursor < source.len() && bytes[cursor] == b'\n' {
+                        cursor += 1;
+                    }
+                    continue;
+                }
+            }
+        }
+        cursor = if line_end < source.len() {
+            line_end + 1
+        } else {
+            source.len()
+        };
+    }
+    ranges
+}
+
 fn wikidot_form_block_end_eol(source: &str, opener_start: usize) -> Option<usize> {
     let tail = source.get(opener_start..)?;
     if !tail
@@ -311,5 +389,60 @@ mod tests {
         ] {
             assert_eq!(render(source), expected, "{source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_refcorr353_module654_and_form_inside_module() {
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let probe_err = |name: &str| {
+            format!(
+                "<div class=\"error-block\">[[module <em>{name}</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div>"
+            )
+        };
+
+        // REFCORR353-bm18: uppercase MODULE654 followed by newline is rewritten before typography.
+        assert_eq!(
+            render("[[MODULE654 F_Probe]]\n[[form]]\nk: 1\n[[/form]]\n[[/module]]"),
+            probe_err("F_Probe"),
+        );
+
+        // Uppercase MODULE654 without trailing newline stays literal (Module654.php requires [ \t]*\n).
+        assert_eq!(
+            render("[[MODULE654 F_Probe]]"),
+            "<p>[[MODULE654&#160;F_Probe]]</p>",
+        );
+
+        // REFCORR353-bn01: [[code]] inside [[form]] inside [[module]] does not trigger code re-emission.
+        assert_eq!(
+            render(
+                "[[module LastForm]]\n[[form]]\na\n[[code]]\nfoo\n[[/code]]\nb\n[[/form]]\n[[/module]]"
+            ),
+            probe_err("LastForm"),
+        );
+
+        // REFCORR353-bn05: [[module Nested]] inside [[form]] inside [[module]] is opaque to the outer module.
+        assert_eq!(
+            render(
+                "[[module LastForm]]\n[[form]]\n[[module Nested]]\n@@q@@\n[[/module]]\n[[/form]]\n[[/module]]"
+            ),
+            probe_err("LastForm"),
+        );
+
+        // Control (REFCORR353-bn14): [[code]] outside [[form]] still triggers re-emission.
+        let bn14 = render(
+            "[[module LastForm]]\n[[form]]\nline\n[[/form]]\n[[code]]\nvisible\n[[/code]]\n[[/module]]",
+        );
+        assert!(bn14.contains("<div class=\"code\">"), "got: {bn14}");
+        assert!(bn14.contains("[[/module]]"), "got: {bn14}");
     }
 }

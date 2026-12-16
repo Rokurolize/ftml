@@ -157,10 +157,33 @@ fn angle_raw_element<'t>(parser: &Parser<'_, 't>, raw: Cow<'t, str>) -> Element<
     Element::AngleRaw(Cow::Owned(normalized))
 }
 
-fn find_wikidot_same_line_double_at_close(bytes: &[u8], from: usize) -> Option<usize> {
+fn find_wikidot_double_at_close(
+    bytes: &[u8],
+    from: usize,
+    allow_cross_line: bool,
+) -> Option<usize> {
     let mut index = from;
-    while index + 1 < bytes.len() {
-        if matches!(bytes[index], b'\r' | b'\n') {
+    while index < bytes.len() {
+        if bytes[index] == b'\r' {
+            if allow_cross_line
+                && bytes.get(index + 1) == Some(&b'\n')
+                && bytes.get(index + 2) == Some(&b'@')
+                && bytes.get(index + 3) == Some(&b'@')
+            {
+                return Some(index + 2);
+            }
+            return None;
+        }
+        if bytes[index] == b'\n' {
+            if allow_cross_line
+                && bytes.get(index + 1) == Some(&b'@')
+                && bytes.get(index + 2) == Some(&b'@')
+            {
+                return Some(index + 1);
+            }
+            return None;
+        }
+        if index + 1 >= bytes.len() {
             return None;
         }
         if let Some(after_angle) = wikidot_complete_angle_raw_at(bytes, index) {
@@ -433,7 +456,7 @@ fn wikidot_raw_closes_on_opener_line(
     while bytes.get(run_end) == Some(&b'@') {
         run_end += 1;
     }
-    find_wikidot_same_line_double_at_close(bytes, run_end).is_some()
+    find_wikidot_double_at_close(bytes, run_end, false).is_some()
 }
 
 fn wikidot_linebreak_raw_folds_dash_pair(
@@ -563,7 +586,7 @@ fn try_consume_fn<'r, 't>(
                     }
                     if matches!(run_len, 3 | 4)
                         && let Some(after_close) =
-                            find_wikidot_same_line_double_at_close(bytes, after_angle)
+                            find_wikidot_double_at_close(bytes, after_angle, true)
                     {
                         return finish_wikidot_discarded_double_at_close(
                             parser,
@@ -1019,17 +1042,6 @@ fn try_consume_fn<'r, 't>(
                     && (saw_nested_raw_pair
                         || wikidot_double_at_body_contains_angle_raw(slice))
                 {
-                    if crossed_break {
-                        return finish_double_at_raw(
-                            parser,
-                            Element::Partial(PartialElement::WikidotEmptyInlineOwner),
-                        )
-                        .map(|mut success| {
-                            success.item =
-                                wikidot_fold_crossed_break_at_residue(success.item);
-                            success
-                        });
-                    }
                     let close_end = parser.current().span.start;
                     return finish_wikidot_discarded_double_at_close(
                         parser,
@@ -1878,7 +1890,8 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
             (
                 "i288-glued-angle-crossline-next-line-text",
                 "lead@@ @@<span>a</span>@@ tail\n@@after",
-                "<p>lead after</p>",
+                // REFCORR354 (bh15): suppressed cross-line double-at raw drops its trailing LF.
+                "<p>leadafter</p>",
             ),
             (
                 "ctrl-i287-empty-pipe-colspan",
@@ -2226,5 +2239,62 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
             render("x //@@\n@@// y\n\nx**@@\n@@**y"),
             "<p>x y</p><p>x y</p>",
         );
+    }
+
+    #[test]
+    fn wikidot_refcorr354_two_pass_and_suppressed_crossline_raw() {
+        use crate::data::PageInfo;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let render = |input: &str| {
+            let mut source = input.to_string();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        for (id, source, expected) in [
+            (
+                "refcorr354-bg06",
+                "@<x>@@@@<x>@\n@@@> @",
+                "<p><span style=\"white-space: pre-wrap;\">x</span>@&gt; @</p>",
+            ),
+            ("refcorr354-bg09", "a@@one @<x>@ two\n@@b", "<p>ab</p>"),
+            ("refcorr354-bh12", "L@@ @<x>@ \n@@R", "<p>LR</p>"),
+            (
+                "refcorr354-bh15",
+                "L@@ @@<span>a</span>@@ tail\n@@R",
+                "<p>LR</p>",
+            ),
+            (
+                "refcorr354-bg25",
+                "x@@a @<z>@\n@@y@<e>@",
+                "<p>xy<span style=\"white-space: pre-wrap;\">e</span></p>",
+            ),
+            (
+                "refcorr354-bh18",
+                "L@@a @<x>@ b\n@@**R**",
+                "<p>L<strong>R</strong></p>",
+            ),
+            (
+                "refcorr354-bg17-ctrl",
+                "a@@@\n@@b",
+                "<p>a<span style=\"white-space: pre-wrap;\">@</span> b</p>",
+            ),
+            (
+                "refcorr354-bg18-ctrl",
+                "a@@\n@@@\n@@c",
+                "<p>a @<br />\n@@c</p>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{id}: {source:?}");
+        }
     }
 }

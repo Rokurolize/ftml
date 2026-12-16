@@ -503,14 +503,14 @@ fn wikidot_nested_explicit_table_after_blockquote_in_cell_promotes_cell_and_ejec
         "[[/row]]\n",
         "[[/table]]",
     );
+    // Superseded by REFCORR358 (cf01): isolated nested table after `> q` and
+    // before `* li1` remains nested inside the outer cell.
     assert_eq!(
         render(source),
         concat!(
             "<table>\n<tr>\n",
-            "<td><blockquote><p>q</p></blockquote>\n[[table]]<br />\n[[row]]</td>\n",
-            "<td>\n<p>inner</p>\n</td>\n",
+            "<td><blockquote><p>q</p></blockquote><table>\n<tr>\n<td>inner</td>\n</tr>\n</table><ul>\n<li>li1</li>\n</ul></td>\n",
             "</tr>\n</table>",
-            "<ul>\n<li>li1</li>\n</ul>",
         ),
     );
 }
@@ -600,12 +600,13 @@ fn wikidot_explicit_table_terminal_doubled_quote_in_head_parses_attribute() {
         render("[[table data-x=\"a]]b\"]][[row]][[cell]]a[[/cell]][[/row]][[/table]]",),
         "<table data-x=\"a]]b\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
     );
-    // Interior `""` before `]]` ends the head early like PHP `(?:"[^"]*""|"[^"]*"|[^\]])*`.
+    // REFCORR358: whitespace-introduced head extends past intermediate `]]` to the
+    // first viable `[[row]]...[[h?cell]]` boundary, matching PHP Tableadv.
     let interior =
         "[[table data-x=\"a\"\"]]b\"]][[row]][[cell]]a[[/cell]][[/row]][[/table]]";
     assert_eq!(
         render(interior),
-        "<p>[[table data-x=&quot;a&quot;&quot;]]b&quot;]][[row]][[cell]]a[[/cell]][[/row]][[/table]]</p>",
+        "<table data-x=\"a&quot;&quot;]]b\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
     );
 }
 
@@ -2249,21 +2250,17 @@ fn wikidot_refcorr36_f1000_cell_rejects_unmatched_trailing_closer() {
     let tokens = ftml::tokenize(source);
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    // Superseded by REFCORR358 (ce06): outer table renders and fosters the
+    // trailing unmatched closers before `<table>`.
     assert!(
         html.starts_with(
-            "<p>[[table]]<br />\n[[row]]<br />\n[[cell style=&quot;text-align: center;&quot;]]</p>"
+            "<br />\n[[/collapsible]]<br />\n[[/cell]]<br />\n[[/row]]\n<table>"
         ),
-        "refcorr36/F1000_CELL outer table must stay literal: {html}",
+        "REFCORR358 ce06 must foster trailing closers before <table>: {html}",
     );
     assert!(
         html.contains("<div class=\"collapsible-block-content\"><br />\n<table class=\"wiki-content-table\">"),
-        "refcorr36/F1000_CELL inner collapsible must still render: {html}",
-    );
-    assert!(
-        html.ends_with(
-            "<p>[[/collapsible]]<br />\n[[/cell]]<br />\n[[/row]]<br />\n[[/table]]</p>"
-        ),
-        "refcorr36/F1000_CELL trailing closers must stay literal: {html}",
+        "REFCORR358 ce06 inner collapsible must still render: {html}",
     );
 }
 
@@ -3338,11 +3335,13 @@ fn wikidot_consecutive_table_opener_seams_and_scored_anchor_cell_guard() {
         ),
         "<p>[[table]]</p><table class=\"t\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>"
     );
+    // Superseded by REFCORR358 (cc08): bare `[[table]]` stays literal while the
+    // attributed `[[table class="a"]]` head extends across `[[table class="b"]]`.
     assert_eq!(
         render(
             "[[table]][[table class=\"a\"]][[table class=\"b\"]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]][[/table]]"
         ),
-        "<p>[[table]][[table class=&quot;a&quot;]]</p><table class=\"b\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]][[/table]]</p>"
+        "<p>[[table]]</p><table class=\"a\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]][[/table]]</p>"
     );
     assert_eq!(
         render(
@@ -3362,9 +3361,21 @@ fn wikidot_consecutive_table_opener_seams_and_scored_anchor_cell_guard() {
             "case: {src}"
         );
     }
-    // Negative controls stay literal.
-    assert!(render("[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]").starts_with("<p>[[table]]"));
-    assert!(render("[[table class=\"a\"]][[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]]").starts_with("<p>[[table class=&quot;a&quot;]]"));
+    // REFCORR358 (cc05 / cc06 / cc11): bare `[[table]]` stays literal while the
+    // inner attributed table forms, and attributed `[[table class="a"]]` extends
+    // across a following `[[table]]`.
+    assert_eq!(
+        render(
+            "[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
+        ),
+        "<p>[[table]]</p><table class=\"i\">\n<tr>\n<td>A</td>\n</tr>\n</table><p>[[/table]]</p>"
+    );
+    assert_eq!(
+        render(
+            "[[table class=\"a\"]][[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]]"
+        ),
+        "<table class=\"a\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>"
+    );
     assert!(render("[[table]]\n\n[[table class=\"t\"]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]][[/table]]").starts_with("<p>[[table]]</p>"));
     // Scored anchor joining cell closer onto native list / deflist breaks table.
     assert!(
@@ -3411,5 +3422,60 @@ fn wikidot_crossed_explicit_list_post_table_tail_para() {
             "[[table]][[row]][[cell]][[ol]][[li]]x[[/cell]][[/row]][[/table]]\n\ntail[[/li]][[/ol]]\n\npara"
         ),
         "<table>\n<tr>\n<td>\n<ol>\n<li>x</li>\n</ol>\n</td>\n</tr>\n</table><p>tail<br />\npara</p>",
+    );
+}
+
+#[test]
+fn wikidot_refcorr355_and_358_paired_table_scanner_parity() {
+    // REFCORR355: trailing non-row gap rejects before speculative allocation.
+    assert_eq!(
+        render("[[table]][[row]][[cell]]x[[/cell]][[/row]]bad[[/table]]"),
+        "<p>[[table]][[row]][[cell]]x[[/cell]][[/row]]bad[[/table]]</p>",
+    );
+
+    // REFCORR358 (bu01): malformed first table absorbs into valid second table.
+    assert_eq!(
+        render(
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]x[[/table]]\n[[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]"
+        ),
+        "x[[/table]]<br />\n[[table]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+    );
+
+    // REFCORR358 (cc05 / cc06 / cc11): bare [[table]] stays literal; whitespace-introduced
+    // head extends across intermediate `]]` to the first viable row/cell opener.
+    assert_eq!(
+        render(
+            "[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
+        ),
+        "<p>[[table]]</p><table class=\"i\">\n<tr>\n<td>A</td>\n</tr>\n</table><p>[[/table]]</p>",
+    );
+    assert_eq!(
+        render(
+            "[[table class=\"a\"]][[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/table]]"
+        ),
+        "<table class=\"a\">\n<tr>\n<td>x</td>\n</tr>\n</table><p>[[/table]]</p>",
+    );
+
+    // REFCORR358 (cn05 / co10): nested table is demoted only when it would starve
+    // the enclosing parent table of its closer.
+    assert_eq!(
+        render(
+            "[[table]][[row]][[cell]][[table]][[row]][[cell]]in[[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]"
+        ),
+        "<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>in</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>",
+    );
+    assert_eq!(
+        render(
+            "[[table]][[row]][[cell]]a[[table]][[row]][[cell]]in[[/cell]][[/row]][[/table]]"
+        ),
+        "<table>\n<tr>\n<td>a[[table]][[row]][[cell]]in</td>\n</tr>\n</table>",
+    );
+
+    // REFCORR358 (REFCORR3): only exact lowercase `[[/hcell]]` produces `<th>`.
+    assert_eq!(
+        render(
+            "[[table]][[row]][[hcell]]h1[[/hcell]][[cell]]h2[[/hcell]][[hcell]]d1[[/cell]][[hcell]]d2[[/HCELL]][[/row]][[/table]]"
+        ),
+        "<table>\n<tr>\n<th>h1</th>\n<th>h2</th>\n<td>d1</td>\n<td>d2</td>\n</tr>\n</table>",
     );
 }

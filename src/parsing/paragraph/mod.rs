@@ -570,6 +570,26 @@ where
             )
             && let Some(steps) = wikidot_scored_alias_open_joins_previous_line(parser)
         {
+            if parser.current().token == Token::ParagraphBreak
+                && !stack.wikidot_current_ends_with_scored_alias()
+                && wikidot_source_ends_with_anchor_close_ws(
+                    &parser.full_text().inner()[..parser.current().span.start],
+                )
+                && let Some(next) = parser.remaining().get(steps - 1)
+                && let Some((head, body)) =
+                    parser.full_text().inner()[next.span.end..].split_once("]]")
+                && head
+                    .as_bytes()
+                    .get(..2)
+                    .is_some_and(|name| name.eq_ignore_ascii_case(b"a_"))
+                && parser
+                    .wikidot_code_candidate(
+                        parser.full_text().inner().len() - body.trim_start().len(),
+                    )
+                    .is_some()
+            {
+                stack.end_paragraph_at_break();
+            }
             // REFCORR198 (#451): when a scored `[[span_]]`/`[[a_]]` opener
             // eats the newline(s) immediately after a standalone `[[math]]`
             // block, propagate the block-following state so the joined
@@ -1442,6 +1462,22 @@ where
                     {
                         items.remove(0);
                         stack.push_element(Element::LineBreak, true);
+                    }
+                    let mut paragraph_safe = paragraph_safe;
+                    if parser.settings().layout.legacy()
+                        && parser.current().token == Token::ParagraphBreak
+                        && let Elements::Multiple(items) = &mut elements
+                        && matches!(items.as_slice(), [Element::Container(p), Element::Anchor { .. }] if p.ctype() == ContainerType::Paragraph)
+                        && parser
+                            .full_text()
+                            .inner()
+                            .as_bytes()
+                            .get(rule_start..rule_start + 4)
+                            .is_some_and(|head| head.eq_ignore_ascii_case(b"[[a_"))
+                    {
+                        stack.push_element(items.remove(0), false);
+                        paragraph_safe = true;
+                        parser.step()?;
                     }
                     push_rule_elements(
                         &mut stack,

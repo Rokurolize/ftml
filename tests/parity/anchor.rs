@@ -2650,3 +2650,242 @@ fn wikidot_post_block_scored_anchor_and_nested_deflist_multi_sibling() {
         assert_eq!(render(input), expected, "case: {name}");
     }
 }
+
+#[test]
+fn wikidot_refcorr350_authored_anchor_boundaries() {
+    let cases = [
+        (
+            "refcorr350-b12",
+            "[[a href=\"#top\"]]start\n\n[[code]]\nfoo **bar**\n[[/code]]\n\nend[[/a]]\n\n[[a_ href=\"#b\"]]\n[[code]]\nx\n[[/code]]\n[[/a]]",
+            "<p><a href=\"#top\">start</a></p><div class=\"code\">\n<a href=\"#top\"></a><pre><code>foo **bar**</code></pre></div><p>end</p><a href=\"#b\"></a><div class=\"code\">\n<pre><code>x</code></pre></div>",
+        ),
+        (
+            "refcorr350-e10",
+            "[[a href=\"#same\"]]before[[/a]]\n\n[[a_ href=\"#same\"]]\n[[code]]\ncode\n[[/code]]\n[[/a]]",
+            "<p><a href=\"#same\">before</a></p><a href=\"#same\"></a><div class=\"code\">\n<pre><code>code</code></pre></div>",
+        ),
+        (
+            "refcorr350-f07",
+            "[[a href=\"/one\"]][[/a]]\n\n[[a_ href=\"/one\"]]\n[[code]]\nT\n[[/code]]\n[[/a]]\n\n----\n\n[[a href=\"/one\"]]ordered[[/a]]\n\n[[a_ href=\"/one\"]]\n[[code]]\nT\n[[/code]]\n\ntail[[/a]]\n\n----\n\n[[a_ href=\"/one\"]]prev[[/a]]\n\n[[a_ href=\"/one\"]]\n[[code]]\nT\n[[/code]]\n[[/a]]",
+            "<p><a href=\"/one\"></a></p><a href=\"/one\"></a><div class=\"code\">\n<pre><code>T</code></pre></div><hr><p><a href=\"/one\">ordered</a></p><a href=\"/one\"></a><div class=\"code\">\n<pre><code>T</code></pre></div>\ntail<hr><a href=\"/one\">prev</a><a href=\"/one\"></a><div class=\"code\">\n<pre><code>T</code></pre></div>",
+        ),
+    ];
+    for (id, input, expected) in cases {
+        let mut source = input.to_owned();
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        assert_eq!(render(&source), expected, "{id}");
+    }
+}
+
+#[test]
+fn wikidot_refcorr368_deferred_outer_anchor_tails() {
+    let cases = [
+        (
+            "rc308-01",
+            "foo\n\n[[a_ href=\"https://example.com\"]]\n [[a href=\"https://example.com\"]]lk[[/a]]\n[[/a]]",
+            "<p>foo<a href=\"https://example.com\"></a><a href=\"https://example.com\">lk</a></p>",
+        ),
+        (
+            "rc308-05",
+            "foo\n\n[[a_ href=\"https://example.com\"]]\nbar [[a href=\"https://example.com\"]]lk[[/a]]\n[[/a]]",
+            "<p>foo<a href=\"https://example.com\">bar</a> <a href=\"https://example.com\">lk</a></p>",
+        ),
+        (
+            "refcorr368-cj08",
+            "[[DIV_ class=\"u1\"]]\n  [!-- uc --]\n[[A_ href=\"http://example.com/u1\"]]\nupper1 [[A href=\"http://example.com/u2\"]]in[[/a]] tail\n[[/a]]\n\nmixed note\n[[/note]]\n[[CoDe]]\nmixed code\n[[/code]]\n[[MaTh]]\nx+1\n[[/math]]\n[[/div]]\n\nprobe",
+            "<div class=\"u1\"><div class=\"code\">\n<pre><code>mixed code</code></pre></div>\n<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x+1 \\end{equation}</div></div><p>probe</p>",
+        ),
+        (
+            "refcorr368-cm28",
+            "* a\n[[a_ href=\"#u\"]]\nouter [[a href=\"#i\"]]inner[[/a]] tail\n[[/a]]\n* b\n\nprobe",
+            "<ul>\n<li>a<a href=\"#u\">outer</a> <a href=\"#i\">inner</a> tail</li>\n</ul><ul>\n<li>b</li>\n</ul><p>probe</p>",
+        ),
+        (
+            "refcorr368-cm32",
+            "[[div class=\"x\"]]\n[[a_ href=\"#u\"]]\nouter [[a href=\"#i\"]]inner[[/a]] tail\n[[/a]]\n[[div]]\ny\n[[/div]]\n[[/div]]\n\nprobe",
+            "<div class=\"x\"><p>y</p></div><br />\n[[/div]]\n<p>probe</p>",
+        ),
+        (
+            "refcorr368-ee14",
+            "# x\n[[a_ href=\"#a\"]]\nalpha [[a href=\"#b\"]]beta[[/a]] tail\n[[/a]]\n# y\n\nprobe",
+            "<ol>\n<li>x<a href=\"#a\">alpha</a> <a href=\"#b\">beta</a> tail</li>\n</ol><ol>\n<li>y</li>\n</ol><p>probe</p>",
+        ),
+        (
+            "refcorr368-ee16",
+            "* x\n[[a_ href=\"#a\"]]\nalpha [[a href=\"#b\"]]beta[[/a]] tail\n[[/a]]\n> q\n\nprobe",
+            "<ul>\n<li>x<a href=\"#a\">alpha</a> <a href=\"#b\">beta</a> tail</li>\n</ul><blockquote><p>q</p></blockquote><p>probe</p>",
+        ),
+        (
+            "refcorr368-ee17",
+            "* x\n[[a_ href=\"#a\"]]\nalpha [[a href=\"#b\"]]beta[[/a]] tail\n[[/a]]\n----\n\nprobe",
+            "<ul>\n<li>x<a href=\"#a\">alpha</a> <a href=\"#b\">beta</a> tail</li>\n</ul><hr><p>probe</p>",
+        ),
+        (
+            "refcorr368-ee19",
+            "* x\n[[a_ href=\"#a\"]]\nalpha [[a href=\"#b\"]]beta[[/a]] tail\n[[/a]]\n[[note]]\nhi\n[[/note]]\n\nprobe",
+            "<ul>\n<li>x<a href=\"#a\">alpha</a> <a href=\"#b\">beta</a> tail</li>\n</ul><div class=\"wiki-note\"><p>hi</p></div><p>probe</p>",
+        ),
+        (
+            "refcorr368-ef04",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]] \n[[/a]]\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a><br />\n</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ef06",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]]\t\n[[/a]]\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a><br />\n</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ef14",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]]\n\n[[/a]]\n[[a_ href=\"#x\"]]next[[/a]]\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a><a href=\"#x\">next</a>probe</p>",
+        ),
+        (
+            "refcorr368-ef15",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]] \n[[/a]]\n[[a_ href=\"#x\"]]next[[/a]]\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a><br />\n<a href=\"#x\">next</a>probe</p>",
+        ),
+        (
+            "refcorr368-ef17",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]]\n\n[[/a]]\nafter\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a><br />\nafter</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ef18",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]] \n[[/a]]\nafter\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a><br />\n<br />\nafter</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ef21",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]] \n[[/a]]\n* item\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a><br />\n</p><ul>\n<li>item</li>\n</ul><p>probe</p>",
+        ),
+        (
+            "refcorr368-ef24",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]] \n[[/a]]\n> b\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a><br />\n</p><blockquote><p>b</p></blockquote><p>probe</p>",
+        ),
+        (
+            "refcorr368-eh24",
+            "[[a_ href=\"https://example.com\"]]\n> [[a href=\"https://example.com\"]]lnk[[/a]]\n[[/a]]\n\nprobe",
+            "<a href=\"https://example.com\"></a><blockquote><a href=\"https://example.com\">lnk</a></blockquote><p>probe</p>",
+        ),
+        (
+            "refcorr368-ei01",
+            "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]]\n[[span]]\nvalue\n[[/span]][[/a]]\n\nprobe",
+            "<p><a href=\"#out\">x</a> <a href=\"#in\">y</a><span><br />\nvalue<br /></span></p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ei02",
+            "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]]\n[[span_]]\nvalue\n[[/span]][[/a]]\n\nprobe",
+            "<p><a href=\"#out\">x</a> <a href=\"#in\">y</a><span>value</span></p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ei13",
+            "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]]\n[[=]]\nitem\n[[/=]]\ntail[[/a]]\n\nprobe",
+            "<p><a href=\"#out\">x</a> <a href=\"#in\">y</a>[[=]]<br />\nitem<br />\n[[/=]]<br />\ntail</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ei16",
+            "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]]\n# [[span_]]word[[/span]][[/a]]\n\nprobe",
+            "<p><a href=\"#out\">x</a> <a href=\"#in\">y</a># <span>word</span></p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ei17",
+            "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]]\n* text\n# [[span_]]word[[/span]][[/a]]\n\nprobe",
+            "<p><a href=\"#out\">x</a> <a href=\"#in\">y</a>* text</p><ol>\n<li><span>word</span></li>\n</ol><p>probe</p>",
+        ),
+        (
+            "refcorr368-ei18",
+            "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]]\n[[a href=\"#z\"]]inn[[/a]] tail\n\n* x\n# [[span_]]word[[/span]][[/a]]\n\nprobe",
+            "<p><a href=\"#out\">x</a> <a href=\"#in\">y</a><a href=\"#z\">inn</a> tail</p><ul>\n<li>x</li>\n</ul><ol>\n<li><span>word</span></li>\n</ol><p>probe</p>",
+        ),
+        (
+            "refcorr368-ek13",
+            "[[a_ href=\"#lead\"]]L [[a href=\"#in\"]]I[[/a]]\n[[ul]]\n[[li]]it[[/li]]\n[[/ul]]\nafter\n[[/a]]\n\nprobe",
+            "<p><a href=\"#lead\">L</a> <a href=\"#in\">I</a></p><ul>\n<li>it</li>\n</ul>\nafter<br />\n<p>probe</p>",
+        ),
+        (
+            "refcorr368-cm02",
+            "[[div_ class=\"s\"]]\n [!--z--]\n[[a_ href=\"#u\"]]\nouter [[a href=\"#i\"]]inner[[/a]] tail\n[[/a]]\n[[span]]\nbody\n[[/span]]\n[[/div]]\n\nprobe",
+            "<p>[[div_ class=&quot;s&quot;]]<a href=\"#u\">outer</a> <a href=\"#i\">inner</a> tail<br />\n<br />\n<span><br />\nbody<br /></span><br />\n[[/div]]</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-cm15",
+            "[[div_  ]]\n [!--z--]\n[[a_ href=\"#u\"]]\nouter [[a href=\"#i\"]]inner[[/a]] tail\n[[/a]]\nplain\n[[/div]]\n\nprobe",
+            "<p>[[div_ ]]<a href=\"#u\">outer</a> <a href=\"#i\">inner</a> tail<br />\n<br />\nplain<br />\n[[/div]]</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-cm29",
+            "> q\n[[a_ href=\"#u\"]]\nouter [[a href=\"#i\"]]inner[[/a]] tail\n[[/a]]\n> r\n\nprobe",
+            "<blockquote><p>q</p></blockquote><a href=\"#u\">outer</a> <a href=\"#i\">inner</a> tail<br />\n<blockquote><p>r</p></blockquote><p>probe</p>",
+        ),
+        (
+            "refcorr368-ee06",
+            "[[a_ href=\"http://example.com/1\"]]\nouter [[a href=\"http://example.com/2\"]]in[[/a]] tail\n\n[[/a]]\n[[a_ href=\"http://example.com/3\"]]\nnext\n[[/a]]\n\nprobe",
+            "<p><a href=\"http://example.com/1\">outer</a> <a href=\"http://example.com/2\">in</a> tail</p><p><a href=\"http://example.com/3\">next</a>probe</p>",
+        ),
+        (
+            "refcorr368-ee11",
+            "* **bold**\n\n[[a_ href=\"https://example.com\"]]\n [[a href=\"https://example.com\"]]lk[[/a]]\n[[/a]]\n\nprobe",
+            "<ul>\n<li><strong>bold</strong><a href=\"https://example.com\"></a><a href=\"https://example.com\">lk</a></li>\n</ul><p>probe</p>",
+        ),
+        (
+            "refcorr368-ee25",
+            "[[a_ href=\"#a\"]]\nalpha [[a href=\"#b\"]]beta[[/a]]  [[/a]]\n* item\n\nprobe",
+            "<p><a href=\"#a\">alpha</a> <a href=\"#b\">beta</a></p><ul>\n<li>item</li>\n</ul><p>probe</p>",
+        ),
+        (
+            "refcorr368-ek05",
+            "[[a_ href=\"#lead\"]]L [[a href=\"#in\"]]I[[/a]]\n[[div]]\nbody\n[[/div]]\nafter\n[[/a]]\n\nprobe",
+            "<a href=\"#lead\">L</a> <a href=\"#in\">I</a><div><p>body</p></div><br />\nafter<br />\n<p>probe</p>",
+        ),
+        (
+            "refcorr368-ek15",
+            "[[a_ href=\"#lead\"]]L [[a href=\"#in\"]]I[[/a]]\n[[ol_]]\n[[li]]it[[/li]]\n[[/ol]]\nafter\n[[/a]]\n\nprobe",
+            "<p><a href=\"#lead\">L</a> <a href=\"#in\">I</a></p><ol>\n<li>it</li>\n</ol>\nafter<br />\n<p>probe</p>",
+        ),
+        (
+            "refcorr368-ek19",
+            "[[a_ href=\"#lead\"]]L [[a href=\"#in\"]]I[[/a]]\n> quote\nafter\n[[/a]]\n\nprobe",
+            "<a href=\"#lead\">L</a> <a href=\"#in\">I</a><blockquote><p>quote</p></blockquote><p>after<br />\n</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ek21",
+            "[[a_ href=\"#lead\"]]L [[a href=\"#in\"]]I[[/a]]\n+ Heading\nafter\n[[/a]]\n\nprobe",
+            "<a href=\"#lead\">L</a> <a href=\"#in\">I</a><h1 id=\"toc0\"><span>Heading</span></h1><p>after<br />\n</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ek23",
+            "[[a_ href=\"#lead\"]]L [[a href=\"#in\"]]I[[/a]]\n* item\nafter\n[[/a]]\n\nprobe",
+            "<p><a href=\"#lead\">L</a> <a href=\"#in\">I</a>* item<br />\nafter<br />\n</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ek25",
+            "[[a_ href=\"#lead\"]]L [[a href=\"#in\"]]I[[/a]]\n|| cell ||\nafter\n[[/a]]\n\nprobe",
+            "<p><a href=\"#lead\">L</a> <a href=\"#in\">I</a>|| cell ||<br />\nafter<br />\n</p><p>probe</p>",
+        ),
+        (
+            "refcorr368-ee26",
+            "[[a_ href=\"#a\"]]\nalpha [[a href=\"#b\"]]beta[[/a]] tail[[/a]]\n* item\n\nprobe",
+            "<p><a href=\"#a\">alpha</a> <a href=\"#b\">beta</a> tail</p><ul>\n<li>item</li>\n</ul><p>probe</p>",
+        ),
+        (
+            "refcorr368-ef01",
+            "[[a_ href=\"#outer\"]]\nx [[a href=\"#inner\"]]y[[/a]]\n[[/a]]\n\nprobe",
+            "<p><a href=\"#outer\">x</a> <a href=\"#inner\">y</a></p><p>probe</p>",
+        ),
+    ];
+    for (id, input, expected) in cases {
+        let mut source = input.to_owned();
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        assert_eq!(render(&source), expected, "{id}");
+    }
+}
+
+#[test]
+fn scored_anchor_without_an_inner_link_keeps_inline_div_text() {
+    let html =
+        render("[[div class=\"x\"]]\n[[a_ href=\"#u\"]]outer[[/a]]\n[[div]]y\n[[/div]]");
+    assert!(html.contains(r##"<a href="#u">outer</a>[[div]]y"##));
+}

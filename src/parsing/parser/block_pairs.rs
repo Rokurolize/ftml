@@ -2257,6 +2257,7 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut pos = alias_head.head_end;
         let mut closed_alias = false;
         let mut alias_depth = 1usize;
+        let mut deferred_anchor = false;
         let mut swallowed_div_in_alias: Option<(usize, usize)> = None;
         let mut in_alias_tag_tail: Option<usize> = None;
         while pos < end {
@@ -2317,6 +2318,8 @@ impl<'a, 't> Scanner<'a, 't> {
                             .any(|expected| nested.name.eq_ignore_ascii_case(expected))
                         {
                             alias_depth += 1;
+                            deferred_anchor |= alias_head.name.eq_ignore_ascii_case("a")
+                                && !nested.flag_score;
                         }
                         if in_alias_tag_tail.is_none()
                             && !nested.name.eq_ignore_ascii_case("a")
@@ -2489,7 +2492,14 @@ impl<'a, 't> Scanner<'a, 't> {
             match self.tokens[scan_post].token {
                 Token::LeftBlock => {
                     if let Some(tag) = self.read_head(scan_post, false) {
-                        if tag.name.eq_ignore_ascii_case("div") {
+                        if !deferred_anchor && tag.name.eq_ignore_ascii_case("div") {
+                            break;
+                        }
+                        if deferred_anchor
+                            && ["span", "code", "math"]
+                                .iter()
+                                .any(|name| tag.name.eq_ignore_ascii_case(name))
+                        {
                             break;
                         }
                         let mut after_rb = tag.head_end;
@@ -2513,6 +2523,17 @@ impl<'a, 't> Scanner<'a, 't> {
                     scan_post += 1;
                 }
                 Token::LeftBlockEnd => {
+                    if deferred_anchor
+                        && let Some(tag) = self.read_head(scan_post, true)
+                        && !tag.name.eq_ignore_ascii_case("div")
+                        && self
+                            .tokens
+                            .get(tag.head_end)
+                            .is_some_and(|t| t.token == Token::LineBreak)
+                    {
+                        post_alias_tag_tail = Some(tag.head_end + 1);
+                        break;
+                    }
                     if self
                         .read_kind_closer(scan_post, WikidotBlockKind::Div)
                         .is_some()

@@ -219,7 +219,14 @@ pub(super) fn maybe_push_wikidot_split_scored_anchor_list_break<'r, 't>(
     else {
         return;
     };
-    if wikidot_list_ends_with_split_scored_anchor_tail(trimmed_span)
+    if !matches!(
+        parser.current().token,
+        Token::Quote
+            | Token::LeftBlock
+            | Token::TripleDash
+            | Token::BulletItem
+            | Token::NumberedItem
+    ) && wikidot_list_ends_with_split_scored_anchor_tail(trimmed_span)
         && !source
             .get(cur_start..)
             .is_some_and(|rest| rest.starts_with("\n\n"))

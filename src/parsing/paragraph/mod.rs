@@ -881,7 +881,7 @@ where
                 // content at top level (live leaves the text bare with no
                 // break: cross `G`, closeout `E`, ul-post-e).
                 if parser.settings().layout.legacy()
-                    && close_condition_fn.is_none()
+                    && (close_condition_fn.is_none() || rule.name() == "block-footnote")
                     && parser.current().token == Token::LineBreak
                     && stack.current_empty()
                     && stack.wikidot_finished_ends_with_explicit_list()
@@ -1592,7 +1592,7 @@ where
             // no marker, so mark directly. Blank/end cases keep the break
             // element and its existing mark path.
             if parser.settings().layout.legacy()
-                && close_condition_fn.is_none()
+                && (close_condition_fn.is_none() || rule.name() == "block-footnote")
                 && ends_with_explicit_list
                 && parser.wikidot_next_line_has_content()
                 && list_follower_wrap.is_none()

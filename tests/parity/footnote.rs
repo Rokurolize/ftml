@@ -940,6 +940,42 @@ fn wikidot_footnote_scored_list_followers_fuse_last_segment() {
 }
 
 #[test]
+fn wikidot_footnote_list_trailing_line_stays_bare() {
+    // refcorr360 cr26 (live captures): a lone line right after an
+    // explicit list inside a footnote body stays bare, like the same
+    // shape at page level, even when the body opened with a
+    // blank-separated segment.
+    assert_eq!(
+        render(
+            "Intro[[footnote]]a\n\n[[ul]]\n[[li]]b\n\nc[[/li]]\n[[/ul]]\nnext[[/footnote]]\n\ntail"
+        ),
+        "<p>Intro<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. a\n<ul>\n<li>b\n<p>c</p>\n</li>\n</ul>\nnext</div></div>"
+    );
+    // refcorr360 cu09: a definition-list line after the list stays
+    // bare as well.
+    assert_eq!(
+        render(
+            "Text[[footnote]]n\n\n[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n: t : v[[/footnote]]\n\ntail"
+        ),
+        "<p>Text<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n\n<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\n: t : v</div></div>"
+    );
+    // refcorr360 cu15: a table line after the list stays bare too.
+    assert_eq!(
+        render(
+            "Text[[footnote]]n\n\n[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n||a||b||[[/footnote]]\n\ntail"
+        ),
+        "<p>Text<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n\n<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\n||a||b||</div></div>"
+    );
+    // A blank-separated segment after the bare line still wraps.
+    assert_eq!(
+        render(
+            "x[[footnote]]a\n\n[[ul]]\n[[li]]b[[/li]]\n[[/ul]]\nnext\n\nmore[[/footnote]]"
+        ),
+        "<p>x<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. a\n<ul>\n<li>b</li>\n</ul>\nnext\n\n<p>more</p></div></div>"
+    );
+}
+
+#[test]
 fn wikidot_footnote_list_block_followers_wrap_last_segment() {
     // refcorr360 cu07 (live captures): a native list line right after
     // the list close makes the unscored item's trailing segment loose.

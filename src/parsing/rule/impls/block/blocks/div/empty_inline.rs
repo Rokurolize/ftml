@@ -332,12 +332,15 @@ mod tests {
         assert!(wikidot_body_is_only_empty_raw_spans("\n@@\n@@ @@\n@@\n"));
         assert!(!wikidot_body_is_only_empty_raw_spans("@@@@"));
         assert!(wikidot_body_is_only_empty_raw_spans("@@@@ @@@@"));
+        assert!(wikidot_body_is_only_empty_raw_spans("@<>@ @@@@"));
         assert!(wikidot_body_is_only_empty_raw_spans("@< >@ @@\n@@"));
         assert!(wikidot_body_is_only_empty_raw_spans("@@@< >@@@"));
     }
 
     #[test]
     fn body_with_content_is_rejected() {
+        assert!(!wikidot_body_is_only_empty_raw_spans("@<x>@ @@@@"));
+        assert!(!wikidot_body_is_only_empty_raw_spans("@@a\nb@@"));
         assert!(!wikidot_body_is_only_empty_raw_spans("@@x@@"));
         assert!(!wikidot_body_is_only_empty_raw_spans("x @@@@"));
         assert!(!wikidot_body_is_only_empty_raw_spans("@@\n@@ tail"));

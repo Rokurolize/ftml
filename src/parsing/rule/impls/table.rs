@@ -4179,24 +4179,7 @@ fn try_consume_inner_with<'r, 't>(
                                             ));
                                         } else {
                                             if !suffix_empty {
-                                                let mut suffix = suffix;
-                                                let glued = suffix
-                                                    .iter()
-                                                    .position(|element| {
-                                                        !matches!(
-                                                            element,
-                                                            Element::Text(
-                                                                prefix
-                                                            ) if prefix
-                                                                .trim_matches([
-                                                                    ' ',
-                                                                    '\t',
-                                                                ])
-                                                                .is_empty()
-                                                        )
-                                                    })
-                                                    .unwrap_or(suffix.len());
-                                                interior.extend(suffix.drain(glued..));
+                                                interior.extend(suffix);
                                             }
                                             if interior.iter().any(element_is_row_suffix)
                                             {

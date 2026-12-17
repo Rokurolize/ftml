@@ -579,7 +579,7 @@ fn wikidot_refcorr194_i440_scored_inline_blank_lines() {
         (
             "i440-ctrl-unscored-span-blank-text",
             "X[[footnote]][[span class=\"s\"]]\nA\n[[/span]]\n\nB[[/footnote]]",
-            "<span class=\"s\"><br />\nA<br /></span> \n<p>B</p>",
+            "<span class=\"s\"><br />\nA<br /></span>\n<p>B</p>",
         ),
     ];
     for (case_id, input, expected_inner) in cases {

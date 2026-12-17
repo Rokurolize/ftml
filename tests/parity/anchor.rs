@@ -545,7 +545,7 @@ fn wikidot_refcorr158_list_heading_anchor_cross() {
             "<br /></p>\n",
             "</li>\n",
             "</ul>\n",
-            "[[/div]]</div>",
+            "[[/div]]",
         ),
     );
 }

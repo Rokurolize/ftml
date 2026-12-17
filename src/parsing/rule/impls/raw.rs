@@ -644,6 +644,10 @@ fn try_consume_fn<'r, 't>(
                             parser,
                             Cow::Owned(body.into_owned()),
                         ));
+                    } else if parser.settings().layout.legacy() {
+                        elements.push(Element::Partial(
+                            PartialElement::WikidotEmptyInlineOwner,
+                        ));
                     }
                     push_wikidot_angle_trailing_at(
                         parser,
@@ -1070,7 +1074,9 @@ fn try_consume_fn<'r, 't>(
                     && ending_token == Token::RightRaw
                     && slice.is_empty()
                 {
-                    return ok!(Elements::None);
+                    return ok!(Element::Partial(
+                        PartialElement::WikidotEmptyInlineOwner,
+                    ));
                 }
 
                 if !generated.is_empty() {
@@ -1597,7 +1603,12 @@ mod tests {
     #[test]
     fn wikidot_discards_empty_angle_raw() {
         with_raw_elements("@<>@", |result| {
-            assert_eq!(result.unwrap(), Elements::None);
+            assert_eq!(
+                result.unwrap(),
+                Elements::Single(Element::Partial(
+                    PartialElement::WikidotEmptyInlineOwner
+                ))
+            );
         });
     }
 

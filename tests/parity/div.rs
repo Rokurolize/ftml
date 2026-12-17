@@ -1829,11 +1829,14 @@ fn wikidot_deflist_backslash_unwraps_plain_div() {
 
 #[test]
 fn wikidot_unattributed_div_prunes_empty_raw_pair_paragraph() {
-    assert_eq!(render_wikidot("[[div]]\n@@@@ @@@@\n[[/div]]"), "");
+    assert_eq!(
+        render_wikidot("[[div]]\n@@@@ @@@@\n[[/div]]"),
+        "<div><p></p></div>"
+    );
     assert_eq!(render_wikidot("[[div_]]\n@@@@ @@@@\n[[/div]]"), "");
     assert_eq!(
         render_wikidot("[[div]]\n[[div]]\n@@@@ @@@@\n[[/div]]\n[[/div]]"),
-        ""
+        "<div><div><p></p></div></div>"
     );
     assert_eq!(
         render_wikidot("[[div class=\"x\"]]\n@@@@ @@@@\n[[/div]]"),
@@ -1843,4 +1846,99 @@ fn wikidot_unattributed_div_prunes_empty_raw_pair_paragraph() {
         render_wikidot("[[div]]\n@@@@\n@@@@\n[[/div]]"),
         "<div><p><br /></p></div>"
     );
+}
+
+#[test]
+fn wikidot_empty_inline_retention_marker_paths() {
+    for (source, expected) in [
+        (
+            "[[div]]\n[[span]][[span]][[/span]] [[size 110%]][[/size]][[/span]]\n[[/div]]",
+            "<div><p><span></span></p></div>",
+        ),
+        (
+            "[[div]]\n[[size large]][[span]][[/span]] [[span]][[/span]][[/size]]\n[[/div]]",
+            "<div><p><span style=\"font-size:large;\"></span></p></div>",
+        ),
+        (
+            "* [[span]][[span]][[/span]] [[size 110%]][[/size]][[/span]]",
+            "<ul>\n<li><span></span></li>\n</ul>",
+        ),
+        (
+            "+ [[span]][[/span]] [[size 110%]][[/size]]",
+            "<h1 id=\"toc0\"><span></span></h1>",
+        ),
+        (
+            "**[[span]][[/span]] [[size 110%]][[/size]]**",
+            "<p><strong></strong></p>",
+        ),
+        ("**[[span]][[/span]] x**", "<p><strong>x</strong></p>"),
+        (" [[span]][[/span]]x", "<p>x</p>"),
+        ("x [[span]][[/span]]", "<p>x</p>"),
+        ("x[[span]][[/span]]", "<p>x</p>"),
+        (
+            "x[[size 107%]][[size 107%]] [[/size]][[size 107%]] [[/size]][[/size]]y",
+            "<p>x <span style=\"font-size:107%;\"></span>y</p>",
+        ),
+        (
+            "x[[span]][[span]] [[/span]][[span]][[/span]][[/span]]y",
+            "<p>x y</p>",
+        ),
+        (
+            "x[[span]][[span]][[/span]] [[size 110%]][[/size]][[/span]]",
+            "<p>x<span> </span></p>",
+        ),
+        (
+            "x[[span]][[span]][[/span]] [[size 110%]][[/size]][[/span]]y",
+            "<p>x<span></span>y</p>",
+        ),
+        (
+            "x[[size 120%]][[span]][[/span]] [[span]][[/span]][[/size]]y",
+            "<p>x<span style=\"font-size:120%;\"></span>y</p>",
+        ),
+        ("@@<>@@", "<p>@@</p>"),
+        (" \u{00a0}[[span]][[/span]]x", "<p>&nbsp;x</p>"),
+        ("@<>@ [[span]][[/span]]x", "<p>x</p>"),
+        (
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\n[[span]]x\n\n[[div]]y[[/div]]",
+            "<table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[span]]x</p><p>[[div]]y[[/div]]</p>",
+        ),
+        (
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\n[[span]]x[[/span]]\n\n[[div]]y[[/div]]",
+            "<table>\n<tr>\n<td>a</td>\n</tr>\n</table><p><span>x</span></p><p>[[div]]y[[/div]]</p>",
+        ),
+        (
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]] [[span]]x[[div]]y[[/div]]",
+            "<table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[span]]x[[div]]y[[/div]]</p>",
+        ),
+        (
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\n[[size 120%]]x\n[[div]]y[[/div]]",
+            "<table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[size 120%]]x<br />\n[[div]]y[[/div]]</p>",
+        ),
+        (
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\n[[span]]x\n[[div]]y[[/div]]",
+            "<table>\n<tr>\n<td>a</td>\n</tr>\n</table><p>[[span]]x<br />\n[[div]]y[[/div]]</p>",
+        ),
+        (
+            "[[span]]\n||[[note]]\nx[[div]]\n[[/div]]y\n[[/note]]||\n[[/span]]",
+            "<span><br /></span><table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><span>x</span><span>y||<br /></span>",
+        ),
+        (
+            "[[span]]\n||[[note]]\na[[div]]\nx\n[[/div]]b\n[[/note]]||\n[[/span]]",
+            "<span><br /></span><table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><span>a</span><div><p><span>x</span></p></div><span>b||<br /></span>",
+        ),
+        ("[[span]][[/span]]x", "<p>x</p>"),
+        ("\n[[span]][[/span]]x", "<p>x</p>"),
+        ("* [[span]][[/span]] x", "<ul>\n<li>x</li>\n</ul>"),
+        (
+            "##red|[[span]][[/span]] x##",
+            "<p><span style=\"color: red\">x</span></p>",
+        ),
+        (
+            "[[a href=\"https://example.com\"]][[span]][[/span]] x[[/a]]",
+            "<p><a href=\"https://example.com\">x</a></p>",
+        ),
+        ("//[[span]][[/span]] x//", "<p><em>x</em></p>"),
+    ] {
+        assert_eq!(render_wikidot(source), expected, "{source:?}");
+    }
 }

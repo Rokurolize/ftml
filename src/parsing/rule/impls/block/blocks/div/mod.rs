@@ -25,9 +25,7 @@ mod list_crossing;
 mod tests;
 
 use self::empty_inline::{
-    try_parse_wikidot_nested_empty_inline_div,
-    wikidot_div_preserves_spaced_empty_inline_paragraph,
-    wikidot_div_swallowed_inline_closer_prefix, wikidot_is_control_only_empty_paragraph,
+    try_parse_wikidot_nested_empty_inline_div, wikidot_div_swallowed_inline_closer_prefix,
 };
 use self::list_crossing::{
     consume_wikidot_crossed_scored_div_unscored_list_tail,
@@ -3359,53 +3357,20 @@ where
         && row_suffix.is_empty()
         && let Some(raw_body) =
             parser.full_text().inner().get(body_start_byte..closer_byte)
+        && let Some(prefix) = wikidot_div_swallowed_inline_closer_prefix(raw_body)
     {
-        if let Some(prefix) = wikidot_div_swallowed_inline_closer_prefix(raw_body) {
-            let shell = WikidotBlockShell::Div {
-                head: opener_start,
-                attributes,
-                scored: true,
-                outer_close_eof: false,
-            };
-            let mut output = Vec::with_capacity(2);
-            output.push(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
-            if !prefix.is_empty() {
-                output.push(Element::Text(Cow::Owned(prefix.to_string())));
-            }
-            return ok!(false; output, errors);
+        let shell = WikidotBlockShell::Div {
+            head: opener_start,
+            attributes,
+            scored: true,
+            outer_close_eof: false,
+        };
+        let mut output = Vec::with_capacity(2);
+        output.push(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
+        if !prefix.is_empty() {
+            output.push(Element::Text(Cow::Owned(prefix.to_string())));
         }
-        if attributes.get().is_empty()
-            && elements.iter().all(wikidot_element_has_no_visible_output)
-            && wikidot_div_preserves_spaced_empty_inline_paragraph(raw_body)
-        {
-            let mut p_attrs = AttributeMap::new();
-            p_attrs.insert(
-                crate::tree::WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER,
-                Cow::Borrowed(""),
-            );
-            elements = vec![Element::Container(Container::new(
-                ContainerType::Paragraph,
-                Vec::new(),
-                p_attrs,
-            ))];
-        }
-    }
-    if parser.settings().layout.legacy()
-        && !fused_close
-        && hoisted.is_none()
-        && row_suffix.is_empty()
-        && attributes.get().is_empty()
-        && !elements.is_empty()
-        && elements.iter().all(wikidot_is_control_only_empty_paragraph)
-        && parser
-            .full_text()
-            .inner()
-            .get(body_start_byte..closer_byte)
-            .is_some_and(|raw_body| {
-                !wikidot_div_preserves_spaced_empty_inline_paragraph(raw_body)
-            })
-    {
-        elements.clear();
+        return ok!(false; output, errors);
     }
     if parser.settings().layout.legacy()
         && !flag_score

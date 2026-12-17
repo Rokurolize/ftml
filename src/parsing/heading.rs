@@ -34,6 +34,10 @@ fn heading_elements_are_empty(elements: &[Element<'_>]) -> bool {
             .all(|character| character.is_ascii_whitespace()),
         Element::Container(container) => {
             !has_tidy_anchor_attribute(container.attributes())
+                && !container
+                    .attributes()
+                    .get()
+                    .contains_key("data-ftml-retain-control-format")
                 && heading_elements_are_empty(container.elements())
         }
         Element::LineBreak => true,

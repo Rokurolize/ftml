@@ -20,9 +20,7 @@
 
 use super::{BLOCK_DIV, wikidot_div_body_end_ahead, wikidot_div_head_attributes};
 use crate::parsing::rule::impls::block::Arguments;
-use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
 use crate::parsing::wikidot_scan::SourceCursor;
-use crate::parsing::wikidot_visibility::wikidot_element_has_no_visible_output;
 use crate::parsing::{Parser, Token};
 use crate::tree::{Container, ContainerType, Element};
 
@@ -66,94 +64,6 @@ where
         Vec::new(),
         attributes,
     )))
-}
-
-fn wikidot_parse_standalone_empty_inline_at(line: &str, pos: usize) -> Option<usize> {
-    let rest = line.get(pos..)?;
-    let cursor = SourceCursor::new(line, pos)?;
-    if cursor.starts_with_ci("@<>@") {
-        return Some(pos + 4);
-    }
-    let (tag, close_tag) = if cursor.starts_with_ci("[[span")
-        && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t' | b'_'))
-    {
-        ("span", "[[/span]]")
-    } else if cursor.starts_with_ci("[[size")
-        && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t'))
-    {
-        ("size", "[[/size]]")
-    } else {
-        return None;
-    };
-    let _ = tag;
-    let open_end = rest.find("]]")? + 2;
-    let after_open = rest.get(open_end..)?;
-    let close_rel = find_ascii_case_insensitive(after_open, close_tag)?;
-    if !after_open[..close_rel]
-        .bytes()
-        .all(|b| matches!(b, b' ' | b'\t'))
-    {
-        return None;
-    }
-    Some(pos + open_end + close_rel + close_tag.len())
-}
-
-fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
-    let mut cursor = SourceCursor::from_start(line);
-    cursor.skip_inline_ws();
-    if cursor.is_eof() {
-        return false;
-    }
-    let mut count = 0usize;
-    let mut saw_space_between = false;
-    while !cursor.is_eof() {
-        let Some(next) = wikidot_parse_standalone_empty_inline_at(line, cursor.pos())
-        else {
-            return false;
-        };
-        count += 1;
-        let Some(mut next_cursor) = SourceCursor::new(line, next) else {
-            return false;
-        };
-        if next_cursor.skip_inline_ws() > 0 && !next_cursor.is_eof() {
-            saw_space_between = true;
-        }
-        cursor = next_cursor;
-    }
-    count >= 2 && saw_space_between
-}
-
-pub(super) fn wikidot_div_preserves_spaced_empty_inline_paragraph(
-    raw_body: &str,
-) -> bool {
-    let mut saw_any_non_blank = false;
-    for raw_line in raw_body.lines() {
-        let line = raw_line.trim_end_matches('\r');
-        if line.bytes().all(|b| matches!(b, b' ' | b'\t')) {
-            continue;
-        }
-        saw_any_non_blank = true;
-        if !wikidot_line_has_spaced_empty_inlines(line) {
-            return false;
-        }
-    }
-    saw_any_non_blank
-}
-
-pub(super) fn wikidot_is_control_only_empty_paragraph(element: &Element<'_>) -> bool {
-    let Element::Container(container) = element else {
-        return false;
-    };
-    if container.ctype() != ContainerType::Paragraph {
-        return false;
-    }
-    let attrs = container.attributes().get();
-    attrs.len() == 1
-        && attrs.contains_key(crate::tree::WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER)
-        && container
-            .elements()
-            .iter()
-            .all(wikidot_element_has_no_visible_output)
 }
 
 pub(super) fn wikidot_div_swallowed_inline_closer_prefix(raw_body: &str) -> Option<&str> {

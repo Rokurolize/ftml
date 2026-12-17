@@ -1587,6 +1587,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     mut bibliographies: Option<&mut BibliographyList<'t>>,
     row_suffix: bool,
 ) -> Vec<bool> {
+    prepare_legacy_empty_inline_controls(elements);
     merge_wikidot_crossed_html_paragraphs(elements);
     flatten_crossing_inline_containers(elements);
     if scan_tree_features(elements) & TREE_FEAT_ANCHOR_OPEN != 0 {
@@ -1635,6 +1636,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     }
     drop_empty_inline_scopes(elements);
     drop_vanished_paragraphs(elements);
+    finalize_legacy_empty_definition_terms(elements);
     wrap_post_module_span_size_runs(elements);
     if features & TREE_FEAT_EXPLICIT_LIST != 0 {
         split_lists_out_of_paragraphs(elements);
@@ -1703,6 +1705,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
     elements: &mut Vec<Element<'t>>,
     row_suffix: bool,
 ) {
+    prepare_legacy_empty_inline_controls(elements);
     flatten_crossing_inline_containers(elements);
     collapse_empty_anchor_multiplicity(elements);
     flatten_anchor_crossing_inline_containers(elements);
@@ -1740,6 +1743,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
     eject_segment_trailing_space(elements);
     drop_empty_inline_scopes(elements);
     drop_vanished_paragraphs(elements);
+    finalize_legacy_empty_definition_terms(elements);
     splice_wikidot_foster(elements);
     rewrite_block_chunk_prefix(elements, BlockChunkCtx::Block);
 }
@@ -3522,6 +3526,17 @@ fn lower_root_paragraph_element<'t>(
             PartialElement::InlineSpanClose(_) | PartialElement::InlineSizeClose(_)
         ))
     );
+    let row_suffix_close_paragraph = matches!(
+        container.elements().first(),
+        Some(Element::Text(text)) if text.as_ref() == "||"
+    ) && container.elements().iter().any(|element| {
+        matches!(
+            element,
+            Element::Partial(
+                PartialElement::InlineSpanClose(_) | PartialElement::InlineSizeClose(_)
+            )
+        )
+    });
     let tail_break = matches!(span_tail, Some(SpanListCloseTail::Break))
         && (close_only_paragraph || close_led_paragraph);
     let tail_bare =
@@ -3580,6 +3595,7 @@ fn lower_root_paragraph_element<'t>(
                     container.ctype(),
                     ContainerType::Header(_)
                         | ContainerType::Blockquote
+                        | ContainerType::Div
                         | ContainerType::Align(_)
                         | ContainerType::Note
                 )
@@ -3621,6 +3637,7 @@ fn lower_root_paragraph_element<'t>(
         && !tail_bare
         && !tail_fold
         && !blank_tail_split
+        && !row_suffix_close_paragraph
         && (!previous_is_own_chunk_block || tail_break)
         && !state.output.is_empty()
         && state.paragraph_group.is_none()
@@ -3844,7 +3861,8 @@ fn lower_root_paragraph_element<'t>(
         );
     let group = state.paragraph_group.get_or_insert_with(|| ParagraphGroup {
         wrapped: is_centered_paragraph
-            || (!scored_anchor_empty_before_div
+            || (!row_suffix_close_paragraph
+                && !scored_anchor_empty_before_div
                 && !state.bare_scored_span_close_after_list
                 && !scored_anchor_before_footnote_block
                 && !scored_close_anchor_before_bibliography
@@ -5239,6 +5257,14 @@ fn flush_root_pending<'t>(
                     && active.anchor_position().is_some();
             let wraps = sequence_has_content(&sequence)
                 && !bare_anchor_after_table_before_deflist
+                && !matches!(
+                    next,
+                    Some(Element::Container(container))
+                        if matches!(
+                            container.ctype(),
+                            ContainerType::Div | ContainerType::Note
+                        )
+                )
                 && !(at_explicit_list && pending_is_marker_run && !crossed_head_warrants);
             if wraps {
                 sequence = vec![Element::Container(Container::new(
@@ -8880,9 +8906,14 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
             container
                 .attributes_mut()
                 .remove(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER);
+            if container.ctype() != ContainerType::HeadingLabel {
+                container
+                    .attributes_mut()
+                    .remove("data-ftml-retain-control-format");
+            }
             container
                 .attributes_mut()
-                .remove("data-ftml-retain-control-format");
+                .remove("data-ftml-retain-empty-space");
         } else if let Element::Color { attributes, .. } = element {
             attributes.remove(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER);
         }
@@ -9000,6 +9031,10 @@ fn strip_scope_trailing_space(element: &mut Element<'_>) -> bool {
                 .attributes()
                 .get()
                 .contains_key(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER)
+                || container
+                    .attributes()
+                    .get()
+                    .contains_key("data-ftml-retain-empty-space")
             {
                 return false;
             }
@@ -9835,6 +9870,10 @@ fn trim_trailing_space(elements: &mut Vec<Element<'_>>) {
                 .contains_key(WIKIDOT_WS_MONO_VANISH_MARKER);
         trim_trailing_space(container.elements_mut());
         if container.elements().is_empty()
+            && !container
+                .attributes()
+                .get()
+                .contains_key("data-ftml-retain-control-format")
             && !(container.ctype() == ContainerType::Span
                 && (container.attributes().get().contains_key("id")
                     || container
@@ -11746,7 +11785,6 @@ struct WikidotFrameAssembly<'t> {
     forced_collapsible_closes: BTreeSet<usize>,
     omit_close_heads: BTreeSet<usize>,
     swallow_next_orphan_break: bool,
-    orphan_scored_div_space: bool,
     config: FrameAssemblyConfig,
 }
 
@@ -11763,7 +11801,6 @@ impl<'t> WikidotFrameAssembly<'t> {
             forced_collapsible_closes: BTreeSet::new(),
             omit_close_heads: BTreeSet::new(),
             swallow_next_orphan_break: false,
-            orphan_scored_div_space: false,
             config: FrameAssemblyConfig {
                 at_root,
                 row_suffix,
@@ -11787,12 +11824,6 @@ impl<'t> WikidotFrameAssembly<'t> {
             self.swallow_next_orphan_break = false;
             if matches!(element, Element::LineBreak) {
                 return;
-            }
-        }
-        if self.orphan_scored_div_space {
-            self.orphan_scored_div_space = false;
-            if matches!(&element, Element::Text(text) if text.starts_with("||")) {
-                self.top().push(Element::Text(Cow::Borrowed(" ")));
             }
         }
         match element {
@@ -12119,14 +12150,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                 let mut keep_break = keep_trailing_break;
                 if scored {
                     keep_break |= self.unwrap_paragraph_before_close(trailing_raw);
-                    if self.stack.is_empty()
-                        && matches!(
-                            self.top().last(),
-                            Some(Element::Text(text)) if !text.ends_with([' ', '\t', '\n'])
-                        )
-                    {
-                        self.orphan_scored_div_space = true;
-                    }
                 } else {
                     self.strip_paragraph_before_close(trailing_raw);
                 }
@@ -12548,7 +12571,12 @@ impl<'t> WikidotFrameAssembly<'t> {
             if self.config.at_root && frame.outer_close_eof {
                 fix_outer_close_eof_breaks(&mut frame.children, false);
             }
+            let all_enclosing_outer_close_eof =
+                self.stack.iter().all(|ancestor| ancestor.outer_close_eof);
             let omit_close = (self.config.at_root && !frame.outer_close_eof)
+                || (self.config.at_root
+                    && frame.outer_close_eof
+                    && all_enclosing_outer_close_eof)
                 || self.omit_close_heads.contains(&frame.head);
             Self::wrap_note_frame_children(&frame.attributes, &mut frame.children);
             let suffix = self.take_row_suffix(&mut frame);

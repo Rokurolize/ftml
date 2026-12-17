@@ -2208,7 +2208,7 @@ impl<'t> ParagraphStack<'t> {
                 && matches!(element, Element::Text(ref text) if text == " ")
                 && !mid_line_format_container
                 && (chunk_leading_line_start
-                    || self.current.iter().all(|element| {
+                    || (self.current.iter().all(|element| {
                         matches!(
                             element,
                             Element::Delayed(delayed) if delayed.is_suppression_seam()
@@ -2217,7 +2217,12 @@ impl<'t> ParagraphStack<'t> {
                             Element::Image(image)
                                 if matches!(image.source, crate::tree::ImageSource::FirstAttachment)
                         )
-                    })
+                    }) && !matches!(
+                        self.finished.last(),
+                        Some(Element::Partial(PartialElement::WikidotBlockClose(
+                            WikidotBlockCloseKind::Div { scored: true, .. }
+                        )))
+                    ))
                     || self
                         .current
                         .iter()

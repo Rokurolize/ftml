@@ -432,7 +432,6 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
     }
 
     if parser.settings().layout.legacy() {
-        restore_wikidot_footnote_continuation_break(&mut elements);
         bare_wikidot_footnote_spent_quote_tail(&mut elements);
         merge_wikidot_footnote_literal_div_tail(&mut elements);
         repair_wikidot_footnote_bibliography_marker_line(parser, &mut elements);
@@ -1295,24 +1294,6 @@ fn wikidot_footnote_first_body_line(source: &str, opener_start: usize) -> Option
         .or_else(|| rest.strip_prefix("\r\n"))?;
     let end = rest.find('\n').unwrap_or(rest.len());
     Some(rest[..end].trim_end_matches('\r'))
-}
-
-fn restore_wikidot_footnote_continuation_break(elements: &mut Vec<Element<'_>>) {
-    for index in 1..elements.len().saturating_sub(3) {
-        let matches_shape = matches!(
-            &elements[index..index + 4],
-            [
-                Element::Text(first),
-                Element::Text(second),
-                Element::Text(space),
-                Element::Collapsible { .. },
-            ] if first.as_ref() == ":" && second.as_ref() == ":" && space.as_ref() == " "
-        );
-        if matches_shape {
-            elements.insert(index, Element::LineBreak);
-            return;
-        }
-    }
 }
 
 fn wikidot_footnote_in_bibliography(source: &str, opener_start: usize) -> bool {

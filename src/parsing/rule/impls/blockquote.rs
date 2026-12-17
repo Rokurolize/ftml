@@ -4027,6 +4027,13 @@ fn row_has_residual_div(row: &NativeQuoteRow<'_>) -> bool {
             element,
             Element::Container(container)
                 if container.ctype() == ContainerType::Div
+        ) || matches!(
+            element,
+            Element::Partial(PartialElement::WikidotBlockOpen(
+                WikidotBlockShell::Div { .. }
+            )) | Element::Partial(PartialElement::WikidotBlockClose(
+                crate::tree::WikidotBlockCloseKind::Div { .. }
+            ))
         )
     }) {
         Some(position) if position > 0 => {
@@ -4035,7 +4042,9 @@ fn row_has_residual_div(row: &NativeQuoteRow<'_>) -> bool {
                 .all(|element| matches!(element, Element::Text(_)))
                 && row.elements[..position]
                     .iter()
-                    .any(|element| quote_residue_text(element, false))
+                    .any(|element| {
+                        matches!(element, Element::Text(text) if !text.trim().is_empty())
+                    })
         }
         _ => false,
     }

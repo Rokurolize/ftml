@@ -325,7 +325,9 @@ fn wikidot_footnote_block(element: &Element) -> bool {
         | Element::List { .. }
         | Element::Table(_)
         | Element::TabView(_)
-        | Element::BibliographyBlock { .. } => true,
+        | Element::BibliographyBlock { .. }
+        | Element::Collapsible(_)
+        | Element::WikidotBlockFrame(_) => true,
         Element::Container(container) => matches!(
             container.ctype(),
             ContainerType::Div
@@ -386,6 +388,20 @@ fn render_wikidot_footnote_tier(
                         run.push_str(text);
                     }
                     index += 1;
+                }
+                let next_breaks = index < contents.len()
+                    && tiers[index] == tier
+                    && (wikidot_footnote_block(&contents[index])
+                        || matches!(
+                            &contents[index],
+                            Element::Container(container)
+                                if container.ctype() == ContainerType::Paragraph
+                        ));
+                if next_breaks {
+                    let trimmed = run.trim_end_matches([' ', '\t']);
+                    if trimmed.len() != run.len() {
+                        run.truncate(trimmed.len());
+                    }
                 }
                 if prev_is_block {
                     if let Some(rest) = run.strip_prefix('\n') {

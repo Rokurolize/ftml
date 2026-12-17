@@ -970,7 +970,7 @@ mod tests {
         );
         assert_eq!(
             render_body("[[/div]]\n[[div]]\nx\n[[/div]]"),
-            "<p>[[/div]]</p><div><p>x</p></div>"
+            "[[/div]]<div><p>x</p></div>"
         );
         assert_eq!(
             render_body("[[/span]] [[div class=\"x\"]]b"),

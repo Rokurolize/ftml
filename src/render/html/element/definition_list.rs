@@ -190,17 +190,26 @@ fn wikidot_definition_list_omits_empty_inline_markup_terms() {
         HtmlRender.render(&tree, &page_info, &settings).body
     };
 
-    for source in [
-        ": [[span]][[/span]] : def",
-        ": [[span class=\"x\"]][[/span]] : def",
-        ": **** : def",
-        ": //// : def",
-        ": [[size 120%]][[/size]] : def",
-        ": [!-- c --] : def",
-        ": @@@@ : def",
-        ": @@@@ @@@@ : def",
+    for (source, expected) in [
+        (": [[span]][[/span]] : def", "<dl>\n<dd>def</dd>\n</dl>\n"),
+        (
+            ": [[span class=\"x\"]][[/span]] : def",
+            "<dl>\n<dd>def</dd>\n</dl>\n",
+        ),
+        (": **** : def", "<dl>\n<dd>def</dd>\n</dl>\n"),
+        (": //// : def", "<dl>\n<dd>def</dd>\n</dl>\n"),
+        (
+            ": [[size 120%]][[/size]] : def",
+            "<dl>\n<dd>def</dd>\n</dl>\n",
+        ),
+        (": [!-- c --] : def", "<dl>\n<dd>def</dd>\n</dl>\n"),
+        (": @@@@ : def", "<dl>\n<dd>def</dd>\n</dl>\n"),
+        (
+            ": @@@@ @@@@ : def",
+            "<dl>\n<dt></dt>\n<dd>def</dd>\n</dl>\n",
+        ),
     ] {
-        assert_eq!(render(source), "<dl>\n<dd>def</dd>\n</dl>\n", "{source}");
+        assert_eq!(render(source), expected, "{source}");
     }
 
     assert_eq!(

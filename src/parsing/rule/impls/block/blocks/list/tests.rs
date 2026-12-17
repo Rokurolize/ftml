@@ -103,3 +103,35 @@ fn crossed_justify_block_does_not_leak_into_later_list() {
         "<div style=\"text-align: justify;\"><ol>\n<li>a\n<p>[[==]]inner</p>\n</li>\n</ol></div><p>b [[/==]]</p><ol>\n<li>cd</li>\n</ol><br />\n",
     );
 }
+
+#[test]
+fn trailing_blank_scan_covers_crlf_and_scored_open_shapes() {
+    assert!(wikidot_li_has_trailing_blank_line_content(
+        "[[/ul]]\n\n\r",
+        false
+    ));
+    assert!(wikidot_trailing_blank_scan_across_list_tags(
+        "[[li]]x\r\n\r\ny",
+        false
+    ));
+    assert!(wikidot_trailing_blank_scan_across_list_tags(
+        "\r\n[[li]]x\n\ny",
+        false
+    ));
+    assert!(wikidot_trailing_blank_scan_across_list_tags(
+        "[[ul_]][[li]]x\n\ny",
+        false
+    ));
+    assert!(wikidot_trailing_blank_scan_across_list_tags(
+        "[[ol_]][[li]]x\n\ny",
+        false
+    ));
+    assert!(!wikidot_trailing_blank_scan_across_list_tags(
+        "[[li]]x[[/li]][[/ul]]\n\n|| a ||",
+        false
+    ));
+    assert!(!wikidot_trailing_blank_scan_across_list_tags(
+        "plain text\n\nmore",
+        false
+    ));
+}

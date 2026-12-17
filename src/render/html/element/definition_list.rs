@@ -45,6 +45,17 @@ fn wikidot_term_element_renders_empty(element: &Element) -> bool {
     }
 }
 
+fn wikidot_term_source_has_raw_pair(key_string: &str) -> bool {
+    // Only the space and tab separators are live-backed (REFCORR351
+    // q01); other whitespace between the raws keeps the omission
+    // pinned by test/definition-list/empty-raw-whitespace-term.
+    key_string
+        .split([' ', '\t'])
+        .filter(|token| matches!(*token, "@@@@" | "@<>@"))
+        .count()
+        >= 2
+}
+
 fn wikidot_term_renders_empty(elements: &[Element]) -> bool {
     elements.iter().all(wikidot_term_element_renders_empty)
 }
@@ -79,13 +90,19 @@ pub fn render_definition_list(ctx: &mut HtmlContext, items: &[DefinitionListItem
             ctx.push_raw('\n');
         }
         for DefinitionListItem {
+            key_string,
             key_elements,
             value_elements,
-            ..
         } in items
         {
             let render_term = if ctx.layout().legacy() {
+                // REFCORR351 q01: a term whose source held a raw pair
+                // renders empty but still allocates its <dt></dt> on
+                // live Wikidot. A single empty inline (an empty span)
+                // allocates nothing and the tag is omitted, as pinned
+                // by wikidot_definition_list_omits_empty_inline_markup_terms.
                 !wikidot_term_renders_empty(key_elements)
+                    || wikidot_term_source_has_raw_pair(key_string)
             } else {
                 !key_elements.is_empty()
             };
@@ -128,6 +145,30 @@ fn wikidot_definition_list_omits_an_empty_term_tag() {
         HtmlRender.render(&tree, &page_info, &settings).body,
         "<dl>\n<dd>Value</dd>\n</dl>\n",
     );
+}
+
+#[test]
+fn wikidot_definition_list_keeps_dt_for_placeholder_only_term() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+    for source in [": @@@@ @@@@ : v", ": @@@@\t@@@@ : v"] {
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(
+            HtmlRender.render(&tree, &page_info, &settings).body,
+            "<dl>\n<dt></dt>\n<dd>v</dd>\n</dl>\n",
+            "source {source:?}",
+        );
+    }
 }
 
 #[test]
@@ -198,7 +239,10 @@ fn wikidot_definition_list_omits_empty_inline_markup_terms() {
         ": [[size 120%]][[/size]] : def",
         ": [!-- c --] : def",
         ": @@@@ : def",
-        ": @@@@ @@@@ : def",
+        // The raw-pair source ": @@@@ @@@@ : def" used to sit in this
+        // list, but the REFCORR351 q01 live capture shows it allocating
+        // an empty <dt></dt>; it is pinned by
+        // wikidot_definition_list_keeps_dt_for_placeholder_only_term.
     ] {
         assert_eq!(render(source), "<dl>\n<dd>def</dd>\n</dl>\n", "{source}");
     }

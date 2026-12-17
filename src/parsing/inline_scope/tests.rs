@@ -197,3 +197,78 @@ fn is_break_only_span_matches_shallow_non_empty_break_spans_only() {
         Element::LineBreak
     ])])));
 }
+
+fn discarded_boundary() -> Element<'static> {
+    Element::Delayed(crate::delayed::DelayedElement::discarded_control_boundary())
+}
+
+fn span_open() -> Element<'static> {
+    Element::Partial(PartialElement::InlineSpanOpen(
+        AttributeMap::new(),
+        cow!("[[span]]"),
+        false,
+    ))
+}
+
+fn span_close() -> Element<'static> {
+    Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]")))
+}
+
+#[test]
+fn spaced_allocation_scan_skips_discarded_control_boundaries() {
+    // Discarded control boundaries may sit before the units, between a
+    // pair's open and its internal space, and between the space and the
+    // close; the scan skips all of them.
+    let elements = vec![
+        discarded_boundary(),
+        span_open(),
+        discarded_boundary(),
+        text!(" "),
+        discarded_boundary(),
+        span_close(),
+        text!(" "),
+        Element::Partial(PartialElement::InlineSizeOpen(cow!("110%"), cow!(""), None)),
+        Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+    ];
+    assert!(sequence_is_spaced_empty_inline_allocation(&elements));
+}
+
+#[test]
+fn strip_after_leading_vanished_units_keeps_trailing_separator() {
+    // Units and a separator with nothing after them: nothing to strip
+    // the separator for, so the sequence is left alone.
+    let mut elements = vec![span_open(), span_close(), text!(" ")];
+    strip_space_after_leading_vanished_units(&mut elements);
+    assert_eq!(elements.len(), 3);
+}
+
+#[test]
+fn strip_after_vanished_units_in_anchors_removes_separator() {
+    let mut elements = vec![
+        Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+        span_open(),
+        span_close(),
+        text!(" "),
+        text!("x"),
+        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]"))),
+    ];
+    strip_space_after_vanished_units_in_anchors(&mut elements);
+    assert_eq!(elements.len(), 5);
+    assert_eq!(elements[3], text!("x"));
+}
+
+#[test]
+fn hoist_inside_scope_uses_first_element_separator_run() {
+    let mut elements = vec![Element::Container(Container::new(
+        ContainerType::Bold,
+        vec![text!(" "), text!("x")],
+        AttributeMap::new(),
+    ))];
+    hoist_closed_container_leading_spaces(&mut elements, false);
+    assert_eq!(elements.len(), 2);
+    assert_eq!(elements[0], text!(" "));
+    let Element::Container(container) = &elements[1] else {
+        panic!("container was not preserved: {elements:#?}");
+    };
+    assert_eq!(container.elements(), &[text!("x")]);
+}

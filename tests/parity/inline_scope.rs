@@ -2390,3 +2390,46 @@ fn wikidot_heading_deflist_crossed_inline_and_clear_float_trailing_space() {
         "<ul>\n<li>li1 <a href=\"#a1\"></a><hr></li>\n</ul><div style=\"clear:both; height: 0px; font-size: 1px\"></div>: t1 : d1<div style=\"clear:left; height: 0px; font-size: 1px\"></div><hr>",
     );
 }
+
+#[test]
+fn wikidot_refcorr351_spaced_empty_inline_families() {
+    // REFCORR351 (live captures): list items, divs, format containers,
+    // and headings whose bodies are spaced empty-inline allocations
+    // keep the allocation in live; a separator after a vanished empty
+    // owner at the start of a body is dropped when text follows.
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "refcorr351-h09",
+            "> [[span]][[/span]] [[size 110%]][[/size]]\n\n----\n\n* [[span]][[/span]] [[size 110%]][[/size]]\n\n----\n\n: term : [[span]][[/span]] [[size 110%]][[/size]]\n\n----\n\n|| [[span]][[/span]] [[size 110%]][[/size]] ||\n\n----\n\n[[=]]\n[[span]][[/span]] [[size 110%]][[/size]]\n[[/=]]",
+            "<blockquote><p></p></blockquote><hr><ul>\n<li></li>\n</ul><hr><dl>\n<dt>term</dt>\n<dd></dd>\n</dl>\n<hr><table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table><hr><div style=\"text-align: center;\"><p></p></div>",
+        ),
+        (
+            "refcorr351-i05",
+            "* [[span]][[/span]] [[span]][[/span]]\n\n----\n\n# [[span]] [[/span]] [[span]] [[/span]]\n\n----\n\n* @@@@ @@@@\n\n----\n\n* [[size 110%]][[/size]] [[span class=\"v\"]][[/span]]\n\n----\n\n* @@@@ x [[span]][[/span]]",
+            "<ul>\n<li></li>\n</ul><hr><ol>\n<li></li>\n</ol><hr><ul>\n<li></li>\n</ul><hr><ul>\n<li></li>\n</ul><hr><ul>\n<li>x</li>\n</ul>",
+        ),
+        (
+            "refcorr351-i09",
+            "[[note]]\n@@@@ @@@@\n[[/note]]\n\n----\n\n[[ul]]\n[[li]][[span]][[/span]] [[size 110%]][[/size]][[/li]]\n[[/ul]]\n\n----\n\n[[div_]]\n[[span]][[/span]] [[span]][[/span]]\n[[/div]]",
+            "<div class=\"wiki-note\"><p></p></div><hr><ul>\n<li></li>\n</ul><hr><div> </div>",
+        ),
+        (
+            "refcorr351-i10",
+            "+ [[span]][[/span]] [[size 110%]][[/size]]\n\n----\n\n++ [[span class=\"v\"]][[/span]] @@@@\n\n----\n\n> @@@@ @@@@\n\n----\n\n> [[span]][[/span]] [[span]][[/span]]\n> next",
+            "<h1 id=\"toc0\"><span> </span></h1><hr><h2 id=\"toc1\"><span> </span></h2><hr><blockquote><p></p></blockquote><hr><blockquote><p><br />\nnext</p></blockquote>",
+        ),
+        (
+            "refcorr351-l11",
+            "[[div_]]\n**[[span]][[/span]] [[size 107%]][[/size]]**\n[[/div]]\n\n----\n\n[[div]]\n + @@@@ [[span class=\"blue\"]][[/span]]\n[[/div]]\n\n----\n\n+* @<>@ @@@@\n++ [[span class=\"blue\"]][[/span]] [[size 107%]][[/size]]\n\n----\n\n[[$ q $]]",
+            "<div><strong></strong></div><hr><div><p>+</p></div><hr><h1><span> </span></h1><h2 id=\"toc0\"><span> </span></h2><hr><p><span class=\"math-inline\">$q$</span></p>",
+        ),
+        (
+            "refcorr351-k04",
+            "**[[span]][[/span]] x**\n\n----\n\n__[[size 110%]][[/size]] x__\n\n----\n\n//@@@@ x//\n\n----\n\n##red|[[span]][[/span]] x##\n\n----\n\n[[a href=\"#p\"]][[span]][[/span]] x[[/a]]",
+            "<p><strong>x</strong></p><hr><p><span style=\"text-decoration: underline;\">x</span></p><hr><p><em>x</em></p><hr><p><span style=\"color: red\">x</span></p><hr><p><a href=\"#p\">x</a></p>",
+        ),
+    ];
+    for (id, source, expected) in cases {
+        assert_eq!(&render_wikidot(source), expected, "{id}");
+    }
+}

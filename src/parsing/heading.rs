@@ -1,7 +1,7 @@
 use crate::parsing::inline_scope::visit_children_mut;
 use crate::tree::{
     AttributeMap, ContainerType, Element, WIKIDOT_HEADING_BARRIER_MARKER,
-    WIKIDOT_HEADING_REOPEN_MARKER,
+    WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
 };
 
 pub(crate) fn normalize_wikidot_headings<'t>(elements: &mut Vec<Element<'t>>) {
@@ -18,6 +18,7 @@ pub(crate) fn normalize_wikidot_headings<'t>(elements: &mut Vec<Element<'t>>) {
                 .attributes()
                 .get()
                 .contains_key(WIKIDOT_HEADING_BARRIER_MARKER)
+            && !heading_is_spaced_allocation_remnant(container)
             && heading_elements_are_empty(container.elements())
         {
             return false;
@@ -25,6 +26,25 @@ pub(crate) fn normalize_wikidot_headings<'t>(elements: &mut Vec<Element<'t>>) {
         visit_children_mut(element, &mut normalize_wikidot_headings);
         true
     });
+}
+
+/// A no-TOC heading whose body was a spaced empty-inline allocation
+/// (REFCORR351 l11: `+* @<>@ @@@@`) keeps the allocation's separator as
+/// its sole element after the units vanish; live keeps the heading with
+/// an empty span inside, so the heading is not empty. Headings the
+/// heading rule itself emptied carry the emptied marker and have no
+/// elements, so they still read as empty.
+fn heading_is_spaced_allocation_remnant(container: &crate::tree::Container<'_>) -> bool {
+    !container
+        .attributes()
+        .get()
+        .contains_key(WIKIDOT_HEADING_EMPTIED_MARKER)
+        && matches!(
+            container.elements(),
+            [Element::Text(text)]
+                if !text.is_empty()
+                    && text.bytes().all(|b| matches!(b, b' ' | b'\t'))
+        )
 }
 
 fn heading_elements_are_empty(elements: &[Element<'_>]) -> bool {

@@ -1121,6 +1121,8 @@ where
             let ends_with_anchor_element =
                 matches!(elements.as_ref().last(), Some(Element::Anchor { .. }));
             let ends_with_explicit_list = elements_end_with_explicit_list(&elements);
+            let ends_with_explicit_list_break =
+                elements_end_with_explicit_list_break(&elements);
             let post_list_blank_break = elements_start_with_header_container(&elements)
                 && elements_end_with_explicit_list_break(&elements)
                 && !matches!(
@@ -1519,12 +1521,14 @@ where
                 stack.mark_next_unwrapped_after_block();
             }
             if scored_explicit_list_opener
-                && !paragraph_safe
-                && ends_with_explicit_list
+                && (ends_with_explicit_list || ends_with_explicit_list_break)
                 && list_follower_wrap.is_none()
                 && !stack.wikidot_anchor_capture_armed()
             {
-                stack.mark_wikidot_bare_after_explicit_list();
+                stack.mark_wikidot_scored_post_list_break();
+                if !paragraph_safe {
+                    stack.mark_wikidot_bare_after_explicit_list();
+                }
             }
             if div_has_same_line_residual {
                 if vanished_empty_div || (div_in_span_source && inline_div_opener) {

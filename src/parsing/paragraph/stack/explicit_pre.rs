@@ -271,6 +271,7 @@ impl<'t> ParagraphStack<'t> {
 
     pub(super) fn wikidot_clear_post_explicit_list_state(&mut self) {
         self.wikidot_bare_after_explicit_list = false;
+        self.wikidot_scored_post_list_break = false;
         self.explicit_pre.clear_candidates();
         self.wikidot_post_empty_list_break = false;
     }

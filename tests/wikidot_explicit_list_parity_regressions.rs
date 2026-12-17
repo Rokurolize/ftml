@@ -270,3 +270,65 @@ fn wikidot_crossed_alignment_and_alignment_container_list_paragraph_parity() {
         "<div style=\"text-align: center;\"><ol>\n<li>a\n<p>[[=]]inner</p>\n</li>\n</ol></div><p>b [[/=]]</p><p>para</p>",
     );
 }
+
+#[test]
+fn refcorr359_deflist_item_breaks_table_close_and_lead() {
+    // A deflist line inside an explicit list item reaches across the
+    // item's list close on live Wikidot (the Deflist rule lands its
+    // closing tokens at the next surviving line feed and appends a
+    // blank line there), so the enclosing table close sequence no
+    // longer matches and the table markup stays literal. The lead
+    // before the list stays bare (the run holds a deflist), and the
+    // tail lines split at the deflist landing: lines from the landing
+    // line on gather as a fresh paragraph.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]][[/cell]][[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<br />\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]][[/cell]][[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    // An item whose first element is a blockquote holding the deflist
+    // also dissolves the lead.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]\n> q\n> : key : val[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<ul>\n<li><blockquote>q<br />\n<dl>\n<dt>key</dt>\n<dd>val</dd>\n</dl>\n</blockquote></li>\n</ul>\n[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    // A blockquote deflist that follows item text keeps the lead
+    // wrapped.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]> q\n> : key : val[[/li]]\n[[/ul]]\n[[/cell]][[cell]]tail[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "<p>[[table]]<br />\n[[row]][[cell]]</p><ul>\n<li>&gt; q<blockquote><dl>\n<dt>key</dt>\n<dd>val</dd>\n</dl>\n</blockquote></li>\n</ul>\n[[/cell]][[cell]]tail[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    // The deflist landing past a following blank line: the closer line
+    // after the blank gathers as its own paragraph with no break.
+    assert_eq!(
+        render_wikidot("[[ol]]\n[[li]]a\n> : test : value[[/li]]\n[[/ol]]\n\n[[/cell]]",),
+        "<ol>\n<li>a<blockquote><dl>\n<dt>test</dt>\n<dd>value</dd>\n</dl>\n</blockquote></li>\n</ol><p>[[/cell]]</p>",
+    );
+    // A content line after the list close absorbs the deflist extent,
+    // so the table forms.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\nzz\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "<table>\n<tr>\n<td><ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\nzz</td>\n</tr>\n</table>",
+    );
+    // A space before the line feed after the list close blocks the
+    // unscored list's feed consumption, so the table forms.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]] \n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
+    );
+}

@@ -199,6 +199,110 @@ pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
         && !explicit_list_starts_with_block(list)
 }
 
+/// REFCORR359: a definition list inside an explicit list item keeps the
+/// pre-list lead bare on live Wikidot (the PHP Paragraph rule never wraps
+/// a run holding a deflist), unless the deflist is shielded inside a
+/// blockquote that follows item text. An item whose first element is a
+/// blockquote holding the deflist also dissolves the lead.
+pub(super) fn explicit_list_deflist_dissolves_lead(elements: &Elements<'_>) -> bool {
+    let list = match elements {
+        Elements::Single(element) => Some(element),
+        Elements::Multiple(elements) => elements.iter().rev().find(|element| {
+            matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            )
+        }),
+        Elements::None => None,
+    };
+    let Some(Element::List { items, .. }) = list else {
+        return false;
+    };
+    items.iter().any(explicit_list_item_deflist_dissolves)
+}
+
+fn explicit_list_item_deflist_dissolves(item: &ListItem<'_>) -> bool {
+    match item {
+        ListItem::Elements { elements, .. } => {
+            if elements
+                .iter()
+                .any(|e| explicit_list_element_holds_unshielded_deflist(e, false))
+            {
+                return true;
+            }
+            let first = elements
+                .iter()
+                .find(|e| !matches!(e, Element::LineBreak | Element::LineBreaks(_)));
+            match first {
+                Some(Element::Container(container))
+                    if container.ctype() == ContainerType::Blockquote =>
+                {
+                    container
+                        .elements()
+                        .iter()
+                        .any(explicit_list_element_holds_deflist)
+                }
+                _ => false,
+            }
+        }
+        ListItem::SubList { element } => {
+            explicit_list_element_holds_unshielded_deflist(element, false)
+        }
+    }
+}
+
+fn explicit_list_element_holds_deflist(element: &Element<'_>) -> bool {
+    match element {
+        Element::DefinitionList(_) => true,
+        Element::Container(container) => container
+            .elements()
+            .iter()
+            .any(explicit_list_element_holds_deflist),
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => {
+                elements.iter().any(explicit_list_element_holds_deflist)
+            }
+            ListItem::SubList { element } => explicit_list_element_holds_deflist(element),
+        }),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            elements.iter().any(explicit_list_element_holds_deflist)
+        }
+        _ => false,
+    }
+}
+
+fn explicit_list_element_holds_unshielded_deflist(
+    element: &Element<'_>,
+    in_blockquote: bool,
+) -> bool {
+    match element {
+        Element::DefinitionList(_) => !in_blockquote,
+        Element::Container(container) => {
+            let in_blockquote =
+                in_blockquote || container.ctype() == ContainerType::Blockquote;
+            container
+                .elements()
+                .iter()
+                .any(|e| explicit_list_element_holds_unshielded_deflist(e, in_blockquote))
+        }
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => elements.iter().any(|e| {
+                explicit_list_element_holds_unshielded_deflist(e, in_blockquote)
+            }),
+            ListItem::SubList { element } => {
+                explicit_list_element_holds_unshielded_deflist(element, in_blockquote)
+            }
+        }),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+            .iter()
+            .any(|e| explicit_list_element_holds_unshielded_deflist(e, in_blockquote)),
+        _ => false,
+    }
+}
+
 fn explicit_list_holds_loose_table_tabview(element: &Element<'_>) -> bool {
     let Element::List {
         wikidot_explicit_block: true,

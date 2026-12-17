@@ -433,20 +433,37 @@ impl<'t> ParagraphStack<'t> {
     pub(super) fn wikidot_element_holds_dissolving_content(
         element: &Element<'_>,
     ) -> bool {
+        Self::wikidot_element_holds_dissolving_content_scoped(element, false)
+    }
+
+    fn wikidot_element_holds_dissolving_content_scoped(
+        element: &Element<'_>,
+        in_blockquote: bool,
+    ) -> bool {
         match element {
             Element::List {
                 wikidot_explicit_block: true,
                 ..
             } => false,
             Element::List { .. } | Element::Table(_) | Element::TabView(_) => true,
-            Element::Container(container) => container
-                .elements()
-                .iter()
-                .any(Self::wikidot_element_holds_dissolving_content),
+            Element::DefinitionList(_) => !in_blockquote,
+            Element::Container(container) => {
+                let in_blockquote =
+                    in_blockquote || container.ctype() == ContainerType::Blockquote;
+                container.elements().iter().any(|e| {
+                    Self::wikidot_element_holds_dissolving_content_scoped(
+                        e,
+                        in_blockquote,
+                    )
+                })
+            }
             Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
-                elements
-                    .iter()
-                    .any(Self::wikidot_element_holds_dissolving_content)
+                elements.iter().any(|e| {
+                    Self::wikidot_element_holds_dissolving_content_scoped(
+                        e,
+                        in_blockquote,
+                    )
+                })
             }
             _ => false,
         }

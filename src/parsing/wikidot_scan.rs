@@ -404,6 +404,251 @@ pub(crate) fn match_table_close(src: &str, pos: usize) -> Option<usize> {
     Some(cur + 10)
 }
 
+/// Whether the table close candidate at `close_start..close_end` is poisoned
+/// by a definition-list line inside an explicit list item in
+/// `src[body_start..close_start]` (REFCORR359): in the PHP pipeline the
+/// Deflist rule runs after the List rule, so a deflist line that ends an
+/// explicit list item has its logical line extended by the line feeds the
+/// List rule consumes at the list close, and the deflist's closing tokens
+/// land inside the `[[/h?cell]]\s*[[/row]]\s*[[/table]]` sequence, breaking
+/// the whitespace-only adjacency the Tableadv close pattern requires.
+fn table_close_poisoned(
+    src: &str,
+    body_start: usize,
+    close_start: usize,
+    close_end: usize,
+) -> bool {
+    let bytes = src.as_bytes();
+    if find_ascii_case_insensitive(&src[body_start..close_start], "[[/li]]").is_none() {
+        return false;
+    }
+    let mut list_scored: Vec<bool> = Vec::new();
+    let mut item_open_end: Option<usize> = None;
+    let mut scan = body_start;
+    while scan < close_start {
+        let Some(rel) = find_ascii_case_insensitive(&src[scan..close_start], "[[") else {
+            break;
+        };
+        let pos = scan + rel;
+        if starts_with_ascii_ci(bytes, pos, b"[[/li]]") {
+            if let Some(open_end) = item_open_end
+                && let Some(&scored) = list_scored.last()
+                && deflist_item_line(src, open_end, pos)
+                && let Some(landing) = deflist_line_extent_end(src, pos + 7, scored)
+                && close_start < landing
+                && landing < close_end
+            {
+                return true;
+            }
+            item_open_end = None;
+            scan = pos + 7;
+            continue;
+        }
+        if starts_with_ascii_ci(bytes, pos, b"[[li")
+            && matches!(bytes.get(pos + 4), Some(b']' | b' ' | b'\t'))
+        {
+            if let Some(rel) = src[pos + 4..close_start].find("]]") {
+                item_open_end = Some(pos + 4 + rel + 2);
+            }
+            scan = pos + 4;
+            continue;
+        }
+        if starts_with_ascii_ci(bytes, pos, b"[[ul_]]")
+            || starts_with_ascii_ci(bytes, pos, b"[[ol_]]")
+        {
+            list_scored.push(true);
+            scan = pos + 7;
+            continue;
+        }
+        if starts_with_ascii_ci(bytes, pos, b"[[ul]]")
+            || starts_with_ascii_ci(bytes, pos, b"[[ol]]")
+        {
+            list_scored.push(false);
+            scan = pos + 6;
+            continue;
+        }
+        if starts_with_ascii_ci(bytes, pos, b"[[/ul]]")
+            || starts_with_ascii_ci(bytes, pos, b"[[/ol]]")
+        {
+            list_scored.pop();
+            scan = pos + 7;
+            continue;
+        }
+        scan = pos + 2;
+    }
+    false
+}
+
+/// Whether the line ending at the `[[/li]]` at `li_close` is a
+/// definition-list line (optional blockquote markers, then `: `) inside the
+/// explicit list item opened at `item_open_end`, with real content on an
+/// earlier line of the item (a deflist line that is the item's first
+/// content line never becomes a deflist in the PHP pipeline).
+fn deflist_item_line(src: &str, item_open_end: usize, li_close: usize) -> bool {
+    let line_start = src[..li_close].rfind('\n').map_or(0, |idx| idx + 1);
+    if line_start <= item_open_end {
+        return false;
+    }
+    let mut rest = src[line_start..li_close].trim_start_matches([' ', '\t']);
+    while let Some(stripped) = rest.strip_prefix('>') {
+        rest = stripped.trim_start_matches([' ', '\t']);
+    }
+    if !rest.starts_with(": ") {
+        return false;
+    }
+    src[item_open_end..line_start]
+        .bytes()
+        .any(|b| !matches!(b, b'>' | b' ' | b'\t' | b'\n' | b'\r'))
+}
+
+/// The byte offset of the line feed that ends the logical line of a deflist
+/// line whose item closes at `from`, following the PHP List rule's line
+/// feed consumption at the list close: an unscored list consumes exactly
+/// one line feed after `[[/ul]]`/`[[/ol]]`, a scored list (`[[ul_]]` /
+/// `[[ol_]]`) consumes the whole run. Comment lines are transparent.
+/// Returns `None` when no list close follows the item close.
+fn deflist_line_extent_end(src: &str, from: usize, scored: bool) -> Option<usize> {
+    let bytes = src.as_bytes();
+    let mut pos = from;
+    loop {
+        while matches!(bytes.get(pos), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            pos += 1;
+        }
+        match table_comment_line_end(src, pos) {
+            Some(end) => pos = end,
+            None => break,
+        }
+    }
+    if starts_with_ascii_ci(bytes, pos, b"[[/ul]]")
+        || starts_with_ascii_ci(bytes, pos, b"[[/ol]]")
+    {
+        pos += 7;
+    } else {
+        return None;
+    }
+    loop {
+        if let Some(end) = table_comment_line_end(src, pos) {
+            pos = end;
+            continue;
+        }
+        if bytes.get(pos) == Some(&b'\n') {
+            pos += 1;
+        } else if src[pos..].starts_with("\r\n") {
+            pos += 2;
+        } else {
+            break;
+        }
+        if !scored {
+            break;
+        }
+    }
+    loop {
+        if pos >= src.len() {
+            return Some(src.len());
+        }
+        if let Some(end) = table_comment_line_end(src, pos) {
+            pos = end;
+            continue;
+        }
+        if bytes[pos] == b'\n' {
+            return Some(pos);
+        }
+        pos += 1;
+    }
+}
+
+/// If a `[!-- ... --]` comment starts at the beginning of the line at
+/// `pos`, the offset just past the comment and one following line feed
+/// (the PHP Comment rule consumes the comment together with one adjacent
+/// line feed, so a comment line leaves no line boundary behind).
+fn table_comment_line_end(src: &str, pos: usize) -> Option<usize> {
+    let bytes = src.as_bytes();
+    if pos > 0 && bytes[pos - 1] != b'\n' {
+        return None;
+    }
+    if !starts_with_ascii_ci(bytes, pos, b"[!--") {
+        return None;
+    }
+    let rel = find_ascii_case_insensitive(&src[pos + 4..], "--]")?;
+    let mut end = pos + 4 + rel + 3;
+    if src[end..].starts_with("\r\n") {
+        end += 2;
+    } else if src[end..].starts_with('\n') {
+        end += 1;
+    }
+    Some(end)
+}
+
+/// The line-feed offset at which a definition-list line inside an item of
+/// the explicit list spanning `src[list_start..list_end]` ends, when that
+/// line reaches the list's own close (REFCORR359): in the PHP pipeline the
+/// Deflist rule appends a blank line at that point, so the text after it
+/// starts a new paragraph run even though no blank line exists in the
+/// source. Returns `None` when no item deflist line reaches the list close.
+pub(crate) fn wikidot_deflist_landing_after_list(
+    src: &str,
+    list_start: usize,
+    list_end: usize,
+) -> Option<usize> {
+    let bytes = src.as_bytes();
+    find_ascii_case_insensitive(&src[list_start..list_end], "[[/li]]")?;
+    let mut list_scored: Vec<bool> = Vec::new();
+    let mut item_open_end: Option<usize> = None;
+    let mut landing = None;
+    let mut scan = list_start;
+    while scan < list_end {
+        let Some(rel) = find_ascii_case_insensitive(&src[scan..list_end], "[[") else {
+            break;
+        };
+        let pos = scan + rel;
+        if starts_with_ascii_ci(bytes, pos, b"[[/li]]") {
+            if list_scored.len() == 1
+                && let Some(open_end) = item_open_end
+                && let Some(&scored) = list_scored.last()
+                && deflist_item_line(src, open_end, pos)
+                && let Some(end) = deflist_line_extent_end(src, pos + 7, scored)
+            {
+                landing = Some(end);
+            }
+            item_open_end = None;
+            scan = pos + 7;
+            continue;
+        }
+        if starts_with_ascii_ci(bytes, pos, b"[[li")
+            && matches!(bytes.get(pos + 4), Some(b']' | b' ' | b'\t'))
+        {
+            if let Some(rel) = src[pos + 4..list_end].find("]]") {
+                item_open_end = Some(pos + 4 + rel + 2);
+            }
+            scan = pos + 4;
+            continue;
+        }
+        if starts_with_ascii_ci(bytes, pos, b"[[ul_]]")
+            || starts_with_ascii_ci(bytes, pos, b"[[ol_]]")
+        {
+            list_scored.push(true);
+            scan = pos + 7;
+            continue;
+        }
+        if starts_with_ascii_ci(bytes, pos, b"[[ul]]")
+            || starts_with_ascii_ci(bytes, pos, b"[[ol]]")
+        {
+            list_scored.push(false);
+            scan = pos + 6;
+            continue;
+        }
+        if starts_with_ascii_ci(bytes, pos, b"[[/ul]]")
+            || starts_with_ascii_ci(bytes, pos, b"[[/ol]]")
+        {
+            list_scored.pop();
+            scan = pos + 7;
+            continue;
+        }
+        scan = pos + 2;
+    }
+    landing
+}
+
 /// One complete outermost or nested `[[table]]...[[/table]]` match produced by
 /// the REFCORR358 memoized paired scanner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -495,7 +740,9 @@ fn scan_table_body_depth(
         if let Some(&cached) = memo.bodies.get(&pos) {
             break cached;
         }
-        if let Some(close_end) = match_table_close(src, pos) {
+        if let Some(close_end) = match_table_close(src, pos)
+            && !table_close_poisoned(src, start_pos, pos, close_end)
+        {
             memo.bodies.insert(pos, Some((pos, close_end)));
             break Some((pos, close_end));
         }

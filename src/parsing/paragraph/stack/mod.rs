@@ -256,6 +256,7 @@ pub struct ParagraphStack<'t> {
     wikidot_advanced_table_cell: bool,
     wikidot_reopen_for_footnote: bool,
     wikidot_bare_after_explicit_list: bool,
+    wikidot_deflist_break_at: Option<usize>,
     wikidot_scored_post_list_break: bool,
     wikidot_scored_list_lead: (u32, u32),
     wikidot_stash_br: StashBrState,
@@ -493,6 +494,57 @@ impl<'t> ParagraphStack<'t> {
         if self.wikidot {
             self.wikidot_bare_after_explicit_list = true;
         }
+    }
+
+    pub(crate) fn mark_wikidot_deflist_break(&mut self, at: usize) {
+        if self.wikidot {
+            self.wikidot_deflist_break_at = Some(at);
+        }
+    }
+
+    pub(crate) fn wikidot_deflist_break_at(&self) -> Option<usize> {
+        self.wikidot_deflist_break_at
+    }
+
+    pub(crate) fn wikidot_break_post_list_run(&mut self) {
+        self.wikidot_deflist_break_at = None;
+        // The blank line the deflist landing manufactures can already sit
+        // in `finished` as the list's post-list break element; live
+        // consumes it as the run boundary, so it leaves no `<br />`.
+        if self.finished.len() >= 2
+            && matches!(
+                self.finished.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+            && matches!(
+                self.finished.get(self.finished.len() - 2),
+                Some(Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                })
+            )
+        {
+            self.finished.pop();
+        }
+        if self.current.is_empty() {
+            self.wikidot_bare_after_explicit_list = false;
+            return;
+        }
+        if !self.wikidot_bare_after_explicit_list && !self.current_run.unwrapped {
+            return;
+        }
+        match self.current.last_mut() {
+            Some(Element::LineBreaks(count)) if count.get() > 1 => {
+                if let Some(reduced) = std::num::NonZero::new(count.get() - 1) {
+                    *count = reduced;
+                }
+            }
+            Some(Element::LineBreak | Element::LineBreaks(_)) => {
+                self.current.pop();
+            }
+            _ => {}
+        }
+        self.end_paragraph();
     }
 
     pub(crate) fn mark_wikidot_scored_post_list_break(&mut self) {
@@ -1028,6 +1080,10 @@ impl<'t> ParagraphStack<'t> {
             && start < end
             && end <= self.finished.len()
             && Self::wikidot_slice_has_literal_table_opener(&self.finished[start..end])
+            && !self
+                .finished
+                .get(end)
+                .is_some_and(Self::wikidot_list_deflist_dissolves_lead)
         {
             let elements: Vec<Element<'t>> = self.finished.drain(start..end).collect();
             self.finished.insert(
@@ -2812,6 +2868,107 @@ impl<'t> ParagraphStack<'t> {
         items
             .iter()
             .any(Self::wikidot_list_item_holds_nondissolving_block)
+    }
+
+    /// REFCORR359: an explicit list whose items hold a definition list
+    /// keeps its pre-list lead dissolved on live Wikidot (the PHP
+    /// Paragraph rule never wraps a run holding a deflist), so the
+    /// scored-lead rewrap must not re-wrap that lead. A deflist shielded
+    /// inside a blockquote that follows item text does not dissolve;
+    /// an item whose first element is a blockquote holding the deflist
+    /// does.
+    fn wikidot_list_deflist_dissolves_lead(element: &Element<'_>) -> bool {
+        let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = element
+        else {
+            return false;
+        };
+        items.iter().any(Self::wikidot_list_item_deflist_dissolves)
+    }
+
+    fn wikidot_list_item_deflist_dissolves(item: &ListItem<'_>) -> bool {
+        match item {
+            ListItem::Elements { elements, .. } => {
+                if elements
+                    .iter()
+                    .any(|e| Self::wikidot_element_holds_unshielded_deflist(e, false))
+                {
+                    return true;
+                }
+                let first = elements
+                    .iter()
+                    .find(|e| !matches!(e, Element::LineBreak | Element::LineBreaks(_)));
+                match first {
+                    Some(Element::Container(container))
+                        if container.ctype() == ContainerType::Blockquote =>
+                    {
+                        container
+                            .elements()
+                            .iter()
+                            .any(Self::wikidot_element_holds_deflist)
+                    }
+                    _ => false,
+                }
+            }
+            ListItem::SubList { element } => {
+                Self::wikidot_element_holds_unshielded_deflist(element, false)
+            }
+        }
+    }
+
+    fn wikidot_element_holds_unshielded_deflist(
+        element: &Element<'_>,
+        in_blockquote: bool,
+    ) -> bool {
+        match element {
+            Element::DefinitionList(_) => !in_blockquote,
+            Element::Container(container) => {
+                let in_blockquote =
+                    in_blockquote || container.ctype() == ContainerType::Blockquote;
+                container.elements().iter().any(|e| {
+                    Self::wikidot_element_holds_unshielded_deflist(e, in_blockquote)
+                })
+            }
+            Element::List { items, .. } => items.iter().any(|item| match item {
+                ListItem::Elements { elements, .. } => elements.iter().any(|e| {
+                    Self::wikidot_element_holds_unshielded_deflist(e, in_blockquote)
+                }),
+                ListItem::SubList { element } => {
+                    Self::wikidot_element_holds_unshielded_deflist(element, in_blockquote)
+                }
+            }),
+            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+                elements.iter().any(|e| {
+                    Self::wikidot_element_holds_unshielded_deflist(e, in_blockquote)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    fn wikidot_element_holds_deflist(element: &Element<'_>) -> bool {
+        match element {
+            Element::DefinitionList(_) => true,
+            Element::Container(container) => container
+                .elements()
+                .iter()
+                .any(Self::wikidot_element_holds_deflist),
+            Element::List { items, .. } => items.iter().any(|item| match item {
+                ListItem::Elements { elements, .. } => {
+                    elements.iter().any(Self::wikidot_element_holds_deflist)
+                }
+                ListItem::SubList { element } => {
+                    Self::wikidot_element_holds_deflist(element)
+                }
+            }),
+            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+                elements.iter().any(Self::wikidot_element_holds_deflist)
+            }
+            _ => false,
+        }
     }
 
     fn wikidot_list_item_holds_nondissolving_block(item: &ListItem<'_>) -> bool {

@@ -215,6 +215,17 @@ where
     let mut line_prefix_whitespace_only = true;
     let mut saw_post_head_hoisted_row = false;
     while !finished {
+        // REFCORR359: a deflist line that ends an explicit list item and
+        // reaches the list close ends the post-list bare run at its
+        // landing line feed (the PHP Deflist rule appends a blank line
+        // there); the line that starts after the landing gathers fresh.
+        if parser.settings().layout.legacy()
+            && parser.start_of_line()
+            && let Some(break_at) = stack.wikidot_deflist_break_at()
+            && parser.current().span.start > break_at
+        {
+            stack.wikidot_break_post_list_run();
+        }
         // BRIEF-BH57a: when an earlier list body hoisted shallow text before
         // its unquoted `[[/li]]` close and the next reachable row is
         // unquoted text, the hoisted run merges into one paragraph with it;
@@ -1156,6 +1167,17 @@ where
                     list_follower_wrap.is_some(),
                 );
             }
+            if (ends_with_explicit_list || ends_with_explicit_list_break)
+                && parser.settings().layout.legacy()
+                && let Some(landing) =
+                    crate::parsing::wikidot_scan::wikidot_deflist_landing_after_list(
+                        parser.full_text().inner(),
+                        rule_start,
+                        parser.current().span.start,
+                    )
+            {
+                stack.mark_wikidot_deflist_break(landing);
+            }
             let embed_error_has_same_line_residual = embed_opener
                 && !paragraph_safe
                 && active_div
@@ -1298,6 +1320,18 @@ where
                     && close_condition_fn.is_some()
                 {
                     stack.mark_wikidot_scored_explicit_list_pending();
+                    if explicit_list_deflist_dissolves_lead(&elements) {
+                        stack.mark_wikidot_scored_explicit_list_lead();
+                    }
+                }
+                if close_condition_fn.is_some()
+                    && explicit_list_opener
+                    && !scored_explicit_list_opener
+                    && !paragraph_safe
+                    && ends_with_explicit_list
+                    && explicit_list_deflist_dissolves_lead(&elements)
+                {
+                    stack.mark_current_unwrapped();
                 }
                 if scored_explicit_list_opener
                     && !paragraph_safe
@@ -1308,7 +1342,8 @@ where
                         parser.full_text().inner(),
                         rule_start,
                         parser.current().span.start,
-                    ) {
+                    ) && !explicit_list_deflist_dissolves_lead(&elements)
+                    {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {
                         stack.mark_wikidot_scored_explicit_list_lead();
@@ -1350,7 +1385,8 @@ where
                         full_text,
                         rule_start,
                         after_start,
-                    ) {
+                    ) || explicit_list_deflist_dissolves_lead(&elements)
+                    {
                         stack.mark_current_unwrapped();
                     } else if wikidot_unscored_explicit_list_has_internal_blank_at_eof(
                         full_text,

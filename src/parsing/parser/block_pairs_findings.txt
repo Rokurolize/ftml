@@ -216,3 +216,5 @@ corpus-test/div/scored-multi-span-absorbs-sibling-div/input.ftml	Div@157..294 sc
 corpus-test/div/scored-multi-span-absorbs-sibling-div/input.ftml	Div@0..294 descent-only
 corpus-test/tabview/blockquote-unprefixed-closes/input.ftml	TabView@2..53 descent-only
 corpus-test/tabview/blockquote-unprefixed-closes/input.ftml	Tab@16..39 descent-only
+corpus-test/align/crossed-ol-justify-justify/input.ftml	AlignJustify@0..40 scan-only
+corpus-test/align/crossed-ol-justify-justify/input.ftml	AlignJustify@0..65 descent-only

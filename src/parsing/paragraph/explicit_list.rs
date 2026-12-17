@@ -753,3 +753,57 @@ where
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn div_container() -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Div,
+            Vec::new(),
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn lead_stays_wrapped_predicates_reject_non_list_shapes() {
+        let text = "lead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]";
+        // No gathered elements: there is no list to inspect.
+        assert!(!wikidot_unscored_explicit_list_lead_stays_wrapped(
+            text,
+            5,
+            34,
+            &Elements::None,
+        ));
+        // A lone non-list element is not a list either.
+        assert!(!wikidot_unscored_explicit_list_lead_stays_wrapped(
+            text,
+            5,
+            34,
+            &Elements::Single(Element::LineBreak),
+        ));
+        // The list predicates all reject a non-list element.
+        assert!(!explicit_list_holds_loose_table_tabview(
+            &Element::LineBreak
+        ));
+        assert!(!explicit_list_holds_nondissolving_block(
+            &Element::LineBreak
+        ));
+        assert!(!explicit_list_starts_with_block(&Element::LineBreak));
+    }
+
+    #[test]
+    fn starts_with_block_sees_through_sublist_and_anchor() {
+        let sub = ListItem::SubList {
+            element: Box::new(div_container()),
+        };
+        assert!(explicit_list_item_starts_with_block(&sub));
+        let anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![div_container()],
+        };
+        assert!(explicit_list_element_starts_with_block(&anchor));
+    }
+}

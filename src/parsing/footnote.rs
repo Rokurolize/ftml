@@ -181,6 +181,21 @@ fn quote_marker_residue(text: &str) -> bool {
     !trimmed.is_empty() && trimmed.bytes().all(|byte| byte == b'>')
 }
 
+fn one_item_list_is_quote_residue<'t>(items: &[ListItem<'t>]) -> bool {
+    match items {
+        [ListItem::Elements { elements, .. }] => {
+            !elements.is_empty()
+                && elements.iter().all(|element| match element {
+                    Element::Text(text) => {
+                        quote_marker_residue(text) || text.trim().is_empty()
+                    }
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
 fn merge_trailing_one_item_list<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let original = std::mem::take(elements);
     let mut changed = false;
@@ -195,7 +210,9 @@ fn merge_trailing_one_item_list<'t>(elements: &mut Vec<Element<'t>>) -> bool {
                     wikidot_explicit_block: true,
                     ..
                 })
-            ) if items.len() == 1 && ltype == previous
+            ) if items.len() == 1
+                && ltype == previous
+                && one_item_list_is_quote_residue(items)
         );
         if can_merge {
             let Element::List { items, .. } = element else {

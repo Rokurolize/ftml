@@ -853,3 +853,29 @@ fn wikidot_footnote_list_follower_fuses_and_footnoteblock_wraps() {
         "<ol>\n<li>a\n<p>b<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p>\n</li>\n</ol><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. fn</div></div>"
     );
 }
+
+#[test]
+fn wikidot_footnote_adjacent_lists_with_real_items_stay_separate() {
+    // refcorr360 ct02 (live captures): two genuine adjacent explicit
+    // lists in a footnote body stay separate; the trailing-list join in
+    // the footnote chrome repair only absorbs a one-item list whose
+    // item is quote-marker residue.
+    assert_eq!(
+        render(
+            "n[[footnote]][[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]z[[/li]]\n[[/ul]][[/footnote]]"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ul>\n<li>ab</li>\n</ul>\n<ul>\n<li>z</li>\n</ul><br />\n</div></div>"
+    );
+    assert_eq!(
+        render(
+            "n[[footnote]][[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]**z**[[/li]]\n[[/ul]][[/footnote]]"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ul>\n<li>a</li>\n</ul>\n<ul>\n<li><strong>z</strong></li>\n</ul><br />\n</div></div>"
+    );
+    assert_eq!(
+        render(
+            "n[[footnote]][[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[ul]]\n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]\n[[/ul]][[/footnote]]"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ul>\n<li>a</li>\n</ul>\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>y</li>\n</ul>\n</li>\n</ul><br />\n</div></div>"
+    );
+}

@@ -399,3 +399,23 @@ fn refcorr359_deflist_item_breaks_table_close_and_lead() {
         "<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
     );
 }
+
+#[test]
+fn refcorr359_deflist_item_breaks_first_row_close() {
+    // When the deflist landing falls between the first row's cell close
+    // and its row close, that row close pair no longer matches on live
+    // Wikidot: the two rows merge into one row holding both cells, and
+    // the damaged row markup is foster-parented before the table.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[row]][[cell]]ref[[/cell]]\n[[/row]]\n[[/table]]",
+        ),
+        "[[/row]]<br />\n[[row]]\n<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n</td>\n<td>ref</td>\n</tr>\n</table>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ol_]]\n[[li]]k\n: a : b[[/li]]\n[[/ol]]\n[[/cell]]\n[[/row]]\n[[row]][[cell]]end[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "[[/row]]<br />\n[[row]]\n<table>\n<tr>\n<td>\n<ol>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ol>\n</td>\n<td>end</td>\n</tr>\n</table>",
+    );
+}

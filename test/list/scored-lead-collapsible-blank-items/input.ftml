@@ -1,0 +1,13 @@
+[[collapsible]]
+one
+[[ol_]]
+
+[[li]]
+a
+
+b[[/li]]
+[[/ol]]
++ after
+[[/collapsible]]
+
+post

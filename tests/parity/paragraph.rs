@@ -502,9 +502,11 @@ fn wikidot_scored_explicit_list_leaves_single_newline_root_lead_bare() {
         render_wikidot("lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
         "lead<ul>\n<li>a</li>\n</ul>",
     );
+    // The unscored newline lead dissolves at page root, per the
+    // refcorr352-v05 live capture (plain lead, [[ul]], EOF).
     assert_eq!(
         render_wikidot("lead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]"),
-        "<p>lead<br /></p><ul>\n<li>a</li>\n</ul><br />\n",
+        "lead<br />\n<ul>\n<li>a</li>\n</ul><br />\n",
     );
 }
 
@@ -915,9 +917,12 @@ fn wikidot_refcorr168_midline_ol_dissolves_plain_lead_while_ul_stays_wrapped() {
         "x<ol>\n<li style=\"list-style: none\">y<br />\n[[ol]]</li>\n<li>a</li>\n</ol><br />\n",
         "i354-live-witness-midline-ol-before-ol",
     );
+    // The mid-line unscored [[ul]] lead dissolves as well, per the
+    // refcorr352-z04 live capture; the older ctrl-i354 control record
+    // that wrapped it was not a live capture.
     assert_eq!(
         render("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "<p>before</p><ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul>",
         "ctrl-i354-midline-ul-prose-eof",
     );
 }

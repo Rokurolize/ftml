@@ -152,6 +152,204 @@ pub(super) fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     is_heading || is_horiz
 }
 
+/// The allocation-model counterpart to the boundary heuristic above:
+/// live keeps the prose lead before an unscored explicit list wrapped in
+/// its own paragraph when the list is not tight with the lead. That is
+/// the case when a blank line inside the list block splits its run, or
+/// when an item holds a block (div/note/blockquote/heading/align,
+/// collapsible, code, rule, separator) after item text: the same shapes
+/// the post-hoc dissolver refuses to dissolve (refcorr361 cv06/cw08/
+/// cw20/cw24). An item that *starts* with a block stays bare
+/// (inner-block pins), as does an item holding only a table/tabview.
+pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
+    full_text: &str,
+    rule_start: usize,
+    after_start: usize,
+    elements: &Elements<'_>,
+) -> bool {
+    let consumed = full_text.get(rule_start..after_start).unwrap_or("");
+    if consumed.contains("\n\n") || consumed.contains("\r\n\r\n") {
+        return true;
+    }
+    let list = match elements {
+        Elements::Single(element) => Some(element),
+        Elements::Multiple(elements) => elements.iter().rev().find(|element| {
+            matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            )
+        }),
+        Elements::None => None,
+    };
+    let Some(list) = list else {
+        return false;
+    };
+    // A table/tabview sitting loose inside an item dissolves the lead
+    // in any item position (d446 p6/q2/q3); that gather-time rule wins
+    // over the wrapped-lead shapes below. A table shielded by a
+    // nondissolving container (e.g. the align wrapper of `[[=]]`) does
+    // not count: live keeps the lead wrapped there (refcorr352 ac04).
+    if explicit_list_holds_loose_table_tabview(list) {
+        return false;
+    }
+    explicit_list_holds_nondissolving_block(list)
+        && !explicit_list_starts_with_block(list)
+}
+
+fn explicit_list_holds_loose_table_tabview(element: &Element<'_>) -> bool {
+    let Element::List {
+        wikidot_explicit_block: true,
+        items,
+        ..
+    } = element
+    else {
+        return false;
+    };
+    items
+        .iter()
+        .any(explicit_list_item_holds_loose_table_tabview)
+}
+
+fn explicit_list_item_holds_loose_table_tabview(item: &ListItem<'_>) -> bool {
+    match item {
+        ListItem::Elements { elements, .. } => elements
+            .iter()
+            .any(explicit_list_element_holds_loose_table_tabview),
+        ListItem::SubList { element } => {
+            explicit_list_element_holds_loose_table_tabview(element)
+        }
+    }
+}
+
+fn explicit_list_element_holds_loose_table_tabview(element: &Element<'_>) -> bool {
+    match element {
+        Element::Table(_) | Element::TabView(_) => true,
+        Element::Container(container) => {
+            // A nondissolving container shields the table: the lead is
+            // kept by the container rule, not dissolved by the table.
+            !matches!(
+                container.ctype(),
+                ContainerType::Div
+                    | ContainerType::Note
+                    | ContainerType::Blockquote
+                    | ContainerType::Header(_)
+                    | ContainerType::Align(_)
+            ) && container
+                .elements()
+                .iter()
+                .any(explicit_list_element_holds_loose_table_tabview)
+        }
+        Element::Collapsible { .. } | Element::Code { .. } => false,
+        Element::List { items, .. } => items
+            .iter()
+            .any(explicit_list_item_holds_loose_table_tabview),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+            .iter()
+            .any(explicit_list_element_holds_loose_table_tabview),
+        _ => false,
+    }
+}
+
+fn explicit_list_holds_nondissolving_block(element: &Element<'_>) -> bool {
+    let Element::List {
+        wikidot_explicit_block: true,
+        items,
+        ..
+    } = element
+    else {
+        return false;
+    };
+    items
+        .iter()
+        .any(explicit_list_item_holds_nondissolving_block)
+}
+
+fn explicit_list_item_holds_nondissolving_block(item: &ListItem<'_>) -> bool {
+    match item {
+        ListItem::Elements { elements, .. } => elements
+            .iter()
+            .any(explicit_list_element_holds_nondissolving_block),
+        ListItem::SubList { element } => {
+            explicit_list_element_holds_nondissolving_block(element)
+        }
+    }
+}
+
+fn explicit_list_element_holds_nondissolving_block(element: &Element<'_>) -> bool {
+    match element {
+        Element::Container(container) => {
+            matches!(
+                container.ctype(),
+                ContainerType::Div
+                    | ContainerType::Note
+                    | ContainerType::Blockquote
+                    | ContainerType::Header(_)
+                    | ContainerType::Align(_)
+            ) || container
+                .elements()
+                .iter()
+                .any(explicit_list_element_holds_nondissolving_block)
+        }
+        Element::Collapsible { .. }
+        | Element::Code { .. }
+        | Element::HorizontalRule
+        | Element::ContentSeparator => true,
+        Element::List { items, .. } => items
+            .iter()
+            .any(explicit_list_item_holds_nondissolving_block),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+            .iter()
+            .any(explicit_list_element_holds_nondissolving_block),
+        _ => false,
+    }
+}
+
+fn explicit_list_starts_with_block(element: &Element<'_>) -> bool {
+    let Element::List {
+        wikidot_explicit_block: true,
+        items,
+        ..
+    } = element
+    else {
+        return false;
+    };
+    items.iter().any(explicit_list_item_starts_with_block)
+}
+
+fn explicit_list_item_starts_with_block(item: &ListItem<'_>) -> bool {
+    match item {
+        ListItem::Elements { elements, .. } => elements
+            .first()
+            .is_some_and(explicit_list_element_starts_with_block),
+        ListItem::SubList { element } => explicit_list_element_starts_with_block(element),
+    }
+}
+
+fn explicit_list_element_starts_with_block(element: &Element<'_>) -> bool {
+    match element {
+        Element::Container(container) => {
+            matches!(
+                container.ctype(),
+                ContainerType::Div | ContainerType::Note | ContainerType::Blockquote
+            ) || container
+                .elements()
+                .first()
+                .is_some_and(explicit_list_element_starts_with_block)
+        }
+        Element::List { items, .. } => {
+            items.iter().any(explicit_list_item_starts_with_block)
+        }
+        Element::Code(_) | Element::Collapsible { .. } => true,
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+            .first()
+            .is_some_and(explicit_list_element_starts_with_block),
+        _ => false,
+    }
+}
+
 /// REFCORR204 (#473): when a root scored explicit list (`[[ul_]]`/`[[ol_]]`)
 /// has a non-pipe prose lead and is followed across 1-2 newlines by trailing
 /// prose (rather than EOF or a block rule such as `----`), live Wikidot keeps

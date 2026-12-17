@@ -419,3 +419,45 @@ fn refcorr359_deflist_item_breaks_first_row_close() {
         "[[/row]]<br />\n[[row]]\n<table>\n<tr>\n<td>\n<ol>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ol>\n</td>\n<td>end</td>\n</tr>\n</table>",
     );
 }
+
+#[test]
+fn refcorr359_literal_table_lead_wraps_before_scored_list() {
+    // A table that never forms (no rows) leaves its opener lines as
+    // literal text. Ahead of a scored list, live Wikidot's Paragraph
+    // rule wraps a lead whose first line is the table opener, while an
+    // ordinary text lead and a deflist-dissolved lead stay bare.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[ul_]]\n[[li]]a\n> : t : v[[/li]]\n[[/ul]]\n[[/table]]",
+        ),
+        "<p>[[table]]</p><ul>\n<li>a<blockquote><dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n</blockquote></li>\n</ul>\n[[/table]]",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]]\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/table]]",
+        ),
+        "<p>[[table]]<br />\n[[row]]</p><ul>\n<li>a</li>\n</ul>\n[[/table]]",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[table]]\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/table]]",
+        ),
+        "<p>[[table]]<br />\n[[table]]</p><ul>\n<li>a</li>\n</ul>\n[[/table]]",
+    );
+    // Controls: an ordinary lead stays glued, a row-only lead stays
+    // glued, and a lead dissolved by a deflist item stays bare.
+    assert_eq!(
+        render_wikidot("hello\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
+        "hello<ul>\n<li>a</li>\n</ul>",
+    );
+    assert_eq!(
+        render_wikidot("[[row]]\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
+        "[[row]]<ul>\n<li>a</li>\n</ul>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[ul_]]\n[[li]]a\n: t : v[[/li]]\n[[/ul]]\n[[/table]]",
+        ),
+        "[[table]]<ul>\n<li>a<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n</li>\n</ul>\n[[/table]]",
+    );
+}

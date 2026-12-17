@@ -893,9 +893,9 @@ fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) ->
                 Token::Raw => raw_state = 1,
                 Token::LeftRaw => raw_state = 2,
                 Token::LeftComment => {
-                    if let Some(rel) = source[token.span.end..].find("--]") {
-                        skip_until = token.span.end + rel + "--]".len();
-                    }
+                    skip_until = source[token.span.end..]
+                        .find("--]")
+                        .map_or(skip_until, |rel| token.span.end + rel + "--]".len());
                 }
                 Token::LeftBlock => {
                     if let Some((name, attr)) =
@@ -3465,6 +3465,45 @@ mod tests {
         assert_eq!(
             render("@@[[span]][[/span]]@@ x\n\n[reader@example.org [[$w$]]]"),
             "<p><span style=\"white-space: pre-wrap;\">[[span]][[/span]]</span> x</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // A span pair with attributes counts, as does a keyword size pair.
+        assert_eq!(
+            render("x[[span class=\"c\"]]y[[/span]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x<span class=\"c\">y</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("x[[size large]]y[[/size]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x<span style=\"font-size:large;\">y</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // An opener whose whole attribute text is one space is skipped by
+        // the Span rule and stays literal, allocating nothing.
+        assert_eq!(
+            render("x[[span ]]y[[/span]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x[[span ]]y[[/span]]</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // Delimiters inside an angle raw or a comment allocate nothing;
+        // both sources render the same counter as their pair-free twins.
+        assert_eq!(
+            render("@<[[span]][[/span]]>@ x\n\n[reader@example.org [[$w$]]]"),
+            "<p><span style=\"white-space: pre-wrap;\">[[span]][[/span]]</span> x</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("[!-- [[span]][[/span]] --] x\n\n[reader@example.org [[$w$]]]"),
+            "<p>x</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // Other blocks' delimiters and malformed delimiters allocate
+        // nothing.
+        assert_eq!(
+            render("[[div]]x[[/div]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>[[div]]x[[/div]]</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("a[[span [[/span]] b\n\n[reader@example.org [[$w$]]]"),
+            "<p>a[[span [[/span]] b</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("a[[/span\n\n[reader@example.org [[$w$]]]"),
+            "<p>a[[/span</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
         );
     }
 }

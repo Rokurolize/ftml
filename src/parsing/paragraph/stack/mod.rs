@@ -1460,6 +1460,14 @@ impl<'t> ParagraphStack<'t> {
         self.explicit_pre.suppress();
     }
 
+    /// Marks this gather as the page-root gather: only there does live
+    /// dissolve a plain prose lead before a plain explicit list at
+    /// stream end (see `ExplicitPreState::page_root`).
+    #[inline]
+    pub(crate) fn mark_wikidot_page_root(&mut self) {
+        self.explicit_pre.page_root = true;
+    }
+
     #[inline]
     pub(crate) fn note_wikidot_div_literal_push(&mut self) {
         self.literal_div_run.note_pending();

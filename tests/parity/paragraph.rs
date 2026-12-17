@@ -502,9 +502,97 @@ fn wikidot_scored_explicit_list_leaves_single_newline_root_lead_bare() {
         render_wikidot("lead\n\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
         "lead<ul>\n<li>a</li>\n</ul>",
     );
+    // The unscored newline lead dissolves at page root, per the
+    // refcorr352-v05 live capture (plain lead, [[ul]], EOF).
     assert_eq!(
         render_wikidot("lead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]"),
-        "<p>lead<br /></p><ul>\n<li>a</li>\n</ul><br />\n",
+        "lead<br />\n<ul>\n<li>a</li>\n</ul><br />\n",
+    );
+}
+
+#[test]
+fn wikidot_explicit_list_lead_stays_wrapped_when_list_is_not_tight() {
+    // A blank line inside an item splits the list's run: the lead keeps
+    // its paragraph before a block follower (refcorr361-cv06 live shape).
+    assert_eq!(
+        render_wikidot(
+            "lead\n[[ol]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n[[div]]\nD\n[[/div]]"
+        ),
+        "<p>lead<br /></p><ol>\n<li>ab</li>\n</ol><br />\n<div><p>D</p></div>",
+    );
+    // A block after item text (blockquote here) keeps the lead wrapped
+    // even with a preceding paragraph and a heading follower
+    // (refcorr361-cw24 live shape).
+    assert_eq!(
+        render_wikidot("First\n\nA\n[[ul]]\n[[li]]x\n> q[[/li]]\n[[/ul]]\n+ H"),
+        "<p>First</p><p>A<br /></p><ul>\n<li>x<blockquote>q</blockquote></li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    // An item that starts with a block leaves the lead bare.
+    assert_eq!(
+        render_wikidot("A\n[[ul]]\n[[li]][[div]]\nD\n[[/div]][[/li]]\n[[/ul]]\n+ H"),
+        "A<br />\n<ul>\n<li><div><p>D</p></div></li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    // Div, note, heading, code, collapsible, rule, and align blocks
+    // after item text all keep the lead wrapped.
+    assert_eq!(
+        render_wikidot("A\n[[ul]]\n[[li]]x\n[[div]]\nD\n[[/div]][[/li]]\n[[/ul]]\n+ H"),
+        "<p>A<br /></p><ul>\n<li>x<div><p>D</p></div></li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    assert_eq!(
+        render_wikidot("A\n[[ul]]\n[[li]]x\n[[note]]\nN\n[[/note]][[/li]]\n[[/ul]]\n+ H"),
+        "<p>A<br /></p><ul>\n<li>x<div class=\"wiki-note\"><p>N</p></div></li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    assert_eq!(
+        render_wikidot("A\n[[ul]]\n[[li]]x\n+ IH[[/li]]\n[[/ul]]\n+ H"),
+        "<p>A<br /></p><ul>\n<li>x<h1 id=\"toc0\"><span>IH</span></h1></li>\n</ul><br />\n<h1 id=\"toc1\"><span>H</span></h1>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "A\n[[ul]]\n[[li]]a\n[[code]]\nx\n[[/code]]\nb[[/li]]\n[[/ul]]\n+ H"
+        ),
+        "<p>A<br /></p><ul>\n<li>a<div class=\"code\">\n<pre><code>x</code></pre></div><br />\nb</li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    assert!(
+        render_wikidot(
+            "A\n[[ul]]\n[[li]]x[[collapsible]]\nC\n[[/collapsible]][[/li]]\n[[/ul]]\n+ H"
+        )
+        .starts_with("<p>A<br /></p><ul>"),
+    );
+    assert_eq!(
+        render_wikidot("A\n[[ul]]\n[[li]]x\n----\n[[/li]]\n[[/ul]]\n+ H"),
+        "<p>A<br /></p><ul>\n<li>x<hr></li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    assert_eq!(
+        render_wikidot("A\n[[ul]]\n[[li]]x\n[[=]]\ny\n[[/=]]\n[[/li]]\n[[/ul]]\n+ H"),
+        "<p>A<br /></p><ul>\n<li>x<br />\n<div style=\"text-align: center;\"><p>y</p></div><br /></li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    // A block reached through an anchor or a nested list counts too.
+    assert_eq!(
+        render_wikidot(
+            "A\n[[ul]]\n[[li]]x[[a]]\n[[div]]\nD\n[[/div]][[/a]][[/li]]\n[[/ul]]\n+ H"
+        ),
+        "<p>A<br /></p><ul>\n<li>x<a href=\"\"></a><div><p>D</p></div></li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "A\n[[ul]]\n[[li]]x\n[[ul]]\n[[li]]y\n> q[[/li]]\n[[/ul]]\n[[/li]]\n[[/ul]]\n+ H"
+        ),
+        "<p>A<br /></p><ul>\n<li>x<br />\n\n<ul>\n<li>y<blockquote>q</blockquote></li>\n</ul>\n</li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    // A loose table inside an item dissolves the lead; a table
+    // shielded by the [[=]] align wrapper keeps it (refcorr352-ac04
+    // live capture).
+    assert_eq!(
+        render_wikidot(
+            "A\n[[ul]]\n[[li]]\n[[span]]\n|| x ||\n[[/span]]\n[[/li]]\n[[/ul]]\n+ H"
+        ),
+        "A<br />\n<ul>\n<li><span><br /></span><table class=\"wiki-content-table\">\n<tr>\n<td>x</td>\n</tr>\n</table><br /></li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "start\n[[ul]][[li]]\n[[=]]\n|| header ||\n|| data ||\n[[/=]]\n[[/li]][[/ul]]"
+        ),
+        "<p>start<br /></p><ul>\n<li><div style=\"text-align: center;\"><table class=\"wiki-content-table\">\n<tr>\n<td>header</td>\n</tr>\n<tr>\n<td>data</td>\n</tr>\n</table></div><br /></li>\n</ul><br />\n",
     );
 }
 
@@ -915,9 +1003,12 @@ fn wikidot_refcorr168_midline_ol_dissolves_plain_lead_while_ul_stays_wrapped() {
         "x<ol>\n<li style=\"list-style: none\">y<br />\n[[ol]]</li>\n<li>a</li>\n</ol><br />\n",
         "i354-live-witness-midline-ol-before-ol",
     );
+    // The mid-line unscored [[ul]] lead dissolves as well, per the
+    // refcorr352-z04 live capture; the older ctrl-i354 control record
+    // that wrapped it was not a live capture.
     assert_eq!(
         render("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "<p>before</p><ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul>",
         "ctrl-i354-midline-ul-prose-eof",
     );
 }

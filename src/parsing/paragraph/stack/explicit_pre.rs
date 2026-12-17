@@ -26,6 +26,12 @@ pub(crate) struct ExplicitPreState {
     pub(crate) suppress_dissolve: bool,
     pub(crate) dissolved_candidate: bool,
     pub(crate) started_line: bool,
+    /// True only for the page-root gather. At stream end live dissolves a
+    /// plain prose lead before a plain explicit list at page root
+    /// (refcorr352 v01/v05/x07/x14), but keeps it inside block bodies
+    /// (blockquote/div bodies run their own gathers, where the plain-lead
+    /// guard below applies).
+    pub(crate) page_root: bool,
 }
 
 impl ExplicitPreState {
@@ -174,7 +180,12 @@ impl<'t> ParagraphStack<'t> {
                             .iter()
                             .any(|el| matches!(el, Element::Text(t) if !t.trim().is_empty()))
             );
-            if !from_block_follower
+            // Body gathers keep a plain prose lead before a plain bullet
+            // list at stream end; the page-root gather dissolves it
+            // (refcorr352 v01/v05/x07/x14/z04 vs the blockquote-body pin
+            // in refcorr173).
+            if !self.explicit_pre.page_root
+                && !from_block_follower
                 && let Element::List { ltype, items, .. } = list
                 && *ltype == ListType::Bullet
                 && is_plain_text_lead

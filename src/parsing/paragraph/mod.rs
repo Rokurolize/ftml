@@ -193,6 +193,7 @@ where
     });
     if parser.settings().layout.legacy() && close_condition_fn.is_none() {
         stack.enable_wikidot_div_literal_run_wrap();
+        stack.mark_wikidot_page_root();
     }
     if parser.settings().layout.legacy() && rule.name() == "block-tab" {
         stack.enable_wikidot_div_literal_run_wrap();
@@ -1337,6 +1338,13 @@ where
                         {
                             stack.pop_line_break();
                         }
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else if wikidot_unscored_explicit_list_lead_stays_wrapped(
+                        full_text,
+                        rule_start,
+                        after_start,
+                        &elements,
+                    ) {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else if wikidot_unscored_explicit_list_bare_lead_at_boundary(
                         full_text,

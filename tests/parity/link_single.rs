@@ -767,3 +767,19 @@ fn wikidot_block_star_falls_back_to_new_tab_single_link() {
         assert_eq!(render(source), expected, "{source}");
     }
 }
+
+/// Companion to the refcorr354 described-email raw-label fixtures: a
+/// surplus closer after a raw-labelled described email stays as literal
+/// text after the email element.
+#[test]
+fn wikidot_described_email_raw_label_keeps_residual_closer() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokenization = ftml::tokenize("[reader@example.org @@\n@@]]]");
+    let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert_eq!(
+        html,
+        "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}1\u{fffd}</span>]]</p>",
+    );
+}

@@ -591,6 +591,27 @@ fn strict_url_trailing_comment_after_bridged_comment_does_not_panic() {
     );
 }
 
+#[test]
+fn dash_flatten_span_close_guard_witness_does_not_panic() {
+    let source = "//--[[/span]]//``[[html]]--``";
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let (_, html, text) = render_parts(source, layout);
+        assert!(
+            !html.contains('\u{fffd}') && !text.contains('\u{fffd}'),
+            "replacement marker leaked in {layout:?}: html={html:?} text={text:?}",
+        );
+        assert!(
+            !html.contains('\u{2}') && !text.contains('\u{2}'),
+            "segment guard leaked in {layout:?}: html={html:?} text={text:?}",
+        );
+    }
+    let (_, html, _) = render_parts(source, Layout::Wikidot);
+    assert!(
+        html.ends_with("[[html]]--</p>"),
+        "dash before [[/span]] must not pair across the span close: {html}",
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 

@@ -6147,8 +6147,20 @@ fn expand_dash_strike_container<'t>(
     );
     let mut stream = scan.stream.clone();
     stream.extend(['-', '-']);
+    if matches!(
+        children.first(),
+        Some(Element::Partial(PartialElement::InlineSpanClose(_)))
+    ) {
+        stream.push(DASH_SEGMENT_GUARD);
+    }
     stream.extend(child_scan.stream.iter());
     stream.extend(['-', '-']);
+    if matches!(
+        input.get(container_index + 1).and_then(Option::as_ref),
+        Some(Element::Partial(PartialElement::InlineSpanClose(_)))
+    ) {
+        stream.push(DASH_SEGMENT_GUARD);
+    }
     stream.extend(continuation.stream.iter());
     let pairs = dash_stream_pairs(&stream);
     let boundary = scan.stream.len();
@@ -6183,6 +6195,7 @@ fn expand_dash_strike_container<'t>(
         0,
         false,
     );
+    debug_assert_eq!(flat_scan.stream, stream);
     emit_dash_pairs(&mut flat, &flat_scan, &pairs, output);
     Some(continuation.end)
 }
@@ -6255,12 +6268,25 @@ fn dash_flatten_edge<'t>(shell: &FormatShell<'t>, open: bool) -> Element<'t> {
 
 fn dash_flatten_scan(children: &[Element<'_>]) -> Option<Vec<char>> {
     let mut stream = Vec::new();
-    for child in children {
+    for (index, child) in children.iter().enumerate() {
+        let next_is_span_close = matches!(
+            children.get(index + 1),
+            Some(Element::Partial(PartialElement::InlineSpanClose(_)))
+        );
         if is_plain_strike(child) {
             let inner = formatter_children(child)?;
             stream.extend(['-', '-']);
+            if matches!(
+                inner.first(),
+                Some(Element::Partial(PartialElement::InlineSpanClose(_)))
+            ) {
+                stream.push(DASH_SEGMENT_GUARD);
+            }
             stream.extend(dash_flatten_scan(inner)?);
             stream.extend(['-', '-']);
+            if next_is_span_close {
+                stream.push(DASH_SEGMENT_GUARD);
+            }
             continue;
         }
         if dash_flatten_shell(child).is_some() {
@@ -6270,7 +6296,12 @@ fn dash_flatten_scan(children: &[Element<'_>]) -> Option<Vec<char>> {
         }
         match dash_unit(child, false) {
             DashUnit::Text => {
-                stream.extend(text(child).expect("text unit holds text").chars());
+                let value = text(child).expect("text unit holds text");
+                let ends_with_dashes = value.ends_with("--");
+                stream.extend(value.chars());
+                if ends_with_dashes && next_is_span_close {
+                    stream.push(DASH_SEGMENT_GUARD);
+                }
             }
             DashUnit::Atom(ch) => stream.push(ch),
             DashUnit::Partial => {}
@@ -7204,5 +7235,84 @@ mod tests {
             let html = render_wikidot_html(src);
             assert!(html.contains(expected), "{src} -> {html}");
         }
+    }
+
+    fn span_close() -> Element<'static> {
+        Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")))
+    }
+
+    fn strike(children: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Strikethrough,
+            children,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn dash_flatten_scan_guards_text_before_span_close() {
+        assert_eq!(
+            dash_flatten_scan(&[text("--"), span_close()]),
+            Some(vec!['-', '-', DASH_SEGMENT_GUARD]),
+        );
+        assert_eq!(dash_flatten_scan(&[text("--")]), Some(vec!['-', '-']));
+        assert_eq!(
+            dash_flatten_scan(&[text("a--"), span_close(), text("b")]),
+            Some(vec!['a', '-', '-', DASH_SEGMENT_GUARD, 'b']),
+        );
+        assert_eq!(
+            dash_flatten_scan(&[text("--"), text("x")]),
+            Some(vec!['-', '-', 'x']),
+        );
+    }
+
+    #[test]
+    fn dash_flatten_scan_guards_strike_markers_before_span_close() {
+        assert_eq!(
+            dash_flatten_scan(&[strike(vec![text("x")]), span_close()]),
+            Some(vec!['-', '-', 'x', '-', '-', DASH_SEGMENT_GUARD]),
+        );
+        assert_eq!(
+            dash_flatten_scan(&[strike(vec![span_close(), text("x")])]),
+            Some(vec!['-', '-', DASH_SEGMENT_GUARD, 'x', '-', '-']),
+        );
+    }
+
+    #[test]
+    fn expand_dash_strike_container_guards_marker_edges() {
+        let mut input: Vec<Option<Element<'static>>> = vec![
+            Some(text("--x")),
+            Some(strike(vec![span_close(), text("y")])),
+            Some(text("z--")),
+        ];
+        let scan = build_dash_scan(
+            &|index| input.get(index).and_then(Option::as_ref),
+            input.len(),
+            0,
+            false,
+        );
+        let mut output = Vec::new();
+        assert_eq!(
+            expand_dash_strike_container(&mut input, 0, &scan, &mut output),
+            Some(3),
+        );
+
+        let mut input: Vec<Option<Element<'static>>> = vec![
+            Some(text("--x")),
+            Some(strike(vec![text("y")])),
+            Some(span_close()),
+            Some(text("z--")),
+        ];
+        let scan = build_dash_scan(
+            &|index| input.get(index).and_then(Option::as_ref),
+            input.len(),
+            0,
+            false,
+        );
+        let mut output = Vec::new();
+        assert_eq!(
+            expand_dash_strike_container(&mut input, 0, &scan, &mut output),
+            Some(4),
+        );
     }
 }

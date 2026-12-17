@@ -93,3 +93,13 @@ fn utf8_multibyte_list_helpers_do_not_panic() {
         assert!(!html.is_empty(), "expected non-empty HTML for: {input}");
     }
 }
+
+#[test]
+fn crossed_justify_block_does_not_leak_into_later_list() {
+    let input = "[[==]]\n[[ol]][[li]]a\n\n[[==]]inner[[/==]]\n\nb[[/li]][[/ol]]\n[[/==]]\n[[ol]][[li]]c\n\nd[[/li]][[/ol]]";
+    let html = render_wikidot(input);
+    assert_eq!(
+        html,
+        "<div style=\"text-align: justify;\"><ol>\n<li>a\n<p>[[==]]inner</p>\n</li>\n</ol></div><p>b [[/==]]</p><ol>\n<li>cd</li>\n</ol><br />\n",
+    );
+}

@@ -6309,6 +6309,7 @@ pub(super) fn wikidot_has_blank_line_then_content(s: &str) -> bool {
 
 pub(super) fn wikidot_in_alignment_body(parser: &Parser<'_, '_>) -> bool {
     parser.body_end_boundary_accepts("=")
+        || parser.body_end_boundary_accepts("==")
         || parser.body_end_boundary_accepts("<")
         || parser.body_end_boundary_accepts(">")
 }
@@ -6323,6 +6324,7 @@ pub(super) fn wikidot_crossed_alignment_context(
     let mut open_lt = false;
     let mut open_gt = false;
     let mut open_eq = false;
+    let mut open_justify = false;
     for line in prefix.lines() {
         let trimmed = line.trim_start_matches([' ', '\t']).trim_end_matches('\r');
         if trimmed == "[[<]]" {
@@ -6337,11 +6339,16 @@ pub(super) fn wikidot_crossed_alignment_context(
             open_eq = true;
         } else if trimmed == "[[/=]]" {
             open_eq = false;
+        } else if trimmed == "[[==]]" {
+            open_justify = true;
+        } else if trimmed == "[[/==]]" {
+            open_justify = false;
         }
     }
     (open_lt && suffix.contains("[[/<]]"))
         || (open_gt && suffix.contains("[[/>]]"))
         || (open_eq && suffix.contains("[[/=]]"))
+        || (open_justify && suffix.contains("[[/==]]"))
 }
 
 fn wikidot_remainder_followed_by_plain_item(remainder: &str) -> bool {

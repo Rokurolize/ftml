@@ -1899,3 +1899,69 @@ fn wikidot_div_spaced_empty_inlines_keep_paragraph_attributed_and_adjacent() {
         assert_eq!(render_wikidot(input), expected, "case {id}");
     }
 }
+
+#[test]
+fn wikidot_spaced_empty_inline_paragraph_survives_outside_divs() {
+    // REFCORR351 (live captures c11, i08, h09): the spaced empty inline
+    // paragraph is allocated at gather time, so it also survives at page
+    // root, inside a note, between two prose paragraphs in a div, as one
+    // of two empty paragraphs in a div, and inside blockquote and align
+    // bodies. A single wrapper, or a space inside the first of two
+    // adjacent wrappers alone, still allocates nothing.
+    let cases = [
+        (
+            "root-pair",
+            "[[span]][[/span]] [[size 110%]][[/size]]",
+            "<p></p>",
+        ),
+        (
+            "root-adjacent-ws-last",
+            "[[span]][[/span]][[span]] [[/span]]",
+            "<p></p>",
+        ),
+        ("root-single-ws-span", "[[span]] [[/span]]", ""),
+        (
+            "root-adjacent-ws-first-only",
+            "[[span]] [[/span]][[span]][[/span]]",
+            "",
+        ),
+        (
+            "root-size-control-before-space",
+            "[[span]][[/span]] [[size 110%]]\u{1} [[/size]]",
+            "<p></p>",
+        ),
+        (
+            "root-size-control-after-space",
+            "[[span]][[/span]] [[size 110%]] \u{1}[[/size]]",
+            "<p></p>",
+        ),
+        (
+            "note-pair",
+            "[[note]]\n[[span]][[/span]] [[size 110%]][[/size]]\n[[/note]]",
+            "<div class=\"wiki-note\"><p></p></div>",
+        ),
+        (
+            "div-middle",
+            "[[div]]\nalpha\n\n[[span]][[/span]] [[size 110%]][[/size]]\n\nbeta\n[[/div]]",
+            "<div><p>alpha</p><p></p><p>beta</p></div>",
+        ),
+        (
+            "div-two-empty-paragraphs",
+            "[[div]]\n[[span]][[/span]] [[size 110%]][[/size]]\n\n@@@@ @@@@\n[[/div]]",
+            "<div><p></p><p></p></div>",
+        ),
+        (
+            "blockquote-pair",
+            "> [[span]][[/span]] [[size 110%]][[/size]]",
+            "<blockquote><p></p></blockquote>",
+        ),
+        (
+            "align-pair",
+            "[[=]]\n[[span]][[/span]] [[size 110%]][[/size]]\n[[/=]]",
+            "<div style=\"text-align: center;\"><p></p></div>",
+        ),
+    ];
+    for (name, source, expected) in cases {
+        assert_eq!(render_wikidot(source), expected, "case {name}");
+    }
+}

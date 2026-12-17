@@ -1005,10 +1005,11 @@ fn wikidot_refcorr168_midline_ol_dissolves_plain_lead_while_ul_stays_wrapped() {
     );
     // The mid-line unscored [[ul]] lead dissolves as well, per the
     // refcorr352-z04 live capture; the older ctrl-i354 control record
-    // that wrapped it was not a live capture.
+    // that wrapped it was not a live capture. The capture's terminal
+    // <br /> after the mid-line [[/ul]] is part of the expectation.
     assert_eq!(
         render("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "before<ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul><br />\n",
         "ctrl-i354-midline-ul-prose-eof",
     );
 }

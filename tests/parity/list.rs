@@ -1356,15 +1356,15 @@ fn wikidot_refcorr168_explicit_list_and_pipe_table_parity() {
     // refcorr168 #354: mid-line `x [[ol]] y` before unmatched [[ol]] keeps bare lead + <br />.
     // The mid-line `before [[ul]]...[[/ul]]` lead also dissolves, per the
     // refcorr352-z04 live capture (the older refcorr168/170 control records
-    // that wrapped it were never live captures); the terminal <br /> after a
-    // mid-line [[/ul]] is still missing (differ residual refcorr352-z04).
+    // that wrapped it were never live captures), and the terminal <br />
+    // after the mid-line [[/ul]] matches that capture as well.
     assert_eq!(
         render_wikidot("x [[ol]] y\n[[ol]]\n[[li]]a[[/li]]\n[[/ol]]"),
         "x<ol>\n<li style=\"list-style: none\">y<br />\n[[ol]]</li>\n<li>a</li>\n</ol><br />\n",
     );
     assert_eq!(
         render_wikidot("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "before<ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul><br />\n",
     );
 
     // refcorr168 #355: unmatched nested [[ol]] inside outer [[ul]][[li]] stays literal
@@ -1443,10 +1443,11 @@ fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
     );
 
     // refcorr94/refcorr95 controls; the mid-line [[ul]] lead expectation
-    // follows the refcorr352-z04 live capture (see the #354 note above):
+    // follows the refcorr352-z04 live capture (see the #354 note above),
+    // including its terminal <br />:
     assert_eq!(
         render_wikidot("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "before<ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul><br />\n",
     );
     assert_eq!(
         render_wikidot(
@@ -1461,14 +1462,14 @@ fn wikidot_refcorr170_explicit_list_parity() {
     // refcorr170 #360: mid-line prose before scored [[ul_]] at EOF stays bare;
     // the unscored [[ul]] lead dissolves too, per the refcorr352-z04 live
     // capture (the refcorr170 control record that wrapped it was not a
-    // live capture).
+    // live capture), with the capture's terminal <br /> after [[/ul]].
     assert_eq!(
         render_wikidot("pre [[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
         "pre<ul>\n<li>a</li>\n</ul>",
     );
     assert_eq!(
         render_wikidot("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "before<ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul><br />\n",
     );
 
     // refcorr170 #361: blockquote pipe table inside scored [[ul_]] omits spurious <br />.
